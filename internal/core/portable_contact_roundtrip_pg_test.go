@@ -915,6 +915,33 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("restore rejected the original evidence bytes: %d %s", sameRevision.code, sameRevision.loc)
 	}
 
+	retainedEvidence := directEvidence
+	retainedEvidence.Reference = "restore-retained-evidence"
+	outgoingEvidence := retainedEvidence
+	outgoingEvidence.Revision = reviewRevisionNext
+	for _, evidence := range []portableimport.Evidence{retainedEvidence, outgoingEvidence} {
+		if err := restored.PortableSource().RegisterEvidence(ctx, actor, evidence); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		SELECT id FROM audit_log WHERE entity_id = $1 AND new_value = $2`,
+		portablesource.EvidenceRegistrationAuditEntityID(retainedEvidence.FirmID, retainedEvidence.Reference), outgoingEvidence.Revision); err != nil {
+		t.Fatal(err)
+	}
+	restoredReview := &portableReviewAdmin{app: restored.portableOwner()}
+	if stale, err := restoredReview.evidenceStale(ctx, retainedEvidence.FirmID, sourceIntake{
+		reference: retainedEvidence.Reference, revision: retainedEvidence.Revision,
+	}); err != nil || stale {
+		t.Fatalf("the retained pointer hid the backup's evidence: %v", err)
+	}
+	if err := restored.PortableSource().RegisterEvidence(ctx, actor, retainedEvidence); err != nil {
+		t.Fatalf("retry the current backup evidence on the retained volume: %v", err)
+	}
+	if current, ok, err := restored.PortableStaging().CurrentEvidenceRevision(ctx, retainedEvidence.FirmID, retainedEvidence.Reference); err != nil || !ok || current != retainedEvidence.Revision {
+		t.Fatalf("restored evidence pointer = %q: %v", current, err)
+	}
+
 	// The encrypted staging volume can retain files written after the
 	// backup. Simulate the recovery classification at each audit boundary.
 	const retryProfile = "restore-retry-profile"

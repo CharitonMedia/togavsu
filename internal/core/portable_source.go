@@ -90,6 +90,10 @@ func (a portableAuditRecorder) HoldReviewedSource(ctx context.Context, profile p
 		release()
 		return nil, portablesource.ErrUnavailable
 	}
+	if err := review.restoreEvidencePointer(ctx, review.repo(), evidence); err != nil {
+		release()
+		return nil, portablesource.ErrUnavailable
+	}
 	return release, nil
 }
 
@@ -118,6 +122,10 @@ func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, p d
 	var known []string
 	if _, published := history.previous[evidence.Revision]; !published {
 		known = history.heads()
+	}
+	if err := review.restoreEvidencePointer(ctx, review.repo(), evidence); err != nil {
+		release()
+		return nil, nil, portablesource.ErrUnavailable
 	}
 	if err := review.mirrorEvidenceRegistration(ctx, p, evidence, known); err != nil {
 		release()

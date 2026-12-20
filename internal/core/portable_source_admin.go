@@ -413,6 +413,9 @@ func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p 
 		return portablesource.ErrUnavailable
 	}
 	evidence.FirmID = peer.InstallationID()
+	if err := a.restoreEvidencePointer(ctx, peer, evidence); err != nil {
+		return portablesource.ErrUnavailable
+	}
 	return source.RegisterEvidenceAfter(ctx, p, evidence, predecessors)
 }
 
@@ -514,11 +517,15 @@ func (a *portableReviewAdmin) evidenceStale(ctx context.Context, install string,
 	if err != nil {
 		return false, err
 	}
-	if !ok || current != marker.revision {
+	if !ok {
 		return true, nil
 	}
 	stale, _, err := a.overlapEvidenceHistory(ctx, marker.reference, marker.revision)
-	return stale, err
+	if err != nil || stale || current == marker.revision {
+		return stale, err
+	}
+	recoverable, err := a.canRestoreEvidencePointer(ctx, install, marker.reference, marker.revision, current)
+	return !recoverable, err
 }
 
 func (a *portableReviewAdmin) evidenceText(ctx context.Context, install string, marker sourceIntake) string {

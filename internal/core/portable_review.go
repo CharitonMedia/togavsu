@@ -246,6 +246,41 @@ func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, refere
 	return history.stale(revision), history.onPeer[revision], nil
 }
 
+// A restored publication may replace a pointer from the outgoing database.
+// An active or unclassified writer's pointer still takes precedence.
+func (a *portableReviewAdmin) canRestoreEvidencePointer(ctx context.Context, install, reference, revision, current string) (bool, error) {
+	if a.app.Pool == nil {
+		return false, nil
+	}
+	var recoverable bool
+	err := a.app.Pool.QueryRowContext(ctx, `SELECT
+		COUNT(*) FILTER (WHERE new_value = $2 AND field = 'registration_published' AND audit_id IS NULL) > 0
+		AND COUNT(*) FILTER (WHERE new_value = $3 AND field = 'registration_published' AND audit_id IS NOT NULL) > 0
+		AND COUNT(*) FILTER (WHERE new_value = $3 AND audit_id IS NULL) = 0
+		FROM core.audit_log LEFT JOIN core.portable_recovered_audit ON audit_id = id
+		WHERE entity = 'portable_import_evidence' AND entity_id = $1
+		AND field IN ('registration_intent', 'registration_published')`,
+		portablesource.EvidenceRegistrationAuditEntityID(install, reference), revision, current).Scan(&recoverable)
+	return recoverable, err
+}
+
+// The caller holds the shared registration lock and has checked the
+// publication against the submitted evidence bytes.
+func (a *portableReviewAdmin) restoreEvidencePointer(ctx context.Context, repo *portableimport.Repository, evidence portableimport.Evidence) error {
+	if a.app.Pool == nil {
+		return nil
+	}
+	current, found, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference)
+	if err != nil || !found || current == evidence.Revision {
+		return err
+	}
+	recoverable, err := a.canRestoreEvidencePointer(ctx, evidence.FirmID, evidence.Reference, evidence.Revision, current)
+	if err != nil || !recoverable {
+		return err
+	}
+	return repo.RestoreEvidencePointer(ctx, evidence, current)
+}
+
 func (a *portableReviewAdmin) checkSourceEvidence(ctx context.Context, profileID, reference, revision string) error {
 	if a.app.Pool == nil {
 		return nil

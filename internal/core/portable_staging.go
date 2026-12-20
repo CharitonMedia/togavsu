@@ -114,6 +114,15 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		}
 	}
 	if id == "" {
+		var registered bool
+		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
+			entity IN ('portable_import_profile', 'portable_import_evidence')
+			AND field = 'registration_published')`).Scan(&registered); err != nil {
+			return nil, err
+		}
+		if registered {
+			return nil, errors.New("portable import registrations have no recoverable installation identity")
+		}
 		id, err = portableimport.NewInstallationID()
 		if err != nil {
 			return nil, err

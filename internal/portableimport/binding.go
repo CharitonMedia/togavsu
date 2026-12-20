@@ -449,6 +449,60 @@ func (r *Repository) CurrentEvidenceRevision(ctx context.Context, firmID, refere
 	return r.currentRevision(firmID, reference)
 }
 
+// RestoreEvidencePointer reinstates an audited revision if the current pointer
+// still names the outgoing revision. The caller verifies database ownership.
+func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Evidence, outgoing string) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validEvidence(evidence) || !validLabel(outgoing) {
+		return ErrScope
+	}
+	unlock, err := r.lockEvidence(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	pointer, ok, err := r.readCurrent(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	if ok && pointer.Revision == evidence.Revision {
+		return nil
+	}
+	if !ok || pointer.Revision != outgoing {
+		return ErrEvidenceNotCurrent
+	}
+	_, installing, err := r.readInstalling(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	if installing {
+		return ErrAssociationConflict
+	}
+	raw, err := json.Marshal(evidence)
+	if err != nil {
+		return err
+	}
+	have, found, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision),
+		filepath.Join(r.evidenceDir(evidence.FirmID, evidence.Reference), idHash(evidence.Revision)))
+	if err != nil {
+		return err
+	}
+	digest, acknowledged, err := r.readAcknowledgment(evidence.FirmID, evidence.Reference, evidence.Revision)
+	if err != nil {
+		return err
+	}
+	prior := slices.Index(pointer.Superseded, evidence.Revision)
+	if !found || !bytes.Equal(raw, have) || !acknowledged || digest != evidenceDigest(have) || prior < 0 {
+		return ErrCorrupt
+	}
+	return r.advanceCurrent(evidence, evidencePointer{Superseded: pointer.Superseded[:prior]})
+}
+
 // SourceMarker identifies encrypted, upload-scoped source review state.
 type SourceMarker string
 
