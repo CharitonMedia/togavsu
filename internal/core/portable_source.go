@@ -44,6 +44,22 @@ func (a *App) portableAudit() portableAuditRecorder {
 	return portableAuditRecorder{Service: a.Audit, pool: a.Pool, restore: a.backups, app: a}
 }
 
+// The database owns the job's lifecycle even when a restore retains the
+// staging files. Repository existence is checked by the source service.
+func (a portableAuditRecorder) CheckSourceUpload(ctx context.Context, job string) error {
+	if a.pool == nil {
+		return nil
+	}
+	review := &portableReviewAdmin{app: a.app}
+	if _, active := review.stagedActor(ctx, job); !active {
+		return portablesource.ErrUnavailable
+	}
+	if cancelled, err := review.stagingCancelled(ctx, job); err != nil || cancelled {
+		return portablesource.ErrUnavailable
+	}
+	return nil
+}
+
 type portableRegistrationLockKey struct{}
 
 func (a portableAuditRecorder) registrationLock(ctx context.Context) (func(), error) {

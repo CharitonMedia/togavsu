@@ -104,6 +104,40 @@ func TestRegisterNewerAuditedEvidenceOnOlderVolume(t *testing.T) {
 	}
 }
 
+func TestCancelRequiresInactiveUnauditedApproval(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	scope := testScope()
+	assoc := stagedAssociation(t, repo, scope)
+	seal := ContactApproval{
+		FirmID: scope.Owner, JobID: scope.Job, Revision: assoc.ArchiveDigest, ArchiveDigest: assoc.ArchiveDigest,
+		ProfileID: assoc.ProfileID, Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
+		EvidenceReference: assoc.EvidenceReference, EvidenceRevision: assoc.EvidenceRevision, AdministratorID: assoc.AdministratorID,
+		OperationID: "approval-operation", IntentAuditID: "approval-intent", OutcomeAuditID: "approval-outcome",
+		FormatVersion: "1", SchemaSHA256: assoc.ArchiveDigest, TableVersion: "1",
+		Contacts: []ApprovedContact{{SourceID: "c1", ProjectionSHA256: assoc.ArchiveDigest, Disposition: "inserted", ExportIDs: []string{"export-1"}}},
+	}
+	if err := repo.writeContactPending(scope, seal); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.publishContactPending(scope, seal); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string) (bool, error) {
+		return false, nil
+	}); !errors.Is(err, ErrApprovalAuditPending) {
+		t.Fatalf("cancellation with an active approval intent: %v", err)
+	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(_ context.Context, id string) (bool, error) {
+		return id == seal.IntentAuditID, nil
+	}); err != nil {
+		t.Fatalf("cancellation with a historical approval intent: %v", err)
+	}
+	if _, err := repo.Resume(ctx, scope); !errors.Is(err, ErrCancelled) {
+		t.Fatalf("resume after cancellation: %v", err)
+	}
+}
+
 func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {
 	repo := newStagingRepo(t)
 	scope := testScope()

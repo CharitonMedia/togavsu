@@ -3,6 +3,8 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"mime/multipart"
 	"net/http"
@@ -979,6 +981,29 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	if _, err := restored.PortableApproval().Revalidate(ctx, actor, retainedSelection); !errors.Is(err, portableapproval.ErrUnavailable) {
 		t.Fatalf("direct approval revalidated a cancelled upload: %v", err)
+	}
+	sourceService := restored.PortableSource()
+	if _, err := sourceService.Recall(ctx, actor, retainedScope.Owner, retainedJob); !errors.Is(err, portablesource.ErrUnavailable) {
+		t.Fatalf("direct source lookup recalled a cancelled upload: %v", err)
+	}
+	if _, err := sourceService.Confirm(ctx, actor, portablesource.Confirmation{
+		FirmID: retainedScope.Owner, JobID: retainedJob, ProfileID: retainedSelection.ProfileID,
+		EvidenceReference: retainedEvidence.Reference, EvidenceRevision: retainedEvidence.Revision,
+	}); !errors.Is(err, portablesource.ErrUnavailable) {
+		t.Fatalf("direct source confirmation accepted a cancelled upload: %v", err)
+	}
+	retainedDigest, err := restored.PortableStaging().PublishedDigest(ctx, retainedScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloadDigest := sha256.Sum256(retainedEvidence.Payload)
+	if err := sourceService.RecordEvidenceReview(ctx, actor, portablesource.EvidenceReview{
+		FirmID: retainedScope.Owner, JobID: retainedJob, ProfileID: retainedSelection.ProfileID,
+		Reference: retainedEvidence.Reference, Revision: retainedEvidence.Revision,
+		Namespace: retainedEvidence.Namespace, SourceSystem: retainedEvidence.SourceSystem, DatasetID: retainedEvidence.DatasetID,
+		ArchiveSHA256: retainedDigest, PayloadSHA256: hex.EncodeToString(payloadDigest[:]),
+	}); !errors.Is(err, portablesource.ErrUnavailable) {
+		t.Fatalf("direct evidence review accepted a cancelled upload: %v", err)
 	}
 	if err := restored.PortableSource().RegisterEvidence(ctx, actor, outgoingEvidence); err != nil {
 		t.Fatalf("reattest the historical evidence on the retained volume: %v", err)

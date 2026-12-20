@@ -587,14 +587,16 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	_, err = staging.CleanupHistorical(ctx, now.Add(-keep), scopes, func(ctx context.Context, id string) (bool, error) {
-		_, err := a.portableAudit().Get(ctx, domain.ID(id))
-		if errors.Is(err, repository.ErrNotFound) {
-			return true, nil
-		}
-		return false, err
-	}, a.portableApprovalIntentsClosed)
+	_, err = staging.CleanupHistorical(ctx, now.Add(-keep), scopes, a.portableApprovalIntentInactive, a.portableApprovalIntentsClosed)
 	return err
+}
+
+func (a *App) portableApprovalIntentInactive(ctx context.Context, id string) (bool, error) {
+	_, err := a.portableAudit().Get(ctx, domain.ID(id))
+	if errors.Is(err, repository.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
 }
 
 func (a *App) portableApprovalIntentsClosed(ctx context.Context) (bool, error) {
@@ -655,7 +657,7 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 	if err := a.recordTransition(r.Context(), p, job, "cancel_requested"); err != nil {
 		return err
 	}
-	if err := repo.Cancel(r.Context(), scope); err != nil {
+	if err := repo.CancelWithApprovalHistory(r.Context(), scope, a.app.portableApprovalIntentInactive); err != nil {
 		return reviewUnavailable()
 	}
 	return a.recordTransition(r.Context(), p, job, "cancelled")

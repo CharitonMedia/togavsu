@@ -286,6 +286,9 @@ func (s *Service) RecordEvidenceReview(ctx context.Context, principal domain.Pri
 	if !acceptable(review.ProfileID) || !acceptable(review.JobID) {
 		return ErrUnavailable
 	}
+	if err := s.checkUpload(ctx, review.JobID); err != nil {
+		return err
+	}
 	evidence, ok, err := s.store.Evidence(ctx, review.FirmID, review.Reference, review.Revision)
 	if err != nil {
 		return lookupErr(err)
@@ -327,6 +330,9 @@ func (s *Service) RecordEvidenceReview(ctx context.Context, principal domain.Pri
 		return err
 	}
 	change.ID = id
+	if err := s.checkUpload(ctx, review.JobID); err != nil {
+		return err
+	}
 	return s.recordSourceAudit(ctx, principal, change)
 }
 
@@ -366,6 +372,9 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	if !acceptable(req.ProfileID) || !acceptable(req.JobID) || !acceptable(req.EvidenceReference) || !acceptable(req.EvidenceRevision) {
 		return Binding{}, ErrUnavailable
 	}
+	if err := s.checkUpload(ctx, req.JobID); err != nil {
+		return Binding{}, err
+	}
 	profile, ok, err := s.store.Profile(ctx, req.FirmID, req.ProfileID)
 	if err != nil {
 		return Binding{}, lookupErr(err)
@@ -402,6 +411,9 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 		return Binding{}, err
 	}
 	stored, err := s.store.ConfirmBinding(ctx, scope, req.EvidenceReference, req.EvidenceRevision, assoc, func(phase string, got portableimport.Association) error {
+		if err := s.checkUpload(ctx, req.JobID); err != nil {
+			return err
+		}
 		return s.auditPhase(ctx, principal, phase, got)
 	}, takeover, func() error {
 		if err := s.authorize(ctx, principal, req.FirmID); err != nil {
@@ -484,6 +496,9 @@ func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID
 	if !acceptable(jobID) {
 		return Binding{}, ErrUnavailable
 	}
+	if err := s.checkUpload(ctx, jobID); err != nil {
+		return Binding{}, err
+	}
 	assoc, ok, err := s.store.Association(ctx, portableimport.Scope{Owner: firmID, Job: jobID})
 	if err != nil {
 		if errors.Is(err, portableimport.ErrNotPublished) || errors.Is(err, portableimport.ErrCancelled) || errors.Is(err, portableimport.ErrScope) || errors.Is(err, portableimport.ErrCorrupt) {
@@ -501,10 +516,22 @@ func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID
 	if historical {
 		return Binding{}, ErrUnavailable
 	}
+	if err := s.checkUpload(ctx, jobID); err != nil {
+		return Binding{}, err
+	}
 	if err := s.auditPhase(ctx, principal, portableimport.AssociationPhaseOutcome, assoc); err != nil {
 		return Binding{}, err
 	}
 	return bindingFrom(assoc), nil
+}
+
+func (s *Service) checkUpload(ctx context.Context, job string) error {
+	if authority, ok := s.recorder.(interface {
+		CheckSourceUpload(context.Context, string) error
+	}); ok {
+		return authority.CheckSourceUpload(ctx, job)
+	}
+	return nil
 }
 
 func (s *Service) authorizeTakeover(ctx context.Context, principal domain.Principal, req Confirmation, pending portableimport.Association) error {

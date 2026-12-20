@@ -461,16 +461,22 @@ func (r *Repository) Projection(ctx context.Context, scope Scope, entity, source
 // A repeated call succeeds. Later Stage and Resume fail closed until Cleanup
 // removes the marker.
 func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
-	return r.cancel(ctx, scope, true)
+	return r.cancel(ctx, scope, true, nil)
+}
+
+// CancelWithApprovalHistory can remove an unaudited approval only when the
+// caller verifies its intent is absent from the active audit history.
+func (r *Repository) CancelWithApprovalHistory(ctx context.Context, scope Scope, inactive func(context.Context, string) (bool, error)) error {
+	return r.cancel(ctx, scope, true, inactive)
 }
 
 // CancelIfPresent removes a failed upload's staged data without creating a
 // cancellation marker for an upload that never reached the repository.
 func (r *Repository) CancelIfPresent(ctx context.Context, scope Scope) error {
-	return r.cancel(ctx, scope, false)
+	return r.cancel(ctx, scope, false, nil)
 }
 
-func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error {
+func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, inactive func(context.Context, string) (bool, error)) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -492,11 +498,15 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 		return err
 	}
 	dir := r.scopePath(scope)
-	if err := checkContactApprovalRemoval(dir); err != nil {
+	blocked, err := r.keepUnauditedApproval(ctx, dir, scope, inactive, nil)
+	if err != nil {
 		return err
 	}
-	if err := checkDocumentApprovalRemoval(dir); err != nil {
-		return err
+	if blocked {
+		if err := checkContactApprovalRemoval(dir); err != nil {
+			return err
+		}
+		return checkDocumentApprovalRemoval(dir)
 	}
 	if err := r.abandonDocumentPendingLocked(ctx, scope); err != nil {
 		return err
