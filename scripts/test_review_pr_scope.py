@@ -81,6 +81,9 @@ class ReviewScopeTests(unittest.TestCase):
         for path, suite in ((b"tests/ui/run.sh", "ui"), (b"tests/e2e/first_run.py", "extended"),
                             (b"docs/release/INSTALL.md", "qa"), (b"internal/editor/pages.go", "image"),
                             (b"web/editor/app.js", "image"), (b"internal/core/documents_pg_test.go", "image"),
+                            (b"internal/core/module_card.go", "image"), (b"web/templates/editor/edit.js", "image"),
+                            (b"web/templates/editor/edit.html", "image"), (b"web/templates/files/matter_files.html", "image"),
+                            (b"internal/calsync/pages.go", "ui"),
                             (b"internal/ledgerseal/restore.go", "supervisor"),
                             (b"internal/modules/pkg.go", "release")):
             with self.subTest(path=path):
@@ -106,7 +109,7 @@ class ReviewScopeTests(unittest.TestCase):
     def test_product_and_release_use_the_same_routing(self):
         for name in ("product-ci", "release-checks"):
             workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
-            self.assertIn("  pull_request:\n", workflow)
+            self.assertIn("  pull_request:\n    types: [opened, synchronize, reopened, edited, labeled, unlabeled]", workflow)
             self.assertRegex(workflow, r"uses: CharitonMedia/togavsu/\.github/workflows/review-change-scope\.yml@[0-9a-f]{40}")
         release = (ROOT / ".github/workflows/release-checks.yml").read_text()
         self.assertIn("contains(needs.scope.outputs.skip, ',release,')", release)

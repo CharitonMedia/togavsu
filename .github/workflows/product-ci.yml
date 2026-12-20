@@ -5,11 +5,13 @@ on:
     branches: [batch2]
     tags: ['v*']
   pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   schedule:
     - cron: '17 8 * * *' # Daily 02:17 CST / 03:17 CDT
   workflow_dispatch:
 permissions:
   contents: read
+  pull-requests: read
 # Product CI uses GitHub-hosted runners by default. Set TOGAVSU_PRODUCT_CI_OVERFLOW=lawlab
 # as a repository Actions variable to route trusted runs to LawLab during GitHub capacity constraints.
 # Fork pull requests always use GitHub-hosted runners.
@@ -22,7 +24,7 @@ concurrency:
 jobs:
   scope:
     name: Product test routing
-    uses: CharitonMedia/togavsu/.github/workflows/review-change-scope.yml@f60316a66ece1e2352588efdcc5ceaff17756b4b
+    uses: CharitonMedia/togavsu/.github/workflows/review-change-scope.yml@f218a4a9715d53717330f75d1aefaaa35f793ab2
 
   supervisor-suite:
     if: ${{ !cancelled() && !contains(needs.scope.outputs.skip, ',supervisor,') }}
@@ -341,6 +343,17 @@ jobs:
         with:
           go-version: "1.27"
       - run: sh scripts/ci/test-core.sh lint
+      - name: Verify restore carry-over recognizes replay tables and records
+        if: contains(needs.scope.outputs.skip, ',supervisor,')
+        run: |
+          log="$RUNNER_TEMP/carry-replay.log"
+          if ! go test -count=1 -v -run '^TestCarry(MigrationsReplayTablesKnown|StoreReplayKindsKnown)$' ./internal/supervisor/ > "$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -q '^--- PASS: TestCarryMigrationsReplayTablesKnown ' "$log"
+          grep -q '^--- PASS: TestCarryStoreReplayKindsKnown ' "$log"
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
