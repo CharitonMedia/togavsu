@@ -102,8 +102,12 @@ func lessIdentity(a, b Identity) bool {
 	return a.SourceID < b.SourceID
 }
 
+const allocationsMatch = "allocations_match"
+
 // StagedRecord is the caller-visible result for one source record. The
 // projection stays in the job and is not returned here.
+// For payments, allocations_match means only that the allocations in the
+// archive match its payment amount. Independent reconciliation is pending.
 type StagedRecord struct {
 	Identity       Identity `json:"identity"`
 	Disposition    string   `json:"disposition"`

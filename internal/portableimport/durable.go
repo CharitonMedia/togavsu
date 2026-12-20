@@ -993,7 +993,17 @@ func (r *Repository) publishedBody(scope Scope) (durableBody, bool, error) {
 	if err := verifyBody(body); err != nil {
 		return durableBody{}, false, err
 	}
+	normalizePaymentStatus(&body.Preview)
 	return body, true, nil
+}
+
+func normalizePaymentStatus(preview *Preview) {
+	for i := range preview.Records {
+		record := &preview.Records[i]
+		if record.Identity.Entity == "payments" && record.Reconciliation == "matched" {
+			record.Reconciliation = allocationsMatch
+		}
+	}
 }
 
 func (r *Repository) adoptPending(scope Scope, digest string) (Preview, bool, error) {
@@ -1047,6 +1057,7 @@ func acknowledgePublication(dir string, preview Preview) (Preview, error) {
 	if err := persistDir(dir); err != nil {
 		return Preview{}, err
 	}
+	normalizePaymentStatus(&preview)
 	return preview, nil
 }
 
