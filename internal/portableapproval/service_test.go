@@ -306,10 +306,10 @@ func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 	if err != nil || len(shown) != 1 || unmapped != 0 {
 		t.Fatalf("baseline shown %v err %v", shown, err)
 	}
-	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document"} {
+	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document", "malformed_record"} {
 		t.Run(code, func(t *testing.T) {
 			blocked := bound
-			blocked.preview.Findings = []portableimport.Finding{{Code: code, Entity: "files", SourceID: "unrelated"}}
+			blocked.preview.Findings = []portableimport.Finding{{Code: code, Entity: "file_versions", SourceID: "unrelated"}}
 			shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, blocked)
 			if err != nil || len(shown) != 0 || unmapped != 0 {
 				t.Fatalf("shown %v err %v", shown, err)

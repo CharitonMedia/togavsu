@@ -5,9 +5,9 @@ Opt-in exporter and importer capability declarations for a module's own portable
 file is the contract for that call. It is not a brokered service contract, it is not part
 of the batch 3 broker table, and it does not change those broker rules.
 
-A declaration does not authorize records or files. Matter walls and an administrator's
-approval remain required before any read, export, import, or download. The kit does not
-evaluate walls, grant scopes, read module storage, or write an archive.
+A declaration does not authorize records or files. The caller must enforce the
+requester's current access and obtain administrator approval for the migration.
+The kit does not grant scopes, read module storage, or write an archive.
 
 ## Opt-in
 
@@ -77,8 +77,8 @@ contract can mark ready.
 
 A `firm` request has no matter ids. A `matter` request has one or more opaque matter ids,
 at most the same count the portable archive reader allows in one core stream. The caller
-filters and authorizes those ids before the call. The kit does not apply matter walls to
-them, does not isolate a module runtime, and does not copy the ids into the outcome. The
+filters and authorizes those ids before the call. The kit does not isolate a module
+runtime or copy the ids into the outcome. The
 callback, when there is one, sees the ids sorted. It runs in the caller's process.
 
 `installation` is supplied by the caller from a trusted inventory: `enabled`, `disabled`,
@@ -95,8 +95,8 @@ requester's authorized modules and categories before it is shown, counted, or us
 decide the archive's aggregate completeness. A module the requester cannot see does not
 become a visible gap, and a raw `partial` result is not itself the manifest completeness
 flag. Match on `code` and `detail`, never on `message`. `authorizes_records` and
-`authorizes_files` are always false. `requires_matter_walls` and
-`requires_admin_approval` are always true. `coverage` is never `complete`.
+`authorizes_files` are always false. `requires_matter_walls` is always false.
+`requires_admin_approval` is always true. `coverage` is never `complete`.
 
 | Code | Detail | Coverage | When |
 | --- | --- | --- | --- |
@@ -160,7 +160,7 @@ The registry line is what this slice wires. The rest are still proposals for the
 
 - **Registry.** The optional declaration is the signed member `portability.json`. Packages that omit it still install. A `portability` key in the manifest stays an unknown field. The core parses the member with `ParsePortability` and requires `module_id` and `module_version` to match the signed manifest. A malformed member, a mismatch, or a digest that is not the verified package is refused. `Installed` and `Get` expose the parsed declaration. It is not a permission, not a public Module field, and not proof of rows. Dispatch below is still open.
 - **Dispatch.** Call `ValidatePortability` before any module HTTP call. Pass `enabled`, `disabled`, or `retained` from core's own installation and schema inventory, including data kept by Uninstall → Keep data. Do not pass an empty installation for an opted-in module, and do not call the module unless the outcome is `ready`. Do not call it for `unsupported`, `disabled`, `version_incompatible`, `invalid_declaration`, or `invalid_request`.
-- **Service authorization.** Keep the module service principal outside matter walls. Apply the requester's current role, walls, contact, and field rules to every row, nested value, and file reference. A ready outcome adds no scope.
+- **Service authorization.** Apply the requester's current role, contact, and field rules to every row, nested value, and file reference. A ready outcome adds no scope.
 - **Storage and provenance.** Keep reading retained schemas through the existing offline plain-read boundary or a core-owned verified projection. Bind provenance in core-owned storage. A module-supplied declaration or value is not provenance. Do not inspect arbitrary volume contents.
-- **Import approval.** An importer capability does not approve a preview or post financial records. Administrator approval of the exact reconciled preview remains required, and matter walls still apply to the staged rows.
+- **Import approval.** An importer capability does not approve a preview or post financial records. Administrator approval of the exact reconciled preview remains required.
 - **Archive coverage.** Keep the raw outcome internal until the requester's authorized modules and categories are applied, including to aggregate completeness. Record only the filtered code, detail, and gaps. Any applicable `partial` or `unverified` result keeps the manifest from claiming `complete`. A missing capability does not turn retained data into an empty stream, and a hidden module does not appear in the visible manifest.

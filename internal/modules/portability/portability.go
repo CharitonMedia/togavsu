@@ -4,7 +4,7 @@
 //
 // A module that never declares portability keeps working. A declaration names
 // the exporter or importer schemas a module can negotiate. It does not authorize
-// records or files, and it does not apply matter walls or administrator approval.
+// records or files or grant administrator approval.
 //
 // Outcomes are internal. Core filters them by the requester's authorized modules
 // and categories before a manifest, a warning, or the archive's aggregate
@@ -163,7 +163,7 @@ type PortabilityRequest struct {
 
 // PortabilityOutcome is an internal negotiation result.
 // AuthorizesRecords and AuthorizesFiles are always false.
-// RequiresMatterWalls and RequiresAdminApproval are always true.
+// RequiresMatterWalls is always false. RequiresAdminApproval is always true.
 // Internal is always true: core filters the outcome by authorized module and
 // category visibility before it can affect aggregate archive completeness.
 type PortabilityOutcome struct {
@@ -896,7 +896,7 @@ func baseOutcome(code, coverage, message string) PortabilityOutcome {
 		Coverage:              coverage,
 		AuthorizesRecords:     false,
 		AuthorizesFiles:       false,
-		RequiresMatterWalls:   true,
+		RequiresMatterWalls:   false,
 		RequiresAdminApproval: true,
 		Internal:              true,
 	}

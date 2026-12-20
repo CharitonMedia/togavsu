@@ -829,6 +829,12 @@ func archiveIntegrityBlocked(preview portableimport.Preview) bool {
 		switch finding.Code {
 		case "checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document":
 			return true
+		case "malformed_record":
+			// Staged previews use this code when a quarantined version
+			// includes bytes, alongside other invalid file-version shapes.
+			if finding.Entity == "file_versions" {
+				return true
+			}
 		}
 	}
 	return false

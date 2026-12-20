@@ -637,7 +637,7 @@ func TestSignedPackageReadsAPortabilityMember(t *testing.T) {
 
 func assertClosed(t *testing.T, out modulekit.PortabilityOutcome) {
 	t.Helper()
-	if out.Contract != modulekit.PortabilityContract || !out.Internal || out.AuthorizesRecords || out.AuthorizesFiles || !out.RequiresMatterWalls || !out.RequiresAdminApproval {
+	if out.Contract != modulekit.PortabilityContract || !out.Internal || out.AuthorizesRecords || out.AuthorizesFiles || out.RequiresMatterWalls || !out.RequiresAdminApproval {
 		t.Fatalf("authorization flags: %+v", out)
 	}
 }
