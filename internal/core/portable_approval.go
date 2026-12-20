@@ -192,6 +192,11 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		return page
 	}
 	offer, err := approval.Offer(ctx, p, sel)
+	if errors.Is(err, portableapproval.ErrRequiredCustomFields) {
+		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
+		page.ApprovalState = dashboard.PortableApprovalStateRequiredCustomFields
+		return page
+	}
 	if err != nil {
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
 		return page
@@ -449,6 +454,8 @@ func acceptedContactForm(r *http.Request, intent string) bool {
 
 func approvalFailure(err error) error {
 	switch {
+	case errors.Is(err, portableapproval.ErrRequiredCustomFields):
+		return &domain.APIError{Code: domain.CodeValidation, Message: dashboard.PortableApprovalRequiredCustomFields}
 	case errors.Is(err, portableapproval.ErrUnavailable):
 		return reviewUnavailable()
 	case errors.Is(err, portableapproval.ErrStale):

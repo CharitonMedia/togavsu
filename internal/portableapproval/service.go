@@ -63,6 +63,10 @@ var ErrConflict = errors.New("portable contact approval conflicts with the store
 // not approve. The error text does not include the contact.
 var ErrDenied = errors.New("portable contact approval was denied")
 
+// ErrRequiredCustomFields means the destination needs custom values that
+// the portable contact writer cannot yet supply.
+var ErrRequiredCustomFields = errors.New("portable contacts require destination custom fields")
+
 // Denial is a refused selection. SourceID is the caller's own id. Reason is
 // one of the Reason constants. Error does not include either field.
 type Denial struct {
@@ -226,6 +230,9 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 		return Offer{}, err
 	}
 	defer release()
+	if err := s.checkDestinationFields(ctx); err != nil {
+		return Offer{}, err
+	}
 	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
 		if len(sel.SourceIDs) != 0 || (!errors.Is(err, ErrStale) && !errors.Is(err, ErrDenied)) {
@@ -377,6 +384,9 @@ func (s *Service) Revision(ctx context.Context, principal domain.Principal, sel 
 		return "", err
 	}
 	defer release()
+	if err := s.checkDestinationFields(ctx); err != nil {
+		return "", err
+	}
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return "", err
@@ -404,6 +414,9 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 		return Grant{}, err
 	}
 	defer release()
+	if err := s.checkDestinationFields(ctx); err != nil {
+		return Grant{}, err
+	}
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return Grant{}, err
@@ -415,6 +428,23 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 		return Grant{}, err
 	}
 	return s.publish(ctx, principal, derived)
+}
+
+func (s *Service) checkDestinationFields(ctx context.Context) error {
+	destination, ok := s.recorder.(interface {
+		ContactDestinationNeedsCustomFields(context.Context) (bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	required, err := destination.ContactDestinationNeedsCustomFields(ctx)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if required {
+		return ErrRequiredCustomFields
+	}
+	return nil
 }
 
 // Revalidate checks the stored approval against a freshly derived revision
@@ -542,6 +572,9 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 	expected := Contract{FormatVersion: approval.FormatVersion, SchemaSHA256: approval.SchemaSHA256, TableVersion: approval.TableVersion}
 	authorize := func() error {
 		if err := s.authorizeActor(ctx, principal); err != nil {
+			return err
+		}
+		if err := s.checkDestinationFields(ctx); err != nil {
 			return err
 		}
 		contract, err := s.contracts.ContactsContract(ctx)
@@ -1224,7 +1257,8 @@ func storeErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, ErrUnavailable), errors.Is(err, ErrStale), errors.Is(err, ErrConflict), errors.Is(err, ErrDenied), errors.Is(err, ErrRevisionRequired):
+	case errors.Is(err, ErrUnavailable), errors.Is(err, ErrStale), errors.Is(err, ErrConflict), errors.Is(err, ErrDenied),
+		errors.Is(err, ErrRevisionRequired), errors.Is(err, ErrRequiredCustomFields):
 		return err
 	case errors.Is(err, portableimport.ErrApprovalConflict):
 		return ErrConflict

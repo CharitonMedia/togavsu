@@ -150,6 +150,8 @@
 <section class="card" aria-labelledby="contact-approval"><h2 id="contact-approval">Contact approval</h2>
 {{if eq .ApprovalState "unavailable"}}
 <p role="status">This review is unavailable.</p>
+{{else if eq .ApprovalState "required_custom_fields"}}
+<p role="status">Contacts cannot be approved because the destination requires custom fields this importer cannot fill.</p>
 {{else}}
 <p>Approving contacts on this screen does not write firm records.</p>
 {{if not .ContactCommit}}<p>Commit is not available.</p>{{end}}
