@@ -468,7 +468,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 			return err
 		}
 		if row.holdCode != "" && row.projection == nil {
-			row.brokenRef = !recoverRequiredReferences(row, line)
+			row.brokenRef = !p.recoverRequiredReferences(row, line, members)
 		}
 		// Each serialized staged record carries the export ID alongside its projection.
 		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes); err != nil {
@@ -498,13 +498,14 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 
 // A shape error can stop a decoder before it reads otherwise valid references.
 // Recover only the known relationship fields, without accepting the record.
-func recoverRequiredReferences(row *decoded, line []byte) bool {
+func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, members map[string]*zip.File) bool {
 	fields, err := portabledata.ReadJSONObject(line, "staged record")
 	if err != nil {
 		return false
 	}
 	required := map[string]string{}
 	canonical := false
+	valid := true
 	switch row.entity {
 	case "matters":
 		required["client"] = "contacts"
@@ -528,6 +529,7 @@ func recoverRequiredReferences(row *decoded, line []byte) bool {
 		canonical = canonicalVersionFields(fields)
 	case "files":
 		canonical = canonicalFileFields(fields)
+		valid = presentDocumentRef(fields["matter"]) || presentDocumentRef(fields["contact"])
 		optional := map[string]string{"matter": "matters", "contact": "contacts", "folder": "folders", "current_version": "file_versions"}
 		for name, entity := range optional {
 			if presentDocumentRef(fields[name]) {
@@ -538,7 +540,6 @@ func recoverRequiredReferences(row *decoded, line []byte) bool {
 			required["current_version"] = "file_versions"
 		}
 	}
-	valid := true
 	for name, entity := range required {
 		var deps []depRef
 		var code string
@@ -554,6 +555,14 @@ func recoverRequiredReferences(row *decoded, line []byte) bool {
 		}
 		row.deps = append(row.deps, deps...)
 		if code == "malformed_record" {
+			valid = false
+		}
+	}
+	if row.entity == "file_versions" && len(row.deps) != 0 {
+		path, pathOK := documentPath(row.deps[0].id, row.sourceID)
+		_, excluded := p.excludedVersions[row.sourceID]
+		quarantined := string(bytes.TrimSpace(fields["quarantined"])) == "true"
+		if !pathOK || (members[path] == nil && !p.excludeDocuments && !excluded && !quarantined) {
 			valid = false
 		}
 	}

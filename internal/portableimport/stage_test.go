@@ -389,6 +389,23 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		}
 		assertHidden(t, preview, "unrecognized-source-text")
 	})
+	t.Run("missing original on unsupported version", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["file_versions"] = strings.Replace(version, `"quarantined":false`, `"quarantined":false,"unsupported":true`, 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams}))
+		if !hasFinding(preview, "unsupported_field", "file_versions", "ver-1") ||
+			!hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
+			t.Fatalf("shape failure hid the missing original: %+v", preview.Findings)
+		}
+	})
+	t.Run("missing ownership references", func(t *testing.T) {
+		badStreams := mapsClone(streams)
+		badStreams["files"] = strings.Replace(files, `"matter":{"entity":"matters","id":"matter-1"},`, "", 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "missing_dependency", "files", "file-1") {
+			t.Fatalf("unanchored file did not report a missing dependency: %+v", preview.Findings)
+		}
+	})
 	t.Run("excluded version with bytes", func(t *testing.T) {
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
 			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
