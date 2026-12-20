@@ -171,6 +171,55 @@ func TestReadCaseBundleRejectsRepeatedOpenDateColumn(t *testing.T) {
 	}
 }
 
+// The Case Closed cell verifies against the TRUE and FALSE literals in any
+// letter case; any other nonempty cell is kept as rejected so the import
+// reports the row's lifecycle instead of guessing it. The Closed Date cell
+// follows the Open Date rule.
+func TestReadCaseBundleKeepsVerifiedClosedStateOnly(t *testing.T) {
+	archive := caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date\n" +
+			"7001,Synthetic Estate,Probate,TRUE,2026-01-02\n" +
+			"7002,Synthetic Appeal,Appellate,false,\n" +
+			"7003,Synthetic Trust,Trusts,MAYBE,02/01/2026\n" +
+			"7004,Synthetic Deed,Probate,,\n"},
+	})
+	bundle := readBundle(t, archive)
+	if len(bundle.Cases) != 4 {
+		t.Fatalf("cases %+v", bundle.Cases)
+	}
+	if !bundle.Cases[0].Closed || bundle.Cases[0].ClosedDate != "2026-01-02" ||
+		bundle.Cases[0].ClosedRejected != "" || bundle.Cases[0].ClosedDateRejected != "" {
+		t.Fatalf("a verified closed row was not kept: %+v", bundle.Cases[0])
+	}
+	if bundle.Cases[1].Closed || bundle.Cases[1].ClosedRejected != "" ||
+		bundle.Cases[1].ClosedDate != "" || bundle.Cases[1].ClosedDateRejected != "" {
+		t.Fatalf("a verified open row with an empty date was altered: %+v", bundle.Cases[1])
+	}
+	if bundle.Cases[2].Closed || bundle.Cases[2].ClosedRejected != "MAYBE" ||
+		bundle.Cases[2].ClosedDate != "" || bundle.Cases[2].ClosedDateRejected != "02/01/2026" {
+		t.Fatalf("an unverifiable lifecycle cell was not kept for review: %+v", bundle.Cases[2])
+	}
+	if bundle.Cases[3].Closed || bundle.Cases[3].ClosedRejected != "" ||
+		bundle.Cases[3].ClosedDate != "" || bundle.Cases[3].ClosedDateRejected != "" {
+		t.Fatalf("an empty lifecycle cell was kept or marked rejected: %+v", bundle.Cases[3])
+	}
+}
+
+// A repeated Case Closed or Closed Date header is ambiguous, like the other
+// mapped matter columns, and fails the read instead of picking one.
+func TestReadCaseBundleRejectsRepeatedClosedColumns(t *testing.T) {
+	for _, member := range [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Case Closed,Case Closed\n7001,Synthetic Estate,TRUE,TRUE\n"},
+		{"cases.csv", "MyCase ID,Case/Matter Name,Closed Date,Closed Date\n7001,Synthetic Estate,2026-01-02,2026-01-03\n"},
+	} {
+		archive := caseZip(t, [][2]string{member})
+		_, err := ReadCaseBundle(context.Background(), archive, archive.Size(), 1<<20)
+		if err == nil || !strings.Contains(err.Error(), "repeats a matter column") {
+			t.Fatalf("%s: err %v", member[0], err)
+		}
+	}
+}
+
 // A quoted field may contain a newline. The record bound must measure the
 // whole logical record, not split it at that embedded newline.
 func TestReadCaseBundleKeepsQuotedEmbeddedNewline(t *testing.T) {

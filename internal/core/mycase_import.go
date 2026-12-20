@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql/driver"
 	"encoding/hex"
 	"mime"
 	"net/http"
@@ -60,11 +61,31 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		return result, domain.Invalid("archive", "The MyCase ZIP has no cases or documents.")
 	}
 	dataset := upload.datasetID
+	// The dataset's advisory lock spans both phases of the import: the matter
+	// transaction below and the document-filing loop further down. A concurrent
+	// upload of the same dataset waits for this import to finish filing before
+	// its own matter phase can read the mapping, so a conflict another upload
+	// persists can never land between this import's two phases.
+	releaseDatasetLock, err := app.lockMyCaseDataset(ctx, dataset)
+	if err != nil {
+		return result, err
+	}
+	defer releaseDatasetLock()
 	mappings, unresolved, err := app.importMyCaseMatters(ctx, p, dataset, bundle.Cases, &result)
 	if err != nil {
 		return result, err
 	}
 	result.FilesSkipped = bundle.Unmatched
+	if myCaseBetweenPhases != nil {
+		myCaseBetweenPhases(ctx, dataset)
+	}
+	// The filing decision re-reads the persisted conflict flag after the matter
+	// transaction and before any document is filed. The dataset lock is still
+	// held, so no other import can change the flag here; the re-read keeps the
+	// decision honest against any writer outside this import path.
+	if err := app.myCaseConflictRefresh(ctx, dataset, mappings, unresolved); err != nil {
+		return result, err
+	}
 	archiveDigest := myCaseDigest(upload.body)
 	// Existing file provenance uses a source token. The digest makes the
 	// operator's dataset label a stable token even if it contains spaces.
@@ -183,9 +204,13 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			if c.OpenDateRejected != "" {
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseOpenDateReason})
 			}
+			closedReason := myCaseClosedReason(c)
 			linked, exists := linkedCases[c.ID]
 			if !exists {
-				if c.OpenDateRejected != "" {
+				if closedReason != "" {
+					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: closedReason})
+				}
+				if c.OpenDateRejected != "" || closedReason != "" {
 					continue
 				}
 				area := byName[c.PracticeArea]
@@ -199,6 +224,11 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 				matter, err := service.CreateMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate})
 				if err != nil {
 					return err
+				}
+				if c.Closed {
+					if _, _, err := service.CloseImportedMatter(ctx, p, matter.ID, c.ClosedDate); err != nil {
+						return err
+					}
 				}
 				if _, err := db.ExecContext(ctx, `INSERT INTO core.mycase_matter_mapping (dataset_id, case_id, matter_id, source_title, source_practice_area, source_opened_on)
 					VALUES ($1, $2, $3, $4, $5, $6)`, dataset, c.ID, matter.ID, c.Title, c.PracticeArea, c.OpenDate); err != nil {
@@ -214,19 +244,48 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 				result.MattersCreated++
 				continue
 			}
-			if myCaseFactsDiffer(c, linked) {
+			conflictReason := closedReason
+			if c.Closed && conflictReason == "" {
+				view, err := service.GetMatter(ctx, p, linkedMatters[c.ID])
+				if err != nil {
+					return err
+				}
+				if view.Matter.Status != practice.StatusClosed {
+					conflictReason = "The MyCase case is closed but the linked Togavsu matter is open. Review the linked matter before importing its documents."
+				}
+			}
+			if conflictReason == "" && myCaseFactsDiffer(c, linked) {
+				conflictReason = "The case details differ from the linked matter. Check the dataset and case ID before importing its documents."
+			}
+			if conflictReason != "" {
 				// The conflict persists for this exact dataset and case: later
 				// uploads keep skipping the case until a matching source row
 				// confirms it. The differing row's facts are never adopted.
 				if !unresolved[c.ID] {
+					// The UPDATE is plain and the flag was read in this
+					// transaction's own scan above, so the audit row records a
+					// transition this transaction actually made. A conditional
+					// UPDATE that could match zero rows would commit an audit
+					// row for a transition that never happened, and the
+					// dataset lock excludes another import from writing the
+					// flag between the scan and this statement. The audit row
+					// joins this transaction, so the flag and its history
+					// commit or roll back together.
 					if _, err := db.ExecContext(ctx, `UPDATE core.mycase_matter_mapping
 						SET case_conflict = TRUE WHERE dataset_id = $1 AND case_id = $2`, dataset, c.ID); err != nil {
+						return err
+					}
+					if _, err := app.Audit.Record(ctx, p, audit.Change{
+						Entity: "mycase_matter_mapping", EntityID: linkedMatters[c.ID], Field: "case_conflict",
+						Old: "false", New: "true",
+						Reason: conflictReason,
+					}); err != nil {
 						return err
 					}
 					unresolved[c.ID] = true
 					delete(mappings, c.ID)
 				}
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case details differ from the linked matter. Check the dataset and case ID before importing its documents."})
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: conflictReason})
 				continue
 			}
 			if unresolved[c.ID] {
@@ -236,9 +295,19 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 					continue
 				}
 				// A matching source row confirms the case and clears the
-				// persisted conflict. The frozen facts stay as they are.
+				// persisted conflict. The frozen facts stay as they are. The
+				// plain UPDATE and this transaction's scan make the audit row
+				// record the clear the transaction actually made, in the same
+				// transaction as the flag.
 				if _, err := db.ExecContext(ctx, `UPDATE core.mycase_matter_mapping
 					SET case_conflict = FALSE WHERE dataset_id = $1 AND case_id = $2`, dataset, c.ID); err != nil {
+					return err
+				}
+				if _, err := app.Audit.Record(ctx, p, audit.Change{
+					Entity: "mycase_matter_mapping", EntityID: linkedMatters[c.ID], Field: "case_conflict",
+					Old: "true", New: "false",
+					Reason: "MyCase import: a case row for " + c.ID + " in dataset " + dataset + " matches the linked matter's source facts",
+				}); err != nil {
 					return err
 				}
 				delete(unresolved, c.ID)
@@ -249,6 +318,97 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 		return nil
 	})
 	return mappings, unresolved, err
+}
+
+// myCaseBetweenPhases, when a test sets it, runs after the matter transaction
+// commits and before documents are filed, while the dataset's advisory lock is
+// still held. Production leaves it nil.
+var myCaseBetweenPhases func(ctx context.Context, dataset string)
+
+// lockMyCaseDataset takes a session advisory lock on one dataset's MyCase
+// import on a connection held for the whole import, spanning the matter
+// transaction and the document-filing loop. A concurrent upload of the same
+// dataset waits for the lock before its own matter phase begins, so a
+// conflict another upload persists can never land between one import's two
+// phases.
+//
+// The deadlock discipline follows keyedPublish: the wait for the lock happens
+// before any transaction begins, and no transaction ever waits on this lock,
+// so a lock wait and another session's transactions cannot form a cycle. The
+// connection runs no other statement while it holds the lock; the import's
+// transactions and queries take their own short-lived pool connections, and
+// the production pool is uncapped. A lock that cannot be released leaves with
+// its connection: closing it ends the session and releases the lock.
+func (app *App) lockMyCaseDataset(ctx context.Context, dataset string) (func(), error) {
+	conn, err := app.Pool.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	lock := "togavsu.mycase_import/" + dataset
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1::text, 0))`, lock); err != nil {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		_ = conn.Close()
+		return nil, err
+	}
+	return func() {
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtextextended($1::text, 0))`, lock); err != nil {
+			// A lock that can't be released leaves with its connection.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		_ = conn.Close()
+	}, nil
+}
+
+// myCaseConflictRefresh re-reads the persisted conflict flag for a dataset
+// after the matter transaction and before documents are filed. A case whose
+// flag reads TRUE drops out of the mappings and joins the unresolved set, so
+// its documents skip with the unresolved reason like any other conflicted
+// case. The dataset lock is held across both phases, so today no writer can
+// change the flag between the two reads; the re-read keeps the filing
+// decision honest against any writer outside the import path.
+func (app *App) myCaseConflictRefresh(ctx context.Context, dataset string, mappings map[string]domain.ID, unresolved map[string]bool) error {
+	if len(mappings) == 0 {
+		return nil
+	}
+	rows, err := app.Pool.QueryContext(ctx, `SELECT case_id, case_conflict
+		FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var caseID string
+		var conflict bool
+		if err := rows.Scan(&caseID, &conflict); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if conflict {
+			if _, ok := mappings[caseID]; ok {
+				delete(mappings, caseID)
+				unresolved[caseID] = true
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	return rows.Close()
+}
+
+// myCaseClosedReason reports a lifecycle the import cannot represent safely.
+func myCaseClosedReason(c portablemycase.CaseRow) string {
+	switch {
+	case c.ClosedRejected != "":
+		return myCaseClosedFlagReason
+	case c.ClosedDateRejected != "":
+		return myCaseClosedDateReason
+	case c.Closed && c.ClosedDate == "":
+		return myCaseClosedCaseReason
+	case !c.Closed && c.ClosedDate != "":
+		return myCaseClosedDateConflictReason
+	}
+	return ""
 }
 
 // myCaseFactsDiffer reports whether a bundle case row states a fact that
@@ -284,4 +444,21 @@ const (
 	// myCaseUnresolvedReason accounts for the skipped documents of a case
 	// whose mapping carries the persisted conflict flag.
 	myCaseUnresolvedReason = "This case stays unresolved because its details differ from the linked matter. A case row matching the matter's source facts confirms it and files its documents."
+	// myCaseClosedFlagReason reports a nonempty Case Closed cell the bundle
+	// reader could not verify as TRUE or FALSE. The import never guesses a
+	// case's lifecycle from it.
+	myCaseClosedFlagReason = "The case's Case Closed cell is not TRUE or FALSE, so the import did not read the case's lifecycle. If the case is new, no matter was created from this row. Correct the cell in cases.csv and import the case again."
+	// myCaseClosedCaseReason reports a case the export states is closed. The
+	// import creates no matter for it: the practice service closes a matter
+	// with its own close record and the close date it stamps at the close, so
+	// the source's Closed Date has nowhere to go.
+	myCaseClosedCaseReason = "The case is closed in the MyCase export but has no closing date. Supply the source Closed Date to import the case and its documents."
+	// myCaseClosedDateReason reports a nonempty Closed Date cell the bundle
+	// reader could not verify as the YYYY-MM-DD date the import accepts. The
+	// import never stands another date in for the cell.
+	myCaseClosedDateReason = "The case's Closed Date is not a YYYY-MM-DD date, so the import did not use it. If the case is new, no matter was created from this row. Correct the date in cases.csv and import the case again."
+	// myCaseClosedDateConflictReason reports a row whose Closed Date cell
+	// states a closed date while Case Closed does not say TRUE. The import
+	// never picks a side of a contradictory lifecycle row.
+	myCaseClosedDateConflictReason = "The case row states a Closed Date while its Case Closed cell does not say TRUE, so the import did not read the case's lifecycle. If the case is new, no matter was created from this row. Correct the row in cases.csv and import the case again."
 )

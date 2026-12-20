@@ -47,6 +47,21 @@ type CaseRow struct {
 	// dropping it and creating a matter with the import date. An absent
 	// cell leaves both fields empty.
 	OpenDateRejected string
+	// Closed is set only when the Case Closed cell verifies as TRUE in any
+	// letter case. An empty or FALSE cell leaves it false, and so does a
+	// cell the reader could not verify.
+	Closed bool
+	// ClosedRejected keeps a nonempty Case Closed cell that is neither TRUE
+	// nor FALSE, so the import reports the cell per case instead of guessing
+	// the case's lifecycle. An absent or verified cell leaves it empty.
+	ClosedRejected string
+	// ClosedDate keeps a nonempty Closed Date cell only when the cell
+	// already is the YYYY-MM-DD date the reader verifies.
+	ClosedDate string
+	// ClosedDateRejected keeps a nonempty Closed Date cell that is not that
+	// date, so the import reports the cell per case instead of silently
+	// dropping it. An absent cell leaves both fields empty.
+	ClosedDateRejected string
 }
 
 type CaseBundle struct {
@@ -275,9 +290,13 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 	titleCol := slices.Index(headers, "Case/Matter Name")
 	areaCol := slices.Index(headers, "Practice Area")
 	openDateCol := slices.Index(headers, "Open Date")
+	closedCol := slices.Index(headers, "Case Closed")
+	closedDateCol := slices.Index(headers, "Closed Date")
 	if (titleCol >= int(0) && slices.Contains(headers[titleCol+1:], "Case/Matter Name")) ||
 		(areaCol >= int(0) && slices.Contains(headers[areaCol+1:], "Practice Area")) ||
-		(openDateCol >= int(0) && slices.Contains(headers[openDateCol+1:], "Open Date")) {
+		(openDateCol >= int(0) && slices.Contains(headers[openDateCol+1:], "Open Date")) ||
+		(closedCol >= int(0) && slices.Contains(headers[closedCol+1:], "Case Closed")) ||
+		(closedDateCol >= int(0) && slices.Contains(headers[closedDateCol+1:], "Closed Date")) {
 		return nil, errors.New("cases.csv repeats a matter column")
 	}
 	var out []CaseRow
@@ -318,6 +337,32 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 					c.OpenDate = opened
 				} else {
 					c.OpenDateRejected = opened
+				}
+			}
+		}
+		if closedCol >= int(0) {
+			// The Case Closed cell verifies against the two literals TRUE and
+			// FALSE in any letter case. Any other nonempty cell is kept as
+			// rejected so the import reports it instead of guessing the
+			// case's lifecycle; an empty cell states nothing and stays zero.
+			cell := strings.TrimSpace(row[closedCol])
+			switch {
+			case cell == "":
+			case strings.EqualFold(cell, "true"):
+				c.Closed = true
+			case !strings.EqualFold(cell, "false"):
+				c.ClosedRejected = cell
+			}
+		}
+		if closedDateCol >= int(0) {
+			// The Closed Date cell follows the Open Date rule: keep a plain
+			// YYYY-MM-DD date, keep a rejected nonempty cell separately, and
+			// never reformat or guess another form.
+			if closed := strings.TrimSpace(row[closedDateCol]); closed != "" {
+				if _, err := time.Parse("2006-01-02", closed); err == nil {
+					c.ClosedDate = closed
+				} else {
+					c.ClosedDateRejected = closed
 				}
 			}
 		}

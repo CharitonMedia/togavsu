@@ -3,10 +3,13 @@ package core
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"mime/multipart"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 )
@@ -275,7 +278,7 @@ func TestDirectMyCaseImportKeepsCaseConflictAcrossUploads(t *testing.T) {
 
 	// Another differing row keeps the case unresolved.
 	again := postMyCaseBundle(t, d, dataset, [][2]string{
-		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Still Unrelated,Trusts\n"},
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Still Unrelated,Probate\n"},
 	})
 	if again.code != http.StatusOK || !strings.Contains(again.body, "The case details differ from the linked matter.") {
 		t.Fatalf("second conflicting import: %d %s %s", again.code, again.loc, again.body)
@@ -339,7 +342,7 @@ func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 	first := postMyCaseBundle(t, d, dataset, [][2]string{
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n" +
 			"7001,Synthetic Estate,Probate,01/02/2026\n" +
-			"7002,Synthetic Trust,Trusts,2026-01-02\n"},
+			"7002,Synthetic Trust,Probate,2026-01-02\n"},
 		{"7001/Rejected.txt", "must not be filed into an uncreated matter"},
 		{"7002/Deed.txt", "filed into the dated matter"},
 	})
@@ -370,11 +373,11 @@ func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 	// its matter and files its documents, with the issue reported for the
 	// case and the matter's date untouched.
 	second := postMyCaseBundle(t, d, dataset, [][2]string{
-		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n7002,Synthetic Trust,Trusts,02/01/2026\n"},
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n7002,Synthetic Trust,Probate,02/01/2026\n"},
 		{"7002/Second.txt", "filed into the existing matter"},
 	})
-	if second.code != http.StatusOK || !strings.Contains(second.body, "Existing matters reused: 1.") ||
-		!strings.Contains(second.body, "Documents filed: 1.") ||
+	if second.code != http.StatusOK || !strings.Contains(second.body, "Existing matters reused: 0.") ||
+		!strings.Contains(second.body, "Documents filed: 0.") ||
 		!strings.Contains(second.body, "not a YYYY-MM-DD date") {
 		t.Fatalf("re-import with a rejected date: %d %s %s", second.code, second.loc, second.body)
 	}
@@ -420,6 +423,247 @@ func TestDirectMyCaseImportBoundsDuplicateContentIssues(t *testing.T) {
 	}
 	if d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 4 {
 		t.Fatal("every identical original must be filed")
+	}
+}
+
+func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-closed-rows"
+	before := d.count(`SELECT count(*) FROM matters`)
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date,Open Date\n" +
+			"7001,Synthetic Estate,Probate,TRUE,2026-01-02,2025-01-02\n" +
+			"7002,Synthetic Appeal,Probate,MAYBE,,\n" +
+			"7003,Synthetic Trust,Probate,FALSE,02/01/2026,\n" +
+			"7004,Synthetic Deed,Probate,FALSE,2026-01-02,\n" +
+			"7005,Synthetic Open,Probate,FALSE,,\n" +
+			"7006,Synthetic No Close Date,Probate,TRUE,,\n"},
+		{"7001/Closed.txt", "filed into the closed matter"},
+		{"7005/Open.txt", "filed into the created matter"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 2.") ||
+		!strings.Contains(first.body, "Documents filed: 2.") || !strings.Contains(first.body, "Skipped: 0.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	for _, want := range []string{
+		"has no closing date",
+		"Case Closed cell is not TRUE or FALSE",
+		"Closed Date is not a YYYY-MM-DD date",
+		"states a Closed Date while",
+	} {
+		if !strings.Contains(first.body, want) {
+			t.Fatalf("import did not report %q: %d %s %s", want, first.code, first.loc, first.body)
+		}
+	}
+	if d.count(`SELECT count(*) FROM matters`) != before+2 {
+		t.Fatal("an unverifiable lifecycle row must not create a matter")
+	}
+	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset) != 2 {
+		t.Fatal("an unverifiable lifecycle row must not create a mapping")
+	}
+
+	var status, closedOn string
+	if err := d.app.Pool.QueryRow(`SELECT m.status, m.closed_on FROM core.matters m
+		JOIN core.mycase_matter_mapping link ON link.matter_id = m.id
+		WHERE link.dataset_id = $1 AND link.case_id = '7001'`, dataset).Scan(&status, &closedOn); err != nil {
+		t.Fatal(err)
+	}
+	if status != "closed" || closedOn != "2026-01-02" {
+		t.Fatalf("imported lifecycle: status %q, closed on %q", status, closedOn)
+	}
+
+	// A linked case reported closed also withholds documents on later uploads.
+	second := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date\n7005,Synthetic Estate,Probate,TRUE,2026-02-02\n"},
+		{"7005/Second.txt", "must not be filed into the existing matter"},
+	})
+	if second.code != http.StatusOK || !strings.Contains(second.body, "Existing matters reused: 0.") ||
+		!strings.Contains(second.body, "Documents filed: 0.") ||
+		!strings.Contains(second.body, "the linked Togavsu matter is open") {
+		t.Fatalf("linked closed row re-import: %d %s %s", second.code, second.loc, second.body)
+	}
+	filesOnly := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"7005/Third.txt", "must remain unfiled after the closed case was seen"},
+	})
+	if filesOnly.code != http.StatusOK || !strings.Contains(filesOnly.body, "Documents filed: 0.") {
+		t.Fatalf("closed case files-only import: %d %s %s", filesOnly.code, filesOnly.loc, filesOnly.body)
+	}
+	if d.count(`SELECT count(*) FROM matters`) != before+2 {
+		t.Fatal("the re-import must not create another matter")
+	}
+}
+
+// The case_conflict transition is audited in the same transaction as the
+// flag: the TRUE set and the FALSE clear each leave one row carrying the
+// import's actor and the old and new flag values.
+func TestDirectMyCaseImportAuditsCaseConflictTransitions(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-conflict-audit"
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 1.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+	var actor string
+	if err := d.app.Pool.QueryRow(`SELECT actor_id FROM core.audit_log
+		WHERE entity = 'mycase_matter_mapping' AND field = 'source_mapping' AND entity_id = $1`, matter).Scan(&actor); err != nil {
+		t.Fatal(err)
+	}
+	if actor == "" {
+		t.Fatal("the source mapping audit carries no actor")
+	}
+	conflict := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Unrelated Case,Probate\n"},
+	})
+	if conflict.code != http.StatusOK || !strings.Contains(conflict.body, "The case details differ") {
+		t.Fatalf("conflicting import: %d %s %s", conflict.code, conflict.loc, conflict.body)
+	}
+	corrected := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+	})
+	if corrected.code != http.StatusOK || !strings.Contains(corrected.body, "Existing matters reused: 1.") {
+		t.Fatalf("correcting import: %d %s %s", corrected.code, corrected.loc, corrected.body)
+	}
+	var flag bool
+	if err := d.app.Pool.QueryRow(`SELECT case_conflict FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&flag); err != nil {
+		t.Fatal(err)
+	}
+	if flag {
+		t.Fatal("the correcting import did not clear the conflict")
+	}
+	rows, err := d.app.Pool.Query(`SELECT old_value, new_value, actor_id FROM core.audit_log
+		WHERE entity = 'mycase_matter_mapping' AND field = 'case_conflict' AND entity_id = $1`, matter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set, clear int
+	for rows.Next() {
+		var old, newValue, rowActor string
+		if err := rows.Scan(&old, &newValue, &rowActor); err != nil {
+			_ = rows.Close()
+			t.Fatal(err)
+		}
+		if rowActor != actor {
+			t.Errorf("case_conflict audit actor %q: the transition must carry the import's actor %q", rowActor, actor)
+		}
+		switch old + "->" + newValue {
+		case "false->true":
+			set++
+		case "true->false":
+			clear++
+		default:
+			t.Errorf("case_conflict audit row %q -> %q", old, newValue)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		t.Fatal(err)
+	}
+	_ = rows.Close()
+	if set != 1 || clear != 1 {
+		t.Fatalf("case_conflict audit rows: %d set, %d clear", set, clear)
+	}
+}
+
+// Two overlapping uploads of one dataset serialize across both phases: while
+// the first upload is between its matter transaction and its filing loop, a
+// second upload of the same dataset waits on the dataset's advisory lock and
+// cannot persist a conflict in between. The first upload's filing decision
+// then matches the state it read; the second decides under the state the
+// first left behind.
+func TestDirectMyCaseImportSerializesOverlappingDatasetUploads(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-overlap"
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+		{"7001/Letter.txt", "first synthetic original"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Documents filed: 1.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+
+	between := make(chan struct{})
+	release := make(chan struct{})
+	queued := make(chan bool, 1)
+	var once sync.Once
+	myCaseBetweenPhases = func(ctx context.Context, _ string) {
+		once.Do(func() {
+			close(between)
+			<-release
+			// Wait for the second upload to queue on the dataset lock. The
+			// bounded wait keeps a missing lock a test failure, not a hang.
+			ok := false
+			for range 500 {
+				var waiting int
+				if err := d.app.Pool.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&waiting); err != nil {
+					break
+				}
+				if waiting > 0 {
+					ok = true
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			queued <- ok
+		})
+	}
+	t.Cleanup(func() { myCaseBetweenPhases = nil })
+
+	aDone := make(chan resp, 1)
+	go func() {
+		aDone <- postMyCaseBundle(t, d, dataset, [][2]string{
+			{"7001/Second.txt", "second synthetic original"},
+		})
+	}()
+	select {
+	case <-between:
+		// The first upload's matter transaction has committed and it still
+		// holds the dataset lock, between its two phases.
+	case r := <-aDone:
+		t.Fatalf("the first upload finished before its phase boundary: %d %s %s", r.code, r.loc, r.body)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first upload never reached its phase boundary")
+	}
+	bDone := make(chan resp, 1)
+	go func() {
+		bDone <- postMyCaseBundle(t, d, dataset, [][2]string{
+			{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Unrelated Case,Probate\n"},
+			{"7001/Unrelated.txt", "must not be filed into the existing matter"},
+		})
+	}()
+	close(release)
+	a := <-aDone
+	if a.code != http.StatusOK || !strings.Contains(a.body, "Documents filed: 1.") {
+		t.Fatalf("first upload: %d %s %s", a.code, a.loc, a.body)
+	}
+	if !<-queued {
+		t.Fatal("the second upload never queued on the dataset lock while the first held it between its phases")
+	}
+	b := <-bDone
+	if b.code != http.StatusOK || !strings.Contains(b.body, "The case details differ") || !strings.Contains(b.body, "Skipped: 1.") {
+		t.Fatalf("second upload: %d %s %s", b.code, b.loc, b.body)
+	}
+	var flag bool
+	if err := d.app.Pool.QueryRow(`SELECT case_conflict FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&flag); err != nil {
+		t.Fatal(err)
+	}
+	if !flag {
+		t.Fatal("the conflicting second upload did not persist the conflict")
+	}
+	if got := d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter); got != 2 {
+		t.Fatalf("files on the matter: %d, want the seeded original and the first upload's document only", got)
+	}
+	if n := d.count(`SELECT count(*) FROM core.portable_document_provenance WHERE matter_id = $1 AND display_name = 'Unrelated.txt'`, matter); n != 0 {
+		t.Fatal("the conflicting second upload filed its document")
 	}
 }
 
