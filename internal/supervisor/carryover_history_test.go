@@ -304,6 +304,57 @@ func TestCarryMyCaseMappingImmutableChangeAndPostRestoreConflictAreRefused(t *te
 	}
 }
 
+func carryBlockedMapping(key, dataset string) CarryItem {
+	return CarryItem{Key: key, Table: "core.mycase_matter_mapping", RecordID: dataset + "|case-1",
+		History: true, Mirror: true, Op: CarryChanged, KeyColumns: []string{"dataset_id", "case_id"},
+		Fields:          []string{"case_conflict"},
+		SavedColumns:    []string{"dataset_id", "case_id", "matter_id", "case_conflict"},
+		Saved:           []string{dataset, "case-1", "m1", "t"},
+		RestoredColumns: []string{"dataset_id", "case_id", "matter_id", "case_conflict"},
+		Restored:        []string{dataset, "case-1", "m1", "f"}}
+}
+
+func TestCarryConflictRestoreComesBackWithItsMatter(t *testing.T) {
+	matter := CarryItem{Key: "matter", Table: "core.practice_records", Kind: "matter", RecordID: "m1", Op: CarryChanged}
+	mapping := carryBlockedMapping("mapping", "dataset")
+	evals := []carryEval{
+		{item: matter, base: CarryPending, status: CarryPending},
+		{item: mapping, base: CarryPending, status: CarryPending},
+	}
+	protectPortableImportReservations(evals)
+	if evals[0].status != CarryPending || evals[1].status != CarryPending {
+		t.Fatalf("the saved blocked state must come back with its matter: %s (%s), %s (%s)",
+			evals[0].status, evals[0].reason, evals[1].status, evals[1].reason)
+	}
+	seen := map[string]bool{matter.Key: true}
+	with := carryHistoryWith(evals, []*carryEval{&evals[0]}, nil, seen, nil, nil, false, false)
+	if len(with) != 1 || with[0].item.Key != mapping.Key || !seen[mapping.Key] {
+		t.Fatalf("selecting the matter did not bring back its blocked mapping: %+v", with)
+	}
+}
+
+func TestCarryConflictRestoreComesBackWithItsFile(t *testing.T) {
+	const dataset = "synthetic mycase dataset"
+	sum := sha256.Sum256([]byte(dataset))
+	digest := hex.EncodeToString(sum[:])
+	evals := []carryEval{
+		{item: CarryItem{Key: "file", Table: "core.files", RecordID: "file-1", Op: CarryAdded}, base: CarryPending, status: CarryPending},
+		{item: CarryItem{Key: "file-receipt", Table: "core.portable_document_provenance", History: true, Mirror: true,
+			Op: CarryAdded, SavedColumns: []string{"file_id", "source_system", "dataset_id", "matter_id"},
+			Saved: []string{"file-1", "mycase", digest, "m1"}}, base: CarryPending, status: CarryPending},
+		{item: carryBlockedMapping("mapping", dataset), base: CarryPending, status: CarryPending},
+	}
+	protectPortableImportReservations(evals)
+	if evals[2].status != CarryPending {
+		t.Fatalf("the saved blocked state was refused: %s (%s)", evals[2].status, evals[2].reason)
+	}
+	seen := map[string]bool{"file": true}
+	with := carryHistoryWith(evals, []*carryEval{&evals[0]}, nil, seen, nil, nil, false, false)
+	if len(with) != 2 || !seen["file-receipt"] || !seen["mapping"] {
+		t.Fatalf("selecting the file did not bring back its receipt and blocked mapping: %+v", with)
+	}
+}
+
 func TestCarryImportedMatterIncludesItsMappingAndRefusesAConflictingReservation(t *testing.T) {
 	const table = "core.mycase_matter_mapping"
 	saved := CarryData{

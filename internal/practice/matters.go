@@ -280,6 +280,9 @@ func (s *Service) closeMatter(ctx context.Context, p domain.Principal, id domain
 	if err != nil {
 		return domain.Matter{}, CloseRecord{}, missing(err, "matter")
 	}
+	if closedOn != "" && (prev.OpenedOn == "" || !validDate(prev.OpenedOn) || closedOn < prev.OpenedOn) {
+		return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "The matter's opening date must be a valid date at or before the source closing date.")
+	}
 	if prev.Status == StatusClosed {
 		return domain.Matter{}, CloseRecord{}, domain.Conflict("matter is already closed")
 	}

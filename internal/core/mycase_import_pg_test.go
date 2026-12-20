@@ -333,8 +333,9 @@ func TestDirectMyCaseImportKeepsCaseConflictAcrossUploads(t *testing.T) {
 
 // A nonempty Open Date outside YYYY-MM-DD is reported per case and creates no
 // matter from that row: the import never stands the import date in for the
-// source's date. An existing matter still reuses with the issue reported, and
-// a valid or absent date behaves as before.
+// source's date. A mapped case whose new row carries the rejected date
+// withholds its documents on that upload, and a valid or absent date behaves
+// as before.
 func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	const dataset = "synthetic-rejected-opendate"
@@ -369,17 +370,26 @@ func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 		t.Fatalf("opened_on %q: the dated matter lost its source date", opened)
 	}
 
-	// An existing case whose new row carries a rejected date still reuses
-	// its matter and files its documents, with the issue reported for the
-	// case and the matter's date untouched.
+	// An existing case whose new row carries a rejected date withholds its
+	// documents on that upload: the matter is not reused and the file stays
+	// out, with the issue reported for the case and the matter's date
+	// untouched. The row contradicts no frozen fact, so it does not set the
+	// persisted conflict either.
 	second := postMyCaseBundle(t, d, dataset, [][2]string{
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n7002,Synthetic Trust,Probate,02/01/2026\n"},
-		{"7002/Second.txt", "filed into the existing matter"},
+		{"7002/Second.txt", "must not be filed while the row's date is unverifiable"},
 	})
 	if second.code != http.StatusOK || !strings.Contains(second.body, "Existing matters reused: 0.") ||
-		!strings.Contains(second.body, "Documents filed: 0.") ||
+		!strings.Contains(second.body, "Documents filed: 0.") || !strings.Contains(second.body, "Skipped: 1.") ||
 		!strings.Contains(second.body, "not a YYYY-MM-DD date") {
 		t.Fatalf("re-import with a rejected date: %d %s %s", second.code, second.loc, second.body)
+	}
+	var flag bool
+	if err := d.app.Pool.QueryRow(`SELECT case_conflict FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7002'`, dataset).Scan(&flag); err != nil {
+		t.Fatal(err)
+	}
+	if flag {
+		t.Fatal("a rejected date row must not set the persisted conflict")
 	}
 	if err := d.app.Pool.QueryRow(`SELECT opened_on FROM matters WHERE id = $1`, matter).Scan(&opened); err != nil {
 		t.Fatal(err)
@@ -389,6 +399,17 @@ func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 	}
 	if d.count(`SELECT count(*) FROM matters`) != before+1 {
 		t.Fatal("the re-import must not create another matter")
+	}
+
+	// The withheld upload leaves no persisted conflict behind: a later row
+	// with a verifiable date still reuses the matter and files its documents.
+	third := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n7002,Synthetic Trust,Probate,2026-01-02\n"},
+		{"7002/Third.txt", "filed once the row states a verifiable date"},
+	})
+	if third.code != http.StatusOK || !strings.Contains(third.body, "Existing matters reused: 1.") ||
+		!strings.Contains(third.body, "Documents filed: 1.") {
+		t.Fatalf("re-import with a verifiable date: %d %s %s", third.code, third.loc, third.body)
 	}
 }
 
@@ -490,6 +511,223 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 	}
 	if d.count(`SELECT count(*) FROM matters`) != before+2 {
 		t.Fatal("the re-import must not create another matter")
+	}
+}
+
+// The source case's closure state and date freeze with the mapping, the
+// same as the other source facts. An identical export still replays after a
+// local matter edit; a row whose closure state or date differs from the
+// frozen facts conflicts and withholds its documents; a matching row
+// confirms. A differing row's facts are never adopted.
+func TestDirectMyCaseImportFreezesSourceClosure(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-frozen-closure"
+	const closedRow = "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date,Open Date\n" +
+		"7001,Synthetic Estate,Probate,TRUE,2026-01-02,2025-01-02\n"
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", closedRow},
+		{"7001/Closed.txt", "filed into the closed matter"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 1.") ||
+		!strings.Contains(first.body, "Documents filed: 1.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+	var closed *bool
+	var closedOn string
+	if err := d.app.Pool.QueryRow(`SELECT source_closed, source_closed_on FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&closed, &closedOn); err != nil {
+		t.Fatal(err)
+	}
+	if closed == nil || !*closed || closedOn != "2026-01-02" {
+		t.Fatalf("frozen closure %v %q: the mapping did not freeze the source lifecycle", closed, closedOn)
+	}
+
+	// A local edit to the matter does not change the frozen source facts:
+	// the identical export still replays and files its new document.
+	if _, err := d.app.Pool.Exec(`UPDATE core.matters SET name = 'Renamed locally' WHERE id = $1`, matter); err != nil {
+		t.Fatal(err)
+	}
+	replay := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", closedRow},
+		{"7001/Second.txt", "filed on the replay"},
+	})
+	if replay.code != http.StatusOK || !strings.Contains(replay.body, "Existing matters reused: 1.") ||
+		!strings.Contains(replay.body, "Documents filed: 1.") {
+		t.Fatalf("replay after a local edit: %d %s %s", replay.code, replay.loc, replay.body)
+	}
+
+	// A row whose Closed Date differs from the frozen date conflicts and
+	// withholds its documents; the frozen facts are never adopted.
+	differing := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date,Open Date\n" +
+			"7001,Synthetic Estate,Probate,TRUE,2026-06-06,2025-01-02\n"},
+		{"7001/Different.txt", "must not be filed while the closure date differs"},
+	})
+	if differing.code != http.StatusOK || !strings.Contains(differing.body, "The case details differ from the linked matter.") ||
+		!strings.Contains(differing.body, "Existing matters reused: 0.") || !strings.Contains(differing.body, "Documents filed: 0.") {
+		t.Fatalf("differing closure date: %d %s %s", differing.code, differing.loc, differing.body)
+	}
+	if got := d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter); got != 2 {
+		t.Fatalf("files on the matter: %d, want the two filed originals only", got)
+	}
+
+	omitted := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n7001,Synthetic Estate,Probate,2025-01-02\n"},
+		{"7001/Omitted.txt", "must not be filed without the frozen closure facts"},
+	})
+	if omitted.code != http.StatusOK || !strings.Contains(omitted.body, "Documents filed: 0.") {
+		t.Fatalf("omitted closure facts: %d %s %s", omitted.code, omitted.loc, omitted.body)
+	}
+
+	// The identical export matches the frozen lifecycle again: the case is
+	// confirmed and this import's document is filed.
+	corrected := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", closedRow},
+		{"7001/Third.txt", "filed once the row matches the frozen lifecycle"},
+	})
+	if corrected.code != http.StatusOK || !strings.Contains(corrected.body, "Existing matters reused: 1.") ||
+		!strings.Contains(corrected.body, "Documents filed: 1.") {
+		t.Fatalf("confirming import: %d %s %s", corrected.code, corrected.loc, corrected.body)
+	}
+	var keptOn string
+	if err := d.app.Pool.QueryRow(`SELECT source_closed_on FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&keptOn); err != nil {
+		t.Fatal(err)
+	}
+	if keptOn != "2026-01-02" {
+		t.Fatalf("frozen closed date %q: the differing row was adopted", keptOn)
+	}
+}
+
+// An explicitly supplied FALSE closure state freezes like TRUE: a later row
+// stating the opposite lifecycle contradicts the frozen fact and withholds
+// its documents. A row that omits the cell states nothing: it neither
+// conflicts with a frozen FALSE nor changes an unblocked mapping. A mapping
+// that froze no state is not compared against a stating row.
+func TestDirectMyCaseImportDistinguishesOmittedFromFalseClosure(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-false-closure"
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed\n" +
+			"7001,Synthetic Estate,Probate,FALSE\n" +
+			"7002,Synthetic Appeal,Probate,\n"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 2.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	var falseState *bool
+	var falseOn string
+	if err := d.app.Pool.QueryRow(`SELECT source_closed, source_closed_on FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&falseState, &falseOn); err != nil {
+		t.Fatal(err)
+	}
+	if falseState == nil || *falseState || falseOn != "" {
+		t.Fatalf("frozen closure %v %q: an explicit FALSE cell must freeze FALSE", falseState, falseOn)
+	}
+	var omitted *bool
+	if err := d.app.Pool.QueryRow(`SELECT source_closed FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7002'`, dataset).Scan(&omitted); err != nil {
+		t.Fatal(err)
+	}
+	if omitted != nil {
+		t.Fatalf("frozen closure %v: an omitted cell must freeze nothing", *omitted)
+	}
+
+	// 7001's matter is closed locally so the lifecycle conflict below comes
+	// from the frozen state, not from the matter's live status.
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.app.Pool.Exec(`UPDATE core.matters SET status = 'closed', closed_on = '2026-01-02' WHERE id = $1`, matter); err != nil {
+		t.Fatal(err)
+	}
+	todo := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date\n" +
+			"7001,Synthetic Estate,Probate,TRUE,2026-01-02\n"},
+		{"7001/Closed.txt", "must not be filed while the lifecycle differs"},
+	})
+	if todo.code != http.StatusOK || !strings.Contains(todo.body, "The case details differ from the linked matter.") ||
+		!strings.Contains(todo.body, "Existing matters reused: 0.") || !strings.Contains(todo.body, "Documents filed: 0.") {
+		t.Fatalf("contradicting closure row: %d %s %s", todo.code, todo.loc, todo.body)
+	}
+
+	// A row restating the frozen FALSE confirms the case and files.
+	restated := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed\n" +
+			"7001,Synthetic Estate,Probate,FALSE\n"},
+		{"7001/Open.txt", "filed once the row matches the frozen lifecycle"},
+	})
+	if restated.code != http.StatusOK || !strings.Contains(restated.body, "Existing matters reused: 1.") ||
+		!strings.Contains(restated.body, "Documents filed: 1.") {
+		t.Fatalf("restating import: %d %s %s", restated.code, restated.loc, restated.body)
+	}
+
+	// An omitted cell states nothing: it neither conflicts with the frozen
+	// FALSE nor withholds documents.
+	omitting := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n" +
+			"7001,Synthetic Estate,Probate\n"},
+		{"7001/Again.txt", "filed although the row omits the lifecycle cell"},
+	})
+	if omitting.code != http.StatusOK || !strings.Contains(omitting.body, "Existing matters reused: 1.") ||
+		!strings.Contains(omitting.body, "Documents filed: 1.") ||
+		strings.Contains(omitting.body, "case details differ") {
+		t.Fatalf("omitting import: %d %s %s", omitting.code, omitting.loc, omitting.body)
+	}
+
+	// 7002 froze no lifecycle state: a later FALSE row is not a comparison.
+	stating := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed\n" +
+			"7002,Synthetic Appeal,Probate,FALSE\n"},
+		{"7002/Letter.txt", "filed although the frozen state is empty"},
+	})
+	if stating.code != http.StatusOK || !strings.Contains(stating.body, "Existing matters reused: 1.") ||
+		!strings.Contains(stating.body, "Documents filed: 1.") {
+		t.Fatalf("stating import: %d %s %s", stating.code, stating.loc, stating.body)
+	}
+}
+
+// A closed case row needs the source's own timeline: the import never opens
+// a closed historical matter on the import date, and never records a close
+// before the opening. Such a row creates no matter and reports per case; a
+// sibling with a verifiable timeline still imports.
+func TestDirectMyCaseImportSkipsClosedRowsWithoutValidTimeline(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-closed-timeline"
+	before := d.count(`SELECT count(*) FROM matters`)
+	r := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date,Open Date\n" +
+			"7001,Synthetic Estate,Probate,TRUE,2026-01-02,\n" +
+			"7002,Synthetic Appeal,Probate,TRUE,2020-01-02,2021-01-02\n" +
+			"7003,Synthetic Trust,Probate,FALSE,,2026-01-02\n"},
+		{"7001/Closed.txt", "must not be filed into an uncreated matter"},
+		{"7002/Closed.txt", "must not be filed into an uncreated matter"},
+		{"7003/Open.txt", "filed into the open matter"},
+	})
+	if r.code != http.StatusOK || !strings.Contains(r.body, "Matters created: 1.") ||
+		!strings.Contains(r.body, "Documents filed: 1.") || !strings.Contains(r.body, "Skipped: 2.") {
+		t.Fatalf("import: %d %s %s", r.code, r.loc, r.body)
+	}
+	for _, want := range []string{"has no Open Date", "before its Open Date"} {
+		if !strings.Contains(r.body, want) {
+			t.Fatalf("import did not report %q: %d %s %s", want, r.code, r.loc, r.body)
+		}
+	}
+	if d.count(`SELECT count(*) FROM matters`) != before+1 {
+		t.Fatal("a closed row without a verifiable timeline must not create a matter")
+	}
+	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset) != 1 {
+		t.Fatal("a closed row without a verifiable timeline must not create a mapping")
+	}
+	var status string
+	if err := d.app.Pool.QueryRow(`SELECT m.status FROM core.matters m
+		JOIN core.mycase_matter_mapping link ON link.matter_id = m.id
+		WHERE link.dataset_id = $1 AND link.case_id = '7003'`, dataset).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "open" {
+		t.Fatalf("sibling matter status %q", status)
 	}
 }
 

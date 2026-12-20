@@ -51,6 +51,11 @@ type CaseRow struct {
 	// letter case. An empty or FALSE cell leaves it false, and so does a
 	// cell the reader could not verify.
 	Closed bool
+	// ClosedStated is set when the Case Closed cell verified as TRUE or
+	// FALSE, so the row states the case's lifecycle. An empty cell, a
+	// rejected cell, and an absent column leave it false: the row states
+	// nothing, which is not the same as a cell that says FALSE.
+	ClosedStated bool
 	// ClosedRejected keeps a nonempty Case Closed cell that is neither TRUE
 	// nor FALSE, so the import reports the cell per case instead of guessing
 	// the case's lifecycle. An absent or verified cell leaves it empty.
@@ -342,16 +347,20 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 		}
 		if closedCol >= int(0) {
 			// The Case Closed cell verifies against the two literals TRUE and
-			// FALSE in any letter case. Any other nonempty cell is kept as
-			// rejected so the import reports it instead of guessing the
-			// case's lifecycle; an empty cell states nothing and stays zero.
+			// FALSE in any letter case; a verified cell states the lifecycle
+			// (ClosedStated). Any other nonempty cell is kept as rejected so
+			// the import reports it instead of guessing the case's lifecycle;
+			// an empty cell states nothing and stays zero.
 			cell := strings.TrimSpace(row[closedCol])
 			switch {
 			case cell == "":
 			case strings.EqualFold(cell, "true"):
 				c.Closed = true
+				c.ClosedStated = true
 			case !strings.EqualFold(cell, "false"):
 				c.ClosedRejected = cell
+			default:
+				c.ClosedStated = true
 			}
 		}
 		if closedDateCol >= int(0) {
