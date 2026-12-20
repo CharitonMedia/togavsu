@@ -7,6 +7,12 @@ CREATE TABLE portable_installation_identity (
   provisional BOOLEAN NOT NULL DEFAULT FALSE
 );
 
+-- Every accepted overlapping namespace remains part of this database's
+-- evidence history after another restore, even on a new staging volume.
+CREATE TABLE portable_installation_alias (
+  installation_id TEXT PRIMARY KEY CHECK (octet_length(installation_id) BETWEEN 1 AND 255)
+);
+
 -- Preserve recovered audit rows for history without treating them as staged
 -- import authority in the dataset restored from the backup.
 CREATE TABLE portable_recovered_audit (
@@ -69,4 +75,5 @@ DROP INDEX portable_contact_provenance_original;
 DROP INDEX IF EXISTS portable_document_provenance_dataset_source;
 DROP INDEX IF EXISTS portable_contact_provenance_dataset_source;
 DROP TABLE portable_recovered_audit;
+DROP TABLE portable_installation_alias;
 DROP TABLE portable_installation_identity;

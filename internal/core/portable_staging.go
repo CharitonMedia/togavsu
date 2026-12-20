@@ -299,6 +299,10 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 			return nil, err
 		}
 	}
+	if _, err := app.Pool.ExecContext(ctx, `INSERT INTO core.portable_installation_alias (installation_id)
+		SELECT $1::text UNION SELECT $2::text WHERE $2 <> '' ON CONFLICT DO NOTHING`, repo.InstallationID(), candidate); err != nil {
+		return nil, err
+	}
 	return openPortableReviewNamespace(app, durable, repo, app.portableStaging)
 }
 

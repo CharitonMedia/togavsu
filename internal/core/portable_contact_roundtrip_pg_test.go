@@ -218,8 +218,25 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if !ok || overlapScope.Owner != wantInstallID || !recoveredOverlap.installOwned(overlapScope) {
 		t.Fatal("recorded namespace did not recover the owned encrypted upload")
 	}
+	const extraNamespace = "third-volume-namespace"
+	if err := os.WriteFile(legacyPath, []byte(extraNamespace+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	extraOverlap, err := openPortableOverlap(ctx, replacement, replacement.Store, dest.cfg.DataDir, dest.cfg.Key)
+	if err != nil || extraOverlap == nil || extraOverlap.repo().InstallationID() != extraNamespace {
+		t.Fatalf("open the additional volume namespace: %v", err)
+	}
+	extraProfile := portableimport.Profile{FirmID: extraNamespace, ID: "third-volume-profile", Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset}
+	if err := extraOverlap.source().RegisterProfile(ctx, actor, extraProfile); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	extraProfile.FirmID = replacement.PortableStaging().InstallationID()
+	extraProfile.DatasetID = "changed-dataset"
+	if err := replacement.PortableSource().RegisterProfile(ctx, actor, extraProfile); !errors.Is(err, portablesource.ErrConflict) {
+		t.Fatalf("the previously accepted namespace disappeared with its identity file: %v", err)
 	}
 	overlapPage := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+overlapJob, nil)
 	overlapApproval := approveAllContacts(t, dest.admin, overlapJob, overlapPage.body)
@@ -551,6 +568,21 @@ func TestPortableContactRoundTrip(t *testing.T) {
 				Meta: domain.Meta{ID: newStart}, Entity: "restore", EntityID: "modern-backup", Field: "started", OldValue: classifiedRestoreStart,
 			}); err != nil {
 				t.Fatal(err)
+			}
+		} else {
+			// A later refused admission must not hide the earlier drain.
+			for i, phase := range []string{"schedule_requested", "started", "did_not_start"} {
+				id, err := domain.NewID()
+				if err != nil {
+					t.Fatal(err)
+				}
+				row := domain.AuditEntry{
+					Meta: domain.Meta{ID: id, CreatedAt: time.Now().Add(time.Duration(i) * time.Second)}, ActorID: sourceAdmin.UserID,
+					Entity: "restore", EntityID: "refused-backup", Field: phase,
+				}
+				if err := drainJournal.keepRestoreRow(ctx, row); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		if err := drainJournal.classifyLegacyPortableAudit(ctx); err != nil {

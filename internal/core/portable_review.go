@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablemycase"
@@ -55,12 +57,14 @@ func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, jo
 		}
 	}
 	if a.app.Pool != nil && a.app.Store != nil && a.app.portableOverlapPrimary == nil {
-		var primary, candidate string
-		err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id, legacy_candidate FROM core.portable_installation_identity WHERE singleton`).Scan(&primary, &candidate)
+		if scope, ok := a.ownedScope(ctx, p, job); ok && a.installOwned(scope) {
+			return a
+		}
+		namespaces, err := portableAuditNamespaces(ctx, a.app.Pool)
 		if err != nil {
 			return a
 		}
-		for _, id := range []string{primary, candidate} {
+		for _, id := range namespaces {
 			if id == "" || id == a.repo().InstallationID() {
 				continue
 			}
@@ -110,14 +114,46 @@ func (a *portableReviewAdmin) lockOverlapEvidence(ctx context.Context) (func(), 
 	return a.lockUpload(ctx, portableimport.Scope{Owner: "portable-import-overlap", Job: "evidence"})
 }
 
-// The saved candidate can still have audit history after its volume is gone.
-func (a *portableReviewAdmin) evidenceAuditNamespaces(ctx context.Context) (local, peer, candidate, primary string, err error) {
-	local = a.repo().InstallationID()
-	if repo := a.overlapPeer(); repo != nil {
-		peer = repo.InstallationID()
+// A namespace can still have active audit history after its volume is gone.
+const portableNamespaceQuery = `SELECT installation_id FROM core.portable_installation_identity
+	UNION SELECT legacy_candidate FROM core.portable_installation_identity WHERE legacy_candidate <> ''
+	UNION SELECT installation_id FROM core.portable_installation_alias`
+
+func portableAuditNamespaces(ctx context.Context, pool *sql.DB) ([]string, error) {
+	rows, err := pool.QueryContext(ctx, portableNamespaceQuery)
+	if err != nil {
+		return nil, err
 	}
-	err = a.app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate, installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&candidate, &primary)
-	return local, peer, candidate, primary, err
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		names = append(names, id)
+	}
+	return names, rows.Err()
+}
+
+func (a *portableReviewAdmin) evidencePublicationRows(ctx context.Context, reference string) (*sql.Rows, error) {
+	names, err := portableAuditNamespaces(ctx, a.app.Pool)
+	if err != nil {
+		return nil, err
+	}
+	local := a.repo().InstallationID()
+	if !slices.Contains(names, local) {
+		names = append(names, local)
+	}
+	args := make([]any, 0, len(names))
+	placeholders := make([]string, 0, len(names))
+	for _, id := range names {
+		args = append(args, portablesource.EvidenceRegistrationAuditEntityID(id, reference))
+		placeholders = append(placeholders, "?")
+	}
+	query := `SELECT id, entity_id, old_value, new_value` + activePortableAudit +
+		`entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN (` + strings.Join(placeholders, ", ") + `)`
+	return a.app.Pool.QueryContext(ctx, db.Rebind(query, "postgres"), args...)
 }
 
 // Evidence history is a graph of publication predecessors. Multiple heads
@@ -176,23 +212,18 @@ func (a *portableReviewAdmin) readEvidenceHistory(ctx context.Context, reference
 	if a.app.Pool == nil {
 		return history, nil
 	}
-	local, peer, candidate, primary, err := a.evidenceAuditNamespaces(ctx)
-	if err != nil {
-		return evidenceHistory{}, err
+	var peerID domain.ID
+	if peer := a.overlapPeer(); peer != nil {
+		peerID = portablesource.EvidenceRegistrationAuditEntityID(peer.InstallationID(), reference)
 	}
-	localID := portablesource.EvidenceRegistrationAuditEntityID(local, reference)
-	peerID := portablesource.EvidenceRegistrationAuditEntityID(peer, reference)
-	candidateID := portablesource.EvidenceRegistrationAuditEntityID(candidate, reference)
-	rows, err := a.app.Pool.QueryContext(ctx, `SELECT new_value, old_value, entity_id
-		`+activePortableAudit+`entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $2, $3, $4)`,
-		localID, peerID, candidateID, portablesource.EvidenceRegistrationAuditEntityID(primary, reference))
+	rows, err := a.evidencePublicationRows(ctx, reference)
 	if err != nil {
 		return evidenceHistory{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var revision, previous, entityID string
-		if err := rows.Scan(&revision, &previous, &entityID); err != nil {
+		var id, entityID, previous, revision string
+		if err := rows.Scan(&id, &entityID, &previous, &revision); err != nil {
 			return evidenceHistory{}, err
 		}
 		predecessors := history.previous[revision]
@@ -247,27 +278,20 @@ func (a *portableReviewAdmin) checkEvidencePublication(ctx context.Context, evid
 	if stale {
 		return sourceStale()
 	}
-	local, peer, candidate, primary, err := a.evidenceAuditNamespaces(ctx)
-	if err != nil {
-		return sourceUnavailable()
-	}
-	localID := portablesource.EvidenceRegistrationAuditEntityID(local, evidence.Reference)
-	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, entity_id, old_value
-		`+activePortableAudit+`entity = 'portable_import_evidence' AND field = 'registration_published'
-		AND new_value = $1 AND entity_id IN ($2, $3, $4, $5)`, evidence.Revision,
-		localID,
-		portablesource.EvidenceRegistrationAuditEntityID(peer, evidence.Reference),
-		portablesource.EvidenceRegistrationAuditEntityID(candidate, evidence.Reference),
-		portablesource.EvidenceRegistrationAuditEntityID(primary, evidence.Reference))
+	localID := portablesource.EvidenceRegistrationAuditEntityID(a.repo().InstallationID(), evidence.Reference)
+	rows, err := a.evidencePublicationRows(ctx, evidence.Reference)
 	if err != nil {
 		return sourceUnavailable()
 	}
 	defer rows.Close()
 	var publishedLocally bool
 	for rows.Next() {
-		var id, entityID, previous string
-		if err := rows.Scan(&id, &entityID, &previous); err != nil {
+		var id, entityID, previous, revision string
+		if err := rows.Scan(&id, &entityID, &previous, &revision); err != nil {
 			return sourceUnavailable()
+		}
+		if revision != evidence.Revision {
+			continue
 		}
 		expected, err := portablesource.EvidencePublicationAuditID(entityID, previous, evidence)
 		if err != nil || id != string(expected) {
@@ -451,9 +475,9 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 		_, err = staging.Cleanup(ctx, now.Add(-keep))
 		return err
 	}
-	rows, err := a.Pool.QueryContext(ctx, `SELECT DISTINCT stage.entity_id, identity.installation_id, identity.legacy_candidate
+	rows, err := a.Pool.QueryContext(ctx, `SELECT DISTINCT stage.entity_id, namespace.installation_id
 		FROM core.audit_log stage
-		CROSS JOIN core.portable_installation_identity identity
+		CROSS JOIN (`+portableNamespaceQuery+`) namespace
 		WHERE stage.entity = 'portable_import_stage' AND stage.field = 'state' AND stage.new_value = 'staged'`)
 	if err != nil {
 		return err
@@ -461,14 +485,11 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 	defer rows.Close()
 	var scopes []portableimport.Scope
 	for rows.Next() {
-		var job, current, legacy string
-		if err := rows.Scan(&job, &current, &legacy); err != nil {
+		var job, owner string
+		if err := rows.Scan(&job, &owner); err != nil {
 			return err
 		}
-		scopes = append(scopes, portableimport.Scope{Owner: current, Job: job})
-		if legacy != "" {
-			scopes = append(scopes, portableimport.Scope{Owner: legacy, Job: job})
-		}
+		scopes = append(scopes, portableimport.Scope{Owner: owner, Job: job})
 	}
 	if err := rows.Err(); err != nil {
 		return err

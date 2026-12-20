@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -419,14 +420,15 @@ func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profil
 	if a.app.Pool == nil {
 		return nil
 	}
-	local, peer, candidate, primary, err := a.evidenceAuditNamespaces(ctx)
+	namespaces, err := portableAuditNamespaces(ctx, a.app.Pool)
 	if err != nil {
 		return sourceUnavailable()
 	}
-	for _, namespace := range []string{local, peer, candidate, primary} {
-		if namespace == "" {
-			continue
-		}
+	local := a.repo().InstallationID()
+	if !slices.Contains(namespaces, local) {
+		namespaces = append(namespaces, local)
+	}
+	for _, namespace := range namespaces {
 		profile.FirmID = namespace
 		entityID, expected, err := portablesource.ProfileRegistrationAuditIDs(profile)
 		if err != nil {

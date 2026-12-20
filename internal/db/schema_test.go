@@ -127,7 +127,7 @@ var laterRangeTables = map[string]bool{"practice_records": true, "core_file_shar
 	"invoice_autopay_module_events": true, "invoice_autopay_sync": true, "invoice_autopay_deposits": true,
 	"invoice_autopay_grant_payments": true, "invoice_autopay_transaction_payments": true,
 	"portable_contact_duplicate": true, "portable_contact_provenance": true, "portable_document_provenance": true, "portable_document_version_provenance": true,
-	"portable_installation_identity": true, "portable_recovered_audit": true}
+	"portable_installation_alias": true, "portable_installation_identity": true, "portable_recovered_audit": true}
 
 func TestSchemaContract(t *testing.T) {
 	sqlText, err := SchemaSQL()

@@ -295,7 +295,8 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		return err
 	}
 	journalStarts := make(map[domain.ID]journalStart)
-	var lastStart, latestStart domain.ID
+	var lastStart domain.ID
+	var startsInJournal []domain.ID
 	file, err := os.Open(b.restoreAuditPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -333,7 +334,7 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			if row.Field != "started" {
 				continue
 			}
-			latestStart = row.ID
+			startsInJournal = append(startsInJournal, row.ID)
 			if row.OldValue == classifiedRestoreStart {
 				continue
 			}
@@ -355,6 +356,12 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		}
 	}
 	refused := refusedLegacyRestoreStarts(events)
+	var latestStart domain.ID
+	for _, id := range startsInJournal {
+		if !refused[id] {
+			latestStart = id
+		}
+	}
 	var legacyCutoff sql.NullInt64
 	var replayEnd int
 	for id, inDatabase := range classify {
