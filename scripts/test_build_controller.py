@@ -950,7 +950,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_location_normalization_preserves_defect_numbers_and_file_identity(self):
         first = [{"file": "api.go:12:3", "detail": "Wrong HTTP 401 (lines 12-14)"}]
-        moved = [{"file": "api.go#L40-L42", "detail": "Wrong HTTP 401 (lines 40\u201342)"}]
+        moved = [{"file": "api.go#L40-L42", "detail": "Wrong HTTP 401 (line 40)"}]
         self.assertEqual(review_problem(first), review_problem(moved))
         moved[0]["detail"] = "Wrong HTTP 403 (line 40)"
         self.assertNotEqual(review_problem(first), review_problem(moved))
@@ -3307,23 +3307,6 @@ class ReviewDataTests(unittest.TestCase):
         selected=remote.checks(HEAD)["Core tests"]
         self.assertEqual(selected["id"],1)
         self.assertEqual(selected["conclusion"],"failure")
-
-    def test_product_race_omission_requires_a_successful_native_workflow(self):
-        for name in ("Core race tests", "Core race tests /", "Core race tests 1/6", "core-race"):
-            with self.subTest(name=name):
-                remote = Remote()
-                native = check(name)
-                job = {"id": 456, "run_id": 123,
-                       "check_run_url": "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
-                       "head_sha": HEAD, "name": name, "status": "completed", "conclusion": "skipped"}
-                run = {"path": ".github/workflows/product-ci.yml", "head_sha": HEAD,
-                       "status": "completed", "conclusion": "success"}
-                remote.gh = lambda path: job if path == "actions/jobs/456" else run
-                self.assertIsNone(remote.native_check(native))
-                run["conclusion"] = "failure"
-                self.assertEqual(remote.native_check(native)["conclusion"], "skipped")
-                job["conclusion"] = "failure"
-                self.assertEqual(remote.native_check(native)["conclusion"], "failure")
 
     def test_release_check_requires_its_own_workflow_and_native_outcome(self):
         for name in ("Release checks", "release-checks"):

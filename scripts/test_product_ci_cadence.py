@@ -25,17 +25,12 @@ class ProductCICadence(unittest.TestCase):
             self.assertIn('    name: ' + job + '\n', self.workflow)
         for name in ('core', 'supervisor'):
             block = re.split(r'(?m)^  [a-z][a-z-]*:\n', self.workflow.split('\n  '+name+':\n',1)[1],1)[0]
-            self.assertIn("if: ${{ always() }}", block)
+            self.assertIn("if: ${{ always() && needs.scope.outputs.review_only != 'true' }}", block)
             self.assertIn('run: sh scripts/ci/needs-gate.sh', block)
-
-    def test_duplicate_suite_work_is_removed(self):
-        self.assertFalse((ROOT / ".github/workflows/qa-bootstrap.yml").exists())
-        self.assertNotIn("API bootstrap validation", self.workflow)
-        self.assertNotIn("Core strict database run", self.workflow)
-        self.assertEqual(self.workflow.count("sh scripts/ci/test-qa.sh"), 1)
 
     def test_main_smoke_remains_and_product_ci_has_no_certification_job(self):
         self.assertNotIn("  full-acceptance:", self.workflow)
+        self.assertIn("  push:\n    branches: [main]\n", (ROOT / ".github/workflows/qa-bootstrap.yml").read_text())
         for name in ('setup-checks', 'core-settings', 'release-checks'):
             trigger = (ROOT / ('.github/workflows/'+name+'.yml')).read_text().split('on:\n',1)[1].split('\npermissions:',1)[0]
             self.assertRegex(trigger, r'(?m)^  push:\n    branches: \[(?:main, batch2|batch2, main)\]$')
