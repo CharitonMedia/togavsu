@@ -363,6 +363,8 @@ func shapeMessage(code string) string {
 		return "core entity is not staged"
 	case "missing_dependency":
 		return "a required dependency is missing"
+	case "dependency_held":
+		return "a required dependency is staged but unavailable"
 	case "withheld_required_reference":
 		return "a required reference is withheld"
 	case "checksum_mismatch":

@@ -71,6 +71,7 @@ type decoded struct {
 	sourceID       string
 	projection     []byte
 	deps           []depRef
+	brokenRef      bool
 	posting        string
 	postingReason  string
 	reconciliation string
@@ -229,7 +230,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		if err := ctx.Err(); err != nil {
 			return parsedArchive{}, err
 		}
-		if row.holdCode != "missing_dependency" && absentRequiredRecord(row, parsed.open, parsed.held) {
+		if row.holdCode != "missing_dependency" && (row.brokenRef || absentRequiredRecord(row, parsed.open, parsed.held)) {
 			if err := parsed.addFinding(lim, Finding{Code: "missing_dependency", Entity: row.entity, SourceID: row.sourceID}); err != nil {
 				return parsedArchive{}, err
 			}
@@ -466,6 +467,9 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if err != nil {
 			return err
 		}
+		if row.holdCode != "" && row.projection == nil {
+			row.brokenRef = !recoverRequiredReferences(row, line)
+		}
 		// Each serialized staged record carries the export ID alongside its projection.
 		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes); err != nil {
 			return err
@@ -490,6 +494,62 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		return fmt.Errorf("read record stream: %w", err)
 	}
 	return nil
+}
+
+// A shape error can stop a decoder before it reads otherwise valid references.
+// Recover only the known relationship fields, without accepting the record.
+func recoverRequiredReferences(row *decoded, line []byte) bool {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(line, &fields); err != nil {
+		return true
+	}
+	required := map[string]string{}
+	switch row.entity {
+	case "matters":
+		required["client"] = "contacts"
+	case "matter_parties":
+		required["matter"], required["contact"] = "matters", "contacts"
+	case "notes", "time_entries", "invoices", "payments":
+		required["matter"] = "matters"
+	case "invoice_lines":
+		required["invoice"] = "invoices"
+	case "payment_allocations":
+		required["payment"], required["invoice"] = "payments", "invoices"
+	case "trust_ledger":
+		required["account"] = "trust_accounts"
+		if presentDocumentRef(fields["reversal_of"]) {
+			required["reversal_of"] = "trust_ledger"
+		}
+	case "file_versions":
+		required["file"] = "files"
+	case "files":
+		optional := map[string]string{"matter": "matters", "contact": "contacts", "folder": "folders", "current_version": "file_versions"}
+		for name, entity := range optional {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
+		}
+	}
+	valid := true
+	for name, entity := range required {
+		var deps []depRef
+		var code string
+		if row.entity == "files" || row.entity == "file_versions" {
+			_, deps, code, _, _ = documentRef(fields[name], entity, true)
+		} else {
+			var value ref
+			if err := json.Unmarshal(fields[name], &value); err != nil {
+				valid = false
+				continue
+			}
+			_, deps, code, _, _ = requiredRef(value, entity)
+		}
+		row.deps = append(row.deps, deps...)
+		if code == "malformed_record" {
+			valid = false
+		}
+	}
+	return valid
 }
 
 func (p *parsedArchive) finishCoverage() error {
@@ -692,7 +752,7 @@ func dependencyReason(_ context.Context, row *decoded, open, held map[string]*de
 					reason = "withheld_required_reference"
 				}
 			} else {
-				reason = "missing_dependency"
+				reason = "dependency_held"
 			}
 		}
 		if dep.entity == "file_versions" && dep.id == row.currentVersion && target.fileID != row.sourceID {

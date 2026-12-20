@@ -325,14 +325,16 @@ func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 
 func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
 	for _, tc := range []struct {
-		name, matter string
+		name, fields string
 		eligible     bool
 	}{
-		{"absent required matter", `{"entity":"matters","id":"missing"}`, false},
-		{"explicitly withheld matter", `{"entity":"matters","withheld":true,"reason":"outside_scope"}`, true},
+		{"absent required matter", `,"matter":{"entity":"matters","id":"missing"}`, false},
+		{"broken reference with unsupported field", `,"matter":{"entity":"matters","id":"missing"},"primary":true`, false},
+		{"omitted required reference", "", false},
+		{"explicitly withheld matter", `,"matter":{"entity":"matters","withheld":true,"reason":"outside_scope"}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			party := fmt.Sprintf(`{"id":"party-1","matter":%s,"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"role":"client"}`, tc.matter)
+			party := fmt.Sprintf(`{"id":"party-1","contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"role":"client"%s}`, tc.fields)
 			raw := archiveWithParties(t, "export-1", []string{party}, contactLine("c-ready", secretName, ""))
 			fx := newFixture(t, raw)
 			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())

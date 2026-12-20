@@ -384,7 +384,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		badStreams["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
 		badStreams["folders"] = jsonl(`{"id":"folder-1","matter":{"entity":"matters","id":"matter-missing"},"ID":"unrecognized-source-text"}`)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
-		if !hasFinding(preview, "unsupported_field", "folders", "folder-1") || !hasFinding(preview, "missing_dependency", "files", "file-1") {
+		if !hasFinding(preview, "unsupported_field", "folders", "folder-1") || !hasFinding(preview, "dependency_held", "files", "file-1") {
 			t.Fatalf("unsupported folder and dependent file were not held: %+v", preview.Findings)
 		}
 		assertHidden(t, preview, "unrecognized-source-text")
@@ -894,7 +894,11 @@ func TestStageHoldReasonIsStable(t *testing.T) {
 		}
 		for _, entity := range order {
 			row := held[recordKey(entity, transitiveRow(entity).sourceID)]
-			if row == nil || row.holdCode != "missing_dependency" {
+			want := "dependency_held"
+			if entity == "matters" {
+				want = "missing_dependency"
+			}
+			if row == nil || row.holdCode != want {
 				t.Fatalf("order %v %s held as %v", order, entity, row)
 			}
 		}
