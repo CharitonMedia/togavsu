@@ -77,6 +77,15 @@ class ReviewScopeTests(unittest.TestCase):
                          {"backup", "api", "ui", "race"})
         self.assertEqual(scope.optional_suites(change(b"api/openapi/v1/openapi.json")), {"api"})
 
+    def test_specialized_paths_select_their_actual_consumers(self):
+        for path, suite in ((b"tests/ui/run.sh", "ui"), (b"tests/e2e/first_run.py", "extended"),
+                            (b"docs/release/INSTALL.md", "qa"), (b"internal/editor/pages.go", "image"),
+                            (b"web/editor/app.js", "image"), (b"internal/core/documents_pg_test.go", "image"),
+                            (b"internal/ledgerseal/restore.go", "supervisor"),
+                            (b"internal/modules/pkg.go", "release")):
+            with self.subTest(path=path):
+                self.assertIn(suite, scope.optional_suites(change(path)))
+
     def test_uncertain_changes_have_full_coverage(self):
         for diff in (b"", b"incomplete", change(b"internal/newpackage/api.go"),
                      change(b"internal/settings/settings.go"), change(b"go.mod"),
@@ -98,7 +107,7 @@ class ReviewScopeTests(unittest.TestCase):
         for name in ("product-ci", "release-checks"):
             workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
             self.assertIn("  pull_request:\n", workflow)
-            self.assertIn("uses: ./.github/workflows/review-change-scope.yml", workflow)
+            self.assertRegex(workflow, r"uses: CharitonMedia/togavsu/\.github/workflows/review-change-scope\.yml@[0-9a-f]{40}")
         release = (ROOT / ".github/workflows/release-checks.yml").read_text()
         self.assertIn("contains(needs.scope.outputs.skip, ',release,')", release)
         self.assertIn("sh scripts/ci/test-sign-release.sh", release)

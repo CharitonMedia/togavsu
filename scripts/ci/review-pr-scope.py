@@ -32,7 +32,7 @@ def review_only(diff):
     return True
 
 
-OPTIONAL = {"supervisor", "ui", "backup", "api", "qa", "release", "extended", "race"}
+OPTIONAL = {"supervisor", "ui", "backup", "api", "qa", "release", "extended", "image", "race"}
 # Runtime package changes always exercise core with Postgres. List only packages
 # whose ownership and dependency boundaries we know; new packages run full CI.
 PRODUCT = set(b"""access audit billing calendar calsync core courtcal dashboard db
@@ -42,7 +42,7 @@ BACKUP = set(b"audit core db doctender files identity ledgerseal modules reposit
 API = set(b"access core identity marketplace modules practice".split())
 UI = set(b"core dashboard demo frame help pagelayout".split())
 RACE = set(b"access audit billing core db doctender files identity ledgerseal modules practice storage trust".split())
-SHARED = set(b"bootstrap domain egress fieldkey moduleproxy netpolicy repository settings supervisor".split())
+SHARED = set(b"bootstrap domain egress fieldkey ledgerseal moduleproxy netpolicy repository settings supervisor".split())
 
 
 def optional_suites(diff):
@@ -72,16 +72,27 @@ def optional_suites(diff):
                 selected.add("api")
             if package in UI or path.endswith((b".html", b".css", b".js", b".tmpl", b".gohtml")):
                 selected.add("ui")
+            if package in {b"editor", b"doctender"} or (
+                    package == b"core" and parts[-1].startswith((b"documents", b"editor", b"lawcraft"))):
+                selected.add("image")
+            if package == b"modules":
+                selected.add("release")
             if package in RACE:
                 selected.add("race")
         elif path.startswith(b"web/"):
             selected.add("ui")
+            if path.startswith(b"web/editor/"):
+                selected.add("image")
         elif path.startswith((b"api/", b"docs/api/")):
             selected.add("api")
+        elif path.startswith(b"tests/ui/"):
+            selected.add("ui")
+        elif path.startswith(b"tests/e2e/"):
+            return OPTIONAL.copy()
         elif path.startswith(b"tests/") and not path.startswith((b"tests/update/", b"tests/acceptance/")):
             selected.add("qa")
         elif path.startswith((b"docs/release/", b"skills/togavsu-setup/")):
-            selected.update(("release", "supervisor", "extended"))
+            return OPTIONAL.copy()
         else:
             # Deployment, workflows, dependencies, shared code, and unknown paths.
             return OPTIONAL.copy()

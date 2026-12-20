@@ -22,7 +22,7 @@ concurrency:
 jobs:
   scope:
     name: Product test routing
-    uses: ./.github/workflows/review-change-scope.yml
+    uses: CharitonMedia/togavsu/.github/workflows/review-change-scope.yml@f60316a66ece1e2352588efdcc5ceaff17756b4b
 
   supervisor-suite:
     if: ${{ !cancelled() && !contains(needs.scope.outputs.skip, ',supervisor,') }}
@@ -297,10 +297,10 @@ jobs:
         if: ${{ !contains(needs.scope.outputs.skip, ',supervisor,') }}
         run: sh scripts/ci/test-core-smoke.sh
       - name: Export the candidate core image
-        if: ${{ !contains(needs.scope.outputs.skip, ',extended,') }}
+        if: ${{ !contains(needs.scope.outputs.skip, ',image,') || !contains(needs.scope.outputs.skip, ',extended,') }}
         run: docker save -o "$RUNNER_TEMP/core-image.tar" togavsu-core:local
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ !contains(needs.scope.outputs.skip, ',extended,') }}
+        if: ${{ !contains(needs.scope.outputs.skip, ',image,') || !contains(needs.scope.outputs.skip, ',extended,') }}
         with:
           name: core-image
           path: ${{ runner.temp }}/core-image.tar
@@ -463,7 +463,7 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-image-cases:
-    if: ${{ !cancelled() && needs.core-image.result == 'success' && !contains(needs.scope.outputs.skip, ',extended,') }}
+    if: ${{ !cancelled() && needs.core-image.result == 'success' && !contains(needs.scope.outputs.skip, ',image,') }}
     needs: [scope, core-image]
     name: Core image cases
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}

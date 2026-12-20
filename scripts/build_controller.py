@@ -158,7 +158,7 @@ def review_problem(findings):
         detail = " ".join(finding.get("detail", "").split())
         if path:
             detail = re.sub(re.escape(path) + location + r"(?![\w:])", lambda _: path, detail)
-        detail = re.sub(r"\blines?\s+\d+(?::\d+)?(?:\s*[-–]\s*\d+(?::\d+)?)?\b",
+        detail = re.sub(r"\blines?\s+\d+(?::\d+)?(?:\s*[-â€“]\s*\d+(?::\d+)?)?\b",
             "line <location>", detail, flags=re.I)
         normalized.append({"file": path, "detail": detail})
     return {"review_findings": sorted(normalized, key=lambda f: json.dumps(f, sort_keys=True))}
@@ -535,7 +535,7 @@ class Remote:
         if (native["conclusion"] == "skipped" and run.get("conclusion") == "success"
                 and run.get("path") == ".github/workflows/product-ci.yml"
                 and re.fullmatch(r"Supervisor (suite|checks and UI QC|update under load)"
-                                 r"|Core (race tests [0-9]+/[0-9]+|image cases|first run and demo build)", job["name"])):
+                                 r"|core-race|Core (race tests(?: [0-9]*/[0-9]*)?|image cases|first run and demo build)", job["name"])):
             # The required aggregate checks validate each omission against the routing result.
             return None
         return native
