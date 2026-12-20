@@ -521,6 +521,31 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if _, active := unrelatedReview.stagedActor(ctx, laterJob); !active {
 		t.Fatal("classification invalidated a job created after the legacy restore attempt")
 	}
+	drainStart, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.app.Pool.ExecContext(ctx, `INSERT INTO core.audit_log
+		(id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason)
+		SELECT $1, created_at - 1, created_at - 1, created_by, actor_id, role, source, 'restore', 'drained-backup', 'started', '', '', ''
+		FROM core.audit_log WHERE id = $2`, drainStart, laterAudit); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.ID{drainStart, laterAudit} {
+		row, err := source.app.Audit.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := legacyRestore.keepRestoreRow(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := legacyRestore.classifyLegacyPortableAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, laterJob); active {
+		t.Fatal("staging copied during the old core's drain remained active")
+	}
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())
 	unchanged()
 	confirmCommitEvidence(t, dest.admin, job)

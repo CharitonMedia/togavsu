@@ -267,35 +267,35 @@ func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 // rebuilt without portable rows. A start found only in the journal can have
 // replayed only the rows before it. Keep unrelated backup records active.
 func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
-	// Legacy refusals only identify the backup, which can be reused by a
-	// different attempt. Classify each old start independently of newer ones.
-	rows, err := b.app.Pool.QueryContext(ctx, `SELECT started.id, started.created_at FROM core.audit_log started
-			WHERE started.entity = 'restore' AND started.field = 'started'
-			AND started.old_value IS DISTINCT FROM $1
-			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit
-				WHERE audit_id = 'legacy-restore:' || started.id)`, classifiedRestoreStart)
+	rows, err := b.app.Pool.QueryContext(ctx, `SELECT id, entity_id, field, actor_id, created_at, old_value,
+		EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = 'legacy-restore:' || id)
+		FROM core.audit_log WHERE entity = 'restore'`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
+	type journalStart struct{ before, through int }
 	classify := make(map[domain.ID]bool)
-	var legacyCutoff sql.NullInt64
+	events := make(map[domain.ID]domain.AuditEntry)
 	for rows.Next() {
-		var id domain.ID
-		var startedAt int64
-		if err := rows.Scan(&id, &startedAt); err != nil {
+		var row domain.AuditEntry
+		var at int64
+		var classified bool
+		if err := rows.Scan(&row.ID, &row.EntityID, &row.Field, &row.ActorID, &at, &row.OldValue, &classified); err != nil {
 			return err
 		}
-		classify[id] = true
-		if !legacyCutoff.Valid || startedAt > legacyCutoff.Int64 {
-			legacyCutoff = sql.NullInt64{Int64: startedAt, Valid: true}
+		row.CreatedAt = domain.FromUnixMicro(at)
+		events[row.ID] = row
+		if row.Field == "started" && row.OldValue != classifiedRestoreStart && !classified {
+			classify[row.ID] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	var journalPrefix []string
-	var legacyReplay []string
+	var journalRows []string
+	journalStarts := make(map[domain.ID]journalStart)
+	var lastStart domain.ID
 	file, err := os.Open(b.restoreAuditPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -311,43 +311,70 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			line := bytes.TrimSpace(scanner.Bytes())
-			if len(line) == 0 {
-				continue
-			}
 			var row struct {
 				domain.AuditEntry
 				Sealed json.RawMessage
 			}
-			if json.Unmarshal(line, &row) != nil || row.ID.IsZero() {
+			if json.Unmarshal(bytes.TrimSpace(scanner.Bytes()), &row) != nil || row.ID.IsZero() {
 				continue
 			}
 			if len(row.Sealed) != 0 || portableAuthorityAudit(row.Entity) {
-				journalPrefix = append(journalPrefix, string(row.ID))
+				journalRows = append(journalRows, string(row.ID))
+				if !lastStart.IsZero() {
+					span := journalStarts[lastStart]
+					span.through = len(journalRows)
+					journalStarts[lastStart] = span
+				}
 			}
-			if row.Entity != "restore" || row.Field != "started" || row.OldValue == classifiedRestoreStart {
+			if row.Entity != "restore" {
 				continue
 			}
-			if classify[row.ID] {
-				legacyReplay = journalPrefix
+			lastStart = ""
+			_, inDatabase := events[row.ID]
+			if !inDatabase {
+				events[row.ID] = row.AuditEntry
+			}
+			if row.Field != "started" || row.OldValue == classifiedRestoreStart {
 				continue
 			}
-			// A previous core can stop after copying outgoing decisions
-			// but before it puts the start row in the restored database.
-			var classified bool
-			if err := b.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core.portable_recovered_audit
-				WHERE audit_id = 'legacy-restore:' || $1)`, row.ID).Scan(&classified); err != nil {
-				return err
+			if !inDatabase {
+				var classified bool
+				if err := b.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM core.portable_recovered_audit
+					WHERE audit_id = 'legacy-restore:' || $1)`, row.ID).Scan(&classified); err != nil {
+					return err
+				}
+				if !classified {
+					classify[row.ID] = false
+				}
 			}
-			if !classified {
-				classify[row.ID] = true
-				legacyReplay = journalPrefix
-			}
+			lastStart = row.ID
+			journalStarts[lastStart] = journalStart{before: len(journalRows), through: len(journalRows)}
 		}
 		if err := scanner.Err(); err != nil {
 			return err
 		}
 	}
+	refused := refusedLegacyRestoreStarts(events)
+	var legacyCutoff sql.NullInt64
+	var replayEnd int
+	for id, inDatabase := range classify {
+		if refused[id] {
+			continue
+		}
+		span := journalStarts[id]
+		replayEnd = max(replayEnd, span.before)
+		if inDatabase {
+			// After admission, the old core appended its drain snapshot.
+			// An interrupted replay that never inserted started can only
+			// have inserted the earlier prefix.
+			replayEnd = max(replayEnd, span.through)
+			startedAt := domain.UnixMicroUTC(events[id].CreatedAt)
+			if !legacyCutoff.Valid || startedAt > legacyCutoff.Int64 {
+				legacyCutoff = sql.NullInt64{Int64: startedAt, Valid: true}
+			}
+		}
+	}
+	legacyReplay := journalRows[:replayEnd]
 	if len(classify) == 0 {
 		return nil
 	}
@@ -378,6 +405,47 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			OR entity IN ('portable_contact_approval', 'portable_document_approval')) ON CONFLICT DO NOTHING`, legacyReplay, legacyCutoff)
 		return err
 	})
+}
+
+// A refusal can close the preceding start for the same backup and actor.
+// A later countdown request severs that association: it can be refused
+// before it writes a start of its own.
+func refusedLegacyRestoreStarts(events map[domain.ID]domain.AuditEntry) map[domain.ID]bool {
+	ordered := slices.Collect(maps.Values(events))
+	slices.SortFunc(ordered, func(a, b domain.AuditEntry) int {
+		if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
+			return order
+		}
+		return strings.Compare(string(a.ID), string(b.ID))
+	})
+	pending := make(map[domain.ID]domain.AuditEntry)
+	scheduled := make(map[domain.ID]domain.AuditEntry)
+	refused := make(map[domain.ID]bool)
+	for _, row := range ordered {
+		switch row.Field {
+		case "started":
+			if request, ok := scheduled[row.EntityID]; ok && request.ActorID == row.ActorID && request.CreatedAt.Before(row.CreatedAt) {
+				pending[row.EntityID] = row
+			} else {
+				delete(pending, row.EntityID)
+			}
+			delete(scheduled, row.EntityID)
+		case "schedule_requested":
+			scheduled[row.EntityID] = row
+			delete(pending, row.EntityID)
+		case "cancelled":
+			delete(scheduled, row.EntityID)
+			delete(pending, row.EntityID)
+		case "did_not_start":
+			if start, ok := pending[row.EntityID]; ok && start.OldValue != classifiedRestoreStart &&
+				!start.ActorID.IsZero() && start.ActorID == row.ActorID && start.CreatedAt.Before(row.CreatedAt) {
+				refused[start.ID] = true
+			}
+			delete(scheduled, row.EntityID)
+			delete(pending, row.EntityID)
+		}
+	}
+	return refused
 }
 
 // recoverRestoreAudit puts back every kept restore row the audit log lacks: the rows a
