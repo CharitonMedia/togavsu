@@ -2,7 +2,9 @@ package files
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -90,31 +92,20 @@ func (s *Service) RecordPortableMatterMapping(ctx context.Context, p domain.Prin
 	if err := s.canWriteTo(ctx, p, matter, "", false); err != nil {
 		return err
 	}
-	err := s.st.exec(ctx, `INSERT INTO portable_matter_mapping (
-		installation_id, source_system, dataset_id, source_matter_id, matter_id, created_at, created_by
-	) VALUES (?,?,?,?,?,?,?)
-	ON CONFLICT (installation_id, source_system, dataset_id, source_matter_id) DO NOTHING`,
-		src.InstallationID, src.SourceSystem, src.DatasetID, sourceMatterID, string(matter), us(s.now()), string(p.UserID))
-	if err != nil {
-		if portableUnique(err) {
+	return s.tx(ctx, func(ctx context.Context) error {
+		inserted, err := s.insertPortableMatterMapping(ctx, p, src, sourceMatterID, matter)
+		if err != nil || inserted {
+			return err
+		}
+		var stored string
+		err = s.st.row(ctx, `SELECT matter_id FROM portable_matter_mapping
+			WHERE installation_id = ? AND source_system = ? AND dataset_id = ? AND source_matter_id = ?`,
+			src.InstallationID, src.SourceSystem, src.DatasetID, sourceMatterID).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && stored != string(matter)) {
 			return ErrPortableConflict
 		}
 		return err
-	}
-	var stored string
-	err = s.st.row(ctx, `SELECT matter_id FROM portable_matter_mapping
-		WHERE installation_id = ? AND source_system = ? AND dataset_id = ? AND source_matter_id = ?`,
-		src.InstallationID, src.SourceSystem, src.DatasetID, sourceMatterID).Scan(&stored)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrPortableConflict
-	}
-	if err != nil {
-		return err
-	}
-	if stored != string(matter) {
-		return ErrPortableConflict
-	}
-	return nil
+	})
 }
 
 // ErrPortableNoTransaction means LinkNewPortableMatter was called outside a
@@ -151,12 +142,31 @@ func (s *Service) LinkNewPortableMatter(ctx context.Context, p domain.Principal,
 	if audit.Tx(ctx, s.st.pool) == nil {
 		return ErrPortableNoTransaction
 	}
-	err := s.st.exec(ctx, `INSERT INTO portable_matter_mapping (
-		installation_id, source_system, dataset_id, source_matter_id, matter_id, created_at, created_by
-	) VALUES (?,?,?,?,?,?,?)`,
-		src.InstallationID, src.SourceSystem, src.DatasetID, sourceMatterID, string(matter), us(s.now()), string(p.UserID))
-	if err != nil && portableUnique(err) {
+	inserted, err := s.insertPortableMatterMapping(ctx, p, src, sourceMatterID, matter)
+	if err == nil && !inserted {
 		return ErrPortableConflict
 	}
 	return err
+}
+
+// insertPortableMatterMapping records an audit entry only for a new link.
+// The caller owns the transaction so the mapping and audit commit together.
+func (s *Service) insertPortableMatterMapping(ctx context.Context, p domain.Principal, src PortableSource, sourceMatterID string, matter domain.ID) (bool, error) {
+	var inserted string
+	err := s.st.row(ctx, `INSERT INTO portable_matter_mapping (
+		installation_id, source_system, dataset_id, source_matter_id, matter_id, created_at, created_by
+	) VALUES (?,?,?,?,?,?,?)
+	ON CONFLICT DO NOTHING RETURNING matter_id`,
+		src.InstallationID, src.SourceSystem, src.DatasetID, sourceMatterID, string(matter), us(s.now()), string(p.UserID)).Scan(&inserted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// NUL separates the validated components. The audit ledger contains no
+	// source-system labels or case IDs in clear text.
+	key := src.InstallationID + "\x00" + src.SourceSystem + "\x00" + src.DatasetID + "\x00" + sourceMatterID
+	sum := sha256.Sum256([]byte(key))
+	return true, s.record(ctx, p, "portable_matter_mapping", domain.ID(inserted), "source_mapping", "", hex.EncodeToString(sum[:]))
 }

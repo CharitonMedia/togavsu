@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 const mattersStream = "data/matters.jsonl"
@@ -15,19 +16,21 @@ const mattersStream = "data/matters.jsonl"
 // StagedMatter is one record of the archive's matters stream, as the source
 // staged it. Title and PracticeArea are source text and empty when the record
 // carries none. PracticeArea is a source label, never a Togavsu id. A client
-// or party reference is not read: a migration does not link one.
+// or party reference is never used to create a link.
 type StagedMatter struct {
-	SourceID     string
-	Title        string
-	PracticeArea string
+	SourceID          string
+	Title             string
+	PracticeArea      string
+	ClientUnavailable bool
+	Rejected          bool
 }
 
 // StagedMatters reads the matters stream of one immutable archive. The core
 // schemas and the checksum of every byte read are verified first, as the file
 // step verifies them; an archive with no matters stream returns none. Records
 // are returned once each, ordered by source id. A record whose id is not a
-// usable reference token, or whose title or practice_area is not a string,
-// refuses the archive. Nothing is written.
+// valid staging reference refuses the archive. The caller must consult the
+// published staging disposition before creating a matter.
 func StagedMatters(ctx context.Context, input io.ReaderAt, size int64) ([]StagedMatter, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -65,17 +68,14 @@ func StagedMatters(ctx context.Context, input io.ReaderAt, size int64) ([]Staged
 		}
 		seen[id] = struct{}{}
 		row := StagedMatter{SourceID: id}
-		for name, dest := range map[string]*string{"title": &row.Title, "practice_area": &row.PracticeArea} {
-			raw, present := fields[name]
-			if !present {
-				continue
-			}
-			text, ok := parseString(raw)
-			if !ok {
-				return errors.New("invalid record")
-			}
-			*dest = text
+		row.Title, _ = parseString(fields["title"])
+		row.PracticeArea, _ = parseString(fields["practice_area"])
+		var client struct {
+			Withheld bool   `json:"withheld"`
+			Reason   string `json:"reason"`
 		}
+		row.ClientUnavailable = json.Unmarshal(fields["client"], &client) == nil &&
+			client.Withheld && client.Reason == portableimport.MyCaseClientUnavailable
 		out = append(out, row)
 		return nil
 	})

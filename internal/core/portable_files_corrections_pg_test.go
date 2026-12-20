@@ -17,9 +17,44 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/portabledocuments"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablemycase"
 )
+
+func TestPortableFilesPreservesMatterStagingDecisions(t *testing.T) {
+	rows := []portabledocuments.StagedMatter{
+		{SourceID: "ready"},
+		{SourceID: "mycase-client", ClientUnavailable: true},
+		{SourceID: "malformed", ClientUnavailable: true},
+		{SourceID: "other-hold", ClientUnavailable: true},
+		{SourceID: "missing"},
+	}
+	preview := portableimport.Preview{
+		ClaimedSourceSystem: "mycase",
+		Records: []portableimport.StagedRecord{
+			{Identity: portableimport.Identity{Entity: "matters", SourceID: "ready"}, Disposition: "inserted"},
+			{Identity: portableimport.Identity{Entity: "matters", SourceID: "mycase-client"}, Disposition: "held"},
+			{Identity: portableimport.Identity{Entity: "matters", SourceID: "malformed"}, Disposition: "held"},
+			{Identity: portableimport.Identity{Entity: "matters", SourceID: "other-hold"}, Disposition: "held"},
+		},
+		Findings: []portableimport.Finding{
+			{Entity: "matters", SourceID: "mycase-client", Code: "withheld_required_reference"},
+			{Entity: "matters", SourceID: "malformed", Code: "malformed_record"},
+			{Entity: "matters", SourceID: "other-hold", Code: "withheld_required_reference"},
+			{Entity: "matters", SourceID: "other-hold", Code: "unsupported_field"},
+		},
+	}
+	for _, system := range []string{"mycase", "other"} {
+		applyMatterStaging(rows, preview, system)
+		for _, row := range rows {
+			wantRejected := row.SourceID != "ready" && (row.SourceID != "mycase-client" || system != "mycase")
+			if row.Rejected != wantRejected {
+				t.Errorf("%s matter %s: rejected = %t, want %t", system, row.SourceID, row.Rejected, wantRejected)
+			}
+		}
+	}
+}
 
 // A link the administrator asks for and that is refused keeps that case out
 // of the whole run, and only that case. Upload one files case 7001 into the

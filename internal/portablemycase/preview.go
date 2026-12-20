@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 const (
@@ -162,7 +163,7 @@ type withheldContact struct {
 
 // matterClientWithheld is the withheld-client reason on every staged MyCase
 // matter.
-const matterClientWithheld = "source_client_unavailable"
+const matterClientWithheld = portableimport.MyCaseClientUnavailable
 
 func withheldClient() *withheldContact {
 	return &withheldContact{Entity: areaContacts, Withheld: true, Reason: matterClientWithheld}

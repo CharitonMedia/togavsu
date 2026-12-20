@@ -31,7 +31,7 @@ func TestPortableMyCaseBundleFilesIntoCreatedMatter(t *testing.T) {
 	// The fixture's practice area is named "Probate". The document sits in a
 	// sub-folder of its case folder; folders below the case are not recreated.
 	bundle := myCaseBundleZip(t, [][2]string{
-		{"cases.csv", "Case/Matter Name,Practice Area,MyCase ID\n" + title + ",Probate,7001\n"},
+		{"cases.csv", "Case/Matter Name,Practice Area,MyCase ID\n" + title + ",Probate,7001\nSynthetic Unmappable,Probate,case with spaces\n"},
 		{"7001/Correspondence/Letter.txt", body},
 	})
 	matters := func() int { return d.count(`SELECT count(*) FROM matters`) }
@@ -75,8 +75,9 @@ func TestPortableMyCaseBundleFilesIntoCreatedMatter(t *testing.T) {
 		!strings.Contains(first.body, "Files placed: <strong>1</strong>. Already placed by an earlier run: <strong>0</strong>. Not placed: <strong>0</strong>.") {
 		t.Fatalf("files post %d %s", first.code, first.body)
 	}
-	if matters() != beforeMatters+1 || allFiles() != beforeFiles+1 {
-		t.Fatalf("after the files post matters=%d files=%d", matters(), allFiles())
+	if matters() != beforeMatters+1 || allFiles() != beforeFiles+1 ||
+		!strings.Contains(first.body, "matters:case with spaces") {
+		t.Fatalf("after the files post matters=%d files=%d: %s", matters(), allFiles(), first.body)
 	}
 	var matter, area string
 	if err := d.app.Pool.QueryRow(`SELECT id, practice_area_id FROM matters WHERE name = $1`, title).Scan(&matter, &area); err != nil {
@@ -109,7 +110,8 @@ func TestPortableMyCaseBundleFilesIntoCreatedMatter(t *testing.T) {
 	}
 
 	again := d.admin.do("POST", filesPath, post, "X-CSRF-Token", "")
-	if again.code != http.StatusOK || !strings.Contains(again.body, "Matters created: <strong>0</strong>. Already linked by an earlier run or upload: <strong>1</strong>.") ||
+	if again.code != http.StatusOK || strings.Contains(again.body, `name="link.matters:7001"`) ||
+		!strings.Contains(again.body, "Matters created: <strong>0</strong>. Already linked by an earlier run or upload: <strong>1</strong>.") ||
 		!strings.Contains(again.body, "Files placed: <strong>0</strong>. Already placed by an earlier run: <strong>1</strong>. Not placed: <strong>0</strong>.") {
 		t.Fatalf("repeat files post %d %s", again.code, again.body)
 	}
@@ -117,6 +119,9 @@ func TestPortableMyCaseBundleFilesIntoCreatedMatter(t *testing.T) {
 		d.count(`SELECT count(*) FROM portable_matter_mapping WHERE dataset_id = $1`, dataset) != 1 ||
 		d.count(`SELECT count(*) FROM portable_document_provenance WHERE dataset_id = $1`, dataset) != 1 {
 		t.Fatal("the repeated post wrote another matter, link, or file")
+	}
+	if d.count(`SELECT count(*) FROM audit_log WHERE entity = 'portable_matter_mapping' AND entity_id = $1 AND field = 'source_mapping'`, matter) != 1 {
+		t.Fatal("the mapping must be audited once across the initial import and retry")
 	}
 }
 

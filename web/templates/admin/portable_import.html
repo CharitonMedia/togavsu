@@ -112,7 +112,7 @@
 <table>
 <thead><tr><th scope="col">Source file</th><th scope="col">Source matter</th><th scope="col">Reason</th></tr></thead>
 <tbody>
-{{range .NotPlaced}}<tr><td><code>{{.SourceFileID}}</code></td><td>{{if .SourceMatterID}}<code>{{.SourceMatterID}}</code>{{end}}</td><td>{{if eq .Reason "unmapped_matter"}}Its source matter has no mapped matter in Togavsu.{{else if eq .Reason "mapping_conflict"}}Its source matter maps to more than one matter.{{else if eq .Reason "no_matter"}}It is not filed on a matter.{{else if eq .Reason "unknown_matter"}}Its folder in the bundle is not a known MyCase case.{{else if eq .Reason "contact_file"}}It is filed on a contact.{{else if eq .Reason "held"}}The archive withholds or contradicts it.{{else if eq .Reason "name_unavailable"}}The archive has no usable file name.{{else if eq .Reason "conflict"}}A different file was already placed for it.{{else if eq .Reason "forbidden"}}You cannot add files to its matter.{{else if eq .Reason "link_refused"}}The matter link you asked for in this run was not saved, so the file was not placed.{{else}}It could not be stored. Run the import again to retry.{{end}}</td></tr>{{end}}
+{{range .NotPlaced}}<tr><td><code>{{.SourceFileID}}</code></td><td>{{if .SourceMatterID}}<code>{{.SourceMatterID}}</code>{{end}}</td><td>{{if eq .Reason "unmapped_matter"}}Its source matter has no mapped matter in Togavsu.{{else if eq .Reason "source_id_unusable"}}Its source matter ID cannot be used for a mapping.{{else if eq .Reason "mapping_conflict"}}Its source matter maps to more than one matter.{{else if eq .Reason "no_matter"}}It is not filed on a matter.{{else if eq .Reason "unknown_matter"}}Its folder in the bundle is not a known MyCase case.{{else if eq .Reason "contact_file"}}It is filed on a contact.{{else if eq .Reason "held"}}The archive withholds or contradicts it.{{else if eq .Reason "name_unavailable"}}The archive has no usable file name.{{else if eq .Reason "conflict"}}A different file was already placed for it.{{else if eq .Reason "forbidden"}}You cannot add files to its matter.{{else if eq .Reason "link_refused"}}The matter link you asked for in this run was not saved, so the file was not placed.{{else}}It could not be stored. Run the import again to retry.{{end}}</td></tr>{{end}}
 </tbody>
 </table>
 {{end}}
@@ -125,11 +125,11 @@
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="intent" value="import_files">
 {{if .MatterLinks}}{{$choices := .MatterChoices}}
-<p>To use an existing Togavsu matter instead of a new one, pick it here. The link is kept for this source dataset, so later uploads from the same dataset file into the same matter. Leave a row blank to create the matter or keep its stored link.</p>
+<p>To use an existing Togavsu matter instead of a new one, pick it here. The link is kept for this source dataset, so later uploads from the same dataset file into the same matter. Leave a row blank to create the matter.</p>
 <table>
 <thead><tr><th scope="col">Source matter</th><th scope="col">Togavsu matter</th></tr></thead>
 <tbody>
-{{range $i, $link := .MatterLinks}}<tr><td><label for="matter-link-{{$i}}"><code>{{$link.SourceMatterID}}</code></label></td><td>{{$choices.Field $link.Field (printf "matter-link-%d" $i) "Not linked" false $link.MatterID}}</td></tr>{{end}}
+{{range $i, $link := .MatterLinks}}{{if $link.MatterID}}<tr><td><code>{{$link.SourceMatterID}}</code></td><td>Linked</td></tr>{{else}}<tr><td><label for="matter-link-{{$i}}"><code>{{$link.SourceMatterID}}</code></label></td><td>{{$choices.Field $link.Field (printf "matter-link-%d" $i) "Not linked" false $link.MatterID}}</td></tr>{{end}}{{end}}
 </tbody>
 </table>
 {{end}}

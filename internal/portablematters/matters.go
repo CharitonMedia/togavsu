@@ -209,7 +209,8 @@ func (s *Service) attempt(ctx context.Context, p domain.Principal, req Request, 
 				out.NotCreated = append(out.NotCreated, Problem{SourceMatterID: staged.SourceID, Reason: SourceIDUnusable})
 				continue
 			}
-			if _, ok := refused[staged.SourceID]; ok {
+			_, refusedLink := refused[staged.SourceID]
+			if refusedLink || staged.Rejected {
 				out.NotCreated = append(out.NotCreated, Problem{SourceMatterID: staged.SourceID, Reason: MatterRejected})
 				continue
 			}

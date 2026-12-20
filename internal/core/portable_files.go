@@ -131,6 +131,7 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
+	applyMatterStaging(staged, held.Preview, source.SourceSystem)
 	linked, linkProblems, err := recordMatterLinks(r.Context(), documents, p, source, requested)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
@@ -241,6 +242,37 @@ func preflightMatterFiles(ctx context.Context, snapshot []byte, hasFiles bool, r
 	return staged, nil
 }
 
+// applyMatterStaging uses the published verdict for the bytes read under the
+// hold. Only MyCase's explicit unavailable-client marker can excuse a hold.
+func applyMatterStaging(matters []portabledocuments.StagedMatter, preview portableimport.Preview, system string) {
+	dispositions := make(map[string]string)
+	for _, record := range preview.Records {
+		if record.Identity.Entity == "matters" {
+			dispositions[record.Identity.SourceID] = record.Disposition
+		}
+	}
+	withheldClients := make(map[string]bool)
+	otherFindings := make(map[string]bool)
+	for _, finding := range preview.Findings {
+		if finding.Entity != "matters" {
+			continue
+		}
+		if finding.Code == "withheld_required_reference" {
+			withheldClients[finding.SourceID] = true
+		} else {
+			otherFindings[finding.SourceID] = true
+		}
+	}
+	for i := range matters {
+		row := &matters[i]
+		disposition := dispositions[row.SourceID]
+		accepted := disposition == "inserted" || disposition == "unchanged"
+		myCaseClient := disposition == "held" && system == "mycase" && preview.ClaimedSourceSystem == "mycase" &&
+			row.ClientUnavailable && withheldClients[row.SourceID]
+		row.Rejected = otherFindings[row.SourceID] || !(accepted || myCaseClient)
+	}
+}
+
 // stepError keeps cancellation and turns any other archive failure into the
 // step's fixed refusal.
 func stepError(err error) error {
@@ -328,7 +360,12 @@ func requestedMatterLinks(form url.Values) ([]requestedLink, error) {
 			return nil, filesRejected()
 		}
 		if value := strings.TrimSpace(values[0]); value != "" {
-			out = append(out, requestedLink{sourceID: strings.TrimPrefix(key, matterLinkField), matter: domain.ID(value)})
+			sourceID := strings.TrimPrefix(key, matterLinkField)
+			matter, err := domain.ParseID(value)
+			if err != nil || !files.ValidPortableSourceMatterID(sourceID) {
+				return nil, filesRejected()
+			}
+			out = append(out, requestedLink{sourceID: sourceID, matter: matter})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].sourceID < out[j].sourceID })
@@ -400,9 +437,11 @@ func (a *portableReviewAdmin) decorateMatterLinks(ctx context.Context, p domain.
 	for _, row := range stored {
 		current[row.SourceMatterID] = string(row.MatterID)
 	}
-	page.MatterLinks = make([]dashboard.PortableMatterLink, len(sources))
-	for i, id := range sources {
-		page.MatterLinks[i] = dashboard.PortableMatterLink{SourceMatterID: id, MatterID: current[id], Field: matterLinkField + id}
+	page.MatterLinks = make([]dashboard.PortableMatterLink, 0, len(sources))
+	for _, id := range sources {
+		if files.ValidPortableSourceMatterID(id) {
+			page.MatterLinks = append(page.MatterLinks, dashboard.PortableMatterLink{SourceMatterID: id, MatterID: current[id], Field: matterLinkField + id})
+		}
 	}
 	page.MatterChoices = lists.Readable
 	return page

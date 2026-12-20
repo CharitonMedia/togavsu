@@ -1717,6 +1717,12 @@ func validProvenance(value string) bool {
 	return validText(value, false)
 }
 
+// ValidMatterRecordID applies the staging ID rule to matter references that
+// do not form object paths or persistent mapping keys.
+func ValidMatterRecordID(value string) bool { return validID(value) }
+
+const MyCaseClientUnavailable = "source_client_unavailable"
+
 func validID(value string) bool {
 	if value == "" || len(value) > 1<<10 || strings.TrimSpace(value) != value {
 		return false

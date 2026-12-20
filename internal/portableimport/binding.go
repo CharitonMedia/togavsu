@@ -1126,6 +1126,7 @@ type HeldImport struct {
 	EvidenceOK      bool
 	Snapshot        []byte
 	SnapshotDigest  string
+	Preview         Preview
 }
 
 // ReadHeldImport reads that view without taking a lock. The caller holds
@@ -1163,6 +1164,7 @@ func (r *Repository) ReadHeldImport(scope Scope, evidenceReference string) (Held
 		return HeldImport{}, ErrCorrupt
 	}
 	out.Snapshot, out.SnapshotDigest = append([]byte(nil), body.Snapshot...), body.SnapshotDigest
+	out.Preview = body.Preview
 	assoc, assocOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBinding)
 	if err != nil {
 		return HeldImport{}, err

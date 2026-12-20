@@ -64,11 +64,11 @@ func TestPreviewCasesExportStagesNativeTitleAndPracticeArea(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []portabledocuments.StagedMatter{
-		{SourceID: "matters:5001", Title: "Synthetic Estate Matter", PracticeArea: "Synthetic Probate"},
-		{SourceID: "matters:5002", Title: "Padded Synthetic Title", PracticeArea: "Synthetic Family"},
-		{SourceID: "matters:5003", PracticeArea: "Synthetic Probate"},
-		{SourceID: "matters:5004", Title: "Untitled Area Case"},
-		{SourceID: "matters:5005", PracticeArea: "Synthetic Probate"},
+		{SourceID: "matters:5001", Title: "Synthetic Estate Matter", PracticeArea: "Synthetic Probate", ClientUnavailable: true},
+		{SourceID: "matters:5002", Title: "Padded Synthetic Title", PracticeArea: "Synthetic Family", ClientUnavailable: true},
+		{SourceID: "matters:5003", PracticeArea: "Synthetic Probate", ClientUnavailable: true},
+		{SourceID: "matters:5004", Title: "Untitled Area Case", ClientUnavailable: true},
+		{SourceID: "matters:5005", PracticeArea: "Synthetic Probate", ClientUnavailable: true},
 	}
 	if len(matters) != len(want) {
 		t.Fatalf("staged matters %+v", matters)

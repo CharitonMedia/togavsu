@@ -93,12 +93,12 @@ func TestPlaceMatterFilesRefusesUnsafeCallers(t *testing.T) {
 func TestPlacementAcceptsCanonicalMyCaseMatterIDs(t *testing.T) {
 	matter := destID(t, 1)
 	body := archiveCase{completeness: "complete", streams: map[string]string{
-		"matters": `{"id":"matters:1001"}` + "\n" + `{"id":"matters:1002"}`,
+		"matters": `{"id":"matters:1001"}` + "\n" + `{"id":"matters:case with spaces"}`,
 		"folders": `{"id":"folder-1"}`,
 		"files": strings.Join([]string{
 			planFile("file-1", "ver-1", "matters:1001", "", ""),
 			planFile("file-2", "ver-2", "matters:1001", "", "folder-1"),
-			planFile("file-3", "ver-3", "matters:1002", "", ""),
+			planFile("file-3", "ver-3", "matters:case with spaces", "", ""),
 		}, "\n"),
 		"file_versions": strings.Join([]string{
 			versionLine("ver-1", "file-1", 1, originalBody, false, false),
@@ -116,7 +116,7 @@ func TestPlacementAcceptsCanonicalMyCaseMatterIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(sources, []string{"matters:1001", "matters:1002"}) {
+	if !slices.Equal(sources, []string{"matters:1001", "matters:case with spaces"}) {
 		t.Fatalf("source matters %v", sources)
 	}
 	prep, handoff, err := placementPlan(ctx, bytes.NewReader(body), int64(len(body)), []Mapping{{"matters:1001", matter}})
@@ -136,8 +136,8 @@ func TestPlacementAcceptsCanonicalMyCaseMatterIDs(t *testing.T) {
 			t.Fatalf("%s not ready at the matter root: %+v", id, document)
 		}
 	}
-	if placementBlock(got["file-3"], "Letter.pdf") != PlaceUnmappedMatter {
-		t.Fatalf("unmapped matter: %+v", got["file-3"])
+	if placementBlock(got["file-3"], "Letter.pdf") != PlaceSourceIDUnusable {
+		t.Fatalf("unusable matter ID: %+v", got["file-3"])
 	}
 	for _, file := range prep.Files {
 		if file.ID == "file-2" && file.Folder.ID != "folder-1" {

@@ -362,7 +362,8 @@ func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
 		})(w, r)
 	})
 	m.HandleFunc("POST "+PortableReviewPath+"/{job}/files", func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, PortableApprovalFormBytes)
+		// Explicit links carry source and destination IDs rather than a mask.
+		r.Body = http.MaxBytesReader(w, r.Body, PortableReviewUploadBytes)
 		h.portableFilesPost(w, r)
 	})
 }

@@ -15,6 +15,8 @@ const (
 	// PlaceUnmappedMatter means the file names a source matter with no stored
 	// mapping to a Togavsu matter. No matter is guessed.
 	PlaceUnmappedMatter = "unmapped_matter"
+	// PlaceSourceIDUnusable means the source matter ID cannot key a mapping.
+	PlaceSourceIDUnusable = "source_id_unusable"
 	// PlaceMappingConflict means the source matter maps to more than one
 	// Togavsu matter, or to an id that is not a matter id.
 	PlaceMappingConflict = "mapping_conflict"
@@ -287,6 +289,8 @@ func placementBlock(document DocumentPlan, name string) string {
 		return PlaceHeld
 	case matter.SourceID == "":
 		return PlaceNoMatter
+	case !files.ValidPortableSourceMatterID(matter.SourceID):
+		return PlaceSourceIDUnusable
 	case matter.Code == codeUnresolved:
 		return PlaceUnmappedMatter
 	case matter.Code != "" || matter.DestinationID == "":

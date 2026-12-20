@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 const (
@@ -612,14 +614,14 @@ func safeToken(value string) bool {
 
 // referenceToken reports whether id may name a record of entity. File,
 // version, rendition, and link ids form archive member paths and stay
-// safeToken. A matter, contact, or folder id never forms a path, so it follows
-// the stored source-mapping rule instead. That keeps canonical source ids such
-// as a MyCase "matters:<MyCase ID>", the same id the persistent matter
-// mapping stores and looks up.
+// safeToken. Matter references use the staging rule so an ID that cannot
+// key a stored mapping can still be reported without blocking other cases.
 func referenceToken(entity, id string) bool {
 	switch entity {
 	case entityFiles, entityVersions, entityRenditions, entityLinks:
 		return safeToken(id)
+	case "matters":
+		return portableimport.ValidMatterRecordID(id)
 	}
 	return identityToken(id)
 }
