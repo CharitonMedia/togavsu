@@ -194,6 +194,38 @@ func TestRestorePublishedEvidenceOverInterruptedOutgoing(t *testing.T) {
 	}
 }
 
+func TestRestoredProfileIntentRequiresExactRetry(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	profile := portableimport.Profile{
+		FirmID: f.app.PortableStaging().InstallationID(), ID: reviewProfileID,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+	}
+	entity, _, err := portablesource.ProfileRegistrationAuditIDs(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, err := portablesource.ProfileRegistrationIntentAuditID(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: intent, Entity: "portable_import_profile", EntityID: entity,
+		Field: "registration_intent", New: profile.Namespace,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	changed := profile
+	changed.DatasetID = "different-dataset"
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, changed); !errors.Is(err, portablesource.ErrConflict) {
+		t.Fatalf("interrupted profile accepted different coordinates: %v", err)
+	}
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, profile); err != nil {
+		t.Fatalf("exact retry of the interrupted profile: %v", err)
+	}
+}
+
 func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.NoBackground = true })
 	ctx := context.Background()

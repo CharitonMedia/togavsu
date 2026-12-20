@@ -982,6 +982,9 @@ func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := stale.RecoverPublishedOutcome(ctx, replacementAdmin, portableimport.Scope{Owner: fx.install, Job: fx.job}); err != nil {
+		t.Fatalf("record the sealed approval outcome without revalidation: %v", err)
+	}
 	if _, err := stale.Revalidate(ctx, fx.admin, sel); !errors.Is(err, ErrStale) {
 		t.Fatalf("stale approval revalidation: %v", err)
 	}

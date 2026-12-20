@@ -170,7 +170,15 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 }
 
 func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
-	if page.EvidenceState != dashboard.PortableEvidenceConfirmed || !a.installOwned(scope) || a.approval() == nil {
+	approval := a.approval()
+	if !a.installOwned(scope) || approval == nil {
+		return page
+	}
+	if page.EvidenceState == dashboard.PortableEvidenceStale {
+		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
+		return page
+	}
+	if page.EvidenceState != dashboard.PortableEvidenceConfirmed {
 		return page
 	}
 	sel, err := a.approvalSelection(ctx, p, scope)
@@ -179,10 +187,11 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		return page
 	}
 	if err := a.checkSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
 		page.ApprovalState = dashboard.PortableApprovalStateStale
 		return page
 	}
-	offer, err := a.approval().Offer(ctx, p, sel)
+	offer, err := approval.Offer(ctx, p, sel)
 	if err != nil {
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
 		return page

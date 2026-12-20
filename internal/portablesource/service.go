@@ -257,8 +257,18 @@ func (s *Service) auditRegistration(ctx context.Context, principal domain.Princi
 // registration outcome for these exact source coordinates.
 func ProfileRegistrationAuditIDs(profile portableimport.Profile) (domain.ID, domain.ID, error) {
 	entityID := registrationAuditEntityID("portable_import_profile", profile.FirmID, profile.ID)
-	id, err := sourceAuditID(string(entityID), "registration_published", "", profile.Namespace, profile.SourceSystem+"\x00"+profile.DatasetID)
+	id, err := profileRegistrationAuditID(entityID, "registration_published", profile)
 	return entityID, id, err
+}
+
+// ProfileRegistrationIntentAuditID identifies the exact profile in an interrupted registration.
+func ProfileRegistrationIntentAuditID(profile portableimport.Profile) (domain.ID, error) {
+	entityID := registrationAuditEntityID("portable_import_profile", profile.FirmID, profile.ID)
+	return profileRegistrationAuditID(entityID, "registration_intent", profile)
+}
+
+func profileRegistrationAuditID(entityID domain.ID, field string, profile portableimport.Profile) (domain.ID, error) {
+	return sourceAuditID(string(entityID), field, "", profile.Namespace, profile.SourceSystem+"\x00"+profile.DatasetID)
 }
 
 // EvidencePublicationAuditID derives the original publication ID for the

@@ -758,6 +758,10 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 	if err != nil && !errors.Is(err, portableimport.ErrCancelled) {
 		return reviewFailure(err)
 	}
+	if approval := a.approval(); err == nil && approval != nil && a.installOwned(scope) {
+		// Cancellation still checks the seals against the audit after recovery.
+		_ = approval.RecoverPublishedOutcome(r.Context(), p, scope)
+	}
 	if err := a.recordTransition(r.Context(), p, job, "cancel_requested"); err != nil {
 		return err
 	}

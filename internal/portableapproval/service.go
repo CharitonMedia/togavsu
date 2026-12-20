@@ -442,19 +442,7 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 	}
 	// A stale selection can finish recording an earlier publication. A
 	// cancelled upload stops before recovery.
-	stored, ok, err := s.repo.RecoverContactApprovalOutcome(ctx, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, func(phase string, approval portableimport.ContactApproval) error {
-		historical, err := s.historicalApproval(ctx, approval)
-		if err != nil {
-			return err
-		}
-		if historical {
-			if err := portablesource.SettleHistoricalApproval(ctx, s.recorder, approval.IntentAuditID, approval.OutcomeAuditID); err != nil {
-				return err
-			}
-			return ErrStale
-		}
-		return s.auditPhase(ctx, principal, phase, approval)
-	})
+	stored, ok, err := s.recoverPublishedOutcome(ctx, principal, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID})
 	if errors.Is(err, ErrStale) {
 		return Grant{}, ErrStale
 	}
@@ -486,6 +474,35 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 		}
 	}
 	return grantFrom(derived), nil
+}
+
+// RecoverPublishedOutcome records the outcome of an already sealed approval.
+// The caller verifies upload ownership. This method issues no commit grant.
+func (s *Service) RecoverPublishedOutcome(ctx context.Context, principal domain.Principal, scope portableimport.Scope) error {
+	if err := s.authorizeActor(ctx, principal); err != nil {
+		return err
+	}
+	if scope.Owner != s.installID {
+		return ErrUnavailable
+	}
+	_, _, err := s.recoverPublishedOutcome(ctx, principal, scope)
+	return err
+}
+
+func (s *Service) recoverPublishedOutcome(ctx context.Context, principal domain.Principal, scope portableimport.Scope) (portableimport.ContactApproval, bool, error) {
+	return s.repo.RecoverContactApprovalOutcome(ctx, scope, func(phase string, approval portableimport.ContactApproval) error {
+		historical, err := s.historicalApproval(ctx, approval)
+		if err != nil {
+			return err
+		}
+		if historical {
+			if err := portablesource.SettleHistoricalApproval(ctx, s.recorder, approval.IntentAuditID, approval.OutcomeAuditID); err != nil {
+				return err
+			}
+			return ErrStale
+		}
+		return s.auditPhase(ctx, principal, phase, approval)
+	})
 }
 
 // AuthorizeSelection checks the caller and the recorded approver again. It

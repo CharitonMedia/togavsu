@@ -490,16 +490,21 @@ func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profil
 		if err != nil {
 			return sourceUnavailable()
 		}
-		var published, conflict bool
-		err = a.app.Pool.QueryRowContext(ctx, `SELECT
-			COALESCE(MAX(CASE WHEN id = $2 THEN 1 ELSE 0 END), 0) > 0,
-			COALESCE(MAX(CASE WHEN id <> $2 THEN 1 ELSE 0 END), 0) > 0
-			`+activePortableAudit+`entity = 'portable_import_profile'
-			AND field = 'registration_published' AND entity_id = $1`, entityID, expected).Scan(&published, &conflict)
+		intent, err := portablesource.ProfileRegistrationIntentAuditID(profile)
 		if err != nil {
 			return sourceUnavailable()
 		}
-		if conflict {
+		var published, conflict, intentConflict bool
+		err = a.app.Pool.QueryRowContext(ctx, `SELECT
+			COUNT(*) FILTER (WHERE field = 'registration_published' AND id = $2) > 0,
+			COUNT(*) FILTER (WHERE field = 'registration_published' AND id <> $2) > 0,
+			COUNT(*) FILTER (WHERE field = 'registration_intent' AND id <> $3) > 0
+			`+activePortableAudit+`entity = 'portable_import_profile'
+			AND field IN ('registration_intent', 'registration_published') AND entity_id = $1`, entityID, expected, intent).Scan(&published, &conflict, &intentConflict)
+		if err != nil {
+			return sourceUnavailable()
+		}
+		if conflict || (!published && intentConflict) {
 			return sourceConflict()
 		}
 		if requireLocal && namespace == local && !published {
