@@ -170,10 +170,16 @@ func (a *portableReviewAdmin) checkHeldCommitEvidence(ctx context.Context, profi
 	}
 	if current != "" && current != revision {
 		// An interrupted writer may have advanced the pointer before recording
-		// publication. Only a known superseded peer pointer is safe to ignore.
+		// publication. Only a known superseded or outgoing peer pointer is safe to ignore.
 		superseded, onPeer, err := a.overlapEvidenceHistory(ctx, reference, current)
-		if err != nil || !superseded || !onPeer {
+		if err != nil {
 			return portableapproval.ErrStale
+		}
+		if !superseded || !onPeer {
+			recoverable, _, err := a.canRestoreEvidencePointer(ctx, peer.InstallationID(), reference, revision, current)
+			if err != nil || !recoverable || !found {
+				return portableapproval.ErrStale
+			}
 		}
 	}
 	if found && !sameOverlapEvidence(evidence, other) {

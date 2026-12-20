@@ -917,16 +917,22 @@ func TestPortableContactRoundTrip(t *testing.T) {
 
 	retainedEvidence := directEvidence
 	retainedEvidence.Reference = "restore-retained-evidence"
+	retainedJob := stageRoundTrip(t, dest.admin, raw)
+	retainedIntake := sourceIntakeForm()
+	retainedIntake.Set("evidence_reference", retainedEvidence.Reference)
+	confirmCommitEvidenceWithIntake(t, dest.admin, retainedJob, retainedIntake)
+	retainedPath := dashboard.PortableReviewPath + "/" + retainedJob
+	retainedPage := dest.admin.must(http.StatusOK, "GET", retainedPath, nil)
+	retainedApproval := approveAllContacts(t, dest.admin, retainedJob, retainedPage.body)
 	outgoingEvidence := retainedEvidence
 	outgoingEvidence.Revision = reviewRevisionNext
-	for _, evidence := range []portableimport.Evidence{retainedEvidence, outgoingEvidence} {
-		if err := restored.PortableSource().RegisterEvidence(ctx, actor, evidence); err != nil {
-			t.Fatal(err)
-		}
+	if err := restored.PortableSource().RegisterEvidence(ctx, actor, outgoingEvidence); err != nil {
+		t.Fatal(err)
 	}
+	retainedEvidenceEntity := portablesource.EvidenceRegistrationAuditEntityID(retainedEvidence.FirmID, retainedEvidence.Reference)
 	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
 		SELECT id FROM audit_log WHERE entity_id = $1 AND new_value = $2`,
-		portablesource.EvidenceRegistrationAuditEntityID(retainedEvidence.FirmID, retainedEvidence.Reference), outgoingEvidence.Revision); err != nil {
+		retainedEvidenceEntity, outgoingEvidence.Revision); err != nil {
 		t.Fatal(err)
 	}
 	restoredReview := &portableReviewAdmin{app: restored.portableOwner()}
@@ -935,11 +941,22 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}); err != nil || stale {
 		t.Fatalf("the retained pointer hid the backup's evidence: %v", err)
 	}
-	if err := restored.PortableSource().RegisterEvidence(ctx, actor, retainedEvidence); err != nil {
-		t.Fatalf("retry the current backup evidence on the retained volume: %v", err)
+	resumed := dest.admin.must(http.StatusOK, "GET", retainedPath, nil)
+	if !strings.Contains(resumed.body, retainedApproval) {
+		t.Fatal("the retained pointer hid the restored contact approval")
 	}
 	if current, ok, err := restored.PortableStaging().CurrentEvidenceRevision(ctx, retainedEvidence.FirmID, retainedEvidence.Reference); err != nil || !ok || current != retainedEvidence.Revision {
 		t.Fatalf("restored evidence pointer = %q: %v", current, err)
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_recovered_audit WHERE audit_id IN (
+		SELECT id FROM audit_log WHERE entity_id = $1 AND new_value = $2)`, retainedEvidenceEntity, outgoingEvidence.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.PortableSource().RegisterEvidence(ctx, actor, outgoingEvidence); err != nil {
+		t.Fatalf("retry the newer backup evidence on the retained volume: %v", err)
+	}
+	if current, ok, err := restored.PortableStaging().CurrentEvidenceRevision(ctx, retainedEvidence.FirmID, retainedEvidence.Reference); err != nil || !ok || current != outgoingEvidence.Revision {
+		t.Fatalf("newer backup evidence pointer = %q: %v", current, err)
 	}
 
 	// The encrypted staging volume can retain files written after the

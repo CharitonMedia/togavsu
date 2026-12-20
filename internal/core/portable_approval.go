@@ -30,7 +30,7 @@ func openPortableApproval(app *App) (*portableapproval.Service, error) {
 		if err != nil {
 			return nil, portableapproval.ErrUnavailable
 		}
-		if err := review.checkSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+		if err := review.reconcileSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
 			release()
 			return nil, portableapproval.ErrStale
 		}

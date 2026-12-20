@@ -449,16 +449,16 @@ func (r *Repository) CurrentEvidenceRevision(ctx context.Context, firmID, refere
 	return r.currentRevision(firmID, reference)
 }
 
-// RestoreEvidencePointer reinstates an audited revision if the current pointer
-// still names the outgoing revision. The caller verifies database ownership.
-func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Evidence, outgoing string) error {
+// RestoreEvidencePointer reinstates the audited head if the current pointer
+// still names the expected revision. The caller validates the database history.
+func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Evidence, expected string, advance bool) error {
 	if err := r.available(); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !validEvidence(evidence) || !validLabel(outgoing) {
+	if !validEvidence(evidence) || !validLabel(expected) {
 		return ErrScope
 	}
 	unlock, err := r.lockEvidence(evidence.FirmID, evidence.Reference)
@@ -473,7 +473,7 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 	if ok && pointer.Revision == evidence.Revision {
 		return nil
 	}
-	if !ok || pointer.Revision != outgoing {
+	if !ok || pointer.Revision != expected {
 		return ErrEvidenceNotCurrent
 	}
 	_, installing, err := r.readInstalling(evidence.FirmID, evidence.Reference)
@@ -503,6 +503,9 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 		if revision == evidence.Revision {
 			return r.advanceCurrent(evidence, evidencePointer{Superseded: pointer.Superseded[:i]})
 		}
+	}
+	if advance {
+		return r.advanceCurrent(evidence, pointer)
 	}
 	return ErrCorrupt
 }

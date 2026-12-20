@@ -524,7 +524,7 @@ func (a *portableReviewAdmin) evidenceStale(ctx context.Context, install string,
 	if err != nil || stale || current == marker.revision {
 		return stale, err
 	}
-	recoverable, err := a.canRestoreEvidencePointer(ctx, install, marker.reference, marker.revision, current)
+	recoverable, _, err := a.canRestoreEvidencePointer(ctx, install, marker.reference, marker.revision, current)
 	return !recoverable, err
 }
 

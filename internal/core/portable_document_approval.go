@@ -25,7 +25,7 @@ func openPortableDocumentApproval(app *App, documents *files.Service) (*portable
 		if err != nil {
 			return nil, portabledocumentapproval.ErrUnavailable
 		}
-		if err := review.checkSourceEvidence(ctx, req.ProfileID, req.EvidenceReference, req.EvidenceRevision); err != nil {
+		if err := review.reconcileSourceEvidence(ctx, req.ProfileID, req.EvidenceReference, req.EvidenceRevision); err != nil {
 			release()
 			return nil, portabledocumentapproval.ErrStale
 		}
