@@ -353,7 +353,14 @@ func (b *backups) bringBackCarryover(w http.ResponseWriter, r *http.Request) {
 	}
 	// The job stops Togavsu and writes the records back, so the request is audited first.
 	if err := b.audited(r.Context(), p, "bring back carry-over "+id, func() error {
-		return b.callAll(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/bring-back", "application/json", body, &job, hdr)
+		// The previous Supervisor has no protection for import identity
+		// metadata. It cannot execute this version of the write route.
+		err := b.callAll(r.Context(), http.MethodPost, "/v1/carryovers/"+id+"/bring-back-protected", "application/json", body, &job, hdr)
+		var supervisor *supError
+		if errors.As(err, &supervisor) && supervisor.Status == http.StatusNotFound && supervisor.Code == "" {
+			return domain.Conflict("Update Supervisor before bringing back saved work so portable import history is preserved.")
+		}
+		return err
 	}, func(ctx context.Context) error {
 		return b.record(ctx, p, "carryover", id, "bring_back", job.ID+": "+value)
 	}); err != nil {

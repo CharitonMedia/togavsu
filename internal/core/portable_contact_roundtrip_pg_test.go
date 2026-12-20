@@ -189,6 +189,15 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	overlapIntake := sourceIntakeForm()
 	overlapIntake.Set("evidence_reference", overlapReference)
 	confirmCommitEvidenceWithIntake(t, dest.admin, overlapJob, overlapIntake)
+	// A backup can contain the verified association before the first
+	// contact commit. Recover that namespace even without the old volume.
+	clearIdentity()
+	openStaging(t.TempDir(), wantInstallID)
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity
+		SET installation_id = $1, legacy_candidate = $2, provisional = TRUE`,
+		replacement.PortableStaging().InstallationID(), wantInstallID); err != nil {
+		t.Fatal(err)
+	}
 	overlapPage := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+overlapJob, nil)
 	overlapApproval := approveAllContacts(t, dest.admin, overlapJob, overlapPage.body)
 	newJob := stageRoundTrip(t, dest.admin, archive.Bytes())
@@ -351,6 +360,16 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	if _, active := unrelatedReview.stagedActor(ctx, unrelatedJob); !active {
 		t.Fatal("a refused restore invalidated existing staging")
+	}
+	var classified bool
+	if err := source.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM portable_recovered_audit WHERE audit_id = 'legacy-portable-audit-classified'
+	)`).Scan(&classified); err != nil || !classified {
+		t.Fatalf("refused restore did not persist the legacy classification decision: %v", err)
+	}
+	// Clear the marker to simulate opening a different legacy backup.
+	if _, err := source.app.Pool.ExecContext(ctx, `DELETE FROM portable_recovered_audit WHERE audit_id = 'legacy-portable-audit-classified'`); err != nil {
+		t.Fatal(err)
 	}
 	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "older-backup", "started", "backup older-backup"); err != nil {
 		t.Fatal(err)

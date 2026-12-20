@@ -260,7 +260,7 @@ func (f *qcSupervisor) handler() http.Handler {
 		}
 		qcJSON(w, http.StatusOK, s.job)
 	})
-	mux.HandleFunc("POST /v1/carryovers/{id}/bring-back", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/carryovers/{id}/bring-back-protected", func(w http.ResponseWriter, r *http.Request) {
 		in, s, ok := f.write(w, r)
 		if !ok {
 			return
@@ -418,7 +418,7 @@ func newCarryQC(t *testing.T) *carryQC {
 func (q *carryQC) checkFlows(t *testing.T) {
 	t.Helper()
 	writes, bodies, unknown := q.sup.seen()
-	want := []string{"POST /v1/carryovers/" + qcSetA + "/leave-out", "POST /v1/carryovers/" + qcSetA + "/bring-back"}
+	want := []string{"POST /v1/carryovers/" + qcSetA + "/leave-out", "POST /v1/carryovers/" + qcSetA + "/bring-back-protected"}
 	if !reflect.DeepEqual(writes, want) {
 		t.Fatalf("writes that reached the supervisor: %v, want %v", writes, want)
 	}

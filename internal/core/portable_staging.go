@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -95,6 +96,15 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		}
 	}
 	if id == "" {
+		id, err = confirmedPortableInstallation(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		if id != "" {
+			provisional = false
+		}
+	}
+	if id == "" {
 		id, err = portableimport.NewInstallationID()
 		if err != nil {
 			return nil, err
@@ -123,6 +133,52 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 const activePortableAudit = ` FROM core.audit_log
 	LEFT JOIN core.portable_recovered_audit ON audit_id = id
 	WHERE audit_id IS NULL AND `
+
+// Some backups predate the singleton but contain an acknowledged source
+// association. Recover its namespace only from a binding and staged job
+// that both belong to the database.
+func confirmedPortableInstallation(ctx context.Context, pool *sql.DB) (string, error) {
+	rows, err := pool.QueryContext(ctx, `SELECT entity, entity_id, new_value`+activePortableAudit+`
+		((entity = 'portable_import_binding' AND field = 'source_association_published')
+		 OR (entity = 'portable_import_stage' AND field = 'state' AND new_value = 'staged'))`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	type binding struct{ job, installation string }
+	var bindings []binding
+	staged := make(map[string]bool)
+	for rows.Next() {
+		var entity, id, value string
+		if err := rows.Scan(&entity, &id, &value); err != nil {
+			return "", err
+		}
+		if entity == "portable_import_stage" {
+			staged[id] = true
+			continue
+		}
+		_, tail, ok := strings.Cut(value, " firm=")
+		installation, tail, hasJob := strings.Cut(tail, " job=")
+		job, _, hasFields := strings.Cut(tail, " ")
+		if ok && hasJob && hasFields && portableimport.ValidInstallationID(installation) && validReviewJob(job) {
+			bindings = append(bindings, binding{job: job, installation: installation})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	var installation string
+	for _, bound := range bindings {
+		if !staged[bound.job] {
+			continue
+		}
+		if installation != "" && installation != bound.installation {
+			return "", errors.New("portable import associations have multiple legacy installation identities")
+		}
+		installation = bound.installation
+	}
+	return installation, nil
+}
 
 func legacyPortableStagingID(ctx context.Context, pool *sql.DB, current, repo *portableimport.Repository) (string, error) {
 	// A staged preview proves ownership while live. Its audited intake and

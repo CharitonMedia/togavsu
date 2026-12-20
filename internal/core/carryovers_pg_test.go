@@ -137,7 +137,7 @@ func (f *fakeCarry) routes(mux *http.ServeMux) {
 		}
 		writeJSON(w, http.StatusOK, f.detail()["job"])
 	})
-	mux.HandleFunc("POST /v1/carryovers/{id}/bring-back", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/carryovers/{id}/bring-back-protected", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		note(r, body)

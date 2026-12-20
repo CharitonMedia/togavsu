@@ -282,7 +282,14 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			)
 		)
 		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1)`, marker).Scan(&needed)
-	if err != nil || !needed {
+	if err != nil {
+		return err
+	}
+	if !needed {
+		// If the old starts were all refused, persist that decision in future
+		// backups so a modern restore cannot restart legacy classification.
+		_, err := b.app.Pool.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+			VALUES ($1) ON CONFLICT DO NOTHING`, marker)
 		return err
 	}
 	file, err := os.Open(b.restoreAuditPath())
