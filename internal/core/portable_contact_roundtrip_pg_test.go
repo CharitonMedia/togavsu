@@ -1,10 +1,12 @@
 package core
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"mime/multipart"
 	"net/http"
@@ -20,11 +22,71 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
 	"github.com/CharitonMedia/togavsu/internal/portablecommit"
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
+
+func TestContactsZIPUsesEstablishedDatabaseIdentity(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	const path = "/api/v1/contacts?format=zip"
+	const downloads = `SELECT count(*) FROM core.audit_log WHERE entity = 'contact_export' AND field = 'download_zip'`
+	var id string
+	if err := f.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	want := portabledata.ContactsArchiveSource{System: "togavsu", DatasetID: id}
+	for range 2 {
+		response := f.admin.raw(http.MethodGet, path, nil)
+		if response.code != http.StatusOK {
+			t.Fatalf("download status %d: %s", response.code, response.body)
+		}
+		reader := strings.NewReader(response.body)
+		archive, err := zip.NewReader(reader, reader.Size())
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest, err := archive.Open("manifest.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got portabledata.ContactsArchiveSource
+		decodeErr := json.NewDecoder(manifest).Decode(&got)
+		if err := manifest.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if decodeErr != nil || got != want {
+			t.Fatalf("download source %+v, %v, want %+v", got, decodeErr, want)
+		}
+	}
+	if got := f.count(downloads); got != 2 {
+		t.Fatalf("successful download audits: got %d, want 2", got)
+	}
+	for _, state := range []struct {
+		name                              string
+		provisional, registrationRecovery bool
+	}{
+		{name: "provisional", provisional: true},
+		{name: "registration recovery", registrationRecovery: true},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			if _, err := f.app.Pool.ExecContext(ctx, `UPDATE core.portable_installation_identity
+				SET provisional = $1, registration_recovery = $2 WHERE singleton`, state.provisional, state.registrationRecovery); err != nil {
+				t.Fatal(err)
+			}
+			response := f.admin.raw(http.MethodGet, path, nil)
+			if response.code != http.StatusConflict {
+				t.Fatalf("download status %d, want conflict", response.code)
+			}
+			if got := f.count(downloads); got != 2 {
+				t.Fatalf("rejected download recorded an audit: got %d, want 2", got)
+			}
+		})
+	}
+}
 
 const (
 	roundTripExportID     = "exp-contact-round-trip"

@@ -30,6 +30,7 @@ type target struct {
 	opening      domain.Cents
 	openingOK    bool
 	openingSet   bool
+	openingIDs   []string
 	movementID   string
 	movement     domain.Cents
 	movementOK   bool
@@ -457,6 +458,7 @@ func applyOpening(raw, sourceID string, item *target, rep *report, required bool
 	item.opening = amount
 	item.openingOK = true
 	item.openingSet = true
+	item.openingIDs = append(item.openingIDs, sourceID)
 }
 
 func placeRows(rows []*row, targets []*target, rep *report) {
@@ -1118,14 +1120,23 @@ func checkBalanceContinuity(targets []*target, rep *report) {
 		}
 		key := next.key
 		key.start = ""
-		key.end = start.AddDate(0, 0, -1).Format(time.DateOnly)
+		const sameYear, sameMonth, previousDay = 0, 0, -1
+		key.end = start.AddDate(sameYear, sameMonth, previousDay).Format(time.DateOnly)
 		for _, previous := range byEnd[key] {
 			statementMismatch := previous.statementUse && previous.statementOK && previous.statement != next.opening
 			closingMismatch := previous.closingID != "" && previous.closingOK && previous.closing != next.opening
 			if statementMismatch || closingMismatch {
 				previous.local = true
 				next.local = true
-				rep.add(CodeBalanceMismatch, firstID(next))
+				for _, id := range next.openingIDs {
+					rep.add(CodeBalanceMismatch, id)
+				}
+				if statementMismatch {
+					rep.add(CodeBalanceMismatch, previous.statementID)
+				}
+				if closingMismatch {
+					rep.add(CodeBalanceMismatch, previous.closingID)
+				}
 			}
 		}
 	}

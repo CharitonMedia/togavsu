@@ -122,6 +122,19 @@ func TestAdjacentPeriodOpeningMatchesPriorClosing(t *testing.T) {
 			t.Fatalf("period adjacent to disputed balance reconciled: %#v", bucket)
 		}
 	}
+	req.Statements = req.Statements[:1]
+	movement := req.Controls[0]
+	movement.SourceID, movement.PeriodStart, movement.PeriodEnd = "movement-2", next.PeriodStart, next.PeriodEnd
+	movement.AmountMinor = "0"
+	closing := movement
+	closing.SourceID, closing.Kind = "closing-2", ControlClosing
+	closing.OpeningMinor, closing.AmountMinor = "120000", "120000"
+	req.Controls = append(req.Controls, movement, closing)
+	res = run(t, req)
+	want := []Blocker{{Code: CodeBalanceMismatch, SourceIDs: []string{closing.SourceID, req.Statements[0].SourceID}}}
+	if res.Status != StatusBlocked || !reflect.DeepEqual(res.Blockers, want) {
+		t.Fatalf("mixed controls: status %s, blockers %#v, want %#v", res.Status, res.Blockers, want)
+	}
 }
 
 func TestVerifiedLinkRequiresCompatibleKinds(t *testing.T) {
