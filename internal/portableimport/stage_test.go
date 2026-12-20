@@ -925,6 +925,27 @@ func TestStageHeldAllocationBlocksItsPayment(t *testing.T) {
 	}
 }
 
+func TestStageMalformedAllocationBlocksOtherwiseBalancedPayment(t *testing.T) {
+	store := NewStore()
+	preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":  jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices": jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"USD"}`),
+		"payments": jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"1000","currency":"USD"}}`),
+		"payment_allocations": jsonl(
+			`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"1000","currency":"USD"}}`,
+			`{"id":"alloc-2","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"200","currency":"EUR","currency":"USD"}}`,
+		),
+	}}))
+	payment := findRecord(t, preview, "payments", "payment-1")
+	if payment.Disposition != "held" || payment.Reconciliation == "matched" || jobProjection(store, "payments", "payment-1") != nil {
+		t.Fatalf("payment with a malformed allocation was accepted: %+v", payment)
+	}
+	if !hasFinding(preview, "malformed_record", "payment_allocations", "alloc-2") {
+		t.Fatalf("missing allocation finding: %+v", preview.Findings)
+	}
+}
+
 func TestStageCancelDoesNotPublish(t *testing.T) {
 	raw := contactArchive(t, "export-1", `{"id":"c1","display_name":"Ada","kind":"person"}`)
 	store := NewStore()

@@ -1066,7 +1066,22 @@ func decodeAllocation(line []byte) (*decoded, error) {
 		Amount  money  `json:"amount"`
 	}
 	if field, err := decodeStrict(line, &row); err != nil {
-		return heldDecode("payment_allocations", line, field, err)
+		held, err := heldDecode("payment_allocations", line, field, err)
+		if err != nil {
+			return nil, err
+		}
+		// The amount or invoice may be malformed even when the payment
+		// reference is valid. Reconcile that payment with the held row.
+		fields, err := portabledata.ReadJSONObject(line, "staged allocation")
+		if err == nil {
+			var payment ref
+			if _, err := decodeStrict(fields["payment"], &payment); err == nil {
+				if validated, _, _, _, ok := requiredRef(payment, "payments"); ok {
+					held.paymentID = validated.ID
+				}
+			}
+		}
+		return held, nil
 	}
 	if !validID(row.ID) {
 		return heldRow("payment_allocations", row.ID, "malformed_record", "allocation fields are invalid"), nil
@@ -1075,13 +1090,17 @@ func decodeAllocation(line []byte) (*decoded, error) {
 	payment, paymentDeps, code, message, ok := requiredRef(row.Payment, "payments")
 	if moneyErr != nil || (!ok && code == "malformed_record") {
 		if moneyErr != nil {
-			return heldRow("payment_allocations", row.ID, "malformed_record", "allocation amount is invalid"), nil
+			held := heldRow("payment_allocations", row.ID, "malformed_record", "allocation amount is invalid")
+			held.paymentID = payment.ID
+			return held, nil
 		}
 		return heldRow("payment_allocations", row.ID, code, message), nil
 	}
 	invoice, invoiceDeps, invoiceCode, invoiceMessage, invoiceOK := requiredRef(row.Invoice, "invoices")
 	if !invoiceOK && invoiceCode == "malformed_record" {
-		return heldRow("payment_allocations", row.ID, invoiceCode, invoiceMessage), nil
+		held := heldRow("payment_allocations", row.ID, invoiceCode, invoiceMessage)
+		held.paymentID = payment.ID
+		return held, nil
 	}
 	body, err := accepted("payment_allocations", row.ID, allocationBody{
 		ID: row.ID, Payment: payment, Invoice: invoice, Amount: moneyProjection{amount, currency},
@@ -1618,7 +1637,11 @@ func heldDecode(entity string, line []byte, field string, err error) (*decoded, 
 		}
 		return heldRow(entity, id, "unsupported_field", fmt.Sprintf("field %q is not staged", field)), nil
 	}
-	if !validID(id) {
+	valid := validID(id)
+	if entity == "contacts" {
+		valid = writerID(id)
+	}
+	if !valid {
 		return nil, errors.New("record does not match the staged shape")
 	}
 	return heldRow(entity, id, "malformed_record", "record does not match the staged fields"), nil
