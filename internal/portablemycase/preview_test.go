@@ -35,6 +35,18 @@ func TestPreviewMarksUnmappedContactFields(t *testing.T) {
 	}
 }
 
+func TestPreviewIgnoresBlankPhoneCells(t *testing.T) {
+	const csv = "MyCase ID,First Name,Work Phone,Home Phone\nMC-1,Ada,,   \n"
+	archive, report, err := PreviewContactsExport(context.Background(), strings.NewReader(csv), previewMeta())
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact := contactLine(t, archive, "contacts:MC-1")
+	if _, present := contact["unresolved_source_fields"]; present || hasGap(report, gapPhone, "MC-1") {
+		t.Fatalf("blank phone produced a mapping issue: %+v", report.Gaps)
+	}
+}
+
 func TestPreviewContactsExportStagesAcceptedRowsAndReplays(t *testing.T) {
 	const csv = "MyCase ID,First Name,Last Name,Work Phone,Archived\n" +
 		"MC-7301,Ida,Kept,555-0177,no\n"

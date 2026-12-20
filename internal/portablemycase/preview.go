@@ -306,7 +306,7 @@ func draftPerson(row Contact) previewDraft {
 	if row.Archived != nil || row.archivedUnmapped {
 		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "archived")
 	}
-	if row.WorkPhone != nil || row.HomePhone != nil || row.MobilePhone != nil || row.phonesUnmapped {
+	if hasPhoneText(row.WorkPhone) || hasPhoneText(row.HomePhone) || hasPhoneText(row.MobilePhone) || row.phonesUnmapped {
 		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "phones")
 	}
 	record.GivenName = row.GivenName
@@ -352,13 +352,17 @@ func draftCompany(row Company) previewDraft {
 	return draft
 }
 
+func hasPhoneText(value *string) bool {
+	return value != nil && strings.TrimSpace(*value) != ""
+}
+
 func fieldGaps(area, sourceID string, row int, fields []struct {
 	field string
 	value *string
 }) []Gap {
 	var gaps []Gap
 	for _, field := range fields {
-		if field.value == nil {
+		if field.value == nil || (field.field != fieldArchived && !hasPhoneText(field.value)) {
 			continue
 		}
 		code := gapPhone
