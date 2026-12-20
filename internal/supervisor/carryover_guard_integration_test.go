@@ -52,7 +52,8 @@ SET ROLE carry_test_portable_app;
 CREATE TABLE core.portable_contact_provenance (source_id text PRIMARY KEY, installation_id text NOT NULL);
 CREATE TABLE core.portable_document_provenance (source_id text PRIMARY KEY, installation_id text NOT NULL);
 CREATE TABLE core.portable_installation_identity (singleton boolean PRIMARY KEY, installation_id text NOT NULL,
-  provisional boolean NOT NULL DEFAULT false, registration_recovery boolean NOT NULL DEFAULT false);
+  provisional boolean NOT NULL DEFAULT false, registration_recovery boolean NOT NULL DEFAULT false,
+  legacy_candidate text NOT NULL DEFAULT '');
 INSERT INTO core.portable_contact_provenance VALUES ('new-contact', 'new-installation');
 RESET ROLE;`)
 	db.App = "carry_test_portable_app"
@@ -71,7 +72,8 @@ VALUES (true, 'new-installation', true);`)
 	if got := carryQuery(t, db, "SELECT installation_id FROM core.portable_document_provenance"); len(got) != 0 {
 		t.Fatalf("carry-over inserted receipts before the restored identity was established: %v", got)
 	}
-	exec(`UPDATE core.portable_installation_identity SET registration_recovery = false`)
+	exec(`UPDATE core.portable_installation_identity
+SET registration_recovery = false, provisional = true, legacy_candidate = 'legacy-volume'`)
 	if err := db.Apply(t.Context(), job, []CarryItem{item}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +82,9 @@ VALUES (true, 'new-installation', true);`)
 	}
 	if got := carryQuery(t, db, "SELECT installation_id FROM core.portable_installation_identity"); len(got) != 1 || got[0] != "new-installation" {
 		t.Fatalf("carry-over changed the restored identity: %v", got)
+	}
+	if got := carryQuery(t, db, "SELECT provisional::text || ':' || legacy_candidate FROM core.portable_installation_identity"); len(got) != 1 || got[0] != "false:legacy-volume" {
+		t.Fatalf("carry-over did not finalize the generated identity while retaining the legacy candidate: %v", got)
 	}
 }
 

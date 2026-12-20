@@ -1700,8 +1700,13 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, rol
 	list := carryColumnList(g.cols, "")
 	s.add(role.as(r))
 	if portableImportReservation(r.full()) {
-		// Hold the restored identity stable until the carried receipts commit.
-		// No outgoing receipt can participate in choosing that identity.
+		// A generated provisional identity can be finalized by carry-over
+		// just as it can by staging an upload. Keep its legacy candidate and
+		// finalize before any carried receipt becomes visible to Core.
+		s.add(`UPDATE core.portable_installation_identity SET provisional = FALSE
+			WHERE singleton AND provisional AND NOT registration_recovery;
+`)
+		// A missing identity or pending registration proof still needs Core.
 		s.add(carryRaise(`NOT EXISTS (SELECT 1 FROM core.portable_installation_identity
 			WHERE singleton AND NOT provisional AND NOT registration_recovery FOR SHARE)`, carryPortableIdentityPending))
 	}
