@@ -351,6 +351,7 @@ func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary 
 	if err := rows.Err(); err != nil {
 		return "", "", err
 	}
+	unresolved := make(map[string]bool)
 	for _, bound := range bindings {
 		if !staged[bound.job] || bound.installation == primary {
 			continue
@@ -362,13 +363,18 @@ func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary 
 			confirmed = bound.installation
 			continue
 		}
-		if bound.field != "source_association_intent" || terminal[bound.operation] {
-			continue
+		if bound.field == "source_association_intent" && !terminal[bound.operation] {
+			unresolved[bound.installation] = true
 		}
-		if pending != "" && pending != bound.installation {
+	}
+	// An unresolved intent in the confirmed namespace is already reachable
+	// through that namespace. Only alternate namespaces need recovery here.
+	delete(unresolved, confirmed)
+	for installation := range unresolved {
+		if pending != "" {
 			return "", "", errors.New("portable import has unresolved associations in multiple legacy installation identities")
 		}
-		pending = bound.installation
+		pending = installation
 	}
 	return confirmed, pending, nil
 }
