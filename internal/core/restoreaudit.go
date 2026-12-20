@@ -159,19 +159,9 @@ func (b *backups) reconcileRestoreAudit(ctx context.Context, all bool) error {
 		if seen[row.ID] {
 			continue
 		}
-		line, err := json.Marshal(row)
+		line, err := b.encodeRestoreAuditRow(row)
 		if err != nil {
 			return err
-		}
-		if row.Entity != "restore" {
-			aead, err := b.auditCipher()
-			if err != nil {
-				return err
-			}
-			line, err = json.Marshal(sealedAuditRow{ID: row.ID, Sealed: aead.Seal(nil, nil, line, []byte(row.ID))})
-			if err != nil {
-				return err
-			}
 		}
 		if _, err := f.Write(append(append([]byte{'\n'}, line...), '\n')); err != nil {
 			return err
@@ -215,11 +205,23 @@ func (b *backups) recordRestoreStart(ctx context.Context, p domain.Principal, id
 
 // keepRestoreRow appends row to the copy file and syncs it.
 func (b *backups) keepRestoreRow(ctx context.Context, row domain.AuditEntry) error {
-	line, err := json.Marshal(row)
+	line, err := b.encodeRestoreAuditRow(row)
 	if err != nil {
 		return err
 	}
 	return b.appendRestoreLine(ctx, line)
+}
+
+func (b *backups) encodeRestoreAuditRow(row domain.AuditEntry) ([]byte, error) {
+	line, err := json.Marshal(row)
+	if err != nil || row.Entity == "restore" {
+		return line, err
+	}
+	aead, err := b.auditCipher()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(sealedAuditRow{ID: row.ID, Sealed: aead.Seal(nil, nil, line, []byte(row.ID))})
 }
 
 // appendRestoreLine appends line, or a bare newline when line is nil, to the copy
