@@ -262,10 +262,7 @@ func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 // staging and approval before they can authorize an import.
 func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 	const marker = "legacy-portable-audit-classified"
-	var needed bool
-	err := b.app.Pool.QueryRowContext(ctx, `SELECT
-		EXISTS (
-			SELECT 1 FROM core.audit_log started
+	rows, err := b.app.Pool.QueryContext(ctx, `SELECT started.id, started.entity_id FROM core.audit_log started
 			WHERE started.entity = 'restore' AND started.field = 'started'
 			AND NOT EXISTS (
 				SELECT 1 FROM core.audit_log refused
@@ -280,12 +277,23 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 					AND (retry.created_at, retry.id) < (refused.created_at, refused.id)
 				)
 			)
-		)
-		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1)`, marker).Scan(&needed)
+		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1)`, marker)
 	if err != nil {
 		return err
 	}
-	if !needed {
+	defer rows.Close()
+	starts := make(map[domain.ID]domain.ID)
+	for rows.Next() {
+		var id, backup domain.ID
+		if err := rows.Scan(&id, &backup); err != nil {
+			return err
+		}
+		starts[id] = backup
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(starts) == 0 {
 		// If the old starts were all refused, persist that decision in future
 		// backups so a modern restore cannot restart legacy classification.
 		_, err := b.app.Pool.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
@@ -293,12 +301,12 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		return err
 	}
 	file, err := os.Open(b.restoreAuditPath())
-	missingJournal := errors.Is(err, os.ErrNotExist)
-	if err != nil && !missingJournal {
+	unverifiedJournal := errors.Is(err, os.ErrNotExist)
+	if err != nil && !unverifiedJournal {
 		return err
 	}
 	var historical []domain.ID
-	if !missingJournal {
+	if !unverifiedJournal {
 		defer file.Close()
 		if err := restoreFileLock(ctx, file, syscall.LOCK_SH); err != nil {
 			return err
@@ -309,16 +317,24 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			row, err := b.decodeAuditRow(bytes.TrimSpace(scanner.Bytes()))
-			if err != nil {
-				return err
+			line := bytes.TrimSpace(scanner.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			row, err := b.decodeAuditRow(line)
+			if err != nil || row.ID.IsZero() {
+				unverifiedJournal = true
+				break
+			}
+			if backup, ok := starts[row.ID]; ok && row.Entity == "restore" && row.Field == "started" && row.EntityID == backup {
+				delete(starts, row.ID)
 			}
 			if portableAuthorityAudit(row.Entity) {
 				historical = append(historical, row.ID)
 			}
 		}
-		if err := scanner.Err(); err != nil {
-			return err
+		if scanner.Err() != nil || len(starts) != 0 {
+			unverifiedJournal = true
 		}
 	}
 	return audit.WithTx(ctx, b.app.Pool, func(ctx context.Context) error {
@@ -332,8 +348,8 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if missingJournal {
-			// A legacy restore with no journal cannot establish which
+		if unverifiedJournal {
+			// A legacy restore without a matching journal cannot establish which
 			// import decisions were present in the backup.
 			_, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
 				SELECT id FROM core.audit_log WHERE entity LIKE 'portable!_import!_%' ESCAPE '!'

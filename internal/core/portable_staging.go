@@ -76,6 +76,16 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		}
 	}
 	if id == "" || provisional {
+		confirmed, err := confirmedPortableInstallation(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		if confirmed != "" {
+			id = confirmed
+			provisional = false
+		}
+	}
+	if id == "" || provisional {
 		legacy, err := portableimport.OpenLegacyRepository(root, key)
 		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, portableimport.ErrInvalidLegacyInstallationID) {
 			return nil, err
@@ -93,15 +103,6 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 			if err != nil {
 				return nil, err
 			}
-		}
-	}
-	if id == "" {
-		id, err = confirmedPortableInstallation(ctx, pool)
-		if err != nil {
-			return nil, err
-		}
-		if id != "" {
-			provisional = false
 		}
 	}
 	if id == "" {

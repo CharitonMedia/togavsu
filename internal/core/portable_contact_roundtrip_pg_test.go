@@ -244,6 +244,11 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	unchanged()
 	dest.handler.Store(originalHandler)
+	// Simulate a backup that does not contain the replacement's later job.
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		SELECT id FROM audit_log WHERE entity = 'portable_import_stage' AND entity_id = $1`, newJob); err != nil {
+		t.Fatal(err)
+	}
 	clearIdentity()
 	openStaging(dest.cfg.DataDir, wantInstallID)
 
@@ -394,11 +399,14 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	withoutJournal := &backups{app: source.app, uploads: t.TempDir()}
+	if err := os.WriteFile(withoutJournal.restoreAuditPath(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := withoutJournal.classifyLegacyPortableAudit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, active := unrelatedReview.stagedActor(ctx, freshJob); active {
-		t.Fatal("an ambiguous legacy database with no journal retained staging authority")
+		t.Fatal("an ambiguous legacy database with an empty journal retained staging authority")
 	}
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())
 	unchanged()
