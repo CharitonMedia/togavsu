@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
@@ -223,6 +224,10 @@ func longerThan(r io.Reader) bool {
 
 // dropObject deletes stored bytes; used to undo a put whose record did not commit.
 func (s *Service) dropObject(ctx context.Context, loc location) {
+	if ctx.Err() != nil {
+		// The canceled transaction cannot look up the storage backend.
+		ctx = audit.Detach(context.WithoutCancel(ctx))
+	}
 	if raw, _, err := s.adapter(ctx, loc.Backend); err == nil {
 		_ = raw.Delete(context.WithoutCancel(ctx), loc.Key)
 	}
