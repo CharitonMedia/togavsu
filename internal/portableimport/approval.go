@@ -309,9 +309,11 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 		}
 		pendingOK = false
 	}
-	// A pending seal for a different approval by the same administrator is an
-	// unfinished attempt. The intent row already recorded stays.
+	// Close the previous intent before replacing a pending selection.
 	if pendingOK && !sameContactApproval(pending, approval) {
+		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
+			return ContactApproval{}, err
+		}
 		if err := r.discardContactPending(scope); err != nil {
 			return ContactApproval{}, err
 		}

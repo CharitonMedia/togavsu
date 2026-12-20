@@ -137,6 +137,10 @@ func portableAuditNamespaces(ctx context.Context, pool *sql.DB) ([]string, error
 }
 
 func (a *portableReviewAdmin) evidencePublicationRows(ctx context.Context, reference string) (*sql.Rows, error) {
+	return a.evidenceRegistrationRows(ctx, reference, `field = 'registration_published'`)
+}
+
+func (a *portableReviewAdmin) evidenceRegistrationRows(ctx context.Context, reference, filter string) (*sql.Rows, error) {
 	names, err := portableAuditNamespaces(ctx, a.app.Pool)
 	if err != nil {
 		return nil, err
@@ -152,8 +156,46 @@ func (a *portableReviewAdmin) evidencePublicationRows(ctx context.Context, refer
 		placeholders = append(placeholders, "?")
 	}
 	query := `SELECT id, entity_id, old_value, new_value` + activePortableAudit +
-		`entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN (` + strings.Join(placeholders, ", ") + `)`
+		`entity = 'portable_import_evidence' AND entity_id IN (` + strings.Join(placeholders, ", ") + `) AND ` + filter
 	return a.app.Pool.QueryContext(ctx, db.Rebind(query, "postgres"), args...)
+}
+
+// The database can retain a publication intent even when its installation
+// marker was lost with the old staging volume. Only its exact retry may
+// proceed, using the predecessor list recorded for the local namespace.
+func (a *portableReviewAdmin) pendingEvidencePredecessors(ctx context.Context, evidence portableimport.Evidence, known []string) ([]string, error) {
+	rows, err := a.evidenceRegistrationRows(ctx, evidence.Reference, `field = 'registration_intent' AND NOT EXISTS (
+		SELECT 1 FROM core.audit_log outcome
+		WHERE outcome.entity = audit_log.entity AND outcome.entity_id = audit_log.entity_id
+		AND outcome.field = 'registration_published' AND outcome.new_value = audit_log.new_value
+		AND outcome.old_value = audit_log.old_value
+		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = outcome.id)
+	)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	local := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	for rows.Next() {
+		var id, entity, previous, revision string
+		if err := rows.Scan(&id, &entity, &previous, &revision); err != nil {
+			return nil, err
+		}
+		expected, err := portablesource.EvidenceIntentAuditID(entity, previous, evidence)
+		if err != nil {
+			return nil, err
+		}
+		if revision != evidence.Revision || id != string(expected) {
+			return nil, portablesource.ErrConflict
+		}
+		if entity == string(local) {
+			known = nil
+			if previous != "" {
+				known = strings.Split(previous, "\n")
+			}
+		}
+	}
+	return known, rows.Err()
 }
 
 // Evidence history is a graph of publication predecessors. Multiple heads

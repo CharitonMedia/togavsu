@@ -42,6 +42,43 @@ const (
 	roundTripOldStreet    = "1 Old Road"
 )
 
+func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	evidence := portableimport.Evidence{
+		FirmID: f.app.PortableStaging().InstallationID(), Reference: reviewEvidenceRef, Revision: reviewRevision,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset, Payload: []byte(reviewEvidenceSecret),
+	}
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	intent, err := portablesource.EvidenceIntentAuditID(string(entity), "", evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a restored database containing the intent, with no local
+	// publication files or installation marker for this evidence.
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: intent, Entity: "portable_import_evidence", EntityID: entity, Field: "registration_intent", New: evidence.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	successor := evidence
+	successor.Revision = reviewRevisionNext
+	changed := evidence
+	changed.Payload = []byte("different evidence")
+	for _, attempt := range []portableimport.Evidence{successor, changed} {
+		if err := f.app.PortableSource().RegisterEvidence(ctx, actor, attempt); !errors.Is(err, portablesource.ErrConflict) {
+			t.Fatalf("interrupted registration allowed a different submission: %v", err)
+		}
+	}
+	if err := f.app.PortableSource().RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatalf("exact retry of restored evidence intent: %v", err)
+	}
+	if err := f.app.PortableSource().RegisterEvidence(ctx, actor, successor); err != nil {
+		t.Fatalf("successor after resolving the intent: %v", err)
+	}
+}
+
 func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.NoBackground = true })
 	ctx := context.Background()

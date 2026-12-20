@@ -253,6 +253,11 @@ func EvidencePublicationAuditID(entityID, previous string, evidence portableimpo
 	return sourceAuditID(entityID, "registration_published", previous, evidence.Revision, evidenceFingerprint(evidence))
 }
 
+// EvidenceIntentAuditID identifies the exact bytes of an interrupted registration.
+func EvidenceIntentAuditID(entityID, previous string, evidence portableimport.Evidence) (domain.ID, error) {
+	return sourceAuditID(entityID, "registration_intent", previous, evidence.Revision, evidenceFingerprint(evidence))
+}
+
 func evidenceFingerprint(evidence portableimport.Evidence) string {
 	payloadDigest := sha256.Sum256(evidence.Payload)
 	return strings.Join([]string{evidence.Namespace, evidence.SourceSystem, evidence.DatasetID, hex.EncodeToString(payloadDigest[:])}, "\x00")

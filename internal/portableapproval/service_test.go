@@ -792,6 +792,37 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	}
 }
 
+func TestReplacingPendingSelectionClosesItsIntent(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1",
+		contactLine("c-first", secretName, ""), contactLine("c-next", "Next contact", ""),
+	))
+	first := fx.selection("c-first")
+	var err error
+	first.Revision, err = fx.approval.Revision(ctx, fx.admin, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+	portableimport.SetContactApprovalBarrier(func() error { return errors.New("stopped before publication") })
+	_, err = fx.approval.Approve(ctx, fx.admin, first)
+	portableimport.SetContactApprovalBarrier(nil)
+	if err == nil {
+		t.Fatal("approval unexpectedly published")
+	}
+	next := fx.selection("c-next")
+	next.Revision, err = fx.approval.Revision(ctx, fx.admin, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.approval.Approve(ctx, fx.admin, next); err != nil {
+		t.Fatal(err)
+	}
+	if countField(t, fx, "approval_abandoned") != 1 || countField(t, fx, "approval_published") != 1 {
+		t.Fatal("the replacement did not close the previous intent")
+	}
+}
+
 func TestApprovalRetryDoesNotReuseAbandonedPendingSeal(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
