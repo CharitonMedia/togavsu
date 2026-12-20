@@ -467,6 +467,29 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err := oldReview.recordTransition(ctx, roundTripAdmin(dest.adminID), overlapJob, "staged"); err != nil {
 		t.Fatal(err)
 	}
+	// The previous core can publish evidence before it confirms the upload.
+	// A replacement that finds the staged upload already has identity proof.
+	stagedEvidence := portableimport.Evidence{
+		FirmID: wantInstallID, Reference: "cutover-unconfirmed-evidence", Revision: reviewRevision,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset, Payload: []byte(reviewEvidenceSecret),
+	}
+	if err := dest.app.PortableSource().RegisterEvidence(ctx, roundTripAdmin(dest.adminID), stagedEvidence); err != nil {
+		t.Fatal(err)
+	}
+	restartedOverlap, err := Open(ctx, dest.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restartedOverlap.Close() })
+	if got := restartedOverlap.PortableStaging().InstallationID(); got != wantInstallID {
+		t.Fatalf("restart adopted %q instead of the audited upload identity %q", got, wantInstallID)
+	}
+	newProfile := portableimport.Profile{
+		FirmID: wantInstallID, ID: "cutover-restart-profile", Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+	}
+	if err := restartedOverlap.PortableSource().RegisterProfile(ctx, roundTripAdmin(dest.adminID), newProfile); err != nil {
+		t.Fatalf("verified identity could not register a new profile after restart: %v", err)
+	}
 	const overlapReference = "cutover-overlap-evidence"
 	overlapIntake := sourceIntakeForm()
 	overlapIntake.Set("evidence_reference", overlapReference)

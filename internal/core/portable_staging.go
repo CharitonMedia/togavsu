@@ -129,7 +129,10 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		}
 	}
 	var registrationRecovery bool
-	if id == "" || (provisional && registered && candidate != "") {
+	if id != "" && id == candidate {
+		provisional = false
+		candidate = ""
+	} else if id == "" || (provisional && registered && candidate != "") {
 		if registered && candidate == "" {
 			return nil, errors.New("portable import registrations have no recoverable installation identity")
 		}
@@ -141,9 +144,6 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		}
 		registrationRecovery = registered
 		provisional = candidate != "" && !registrationRecovery
-	} else if id == candidate {
-		provisional = false
-		candidate = ""
 	}
 	if !portableimport.ValidInstallationID(id) {
 		return nil, errors.New("portable import legacy installation identity is invalid")
