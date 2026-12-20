@@ -137,3 +137,15 @@ func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 		}
 	}
 }
+
+func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
+	items := []carryEval{
+		{item: CarryItem{Table: "core.practice_records", Kind: "contact", RecordID: "saved-contact"}, base: CarryPending, status: CarryPending},
+		{item: CarryItem{Table: "core.portable_contact_provenance", Op: CarryAdded, History: true, Mirror: true,
+			SavedColumns: []string{"contact_id"}, Saved: []string{"saved-contact"}}, base: CarryConflict, status: CarryConflict},
+	}
+	protectPortableContactReservations(items)
+	if items[0].status != CarryRefused || items[1].status != CarryRefused || carryReady(&items[0], true) || carryReady(&items[1], true) {
+		t.Fatal("force would carry an imported contact or replace its live source reservation")
+	}
+}

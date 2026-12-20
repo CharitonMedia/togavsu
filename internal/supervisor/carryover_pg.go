@@ -999,6 +999,11 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 		fail := func(format string, args ...any) error {
 			return fmt.Errorf("carry-over apply: %s item %s: "+format+": %w", append([]any{it.Table, it.Key}, append(args, ErrBadRequest)...)...)
 		}
+		if it.Table == "core.portable_contact_provenance" {
+			if _, override := forced[it.Key]; override || it.Op != CarryAdded {
+				return plan, fail("cannot replace an existing portable contact reservation")
+			}
+		}
 		if r.appendOnly() && it.Op != CarryAdded {
 			return plan, fail("%s row of an append-only table", it.Op)
 		}

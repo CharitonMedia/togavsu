@@ -507,7 +507,35 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 	// A trust write comes back only with the replay record that answers its client's
 	// retry (carryover_idem.go).
 	carryIdemCheck(evals)
+	protectPortableContactReservations(evals)
 	return evals, nil
+}
+
+// A saved source reservation is immutable. Force may replace a contact
+// edit, but it cannot redirect replay to another imported contact.
+func protectPortableContactReservations(evals []carryEval) {
+	blocked := make(map[string]bool)
+	for i := range evals {
+		e := &evals[i]
+		if e.item.Table != "core.portable_contact_provenance" {
+			continue
+		}
+		if e.status == CarryConflict || (e.item.Op != CarryAdded && e.status != CarryApplied) {
+			e.base, e.status = CarryRefused, CarryRefused
+			e.reason = "The restored database already has a different portable import reservation."
+		}
+		if e.status != CarryApplied && e.status != CarryPending {
+			blocked[carryHistoryOf(e.item)] = true
+		}
+	}
+	for i := range evals {
+		e := &evals[i]
+		if e.item.Table == "core.practice_records" && e.item.Kind == "contact" &&
+			e.status != CarryApplied && blocked[e.item.RecordID] {
+			e.base, e.status = CarryRefused, CarryRefused
+			e.reason = "This contact cannot be brought back without replacing or losing its portable import reservation."
+		}
+	}
 }
 
 // carryConflict says why bringing it back would replace work saved after the restore,
@@ -871,6 +899,24 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 		return CarryJob{}, &CarryRefusal{Message: "These items need other saved work brought back with them, such as a file's new version or the record of where a version's contents are stored. Choose the items listed here too; one changed after the restore needs force, and one left out has to be taken back into the list first.", Items: missing}
 	}
 	chosen = append(chosen, carryHistoryWith(evals, chosen, need, seen, skipped, skippedRecords, all, force)...)
+	records := make(map[string]bool)
+	for _, item := range chosen {
+		if item.item.Table == "core.practice_records" && item.item.Kind == "contact" && item.item.Op == CarryAdded {
+			records[item.item.RecordID] = true
+		}
+	}
+	for _, item := range evals {
+		if item.item.Table != "core.portable_contact_provenance" && item.item.Table != "core.portable_contact_duplicate" {
+			continue
+		}
+		if records[carryHistoryOf(item.item)] && item.status != CarryApplied && !seen[item.item.Key] {
+			return CarryJob{}, &CarryRefusal{
+				Message: "An imported contact and its import receipt must be brought back together.",
+				Items:   []string{item.item.Key},
+			}
+		}
+	}
+
 	// History and mirror rows start a job on their own: a download of a file that didn't
 	// change leaves only an audit row and a timeline event, and Bring back all writes
 	// them.

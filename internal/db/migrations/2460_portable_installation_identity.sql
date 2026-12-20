@@ -41,22 +41,31 @@ HAVING MIN(installation_id) = MAX(installation_id);
 
 -- Explicit duplicate imports have their own upload-specific receipt. The
 -- original source reservation remains authoritative for ordinary replay.
+CREATE UNIQUE INDEX portable_contact_provenance_original
+  ON portable_contact_provenance (source_system, dataset_id, entity, source_id, contact_id);
+
 CREATE TABLE portable_contact_duplicate (
   job_id TEXT NOT NULL,
   source_system TEXT NOT NULL,
   dataset_id TEXT NOT NULL,
   source_id TEXT NOT NULL,
+  entity TEXT NOT NULL DEFAULT 'contacts' CHECK (entity = 'contacts'),
   -- Contact projection is flushed at the end of the same transaction.
   contact_id TEXT NOT NULL UNIQUE REFERENCES contacts(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
   original_contact_id TEXT NOT NULL,
   projection_sha256 TEXT NOT NULL,
   created_at BIGINT NOT NULL,
   created_by TEXT NOT NULL,
-  PRIMARY KEY (job_id, source_system, dataset_id, source_id)
+  PRIMARY KEY (job_id, source_system, dataset_id, source_id),
+  -- A receipt cannot be carried back without its source reservation.
+  FOREIGN KEY (source_system, dataset_id, entity, source_id, original_contact_id)
+    REFERENCES portable_contact_provenance(source_system, dataset_id, entity, source_id, contact_id)
+    DEFERRABLE INITIALLY DEFERRED
 );
 
 -- +goose Down
 DROP TABLE portable_contact_duplicate;
+DROP INDEX portable_contact_provenance_original;
 DROP INDEX portable_document_provenance_dataset_source;
 DROP INDEX portable_contact_provenance_dataset_source;
 DROP TABLE portable_recovered_audit;
