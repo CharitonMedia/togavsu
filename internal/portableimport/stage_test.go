@@ -519,7 +519,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		badStreams := mapsClone(streams)
 		badStreams["files"] += strings.Replace(files, "file-1", "file-2", 1)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
-		if !hasFinding(preview, "malformed_record", "files", "file-2") || findRecord(t, preview, "files", "file-1").Disposition != "inserted" {
+		if !hasFinding(preview, "invalid_dependency", "files", "file-2") || findRecord(t, preview, "files", "file-1").Disposition != "inserted" {
 			t.Fatalf("current version ownership was not enforced: %+v", preview.Findings)
 		}
 	})
@@ -547,6 +547,23 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 				t.Fatalf("duplicate versions and their parent file were not held: %+v", preview.Findings)
 			}
 		})
+	}
+}
+
+func TestStagingChecksReferencesOnUnpostedDocumentRecords(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":        jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"notes":           jsonl(`{"id":"note-1","contact":{"entity":"contacts","id":"c1"},"body":"Synthetic note"}`),
+		"file_links":      jsonl(`{"id":"link-1","from_file":{"entity":"files","id":"missing-a"},"to_file":{"entity":"files","id":"missing-b"},"kind":"email_attachment"}`),
+		"file_renditions": jsonl(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"missing-version"}}`),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "file_links", "link-1") ||
+		!hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+		t.Fatalf("missing document dependencies were ignored: %+v", preview.Findings)
+	}
+	if !hasFinding(preview, "unsupported_field", "notes", "note-1") ||
+		hasFinding(preview, "missing_dependency", "notes", "note-1") {
+		t.Fatalf("contact-only note reported as a broken reference: %+v", preview.Findings)
 	}
 }
 

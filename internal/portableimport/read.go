@@ -211,7 +211,11 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			if err := parsed.addFinding(lim, Finding{Code: "unsupported_entity", Entity: entity.Entity}); err != nil {
 				return parsedArchive{}, err
 			}
-			continue
+			// These document records stay held, but their relationships
+			// are part of archive integrity.
+			if entity.Entity != "file_links" && entity.Entity != "file_renditions" {
+				continue
+			}
 		}
 		member := members["data/"+entity.Entity+".jsonl"]
 		if member == nil {
@@ -233,6 +237,11 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		}
 		if row.holdCode != "missing_dependency" && (row.brokenRef || absentRequiredRecord(row, parsed.open, parsed.held)) {
 			if err := parsed.addFinding(lim, Finding{Code: "missing_dependency", Entity: row.entity, SourceID: row.sourceID}); err != nil {
+				return parsedArchive{}, err
+			}
+		}
+		if row.holdCode != "invalid_dependency" && invalidCurrentVersion(row, parsed.open, parsed.held) {
+			if err := parsed.addFinding(lim, Finding{Code: "invalid_dependency", Entity: row.entity, SourceID: row.sourceID}); err != nil {
 				return parsedArchive{}, err
 			}
 		}
@@ -517,7 +526,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["client"] = "contacts"
 	case "matter_parties":
 		required["matter"], required["contact"] = "matters", "contacts"
-	case "notes", "time_entries", "invoices", "payments":
+	case "notes":
+		if presentDocumentRef(fields["matter"]) || !presentDocumentRef(fields["contact"]) {
+			required["matter"] = "matters"
+		}
+		if presentDocumentRef(fields["contact"]) {
+			required["contact"] = "contacts"
+		}
+	case "time_entries", "invoices", "payments":
 		required["matter"] = "matters"
 	case "invoice_lines":
 		required["invoice"] = "invoices"
@@ -533,6 +549,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "file_versions":
 		required["file"] = "files"
 		canonical = canonicalVersionFields(fields)
+	case "file_links":
+		required["from_file"], required["to_file"] = "files", "files"
+	case "file_renditions":
+		required["file_version"] = "file_versions"
 	case "files":
 		canonical = canonicalFileFields(fields)
 		valid = presentDocumentRef(fields["matter"]) || presentDocumentRef(fields["contact"]) || string(bytes.TrimSpace(fields["library"])) == "true"
@@ -550,9 +570,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		var deps []depRef
 		var code string
 		if row.entity == "files" || row.entity == "file_versions" {
-			_, deps, code, _, _ = documentRef(fields[name], entity, canonical)
+			var ref refProjection
+			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical)
 			if name == "current_version" && code != "malformed_record" {
 				row.currentRefProvided = true
+				row.currentVersion = ref.ID
 			}
 		} else {
 			var value ref
@@ -767,6 +789,9 @@ func dependencyReason(_ context.Context, row *decoded, open, held map[string]*de
 	if absentRequiredRecord(row, open, held) {
 		return "missing_dependency"
 	}
+	if invalidCurrentVersion(row, open, held) {
+		return "invalid_dependency"
+	}
 	var reason string
 	for _, dep := range row.deps {
 		key := recordKey(dep.entity, dep.id)
@@ -781,11 +806,20 @@ func dependencyReason(_ context.Context, row *decoded, open, held map[string]*de
 				reason = "dependency_held"
 			}
 		}
-		if dep.entity == "file_versions" && dep.id == row.currentVersion && target.fileID != row.sourceID {
-			return "malformed_record"
-		}
 	}
 	return reason
+}
+
+func invalidCurrentVersion(row *decoded, open, held map[string]*decoded) bool {
+	if row.entity != "files" || row.currentVersion == "" {
+		return false
+	}
+	key := recordKey("file_versions", row.currentVersion)
+	version := open[key]
+	if version == nil {
+		version = held[key]
+	}
+	return version != nil && version.fileID != "" && version.fileID != row.sourceID
 }
 
 func finishOpen(open map[string]*decoded) {
@@ -944,6 +978,16 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFile(line)
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
+	case "file_links", "file_renditions":
+		fields, err := portabledata.ReadJSONObject(line, "document record")
+		if err != nil {
+			return nil, err
+		}
+		var id string
+		if err := json.Unmarshal(fields["id"], &id); err != nil || !validID(id) {
+			return nil, errors.New("document record ID is invalid")
+		}
+		return heldRow(entity, id, "unsupported_entity", "core entity is not staged"), nil
 	default:
 		return nil, fmt.Errorf("unsupported entity %q reached the decoder", entity)
 	}
