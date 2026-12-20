@@ -398,31 +398,19 @@ func (s *Service) requireCustom(ctx context.Context, p domain.Principal, recordT
 // PortableContactNeedsCustomFields reports whether a new contact needs custom
 // values before the portable writer can create it.
 func (s *Service) PortableContactNeedsCustomFields(ctx context.Context) (bool, error) {
-	if durable, ok := s.db.(*Durable); ok {
-		// Ordinary practice mutations update Memory before they commit.
-		// Read the persisted definitions so a pending retirement cannot
-		// temporarily make a required field disappear from approval.
-		rows, err := durable.Pool().QueryContext(ctx, `SELECT body FROM practice_records WHERE kind = 'field'`)
+	var defs []FieldDef
+	if store, ok := s.db.(interface {
+		committedFields(context.Context) ([]FieldDef, error)
+	}); ok {
+		var err error
+		defs, err = store.committedFields(ctx)
 		if err != nil {
 			return false, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw []byte
-			var def FieldDef
-			if err := rows.Scan(&raw); err != nil {
-				return false, err
-			}
-			if err := json.Unmarshal(raw, &def); err != nil {
-				return false, err
-			}
-			if requiredCustomField(def, RecordContact, "") {
-				return true, nil
-			}
-		}
-		return false, rows.Err()
+	} else {
+		defs = s.db.Fields()
 	}
-	for _, def := range s.db.Fields() {
+	for _, def := range defs {
 		if requiredCustomField(def, RecordContact, "") {
 			return true, nil
 		}

@@ -193,6 +193,7 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 	}
 	offer, err := approval.Offer(ctx, p, sel)
 	if errors.Is(err, portableapproval.ErrRequiredCustomFields) {
+		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
 		page.ApprovalState = dashboard.PortableApprovalStateRequiredCustomFields
 		return page
 	}

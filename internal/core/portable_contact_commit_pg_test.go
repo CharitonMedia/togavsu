@@ -21,6 +21,54 @@ import (
 const commitContactName = "Synthetic Commit Person"
 const commitContactID = "cnt-commit-1"
 
+func TestRequiredContactFieldsStillRecoverPublishedApprovalAudit(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	job := stageCommitArchive(t, f.admin)
+	confirmCommitEvidence(t, f.admin, job)
+	path := dashboard.PortableReviewPath + "/" + job
+	page := f.admin.must(http.StatusOK, "GET", path, nil)
+	super := f.superuser()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := super.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE FUNCTION core.test_refuse_contact_approval() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'interrupted contact approval outcome'; END $$`)
+	exec(`CREATE TRIGGER test_refuse_contact_approval BEFORE INSERT ON core.audit_log FOR EACH ROW
+		WHEN (NEW.entity = 'portable_contact_approval' AND NEW.field = 'approval_published')
+		EXECUTE FUNCTION core.test_refuse_contact_approval()`)
+	f.admin.do("POST", path+"/contacts", url.Values{
+		"csrf": {f.admin.csrf}, "revision": {hiddenInput(t, page.body, "revision")}, "selection": {"all"}, "intent": {"approve"},
+	}, "X-CSRF-Token", "")
+	exec(`DROP TRIGGER test_refuse_contact_approval ON core.audit_log`)
+	repo := f.app.PortableStaging()
+	scope := portableimport.Scope{Owner: repo.InstallationID(), Job: job}
+	sealed, found, err := repo.ContactApproval(ctx, scope)
+	if err != nil || !found || sealed.OutcomeAuditID == "" {
+		t.Fatalf("fixture did not retain a published approval seal: %v", err)
+	}
+	const outcomes = `SELECT count(*) FROM audit_log WHERE entity = 'portable_contact_approval' AND field = 'approval_published'`
+	if f.count(outcomes) != 0 {
+		t.Fatal("fixture recorded the outcome before recovery")
+	}
+	if _, err := f.app.Practice.CreateField(ctx, actor, practice.FieldDef{
+		RecordType: practice.RecordContact, Key: "required_after_approval", Label: "Required after approval", FieldType: practice.FieldText, Required: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	blocked := f.admin.must(http.StatusOK, "GET", path, nil)
+	if !strings.Contains(blocked.body, dashboard.PortableApprovalRequiredCustomFields) || strings.Contains(blocked.body, `id="commit-approved-contacts"`) {
+		t.Fatal("review did not preserve the required-field block")
+	}
+	if _, err := f.app.Audit.Get(ctx, domain.ID(sealed.OutcomeAuditID)); err != nil {
+		t.Fatalf("review did not recover the published outcome: %v", err)
+	}
+}
+
 func TestSupersededPendingSourceConfirmationCanRefresh(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.NoBackground = true })
 	ctx := context.Background()
