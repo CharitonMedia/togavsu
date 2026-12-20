@@ -262,10 +262,10 @@ func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 }
 
 // classifyLegacyPortableAudit handles an upgrade from cores that copied
-// outgoing audit rows without marking their origin. The old copy contains
-// both database histories, so it cannot prove which staged jobs belonged to
-// the backup. Preserve those audit rows as history and require a fresh
-// staging and approval before they can authorize an import.
+// outgoing audit rows without marking their origin. A start already in the
+// database might have arrived through legacy replay, even if its journal was
+// rebuilt without portable rows. A start found only in the journal can have
+// replayed only the rows before it. Keep unrelated backup records active.
 func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 	// Legacy refusals only identify the backup, which can be reused by a
 	// different attempt. Classify each old start independently of newer ones.
@@ -289,6 +289,9 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	legacyStartInDatabase := len(classify) != 0
+	var journalPrefix []string
+	var legacyReplay []string
 	file, err := os.Open(b.restoreAuditPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -308,11 +311,17 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			if len(line) == 0 {
 				continue
 			}
-			// Restore events are plaintext journal records; sealed portable
-			// rows are unnecessary when deciding whether a legacy start exists.
-			var row domain.AuditEntry
-			if json.Unmarshal(line, &row) != nil || row.ID.IsZero() || row.Entity != "restore" || row.Field != "started" ||
-				row.OldValue == classifiedRestoreStart || classify[row.ID] {
+			var row struct {
+				domain.AuditEntry
+				Sealed json.RawMessage
+			}
+			if json.Unmarshal(line, &row) != nil || row.ID.IsZero() {
+				continue
+			}
+			if len(row.Sealed) != 0 || portableAuthorityAudit(row.Entity) {
+				journalPrefix = append(journalPrefix, string(row.ID))
+			}
+			if row.Entity != "restore" || row.Field != "started" || row.OldValue == classifiedRestoreStart || classify[row.ID] {
 				continue
 			}
 			// A previous core can stop after copying outgoing decisions
@@ -324,6 +333,7 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			}
 			if !classified {
 				classify[row.ID] = true
+				legacyReplay = journalPrefix
 			}
 		}
 		if err := scanner.Err(); err != nil {
@@ -351,13 +361,21 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		if !claimed {
 			return nil
 		}
-		// Legacy journals can be recreated with restore events alone. Even
-		// a readable journal cannot establish which portable decisions were
-		// already in the backup, so require fresh staging and approvals.
+		if legacyStartInDatabase {
+			// A journal rebuilt from restore events alone cannot tell which
+			// portable decisions the old core copied into this database.
+			_, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+				SELECT id FROM core.audit_log WHERE entity LIKE 'portable!_import!_%' ESCAPE '!'
+				OR entity IN ('portable_contact_approval', 'portable_document_approval')
+				ON CONFLICT DO NOTHING`)
+			return err
+		}
+		if len(legacyReplay) == 0 {
+			return nil
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
-			SELECT id FROM core.audit_log WHERE entity LIKE 'portable!_import!_%' ESCAPE '!'
-			OR entity IN ('portable_contact_approval', 'portable_document_approval')
-			ON CONFLICT DO NOTHING`)
+			SELECT id FROM core.audit_log WHERE id = ANY($1::text[]) AND (entity LIKE 'portable!_import!_%' ESCAPE '!'
+			OR entity IN ('portable_contact_approval', 'portable_document_approval')) ON CONFLICT DO NOTHING`, legacyReplay)
 		return err
 	})
 }

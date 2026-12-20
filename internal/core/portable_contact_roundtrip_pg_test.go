@@ -394,8 +394,8 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if restarted.InstallationID() != unrelated.InstallationID() {
 		t.Fatal("audit recovery allowed an unrelated database to adopt the outgoing volume")
 	}
-	// A recreated legacy journal can contain restore events alone even
-	// though outgoing portable decisions are already in the database.
+	// An unrelated journal with only restore events cannot invalidate the
+	// authoritative rows in a newer backup.
 	legacyRestore := &backups{app: source.app, uploads: t.TempDir()}
 	// An earlier upgrade may have persisted the former global marker before
 	// the previous Core restored this database.
@@ -415,6 +415,30 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	// A later countdown can refuse the same backup before writing its start.
 	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "older-backup", "did_not_start", "countdown authorization revoked"); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyRestore.classifyLegacyPortableAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, unrelatedJob); !active {
+		t.Fatal("an unrelated legacy journal invalidated staging from the backup")
+	}
+	// When a portable row occurs before the journal-only start and is also
+	// present in the database, it could have been copied by interrupted replay.
+	stageAudit, err := source.app.Audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_stage", EntityID: domain.ID(unrelatedJob)})
+	if err != nil || len(stageAudit) != 1 {
+		t.Fatalf("get staged audit for partial replay fixture: %v", err)
+	}
+	if err := legacyRestore.keepRestoreRow(ctx, stageAudit[0]); err != nil {
+		t.Fatal(err)
+	}
+	partialStart, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyRestore.keepRestoreRow(ctx, domain.AuditEntry{
+		Meta: domain.Meta{ID: partialStart}, Entity: "restore", EntityID: "partial-replay", Field: "started",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := legacyRestore.classifyLegacyPortableAudit(ctx); err != nil {
