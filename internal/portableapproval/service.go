@@ -219,8 +219,8 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 		return Offer{}, err
 	}
 	defer release()
-	if s.destinationNeedsCustomFields() {
-		return Offer{}, ErrRequiredCustomFields
+	if err := s.checkDestinationFields(ctx); err != nil {
+		return Offer{}, err
 	}
 	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
@@ -367,8 +367,8 @@ func (s *Service) Revision(ctx context.Context, principal domain.Principal, sel 
 		return "", err
 	}
 	defer release()
-	if s.destinationNeedsCustomFields() {
-		return "", ErrRequiredCustomFields
+	if err := s.checkDestinationFields(ctx); err != nil {
+		return "", err
 	}
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
@@ -397,8 +397,8 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 		return Grant{}, err
 	}
 	defer release()
-	if s.destinationNeedsCustomFields() {
-		return Grant{}, ErrRequiredCustomFields
+	if err := s.checkDestinationFields(ctx); err != nil {
+		return Grant{}, err
 	}
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
@@ -413,9 +413,21 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 	return s.publish(ctx, principal, derived)
 }
 
-func (s *Service) destinationNeedsCustomFields() bool {
-	destination, ok := s.recorder.(interface{ ContactDestinationNeedsCustomFields() bool })
-	return ok && destination.ContactDestinationNeedsCustomFields()
+func (s *Service) checkDestinationFields(ctx context.Context) error {
+	destination, ok := s.recorder.(interface {
+		ContactDestinationNeedsCustomFields(context.Context) (bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	required, err := destination.ContactDestinationNeedsCustomFields(ctx)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if required {
+		return ErrRequiredCustomFields
+	}
+	return nil
 }
 
 // Revalidate checks the stored approval against a freshly derived revision
@@ -515,8 +527,8 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 		if err := s.authorizeActor(ctx, principal); err != nil {
 			return err
 		}
-		if s.destinationNeedsCustomFields() {
-			return ErrRequiredCustomFields
+		if err := s.checkDestinationFields(ctx); err != nil {
+			return err
 		}
 		contract, err := s.contracts.ContactsContract(ctx)
 		if err != nil || contract != expected {

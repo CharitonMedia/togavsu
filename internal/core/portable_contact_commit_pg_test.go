@@ -72,6 +72,17 @@ func TestPortableContactCommitProductionPost(t *testing.T) {
 	if _, err := f.app.PortableApproval().Approve(ctx, actor, selection); !errors.Is(err, portableapproval.ErrRequiredCustomFields) {
 		t.Fatalf("direct approval without the required destination field: %v", err)
 	}
+	pending, finish := f.app.Store.Begin(ctx)
+	_, retireErr := f.app.Practice.RetireField(pending, actor, def.ID)
+	if retireErr != nil {
+		_ = finish(retireErr)
+		t.Fatal(retireErr)
+	}
+	_, approvalErr := f.app.PortableApproval().Approve(ctx, actor, selection)
+	_ = finish(errors.New("roll back required field retirement"))
+	if !errors.Is(approvalErr, portableapproval.ErrRequiredCustomFields) {
+		t.Fatalf("approval during an uncommitted field retirement: %v", approvalErr)
+	}
 	if _, err := f.app.Practice.RetireField(ctx, actor, def.ID); err != nil {
 		t.Fatal(err)
 	}
