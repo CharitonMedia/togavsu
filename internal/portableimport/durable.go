@@ -118,6 +118,7 @@ type Repository struct {
 	// abandonDocument records a terminal audit row for a pending document
 	// approval before that seal is discarded. A nil hook keeps the seal.
 	abandonDocument func(context.Context, Scope, DocumentApproval) error
+	abandonContact  func(context.Context, ContactApproval) error
 }
 
 type durableBody struct {
@@ -461,22 +462,22 @@ func (r *Repository) Projection(ctx context.Context, scope Scope, entity, source
 // A repeated call succeeds. Later Stage and Resume fail closed until Cleanup
 // removes the marker.
 func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
-	return r.cancel(ctx, scope, true, nil)
+	return r.cancel(ctx, scope, true, nil, nil)
 }
 
 // CancelWithApprovalHistory verifies stored approval intents against the
 // active audit history before removing their seals.
-func (r *Repository) CancelWithApprovalHistory(ctx context.Context, scope Scope, resolved func(context.Context, string, string) (bool, error)) error {
-	return r.cancel(ctx, scope, true, resolved)
+func (r *Repository) CancelWithApprovalHistory(ctx context.Context, scope Scope, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) error {
+	return r.cancel(ctx, scope, true, resolved, noOutstanding)
 }
 
 // CancelIfPresent removes a failed upload's staged data without creating a
 // cancellation marker for an upload that never reached the repository.
 func (r *Repository) CancelIfPresent(ctx context.Context, scope Scope) error {
-	return r.cancel(ctx, scope, false, nil)
+	return r.cancel(ctx, scope, false, nil, nil)
 }
 
-func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resolved func(context.Context, string, string) (bool, error)) error {
+func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -498,7 +499,7 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resol
 		return err
 	}
 	dir := r.scopePath(scope)
-	blocked, err := r.keepUnauditedApproval(ctx, dir, scope, resolved, nil)
+	blocked, err := r.keepUnauditedApproval(ctx, dir, scope, resolved, noOutstanding)
 	if err != nil {
 		return err
 	}
@@ -511,10 +512,18 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resol
 		}
 		return ErrApprovalAuditPending
 	}
-	if err := r.abandonDocumentPendingLocked(ctx, scope); err != nil {
+	if err := r.abandonDocumentPendingLocked(ctx, scope, resolved); err != nil {
 		return err
 	}
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
+		return err
+	}
+	// Retain the digest source until both dependent approval seals are
+	// removed so an interrupted cancellation can verify them again.
+	if err := r.removeContactApprovals(dir); err != nil {
+		return err
+	}
+	if err := r.removeDocumentApprovals(dir); err != nil {
 		return err
 	}
 	for _, name := range []string{filePublished, filePending, fileMeta, fileBinding, fileBindingPending,
@@ -523,12 +532,6 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resol
 		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
 			return err
 		}
-	}
-	if err := r.removeContactApprovals(dir); err != nil {
-		return err
-	}
-	if err := r.removeDocumentApprovals(dir); err != nil {
-		return err
 	}
 	return persistDir(dir)
 }
@@ -1244,16 +1247,18 @@ func scopeDirName(name string) bool {
 }
 
 func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time, historical Scope, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) (bool, bool, error) {
-	if blocked, err := r.keepUnauditedApproval(ctx, dir, historical, resolved, noOutstanding); err != nil || blocked {
-		return false, false, err
-	}
 	at, published := markerTime(dir)
 	if !published {
 		at, published = publishedTime(dir)
 	}
+	if !published || at.Before(cutoff) {
+		if blocked, err := r.keepUnauditedApproval(ctx, dir, historical, resolved, noOutstanding); err != nil || blocked {
+			return false, false, err
+		}
+	}
 	if published {
 		if at.Before(cutoff) {
-			if err := r.releaseExpiredDocumentPending(ctx, dir); err != nil {
+			if err := r.releaseExpiredDocumentPending(ctx, dir, resolved); err != nil {
 				if !errors.Is(err, ErrDocumentApprovalIntentPending) {
 					return false, false, err
 				}
@@ -1298,6 +1303,7 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 		return false, document
 	}
 	hasContact, hasDocument := contact != nil, document != nil
+	var hasPendingContact, hasPendingDocument bool
 	if resolved != nil || noOutstanding != nil {
 		var err error
 		hasContact, err = publishedApprovalExists(dir, fileContactApproval)
@@ -1308,29 +1314,68 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 		if err != nil {
 			return false, err
 		}
+		hasPendingContact, err = publishedApprovalExists(dir, fileContactApprovalPending)
+		if err != nil {
+			return false, err
+		}
 	}
-	if !hasContact && !hasDocument {
+	if noOutstanding != nil {
+		var err error
+		hasPendingDocument, err = publishedApprovalExists(dir, fileDocumentApprovalPending)
+		if err != nil {
+			return false, err
+		}
+	}
+	if r.abandonContact != nil && resolved == nil && noOutstanding == nil {
+		var err error
+		hasPendingContact, err = publishedApprovalExists(dir, fileContactApprovalPending)
+		if err != nil {
+			return false, err
+		}
+	}
+	if !hasContact && !hasDocument && !hasPendingContact && !hasPendingDocument {
 		return false, nil
 	}
-	if scope.Owner == "" || resolved == nil {
+	if scope.Owner == "" || resolved == nil && (hasContact || hasDocument || r.abandonContact == nil) {
 		return preserveUnknownApproval(ctx, noOutstanding)
 	}
 	body, ok, err := r.publishedBody(scope)
 	if errors.Is(err, ErrCorrupt) || errors.Is(err, ErrKeyUnavailable) || errors.Is(err, ErrScope) {
 		return preserveUnknownApproval(ctx, noOutstanding)
 	}
-	if err != nil || !ok {
+	if err != nil {
 		return true, err
 	}
-	if hasContact {
-		seal, found, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApproval)
+	if !ok {
+		return preserveUnknownApproval(ctx, noOutstanding)
+	}
+	for _, file := range []struct {
+		name  string
+		found bool
+	}{{fileContactApproval, hasContact}, {fileContactApprovalPending, hasPendingContact}} {
+		if !file.found {
+			continue
+		}
+		seal, found, err := r.readContactApproval(scope, body.SnapshotDigest, file.name)
 		if errors.Is(err, ErrCorrupt) {
 			return preserveUnknownApproval(ctx, noOutstanding)
 		}
 		if err != nil || !found {
 			return true, err
 		}
-		if allowed, err := resolved(ctx, seal.IntentAuditID, seal.OutcomeAuditID); err != nil || !allowed {
+		if resolved != nil {
+			allowed, err := resolved(ctx, seal.IntentAuditID, seal.OutcomeAuditID)
+			if err != nil {
+				return true, err
+			}
+			if allowed {
+				continue
+			}
+		}
+		if file.name != fileContactApprovalPending || r.abandonContact == nil {
+			return true, nil
+		}
+		if err := r.abandonContact(ctx, seal); err != nil {
 			return true, err
 		}
 	}

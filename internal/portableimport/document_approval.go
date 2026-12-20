@@ -361,7 +361,7 @@ func (r *Repository) abandonPendingSeal(ctx context.Context, scope Scope, pendin
 	return r.discardDocumentPending(scope)
 }
 
-func (r *Repository) abandonDocumentPendingLocked(ctx context.Context, scope Scope) error {
+func (r *Repository) abandonDocumentPendingLocked(ctx context.Context, scope Scope, resolved func(context.Context, string, string) (bool, error)) error {
 	body, ok, err := r.publishedBody(scope)
 	if err != nil || !ok {
 		return err
@@ -370,16 +370,22 @@ func (r *Repository) abandonDocumentPendingLocked(ctx context.Context, scope Sco
 	if err != nil || !pendingOK {
 		return err
 	}
+	if resolved != nil {
+		closed, err := resolved(ctx, pending.IntentAuditID, pending.OutcomeAuditID)
+		if err != nil || closed {
+			return err
+		}
+	}
 	return r.abandonPendingSeal(ctx, scope, pending)
 }
 
-func (r *Repository) releaseExpiredDocumentPending(ctx context.Context, dir string) error {
+func (r *Repository) releaseExpiredDocumentPending(ctx context.Context, dir string, resolved func(context.Context, string, string) (bool, error)) error {
 	if _, err := os.Stat(filepath.Join(dir, fileDocumentApprovalPending)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	if r.abandonDocument == nil {
+	if r.abandonDocument == nil && resolved == nil {
 		return ErrDocumentApprovalIntentPending
 	}
 	scope, ok, err := readDocumentScope(dir)
@@ -389,7 +395,7 @@ func (r *Repository) releaseExpiredDocumentPending(ctx context.Context, dir stri
 	if !ok {
 		return ErrDocumentApprovalIntentPending
 	}
-	err = r.abandonDocumentPendingLocked(ctx, scope)
+	err = r.abandonDocumentPendingLocked(ctx, scope, resolved)
 	if errors.Is(err, ErrKeyUnavailable) || errors.Is(err, ErrCorrupt) || errors.Is(err, ErrScope) {
 		// The restored field key may no longer open this scope. Retain its
 		// pending intent and let the sweep reach other scopes.

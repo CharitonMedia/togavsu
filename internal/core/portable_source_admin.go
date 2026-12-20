@@ -375,6 +375,12 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 	if err := a.checkRegisteredProfile(ctx, profile, false); err != nil {
 		return err
 	}
+	if err := a.recoverLegacyRegistration(ctx, &profile, &evidence); err != nil {
+		if errors.Is(err, errLegacyRegistrationProof) {
+			return domain.Invalid("source", "Re-enter a previously registered source profile or its original evidence to reconnect this staging volume.")
+		}
+		return sourceFailure(err)
+	}
 	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
 		return sourceFailure(err)
 	}
@@ -386,16 +392,55 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 
 // mirrorEvidenceRegistration advances the previous core's local pointer before
 // publishing on the primary repository. The caller holds the shared exclusion.
-func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, predecessors []string) error {
-	peer := a.overlapPeer()
-	if peer == nil || peer.InstallationID() == evidence.FirmID {
-		return nil
+func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, predecessors []string, pending map[string]string) error {
+	namespaces, err := portableAuditNamespaces(ctx, a.app.Pool)
+	if err != nil {
+		return err
+	}
+	for _, namespace := range namespaces {
+		entity := portablesource.EvidenceRegistrationAuditEntityID(namespace, evidence.Reference)
+		previous, retry := pending[string(entity)]
+		if namespace == evidence.FirmID || !retry {
+			continue
+		}
+		repo, err := a.repo().WithInstallationID(namespace)
+		if err != nil {
+			return err
+		}
+		mirrored := evidence
+		mirrored.FirmID = namespace
+		if err := a.restorePendingEvidence(ctx, repo, mirrored); err != nil {
+			return err
+		}
+		if err := a.publishMirroredEvidence(ctx, p, repo, mirrored, portablesource.EvidenceRegistrationHistory{RetryPrevious: &previous}); err != nil {
+			return err
+		}
 	}
 	var current string
 	if err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&current); err != nil {
 		return portablesource.ErrUnavailable
 	}
 	if current != evidence.FirmID {
+		// A job staged before adoption still uses its temporary namespace.
+		// Restore the proven current namespace's copy if its audit already
+		// binds these bytes. Do not publish new revisions on its behalf.
+		evidence.FirmID = current
+		entity := portablesource.EvidenceRegistrationAuditEntityID(current, evidence.Reference)
+		if _, reconciled := pending[string(entity)]; reconciled {
+			return nil
+		}
+		matched, err := a.matchesLegacyEvidencePublication(ctx, evidence)
+		if err != nil || !matched {
+			return err
+		}
+		repo, err := a.repo().WithInstallationID(current)
+		if err != nil {
+			return err
+		}
+		return a.publishMirroredEvidence(ctx, p, repo, evidence, portablesource.EvidenceRegistrationHistory{})
+	}
+	peer := a.overlapPeer()
+	if peer == nil || peer.InstallationID() == evidence.FirmID {
 		return nil
 	}
 	owned, err := a.hasPeerEvidenceAudit(ctx, peer.InstallationID(), evidence.Reference)
@@ -405,18 +450,26 @@ func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p 
 	if !owned {
 		return nil
 	}
+	evidence.FirmID = peer.InstallationID()
+	peerEntity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	if _, reconciled := pending[string(peerEntity)]; reconciled {
+		return nil
+	}
+	return a.publishMirroredEvidence(ctx, p, peer, evidence, portablesource.EvidenceRegistrationHistory{Predecessors: predecessors})
+}
+
+func (a *portableReviewAdmin) publishMirroredEvidence(ctx context.Context, p domain.Principal, repo *portableimport.Repository, evidence portableimport.Evidence, history portablesource.EvidenceRegistrationHistory) error {
 	// The mirror uses the same ready, filtered audit recorder. The outer
 	// registration already holds the policy lock and checked both histories.
 	recorder := struct{ portablesource.Recorder }{a.app.portableAudit()}
-	source, err := openPortableSource(peer, recorder, a.app.Users)
+	source, err := openPortableSource(repo, recorder, a.app.Users)
 	if err != nil {
 		return portablesource.ErrUnavailable
 	}
-	evidence.FirmID = peer.InstallationID()
-	if err := a.prepareEvidenceRegistration(ctx, peer, evidence); err != nil {
+	if err := a.prepareEvidenceRegistration(ctx, repo, evidence); err != nil {
 		return portablesource.ErrUnavailable
 	}
-	return source.RegisterEvidenceAfter(ctx, p, evidence, predecessors)
+	return source.RegisterEvidenceWithHistory(ctx, p, evidence, history)
 }
 
 func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profile portableimport.Profile, requireLocal bool) error {
@@ -437,16 +490,21 @@ func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profil
 		if err != nil {
 			return sourceUnavailable()
 		}
-		var published, conflict bool
-		err = a.app.Pool.QueryRowContext(ctx, `SELECT
-			COALESCE(MAX(CASE WHEN id = $2 THEN 1 ELSE 0 END), 0) > 0,
-			COALESCE(MAX(CASE WHEN id <> $2 THEN 1 ELSE 0 END), 0) > 0
-			`+activePortableAudit+`entity = 'portable_import_profile'
-			AND field = 'registration_published' AND entity_id = $1`, entityID, expected).Scan(&published, &conflict)
+		intent, err := portablesource.ProfileRegistrationIntentAuditID(profile)
 		if err != nil {
 			return sourceUnavailable()
 		}
-		if conflict {
+		var published, conflict, intentConflict bool
+		err = a.app.Pool.QueryRowContext(ctx, `SELECT
+			COUNT(*) FILTER (WHERE field = 'registration_published' AND id = $2) > 0,
+			COUNT(*) FILTER (WHERE field = 'registration_published' AND id <> $2) > 0,
+			COUNT(*) FILTER (WHERE field = 'registration_intent' AND id <> $3) > 0
+			`+activePortableAudit+`entity = 'portable_import_profile'
+			AND field IN ('registration_intent', 'registration_published') AND entity_id = $1`, entityID, expected, intent).Scan(&published, &conflict, &intentConflict)
+		if err != nil {
+			return sourceUnavailable()
+		}
+		if conflict || (!published && intentConflict) {
 			return sourceConflict()
 		}
 		if requireLocal && namespace == local && !published {

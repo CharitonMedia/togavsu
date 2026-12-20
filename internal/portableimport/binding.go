@@ -487,6 +487,17 @@ func (r *Repository) CurrentEvidenceRevision(ctx context.Context, firmID, refere
 // RestoreEvidencePointer reinstates the audited head if the current pointer
 // still names the expected revision. The caller validates the database history.
 func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Evidence, expected string, advance bool) error {
+	return r.restoreEvidencePointer(ctx, evidence, expected, advance, nil)
+}
+
+// RestoreEvidenceFromHistory reinstates the exact bytes verified by the
+// caller and can reconcile a matching marker or discard one verified as
+// outgoing history.
+func (r *Repository) RestoreEvidenceFromHistory(ctx context.Context, evidence Evidence, expected string, advance bool, outgoing func(string) (bool, error)) error {
+	return r.restoreEvidencePointer(ctx, evidence, expected, advance, outgoing)
+}
+
+func (r *Repository) restoreEvidencePointer(ctx context.Context, evidence Evidence, expected string, advance bool, outgoing func(string) (bool, error)) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -511,12 +522,23 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 	if !ok || pointer.Revision != expected {
 		return ErrEvidenceNotCurrent
 	}
-	_, installing, err := r.readInstalling(evidence.FirmID, evidence.Reference)
+	marker, installing, err := r.readInstalling(evidence.FirmID, evidence.Reference)
 	if err != nil {
 		return err
 	}
 	if installing {
-		return ErrAssociationConflict
+		if outgoing == nil {
+			return ErrAssociationConflict
+		}
+		if marker.Revision != evidence.Revision {
+			discard, err := outgoing(marker.Revision)
+			if err != nil {
+				return err
+			}
+			if !discard {
+				return ErrAssociationConflict
+			}
+		}
 	}
 	raw, err := json.Marshal(evidence)
 	if err != nil {
@@ -529,6 +551,11 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 	}
 	if err := r.acknowledge(evidence, raw); err != nil {
 		return err
+	}
+	if installing {
+		if err := r.clearInstalling(evidence.FirmID, evidence.Reference); err != nil {
+			return err
+		}
 	}
 	for i, revision := range pointer.Superseded {
 		if revision == evidence.Revision {

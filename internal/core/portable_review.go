@@ -137,6 +137,10 @@ func portableAuditNamespaces(ctx context.Context, pool *sql.DB) ([]string, error
 }
 
 func (a *portableReviewAdmin) evidencePublicationRows(ctx context.Context, reference string) (*sql.Rows, error) {
+	return a.evidenceRegistrationRows(ctx, reference, `field = 'registration_published'`)
+}
+
+func (a *portableReviewAdmin) evidenceRegistrationRows(ctx context.Context, reference, filter string) (*sql.Rows, error) {
 	names, err := portableAuditNamespaces(ctx, a.app.Pool)
 	if err != nil {
 		return nil, err
@@ -151,9 +155,77 @@ func (a *portableReviewAdmin) evidencePublicationRows(ctx context.Context, refer
 		args = append(args, portablesource.EvidenceRegistrationAuditEntityID(id, reference))
 		placeholders = append(placeholders, "?")
 	}
-	query := `SELECT id, entity_id, old_value, new_value` + activePortableAudit +
-		`entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN (` + strings.Join(placeholders, ", ") + `)`
+	query := `WITH registrations AS (SELECT id, entity_id, field, old_value, new_value, created_at` + activePortableAudit +
+		`entity = 'portable_import_evidence' AND entity_id IN (` + strings.Join(placeholders, ", ") + `))
+		SELECT id, entity_id, old_value, new_value FROM registrations AS registration WHERE ` + filter
 	return a.app.Pool.QueryContext(ctx, db.Rebind(query, "postgres"), args...)
+}
+
+// The database can retain a publication intent even when its installation
+// marker was lost with the old staging volume. Retry the most recent
+// unfinished revision exactly, using its recorded predecessors. Older
+// attempts could be left behind before the repository advanced its pointer.
+func (a *portableReviewAdmin) pendingEvidencePredecessors(ctx context.Context, evidence portableimport.Evidence) (map[string]string, error) {
+	rows, err := a.evidenceRegistrationRows(ctx, evidence.Reference, `field = 'registration_intent' AND NOT EXISTS (
+		SELECT 1 FROM registrations outcome WHERE outcome.field = 'registration_published'
+		AND ((outcome.entity_id = registration.entity_id AND outcome.new_value = registration.new_value AND outcome.old_value = registration.old_value)
+		OR (outcome.new_value <> registration.new_value AND outcome.created_at > registration.created_at))
+	) ORDER BY registration.created_at DESC, registration.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	pending := make(map[string]string)
+	var latest string
+	for rows.Next() {
+		var id, entity, previous, revision string
+		if err := rows.Scan(&id, &entity, &previous, &revision); err != nil {
+			return nil, err
+		}
+		if latest == "" {
+			latest = revision
+		}
+		if revision != latest {
+			continue
+		}
+		expected, err := portablesource.EvidenceIntentAuditID(entity, previous, evidence)
+		if err != nil {
+			return nil, err
+		}
+		if revision != evidence.Revision || id != string(expected) {
+			return nil, portablesource.ErrConflict
+		}
+		if old, found := pending[entity]; found && old != previous {
+			return nil, portablesource.ErrConflict
+		}
+		pending[entity] = previous
+	}
+	return pending, rows.Err()
+}
+
+func (a *portableReviewAdmin) restorePendingEvidence(ctx context.Context, repo *portableimport.Repository, evidence portableimport.Evidence) error {
+	current, found, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference)
+	if err != nil || !found || current == evidence.Revision {
+		return err
+	}
+	outgoing := a.outgoingEvidenceRevision(ctx, evidence)
+	if verified, err := outgoing(current); err != nil || !verified {
+		return err
+	}
+	return repo.RestoreEvidenceFromHistory(ctx, evidence, current, false, outgoing)
+}
+
+func (a *portableReviewAdmin) outgoingEvidenceRevision(ctx context.Context, evidence portableimport.Evidence) func(string) (bool, error) {
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	return func(revision string) (bool, error) {
+		var historical bool
+		err := a.app.Pool.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE audit_id IS NOT NULL) > 0
+			AND COUNT(*) FILTER (WHERE audit_id IS NULL) = 0
+			FROM core.audit_log LEFT JOIN core.portable_recovered_audit ON audit_id = id
+			WHERE entity = 'portable_import_evidence' AND entity_id = $1 AND new_value = $2
+			AND field IN ('registration_intent', 'registration_published')`, entity, revision).Scan(&historical)
+		return historical, err
+	}
 }
 
 // Evidence history is a graph of publication predecessors. Multiple heads
@@ -247,7 +319,7 @@ func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, refere
 }
 
 // The target must already be the verified database head. Replace a historical
-// pointer or advance past a known publication. Leave interrupted writes alone.
+// pointer or advance past a known publication. Preserve active intents.
 func (a *portableReviewAdmin) canRestoreEvidencePointer(ctx context.Context, install, reference, revision, current string) (recoverable, advance bool, err error) {
 	if a.app.Pool == nil {
 		return false, false, nil
@@ -256,7 +328,7 @@ func (a *portableReviewAdmin) canRestoreEvidencePointer(ctx context.Context, ins
 	err = a.app.Pool.QueryRowContext(ctx, `SELECT
 		COUNT(*) FILTER (WHERE new_value = $2 AND field = 'registration_published' AND audit_id IS NULL) > 0,
 		COUNT(*) FILTER (WHERE new_value = $3 AND field = 'registration_published' AND audit_id IS NULL) > 0,
-		COUNT(*) FILTER (WHERE new_value = $3 AND field = 'registration_published' AND audit_id IS NOT NULL) > 0,
+		COUNT(*) FILTER (WHERE new_value = $3 AND audit_id IS NOT NULL) > 0,
 		COUNT(*) FILTER (WHERE new_value = $3 AND audit_id IS NULL) > 0
 		FROM core.audit_log LEFT JOIN core.portable_recovered_audit ON audit_id = id
 		WHERE entity = 'portable_import_evidence' AND entity_id = $1
@@ -280,19 +352,19 @@ func (a *portableReviewAdmin) restoreEvidencePointer(ctx context.Context, repo *
 	if err != nil || !recoverable {
 		return err
 	}
-	return repo.RestoreEvidencePointer(ctx, evidence, current, advance)
+	return repo.RestoreEvidenceFromHistory(ctx, evidence, current, advance, a.outgoingEvidenceRevision(ctx, evidence))
 }
 
-// Only an explicit registration can reattest a historical publication. The
+// Only an explicit registration can reattest a historical write. The
 // retained acknowledgment and the historical audit must both match its bytes.
 func (a *portableReviewAdmin) prepareEvidenceRegistration(ctx context.Context, repo *portableimport.Repository, evidence portableimport.Evidence) error {
 	if err := a.restoreEvidencePointer(ctx, repo, evidence); err != nil {
 		return err
 	}
 	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
-	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, old_value FROM core.audit_log
+	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, field, old_value FROM core.audit_log
 		JOIN core.portable_recovered_audit ON audit_id = id WHERE entity = 'portable_import_evidence'
-		AND entity_id = $1 AND field = 'registration_published' AND new_value = $2`, entity, evidence.Revision)
+		AND entity_id = $1 AND field IN ('registration_intent', 'registration_published') AND new_value = $2`, entity, evidence.Revision)
 	if err != nil {
 		return err
 	}
@@ -300,11 +372,15 @@ func (a *portableReviewAdmin) prepareEvidenceRegistration(ctx context.Context, r
 	var historical bool
 	for rows.Next() {
 		historical = true
-		var id, previous string
-		if err := rows.Scan(&id, &previous); err != nil {
+		var id, field, previous string
+		if err := rows.Scan(&id, &field, &previous); err != nil {
 			return err
 		}
-		expected, err := portablesource.EvidencePublicationAuditID(string(entity), previous, evidence)
+		auditID := portablesource.EvidencePublicationAuditID
+		if field == "registration_intent" {
+			auditID = portablesource.EvidenceIntentAuditID
+		}
+		expected, err := auditID(string(entity), previous, evidence)
 		if err != nil {
 			return err
 		}
@@ -602,7 +678,7 @@ func (a *App) portableApprovalIntentResolved(ctx context.Context, intentID, outc
 	}
 	outcome, err := audit.Get(ctx, domain.ID(outcomeID))
 	if errors.Is(err, repository.ErrNotFound) {
-		return false, nil
+		return audit.SettleHistoricalApproval(ctx, intent.ID, domain.ID(outcomeID))
 	}
 	return err == nil && intent.Field == "approval_intent" && outcome.Field == "approval_published" &&
 		intent.Entity == outcome.Entity && intent.EntityID == outcome.EntityID && intent.ActorID == outcome.ActorID, err
@@ -619,11 +695,30 @@ func (a *App) portableApprovalIntentsClosed(ctx context.Context) (bool, error) {
 		AND intent.field = 'approval_intent'
 		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = intent.id)
 		AND NOT EXISTS (
+			SELECT 1 FROM core.audit_log closure
+			WHERE closure.entity = 'portable_import_audit' AND closure.entity_id = intent.id
+			AND closure.field = 'approval_restore_closed'
+			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = closure.id)
+		)
+		AND NOT EXISTS (
 			SELECT 1 FROM core.audit_log outcome WHERE outcome.entity = intent.entity AND outcome.entity_id = intent.entity_id
-			AND outcome.actor_id = intent.actor_id AND outcome.new_value = intent.new_value
+			AND outcome.actor_id = intent.actor_id
 			AND (outcome.created_at, outcome.id) > (intent.created_at, intent.id)
 			AND outcome.field IN ('approval_published', 'approval_abandoned')
 			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = outcome.id)
+			AND (outcome.old_value = intent.id OR (outcome.old_value = ''
+				AND (outcome.new_value = intent.new_value
+					OR substring(outcome.new_value from '^revision=([0-9a-f]{64})( |$)') =
+						COALESCE(substring(intent.new_value from '"preview_revision"[[:space:]]*:[[:space:]]*"([0-9a-f]{64})"'), intent.new_value))
+				AND NOT EXISTS (
+					SELECT 1 FROM core.audit_log later
+					WHERE later.entity = intent.entity AND later.entity_id = intent.entity_id
+					AND later.actor_id = intent.actor_id AND later.field = 'approval_intent'
+					AND (later.created_at, later.id) > (intent.created_at, intent.id)
+					AND (later.created_at, later.id) < (outcome.created_at, outcome.id)
+					AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = later.id)
+				)
+			))
 		)
 	)`).Scan(&closed)
 	return closed, err
@@ -663,10 +758,14 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 	if err != nil && !errors.Is(err, portableimport.ErrCancelled) {
 		return reviewFailure(err)
 	}
+	if approval := a.approval(); err == nil && approval != nil && a.installOwned(scope) {
+		// Cancellation still checks the seals against the audit after recovery.
+		_ = approval.RecoverPublishedOutcome(r.Context(), p, scope)
+	}
 	if err := a.recordTransition(r.Context(), p, job, "cancel_requested"); err != nil {
 		return err
 	}
-	if err := repo.CancelWithApprovalHistory(r.Context(), scope, a.app.portableApprovalIntentResolved); err != nil {
+	if err := repo.CancelWithApprovalHistory(r.Context(), scope, a.app.portableApprovalIntentResolved, a.app.portableApprovalIntentsClosed); err != nil {
 		return reviewUnavailable()
 	}
 	return a.recordTransition(r.Context(), p, job, "cancelled")

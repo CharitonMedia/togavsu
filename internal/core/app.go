@@ -200,6 +200,7 @@ type App struct {
 	portableOverlap        *portableReviewAdmin
 	portableOverlapPrimary *portableimport.Repository
 	portableRuntime        atomic.Pointer[App]
+	portableParent         *App
 	portableCleanup        func(context.Context, time.Time) error
 	stopAuditRecovery      context.CancelFunc
 	auditRecoveryDone      chan struct{}

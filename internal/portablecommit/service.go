@@ -53,6 +53,7 @@ const (
 	ReplayExisting DuplicateDecision = iota
 	RequireDuplicateDecision
 	CreateDuplicates
+	ImportNewOnly
 )
 
 // ErrDuplicateDecision means a prior import needs an explicit operator choice.
@@ -64,8 +65,8 @@ type Recorder interface {
 	Record(ctx context.Context, principal domain.Principal, change audit.Change) (domain.AuditEntry, error)
 }
 
-// Result is the destination of one commit. Repeated is true when every contact
-// was already stored for these facts and this call wrote nothing.
+// Result reports the contacts written or verified by this commit. Repeated is
+// true when the call wrote nothing.
 type Result struct {
 	Revision string
 	Repeated bool
@@ -231,6 +232,9 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		row, inserted, err := s.reserve(ctx, principal, grant, binding, item)
 		if err != nil {
 			return Result{}, err
+		}
+		if !inserted && duplicates == ImportNewOnly {
+			continue
 		}
 		var original string
 		var needsDecision bool

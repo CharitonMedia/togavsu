@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
 )
@@ -89,42 +92,85 @@ func (s *Service) assignContact(ctx context.Context, grant portableapproval.Gran
 	return nil
 }
 
-// PriorImports summarizes the approved copies and binds confirmation to
-// the original reservations for copies that this upload still needs to write.
-func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, selection portableapproval.Selection) (int, time.Time, string, error) {
+type ImportStatus struct {
+	HasNew     bool
+	Duplicates int
+	LastImport time.Time
+	Snapshot   string
+}
+
+// PriorImports distinguishes contacts with no reservation from copies that
+// this upload still needs to write, and binds confirmation to those copies.
+func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, selection portableapproval.Selection) (ImportStatus, error) {
 	if s.evidence == nil || !s.evidence.OwnsJob(ctx, principal, selection) {
-		return 0, time.Time{}, "", ErrUnavailable
+		return ImportStatus{}, ErrUnavailable
 	}
 	approval, err := s.approval.Revalidate(ctx, principal, selection)
 	if err != nil {
-		return 0, time.Time{}, "", err
+		return ImportStatus{}, err
 	}
-	var count int
-	var latest time.Time
-	var originals []string
+	ids := make([]string, 0, len(approval.Contacts))
 	for _, contact := range approval.Contacts {
-		var original reservation
-		err := s.durable.Pool().QueryRowContext(ctx, `SELECT contact_id, created_at FROM portable_contact_provenance
-			WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4
-			  AND job_id <> $5 AND contact_id <> ''
-			  AND NOT EXISTS (
-			    SELECT 1 FROM portable_contact_duplicate
-			    WHERE job_id = $5 AND source_system = $1 AND dataset_id = $2 AND source_id = $4
-			  )`, approval.SourceSystem, approval.DatasetID, entityContacts,
-			contact.SourceID, approval.JobID).Scan(&original.ContactID, &original.CreatedAt)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
+		ids = append(ids, contact.SourceID)
+	}
+	args := []any{approval.JobID, approval.JobID, approval.SourceSystem, approval.DatasetID, entityContacts}
+	// Keep each statement within SQLite's legacy 999-parameter limit after
+	// the fixed arguments for the job and dataset.
+	lookupBatchSize := 999 - len(args)
+	var status ImportStatus
+	var originals []string
+	for batch := range slices.Chunk(ids, lookupBatchSize) {
+		imports, err := s.lookupPriorImports(ctx, args, batch)
 		if err != nil {
-			return 0, time.Time{}, "", err
+			return ImportStatus{}, err
 		}
-		originals = append(originals, duplicateIdentity(contact.SourceID, original))
-		count++
-		if imported := domain.FromUnixMicro(original.CreatedAt); imported.After(latest) {
-			latest = imported
+		status.HasNew = status.HasNew || len(imports) < len(batch)
+		for _, entry := range imports {
+			if !entry.outstanding {
+				continue
+			}
+			originals = append(originals, duplicateIdentity(entry.sourceID, entry.reservation))
+			status.Duplicates++
+			if imported := domain.FromUnixMicro(entry.CreatedAt); imported.After(status.LastImport) {
+				status.LastImport = imported
+			}
 		}
 	}
-	return count, latest, duplicateFingerprint(originals), nil
+	status.Snapshot = duplicateFingerprint(originals)
+	return status, nil
+}
+
+type priorImport struct {
+	reservation
+	sourceID    string
+	outstanding bool
+}
+
+func (s *Service) lookupPriorImports(ctx context.Context, args []any, ids []string) ([]priorImport, error) {
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	query := `SELECT p.source_id, p.contact_id, p.created_at,
+		p.job_id <> ? AND p.contact_id <> '' AND d.contact_id IS NULL
+		FROM portable_contact_provenance p
+		LEFT JOIN portable_contact_duplicate d ON d.job_id = ? AND d.source_system = p.source_system
+		  AND d.dataset_id = p.dataset_id AND d.source_id = p.source_id
+		WHERE p.source_system = ? AND p.dataset_id = ? AND p.entity = ?
+		  AND p.source_id IN (?` + strings.Repeat(", ?", len(ids)-1) + `)`
+	rows, err := s.durable.Pool().QueryContext(ctx, db.Rebind(query, "postgres"), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var imports []priorImport
+	for rows.Next() {
+		var entry priorImport
+		if err := rows.Scan(&entry.sourceID, &entry.ContactID, &entry.CreatedAt, &entry.outstanding); err != nil {
+			return nil, err
+		}
+		imports = append(imports, entry)
+	}
+	return imports, rows.Err()
 }
 
 func (s *Service) loadDuplicate(ctx context.Context, grant portableapproval.Grant, sourceID string) (reservation, bool, error) {

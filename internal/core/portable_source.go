@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -84,13 +86,18 @@ func (a portableAuditRecorder) HoldProfileRegistration(ctx context.Context, prof
 	if err != nil {
 		return nil, portablesource.ErrUnavailable
 	}
-	if err := (&portableReviewAdmin{app: a.app}).checkRegisteredProfile(ctx, profile, false); err != nil {
+	review := &portableReviewAdmin{app: a.app}
+	if err := review.checkRegisteredProfile(ctx, profile, false); err != nil {
 		release()
 		var api *domain.APIError
 		if errors.As(err, &api) && api.Code == domain.CodeConflict {
 			return nil, portablesource.ErrConflict
 		}
 		return nil, portablesource.ErrUnavailable
+	}
+	if err := review.recoverLegacyRegistration(ctx, &profile, nil); err != nil {
+		release()
+		return nil, err
 	}
 	return release, nil
 }
@@ -120,48 +127,65 @@ func (a portableAuditRecorder) HoldReviewedSource(ctx context.Context, profile p
 	return release, nil
 }
 
-func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, predecessors []string) ([]string, func(), error) {
+func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, registration portablesource.EvidenceRegistrationHistory) (portablesource.EvidenceRegistrationHistory, func(), error) {
 	release, err := a.registrationLock(ctx)
 	if err != nil {
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
 	review := &portableReviewAdmin{app: a.app}
 	if err := review.checkEvidencePublication(ctx, evidence, false); err != nil {
 		release()
 		var api *domain.APIError
 		if errors.As(err, &api) && api.Code == domain.CodeConflict {
-			return nil, nil, portablesource.ErrSuperseded
+			return registration, nil, portablesource.ErrSuperseded
 		}
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
 	if a.pool == nil {
-		return predecessors, release, nil
+		return registration, release, nil
+	}
+	if err := review.recoverLegacyRegistration(ctx, nil, &evidence); err != nil {
+		release()
+		return registration, nil, err
 	}
 	history, err := review.readEvidenceHistory(ctx, evidence.Reference)
 	if err != nil {
 		release()
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
-	var known []string
+	registration = portablesource.EvidenceRegistrationHistory{}
 	if _, published := history.previous[evidence.Revision]; !published {
-		known = history.heads()
+		registration.Predecessors = history.heads()
+	}
+	pending, err := review.pendingEvidencePredecessors(ctx, evidence)
+	if err != nil {
+		release()
+		return registration, nil, err
+	}
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	if previous, ok := pending[string(entity)]; ok {
+		registration.RetryPrevious = &previous
+		if err := review.restorePendingEvidence(ctx, review.repo(), evidence); err != nil {
+			release()
+			return registration, nil, err
+		}
 	}
 	if err := review.prepareEvidenceRegistration(ctx, review.repo(), evidence); err != nil {
 		release()
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
 	if err := review.repo().CheckEvidenceReplacement(ctx, evidence); err != nil {
 		release()
 		if errors.Is(err, portableimport.ErrAssociationConflict) {
-			return nil, nil, portablesource.ErrConflict
+			return registration, nil, portablesource.ErrConflict
 		}
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
-	if err := review.mirrorEvidenceRegistration(ctx, p, evidence, known); err != nil {
+	if err := review.mirrorEvidenceRegistration(ctx, p, evidence, registration.Predecessors, pending); err != nil {
 		release()
-		return nil, nil, err
+		return registration, nil, err
 	}
-	return known, release, nil
+	return registration, release, nil
 }
 
 func (a portableAuditRecorder) ready() error {
@@ -180,6 +204,59 @@ func (a portableAuditRecorder) Historical(ctx context.Context, id domain.ID) (bo
 		SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1
 	)`, id).Scan(&recovered)
 	return recovered, err
+}
+
+// SettleHistoricalApproval records an audit closure for an active intent
+// with an outgoing outcome. The outcome itself remains historical.
+func (a portableAuditRecorder) SettleHistoricalApproval(ctx context.Context, intentID, outcomeID domain.ID) (bool, error) {
+	historical, err := a.Historical(ctx, outcomeID)
+	if err != nil || !historical {
+		return false, err
+	}
+	intent, err := a.Get(ctx, intentID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	outcome, err := a.Service.Get(ctx, outcomeID)
+	if err != nil {
+		return false, err
+	}
+	if intent.Field != "approval_intent" || (outcome.Field != "approval_published" && outcome.Field != "approval_abandoned") ||
+		outcome.Entity != intent.Entity || outcome.EntityID != intent.EntityID || outcome.ActorID != intent.ActorID ||
+		(outcome.OldValue != string(intentID) && (outcome.OldValue != "" || approvalAuditRevision(intent.NewValue) != approvalAuditRevision(outcome.NewValue))) {
+		return false, errors.New("historical approval outcome does not match the active intent")
+	}
+	const closureEntity, closureField = "portable_import_audit", "approval_restore_closed"
+	rows, err := a.Rows(ctx, audit.RowQuery{Entity: closureEntity, EntityID: intentID, Field: closureField})
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.NewValue == string(outcomeID) {
+			return true, nil
+		}
+	}
+	_, err = a.Service.Record(ctx, domain.Principal{Source: domain.SourceSystem}, audit.Change{
+		Entity: closureEntity, EntityID: intentID, Field: closureField, New: string(outcomeID),
+	})
+	return err == nil, err
+}
+
+func approvalAuditRevision(value string) string {
+	if trace, ok := strings.CutPrefix(value, "revision="); ok {
+		revision, _, _ := strings.Cut(trace, " ")
+		return revision
+	}
+	var legacy struct {
+		Revision string `json:"preview_revision"`
+	}
+	if json.Unmarshal([]byte(value), &legacy) == nil && legacy.Revision != "" {
+		return legacy.Revision
+	}
+	return value
 }
 
 func (a portableAuditRecorder) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {

@@ -104,6 +104,33 @@ func TestRegisterNewerAuditedEvidenceOnOlderVolume(t *testing.T) {
 	}
 }
 
+func TestRestoreVerifiedEvidenceWithMatchingInstallMarker(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	current := Evidence{FirmID: testScope().Owner, Reference: "ref-1", Revision: "rev-1",
+		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset"}
+	if err := repo.SaveEvidence(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	next := current
+	next.Revision = "rev-2"
+	if err := repo.writeInstalling(next.FirmID, next.Reference, next.Revision, current.Revision); err != nil {
+		t.Fatal(err)
+	}
+	active := func(string) (bool, error) { return false, nil }
+	unrelated := next
+	unrelated.Revision = "rev-3"
+	if err := repo.RestoreEvidenceFromHistory(ctx, unrelated, current.Revision, true, active); !errors.Is(err, ErrAssociationConflict) {
+		t.Fatalf("restoring unrelated evidence with an active marker: %v", err)
+	}
+	if err := repo.RestoreEvidenceFromHistory(ctx, next, current.Revision, true, active); err != nil {
+		t.Fatalf("restoring the verified revision with its saved marker: %v", err)
+	}
+	if revision, ok, err := repo.CurrentEvidenceRevision(ctx, next.FirmID, next.Reference); err != nil || !ok || revision != next.Revision {
+		t.Fatalf("restored pointer = %q, found %t: %v", revision, ok, err)
+	}
+}
+
 func TestCancelRequiresInactiveUnauditedApproval(t *testing.T) {
 	ctx := context.Background()
 	repo := newStagingRepo(t)
@@ -120,12 +147,17 @@ func TestCancelRequiresInactiveUnauditedApproval(t *testing.T) {
 	if err := repo.writeContactPending(scope, seal); err != nil {
 		t.Fatal(err)
 	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
+		return false, nil
+	}, nil); !errors.Is(err, ErrApprovalAuditPending) {
+		t.Fatalf("cancellation removed an active pending approval: %v", err)
+	}
 	if err := repo.publishContactPending(scope, seal); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
 		return false, nil
-	}); !errors.Is(err, ErrApprovalAuditPending) {
+	}, nil); !errors.Is(err, ErrApprovalAuditPending) {
 		t.Fatalf("cancellation with an active approval intent: %v", err)
 	}
 	if err := writeStamp(repo.scopePath(scope), fileContactApprovalAudited, "audited", repo.clock()); err != nil {
@@ -133,13 +165,21 @@ func TestCancelRequiresInactiveUnauditedApproval(t *testing.T) {
 	}
 	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
 		return false, nil
-	}); !errors.Is(err, ErrApprovalAuditPending) {
+	}, nil); !errors.Is(err, ErrApprovalAuditPending) {
 		t.Fatalf("cancellation trusted a stamp without an active outcome: %v", err)
 	}
-	if err := repo.CancelWithApprovalHistory(ctx, scope, func(_ context.Context, intent, outcome string) (bool, error) {
-		return intent == seal.IntentAuditID && outcome == seal.OutcomeAuditID, nil
-	}); err != nil {
-		t.Fatalf("cancellation with a historical approval intent: %v", err)
+	dir := repo.scopePath(scope)
+	if err := writeStamp(dir, fileCancelled, stateCancelled, repo.clock()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, filePublished)); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
+		t.Fatal("attempted to verify a seal without its snapshot")
+		return false, nil
+	}, func(context.Context) (bool, error) { return true, nil }); err != nil {
+		t.Fatalf("cancellation retry with all approval intents closed: %v", err)
 	}
 	if _, err := repo.Resume(ctx, scope); !errors.Is(err, ErrCancelled) {
 		t.Fatalf("resume after cancellation: %v", err)

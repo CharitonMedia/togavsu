@@ -33,6 +33,12 @@ var ErrApprovalConflict = errors.New("portable import contact approval conflicts
 // ErrApprovalAuditPending means cancellation must wait for audit recovery.
 var ErrApprovalAuditPending = errors.New("portable import contact approval audit is pending")
 
+// SetContactApprovalAbandon installs the terminal audit step for a pending
+// contact approval removed by cancellation or retention cleanup.
+func (r *Repository) SetContactApprovalAbandon(abandon func(context.Context, ContactApproval) error) {
+	r.abandonContact = abandon
+}
+
 // ContactApproval is the sealed record of one explicit contacts approval.
 // It carries digests and source ids, not contact projections.
 type ContactApproval struct {
@@ -303,9 +309,11 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 		}
 		pendingOK = false
 	}
-	// A pending seal for a different approval by the same administrator is an
-	// unfinished attempt. The intent row already recorded stays.
+	// Close the previous intent before replacing a pending selection.
 	if pendingOK && !sameContactApproval(pending, approval) {
+		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
+			return ContactApproval{}, err
+		}
 		if err := r.discardContactPending(scope); err != nil {
 			return ContactApproval{}, err
 		}

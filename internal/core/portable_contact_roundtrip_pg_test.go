@@ -42,6 +42,320 @@ const (
 	roundTripOldStreet    = "1 Old Road"
 )
 
+func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	evidence := portableimport.Evidence{
+		FirmID: f.app.PortableStaging().InstallationID(), Reference: reviewEvidenceRef, Revision: reviewRevision,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset, Payload: []byte(reviewEvidenceSecret),
+	}
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	successor := evidence
+	successor.Revision = reviewRevisionNext
+	olderIntent, err := portablesource.EvidenceIntentAuditID(string(entity), "", successor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: olderIntent, Entity: "portable_import_evidence", EntityID: entity, Field: "registration_intent", New: successor.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	intent, err := portablesource.EvidenceIntentAuditID(string(entity), "", evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a restored database containing the intent, with no local
+	// publication files or installation marker for this evidence.
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: intent, Entity: "portable_import_evidence", EntityID: entity, Field: "registration_intent", New: evidence.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	alias, err := portableimport.NewInstallationID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_installation_alias (installation_id) VALUES ($1)`, alias); err != nil {
+		t.Fatal(err)
+	}
+	olderRepo, err := f.app.PortableStaging().WithInstallationID(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderEvidence, outgoingEvidence := evidence, successor
+	olderEvidence.FirmID, outgoingEvidence.FirmID = alias, alias
+	aliasEntity := portablesource.EvidenceRegistrationAuditEntityID(alias, evidence.Reference)
+	aliasIntent, err := portablesource.EvidenceIntentAuditID(string(aliasEntity), "", olderEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: aliasIntent, Entity: "portable_import_evidence", EntityID: aliasEntity, Field: "registration_intent", New: evidence.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := olderRepo.SaveEvidence(ctx, olderEvidence); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := errors.New("outgoing publication stopped before its audit outcome")
+	if err := olderRepo.SaveEvidenceWithAudit(ctx, outgoingEvidence, func(published bool, _ string) error {
+		if published {
+			return interrupted
+		}
+		return nil
+	}); !errors.Is(err, interrupted) {
+		t.Fatalf("fixture did not leave an interrupted outgoing publication: %v", err)
+	}
+	outgoingID, err := portablesource.EvidenceIntentAuditID(string(aliasEntity), evidence.Revision, outgoingEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: outgoingID, Entity: "portable_import_evidence", EntityID: aliasEntity, Field: "registration_intent",
+		Old: evidence.Revision, New: outgoingEvidence.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, outgoingID); err != nil {
+		t.Fatal(err)
+	}
+	changed := evidence
+	changed.Payload = []byte("different evidence")
+	for _, attempt := range []portableimport.Evidence{successor, changed} {
+		if err := f.app.PortableSource().RegisterEvidence(ctx, actor, attempt); !errors.Is(err, portablesource.ErrConflict) {
+			t.Fatalf("interrupted registration allowed a different submission: %v", err)
+		}
+	}
+	if err := f.app.PortableSource().RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatalf("exact retry of restored evidence intent: %v", err)
+	}
+	if current, ok, err := olderRepo.CurrentEvidenceRevision(ctx, alias, evidence.Reference); err != nil || !ok || current != evidence.Revision {
+		t.Fatalf("exact retry left the older alias at %q: %v", current, err)
+	}
+	if err := f.app.PortableSource().RegisterEvidence(ctx, actor, successor); err != nil {
+		t.Fatalf("successor after resolving the intent: %v", err)
+	}
+}
+
+func TestRestorePublishedEvidenceOverInterruptedOutgoing(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	repo := f.app.PortableStaging()
+	evidence := portableimport.Evidence{
+		FirmID: repo.InstallationID(), Reference: reviewEvidenceRef, Revision: reviewRevision,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset, Payload: []byte(reviewEvidenceSecret),
+	}
+	source := f.app.PortableSource()
+	if err := source.RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatal(err)
+	}
+	outgoing := evidence
+	outgoing.Revision = reviewRevisionNext
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	intent, err := portablesource.EvidenceIntentAuditID(string(entity), evidence.Revision, outgoing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interrupted := errors.New("outgoing publication stopped before its audit outcome")
+	if err := repo.SaveEvidenceWithAudit(ctx, outgoing, func(published bool, previous string) error {
+		if published {
+			return interrupted
+		}
+		_, err := f.app.Audit.Record(ctx, actor, audit.Change{
+			ID: intent, Entity: "portable_import_evidence", EntityID: entity, Field: "registration_intent",
+			Old: previous, New: outgoing.Revision,
+		})
+		return err
+	}); !errors.Is(err, interrupted) {
+		t.Fatalf("fixture did not leave an interrupted outgoing publication: %v", err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatalf("restored publication could not be used: %v", err)
+	}
+	if current, ok, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference); err != nil || !ok || current != evidence.Revision {
+		t.Fatalf("restored publication left the pointer at %q: %v", current, err)
+	}
+	altered := outgoing
+	altered.Payload = []byte("different outgoing evidence")
+	if err := source.RegisterEvidence(ctx, actor, altered); err == nil {
+		t.Fatal("an interrupted outgoing registration accepted different bytes")
+	}
+	if err := source.RegisterEvidence(ctx, actor, outgoing); err != nil {
+		t.Fatalf("exact retry of the interrupted outgoing registration: %v", err)
+	}
+	if current, ok, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference); err != nil || !ok || current != outgoing.Revision {
+		t.Fatalf("retry left the evidence pointer at %q: %v", current, err)
+	}
+}
+
+func TestRestoredProfileIntentRequiresExactRetry(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	profile := portableimport.Profile{
+		FirmID: f.app.PortableStaging().InstallationID(), ID: reviewProfileID,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+	}
+	entity, _, err := portablesource.ProfileRegistrationAuditIDs(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, err := portablesource.ProfileRegistrationIntentAuditID(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: intent, Entity: "portable_import_profile", EntityID: entity,
+		Field: "registration_intent", New: profile.Namespace,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	changed := profile
+	changed.DatasetID = "different-dataset"
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, changed); !errors.Is(err, portablesource.ErrConflict) {
+		t.Fatalf("interrupted profile accepted different coordinates: %v", err)
+	}
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, profile); err != nil {
+		t.Fatalf("exact retry of the interrupted profile: %v", err)
+	}
+}
+
+func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	legacy := f.app.PortableStaging().InstallationID()
+	profile := portableimport.Profile{FirmID: legacy, ID: reviewProfileID, Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset}
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, profile); err != nil {
+		t.Fatal(err)
+	}
+	evidence := portableimport.Evidence{
+		FirmID: legacy, Reference: reviewEvidenceRef, Revision: reviewRevision,
+		Namespace: profile.Namespace, SourceSystem: profile.SourceSystem, DatasetID: profile.DatasetID, Payload: []byte(reviewEvidenceSecret),
+	}
+	if err := f.app.PortableSource().RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatal(err)
+	}
+	root, err := portableStagingPath(f.cfg.DataDir, f.cfg.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelatedVolume, err := portableimport.NewInstallationID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "install-id"), []byte(unrelatedVolume+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openDatabasePortableStaging(ctx, f.app.Pool, f.cfg.DataDir, f.cfg.Key); err != nil {
+		t.Fatal(err)
+	}
+	// The backup can capture the pending recovery before the operator
+	// supplies proof. The audit must suffice even with a fresh volume.
+	if err := f.app.openPortableRuntime(ctx, f.app.Store, t.TempDir(), f.cfg.Key); err != nil {
+		t.Fatal(err)
+	}
+	reopened := f.app.PortableStaging()
+	source := f.app.PortableSource()
+	approval := f.app.PortableApproval()
+	documentApproval := f.app.PortableDocumentApproval()
+	profile.FirmID = reopened.InstallationID()
+	unrelated := profile
+	unrelated.ID = "unrelated-profile"
+	if err := source.RegisterProfile(ctx, actor, unrelated); !errors.Is(err, errLegacyRegistrationProof) {
+		t.Fatalf("unverified registration was accepted: %v", err)
+	}
+	if err := source.RegisterProfile(ctx, actor, profile); !errors.Is(err, errLegacyRegistrationProof) {
+		t.Fatalf("an unrelated volume authorized the original registration: %v", err)
+	}
+	// Opening the correct legacy volume records this alias at startup.
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_installation_alias (installation_id)
+		VALUES ($1) ON CONFLICT DO NOTHING`, legacy); err != nil {
+		t.Fatal(err)
+	}
+	conflicting := profile
+	conflicting.FirmID = unrelatedVolume
+	conflictEntity, conflictID, err := portablesource.ProfileRegistrationAuditIDs(conflicting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: conflictID, Entity: "portable_import_profile", EntityID: conflictEntity, Field: "registration_published", New: profile.Namespace,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.RegisterProfile(ctx, actor, profile); !errors.Is(err, portablesource.ErrConflict) {
+		t.Fatalf("ambiguous legacy proof selected a namespace: %v", err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, conflictID); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.RegisterProfile(ctx, actor, profile); err != nil {
+		t.Fatalf("original profile did not reconnect its namespace: %v", err)
+	}
+	var adopted string
+	if err := f.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM portable_installation_identity WHERE singleton`).Scan(&adopted); err != nil || adopted != legacy {
+		t.Fatalf("verified legacy namespace was not adopted: %q, %v", adopted, err)
+	}
+	if got := f.app.PortableStaging().InstallationID(); got != legacy {
+		t.Fatalf("running staging still uses %q after adopting %q", got, legacy)
+	}
+	if f.app.PortableSource() == source || f.app.PortableApproval() == approval || f.app.PortableDocumentApproval() == documentApproval {
+		t.Fatal("running portable services still use the temporary namespace")
+	}
+	unrelated.FirmID = legacy
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, unrelated); err != nil {
+		t.Fatalf("verified installation cannot register a new profile: %v", err)
+	}
+	evidence.FirmID = reopened.InstallationID()
+	if err := source.RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatalf("resubmit evidence from an upload's temporary namespace: %v", err)
+	}
+	verifiedRepo, err := reopened.WithInstallationID(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, found, err := verifiedRepo.Evidence(ctx, legacy, evidence.Reference, evidence.Revision)
+	if err != nil || !found || !bytes.Equal(saved.Payload, evidence.Payload) {
+		t.Fatalf("the verified namespace is missing previously published evidence: %t, %v", found, err)
+	}
+	job, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&portableReviewAdmin{app: f.app}).recordTransition(ctx, actor, job, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		Entity: "portable_import_binding", EntityID: domain.ID(job), Field: "source_association_intent",
+		New: "outcome=intent firm=" + legacy + " job=" + job + " profile=" + unrelated.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.openPortableRuntime(ctx, f.app.Store, t.TempDir(), f.cfg.Key); err != nil {
+		t.Fatalf("database-only restore with an association intent: %v", err)
+	}
+	unrelated.FirmID = f.app.PortableStaging().InstallationID()
+	if unrelated.FirmID == legacy {
+		t.Fatal("an association intent alone adopted the legacy identity")
+	}
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, unrelated); err != nil {
+		t.Fatalf("registration proof after database-only restore: %v", err)
+	}
+}
+
 // TestPortableContactRoundTrip creates contacts on a synthetic source install
 // through the practice service, exports them with the canonical writer, and
 // sends those bytes through destination staging, source confirmation, approval,
@@ -195,6 +509,29 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	oldReview := &portableReviewAdmin{app: dest.app}
 	if err := oldReview.recordTransition(ctx, roundTripAdmin(dest.adminID), overlapJob, "staged"); err != nil {
 		t.Fatal(err)
+	}
+	// The previous core can publish evidence before it confirms the upload.
+	// A replacement that finds the staged upload already has identity proof.
+	stagedEvidence := portableimport.Evidence{
+		FirmID: wantInstallID, Reference: "cutover-unconfirmed-evidence", Revision: reviewRevision,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset, Payload: []byte(reviewEvidenceSecret),
+	}
+	if err := dest.app.PortableSource().RegisterEvidence(ctx, roundTripAdmin(dest.adminID), stagedEvidence); err != nil {
+		t.Fatal(err)
+	}
+	restartedOverlap, err := Open(ctx, dest.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restartedOverlap.Close() })
+	if got := restartedOverlap.PortableStaging().InstallationID(); got != wantInstallID {
+		t.Fatalf("restart adopted %q instead of the audited upload identity %q", got, wantInstallID)
+	}
+	newProfile := portableimport.Profile{
+		FirmID: wantInstallID, ID: "cutover-restart-profile", Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset,
+	}
+	if err := restartedOverlap.PortableSource().RegisterProfile(ctx, roundTripAdmin(dest.adminID), newProfile); err != nil {
+		t.Fatalf("verified identity could not register a new profile after restart: %v", err)
 	}
 	const overlapReference = "cutover-overlap-evidence"
 	overlapIntake := sourceIntakeForm()
@@ -534,7 +871,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if _, active := unrelatedReview.stagedActor(ctx, freshJob); !active {
 		t.Fatal("rechecking the already classified start invalidated fresh staging")
 	}
-	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "unavailable-journal", "started", "backup unavailable-journal"); err != nil {
+	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "drain-fixture", "schedule_requested", "backup drain fixture"); err != nil {
 		t.Fatal(err)
 	}
 	laterJob, err := newOpaqueJob()
@@ -548,21 +885,8 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if _, err := source.app.Pool.ExecContext(ctx, `INSERT INTO core.audit_log
 		(id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason)
 		SELECT $1, created_at + 1, created_at + 1, actor_id, actor_id, role, source, 'portable_import_stage', $2, 'state', '', 'staged', ''
-		FROM core.audit_log WHERE entity = 'restore' AND entity_id = 'unavailable-journal' AND field = 'started'`, laterAudit, laterJob); err != nil {
+		FROM core.audit_log WHERE entity = 'restore' AND entity_id = 'drain-fixture' AND field = 'schedule_requested'`, laterAudit, laterJob); err != nil {
 		t.Fatal(err)
-	}
-	withoutJournal := &backups{app: source.app, uploads: t.TempDir()}
-	if err := os.WriteFile(withoutJournal.restoreAuditPath(), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := withoutJournal.classifyLegacyPortableAudit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, active := unrelatedReview.stagedActor(ctx, freshJob); active {
-		t.Fatal("an ambiguous legacy database with an empty journal retained staging authority")
-	}
-	if _, active := unrelatedReview.stagedActor(ctx, laterJob); !active {
-		t.Fatal("classification invalidated a job created after the legacy restore attempt")
 	}
 	for _, fromModernSnapshot := range []bool{true, false} {
 		drainStart, err := domain.NewID()
@@ -624,6 +948,23 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		if _, active := unrelatedReview.stagedActor(ctx, laterJob); active != fromModernSnapshot {
 			t.Fatalf("staging active=%t, captured in the modern snapshot=%t", active, fromModernSnapshot)
 		}
+	}
+	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "unavailable-journal", "started", "backup unavailable-journal"); err != nil {
+		t.Fatal(err)
+	}
+	missingDrainJob, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unrelatedReview.recordTransition(ctx, sourceAdmin, missingDrainJob, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	withoutJournal := &backups{app: source.app, uploads: t.TempDir()}
+	if err := withoutJournal.classifyLegacyPortableAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, missingDrainJob); active {
+		t.Fatal("a missing legacy journal let a shutdown upload retain staging authority")
 	}
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())
 	unchanged()
@@ -710,13 +1051,19 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	openStaging(t.TempDir(), wantInstallID)
 	// A confirmed association, unlike carried provenance alone, can
 	// reconcile a provisional identity on a fresh staging volume.
-	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1, provisional = TRUE`, "provisional-restore"); err != nil {
+	const provisionalRestore = "provisional-restore"
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1, provisional = TRUE`, provisionalRestore); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, wantInstallID); err != nil {
 		t.Fatal(err)
 	}
 	openStaging(t.TempDir(), wantInstallID)
+	var retainedProvisional bool
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM portable_installation_alias WHERE installation_id = $1)`, provisionalRestore).Scan(&retainedProvisional); err != nil || !retainedProvisional {
+		t.Fatalf("startup discarded the reconciled namespace: %v", err)
+	}
 
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = 'unseen-source'`, "other-install"); err != nil {
 		t.Fatal(err)
@@ -1082,8 +1429,25 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("the approval fixture is unavailable: %v", err)
 	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
-		VALUES ($1), ($2)`, previousApproval.IntentAuditID, previousApproval.OutcomeAuditID); err != nil {
+		VALUES ($1)`, previousApproval.OutcomeAuditID); err != nil {
 		t.Fatal(err)
+	}
+	oldSelection, err := restoredReview.approvalSelection(ctx, actor, retryScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSelection.Revision = previousApproval.Revision
+	for _, contact := range previousApproval.Contacts {
+		oldSelection.SourceIDs = append(oldSelection.SourceIDs, contact.SourceID)
+	}
+	if _, err := restored.PortableApproval().Revalidate(ctx, actor, oldSelection); !errors.Is(err, portableapproval.ErrStale) {
+		t.Fatalf("the restored intent regained its historical approval: %v", err)
+	}
+	var closed bool
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
+		WHERE entity = 'portable_import_audit' AND field = 'approval_restore_closed'
+		AND entity_id = $1 AND new_value = $2)`, previousApproval.IntentAuditID, previousApproval.OutcomeAuditID).Scan(&closed); err != nil || !closed {
+		t.Fatalf("the restored approval intent was not closed: %v", err)
 	}
 	restoredApproval := dest.admin.must(http.StatusOK, "GET", retryPath, nil)
 	if strings.Contains(restoredApproval.body, `id="commit-approved-contacts"`) {
@@ -1230,15 +1594,51 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		WHERE job_id = $1 AND source_id = $2`, dupJob, dupSelection.SourceIDs[0]); err != nil {
 		t.Fatal(err)
 	}
-	count, _, snapshot, err := review.commit().PriorImports(ctx, actor, dupSelection)
-	if err != nil || count != 1 {
-		t.Fatalf("outstanding duplicate count = %d, want one: %v", count, err)
+	status, err := review.commit().PriorImports(ctx, actor, dupSelection)
+	if err != nil || status.Duplicates != 1 || status.HasNew {
+		t.Fatalf("partial duplicate receipts classified incorrectly: %+v, %v", status, err)
 	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_contact_duplicate WHERE job_id = $1`, dupJob); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := review.commit().CommitWithDuplicateDecision(ctx, actor, dupSelection, portablecommit.CreateDuplicates, snapshot); !errors.Is(err, portablecommit.ErrDuplicateDecision) || contacts() != beforeDuplicate*2 {
+	if _, err := review.commit().CommitWithDuplicateDecision(ctx, actor, dupSelection, portablecommit.CreateDuplicates, status.Snapshot); !errors.Is(err, portablecommit.ErrDuplicateDecision) || contacts() != beforeDuplicate*2 {
 		t.Fatalf("a confirmation authorized more duplicates than shown: %v", err)
+	}
+	if _, err := restored.Practice.PatchContact(ctx, actor, domain.ID(originalID), practice.ContactPatch{FullName: &editedName}); err != nil {
+		t.Fatal(err)
+	}
+	const newName = "New mixed-import contact"
+	if _, err := source.app.Practice.CreateContact(ctx, sourceAdmin, practice.ContactInput{Kind: practice.KindPerson, FullName: newName}); err != nil {
+		t.Fatal(err)
+	}
+	mixedExport := roundTripExport()
+	mixedExport.ExportID = "exp-mixed-contacts"
+	var mixedArchive bytes.Buffer
+	if err := source.app.Practice.WritePortableContacts(ctx, sourceAdmin, mixedExport, &mixedArchive); err != nil {
+		t.Fatal(err)
+	}
+	mixedJob := stageRoundTrip(t, dest.admin, mixedArchive.Bytes())
+	confirmCommitEvidenceWithIntake(t, dest.admin, mixedJob, dupIntake)
+	mixedPath := dashboard.PortableReviewPath + "/" + mixedJob
+	mixedPage := dest.admin.must(http.StatusOK, "GET", mixedPath, nil)
+	mixedRevision := approveAllContacts(t, dest.admin, mixedJob, mixedPage.body)
+	mixedWarning := dest.admin.must(http.StatusOK, "GET", mixedPath, nil)
+	if !strings.Contains(mixedWarning.body, "Import new contacts only") {
+		t.Fatal("a mixed upload did not offer to import only new contacts")
+	}
+	newOnly := commitFields(dest.admin.csrf, mixedRevision)
+	newOnly.Set("intent", "commit_new_only")
+	mixedCommit := dest.admin.do("POST", mixedPath+"/contacts/commit", newOnly, "X-CSRF-Token", "")
+	if mixedCommit.code != http.StatusSeeOther || !strings.Contains(mixedCommit.loc, url.QueryEscape(dashboard.PortableContactCommitNotice)) || contacts() != beforeDuplicate*2+1 {
+		t.Fatalf("new-only commit did not write exactly one contact: %d %s", mixedCommit.code, mixedCommit.loc)
+	}
+	var retainedName string
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT full_name FROM contacts WHERE id = $1`, originalID).Scan(&retainedName); err != nil || retainedName != editedName {
+		t.Fatalf("new-only commit changed the existing contact to %q: %v", retainedName, err)
+	}
+	afterMixed := dest.admin.must(http.StatusOK, "GET", mixedPath, nil)
+	if strings.Contains(afterMixed.body, "Import new contacts only") {
+		t.Fatal("a completed mixed upload still offered to import new contacts")
 	}
 
 	// Use a separate established namespace after the legacy adoption fixture.

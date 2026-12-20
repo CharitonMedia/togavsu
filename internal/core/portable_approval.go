@@ -170,7 +170,15 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 }
 
 func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
-	if page.EvidenceState != dashboard.PortableEvidenceConfirmed || !a.installOwned(scope) || a.approval() == nil {
+	approval := a.approval()
+	if !a.installOwned(scope) || approval == nil {
+		return page
+	}
+	if page.EvidenceState == dashboard.PortableEvidenceStale {
+		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
+		return page
+	}
+	if page.EvidenceState != dashboard.PortableEvidenceConfirmed {
 		return page
 	}
 	sel, err := a.approvalSelection(ctx, p, scope)
@@ -179,10 +187,11 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		return page
 	}
 	if err := a.checkSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
 		page.ApprovalState = dashboard.PortableApprovalStateStale
 		return page
 	}
-	offer, err := a.approval().Offer(ctx, p, sel)
+	offer, err := approval.Offer(ctx, p, sel)
 	if errors.Is(err, portableapproval.ErrRequiredCustomFields) {
 		page.ApprovalState = dashboard.PortableApprovalStateRequiredCustomFields
 		return page
@@ -204,16 +213,16 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 	for _, row := range stored.Contacts {
 		sel.SourceIDs = append(sel.SourceIDs, row.SourceID)
 	}
-	count, lastImport, snapshot, err := a.commit().PriorImports(ctx, p, sel)
+	status, err := a.commit().PriorImports(ctx, p, sel)
 	if err != nil {
 		page.ContactCommit = false
 		return page
 	}
-	if !lastImport.IsZero() {
-		page.ContactDuplicateCount = count
-		page.ContactDuplicateSnapshot = snapshot
-		page.ContactHasNew = count < len(stored.Contacts)
-		page.ContactLastImportDate = lastImport.UTC().Format("2006-01-02")
+	page.ContactHasNew = status.HasNew
+	if !status.LastImport.IsZero() {
+		page.ContactDuplicateCount = status.Duplicates
+		page.ContactDuplicateSnapshot = status.Snapshot
+		page.ContactLastImportDate = status.LastImport.UTC().Format("2006-01-02")
 	}
 	return page
 }

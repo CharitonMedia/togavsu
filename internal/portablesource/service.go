@@ -112,11 +112,30 @@ type Service struct {
 	recorder Recorder
 }
 
+// SettleHistoricalApproval closes a restored intent without making its
+// historical outcome available to authorization.
+func SettleHistoricalApproval(ctx context.Context, recorder any, intent, outcome string) error {
+	if ledger, ok := recorder.(interface {
+		SettleHistoricalApproval(context.Context, domain.ID, domain.ID) (bool, error)
+	}); ok {
+		_, err := ledger.SettleHistoricalApproval(ctx, domain.ID(intent), domain.ID(outcome))
+		return err
+	}
+	return nil
+}
+
 // RegistrationAuthority checks registration against the installation's audit
 // history and holds the shared exclusion through publication.
 type RegistrationAuthority interface {
 	HoldProfileRegistration(context.Context, portableimport.Profile) (func(), error)
-	HoldEvidenceRegistration(context.Context, domain.Principal, portableimport.Evidence, []string) ([]string, func(), error)
+	HoldEvidenceRegistration(context.Context, domain.Principal, portableimport.Evidence, EvidenceRegistrationHistory) (EvidenceRegistrationHistory, func(), error)
+}
+
+// EvidenceRegistrationHistory supplies the known predecessors and, when
+// retrying a recorded intent, its original audit predecessor value.
+type EvidenceRegistrationHistory struct {
+	Predecessors  []string
+	RetryPrevious *string
 }
 
 type evidenceReviewAuthority interface {
@@ -173,6 +192,10 @@ func (s *Service) RegisterEvidence(ctx context.Context, principal domain.Princip
 // RegisterEvidenceAfter records the predecessor revisions known in the firm
 // database, together with the predecessor from the local staging pointer.
 func (s *Service) RegisterEvidenceAfter(ctx context.Context, principal domain.Principal, evidence portableimport.Evidence, predecessors []string) error {
+	return s.RegisterEvidenceWithHistory(ctx, principal, evidence, EvidenceRegistrationHistory{Predecessors: predecessors})
+}
+
+func (s *Service) RegisterEvidenceWithHistory(ctx context.Context, principal domain.Principal, evidence portableimport.Evidence, history EvidenceRegistrationHistory) error {
 	if err := s.authorize(ctx, principal, evidence.FirmID); err != nil {
 		return err
 	}
@@ -181,20 +204,23 @@ func (s *Service) RegisterEvidenceAfter(ctx context.Context, principal domain.Pr
 		return ErrUnavailable
 	}
 	if authority, ok := s.recorder.(RegistrationAuthority); ok {
-		known, release, err := authority.HoldEvidenceRegistration(ctx, principal, evidence, predecessors)
+		known, release, err := authority.HoldEvidenceRegistration(ctx, principal, evidence, history)
 		if err != nil {
 			return err
 		}
 		defer release()
-		predecessors = known
+		history = known
 	}
 	fingerprint := evidenceFingerprint(evidence)
 	err := s.store.SaveEvidenceWithAudit(ctx, evidence, func(published bool, previous string) error {
+		if history.RetryPrevious != nil {
+			return s.auditRegistration(ctx, principal, published, "portable_import_evidence", evidence.FirmID, evidence.Reference, *history.RetryPrevious, evidence.Revision, fingerprint)
+		}
 		var known []string
 		if previous != "" {
 			known = append(known, previous)
 		}
-		for _, revision := range predecessors {
+		for _, revision := range history.Predecessors {
 			if !acceptable(revision) || strings.ContainsAny(revision, "\r\n") || revision == evidence.Revision {
 				return ErrUnavailable
 			}
@@ -231,14 +257,29 @@ func (s *Service) auditRegistration(ctx context.Context, principal domain.Princi
 // registration outcome for these exact source coordinates.
 func ProfileRegistrationAuditIDs(profile portableimport.Profile) (domain.ID, domain.ID, error) {
 	entityID := registrationAuditEntityID("portable_import_profile", profile.FirmID, profile.ID)
-	id, err := sourceAuditID(string(entityID), "registration_published", "", profile.Namespace, profile.SourceSystem+"\x00"+profile.DatasetID)
+	id, err := profileRegistrationAuditID(entityID, "registration_published", profile)
 	return entityID, id, err
+}
+
+// ProfileRegistrationIntentAuditID identifies the exact profile in an interrupted registration.
+func ProfileRegistrationIntentAuditID(profile portableimport.Profile) (domain.ID, error) {
+	entityID := registrationAuditEntityID("portable_import_profile", profile.FirmID, profile.ID)
+	return profileRegistrationAuditID(entityID, "registration_intent", profile)
+}
+
+func profileRegistrationAuditID(entityID domain.ID, field string, profile portableimport.Profile) (domain.ID, error) {
+	return sourceAuditID(string(entityID), field, "", profile.Namespace, profile.SourceSystem+"\x00"+profile.DatasetID)
 }
 
 // EvidencePublicationAuditID derives the original publication ID for the
 // submitted bytes and the predecessor recorded in the audit row.
 func EvidencePublicationAuditID(entityID, previous string, evidence portableimport.Evidence) (domain.ID, error) {
 	return sourceAuditID(entityID, "registration_published", previous, evidence.Revision, evidenceFingerprint(evidence))
+}
+
+// EvidenceIntentAuditID identifies the exact bytes of an interrupted registration.
+func EvidenceIntentAuditID(entityID, previous string, evidence portableimport.Evidence) (domain.ID, error) {
+	return sourceAuditID(entityID, "registration_intent", previous, evidence.Revision, evidenceFingerprint(evidence))
 }
 
 func evidenceFingerprint(evidence portableimport.Evidence) string {
