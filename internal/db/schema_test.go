@@ -1169,7 +1169,7 @@ func TestContactProvenanceMigrationAllocationAndUpgrade(t *testing.T) {
 	}
 }
 
-func TestPortableIdentityMigrationDoesNotClassifyUnconfirmedRestore(t *testing.T) {
+func TestPortableIdentityMigrationPreservesLegacyAuditAndConflictingProvenance(t *testing.T) {
 	ctx := context.Background()
 	pool := openDB(t)
 	migrations, err := Embedded()
@@ -1192,6 +1192,15 @@ func TestPortableIdentityMigrationDoesNotClassifyUnconfirmedRestore(t *testing.T
 		       ('outgoing-stage', 1, 1, 'system', 'system', '', 'system', 'portable_import_stage', 'job', 'state', '', 'staged', '')`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_contact_provenance
+		(installation_id, source_system, dataset_id, entity, source_id, contact_id, projection_sha256, revision,
+		 job_id, profile_id, namespace, evidence_reference, evidence_revision, archive_digest, binding_audit_id,
+		 format_version, schema_sha256, table_version, created_at, created_by)
+		SELECT installation, 'legacy', 'dataset', 'contacts', 'source-contact', contact, 'projection', 'revision',
+		 'job', 'profile', 'namespace', 'evidence', 'revision', 'archive', 'binding', '1', 'schema', '1', 1, 'system'
+		FROM (VALUES ('old-volume', 'first-contact'), ('replacement-volume', 'second-contact')) AS copies(installation, contact)`); err != nil {
+		t.Fatal(err)
+	}
 	spec.Migrations = migrations
 	if err := Apply(ctx, pool, spec); err != nil {
 		t.Fatal(err)
@@ -1201,6 +1210,14 @@ func TestPortableIdentityMigrationDoesNotClassifyUnconfirmedRestore(t *testing.T
 		SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = 'outgoing-stage'
 	)`).Scan(&recovered); err != nil || recovered {
 		t.Fatalf("a restore start falsely classified active audit: classified=%t err=%v", recovered, err)
+	}
+	var count int
+	var contactIndex, documentIndex bool
+	if err := pool.QueryRowContext(ctx, `SELECT count(*),
+		to_regclass('core.portable_contact_provenance_dataset_source') IS NOT NULL,
+		to_regclass('core.portable_document_provenance_dataset_source') IS NOT NULL
+		FROM core.portable_contact_provenance`).Scan(&count, &contactIndex, &documentIndex); err != nil || count != 2 || contactIndex || !documentIndex {
+		t.Fatalf("legacy reservations or index status changed: count=%d contact=%t document=%t err=%v", count, contactIndex, documentIndex, err)
 	}
 }
 

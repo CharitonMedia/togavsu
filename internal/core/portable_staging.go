@@ -336,6 +336,15 @@ func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer
 // Publish a complete portable service only after recovery identifies which
 // staging and association records belong to the current database.
 func (a *App) openPortableRuntime(ctx context.Context, durable *practice.Durable, dataDir string, key []byte) error {
+	var isolated bool
+	if err := a.Pool.QueryRowContext(ctx, `SELECT
+		to_regclass('core.portable_contact_provenance_dataset_source') IS NOT NULL AND
+		to_regclass('core.portable_document_provenance_dataset_source') IS NOT NULL`).Scan(&isolated); err != nil {
+		return err
+	}
+	if !isolated {
+		return errors.New("portable imports require a unique reservation for each previously imported source record")
+	}
 	staging, err := openDatabasePortableStaging(ctx, a.Pool, dataDir, key)
 	if err != nil {
 		return err

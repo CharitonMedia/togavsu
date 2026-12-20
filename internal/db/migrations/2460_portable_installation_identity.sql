@@ -15,11 +15,26 @@ CREATE TABLE portable_recovered_audit (
 
 -- A carried record or an older core can write under the former destination
 -- namespace while a newer core is running. Reserve each source ID across
--- namespaces in this firm database, even before startup reconciles the identity.
-CREATE UNIQUE INDEX portable_contact_provenance_dataset_source
-  ON portable_contact_provenance (source_system, dataset_id, entity, source_id);
-CREATE UNIQUE INDEX portable_document_provenance_dataset_source
-  ON portable_document_provenance (source_system, dataset_id, source_file_id);
+-- namespaces when the legacy data permits it. Core keeps imports unavailable
+-- if either index is absent; conflicting prior imports remain in the ledger.
+-- +goose StatementBegin
+DO $$
+BEGIN
+  BEGIN
+    CREATE UNIQUE INDEX portable_contact_provenance_dataset_source
+      ON portable_contact_provenance (source_system, dataset_id, entity, source_id);
+  EXCEPTION WHEN unique_violation THEN
+    NULL;
+  END;
+  BEGIN
+    CREATE UNIQUE INDEX portable_document_provenance_dataset_source
+      ON portable_document_provenance (source_system, dataset_id, source_file_id);
+  EXCEPTION WHEN unique_violation THEN
+    NULL;
+  END;
+END;
+$$;
+-- +goose StatementEnd
 
 -- Core reconciles committed provenance and confirmed associations together
 -- before creating the singleton on an upgraded database.
@@ -51,7 +66,7 @@ CREATE TABLE portable_contact_duplicate (
 -- +goose Down
 DROP TABLE portable_contact_duplicate;
 DROP INDEX portable_contact_provenance_original;
-DROP INDEX portable_document_provenance_dataset_source;
-DROP INDEX portable_contact_provenance_dataset_source;
+DROP INDEX IF EXISTS portable_document_provenance_dataset_source;
+DROP INDEX IF EXISTS portable_contact_provenance_dataset_source;
 DROP TABLE portable_recovered_audit;
 DROP TABLE portable_installation_identity;

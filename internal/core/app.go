@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -199,6 +200,7 @@ type App struct {
 	portableOverlap        *portableReviewAdmin
 	portableOverlapPrimary *portableimport.Repository
 	portableRuntime        atomic.Pointer[App]
+	portableCleanup        func(context.Context, time.Time) error
 	stopAuditRecovery      context.CancelFunc
 	auditRecoveryDone      chan struct{}
 	stopDocs               context.CancelFunc
@@ -505,6 +507,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.docs = docs
 	app.backups.initPortable = func(ctx context.Context) error {
 		return app.openPortableRuntime(ctx, store, dataDir, cfg.Key)
+	}
+	app.portableCleanup = func(ctx context.Context, cutoff time.Time) error {
+		_, err := portableimport.CleanupDirectory(ctx, filepath.Join(dataDir, portableImportDir), cfg.Key, cutoff)
+		return err
 	}
 	fin, err := openFinance(ctx, pool, aud, reg, store, users, app.Practice.Policy.Matters, docs.Files, app.Practice, app.principal, app.scopes, now, sysMail)
 	if err != nil {

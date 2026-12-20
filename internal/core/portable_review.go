@@ -421,10 +421,6 @@ func cancelFailedPortableUpload(ctx context.Context, repo *portableimport.Reposi
 }
 
 func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
-	staging := a.PortableStaging()
-	if staging == nil {
-		return nil
-	}
 	hours, err := a.intSetting(ctx, "migration.portable_staging_retention_hours")
 	if err != nil {
 		return err
@@ -432,6 +428,13 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 	keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")
 	if err != nil {
 		return err
+	}
+	staging := a.PortableStaging()
+	if staging == nil {
+		if a.portableCleanup == nil {
+			return nil
+		}
+		return a.portableCleanup(ctx, now.Add(-keep))
 	}
 	if a.Pool == nil || a.portableAudit().ready() != nil {
 		_, err = staging.Cleanup(ctx, now.Add(-keep))

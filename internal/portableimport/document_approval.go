@@ -379,6 +379,9 @@ func (r *Repository) releaseExpiredDocumentPending(ctx context.Context, dir stri
 	} else if err != nil {
 		return err
 	}
+	if r.abandonDocument == nil {
+		return ErrDocumentApprovalIntentPending
+	}
 	scope, ok, err := readDocumentScope(dir)
 	if err != nil {
 		return err

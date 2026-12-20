@@ -532,6 +532,17 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 	return r.CleanupHistorical(ctx, cutoff, nil, nil)
 }
 
+// CleanupDirectory enforces retention on an existing volume while its import
+// identity is unavailable. It does not create an installation identity.
+func CleanupDirectory(ctx context.Context, dir string, key []byte, cutoff time.Time) (CleanupResult, error) {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return CleanupResult{}, nil
+	} else if err != nil {
+		return CleanupResult{}, err
+	}
+	return (&Repository{root: filepath.Clean(dir), key: key}).Cleanup(ctx, cutoff)
+}
+
 // CleanupHistorical can expire an unaudited seal in an identified scope when
 // its approval intent belongs to discarded history or is absent from the ledger.
 func (r *Repository) CleanupHistorical(ctx context.Context, cutoff time.Time, scopes []Scope, inactive func(context.Context, string) (bool, error)) (CleanupResult, error) {
