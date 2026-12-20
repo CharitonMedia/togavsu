@@ -376,7 +376,7 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 		provider, err := goose.NewProvider("", private, files,
 			goose.WithStore(store),
 			goose.WithSessionLocker(schemaSession{schema: spec.Schema}),
-			goose.WithAllowOutofOrder(pendingMain2440(spec, before)),
+			goose.WithAllowOutofOrder(pendingReusedVersion(spec, before)),
 			goose.WithDisableGlobalRegistry(true),
 		)
 		if err != nil {
@@ -420,18 +420,26 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 	return versions, err
 }
 
-// Once the portable branch's migration has moved to 2441, main's 2440 can
-// occupy the vacated version even if the portable branch already ran newer SQL.
-func pendingMain2440(spec ApplySpec, applied map[int]bool) bool {
-	if spec.Owner != CoreOwner || applied[2440] || !applied[2441] {
-		return false
-	}
-	latest := 2441
+// A migration may reuse the vacated version even if the database already ran
+// newer SQL. Permit out-of-order application only for that single gap.
+func pendingReusedVersion(spec ApplySpec, applied map[int]bool) bool {
+	var latest int
 	for version := range applied {
 		latest = max(latest, version)
 	}
-	for _, migration := range spec.Migrations {
-		if migration.Version < latest && migration.Version != 2440 && !applied[migration.Version] {
+	for _, moved := range movedMigrations {
+		old := int(moved.from)
+		if !moved.reusedFromVersion || moved.owner != spec.Owner || applied[old] || !applied[int(moved.to)] {
+			continue
+		}
+		return onlyMigrationGap(spec.Migrations, applied, old, latest)
+	}
+	return false
+}
+
+func onlyMigrationGap(migrations []Migration, applied map[int]bool, old, latest int) bool {
+	for _, migration := range migrations {
+		if migration.Version < latest && migration.Version != old && !applied[migration.Version] {
 			return false
 		}
 	}

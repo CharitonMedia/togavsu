@@ -22,8 +22,9 @@ func (s *ledgerStore) Tablename() string { return "schema_migrations" }
 
 // movedMigration is a migration that kept its SQL and took a new version number.
 type movedMigration struct {
-	owner    string
-	from, to int64
+	owner             string
+	from, to          int64
+	reusedFromVersion bool
 }
 
 // movedMigrations lists renumbered migrations. An install that ran the old number with
@@ -33,10 +34,10 @@ var movedMigrations = knownMovedMigrations()
 
 func knownMovedMigrations() []movedMigration {
 	return []movedMigration{
-		{owner: CoreOwner, from: 201, to: 1801},  // matter intake, moved to the LawPay range
-		{owner: CoreOwner, from: 1991, to: 2000}, // Doc Tender labels, moved above field-key so it runs after 1990
-		{owner: CoreOwner, from: 1950, to: 2000}, // the same, from a branch build numbered 1950
-		{owner: CoreOwner, from: 2440, to: 2441}, // portable contact provenance, moved to free main's 2440
+		{owner: CoreOwner, from: 201, to: 1801},                           // matter intake, moved to the LawPay range
+		{owner: CoreOwner, from: 1991, to: 2000},                          // Doc Tender labels, moved above field-key so it runs after 1990
+		{owner: CoreOwner, from: 1950, to: 2000},                          // the same, from a branch build numbered 1950
+		{owner: CoreOwner, from: 2440, to: 2441, reusedFromVersion: true}, // portable contact provenance, moved to free main's 2440
 	}
 }
 
