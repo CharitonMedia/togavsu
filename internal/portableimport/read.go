@@ -337,7 +337,7 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 		}
 		_, excluded := p.excludedVersions[row.sourceID]
 		excluded = excluded || p.excludeDocuments
-		if row.holdCode == "withheld_required_reference" && row.member == "" && !row.quarantined && !excluded {
+		if len(row.deps) == 0 && !row.quarantined && !excluded {
 			// A withheld file reference does not itself exclude the original.
 			row.brokenRef = true
 		}
@@ -563,6 +563,9 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		row, err := decodeRecord(entity, append([]byte(nil), line...), members, checksums)
 		if err != nil {
 			return err
+		}
+		if entity == "contacts" {
+			row.deps = contactLinkDependencies(line)
 		}
 		if row.holdCode != "" && row.projection == nil {
 			row.brokenRef = !p.recoverRequiredReferences(row, line, members)

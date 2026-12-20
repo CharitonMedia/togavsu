@@ -346,6 +346,25 @@ func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
 	}
 }
 
+func TestContactLinkRequiresExistingTargetOrWithholding(t *testing.T) {
+	for _, tc := range []struct {
+		name, link string
+		eligible   bool
+	}{
+		{"absent contact", `"value":"contact-missing"`, false},
+		{"withheld contact", `"withheld":{"reason":"outside_scope"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			linked := fmt.Sprintf(`{"id":"c-link","kind":"person","full_name":"Synthetic linked contact","archived":false,"custom_fields":[{"definition_id":"related","key":"related","label":"Related contact","type":"contact",%s}]}`, tc.link)
+			fx := newFixture(t, archive(t, "export-1", linked, contactLine("c-ready", secretName, "")))
+			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
+			if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
+				t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
+			}
+		})
+	}
+}
+
 func TestContactWithUnresolvedSourceFieldsCannotBeApproved(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, archive(t, "export-1",

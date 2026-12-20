@@ -164,6 +164,32 @@ func decodeContact(line []byte) (*decoded, error) {
 	return accepted("contacts", id, body, nil, false)
 }
 
+// Contact custom fields can contain source contact identities even though
+// the destination cannot apply the fields themselves.
+func contactLinkDependencies(line []byte) []depRef {
+	fields, err := portabledata.ReadJSONObject(line, "contact record")
+	if err != nil || fields["custom_fields"] == nil {
+		return nil
+	}
+	var rows []json.RawMessage
+	if err := json.Unmarshal(fields["custom_fields"], &rows); err != nil {
+		return nil
+	}
+	var deps []depRef
+	for _, raw := range rows {
+		field, err := portabledata.ReadJSONObject(raw, "contact custom field")
+		if err != nil {
+			continue
+		}
+		var kind, target string
+		if json.Unmarshal(field["type"], &kind) == nil && kind == "contact" &&
+			json.Unmarshal(field["value"], &target) == nil && target != "" {
+			deps = append(deps, depRef{entity: "contacts", id: target})
+		}
+	}
+	return deps
+}
+
 func normalizeContact(row contactInput) (map[string]any, string) {
 	if row.ID == nil || !writerID(*row.ID) || row.Kind == nil || (*row.Kind != "person" && *row.Kind != "organization") {
 		return nil, "contact fields are invalid"

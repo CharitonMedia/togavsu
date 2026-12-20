@@ -561,6 +561,12 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		if !hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
 			t.Fatalf("withheld file reference masked missing original bytes: %+v", preview.Findings)
 		}
+		heldStreams["file_versions"] = strings.Replace(heldStreams["file_versions"], `"quarantined":false`, `"quarantined":false,"unsupported":true`, 1)
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
+			t.Fatalf("unsupported field masked missing original bytes: %+v", preview.Findings)
+		}
+		heldStreams["file_versions"] = strings.Replace(heldStreams["file_versions"], `,"unsupported":true`, "", 1)
 		options.exclusions = json.RawMessage(`[{"entity":"file_versions","id":"ver-1","reason":"unavailable"}]`)
 		preview = mustStage(t, NewStore(), buildArchive(t, options))
 		if !hasFinding(preview, "withheld_required_reference", "file_versions", "ver-1") ||
