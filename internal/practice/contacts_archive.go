@@ -2,6 +2,7 @@ package practice
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -39,31 +40,63 @@ func portableContact(row domain.Contact) portabledata.ContactRecord {
 	}
 }
 
-func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p domain.Principal, rows []domain.Contact) {
-	ctx := r.Context()
+func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p domain.Principal, matches func(*Service, domain.Contact) bool) {
 	exportID, err := domain.NewID()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	records := make([]portabledata.ContactRecord, len(rows))
-	for i, row := range rows {
-		records[i] = portableContact(row)
+	archive := contactsZIPBuffer{limit: maxContactsZIPBytes}
+	build := func(ctx context.Context, snap *Service) error {
+		current, count, err := h.buildContactsArchive(r.WithContext(ctx), p, snap, matches, &archive, exportID)
+		if err != nil {
+			return err
+		}
+		return snap.record(ctx, current, []change{{
+			Entity: "contact_export", EntityID: exportID, Field: "download_zip",
+			New: strconv.Itoa(count), SkipEvent: true,
+		}})
+	}
+	if durable, ok := h.Svc.db.(*Durable); ok {
+		err = durable.transactAuditSnapshot(r.Context(), h.Svc, build)
+	} else {
+		err = build(r.Context(), h.Svc)
+	}
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	reader := bytes.NewReader(archive.data.Bytes())
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="contacts.zip"`)
+	w.Header().Set("Content-Length", fmt.Sprint(reader.Size()))
+	_, _ = io.Copy(w, reader)
+}
+
+func (h *Handler) buildContactsArchive(r *http.Request, p domain.Principal, snap *Service, matches func(*Service, domain.Contact) bool, archive *contactsZIPBuffer, exportID domain.ID) (domain.Principal, int, error) {
+	ctx := r.Context()
+	rows, err := snap.ListContacts(ctx, p)
+	if err != nil {
+		return domain.Principal{}, 0, err
+	}
+	records := make([]portabledata.ContactRecord, 0, len(rows))
+	for _, row := range rows {
+		if matches(snap, row) {
+			records = append(records, portableContact(row))
+		}
 	}
 	version := h.ApplicationVersion
 	if version == "" {
 		version = "dev"
 	}
-	archive := contactsZIPBuffer{limit: maxContactsZIPBytes}
-	if err := portabledata.WriteContactsArchive(ctx, &archive, string(exportID), version, h.Svc.clock(), records); err != nil {
-		writeErr(w, err)
-		return
+	if err := portabledata.WriteContactsArchive(ctx, archive, string(exportID), version, snap.clock(), records); err != nil {
+		return domain.Principal{}, 0, err
 	}
 	reader := bytes.NewReader(archive.data.Bytes())
 	size := reader.Size()
 	if _, err := portabledata.VerifyCoreSchemas(ctx, reader, size); err != nil {
-		writeErr(w, err)
-		return
+		return domain.Principal{}, 0, err
 	}
 	// Recheck the current administrator and the exact projected rows before publication.
 	refresh := h.RefreshPrincipal
@@ -72,17 +105,14 @@ func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p doma
 	}
 	current, err := refresh(r)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return domain.Principal{}, 0, err
 	}
 	if current.UserID != p.UserID || !canDownloadContactsArchive(current) {
-		writeErr(w, domain.Forbidden("contact archive is no longer authorized"))
-		return
+		return domain.Principal{}, 0, domain.Forbidden("contact archive is no longer authorized")
 	}
-	visible, err := h.Svc.ListContacts(ctx, current)
+	visible, err := snap.ListContacts(ctx, current)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return domain.Principal{}, 0, err
 	}
 	byID := make(map[string]portabledata.ContactRecord, len(visible))
 	for _, row := range visible {
@@ -91,20 +121,8 @@ func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p doma
 	}
 	for _, record := range records {
 		if byID[record.ID] != record {
-			writeErr(w, domain.Forbidden("contact archive contents changed; request a new export"))
-			return
+			return domain.Principal{}, 0, domain.Forbidden("contact archive contents changed; request a new export")
 		}
 	}
-	if err := h.Svc.record(ctx, current, []change{{
-		Entity: "contact_export", EntityID: exportID, Field: "download_zip",
-		New: strconv.Itoa(len(records)), SkipEvent: true,
-	}}); err != nil {
-		writeErr(w, err)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="contacts.zip"`)
-	w.Header().Set("Content-Length", fmt.Sprint(size))
-	_, _ = io.Copy(w, reader)
+	return current, len(records), nil
 }
