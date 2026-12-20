@@ -210,7 +210,9 @@ func (a *portableReviewAdmin) recoverLegacyRegistration(ctx context.Context, pro
 		if err != nil {
 			return err
 		}
-		next, err := openPortableReviewNamespace(parent, parent.Store, repo, previous.portableStaging)
+		// This runtime is the primary. Its direct overlap names the temporary
+		// namespace, while job routing still searches the other audited aliases.
+		next, err := openPortableReviewNamespace(parent, parent.Store, repo, nil)
 		if err != nil {
 			return err
 		}

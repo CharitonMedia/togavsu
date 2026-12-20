@@ -347,6 +347,30 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, conflictID); err != nil {
 		t.Fatal(err)
 	}
+	retained := f.app.portableOwner().portableOverlap
+	if retained == nil || retained.repo().InstallationID() != unrelatedVolume || reopened.InstallationID() == unrelatedVolume || reopened.InstallationID() == legacy {
+		t.Fatal("fixture did not open three distinct namespaces")
+	}
+	retainedJob, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	retainedScope := portableimport.Scope{Owner: unrelatedVolume, Job: retainedJob}
+	archive := syntheticArchive(t)
+	if _, err := retained.repo().Stage(ctx, retainedScope, bytes.NewReader(archive), int64(len(archive))); err != nil {
+		t.Fatal(err)
+	}
+	if err := retained.recordTransition(ctx, actor, retainedJob, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	assertRetainedJobReachable := func() {
+		t.Helper()
+		routed := (&portableReviewAdmin{app: f.app}).forJob(ctx, actor, retainedJob)
+		if scope, ok := routed.ownedScope(ctx, actor, retainedJob); !ok || scope != retainedScope || !routed.installOwned(scope) {
+			t.Fatalf("retained upload did not route to its namespace: %+v, found %t", scope, ok)
+		}
+	}
+	assertRetainedJobReachable()
 	if err := source.RegisterProfile(ctx, actor, profile); err != nil {
 		t.Fatalf("original profile did not reconnect its namespace: %v", err)
 	}
@@ -357,6 +381,7 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if got := f.app.PortableStaging().InstallationID(); got != legacy {
 		t.Fatalf("running staging still uses %q after adopting %q", got, legacy)
 	}
+	assertRetainedJobReachable()
 	if f.app.PortableSource() == source || f.app.PortableApproval() == approval || f.app.PortableDocumentApproval() == documentApproval {
 		t.Fatal("running portable services still use the temporary namespace")
 	}
