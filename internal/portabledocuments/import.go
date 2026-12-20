@@ -126,6 +126,15 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 	if err != nil {
 		return Imported{}, err
 	}
+	return writeDocument(ctx, svc, p, prep, document, versions, req.Review.DisplayName, req.Identity, sum)
+}
+
+// writeDocument stores one checked document through the file service. A
+// one-version document uses the single-original write; a longer contiguous
+// history is stored and published together. The file service rechecks each
+// digest, authorizes the destination, and replays a source file it already
+// stored for the same identity.
+func writeDocument(ctx context.Context, svc *files.Service, p domain.Principal, prep *Preparation, document DocumentPlan, versions []VersionPlan, name string, identity Identity, sum string) (Imported, error) {
 	if len(versions) == one {
 		version := versions[0]
 		size, ok := fitSize(version.SizeBytes)
@@ -133,9 +142,9 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 			return Imported{}, ErrRejected
 		}
 		stored, err := svc.ImportPortableOriginal(ctx, p, files.PortableOriginal{
-			Name: req.Review.DisplayName, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
+			Name: name, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
 			MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
-			InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
+			InstallationID: identity.InstallationID, SourceSystem: identity.SourceSystem, DatasetID: identity.DatasetID,
 			SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum,
 		}, &originalStream{open: func() (io.ReadCloser, error) {
 			return prep.OpenOriginal(ctx, version.SourceID)
@@ -152,7 +161,7 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 			SHA256: version.SHA256, SizeBytes: size, Repeated: stored.Repeated,
 		}, nil
 	}
-	history, err := historyInput(document, versions, req, sum)
+	history, err := historyInput(document, versions, name, identity, sum)
 	if err != nil {
 		return Imported{}, err
 	}
@@ -362,7 +371,7 @@ func sameHistory(prep *Preparation, document DocumentPlan, versions []VersionPla
 	return nil
 }
 
-func historyInput(document DocumentPlan, versions []VersionPlan, req ImportRequest, sum string) (files.PortableHistory, error) {
+func historyInput(document DocumentPlan, versions []VersionPlan, name string, identity Identity, sum string) (files.PortableHistory, error) {
 	parts := make([]files.PortableHistoryVersion, len(versions))
 	for i, version := range versions {
 		size, ok := fitSize(version.SizeBytes)
@@ -376,8 +385,8 @@ func historyInput(document DocumentPlan, versions []VersionPlan, req ImportReque
 		}
 	}
 	return files.PortableHistory{
-		Name: req.Review.DisplayName, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
-		InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
+		Name: name, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
+		InstallationID: identity.InstallationID, SourceSystem: identity.SourceSystem, DatasetID: identity.DatasetID,
 		SourceFileID: document.SourceID, ArchiveSHA256: sum, Versions: parts,
 	}, nil
 }

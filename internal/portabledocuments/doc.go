@@ -19,7 +19,8 @@
 // lead, not a published schema.
 //
 //   - files: id, current_version, optional matter, contact, and folder.
-//     name and arrived_name may be present and are ignored.
+//     name and arrived_name may be present. Only PlaceMatterFiles reads name,
+//     and no result serializes it.
 //   - file_versions: id, file, number, media_type, size_bytes, sha256,
 //     saved_at, quarantined, optional member.
 //   - file_renditions: id, file_version, kind, number, media_type, size_bytes,
@@ -71,4 +72,14 @@
 // renditions, and contradictory or missing destinations are refused. Import
 // rechecks every original through the file service and does not add a route,
 // commit on its own, or write a link or a rendition.
+//
+// PlaceMatterFiles is the migration's file step. An administrator authorizes
+// the migration once; there is no per-file review. Each matter document whose
+// archived matter id has a stored mapping goes through the same file-service
+// write as Import, in that mapped matter's root, under the archived file
+// name. A file with no mapped matter, a source folder, a contact, a withheld
+// or contradictory original, or no usable name is reported by source id and
+// fixed reason, and the other files continue. A repeated run replays files
+// already stored for the same source identity. Links and renditions are
+// counted and not written.
 package portabledocuments

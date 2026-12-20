@@ -117,6 +117,14 @@ const PortableContactCommitRejected = "This contact commit was refused."
 // does not match the approved facts.
 const PortableContactCommitConflict = "This contact commit conflicts with a stored contact."
 
+// PortableFilesRejected means the file-import form or the archive was refused.
+// The text does not include a storage error.
+const PortableFilesRejected = "The migration file import was refused."
+
+// PortableFilesUnconfirmed means the upload's source evidence is not confirmed
+// for the staged archive, so its files cannot be imported.
+const PortableFilesUnconfirmed = "Confirm the source evidence for this upload before importing its files."
+
 // PortableApprovalNone means this upload has no contact-approval seal.
 const PortableApprovalNone = "No contact approval is stored for this upload."
 
@@ -186,6 +194,28 @@ type PortableReviewPage struct {
 	// new-contact approval. CommitAllowed stays false: the preview itself
 	// still cannot commit.
 	ContactCommit bool
+	// FilesImport is true when the confirmed upload's files may be imported
+	// into their mapped matters. The post is the only authorization; there is
+	// no per-file approval.
+	FilesImport bool
+	// FilesResult is the outcome of the file import just run, if any.
+	FilesResult *PortableFilesResult
+}
+
+// PortableFilesResult reports one migration file-import run. It holds counts
+// and source ids with fixed reason codes. It does not hold file names.
+type PortableFilesResult struct {
+	Placed           int
+	AlreadyPlaced    int
+	NotPlaced        []PortableUnplacedFile
+	LinksNotWritten  int
+	RenditionsClosed int
+}
+
+// PortableUnplacedFile is one source file that was not placed and why.
+type PortableUnplacedFile struct {
+	SourceFileID string
+	Reason       string
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.
@@ -214,6 +244,10 @@ type PortableReviewAdmin interface {
 	// CommitContacts writes the stored approval. repeated is true when the
 	// call found that approval already committed and wrote nothing.
 	CommitContacts(r *http.Request, p domain.Principal, job string) (repeated bool, err error)
+	// ImportMatterFiles files every eligible document of the confirmed upload
+	// in the matter its source matter maps to, and reports each file it could
+	// not place. Running it again replays files already placed.
+	ImportMatterFiles(r *http.Request, p domain.Principal, job string) (PortableFilesResult, error)
 }
 
 func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
@@ -289,6 +323,55 @@ func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
 			return back, notice, nil
 		})(w, r)
 	})
+	m.HandleFunc("POST "+PortableReviewPath+"/{job}/files", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, PortableApprovalFormBytes)
+		h.portableFilesPost(w, r)
+	})
+}
+
+// portableFilesPost runs the migration's file import and renders the review
+// page with its outcome, so unplaced source ids stay out of the redirect URL.
+func (h *Handler) portableFilesPost(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Principal(r)
+	if err != nil {
+		if isCode(err, domain.CodeUnauthenticated) {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		help.WriteErr(w, err)
+		return
+	}
+	if err := staff(p); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	job := r.PathValue("job")
+	back := portableJobPath(job)
+	if err := admin(p); err != nil {
+		h.redirectContact(w, r, back, err)
+		return
+	}
+	if h.Portable == nil {
+		h.redirectContact(w, r, back, portableReviewError(domain.CodeNotFound, PortableReviewUnavailable))
+		return
+	}
+	result, err := h.Portable.ImportMatterFiles(r, p, job)
+	if err != nil {
+		h.redirectContact(w, r, back, err)
+		return
+	}
+	page, err := h.Portable.Review(r, p, job)
+	if err != nil {
+		h.redirectContact(w, r, back, err)
+		return
+	}
+	page.FilesResult = &result
+	c, err := h.ChromeFor(r, p, "Portable archive review")
+	if err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	h.render(w, r, http.StatusOK, "portable_import.html", view{Chrome: c, Page: page})
 }
 
 func (h *Handler) portableContactsPost(w http.ResponseWriter, r *http.Request) {

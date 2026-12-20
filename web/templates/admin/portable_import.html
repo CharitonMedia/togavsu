@@ -83,6 +83,31 @@
 <p>Saving, reviewing, and confirming evidence does not write firm records.</p>
 </section>
 {{end}}
+{{if or .FilesImport .FilesResult}}
+<section class="card" aria-labelledby="migration-files"><h2 id="migration-files">Migration files</h2>
+{{with .FilesResult}}
+<p role="status">Files placed: <strong>{{.Placed}}</strong>. Already placed by an earlier run: <strong>{{.AlreadyPlaced}}</strong>. Not placed: <strong>{{len .NotPlaced}}</strong>.</p>
+{{if .NotPlaced}}
+<table>
+<thead><tr><th scope="col">Source file</th><th scope="col">Reason</th></tr></thead>
+<tbody>
+{{range .NotPlaced}}<tr><td><code>{{.SourceFileID}}</code></td><td>{{if eq .Reason "unmapped_matter"}}Its source matter has no mapped matter in Togavsu.{{else if eq .Reason "mapping_conflict"}}Its source matter maps to more than one matter.{{else if eq .Reason "no_matter"}}It is not filed on a matter.{{else if eq .Reason "contact_file"}}It is filed on a contact.{{else if eq .Reason "folder_unmapped"}}Its source folder has no mapped folder.{{else if eq .Reason "held"}}The archive withholds or contradicts it.{{else if eq .Reason "name_unavailable"}}The archive has no usable file name.{{else if eq .Reason "conflict"}}A different file was already placed for it.{{else if eq .Reason "forbidden"}}You cannot add files to its matter.{{else}}It could not be stored. Run the import again to retry.{{end}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{if .LinksNotWritten}}<p>File relationships not written: {{.LinksNotWritten}}.</p>{{end}}
+{{if .RenditionsClosed}}<p>Renditions left closed: {{.RenditionsClosed}}.</p>{{end}}
+{{end}}
+{{if .FilesImport}}
+<p>Each file goes to the matter its source matter maps to. A file whose source matter has no mapped matter is listed and left out. Running the import again keeps files already placed and retries the rest.</p>
+<form id="import-migration-files" method="post" action="/admin/portable-import/{{.Job}}/files">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="intent" value="import_files">
+<div><button type="submit">Import files into their matters</button></div>
+</form>
+{{end}}
+</section>
+{{end}}
 {{if .ApprovalState}}
 <section class="card" aria-labelledby="contact-approval"><h2 id="contact-approval">Contact approval</h2>
 {{if eq .ApprovalState "unavailable"}}

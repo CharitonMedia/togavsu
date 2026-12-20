@@ -92,7 +92,9 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 		return page, nil
 	}
 	page = a.decorateSource(r.Context(), p, scope, page)
-	return a.decorateApproval(r.Context(), p, scope, page), nil
+	page = a.decorateApproval(r.Context(), p, scope, page)
+	page.FilesImport = a.files() != nil && page.EvidenceState == dashboard.PortableEvidenceConfirmed
+	return page, nil
 }
 
 func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string, error) {

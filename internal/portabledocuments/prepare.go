@@ -49,6 +49,9 @@ type File struct {
 	Approved       bool      `json:"approved"`
 	// restricted means the source declared an access flag this slice cannot keep.
 	restricted bool
+	// name is the archived file name. It is not serialized, so a preparation or
+	// plan still omits display names. Only PlaceMatterFiles uses it.
+	name string
 }
 
 // Version is one immutable source version. Original is OriginalVerified or
@@ -318,6 +321,7 @@ func (c *checker) preparation(result Result) (*Preparation, error) {
 			Versions:       versions,
 			Approved:       fileApproved(file, versions),
 			restricted:     file.restricted,
+			name:           file.name,
 		})
 	}
 	if err := c.ctx.Err(); err != nil {

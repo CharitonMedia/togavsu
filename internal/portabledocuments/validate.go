@@ -98,6 +98,7 @@ type relation struct {
 
 type fileRec struct {
 	id         string
+	name       string
 	current    string
 	matter     relation
 	contact    relation
@@ -277,7 +278,10 @@ func (c *checker) files() (map[string]fileRec, error) {
 			c.add(codeContradictory, entityFiles, id)
 			return nil
 		}
-		records[id] = fileRec{id: id, current: current, matter: matter, contact: contact, folder: folder, restricted: restricted}
+		// A name that is absent or not a string stays empty. Only PlaceMatterFiles
+		// reads it, and it reports that file instead of inventing a name.
+		name, _ := parseString(fields["name"])
+		records[id] = fileRec{id: id, name: name, current: current, matter: matter, contact: contact, folder: folder, restricted: restricted}
 		return nil
 	})
 	c.fileRows = records
