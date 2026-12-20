@@ -127,11 +127,19 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	if err := a.recordTransition(r.Context(), p, job, "files_import_requested"); err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
-	staged, hasFiles, err := preflightMatterFiles(r.Context(), snapshot, requested)
+	staged, hasFiles, err := preflightMatterFiles(r.Context(), snapshot)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
 	myCaseClientHolds := applyMatterStaging(staged, held.Preview, source.SourceSystem)
+	if len(requested) > 0 {
+		eligible := matterLinkSources(staged, myCaseClientHolds)
+		for _, link := range requested {
+			if _, ok := eligible[link.sourceID]; !ok {
+				return dashboard.PortableFilesResult{}, filesRejected()
+			}
+		}
+	}
 	linked, linkProblems, err := recordMatterLinks(r.Context(), documents, p, source, requested)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
@@ -210,11 +218,9 @@ func heldImportCurrent(held portableimport.HeldImport, binding portablesource.Bi
 		domain.PortableSourceLabel(assoc.SourceSystem) && domain.PortableSourceLabel(assoc.DatasetID)
 }
 
-// preflightMatterFiles checks everything the step needs from the archive
-// before it writes, including document integrity when the files stream is
-// absent. A requested link must name a case in the matters stream or one
-// referenced by this upload's documents.
-func preflightMatterFiles(ctx context.Context, snapshot []byte, requested []requestedLink) ([]portabledocuments.StagedMatter, bool, error) {
+// preflightMatterFiles checks the staging archive before any matter or
+// mapping write, including document data without a files stream.
+func preflightMatterFiles(ctx context.Context, snapshot []byte) ([]portabledocuments.StagedMatter, bool, error) {
 	input, size := bytes.NewReader(snapshot), int64(len(snapshot))
 	hasFiles, hasDocuments, err := archiveDocumentContents(input, size)
 	if err != nil {
@@ -229,42 +235,20 @@ func preflightMatterFiles(ctx context.Context, snapshot []byte, requested []requ
 	if err != nil {
 		return nil, false, stepError(err)
 	}
-	if len(requested) == 0 {
-		return staged, hasFiles, nil
-	}
-	named, err := matterLinkSources(ctx, input, size, hasFiles, staged)
-	if err != nil {
-		return nil, false, stepError(err)
-	}
-	for _, link := range requested {
-		if _, ok := named[link.sourceID]; !ok {
-			return nil, false, filesRejected()
-		}
-	}
 	return staged, hasFiles, nil
 }
 
-// matterLinkSources is shared by the offer and POST validation. A case
-// listed before its files arrive must be linkable during the same import.
-func matterLinkSources(ctx context.Context, input *bytes.Reader, size int64, hasFiles bool, staged []portabledocuments.StagedMatter) (map[string]struct{}, error) {
+// matterLinkSources is shared by the offer and POST validation. A held
+// source case may use an existing destination only for the supported
+// MyCase missing-title or unavailable-client exception.
+func matterLinkSources(staged []portabledocuments.StagedMatter, myCaseClientHolds map[string]bool) map[string]struct{} {
 	ids := make(map[string]struct{}, len(staged))
 	for _, row := range staged {
-		if files.ValidPortableSourceMatterID(row.SourceID) {
+		if files.ValidPortableSourceMatterID(row.SourceID) && (!row.Rejected || myCaseClientHolds[row.SourceID]) {
 			ids[row.SourceID] = struct{}{}
 		}
 	}
-	if hasFiles {
-		references, err := portabledocuments.SourceMatters(ctx, input, size)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range references {
-			if files.ValidPortableSourceMatterID(id) {
-				ids[id] = struct{}{}
-			}
-		}
-	}
-	return ids, nil
+	return ids
 }
 
 // applyMatterStaging uses the published verdict for the bytes read under the
@@ -418,8 +402,8 @@ func requestedMatterLinks(form url.Values) ([]requestedLink, error) {
 }
 
 // recordMatterLinks stores the source-matter links posted with the file step.
-// preflightMatterFiles has already checked that each names a source matter
-// this upload's documents name. Linking the same pair again is a no-op. A
+// The caller has already checked that each names an eligible source matter.
+// Linking the same pair again is a no-op. A
 // refused link is reported, and the caller leaves that source matter out of
 // matter creation and file placement for this run.
 func recordMatterLinks(ctx context.Context, documents *files.Service, p domain.Principal, source files.PortableSource, requested []requestedLink) (int, []dashboard.PortableLinkProblem, error) {
@@ -450,7 +434,7 @@ func recordMatterLinks(ctx context.Context, documents *files.Service, p domain.P
 // decorateMatterLinks lists this upload's source matters, each with its
 // stored link, and the matters the administrator can pick. A failure leaves the list empty; the file step
 // still reports every unmapped file.
-func (a *portableReviewAdmin) decorateMatterLinks(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
+func (a *portableReviewAdmin) decorateMatterLinks(ctx context.Context, scope portableimport.Scope, page dashboard.PortableReviewPage, preview portableimport.Preview) dashboard.PortableReviewPage {
 	documents := a.files()
 	repo := a.repo()
 	if documents == nil || repo == nil || a.app.Practice == nil {
@@ -466,16 +450,13 @@ func (a *portableReviewAdmin) decorateMatterLinks(ctx context.Context, p domain.
 	}
 	source := files.PortableSource{InstallationID: scope.Owner, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID}
 	input, size := bytes.NewReader(snapshot), int64(len(snapshot))
-	hasFiles, _, err := archiveDocumentContents(input, size)
-	if err != nil {
-		return page
-	}
 	staged, err := portabledocuments.StagedMatters(ctx, input, size)
 	if err != nil {
 		return page
 	}
-	sources, err := matterLinkSources(ctx, input, size, hasFiles, staged)
-	if err != nil || len(sources) == 0 {
+	myCaseClientHolds := applyMatterStaging(staged, preview, source.SourceSystem)
+	sources := matterLinkSources(staged, myCaseClientHolds)
+	if len(sources) == 0 {
 		return page
 	}
 	stored, err := documents.PortableMatterMappings(ctx, source)
@@ -520,8 +501,15 @@ func filesResult(placed portabledocuments.MatterFiles) dashboard.PortableFilesRe
 			continue
 		}
 		out.Placed++
+		if file.Duplicate {
+			out.DuplicateContent = append(out.DuplicateContent, file.SourceFileID)
+		}
 	}
 	for _, file := range placed.NotPlaced {
+		if file.Reason == portabledocuments.PlaceCommitUnknown {
+			out.CommitUnconfirmed = append(out.CommitUnconfirmed, file.SourceFileID)
+			continue
+		}
 		out.NotPlaced = append(out.NotPlaced, dashboard.PortableUnplacedFile{SourceFileID: file.SourceFileID, SourceMatterID: file.SourceMatterID, Reason: file.Reason})
 	}
 	return out

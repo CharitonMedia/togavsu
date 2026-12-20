@@ -78,6 +78,7 @@ type Imported struct {
 	SHA256          string
 	SizeBytes       int64
 	Repeated        bool
+	Duplicate       bool
 	Versions        []ImportedVersion
 }
 
@@ -161,7 +162,7 @@ func writeDocument(ctx context.Context, svc *files.Service, p domain.Principal, 
 		return Imported{
 			FileID: stored.File.ID, VersionID: *stored.File.CurrentVersionID,
 			SourceFileID: document.SourceID, SourceVersionID: version.SourceID,
-			SHA256: version.SHA256, SizeBytes: size, Repeated: stored.Repeated,
+			SHA256: version.SHA256, SizeBytes: size, Repeated: stored.Repeated, Duplicate: len(stored.File.Warnings) > 0,
 		}, nil
 	}
 	history, err := historyInput(document, versions, name, identity, sum)
@@ -421,7 +422,7 @@ func importedHistory(sourceFile string, stored files.PortableHistoryImported) (I
 	}
 	return Imported{
 		FileID: stored.File.ID, VersionID: last.VersionID, SourceFileID: sourceFile, SourceVersionID: last.SourceVersionID,
-		SHA256: last.SHA256, SizeBytes: last.SizeBytes, Repeated: stored.Repeated, Versions: versions,
+		SHA256: last.SHA256, SizeBytes: last.SizeBytes, Repeated: stored.Repeated, Duplicate: len(stored.File.Warnings) > 0, Versions: versions,
 	}, nil
 }
 

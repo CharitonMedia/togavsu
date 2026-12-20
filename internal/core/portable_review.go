@@ -93,7 +93,7 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 	page = a.decorateApproval(r.Context(), p, scope, page)
 	page.FilesImport = a.files() != nil && page.EvidenceState == dashboard.PortableEvidenceConfirmed
 	if page.FilesImport && page.Staged && !page.Cancelled {
-		page = a.decorateMatterLinks(r.Context(), p, scope, page)
+		page = a.decorateMatterLinks(r.Context(), scope, page, preview)
 	}
 	return page, nil
 }

@@ -108,6 +108,14 @@
 </table>
 {{end}}
 <p role="status">Files placed: <strong>{{.Placed}}</strong>. Already placed by an earlier run: <strong>{{.AlreadyPlaced}}</strong>. Not placed: <strong>{{len .NotPlaced}}</strong>.</p>
+{{if .CommitUnconfirmed}}
+<p>The save could not be confirmed for these source files. The originals may already be stored. Run the import again to confirm the result.</p>
+<ul>{{range .CommitUnconfirmed}}<li><code>{{.}}</code></li>{{end}}</ul>
+{{end}}
+{{if .DuplicateContent}}
+<p>These imported source files contain bytes that already exist in the same matter.</p>
+<ul>{{range .DuplicateContent}}<li><code>{{.}}</code></li>{{end}}</ul>
+{{end}}
 {{if .NotPlaced}}
 <table>
 <thead><tr><th scope="col">Source file</th><th scope="col">Source matter</th><th scope="col">Reason</th></tr></thead>

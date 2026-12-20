@@ -245,6 +245,8 @@ type PortableFilesResult struct {
 	Placed                int
 	AlreadyPlaced         int
 	NotPlaced             []PortableUnplacedFile
+	CommitUnconfirmed     []string
+	DuplicateContent      []string
 	LinksNotWritten       int
 	RenditionsClosed      int
 }

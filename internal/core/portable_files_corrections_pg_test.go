@@ -46,11 +46,15 @@ func TestPortableFilesPreservesMatterStagingDecisions(t *testing.T) {
 		},
 	}
 	for _, system := range []string{"mycase", "other"} {
-		applyMatterStaging(rows, preview, system)
+		holds := applyMatterStaging(rows, preview, system)
+		eligible := matterLinkSources(rows, holds)
 		for _, row := range rows {
 			wantRejected := row.SourceID != "ready" && (row.SourceID != "mycase-client" || system != "mycase")
 			if row.Rejected != wantRejected {
 				t.Errorf("%s matter %s: rejected = %t, want %t", system, row.SourceID, row.Rejected, wantRejected)
+			}
+			if _, canLink := eligible[row.SourceID]; canLink == wantRejected {
+				t.Errorf("%s matter %s: link eligible = %t, want %t", system, row.SourceID, canLink, !wantRejected)
 			}
 		}
 	}
@@ -167,7 +171,7 @@ func TestPortableFilesIntegrityPreflightWritesNothing(t *testing.T) {
 
 func TestPortableFilesPreflightChecksOrphansWithoutFilesStream(t *testing.T) {
 	archive := syntheticArchive(t)
-	if _, hasFiles, err := preflightMatterFiles(context.Background(), archive, nil); err != nil || hasFiles {
+	if _, hasFiles, err := preflightMatterFiles(context.Background(), archive); err != nil || hasFiles {
 		t.Fatalf("ordinary archive without files: hasFiles=%t, err=%v", hasFiles, err)
 	}
 	orphan := rewriteArchiveMember(t, archive, "documents/file-1/version-1/original", func([]byte) []byte {
@@ -176,7 +180,7 @@ func TestPortableFilesPreflightChecksOrphansWithoutFilesStream(t *testing.T) {
 	if hasFiles, hasDocuments, err := archiveDocumentContents(bytes.NewReader(orphan), int64(len(orphan))); err != nil || hasFiles || !hasDocuments {
 		t.Fatalf("orphan fixture: hasFiles=%t, hasDocuments=%t, err=%v", hasFiles, hasDocuments, err)
 	}
-	if _, _, err := preflightMatterFiles(context.Background(), orphan, nil); err == nil {
+	if _, _, err := preflightMatterFiles(context.Background(), orphan); err == nil {
 		t.Fatal("orphaned document bytes passed preflight")
 	}
 }

@@ -46,6 +46,8 @@ const (
 	// PlaceFailed means the file service could not store the file. A later run
 	// of the same migration retries it.
 	PlaceFailed = "write_failed"
+	// PlaceCommitUnknown means the store could not confirm the commit outcome.
+	PlaceCommitUnknown = "commit_unknown"
 	// PlaceLinkRefused means the administrator asked in this run to link the
 	// file's source matter and that link was refused. The file is not placed,
 	// not even in a matter an earlier link names, and a later run with an
@@ -87,6 +89,7 @@ type PlacedFile struct {
 	FileID       domain.ID
 	MatterID     domain.ID
 	Repeated     bool
+	Duplicate    bool
 }
 
 // UnplacedFile is one source file left out, with a fixed reason code.
@@ -195,16 +198,16 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 		}
 		imported, err := writeDocument(ctx, svc, p, prep, document, versions, name, req.Identity, sum, true)
 		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			unplaced.Reason = writeReason(err)
+			if unplaced.Reason != PlaceCommitUnknown && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 				return out, err
 			}
-			unplaced.Reason = writeReason(err)
 			out.NotPlaced = append(out.NotPlaced, unplaced)
 			continue
 		}
 		out.Placed = append(out.Placed, PlacedFile{
 			SourceFileID: document.SourceID, FileID: imported.FileID,
-			MatterID: domain.ID(document.Matter.DestinationID), Repeated: imported.Repeated,
+			MatterID: domain.ID(document.Matter.DestinationID), Repeated: imported.Repeated, Duplicate: imported.Duplicate,
 		})
 	}
 	return out, nil
@@ -373,6 +376,9 @@ func placementBlock(document DocumentPlan, name string) string {
 }
 
 func writeReason(err error) string {
+	if errors.Is(err, files.ErrCommitUnknown) {
+		return PlaceCommitUnknown
+	}
 	if errors.Is(err, files.ErrPortableConflict) {
 		return PlaceConflict
 	}
