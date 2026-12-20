@@ -41,17 +41,34 @@ func portableContact(row domain.Contact) portabledata.ContactRecord {
 }
 
 func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p domain.Principal, matches func(*Service, domain.Contact) bool) {
-	archive := contactsZIPBuffer{limit: maxContactsZIPBytes}
-	build := func(ctx context.Context, snap *Service) error {
-		return h.buildContactsArchive(r.WithContext(ctx), p, snap, matches, &archive)
+	exportID, err := domain.NewID()
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
-	var err error
+	archive := contactsZIPBuffer{limit: maxContactsZIPBytes}
+	var current domain.Principal
+	var count int
+	build := func(ctx context.Context, snap *Service) error {
+		var err error
+		current, count, err = h.buildContactsArchive(r.WithContext(ctx), p, snap, matches, &archive, exportID)
+		return err
+	}
 	if durable, ok := h.Svc.db.(*Durable); ok {
 		err = durable.Transact(r.Context(), h.Svc, build)
 	} else {
 		err = build(r.Context(), h.Svc)
 	}
 	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	// Keep the committed snapshot read-only. Recording the audit on the
+	// live store avoids replacing unrelated in-memory practice state.
+	if err := h.Svc.record(r.Context(), current, []change{{
+		Entity: "contact_export", EntityID: exportID, Field: "download_zip",
+		New: strconv.Itoa(count), SkipEvent: true,
+	}}); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -63,15 +80,11 @@ func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p doma
 	_, _ = io.Copy(w, reader)
 }
 
-func (h *Handler) buildContactsArchive(r *http.Request, p domain.Principal, snap *Service, matches func(*Service, domain.Contact) bool, archive *contactsZIPBuffer) error {
+func (h *Handler) buildContactsArchive(r *http.Request, p domain.Principal, snap *Service, matches func(*Service, domain.Contact) bool, archive *contactsZIPBuffer, exportID domain.ID) (domain.Principal, int, error) {
 	ctx := r.Context()
-	exportID, err := domain.NewID()
-	if err != nil {
-		return err
-	}
 	rows, err := snap.ListContacts(ctx, p)
 	if err != nil {
-		return err
+		return domain.Principal{}, 0, err
 	}
 	records := make([]portabledata.ContactRecord, 0, len(rows))
 	for _, row := range rows {
@@ -84,12 +97,12 @@ func (h *Handler) buildContactsArchive(r *http.Request, p domain.Principal, snap
 		version = "dev"
 	}
 	if err := portabledata.WriteContactsArchive(ctx, archive, string(exportID), version, snap.clock(), records); err != nil {
-		return err
+		return domain.Principal{}, 0, err
 	}
 	reader := bytes.NewReader(archive.data.Bytes())
 	size := reader.Size()
 	if _, err := portabledata.VerifyCoreSchemas(ctx, reader, size); err != nil {
-		return err
+		return domain.Principal{}, 0, err
 	}
 	// Recheck the current administrator and the exact projected rows before publication.
 	refresh := h.RefreshPrincipal
@@ -98,14 +111,14 @@ func (h *Handler) buildContactsArchive(r *http.Request, p domain.Principal, snap
 	}
 	current, err := refresh(r)
 	if err != nil {
-		return err
+		return domain.Principal{}, 0, err
 	}
 	if current.UserID != p.UserID || !canDownloadContactsArchive(current) {
-		return domain.Forbidden("contact archive is no longer authorized")
+		return domain.Principal{}, 0, domain.Forbidden("contact archive is no longer authorized")
 	}
 	visible, err := snap.ListContacts(ctx, current)
 	if err != nil {
-		return err
+		return domain.Principal{}, 0, err
 	}
 	byID := make(map[string]portabledata.ContactRecord, len(visible))
 	for _, row := range visible {
@@ -114,11 +127,8 @@ func (h *Handler) buildContactsArchive(r *http.Request, p domain.Principal, snap
 	}
 	for _, record := range records {
 		if byID[record.ID] != record {
-			return domain.Forbidden("contact archive contents changed; request a new export")
+			return domain.Principal{}, 0, domain.Forbidden("contact archive contents changed; request a new export")
 		}
 	}
-	return snap.record(ctx, current, []change{{
-		Entity: "contact_export", EntityID: exportID, Field: "download_zip",
-		New: strconv.Itoa(len(records)), SkipEvent: true,
-	}})
+	return current, len(records), nil
 }
