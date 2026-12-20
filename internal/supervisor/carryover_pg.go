@@ -1005,17 +1005,8 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 			}
 		}
 		if portableImportReservation(it.Table) {
-			if _, override := forced[it.Key]; override {
+			if _, override := forced[it.Key]; override || it.Op != CarryAdded {
 				return plan, fail("cannot replace an existing portable import reservation")
-			}
-			conflictChange := carryMyCaseConflictChange(it)
-			if it.Op != CarryAdded && !conflictChange {
-				return plan, fail("cannot replace an existing portable import reservation")
-			}
-			if conflictChange {
-				if _, ok := r.column("case_conflict"); !ok {
-					return plan, fail("cannot replace an existing portable import reservation")
-				}
 			}
 			identity, ok := rels["core.portable_installation_identity"]
 			if !ok || !carryHasAll(identity.columnNames(), []string{"singleton", "provisional", "registration_recovery"}) {
@@ -1052,8 +1043,8 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 				return plan, fail("changed row of a table with no primary key")
 			}
 			sig := "u\x00" + it.Op + "\x00" + strings.Join(cols, "\x00")
-			if (r.appendOnly() || len(r.Key) > 0) && it.Table != "core.mycase_matter_mapping" {
-				// MyCase mapping inserts and conflict updates use different statements.
+			if r.appendOnly() || len(r.Key) > 0 {
+				// Added and changed rows share one upsert.
 				sig = "u\x00\x00" + strings.Join(cols, "\x00")
 			}
 			g := tw.index[sig]
@@ -1744,13 +1735,7 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, rol
 	switch {
 	case r.appendOnly():
 		stmt += " ON CONFLICT DO NOTHING"
-	case r.full() == "core.mycase_matter_mapping":
-		// Added mappings use INSERT. A changed mapping passed the locked
-		// restored-row comparison and may only reinstate a saved block.
-		if g.items[0].Op == CarryChanged {
-			stmt += ` ON CONFLICT ("dataset_id", "case_id") DO UPDATE SET "case_conflict" = TRUE`
-		}
-	case len(r.Key) > 0:
+	case len(r.Key) > 0 && r.full() != "core.mycase_matter_mapping":
 		inKey := carryIndex(r.Key)
 		var set []string
 		for _, c := range g.cols {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql/driver"
 	"encoding/hex"
 	"mime"
 	"net/http"
@@ -61,31 +60,11 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		return result, domain.Invalid("archive", "The MyCase ZIP has no cases or documents.")
 	}
 	dataset := upload.datasetID
-	// The dataset's advisory lock spans both phases of the import: the matter
-	// transaction below and the document-filing loop further down. A concurrent
-	// upload of the same dataset waits for this import to finish filing before
-	// its own matter phase can read the mapping, so a conflict another upload
-	// persists can never land between this import's two phases.
-	releaseDatasetLock, err := app.lockMyCaseDataset(ctx, dataset)
-	if err != nil {
-		return result, err
-	}
-	defer releaseDatasetLock()
-	mappings, unresolved, err := app.importMyCaseMatters(ctx, p, dataset, bundle.Cases, &result)
+	mappings, err := app.importMyCaseMatters(ctx, p, dataset, bundle.Cases, &result)
 	if err != nil {
 		return result, err
 	}
 	result.FilesSkipped = bundle.Unmatched
-	if myCaseBetweenPhases != nil {
-		myCaseBetweenPhases(ctx, dataset)
-	}
-	// The filing decision re-reads the persisted conflict flag after the matter
-	// transaction and before any document is filed. The dataset lock is still
-	// held, so no other import can change the flag here; the re-read keeps the
-	// decision honest against any writer outside this import path.
-	if err := app.myCaseConflictRefresh(ctx, dataset, mappings, unresolved); err != nil {
-		return result, err
-	}
 	archiveDigest := myCaseDigest(upload.body)
 	// Existing file provenance uses a source token. The digest makes the
 	// operator's dataset label a stable token even if it contains spaces.
@@ -97,14 +76,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		matter := mappings[document.CaseID]
 		if matter.IsZero() {
 			result.FilesSkipped++
-			// A case left unresolved by a persisted conflict keeps its
-			// documents out of the linked matter on every later upload,
-			// including a documents-only ZIP that carries no case row.
-			reason := "No matter is linked to this MyCase ID."
-			if unresolved[document.CaseID] {
-				reason = myCaseUnresolvedReason
-			}
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: reason})
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "No matter is linked to this MyCase ID."})
 			continue
 		}
 		name := path.Base(document.RelativePath)
@@ -140,55 +112,27 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 	return result, nil
 }
 
-func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dataset string, cases []portablemycase.CaseRow, result *dashboard.MyCaseResult) (map[string]domain.ID, map[string]bool, error) {
+func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dataset string, cases []portablemycase.CaseRow, result *dashboard.MyCaseResult) (map[string]domain.ID, error) {
 	mappings := make(map[string]domain.ID)
-	// unresolved holds the case IDs whose mapping carries the persisted
-	// case_conflict flag. Their documents are skipped on every upload of
-	// this dataset, including a documents-only ZIP that carries no case
-	// row, until a matching source row confirms the case.
-	unresolved := make(map[string]bool)
 	err := app.Store.Transact(ctx, app.Practice, func(ctx context.Context, service *practice.Service) error {
 		db := audit.Conn(ctx, app.Pool)
-		// The comparison uses the source facts frozen with the mapping when it
-		// was created, not the matter's mutable attributes: a matter renamed in
-		// Togavsu still matches the case that created it. An empty frozen fact
-		// (a mapping created before the freeze, or a carry-over row that does
-		// not carry the columns) is not compared.
-		linkedCases := make(map[string]portablemycase.CaseRow)
-		linkedMatters := make(map[string]domain.ID)
-		rows, err := db.QueryContext(ctx, `SELECT link.case_id, link.matter_id, link.source_title, link.source_practice_area, link.source_opened_on, link.source_closed, link.source_closed_on, link.case_conflict
-			FROM core.mycase_matter_mapping link
-			WHERE link.dataset_id = $1`, dataset)
+		// Serialize creation of mappings for the dataset. File saves use the
+		// immutable case-to-matter IDs after this transaction commits.
+		if _, err := db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, "togavsu.mycase_import/"+dataset); err != nil {
+			return err
+		}
+		rows, err := db.QueryContext(ctx, `SELECT case_id, matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var linked portablemycase.CaseRow
+			var caseID string
 			var matter domain.ID
-			var conflict bool
-			var closed *bool
-			var closedOn string
-			if err := rows.Scan(&linked.ID, &matter, &linked.Title, &linked.PracticeArea, &linked.OpenDate, &closed, &closedOn, &conflict); err != nil {
+			if err := rows.Scan(&caseID, &matter); err != nil {
 				_ = rows.Close()
 				return err
 			}
-			// A NULL frozen closure state states nothing and is not compared:
-			// a mapping created before the closure freeze, a carry-over row
-			// that does not carry the column, or a source row that stated no
-			// verified lifecycle. An explicitly supplied FALSE cell froze
-			// FALSE and states the lifecycle.
-			if closed != nil {
-				linked.Closed = *closed
-				linked.ClosedStated = true
-			}
-			linked.ClosedDate = closedOn
-			linkedCases[linked.ID] = linked
-			linkedMatters[linked.ID] = matter
-			if conflict {
-				unresolved[linked.ID] = true
-				continue
-			}
-			mappings[linked.ID] = matter
+			mappings[caseID] = matter
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -210,220 +154,58 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			}
 		}
 		for _, c := range cases {
+			// Once a mapping exists, only the MyCase ID and dataset choose
+			// the destination. Case metadata does not affect filing.
+			if !mappings[c.ID].IsZero() {
+				result.MattersReused++
+				continue
+			}
+			area := byName[c.PracticeArea]
+			if c.Title == "" || area.IsZero() || ambiguous[c.PracticeArea] {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case needs a name and one matching active Togavsu practice area."})
+				continue
+			}
 			if c.OpenDateRejected != "" {
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseOpenDateReason})
 			}
 			if warning := myCaseClosingDateWarning(c); warning != "" {
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: warning})
 			}
-			linked, exists := linkedCases[c.ID]
-			if !exists {
-				if c.ClosedRejected != "" {
-					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseClosedFlagReason})
-					continue
+			matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate})
+			if err != nil {
+				return err
+			}
+			if c.Closed {
+				closedOn := c.ClosedDate
+				if c.OpenDate != "" && closedOn < c.OpenDate {
+					closedOn = ""
 				}
-				area := byName[c.PracticeArea]
-				if c.Title == "" || area.IsZero() || ambiguous[c.PracticeArea] {
-					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case needs a name and one matching active Togavsu practice area."})
-					continue
-				}
-				matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate})
-				if err != nil {
+				if _, _, err := service.CloseImportedMatter(ctx, p, matter.ID, closedOn); err != nil {
 					return err
 				}
-				if c.Closed {
-					closedOn := c.ClosedDate
-					if c.OpenDate != "" && closedOn < c.OpenDate {
-						closedOn = ""
-					}
-					if _, _, err := service.CloseImportedMatter(ctx, p, matter.ID, closedOn); err != nil {
-						return err
-					}
-				}
-				// The source's explicitly stated closure state freezes with
-				// the mapping: a verified TRUE or FALSE cell freezes that
-				// state, and an omitted or rejected cell freezes nothing
-				// (NULL). The verified Closed Date freezes beside it.
-				var closedState *bool
-				if c.ClosedStated {
-					state := c.Closed
-					closedState = &state
-				}
-				if _, err := db.ExecContext(ctx, `INSERT INTO core.mycase_matter_mapping (dataset_id, case_id, matter_id, source_title, source_practice_area, source_opened_on, source_closed, source_closed_on)
-					VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, dataset, c.ID, matter.ID, c.Title, c.PracticeArea, c.OpenDate, closedState, c.ClosedDate); err != nil {
-					return err
-				}
-				if _, err := app.Audit.Record(ctx, p, audit.Change{
-					Entity: "mycase_matter_mapping", EntityID: matter.ID, Field: "source_mapping",
-					New: myCaseDigest([]byte(dataset + "\x00" + c.ID)),
-				}); err != nil {
-					return err
-				}
-				mappings[c.ID] = matter.ID
-				result.MattersCreated++
-				continue
 			}
-			if (c.OpenDate != "" && linked.OpenDate != "" && c.OpenDate != linked.OpenDate) ||
-				(c.ClosedDate != "" && linked.ClosedDate != "" && c.ClosedDate != linked.ClosedDate) {
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The source dates differ from the dates recorded for this case. The import leaves the matter's dates unchanged."})
+			if _, err := db.ExecContext(ctx, `INSERT INTO core.mycase_matter_mapping (dataset_id, case_id, matter_id)
+				VALUES ($1, $2, $3)`, dataset, c.ID, matter.ID); err != nil {
+				return err
 			}
-			var conflictReason string
-			if c.ClosedRejected != "" {
-				conflictReason = myCaseClosedFlagReason
+			if _, err := app.Audit.Record(ctx, p, audit.Change{
+				Entity: "mycase_matter_mapping", EntityID: matter.ID, Field: "source_mapping",
+				New: myCaseDigest([]byte(dataset + "\x00" + c.ID)),
+			}); err != nil {
+				return err
 			}
-			if c.Closed && conflictReason == "" {
-				view, err := service.GetMatter(ctx, p, linkedMatters[c.ID])
-				if err != nil {
-					return err
-				}
-				if view.Matter.Status != practice.StatusClosed {
-					conflictReason = "The MyCase case is closed but the linked Togavsu matter is open. Review the linked matter before importing its documents."
-				}
-			}
-			if conflictReason == "" && myCaseFactsDiffer(c, linked) {
-				conflictReason = "The case details differ from the linked matter. Check the dataset and case ID before importing its documents."
-			}
-			if conflictReason != "" {
-				// The conflict persists for this exact dataset and case: later
-				// uploads keep skipping the case until a matching source row
-				// confirms it. The differing row's facts are never adopted.
-				if !unresolved[c.ID] {
-					// The UPDATE is plain and the flag was read in this
-					// transaction's own scan above, so the audit row records a
-					// transition this transaction actually made. A conditional
-					// UPDATE that could match zero rows would commit an audit
-					// row for a transition that never happened, and the
-					// dataset lock excludes another import from writing the
-					// flag between the scan and this statement. The audit row
-					// joins this transaction, so the flag and its history
-					// commit or roll back together.
-					if _, err := db.ExecContext(ctx, `UPDATE core.mycase_matter_mapping
-						SET case_conflict = TRUE WHERE dataset_id = $1 AND case_id = $2`, dataset, c.ID); err != nil {
-						return err
-					}
-					if _, err := app.Audit.Record(ctx, p, audit.Change{
-						Entity: "mycase_matter_mapping", EntityID: linkedMatters[c.ID], Field: "case_conflict",
-						Old: "false", New: "true",
-						Reason: conflictReason,
-					}); err != nil {
-						return err
-					}
-					unresolved[c.ID] = true
-					delete(mappings, c.ID)
-				}
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: conflictReason})
-				continue
-			}
-			if unresolved[c.ID] {
-				if (linked.Title != "" && c.Title != linked.Title) ||
-					(linked.PracticeArea != "" && c.PracticeArea != linked.PracticeArea) ||
-					(linked.ClosedStated && !c.ClosedStated) {
-					continue
-				}
-				// A matching source row confirms the case and clears the
-				// persisted conflict. The frozen facts stay as they are. The
-				// plain UPDATE and this transaction's scan make the audit row
-				// record the clear the transaction actually made, in the same
-				// transaction as the flag.
-				if _, err := db.ExecContext(ctx, `UPDATE core.mycase_matter_mapping
-					SET case_conflict = FALSE WHERE dataset_id = $1 AND case_id = $2`, dataset, c.ID); err != nil {
-					return err
-				}
-				if _, err := app.Audit.Record(ctx, p, audit.Change{
-					Entity: "mycase_matter_mapping", EntityID: linkedMatters[c.ID], Field: "case_conflict",
-					Old: "true", New: "false",
-					Reason: "MyCase import: a case row for " + c.ID + " in dataset " + dataset + " matches the linked matter's source facts",
-				}); err != nil {
-					return err
-				}
-				delete(unresolved, c.ID)
-			}
-			mappings[c.ID] = linkedMatters[c.ID]
-			result.MattersReused++
+			mappings[c.ID] = matter.ID
+			result.MattersCreated++
 		}
 		return nil
 	})
-	return mappings, unresolved, err
-}
-
-// myCaseBetweenPhases, when a test sets it, runs after the matter transaction
-// commits and before documents are filed, while the dataset's advisory lock is
-// still held. Production leaves it nil.
-var myCaseBetweenPhases func(ctx context.Context, dataset string)
-
-// lockMyCaseDataset takes a session advisory lock on one dataset's MyCase
-// import on a connection held for the whole import, spanning the matter
-// transaction and the document-filing loop. A concurrent upload of the same
-// dataset waits for the lock before its own matter phase begins, so a
-// conflict another upload persists can never land between one import's two
-// phases.
-//
-// The deadlock discipline follows keyedPublish: the wait for the lock happens
-// before any transaction begins, and no transaction ever waits on this lock,
-// so a lock wait and another session's transactions cannot form a cycle. The
-// connection runs no other statement while it holds the lock; the import's
-// transactions and queries take their own short-lived pool connections, and
-// the production pool is uncapped. A lock that cannot be released leaves with
-// its connection: closing it ends the session and releases the lock.
-func (app *App) lockMyCaseDataset(ctx context.Context, dataset string) (func(), error) {
-	conn, err := app.Pool.Conn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	lock := "togavsu.mycase_import/" + dataset
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended($1::text, 0))`, lock); err != nil {
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		_ = conn.Close()
-		return nil, err
-	}
-	return func() {
-		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtextextended($1::text, 0))`, lock); err != nil {
-			// A lock that can't be released leaves with its connection.
-			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-		}
-		_ = conn.Close()
-	}, nil
-}
-
-// myCaseConflictRefresh re-reads the persisted conflict flag for a dataset
-// after the matter transaction and before documents are filed. A case whose
-// flag reads TRUE drops out of the mappings and joins the unresolved set, so
-// its documents skip with the unresolved reason like any other conflicted
-// case. The dataset lock is held across both phases, so today no writer can
-// change the flag between the two reads; the re-read keeps the filing
-// decision honest against any writer outside the import path.
-func (app *App) myCaseConflictRefresh(ctx context.Context, dataset string, mappings map[string]domain.ID, unresolved map[string]bool) error {
-	if len(mappings) == 0 {
-		return nil
-	}
-	rows, err := app.Pool.QueryContext(ctx, `SELECT case_id, case_conflict
-		FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var caseID string
-		var conflict bool
-		if err := rows.Scan(&caseID, &conflict); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if conflict {
-			if _, ok := mappings[caseID]; ok {
-				delete(mappings, caseID)
-				unresolved[caseID] = true
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	return rows.Close()
+	return mappings, err
 }
 
 func myCaseClosingDateWarning(c portablemycase.CaseRow) string {
 	switch {
+	case c.ClosedRejected != "":
+		return "The case's closed status could not be read. The imported matter is open."
 	case c.ClosedDateRejected != "":
 		return "The case's Closed Date is not a YYYY-MM-DD date, so the import did not use it."
 	case c.Closed && c.ClosedDate == "":
@@ -434,14 +216,6 @@ func myCaseClosingDateWarning(c portablemycase.CaseRow) string {
 		return "The case has a Closed Date without a closed status, so the import did not use the closing date."
 	}
 	return ""
-}
-
-// myCaseFactsDiffer detects a conflict independent of historical dates.
-// An omitted field does not contradict a recorded source fact.
-func myCaseFactsDiffer(c, linked portablemycase.CaseRow) bool {
-	return (c.Title != "" && linked.Title != "" && c.Title != linked.Title) ||
-		(c.PracticeArea != "" && linked.PracticeArea != "" && c.PracticeArea != linked.PracticeArea) ||
-		(linked.ClosedStated && c.ClosedStated && c.Closed != linked.Closed)
 }
 
 func myCaseDigest(body []byte) string {
@@ -459,8 +233,4 @@ func myCaseWarningReason(warning string) string {
 	return warning
 }
 
-const (
-	myCaseOpenDateReason   = "The case's Open Date is not a YYYY-MM-DD date, so the import did not use it."
-	myCaseUnresolvedReason = "This case stays unresolved because its details differ from the linked matter. A case row matching the matter's source facts confirms it and files its documents."
-	myCaseClosedFlagReason = "The case's Case Closed cell is not TRUE or FALSE. Correct the status in cases.csv and import the case again."
-)
+const myCaseOpenDateReason = "The case's Open Date is not a YYYY-MM-DD date, so the import did not use it."
