@@ -48,7 +48,7 @@ func newDedupeRig(t *testing.T) *dedupeRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := New(Deps{Store: NewPostgres(r.pool), Practice: r.pm, Walls: r.ps.Policy.Walls, Audit: aud, Trust: link,
+	other, err := New(Deps{Store: NewPostgres(r.pool), Practice: r.pm, Matters: r.ps.Policy.Matters, Audit: aud, Trust: link,
 		Mail: r.mail, Mirror: r.pm, Now: func() time.Time { return r.now }})
 	if err != nil {
 		t.Fatal(err)

@@ -466,11 +466,12 @@ type matchOutcome struct {
 	Best      domain.ID
 	BestLabel string
 	// Reason is the review item's detail. It names no other matter: the item, the
-	// email and the timeline are read by people who may be walled from Best.
+	// email and the timeline are read by people who may not read Best (outside mail
+	// recipients, a client on the file's matter).
 	Reason string
 	// Why is what matched Best (a case number, a party). It names Best's details, so it
 	// is kept in best_answer.match_reason and redacted with matter_id for readers
-	// walled from Best.
+	// who can't read Best.
 	Why string
 	// Review is set when a person must confirm the matter.
 	Review bool

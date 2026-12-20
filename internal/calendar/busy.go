@@ -7,15 +7,14 @@ import (
 )
 
 // BusyBlock is occupancy only. It deliberately cannot carry any event, matter,
-// user, author or other record identifier, including for events behind a wall.
+// user, author or other record identifier.
 type BusyBlock struct {
 	StartsAt string `json:"starts_at"`
 	EndsAt   string `json:"ends_at"`
 	AllDay   bool   `json:"all_day"`
 }
 
-// ListBusy answers availability across walls without granting event access.
-// Event detail and ordinary list reads continue to apply matter walls.
+// ListBusy answers one user's availability as start, end and all-day intervals only.
 func (s *Service) ListBusy(ctx context.Context, p domain.Principal, f EventFilter) ([]BusyBlock, error) {
 	var zero int
 	if err := s.gate(ctx, p, domain.ActionRead, ""); err != nil {
@@ -52,7 +51,7 @@ func (s *Service) ListBusy(ctx context.Context, p domain.Principal, f EventFilte
 	return out, nil
 }
 
-// OccupancyBlock contains only a busy interval, including unassigned walled events.
+// OccupancyBlock contains only a busy interval.
 type OccupancyBlock struct {
 	AllDay   bool   `json:"all_day"`
 	StartsAt string `json:"starts_at"`
@@ -84,16 +83,13 @@ func (s *Service) ListOccupancy(ctx context.Context, p domain.Principal, f Event
 	if f.From.IsZero() || f.To.IsZero() || !f.To.After(f.From) || f.To.After(f.From.UTC().AddDate(zero, maxRangeMonths(), zero)) {
 		return nil, domain.Invalid("to_time", "occupancy needs an ordered from_time/to_time interval within the available dates range")
 	}
-	rows, err := s.d.Store.OccupancyCandidates(ctx, f.From, f.To)
+	rows, err := s.d.Store.EventsBetween(ctx, f.From, f.To)
 	if err != nil {
 		return nil, err
 	}
 	out := []OccupancyBlock{}
 	for _, row := range rows {
-		// Unassigned intervals never consult wall policy, regardless of placement.
-		// Assigned intervals retain the same authoritative service policy as lists.
-		if !overlaps(domain.FromUnixMicro(row.StartsAt), domain.FromUnixMicro(row.EndsAt), f.From, f.To) ||
-			(row.HasActiveAttendee && !row.MatterID.IsZero() && !s.visible(ctx, p, row.MatterID)) {
+		if !overlaps(row.Start(), row.End(), f.From, f.To) {
 			continue
 		}
 		out = append(out, OccupancyBlock{StartsAt: fmtTime(row.StartsAt), EndsAt: fmtTime(row.EndsAt), AllDay: row.AllDay})

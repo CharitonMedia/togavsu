@@ -22,8 +22,7 @@ func ParseEvent(body []byte) (Event, error) {
 
 // Core update 3 events (CORE-41). Subscribe to them in the manifest's events list
 // (invoices.*, calendar.*, payments.* or each name) and hold events:read plus the
-// record's read scope: invoices:read, calendar:read or payments:read. An event about a
-// walled matter never reaches a module, whose service principal is outside every wall.
+// record's read scope: invoices:read, calendar:read or payments:read.
 const (
 	// EventInvoicesSent goes out each time the core sends an invoice, by email or marked
 	// sent. amount_cents is the balance due.
@@ -70,7 +69,7 @@ type PortalLink struct {
 }
 
 // PortalLinkPath is the core API path that returns kind's portal address for id. Call it
-// with the module's token (invoices:read); walls apply.
+// with the module's token (invoices:read); the core's record checks apply.
 func PortalLinkPath(kind, id string) string {
 	return "/api/v1/portal/links?" + url.Values{"kind": {kind}, "id": {id}}.Encode()
 }

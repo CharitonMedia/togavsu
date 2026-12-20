@@ -204,9 +204,9 @@ func (s *Service) startAutopayCheckout(ctx context.Context, p domain.Principal, 
 
 // reauthorizeCheckout checks the caller of a replay against initialization row as the
 // first submission was checked (InitiateProcessorPayment and checkAutopayInput): only the
-// client, in their own portal session, with the bound matter still shared with them and
-// inside any wall around it, linked to the bound contact, and that contact still a party.
-// A client taken off the matter or walled out since gets the same answer a new submission
+// client, in their own portal session, with the bound matter still shared with them,
+// linked to the bound contact, and that contact still a party.
+// A client taken off the matter since gets the same answer a new submission
 // would, and no page opens.
 func (s *Service) reauthorizeCheckout(ctx context.Context, p domain.Principal, row ProcessorInit) error {
 	if !ClientOnly(p) || p.SessionID.IsZero() || !p.TokenID.IsZero() || p.ModuleID != "" {
@@ -266,7 +266,7 @@ func (s *Service) checkoutPaymentIn(t *txn, id domain.ID) (bool, error) {
 // Idempotency-Key replay of the submission that made it: the key stays bound to that one
 // initialization and its one payment, and only the page's address, which is never stored,
 // is fresh. The module ends the session it opened before. The caller is checked again
-// first, walls included. Once the payment is recorded, pending or completed, or the
+// first. Once the payment is recorded, pending or completed, or the
 // initialization was denied, there is no page to open and the answer says so; while the
 // first submission's call to the module still waits, the answer is a conflict and no
 // second call goes out.

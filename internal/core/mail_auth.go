@@ -131,13 +131,6 @@ func (a *App) verifyMailFilingGrant(ctx context.Context, p domain.Principal, cre
 	if !on {
 		return domain.Forbidden("the module is not installed and enabled")
 	}
-	view, err := a.Practice.Policy.Walls.View(ctx, domain.Principal{}, matter)
-	if err != nil {
-		return err
-	}
-	if view.Walled {
-		return domain.NotFound("matter")
-	}
 	return nil
 }
 
@@ -147,15 +140,7 @@ func (a *App) requireMailFilingFromContext(ctx context.Context, p domain.Princip
 	}
 	cred := modules.TaskAuth(ctx)
 	if cred == "" {
-		// CORE-30: createNote with notes:write is an ordinary service call. Still
-		// enforce walls: a walled matter is not_found (service principal is on no wall).
-		view, err := a.Practice.Policy.Walls.View(ctx, domain.Principal{}, matter)
-		if err != nil {
-			return err
-		}
-		if view.Walled {
-			return domain.NotFound("matter")
-		}
+		// CORE-30: createNote with notes:write is an ordinary service call.
 		return nil
 	}
 	return a.verifyMailFilingGrant(ctx, p, cred, matter)

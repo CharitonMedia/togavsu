@@ -13,7 +13,7 @@ import (
 
 // FileLink adapts the one file store (internal/files) to billing's Receipts and InvoiceFiles
 // seams. Every read runs as the caller through files.Service, so a receipt check gets the
-// files service's own roles, matter walls, attorney-only and accountant rules.
+// files service's own roles, client scope, attorney-only and accountant rules.
 type FileLink struct {
 	Svc *files.Service
 }
@@ -189,7 +189,7 @@ func (l *FileLink) ReceiptFiles(ctx context.Context, p domain.Principal, matter 
 }
 
 // AddReceipt implements Receipts: a new file record classed receipt on the matter, created as
-// p, so the files service applies its own write check (walls, roles, accountant read-only).
+// p, so the files service applies its own write check (roles, accountant read-only).
 func (l *FileLink) AddReceipt(ctx context.Context, p domain.Principal, matter domain.ID, name string, r io.Reader, size int64) (domain.ID, error) {
 	f, err := l.Svc.Create(ctx, p, files.NewFile{
 		Name: name, MatterID: matter, Origin: "firm", How: "upload",
@@ -269,7 +269,7 @@ func (l *FileLink) Logo(ctx context.Context, fileID domain.ID) ([]byte, error) {
 	if f.TrashedAt != nil || f.CurrentVersionID == nil || f.CurrentVersionID.IsZero() {
 		return nil, domain.NotFound("logo file")
 	}
-	// The system read passes every wall, so only a firm library file may be the logo:
+	// The system read passes every check, so only a firm library file may be the logo:
 	// never a matter or contact file, and never an attorney-only one.
 	if !f.Library || f.MatterID != nil || f.ContactID != nil || f.AttorneyOnly {
 		return nil, domain.NotFound("logo file")

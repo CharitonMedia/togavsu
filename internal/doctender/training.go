@@ -25,7 +25,7 @@ type TrainingRow struct {
 
 // CategoryTraining writes the firm's categorized documents as JSON lines for
 // retraining the category model (deploy/laya/train.py). Admins only. Only files the
-// admin can open are written, so a matter wall holds here as everywhere else; trashed
+// admin can open are written, by the same file check as everywhere else; trashed
 // files and files with no Markdown copy are left out. Each row's text is cut to what the
 // model reads. The export is audited before and after it streams.
 func (s *Service) CategoryTraining(ctx context.Context, p domain.Principal, w io.Writer) (int, error) {

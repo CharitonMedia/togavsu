@@ -10,8 +10,8 @@ import (
 )
 
 // PracticeDirectory reads matters and client contacts from the practice store. Pair
-// it with practice.Service.Policy.Walls so file access uses the same matter walls as
-// every practice screen.
+// it with practice.Service.Policy.Matters so file access uses the same client scope
+// as every practice screen.
 type PracticeDirectory struct {
 	Store practice.Store
 }

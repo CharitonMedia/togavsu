@@ -29,7 +29,7 @@ func TestCoreUpdate2ILinkedNavigation(t *testing.T) {
 		return who.Must(status, "GET", "/modules/"+source+"/navigate?"+q.Encode(), nil)
 	}
 	target := "/modules/" + consumer + "/tabs/start"
-	params := map[string]string{"phone": "+15555550123", "secret": "drop", "matter_id": c.Walled}
+	params := map[string]string{"phone": "+15555550123", "secret": "drop", "matter_id": c.Open}
 	nav(c.Staff, provider, target, params, 403)
 	link := c.Admin.Must(201, "POST", "/api/v1/modules/contract-links", map[string]any{"contract": contract, "provider_id": provider, "consumer_id": consumer})
 	result := nav(c.Staff, provider, target+"?bad=drop&phone=old", params, 200)
@@ -53,16 +53,18 @@ func TestCoreUpdate2ILinkedNavigation(t *testing.T) {
 		}
 		c.Staff.Must(200, "GET", resolved.String(), nil)
 	}
-	nav(c.Staff, provider, matterTarget, map[string]string{"matter_id": c.Walled}, 403)
-	result = nav(c.Attorney, provider, matterTarget, map[string]string{"matter_id": c.Walled}, 200)
-	if !strings.Contains(result.JSON["url"].(string), "matter_id="+c.Walled) {
-		t.Fatal(result.JSON)
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	for _, who := range []*coretest.User{c.Staff, c.Attorney} {
+		result = nav(who, provider, matterTarget, map[string]string{"matter_id": other}, 200)
+		if !strings.Contains(result.JSON["url"].(string), "matter_id="+other) {
+			t.Fatal(result.JSON)
+		}
 	}
 	for _, missing := range []string{"", "bad", "019b6968-4600-7001-8000-000000000009"} {
 		nav(c.Staff, provider, matterTarget, map[string]string{"matter_id": missing}, 403)
 	}
 	// Message params override query matter context before the visibility check.
-	nav(c.Staff, provider, matterTarget+"?matter_id="+c.Open, map[string]string{"matter_id": c.Walled}, 403)
+	nav(c.Staff, provider, matterTarget+"?matter_id="+c.Open, map[string]string{"matter_id": "019b6968-4600-7001-8000-000000000009"}, 403)
 
 	nav(c.Client, provider, target, params, 403)
 	nav(c.Accountant, provider, target, params, 403)

@@ -150,15 +150,6 @@ type MatterParty struct {
 
 func (MatterParty) TableName() string { return "matter_parties" }
 
-// MatterWall names one user allowed into a walled matter.
-type MatterWall struct {
-	Meta
-	MatterID ID `db:"matter_id"`
-	UserID   ID `db:"user_id"`
-}
-
-func (MatterWall) TableName() string { return "matter_walls" }
-
 // PracticeArea is an admin-maintained list entry.
 type PracticeArea struct {
 	Meta
@@ -855,7 +846,7 @@ func (AICall) TableName() string { return "ai_call_log" }
 func RecordTypes() []interface{ TableName() string } {
 	return []interface{ TableName() string }{
 		Contact{}, ContactAddress{}, ContactEmail{}, ContactPhone{}, ContactTag{},
-		Matter{}, MatterParty{}, MatterWall{},
+		Matter{}, MatterParty{},
 		PracticeArea{}, County{}, ReferralSource{},
 		User{}, Session{}, PasswordCredential{}, TOTPSecret{}, RecoveryCode{}, APIToken{},
 		SettingRow{},

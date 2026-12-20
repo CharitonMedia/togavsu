@@ -135,6 +135,17 @@ func TestMigrateDownCommand(t *testing.T) {
 	}
 	sealed("refused migrate-down")
 
+	// Removing matter walls deletes existing memberships. The supervisor must
+	// restore a snapshot because the migration cannot be undone in place.
+	const dropMatterWalls = 2440
+	if code, out, errs := down(strconv.Itoa(dropMatterWalls)); code != 3 || outValue(out, "reverted") != "none" || !strings.Contains(errs, "down section") {
+		t.Fatalf("migrate-down for removed matter walls: exit %d stdout %q stderr %q", code, out, errs)
+	}
+	if after := coreObjects(t, admin); !slices.Equal(before, after) {
+		t.Fatalf("the refused matter-wall undo changed the schema: %v -> %v", before, after)
+	}
+	all = slices.DeleteFunc(all, func(version int) bool { return version == dropMatterWalls })
+
 	// Undo the newest migrations until one removes a schema object. Data-only
 	// migrations (such as SMTP setting preservation) are reversible too, but
 	// cannot be made to fail by creating a conflicting schema object.
@@ -224,9 +235,11 @@ func TestMigrateDownCommand(t *testing.T) {
 	// undo: it exits 0, and every append-only table still there stays sealed.
 	const signoffs = 2300
 	var tail []string
+	var replay []int
 	for _, v := range all {
 		if v >= signoffs {
 			tail = append(tail, strconv.Itoa(v))
+			replay = append(replay, v)
 		}
 	}
 	if len(tail) == 0 || tail[0] != strconv.Itoa(signoffs) {
@@ -242,11 +255,33 @@ func TestMigrateDownCommand(t *testing.T) {
 	if err := db.VerifySealedPresent(ctx, appDB); err != nil {
 		t.Fatalf("after migrate-down %s: %v", list, err)
 	}
-	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != list {
+	// Reset the tested one-way migration marker only after the newer rows
+	// are gone, so the full tail is reapplied in version order.
+	if _, err := admin.ExecContext(ctx, `DELETE FROM core.schema_migrations WHERE owner = $1 AND version = $2`, db.CoreOwner, dropMatterWalls); err != nil {
+		t.Fatal(err)
+	}
+	replay = append(replay, dropMatterWalls)
+	slices.Sort(replay)
+	wantReplay := make([]string, 0, len(replay))
+	for _, version := range replay {
+		wantReplay = append(wantReplay, strconv.Itoa(version))
+	}
+	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != strings.Join(wantReplay, ",") {
 		t.Fatalf("migrate after undoing %s: exit %d stdout %q stderr %q", list, code, out, errs)
 	}
 	sealed("migrate after undoing the sign-offs")
 	if code, out, _ := migrateNow(); code != 0 || outValue(out, "migrated") != "false" || outValue(out, "applied") != "" {
 		t.Fatalf("migrate with nothing pending: exit %d stdout %q", code, out)
+	}
+	// Reproduce the integration branch's ledger with both document migrations
+	// already installed and the contact migration still recorded as version 2440.
+	if _, err := admin.ExecContext(ctx, `DELETE FROM core.schema_migrations WHERE owner = $1 AND version = 2440`, db.CoreOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.ExecContext(ctx, `UPDATE core.schema_migrations SET version = 2440 WHERE owner = $1 AND version = 2441`, db.CoreOwner); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != "2440" {
+		t.Fatalf("migrate the portable branch ledger: exit %d stdout %q stderr %q", code, out, errs)
 	}
 }

@@ -90,7 +90,7 @@ func eventCount(f *fin, action, record string) int {
 }
 
 // TestReleaseArchiveAndMergeMatters is AC-002 for archiveMatter, mergeMatter and
-// mergeContact on the running core: roles, walls (no wall keeps out a signed-in admin), the
+// mergeContact on the running core: roles, missing matters, the
 // archived flag in lists and in core.matters, one event per change, Idempotency-Key
 // replay, and the same operations over /mcp.
 func TestReleaseArchiveAndMergeMatters(t *testing.T) {
@@ -98,18 +98,15 @@ func TestReleaseArchiveAndMergeMatters(t *testing.T) {
 	a, _ := f.matter("Estate of Archive", "", nil)
 	b, _ := f.matter("Estate of Merged", "", nil)
 	c, _ := f.matter("Estate of Survivor", "", nil)
-	w, _ := f.matter("Estate of Walled", "", nil)
-	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+w+"/wall", map[string]any{"user_ids": []string{f.attyID}})
+	w := string(mustID(t)) // no such matter
 
-	// archiveMatter: staff may; the accountant may not; a walled matter is not_found for
-	// staff off the wall, while the admin off the wall still reads it.
+	// archiveMatter: staff may; the accountant may not; a missing matter is not_found.
 	if r := f.acct.do("POST", "/api/v1/matters/"+a+"/archive", nil); r.code != http.StatusForbidden {
 		t.Fatalf("accountant archived: %d %s", r.code, r.body)
 	}
 	if r := f.staff.do("POST", "/api/v1/matters/"+w+"/archive", nil); r.code != http.StatusNotFound {
-		t.Fatalf("archive behind a wall: %d %s", r.code, r.body)
+		t.Fatalf("archive a missing matter: %d %s", r.code, r.body)
 	}
-	f.admin.must(http.StatusOK, "GET", "/api/v1/matters/"+w, nil)
 	got := f.staff.must(http.StatusOK, "POST", "/api/v1/matters/"+a+"/archive", nil)
 	if got.json["archived"] != true || got.json["status"] != "open" {
 		t.Fatalf("archived matter: %s", got.body)
@@ -168,12 +165,9 @@ func TestReleaseArchiveAndMergeMatters(t *testing.T) {
 	if r := merge(f.staff, b, c); r.code != http.StatusForbidden {
 		t.Fatalf("staff merged: %d %s", r.code, r.body)
 	}
-	outside, _ := enrollUser(t, f.app, f.srv.URL, f.admin, "Otto Outside", "otto-merge@firm.example", domain.RoleAttorney)
-	if r := merge(outside, b, w); r.code != http.StatusNotFound {
-		t.Fatalf("attorney off the wall merged into a walled matter: %d %s", r.code, r.body)
-	}
-	if r := merge(outside, w, b); r.code != http.StatusNotFound {
-		t.Fatalf("attorney off the wall merged a walled matter: %d %s", r.code, r.body)
+	other, _ := enrollUser(t, f.app, f.srv.URL, f.admin, "Otto Other", "otto-merge@firm.example", domain.RoleAttorney)
+	if r := merge(other, w, b); r.code != http.StatusNotFound {
+		t.Fatalf("an attorney merged a missing matter: %d %s", r.code, r.body)
 	}
 	if r := merge(f.atty, b, b); r.code != http.StatusBadRequest {
 		t.Fatalf("merge into itself: %d %s", r.code, r.body)
@@ -232,19 +226,17 @@ func TestReleaseArchiveAndMergeMatters(t *testing.T) {
 	}
 	call = mcpCall(f.staff, "archiveMatter", map[string]any{"path": map[string]any{"matter_id": w}})
 	if !strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, "not_found") {
-		t.Fatalf("archive a walled matter over MCP: %s", call.body)
+		t.Fatalf("archive a missing matter over MCP: %s", call.body)
 	}
 }
 
 // TestReleaseRecordCustomFields is AC-002 for putTimeEntryCustomFields,
 // putExpenseCustomFields and bulkCustomFieldValue: values are validated against the
-// definitions, the records show them, walls and roles apply, a token needs only its items'
+// definitions, the records show them, roles apply, a token needs only its items'
 // scopes, one bad item writes nothing, and an Idempotency-Key replays.
 func TestReleaseRecordCustomFields(t *testing.T) {
 	f := newFin(t)
 	open, clientID := f.matter("Estate of Fields", "", nil)
-	walled, _ := f.matter("Estate of Hidden", "", nil)
-	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{f.attyID}})
 	def := func(record, key, typ string, extra map[string]any) string {
 		body := map[string]any{"record_type": record, "key": key, "label": strings.ToUpper(key[:1]) + key[1:], "field_type": typ}
 		for k, v := range extra {
@@ -257,7 +249,7 @@ func TestReleaseRecordCustomFields(t *testing.T) {
 	room := def("matter", "court_room", "text", nil)
 	nick := def("contact", "nickname", "text", nil)
 	entry := f.timeEntry(open, 3, 100_00)
-	hidden := f.timeEntry(walled, 1, 100_00)
+	hidden := string(mustID(t)) // no such time entry
 	expType := str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/expense-types", map[string]any{"name": "Filing fee"}).json, "id")
 	expense := str(t, f.staff.must(http.StatusCreated, "POST", "/api/v1/expenses", map[string]any{"matter_id": open,
 		"incurred_on": time.Now().UTC().Format("2006-01-02"), "description": "Filing", "amount_cents": 50_00, "expense_type_id": expType, "billable": true}).json, "id")
@@ -300,7 +292,7 @@ func TestReleaseRecordCustomFields(t *testing.T) {
 		t.Fatalf("an expense field on a time entry: %d %s", r.code, r.body)
 	}
 	if r := put(f.staff, "/api/v1/time-entries/"+hidden, phase, "A"); r.code != http.StatusNotFound {
-		t.Fatalf("behind a wall: %d %s", r.code, r.body)
+		t.Fatalf("a missing time entry: %d %s", r.code, r.body)
 	}
 	if r := put(f.acct, "/api/v1/time-entries/"+entry, phase, "B"); r.code != http.StatusForbidden {
 		t.Fatalf("accountant wrote a value: %d %s", r.code, r.body)
@@ -359,7 +351,7 @@ func TestReleaseRecordCustomFields(t *testing.T) {
 	}
 	if r := f.staff.do("POST", "/api/v1/custom-field-values:bulk", map[string]any{"items": []map[string]any{
 		item("matter", open, room, "9Z"), item("time_entry", hidden, phase, "A")}}); r.code != http.StatusNotFound {
-		t.Fatalf("batch with a walled record: %d %s", r.code, r.body)
+		t.Fatalf("batch with a missing record: %d %s", r.code, r.body)
 	}
 	unchanged()
 	if r := f.staff.do("POST", "/api/v1/custom-field-values:bulk", map[string]any{"items": []map[string]any{

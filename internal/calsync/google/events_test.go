@@ -720,7 +720,7 @@ func (s *tokenSeen) RoundTrip(r *http.Request) (*http.Response, error) {
 	return s.next.RoundTrip(r)
 }
 
-// CAL-11: a weekly series keeps its wall-clock time across a daylight saving change, as
+// CAL-11: a weekly series keeps its local clock time across a daylight saving change, as
 // Google expands it in the event's time zone.
 func TestCAL11SeriesKeepsLocalTimeAcrossDaylightSaving(t *testing.T) {
 	e := newEnv(t)

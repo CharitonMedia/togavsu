@@ -9,8 +9,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
-// PracticeMatters reads matters through practice as the caller, so walls and roles are
-// practice's own; the county name comes from the counties reference table.
+// PracticeMatters reads matters through practice as the caller, so matter access and roles
+// are practice's own; the county name comes from the counties reference table.
 type PracticeMatters struct {
 	Svc  *practice.Service
 	Pool *sql.DB

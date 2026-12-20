@@ -245,13 +245,6 @@ func (s *Service) moduleMailMatter(ctx context.Context, who domain.Principal, ma
 		return err
 	}
 	if serviceCall {
-		view, err := s.policy.Walls.View(ctx, who, matter)
-		if err != nil {
-			return err
-		}
-		if view.Walled {
-			return domain.NotFound("matter")
-		}
 		return nil
 	}
 	return s.allow(ctx, who, domain.ResMatter, domain.ActionRead, matter)

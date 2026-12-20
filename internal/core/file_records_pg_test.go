@@ -36,7 +36,7 @@ permissions:
 // caller, admins included, can add a version, restore one, trash, purge or move the
 // record to another matter, over HTTP or MCP; renaming and folder moves still work.
 // Closing and reopening the matter works, deleting the matter is refused, a raw delete
-// of the file is refused by the database guard, and the wall still applies to reading.
+// of the file is refused by the database guard, and every firm user can read the record.
 func TestFileRecordsOnTheCore(t *testing.T) {
 	x := newExt(t)
 	d := x.docs
@@ -178,14 +178,10 @@ func TestFileRecordsOnTheCore(t *testing.T) {
 		t.Fatalf("raw version delete: %v", err)
 	}
 
-	// Walls still apply to reading a record.
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(matter), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
-	if r := d.staff.do("GET", modFile, nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff outside the wall: %d %s", r.code, r.body)
-	}
-	if r := d.atty.must(http.StatusOK, "GET", modFile, nil); r.json["record"] != true {
-		t.Fatalf("attorney on the wall: %s", r.body)
+	// Every firm user reads a record.
+	for _, c := range []*client{d.staff, d.atty} {
+		if r := c.must(http.StatusOK, "GET", modFile, nil); r.json["record"] != true {
+			t.Fatalf("reading the record: %s", r.body)
+		}
 	}
 }

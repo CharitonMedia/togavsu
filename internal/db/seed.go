@@ -94,7 +94,7 @@ func insertSynthetic(ctx context.Context, tx *sql.Tx, dialect string) error {
 	}
 	pa, county, contact := id(), id(), id()
 	admin, staff, clientUser := id(), id(), id()
-	referral, matter, party, wall := id(), id(), id(), id()
+	referral, matter, party := id(), id(), id()
 	session, password, totp, recovery, token := id(), id(), id(), id(), id()
 	local, network := id(), id()
 	file1, ver1, rend := id(), id(), id()
@@ -153,7 +153,6 @@ func insertSynthetic(ctx context.Context, tx *sql.Tx, dialect string) error {
 			append(meta(matter), "2026-0001", "Seed Matter", pa, "open", "intake", "23AR-CV00825", "Seed Court", county, "Petitioner", "2026-11-06", "", "", "", "hourly", int64(150000), int64(30000), admin, staff, referral)},
 		{"matter_parties", append(mcols, "matter_id", "contact_id", "role", "is_primary", "role_attributes", "service_address", "notes"),
 			append(meta(party), matter, contact, "client", 1, "{}", "", "")},
-		{"matter_walls", append(mcols, "matter_id", "user_id"), append(meta(wall), matter, admin)},
 		{"sessions", append(mcols, "user_id", "token_hash", "expires_at", "idle_expires_at", "revoked_at"),
 			append(meta(session), admin, "hash:seed-session", later, later, nil)},
 		{"password_credentials", append(mcols, "user_id", "argon2_hash"), append(meta(password), admin, "argon2id-seed-placeholder")},

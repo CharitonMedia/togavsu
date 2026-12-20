@@ -128,12 +128,13 @@ type Catalog struct {
 	mu      sync.RWMutex
 	defs    map[string]WidgetDef
 	sources map[string]Source
+	matters domain.MatterReader
 }
 
 // NewCatalog returns the core widgets with the given sources. A core widget without a
 // source stays in the catalog; loading it reports that its data is not available.
-func NewCatalog(sources map[string]Source) *Catalog {
-	c := &Catalog{defs: map[string]WidgetDef{}, sources: map[string]Source{}}
+func NewCatalog(sources map[string]Source, matters domain.MatterReader) *Catalog {
+	c := &Catalog{defs: map[string]WidgetDef{}, sources: map[string]Source{}, matters: matters}
 	for _, d := range CoreWidgets() {
 		c.defs[d.ID] = d
 	}
@@ -242,7 +243,7 @@ func (c *Catalog) For(p domain.Principal) []WidgetDef {
 }
 
 // Load runs one widget's source as p. A widget p cannot see is forbidden before the
-// source runs; the source applies record-level access (walls, attorney-only) itself.
+// source runs; the source applies record-level access (client scope, attorney-only) itself.
 func (c *Catalog) Load(ctx context.Context, p domain.Principal, id string, filters map[string]string) (Widget, error) {
 	c.mu.RLock()
 	d, ok := c.defs[id]
@@ -253,6 +254,11 @@ func (c *Catalog) Load(ctx context.Context, p domain.Principal, id string, filte
 	}
 	if !visible(p, d) {
 		return Widget{}, domain.Forbidden(domain.ReasonRole)
+	}
+	if matter := domain.ID(filters["matter_id"]); !matter.IsZero() && c.matters != nil {
+		if _, err := c.matters.View(ctx, p, matter); err != nil {
+			return Widget{}, err
+		}
 	}
 	if src == nil {
 		return Widget{ID: id, Title: d.Title, Target: Target{Path: d.Page, Query: map[string]string{}}, PagePath: d.Page, Rows: []WidgetRow{}}, errUnavailable

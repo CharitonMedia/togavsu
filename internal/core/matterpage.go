@@ -23,7 +23,7 @@ func denied(err error) bool {
 
 // matterExtras is practice.Handler.Extras: the matter's time, invoices, trust activity
 // and calendar events for the matter page, each read as the viewer through its own
-// area's service, so walls and permissions apply exactly as on that area's pages.
+// area's service, so permissions apply exactly as on that area's pages.
 func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matter) (practice.MatterExtras, error) {
 	ctx := r.Context()
 	var out practice.MatterExtras
@@ -114,7 +114,7 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 	}
 	if app.Files != nil {
 		// The count the Documents panel and At a glance show: the matter's live files the
-		// viewer may read, through the files service's own wall and role checks.
+		// viewer may read, through the files service's role and client checks.
 		list, next, err := app.Files.List(ctx, p, files.ListQuery{MatterID: m.ID, Limit: domain.MatterFilesCountMax})
 		switch {
 		case err == nil:

@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
-	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // lockedBuffer collects the process log while other goroutines may write to it.
@@ -63,7 +62,8 @@ permissions:
 // files:read and files:share serves the file's current version once within its time,
 // answers 410 after that and after files.share_link_minutes, and its address never
 // appears in the audit log, the process log, any core table, or any response but the
-// one that made it. A walled file, a missing scope and a client-facing role get none.
+// one that made it. A missing scope and a client-facing role get none; staff share a
+// file on any matter.
 func TestCU305FileShareLink(t *testing.T) {
 	var offset atomic.Int64
 	clock := func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
@@ -89,15 +89,12 @@ func TestCU305FileShareLink(t *testing.T) {
 	texting, reader := mods["texting"], mods["reader"]
 
 	matter, _ := d.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
-	walled, _ := d.matter("Sealed Placeholder", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
+	otherMatter, _ := d.matter("Second Placeholder", "", nil)
 	first := []byte("SYNTHETIC PHOTO V1\n")
 	file := d.upload(d.atty, matter, "receipt.txt", "text/plain", first, nil)
 	fileID := str(t, file, "id")
-	sealed := d.upload(d.atty, walled, "sealed.txt", "text/plain", []byte("SEALED\n"), nil)
-	sealedID := str(t, sealed, "id")
+	other := d.upload(d.atty, otherMatter, "other.txt", "text/plain", []byte("OTHER\n"), nil)
+	otherID := str(t, other, "id")
 
 	var tokens []string
 	var made []string // bodies of the responses that made a link
@@ -160,25 +157,27 @@ func TestCU305FileShareLink(t *testing.T) {
 		t.Fatalf("unknown link: %d", code)
 	}
 
-	// Walls: the module's own service call and staff are outside the wall.
-	for name, c := range map[string]*client{"module": texting, "staff": d.staff} {
-		if r := c.do("GET", "/api/v1/files/"+sealedID+"/share-link", nil); r.code != http.StatusNotFound {
-			t.Fatalf("%s outside the wall: %d %s", name, r.code, r.body)
-		}
+	// Every firm user shares a file on any matter: staff make a link to the attorney's file.
+	if r := d.staff.do("GET", "/api/v1/files/"+otherID+"/share-link", nil); r.code != http.StatusOK {
+		t.Fatalf("staff sharing the other matter's file: %d %s", r.code, r.body)
+	} else {
+		made = append(made, r.body)
+		u, _ := url.Parse(str(t, r.json, "url"))
+		tokens = append(tokens, strings.TrimPrefix(u.Path, "/share/f/"))
 	}
-	// The attorney on the wall can share the walled file.
-	if r := d.atty.do("GET", "/api/v1/files/"+sealedID+"/share-link", nil); r.code != http.StatusOK {
-		t.Fatalf("attorney on the wall: %d %s", r.code, r.body)
+	// The attorney shares the same file.
+	if r := d.atty.do("GET", "/api/v1/files/"+otherID+"/share-link", nil); r.code != http.StatusOK {
+		t.Fatalf("attorney sharing the file: %d %s", r.code, r.body)
 	} else {
 		made = append(made, r.body)
 		u, _ := url.Parse(str(t, r.json, "url"))
 		tokens = append(tokens, strings.TrimPrefix(u.Path, "/share/f/"))
 		// A link made before the file was trashed stops working.
-		d.atty.must(http.StatusOK, "POST", "/api/v1/files/"+sealedID+"/trash", map[string]any{})
+		d.atty.must(http.StatusOK, "POST", "/api/v1/files/"+otherID+"/trash", map[string]any{})
 		if code, _, _ := get(u.Path); code != http.StatusGone {
 			t.Fatalf("trashed file: %d, want 410", code)
 		}
-		if r := d.atty.do("GET", "/api/v1/files/"+sealedID+"/share-link", nil); r.code != http.StatusConflict {
+		if r := d.atty.do("GET", "/api/v1/files/"+otherID+"/share-link", nil); r.code != http.StatusConflict {
 			t.Fatalf("share a trashed file: %d %s", r.code, r.body)
 		}
 	}
@@ -196,10 +195,10 @@ func TestCU305FileShareLink(t *testing.T) {
 	for _, path := range []string{"/api/v1/audit-log", "/api/v1/events", "/api/v1/files/" + fileID, "/api/v1/files/" + fileID + "/versions"} {
 		reads = append(reads, d.admin.must(http.StatusOK, "GET", path, nil).body)
 	}
-	if x.count(`SELECT COUNT(*) FROM core.core_file_share_links`) != 3 {
-		t.Fatal("expected three share link rows")
+	if x.count(`SELECT COUNT(*) FROM core.core_file_share_links`) != 4 {
+		t.Fatal("expected four share link rows")
 	}
-	if x.count(`SELECT COUNT(*) FROM core.audit_log WHERE field = 'share_link'`) != 3 {
+	if x.count(`SELECT COUNT(*) FROM core.audit_log WHERE field = 'share_link'`) != 4 {
 		t.Fatal("each link's creation should be audited")
 	}
 	rows, err := x.app.Pool.QueryContext(ctx, `SELECT table_name FROM information_schema.tables WHERE table_schema = 'core' AND table_type = 'BASE TABLE'`)

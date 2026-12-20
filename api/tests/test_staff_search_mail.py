@@ -26,7 +26,7 @@ class StaffSearchMailContract(unittest.TestCase):
             'URL query-escaped file name',
             '/api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline',
             'quarantined', 'omitted', 'edit lock',
-            'files service', 'staff roles', 'Matter walls', 'attorney-only',
+            'files service', 'staff roles', 'Roles and', 'attorney-only',
         ):
             self.assertIn(text, desc)
         self.assertNotIn('/files/{file_id}/edit', desc)

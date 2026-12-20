@@ -77,7 +77,7 @@ func (s *Service) SetPlanEvents(fn func(ctx context.Context, ev PlanEvent) error
 // CallPlanProvider posts one payment.plans.v1 operation to moduleID as the core, the
 // contract's only consumer: signed with the module's webhook secret and the core's own
 // sender identity, with no context token. The core has already checked the staff user's
-// role and walls, or the client's own session. Every call is audited as a contract call
+// role, or the client's own session. Every call is audited as a contract call
 // with consumer core.
 func (s *Service) CallPlanProvider(ctx context.Context, moduleID, operation string, body []byte) (int, []byte, error) {
 	in, err := s.Installed(ctx, moduleID)

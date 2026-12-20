@@ -29,7 +29,7 @@ func carryNoGoFixture(t *testing.T, set *CarrySet, db *fakeCarryDB) {
 	saved := CarryData{
 		practice: table(practice, "kind,id", "kind,id,body", "matter\tm1\t"+after+
 			"\nmatter\tm2\t{\"ID\":\"m2\",\"Name\":\"Changed\"}\nidem\treplay\t"+replay(purgedReply)+
-			"\nwall\tw2\t{\"MatterID\":\"m2\",\"UserID\":\"attorney\"}"),
+			"\ntask\tw2\t{\"MatterID\":\"m2\",\"UserID\":\"attorney\"}"),
 		matters: table(matters, "id", "id,status,intake_dob", "m1\tconflict_no_go\t"+CarryNull),
 		users:   table(users, "id", "id,contact_id,roles,active", "u1\tc1\t[\"client\"]\t0\nu2\tc2\t[\"client\"]\t0"),
 		audit:   table(audit, "id", "id,matter_id,body,sealed_at", "a1\tm1\t{\"matter_id\":\"m1\",\"contact_id\":\"c1\",\"account_lock_outcome\":\"locked\"}\t2026-12-11 01:00:00+00"),
@@ -133,7 +133,7 @@ func TestCarryNoGoRequiresCompleteSelection(t *testing.T) {
 			if all {
 				want = []string{
 					CarryKey("core.practice_records", []string{"matter", "m2"}),
-					CarryKey("core.practice_records", []string{"wall", "w2"}),
+					CarryKey("core.practice_records", []string{"task", "w2"}),
 					CarryKey("core.users", []string{"u2"}),
 				}
 			}

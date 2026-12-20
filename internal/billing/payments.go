@@ -121,6 +121,9 @@ func (s *Service) Payments(ctx context.Context, p domain.Principal, f PaymentFil
 	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionRead, ""); err != nil {
 		return nil, err
 	}
+	if err := s.checkBillingMatterFilter(ctx, p, f.MatterID); err != nil {
+		return nil, err
+	}
 	rows, _, err := findOf[Payment](ctx, s.d.Store, kindPayment, Where{MatterID: f.MatterID, InvoiceID: f.InvoiceID,
 		FromDate: f.FromDate, ToDate: f.ToDate})
 	if err != nil {
@@ -763,8 +766,8 @@ func viewerless(p domain.Principal) error {
 	return nil
 }
 
-// allowPayment keeps contact-only receipt payments behind the contact's walls
-// when that contact is subsequently attached to a matter. Existing matter-bound
+// allowPayment keeps a contact-only receipt payment within the caller's scope of the
+// contact's matters once that contact is attached to a matter. Existing matter-bound
 // payments continue to use only their own matter's policy.
 func (s *Service) allowPayment(ctx context.Context, p domain.Principal, act domain.Action, row Payment) error {
 	if err := s.allow(ctx, p, domain.ResPayment, act, row.MatterID); err != nil {

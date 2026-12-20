@@ -8,12 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 // TestCORE03CreateNotification: module notification kinds and createNotification
-// (success plus wrong kind, bad link, wall drop, service-only recipient_roles).
+// (success plus wrong kind, bad link, missing matter, service-only recipient_roles).
 func TestCORE03CreateNotification(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
@@ -35,10 +34,7 @@ func TestCORE03CreateNotification(t *testing.T) {
 	link := "/modules/matter-clock/tabs/hours"
 
 	open, _ := x.matter("Open Estate", "", nil)
-	walled, _ := x.matter("Walled Estate", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
+	missing := string(mustID(t))
 
 	// Success: service call to one active user.
 	ok := bot.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
@@ -70,20 +66,20 @@ func TestCORE03CreateNotification(t *testing.T) {
 		t.Fatalf("bad link: %d %s", r.code, r.body)
 	}
 
-	// Service call on a walled matter is not_found (CU-02): no created count from wall membership.
+	// Service call on a missing matter is not_found (CU-02) and writes nothing.
 	before := x.countNotifications(ctx, x.adminID, kind)
 	if r := bot.do("POST", "/api/v1/notifications", map[string]any{
-		"kind": kind, "title": "Walled ping", "link": link, "matter_id": walled, "audience": "admins",
+		"kind": kind, "title": "Missing ping", "link": link, "matter_id": missing, "audience": "admins",
 	}); r.code != http.StatusNotFound || r.json["code"] != "not_found" {
-		t.Fatalf("walled service audience: %d %s", r.code, r.body)
+		t.Fatalf("missing matter service audience: %d %s", r.code, r.body)
 	}
 	if r := bot.do("POST", "/api/v1/notifications", map[string]any{
-		"kind": kind, "title": "Walled user", "link": link, "matter_id": walled, "user_id": x.attyID,
+		"kind": kind, "title": "Missing user", "link": link, "matter_id": missing, "user_id": x.attyID,
 	}); r.code != http.StatusNotFound || r.json["code"] != "not_found" {
-		t.Fatalf("walled service user_id: %d %s", r.code, r.body)
+		t.Fatalf("missing matter service user_id: %d %s", r.code, r.body)
 	}
 	if x.countNotifications(ctx, x.adminID, kind) != before {
-		t.Fatal("walled service call wrote a notification")
+		t.Fatal("a missing matter service call wrote a notification")
 	}
 	// Same audience on an open matter reaches the admin.
 	reached := bot.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
@@ -114,14 +110,24 @@ func TestCORE03CreateNotification(t *testing.T) {
 		t.Fatalf("prefs missing module kind: %s", prefs.body)
 	}
 
-	// CORE-03: user_id + matter_id requires full matter read (not wall alone). An
-	// accountant clears an unwalled matter's wall but cannot read the matter record.
+	// CORE-03: user_id + matter_id requires the recipient to read the matter record. An
+	// accountant cannot read it.
 	acctID := str(t, x.acct.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
 	denied := bot.do("POST", "/api/v1/notifications", map[string]any{
 		"kind": kind, "title": "Acct ping", "link": link, "matter_id": open, "user_id": acctID,
 	})
 	if denied.code != http.StatusNotFound || denied.json["code"] != "not_found" {
 		t.Fatalf("accountant recipient on matter: %d %s", denied.code, denied.body)
+	}
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/matters/"+open, map[string]any{
+		"assigned_staff_user_ids": []string{acctID},
+	})
+	beforeAccountant := x.countNotifications(ctx, acctID, kind)
+	bot.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
+		"kind": kind, "title": "Team ping", "link": link, "matter_id": open, "audience": "matter_team",
+	})
+	if x.countNotifications(ctx, acctID, kind) != beforeAccountant {
+		t.Fatal("matter team notification went to an assignee without matter access")
 	}
 }
 

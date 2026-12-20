@@ -337,7 +337,7 @@ func NewCarryoverSet(s CarryoverSet, items []CarryItemRow) CarryoverSet {
 	return s
 }
 
-// carryMatterTitle names a group by its matter. Carry-over applies no matter walls, so
+// carryMatterTitle names a group by its matter. Carry-over reads every matter, so
 // every matter in the database now has its name here; one that isn't there gets a
 // plain phrase instead.
 func carryMatterTitle(it CarryItemRow) string {

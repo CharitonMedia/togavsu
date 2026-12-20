@@ -285,50 +285,6 @@ func TestPGTRC01API(t *testing.T) {
 	}
 }
 
-// TRC-01 walls: a staff user outside a matter's wall can't post to it, with or without a
-// check number, and can't read its entries' check numbers; nothing is stored. A user on
-// the wall posts and reads as before.
-func TestPGTRC01Walls(t *testing.T) {
-	e := newEnv(t)
-	walled := e.newMatter("2026-0002", "Walled Synthetic", "hourly", 0, e.clientID)
-	e.wall(walled.ID, e.other.UserID, e.admin.UserID)
-	dep := e.in(TypeDeposit, 100_00)
-	dep.MatterID = walled.ID
-	e.post(e.other, dep)
-	wd := e.in(TypeWithdrawal, 10_00)
-	wd.MatterID, wd.CheckNumber = walled.ID, "8812"
-	inside := e.post(e.other, wd)
-
-	ledger, details := e.count("trust_ledger"), e.count("trust_ledger_details")
-	for _, who := range []domain.Principal{e.staff, e.attorney} {
-		if _, err := e.svc.Post(e.ctx, who, wd, ""); code(err) != domain.CodeNotFound {
-			t.Fatalf("outside the wall, post with a number: %v", err)
-		}
-		if _, err := e.svc.Entry(e.ctx, who, inside.Entry.ID); code(err) != domain.CodeNotFound {
-			t.Fatalf("outside the wall, read: %v", err)
-		}
-	}
-	if e.count("trust_ledger") != ledger || e.count("trust_ledger_details") != details {
-		t.Fatal("a refused walled post stored a row")
-	}
-	srv := e.server(t)
-	staff, other := e.as(t, srv, "staff"), e.as(t, srv, "other")
-	for _, path := range []string{"/api/v1/trust-ledger", "/trust/ledger", "/api/v1/reports/trust-account-ledger?trust_account_id=" + string(e.account)} {
-		if _, out, _ := staff.do("GET", path, nil); strings.Contains(string(out), "8812") {
-			t.Fatalf("%s shows the walled check number to staff outside the wall", path)
-		}
-	}
-	if code, out, _ := staff.do("GET", "/api/v1/trust-ledger/"+string(inside.Entry.ID), nil); code != http.StatusNotFound || strings.Contains(string(out), "8812") {
-		t.Fatalf("staff read of a walled entry %d %s", code, out)
-	}
-	if code, out, _ := other.do("GET", "/api/v1/trust-ledger/"+string(inside.Entry.ID), nil); code != http.StatusOK || !strings.Contains(string(out), `"check_number":"8812"`) {
-		t.Fatalf("wall member read %d %s", code, out)
-	}
-	if _, out, _ := other.do("GET", "/trust/ledger", nil); !strings.Contains(string(out), "<td>8812</td>") {
-		t.Fatal("wall member's ledger page lacks the check number")
-	}
-}
-
 // TRC-01: the check number shows on the API and the ledger screens, and nowhere it
 // shouldn't: no commit event, no log line, and no bank account number in the details
 // table, which holds only the entry id, the check number and the date.

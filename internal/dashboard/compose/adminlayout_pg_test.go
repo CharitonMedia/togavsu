@@ -127,15 +127,15 @@ func TestAdminPagePanelsAndSetups(t *testing.T) {
 		t.Fatalf("home lists admin setups: %v", ls)
 	}
 
-	// The user edit page: its form, walls and deactivate panels.
+	// The user edit page: its form and deactivate panels.
 	user := "/admin/users/" + e.atty.id
 	up := e.admin.must(http.StatusOK, "GET", user, nil).body
-	has(t, up, `data-page="admin-user"`, `data-panel="user-details"`, `id="edit-user"`, `id="walls"`, `id="deactivate"`)
-	r = e.admin.form("/pages/admin-user/panels/user-walls/hide", url.Values{"back": {user}})
+	has(t, up, `data-page="admin-user"`, `data-panel="user-details"`, `id="edit-user"`, `id="deactivate"`)
+	r = e.admin.form("/pages/admin-user/panels/user-deactivate/hide", url.Values{"back": {user}})
 	if !strings.HasPrefix(r.loc, user+"?") {
 		t.Fatalf("user page panel change went to %s", r.loc)
 	}
-	lacks(t, e.admin.must(http.StatusOK, "GET", user, nil).body, `id="walls"`)
+	lacks(t, e.admin.must(http.StatusOK, "GET", user, nil).body, `id="deactivate"`)
 
 	// Only admins keep admin layouts, and the page list hides admin pages from others.
 	for _, c := range []*client{e.atty, e.staff} {

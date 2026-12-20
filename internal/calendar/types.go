@@ -63,16 +63,6 @@ type Event struct {
 // linked to a matter.
 func (e Event) IsExternal() bool { return e.Origin == OriginExternal }
 
-// OccupancyCandidate is internal persistence input to the service's occupancy
-// filter, never a response. Only OccupancyBlock may be returned to the caller.
-type OccupancyCandidate struct {
-	StartsAt          int64
-	EndsAt            int64
-	MatterID          domain.ID
-	AllDay            bool
-	HasActiveAttendee bool
-}
-
 // Start and End return the stored UTC instants.
 func (e Event) Start() time.Time { return domain.FromUnixMicro(e.StartsAt) }
 func (e Event) End() time.Time   { return domain.FromUnixMicro(e.EndsAt) }

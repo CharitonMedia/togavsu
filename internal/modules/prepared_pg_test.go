@@ -241,7 +241,7 @@ func TestPGRelinkFinishRetriedInBackground(t *testing.T) {
 	t.Cleanup(func() { modules.SetRelinkFinish(s, nil) })
 	mergeRequest := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/matters/"+string(e.open.ID)+"/merge",
-			strings.NewReader(`{"survivor_id":"`+string(e.walled.ID)+`"}`))
+			strings.NewReader(`{"survivor_id":"`+string(e.other.ID)+`"}`))
 		req.Header.Set("Authorization", "Bearer "+token.Secret)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Idempotency-Key", "synthetic-merge-recovery")
@@ -270,7 +270,7 @@ func TestPGRelinkFinishRetriedInBackground(t *testing.T) {
 	if e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 1 || e.count(`SELECT COUNT(*) FROM pg_prepared_xacts WHERE gid LIKE 'togavsu-2pc.relink.%'`) != 1 {
 		t.Fatal("the decision row or the prepared module part is gone before the retry")
 	}
-	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 0 {
+	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.other.ID)) != 0 {
 		t.Fatal("the module row moved before its part was committed")
 	}
 	got, err := s.SettleDecided(e.ctx)
@@ -280,13 +280,13 @@ func TestPGRelinkFinishRetriedInBackground(t *testing.T) {
 	if e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 || e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 {
 		t.Fatal("the retry left the decision row or the prepared transaction")
 	}
-	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 1 {
+	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.other.ID)) != 1 {
 		t.Fatal("the retry didn't move the module row")
 	}
 	if status := read(); status != http.StatusOK {
 		t.Fatalf("matter read after settlement: HTTP %d", status)
 	}
-	if replay := mergeRequest(); replay.Code != http.StatusOK || !strings.Contains(replay.Body.String(), string(e.walled.ID)) || !strings.Contains(replay.Body.String(), string(e.open.ID)) {
+	if replay := mergeRequest(); replay.Code != http.StatusOK || !strings.Contains(replay.Body.String(), string(e.other.ID)) || !strings.Contains(replay.Body.String(), string(e.open.ID)) {
 		t.Fatalf("settled merge did not replay its original result: HTTP %d %s", replay.Code, replay.Body)
 	}
 	if e.count(`SELECT COUNT(*) FROM core.events WHERE action = 'matter.merged' AND record_id = $1`, string(e.open.ID)) != 1 {

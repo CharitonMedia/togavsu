@@ -214,7 +214,7 @@ func TestPGDropSubfoldersStayInsideTheRoot(t *testing.T) {
 	root := filepath.Join(e.root, "share", "drop")
 	matters := []Matter{
 		{ID: e.open, Number: "2026/0001", Status: "open"},
-		{ID: e.walled, Number: "../escape", Status: "open"},
+		{ID: e.second, Number: "../escape", Status: "open"},
 	}
 	if _, err := e.svc.scanOne(ctx, domain.StorageBackend{}, root, matters, 0); err != nil {
 		t.Fatal(err)
