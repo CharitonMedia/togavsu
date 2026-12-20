@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -21,6 +22,7 @@ type PortableHistoryVersion struct {
 	SHA256              string
 	SourceVersionID     string
 	SourceVersionNumber int64
+	SourceSavedAt       time.Time
 }
 
 // PortableHistory is a new matter file and every verified original in its
@@ -158,6 +160,9 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 				Meta: item.meta, FileID: f.ID, Number: int(item.version.SourceVersionNumber),
 				StorageBackendID: item.loc.Backend, StorageKey: string(item.meta.ID), SizeBytes: item.version.Size,
 				SHA256: item.sum, MediaType: item.version.MediaType, SavedBy: by, SavedAt: us(item.meta.CreatedAt), How: "upload",
+			}
+			if !item.version.SourceSavedAt.IsZero() {
+				rows[i].SavedAt = us(item.version.SourceSavedAt)
 			}
 			if rows[i].Number != i+int(zero)+1 || rows[i].SHA256 != item.version.SHA256 || rows[i].SizeBytes != item.version.Size {
 				return ErrPortableConflict
