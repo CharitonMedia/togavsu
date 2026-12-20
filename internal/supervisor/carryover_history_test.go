@@ -99,3 +99,164 @@ func TestCarryBringBackRecordWritesItsStoreHistory(t *testing.T) {
 		t.Fatal("the audit copy was not written")
 	}
 }
+
+func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
+	const receiptTable = "core.portable_contact_duplicate"
+	const provenanceTable = "core.portable_contact_provenance"
+	saved := CarryData{
+		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, carryPR,
+			`contact	copy-1	{"ID":"copy-1"}	m1`,
+			`contact	original-1	{"ID":"original-1"}	m1`,
+			`contact	other-1	{"ID":"other-1"}	m1`,
+			`email	email-1	{"ID":"email-1","ContactID":"original-1"}	m1`,
+			`phone	phone-1	{"ID":"phone-1","ContactID":"original-1"}	m1`,
+			`address	address-1	{"ID":"address-1","ContactID":"copy-1"}	m1`,
+			`tag	tag-1	{"ID":"tag-1","ContactID":"copy-1","Label":"said \\"yes\\""}	m1`,
+			`email	email-2	{"ID":"email-2","ContactID":"other-1"}	m1`),
+		receiptTable: carryTable(receiptTable, []string{"job_id", "source_id"}, []string{"job_id", "source_id", "contact_id", "original_contact_id"},
+			"job-1\tsource-1\tcopy-1\toriginal-1"),
+		provenanceTable: carryTable(provenanceTable, []string{"source_id"}, []string{"source_id", "contact_id"},
+			"source-1\toriginal-1"),
+	}
+	items := CarryDiff(saved, CarryData{})
+	evals := make([]carryEval, len(items))
+	contacts := make(map[string]*carryEval)
+	for i, item := range items {
+		evals[i] = carryEval{item: item, status: CarryPending}
+		if !item.History {
+			contacts[item.RecordID] = &evals[i]
+		}
+	}
+	copyContact := contacts["copy-1"]
+	originalContact := contacts["original-1"]
+	if copyContact == nil || originalContact == nil {
+		t.Fatal("the selective carry-over set lost the original or copied contact")
+	}
+	needs := carryNeeds(evals)
+	if !slices.Contains(needs[copyContact], originalContact) {
+		t.Fatal("the copied contact can be selected without its original contact")
+	}
+	for id, details := range map[string][]string{"original-1": {"email-1", "phone-1"}, "copy-1": {"address-1", "tag-1"}} {
+		for _, detailID := range details {
+			if !slices.Contains(needs[contacts[id]], contacts[detailID]) {
+				t.Fatalf("imported contact %s can be selected without %s", id, detailID)
+			}
+		}
+	}
+	if !slices.Contains(needs[contacts["tag-1"]], copyContact) {
+		t.Fatal("an escaped contact tag could be brought back without its parent")
+	}
+	if slices.Contains(needs[contacts["other-1"]], contacts["email-2"]) {
+		t.Fatal("an unrelated contact requires its email")
+	}
+	for id, table := range map[string]string{"copy-1": receiptTable, "original-1": provenanceTable, "other-1": ""} {
+		contact := contacts[id]
+		if contact == nil {
+			t.Fatalf("the selective carry-over set lost contact %s", id)
+		}
+		broughtBack := carryHistoryWith(evals, []*carryEval{contact}, nil, map[string]bool{contact.item.Key: true}, nil, nil, false, false)
+		if table == "" {
+			if len(broughtBack) != 0 {
+				t.Fatal("bringing back an unrelated contact selected an import receipt")
+			}
+		} else if len(broughtBack) != 1 || broughtBack[0].item.Table != table {
+			t.Fatalf("contact %s did not bring back its receipt in %s: %+v", id, table, broughtBack)
+		}
+	}
+}
+
+func TestCarryModuleExtensionDoesNotBringBackAnUnselectedContact(t *testing.T) {
+	const contactID = "shared-id"
+	const extensionTable = "mod_notes.contact_details"
+	saved := CarryData{
+		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, carryPR,
+			`contact	shared-id	{"ID":"shared-id"}	\N`),
+		extensionTable:  carryTable(extensionTable, []string{"id"}, []string{"id"}, contactID),
+		"core.contacts": carryTable("core.contacts", []string{"id"}, []string{"id"}, contactID),
+		"core.portable_contact_provenance": carryTable("core.portable_contact_provenance",
+			[]string{"source_id"}, []string{"source_id", "contact_id"}, "source-1\t"+contactID),
+	}
+	items := CarryDiff(saved, CarryData{})
+	evals := make([]carryEval, len(items))
+	var extension, contact *carryEval
+	for i, item := range items {
+		e := &evals[i]
+		*e = carryEval{item: item, base: CarryPending, status: CarryPending}
+		switch item.Table {
+		case extensionTable:
+			extension = e
+		case "core.practice_records":
+			contact = e
+		}
+	}
+	if extension == nil || contact == nil {
+		t.Fatal("fixture did not list the extension and its contact")
+	}
+	for _, all := range []bool{false, true} {
+		seen := map[string]bool{extension.item.Key: true}
+		if history := carryHistoryWith(evals, []*carryEval{extension}, nil, seen, nil, nil, all, false); len(history) != 0 {
+			t.Fatalf("extension selected the contact mirror or receipt: %+v", history)
+		}
+	}
+	seen := map[string]bool{contact.item.Key: true}
+	if history := carryHistoryWith(evals, []*carryEval{contact}, nil, seen, nil, nil, false, false); len(history) != 2 {
+		t.Fatalf("selecting the actual contact did not include its mirror and receipt: %+v", history)
+	}
+}
+
+func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
+	for _, table := range []string{"core.portable_contact_provenance", "core.portable_contact_duplicate"} {
+		items := []carryEval{
+			{item: CarryItem{Table: "core.practice_records", Kind: "contact", RecordID: "saved-contact"}, base: CarryPending, status: CarryPending},
+			{item: CarryItem{Table: "core.practice_records", Kind: "contact", RecordID: "restored-contact", Op: CarryDeleted}, base: CarryPending, status: CarryPending},
+			{item: CarryItem{Table: "core.practice_records", Kind: "email", Op: CarryDeleted,
+				RestoredColumns: []string{"body"}, Restored: []string{`{"ContactID":"restored-contact"}`}}, base: CarryPending, status: CarryPending},
+			{item: CarryItem{Table: "core.practice_records", Kind: "tag", Op: CarryAdded,
+				SavedColumns: []string{"body"}, Saved: []string{`{"ContactID":"saved-contact","Label":"said \\"yes\\""}`}}, base: CarryPending, status: CarryPending},
+			{item: CarryItem{Table: table, Op: CarryChanged, History: true, Mirror: true,
+				SavedColumns: []string{"contact_id"}, Saved: []string{"saved-contact"},
+				RestoredColumns: []string{"contact_id"}, Restored: []string{"restored-contact"}}, base: CarryPending, status: CarryPending},
+		}
+		protectPortableImportReservations(items)
+		for i := range items {
+			if items[i].status != CarryRefused || carryReady(&items[i], true) {
+				t.Fatalf("force could carry %s across a conflicting %s reservation", items[i].item.Table, table)
+			}
+		}
+	}
+}
+
+func TestCarryDocumentReservationConflictBlocksItsFileAndVersion(t *testing.T) {
+	evals := []carryEval{
+		{item: CarryItem{Table: "core.files", RecordID: "file-1"}, base: CarryPending, status: CarryPending},
+		{item: CarryItem{Table: "core.file_versions", RecordID: "version-1"}, base: CarryPending, status: CarryPending},
+		{item: CarryItem{Table: "core.portable_document_version_provenance", Op: CarryAdded, History: true, Mirror: true,
+			SavedColumns: []string{"file_id", "version_id"}, Saved: []string{"file-1", "version-1"}}, base: CarryConflict, status: CarryConflict},
+	}
+	protectPortableImportReservations(evals)
+	for i := range evals {
+		if evals[i].status != CarryRefused || carryReady(&evals[i], true) {
+			t.Fatalf("force could bring back %s without its verified import record", evals[i].item.Table)
+		}
+	}
+}
+
+func TestCarryMovedImportedFileRequiresEarlierVersionAndOriginalMatter(t *testing.T) {
+	evals := []carryEval{
+		{item: CarryItem{Key: "file", Table: "core.files", RecordID: "file-1", Op: CarryAdded,
+			SavedColumns: []string{"matter_id"}, Saved: []string{"existing-matter"}}, status: CarryPending},
+		{item: CarryItem{Key: "version-1", Table: "core.file_versions", RecordID: "version-1", Op: CarryAdded}, status: CarryPending},
+		{item: CarryItem{Key: "version-2", Table: "core.file_versions", RecordID: "version-2", Op: CarryAdded}, status: CarryPending},
+		{item: CarryItem{Table: "core.portable_document_provenance", History: true, Op: CarryAdded,
+			SavedColumns: []string{"file_id", "version_id", "matter_id"}, Saved: []string{"file-1", "version-2", "original-matter"}}},
+		{item: CarryItem{Table: "core.portable_document_version_provenance", History: true, Op: CarryAdded,
+			SavedColumns: []string{"file_id", "version_id"}, Saved: []string{"file-1", "version-1"}}},
+		{item: CarryItem{Key: "original-matter", Table: "core.practice_records", Kind: "matter", RecordID: "original-matter", Op: CarryAdded}, status: CarryPending},
+	}
+	selected := []*carryEval{&evals[0], &evals[2]}
+	seen := map[string]bool{"file": true, "version-2": true}
+	missing := carryNeedsMissing(selected, carryNeeds(evals), seen)
+	if !slices.Equal(missing, []string{"original-matter", "version-1"}) {
+		t.Fatalf("selecting the moved file must require the earlier version and original matter: %v", missing)
+	}
+}

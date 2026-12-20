@@ -59,6 +59,11 @@ const maxBackupUpload = 64 << 30
 // the core's admin check, scopes and audit log, and serves the supervisor the
 // file bytes it puts in each archive.
 type backups struct {
+	// Portable approvals may recover a missing outcome from staging, so they
+	// must wait until the journal has classified outgoing audit rows.
+	portableAuditReady atomic.Bool
+	initPortable       func(context.Context) error
+
 	copyOnDrain atomic.Bool
 	app         *App
 	url         string
@@ -1642,7 +1647,8 @@ func (b *backups) makeRestore(r *http.Request, p domain.Principal, reqID string,
 // this database, so the audit row is written first.
 func (b *backups) startRestore(ctx context.Context, p domain.Principal, src restoreSource) (supRestore, error) {
 	// The supervisor may have changed since a countdown was admitted.
-	if actor, _ := ctx.Value(restoreActorKey{}).(restoreActor); !actor.scheduledAt.IsZero() {
+	actor, _ := ctx.Value(restoreActorKey{}).(restoreActor)
+	if !actor.scheduledAt.IsZero() {
 		if err := b.requireRestoreLookup(ctx); err != nil {
 			return supRestore{}, err
 		}
@@ -1661,6 +1667,16 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 	a, _ := ctx.Value(restoreActorKey{}).(restoreActor)
 	a.by = string(p.UserID)
 	ctx = context.WithValue(ctx, restoreActorKey{}, a)
+	recordRefusal := func() {
+		// Countdown restores record their refusal in the scheduler.
+		if actor.scheduledAt.IsZero() {
+			actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), domain.RestoreAuditRetryLimit)
+			defer cancel()
+			if err := b.recordRestore(actx, p, src.entity(), "did_not_start", "Supervisor declined the restore."); err != nil {
+				log.Printf("backups: could not record immediate restore refusal: %v", err)
+			}
+		}
+	}
 	var rec supRestore
 	var err error
 	if src.backup != "" {
@@ -1678,10 +1694,14 @@ func (b *backups) startRestore(ctx context.Context, p domain.Principal, src rest
 			rec, err = got, nil
 		case lerr == nil && codedRestoreRefusal(err):
 			// The supervisor has confirmed that this request was never admitted.
+			recordRefusal()
 			return rec, err
 		default:
 			return rec, errUnsettled{err}
 		}
+	}
+	if err != nil {
+		recordRefusal()
 	}
 	if err == nil && src.backup == "" {
 		b.removeUpload(src.upload)

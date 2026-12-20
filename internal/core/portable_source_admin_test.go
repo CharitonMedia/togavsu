@@ -303,6 +303,40 @@ func TestPortableSourcePartialAuditRetry(t *testing.T) {
 	}
 }
 
+func TestCancelWaitsForIntakeRetry(t *testing.T) {
+	rh := newReviewHarness(t)
+	job := confirmReady(t, rh, syntheticArchive(t))
+	markerRead, resumeSave, cancelWaiting := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	unpause := sync.OnceFunc(func() { close(resumeSave) })
+	defer unpause()
+	sourceMarkerGate = func() {
+		close(markerRead)
+		<-resumeSave
+	}
+	restoreObserver := portableimport.SetUploadLockObserver(sync.OnceFunc(func() { close(cancelWaiting) }))
+	t.Cleanup(func() {
+		sourceMarkerGate = func() {}
+		restoreObserver()
+	})
+	saveDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() { saveDone <- rh.postForm(reviewOwnerA, sourcePath(job), sourceIntakeForm()) }()
+	<-markerRead
+	cancelDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		cancelDone <- rh.postForm(reviewOwnerA, dashboard.PortableReviewPath+"/"+job+"/cancel", url.Values{"csrf": {reviewCSRF}})
+	}()
+	select {
+	case <-cancelWaiting:
+	case rec := <-cancelDone:
+		unpause()
+		<-saveDone
+		t.Fatalf("cancellation did not wait for the intake retry: %s", rec.Header().Get("Location"))
+	}
+	unpause()
+	assertSafeRedirect(t, <-saveDone, "Independent evidence saved.")
+	assertSafeRedirect(t, <-cancelDone, "Review cancelled.")
+}
+
 func TestPortableSourceRaceAndRetention(t *testing.T) {
 	rh := newReviewHarness(t)
 	job := confirmReady(t, rh, syntheticArchive(t))

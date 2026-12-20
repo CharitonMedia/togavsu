@@ -44,6 +44,71 @@ func carryGuardDB(t *testing.T, name string, roles ...string) (PsqlCarry, func(s
 	return PsqlCarry{Bin: c.Bin, URL: url}, exec
 }
 
+func TestCarryPreservesRestoredIdentityWithHistoricalProvenance(t *testing.T) {
+	db, exec := carryGuardDB(t, "carry_test_portable_identity", "carry_test_portable_app")
+	exec(`CREATE ROLE carry_test_portable_app LOGIN NOSUPERUSER PASSWORD 'carry-test-portable';
+CREATE SCHEMA core AUTHORIZATION carry_test_portable_app;
+SET ROLE carry_test_portable_app;
+CREATE TABLE core.portable_contact_provenance (source_id text PRIMARY KEY, installation_id text NOT NULL);
+CREATE TABLE core.portable_document_provenance (source_id text PRIMARY KEY, installation_id text NOT NULL);
+CREATE TABLE core.portable_installation_identity (singleton boolean PRIMARY KEY, installation_id text NOT NULL,
+  provisional boolean NOT NULL DEFAULT false, registration_recovery boolean NOT NULL DEFAULT false,
+  legacy_candidate text NOT NULL DEFAULT '');
+INSERT INTO core.portable_contact_provenance VALUES ('new-contact', 'new-installation');
+RESET ROLE;`)
+	db.App = "carry_test_portable_app"
+	db.AppURL = carryRoleURL(t, db.URL, db.App, "carry-test-portable")
+	item := CarryItem{Key: "saved-document", Table: "core.portable_document_provenance", RecordID: "old-document", Op: CarryAdded,
+		KeyColumns: []string{"source_id"}, SavedColumns: []string{"source_id", "installation_id"}, Saved: []string{"old-document", "old-installation"}}
+	job := carryTestJobID()
+	if err := db.Apply(t.Context(), job, []CarryItem{item}, nil); err == nil || !strings.Contains(err.Error(), carryPortableIdentityPending) {
+		t.Fatalf("carry-over with no restored identity: %v", err)
+	}
+	exec(`INSERT INTO core.portable_installation_identity (singleton, installation_id, registration_recovery)
+VALUES (true, 'new-installation', true);`)
+	if err := db.Apply(t.Context(), job, []CarryItem{item}, nil); err == nil || !strings.Contains(err.Error(), carryPortableIdentityPending) {
+		t.Fatalf("carry-over before registration recovery: %v", err)
+	}
+	if got := carryQuery(t, db, "SELECT installation_id FROM core.portable_document_provenance"); len(got) != 0 {
+		t.Fatalf("carry-over inserted receipts before the restored identity was established: %v", got)
+	}
+	exec(`UPDATE core.portable_installation_identity
+SET registration_recovery = false, provisional = true, legacy_candidate = 'legacy-volume'`)
+	if err := db.Apply(t.Context(), job, []CarryItem{item}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := carryQuery(t, db, "SELECT installation_id FROM core.portable_document_provenance"); len(got) != 1 || got[0] != "old-installation" {
+		t.Fatalf("carry-over did not preserve the recorded provenance: %v", got)
+	}
+	if got := carryQuery(t, db, "SELECT installation_id FROM core.portable_installation_identity"); len(got) != 1 || got[0] != "new-installation" {
+		t.Fatalf("carry-over changed the restored identity: %v", got)
+	}
+	if got := carryQuery(t, db, "SELECT provisional::text || ':' || legacy_candidate FROM core.portable_installation_identity"); len(got) != 1 || got[0] != "false:legacy-volume" {
+		t.Fatalf("carry-over did not finalize the generated identity while retaining the legacy candidate: %v", got)
+	}
+}
+
+func TestCarryPortableAuditAsHistory(t *testing.T) {
+	db, exec := carryGuardDB(t, "carry_test_portable_audit", "carry_test_audit_app")
+	exec(`CREATE ROLE carry_test_audit_app LOGIN NOSUPERUSER PASSWORD 'carry-test-audit';
+CREATE SCHEMA core AUTHORIZATION carry_test_audit_app;
+SET ROLE carry_test_audit_app;
+CREATE TABLE core.audit_log (id text PRIMARY KEY, entity text NOT NULL);
+CREATE TABLE core.portable_recovered_audit (audit_id text PRIMARY KEY);
+RESET ROLE;`)
+	db.App = "carry_test_audit_app"
+	db.AppURL = carryRoleURL(t, db.URL, db.App, "carry-test-audit")
+	item := CarryItem{Key: "portable-binding", Table: "core.audit_log", RecordID: "binding-1",
+		Op: CarryAdded, History: true, KeyColumns: []string{"id"},
+		SavedColumns: []string{"id", "entity"}, Saved: []string{"binding-1", "portable_import_binding"}}
+	if err := db.Apply(t.Context(), carryTestJobID(), []CarryItem{item}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := carryQuery(t, db, "SELECT id FROM core.audit_log JOIN core.portable_recovered_audit ON audit_id = id"); len(got) != 1 || got[0] != "binding-1" {
+		t.Fatalf("portable audit was not preserved as history: %v", got)
+	}
+}
+
 // A module owns its schema and can put a trigger on its tables. The bring-back writes
 // to a module table in a session signed in as the module's role, so the trigger runs
 // with the module's rights and never as the superuser the supervisor connects as.

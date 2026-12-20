@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -195,12 +196,17 @@ type App struct {
 	portableDocumentApproval *portabledocumentapproval.Service
 	// portableCommit writes the stored new-contact approval. Approval stays a
 	// separate step and cannot commit.
-	portableCommit    *portablecommit.Service
-	stopAuditRecovery context.CancelFunc
-	auditRecoveryDone chan struct{}
-	stopDocs          context.CancelFunc
-	docsDone          chan struct{}
-	hold              *restoreHold
+	portableCommit         *portablecommit.Service
+	portableOverlap        *portableReviewAdmin
+	portableOverlapPrimary *portableimport.Repository
+	portableRuntime        atomic.Pointer[App]
+	portableParent         *App
+	portableCleanup        func(context.Context, time.Time) error
+	stopAuditRecovery      context.CancelFunc
+	auditRecoveryDone      chan struct{}
+	stopDocs               context.CancelFunc
+	docsDone               chan struct{}
+	hold                   *restoreHold
 	// bgMu orders starting the background workers against Close; bgClosed is set
 	// by Close so a hold released during shutdown starts nothing.
 	bgMu     sync.Mutex
@@ -492,38 +498,21 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	// The field key seals portable-import previews on the data volume. The
 	// review screen can approve eligible new contacts from that repository.
-	// Commit is a separate action for that stored approval. This does not add
-	// a schema migration.
-	staging, err := openPortableStaging(dataDir, cfg.Key)
-	if err != nil {
-		return fail(err)
-	}
-	app.portableStaging = staging
-	source, err := openPortableSource(staging, aud, users)
-	if err != nil {
-		return fail(err)
-	}
-	app.portableSource = source
-	contactApproval, err := openPortableApproval(staging, aud, users)
-	if err != nil {
-		return fail(err)
-	}
-	app.portableApproval = contactApproval
-	contactCommit, err := openPortableCommit(staging, contactApproval, app.Practice, store, aud)
-	if err != nil {
-		return fail(err)
-	}
-	app.portableCommit = contactCommit
+	// Commit is a separate action for that stored approval. The database stores
+	// the destination identity so restores keep the same provenance namespace.
+	app.backups = newBackups(app, cfg, dataDir, now)
 	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Matters, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)
 	}
 	app.docs = docs
-	documentApproval, err := openPortableDocumentApproval(staging, aud, users, docs.Files)
-	if err != nil {
-		return fail(err)
+	app.backups.initPortable = func(ctx context.Context) error {
+		return app.openPortableRuntime(ctx, store, dataDir, cfg.Key)
 	}
-	app.portableDocumentApproval = documentApproval
+	app.portableCleanup = func(ctx context.Context, cutoff time.Time) error {
+		_, err := portableimport.CleanupDirectory(ctx, filepath.Join(dataDir, portableImportDir), cfg.Key, cutoff, app.portableApprovalIntentsClosed)
+		return err
+	}
 	fin, err := openFinance(ctx, pool, aud, reg, store, users, app.Practice.Policy.Matters, docs.Files, app.Practice, app.principal, app.scopes, now, sysMail)
 	if err != nil {
 		return fail(err)
@@ -586,7 +575,6 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.providerURLs = cfg.ProviderURLs
-	app.backups = newBackups(app, cfg, dataDir, now)
 	app.routes()
 	files := cfg.HelpFiles
 	if files == nil {
@@ -729,18 +717,19 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 			// A restore swapped the database for a backup's: the restore audit rows
 			// written after that backup go back in before anything else runs.
 			initial, cancelInitial := context.WithTimeout(context.Background(), domain.RestoreAuditStartupLimit)
-			n, err := app.backups.recoverRestoreAudit(initial)
+			n, err := app.backups.recoverStartup(initial)
 			cancelInitial()
+			if n > 0 {
+				log.Printf("core: put back %d restore audit rows a restore dropped", n)
+			}
 			if err != nil {
-				log.Printf("core: retrying incomplete restore audit recovery: %v", err)
+				log.Printf("core: retrying incomplete restore startup: %v", err)
 				retryCtx, stop := context.WithCancel(context.Background())
 				app.stopAuditRecovery, app.auditRecoveryDone = stop, make(chan struct{})
 				go func() {
 					defer close(app.auditRecoveryDone)
 					app.backups.retryRestoreAudit(retryCtx, 5*time.Second)
 				}()
-			} else if n > 0 {
-				log.Printf("core: put back %d restore audit rows a restore dropped", n)
 			}
 			// Module events are pumped and their webhooks sent every five seconds.
 			if !cfg.NoBackground {

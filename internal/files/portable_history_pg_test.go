@@ -63,7 +63,9 @@ func TestPortableHistoryOrderedOriginalsAndReplay(t *testing.T) {
 	if err != nil || filed.File.Name != "Tender History.pdf" || filed.File.FolderID == nil || *filed.File.FolderID != folder.ID {
 		t.Fatalf("Doc Tender filing: %+v %v", filed, err)
 	}
-	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
+	restoredReq := req
+	restoredReq.Identity.InstallationID = "restored-installation"
+	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), restoredReq)
 	if err != nil {
 		t.Fatal(err)
 	}
