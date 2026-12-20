@@ -118,6 +118,7 @@ type Repository struct {
 	// abandonDocument records a terminal audit row for a pending document
 	// approval before that seal is discarded. A nil hook keeps the seal.
 	abandonDocument func(context.Context, Scope, DocumentApproval) error
+	abandonContact  func(context.Context, ContactApproval) error
 }
 
 type durableBody struct {
@@ -1246,12 +1247,14 @@ func scopeDirName(name string) bool {
 }
 
 func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time, historical Scope, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) (bool, bool, error) {
-	if blocked, err := r.keepUnauditedApproval(ctx, dir, historical, resolved, noOutstanding); err != nil || blocked {
-		return false, false, err
-	}
 	at, published := markerTime(dir)
 	if !published {
 		at, published = publishedTime(dir)
+	}
+	if !published || at.Before(cutoff) {
+		if blocked, err := r.keepUnauditedApproval(ctx, dir, historical, resolved, noOutstanding); err != nil || blocked {
+			return false, false, err
+		}
 	}
 	if published {
 		if at.Before(cutoff) {
@@ -1316,10 +1319,17 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 			return false, err
 		}
 	}
+	if r.abandonContact != nil && resolved == nil && noOutstanding == nil {
+		var err error
+		hasPendingContact, err = publishedApprovalExists(dir, fileContactApprovalPending)
+		if err != nil {
+			return false, err
+		}
+	}
 	if !hasContact && !hasDocument && !hasPendingContact {
 		return false, nil
 	}
-	if scope.Owner == "" || resolved == nil {
+	if scope.Owner == "" || resolved == nil && (hasContact || hasDocument || r.abandonContact == nil) {
 		return preserveUnknownApproval(ctx, noOutstanding)
 	}
 	body, ok, err := r.publishedBody(scope)
@@ -1343,7 +1353,19 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 		if err != nil || !found {
 			return true, err
 		}
-		if allowed, err := resolved(ctx, seal.IntentAuditID, seal.OutcomeAuditID); err != nil || !allowed {
+		if resolved != nil {
+			allowed, err := resolved(ctx, seal.IntentAuditID, seal.OutcomeAuditID)
+			if err != nil {
+				return true, err
+			}
+			if allowed {
+				continue
+			}
+		}
+		if file.name != fileContactApprovalPending || r.abandonContact == nil {
+			return true, nil
+		}
+		if err := r.abandonContact(ctx, seal); err != nil {
 			return true, err
 		}
 	}

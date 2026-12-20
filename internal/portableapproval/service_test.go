@@ -792,6 +792,53 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	}
 }
 
+func TestAbandonPendingContactApprovalAfterEvidenceChanges(t *testing.T) {
+	for _, action := range []string{"cancel", "expire"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := context.Background()
+			fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+			sel := fx.selection("c-ready")
+			revision, err := fx.approval.Revision(ctx, fx.admin, sel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sel.Revision = revision
+			t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+			portableimport.SetContactApprovalBarrier(func() error { return errors.New("stopped before publication") })
+			_, err = fx.approval.Approve(ctx, fx.admin, sel)
+			portableimport.SetContactApprovalBarrier(nil)
+			if err == nil || countField(t, fx, "approval_intent") != 1 {
+				t.Fatalf("approval did not leave an active intent: %v", err)
+			}
+			scope := portableimport.Scope{Owner: fx.install, Job: fx.job}
+			assoc, ok, err := fx.repo.Association(ctx, scope)
+			if err != nil || !ok {
+				t.Fatalf("association unavailable: %t, %v", ok, err)
+			}
+			if err := fx.repo.SaveEvidence(ctx, portableimport.Evidence{
+				FirmID: assoc.FirmID, Reference: assoc.EvidenceReference, Revision: "superseding-revision",
+				Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			unresolved := func(context.Context, string, string) (bool, error) { return false, nil }
+			if action == "cancel" {
+				if err := fx.repo.CancelWithApprovalHistory(ctx, scope, unresolved); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				result, err := fx.repo.CleanupHistorical(ctx, time.Now().Add(time.Hour), []portableimport.Scope{scope}, unresolved, nil)
+				if err != nil || result.RemovedJobs != 1 {
+					t.Fatalf("expired job was retained: %+v, %v", result, err)
+				}
+			}
+			if countField(t, fx, "approval_abandoned") != 1 || countField(t, fx, "approval_published") != 0 {
+				t.Fatal("cleanup did not close the pending approval as abandoned")
+			}
+		})
+	}
+}
+
 func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))

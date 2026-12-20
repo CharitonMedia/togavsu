@@ -180,7 +180,18 @@ func NewWithEvidence(repo *portableimport.Repository, users UserDirectory, contr
 	if contracts == nil {
 		contracts = installedContract{}
 	}
-	return &Service{repo: repo, users: users, gate: gate, contracts: contracts, recorder: recorder, installID: repo.InstallationID(), holdEvidence: holdEvidence}, nil
+	svc := &Service{repo: repo, users: users, gate: gate, contracts: contracts, recorder: recorder, installID: repo.InstallationID(), holdEvidence: holdEvidence}
+	repo.SetContactApprovalAbandon(func(ctx context.Context, approval portableimport.ContactApproval) error {
+		historical, err := svc.historicalApproval(ctx, approval)
+		if err != nil {
+			return err
+		}
+		if historical {
+			return portablesource.SettleHistoricalApproval(ctx, svc.recorder, approval.IntentAuditID, approval.OutcomeAuditID)
+		}
+		return svc.auditPhase(ctx, domain.Principal{}, portableimport.ApprovalPhaseAbandoned, approval)
+	})
+	return svc, nil
 }
 
 func (s *Service) lockEvidence(ctx context.Context, sel Selection) (func(), error) {

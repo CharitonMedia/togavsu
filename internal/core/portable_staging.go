@@ -155,7 +155,8 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 
 // Legacy registrations made before the first upload have no audited job to
 // identify their namespace. A resubmitted registration can prove ownership
-// by matching both the encrypted legacy record and an active publication.
+// by matching an active publication in the recorded legacy namespace. The
+// original staging files may be absent after a restore.
 func (a *portableReviewAdmin) recoverLegacyRegistration(ctx context.Context, profile *portableimport.Profile, evidence *portableimport.Evidence) error {
 	if a.app.Pool == nil {
 		return nil
@@ -167,42 +168,26 @@ func (a *portableReviewAdmin) recoverLegacyRegistration(ctx context.Context, pro
 	if err != nil || !recovery {
 		return err
 	}
-	legacy, err := a.repo().WithInstallationID(candidate)
-	if err != nil {
-		return err
-	}
 	var matched bool
 	if profile != nil {
 		proof := *profile
 		proof.FirmID = candidate
-		local, found, err := legacy.Profile(ctx, candidate, proof.ID)
+		entity, publication, err := portablesource.ProfileRegistrationAuditIDs(proof)
 		if err != nil {
 			return err
 		}
-		if found && local == proof {
-			entity, publication, err := portablesource.ProfileRegistrationAuditIDs(proof)
-			if err != nil {
-				return err
-			}
-			if err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
-				entity = 'portable_import_profile' AND field = 'registration_published'
-				AND entity_id = $1 AND id = $2)`, entity, publication).Scan(&matched); err != nil {
-				return err
-			}
+		if err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
+			entity = 'portable_import_profile' AND field = 'registration_published'
+			AND entity_id = $1 AND id = $2)`, entity, publication).Scan(&matched); err != nil {
+			return err
 		}
 	}
 	if !matched && evidence != nil {
 		proof := *evidence
 		proof.FirmID = candidate
-		local, found, err := legacy.Evidence(ctx, candidate, proof.Reference, proof.Revision)
+		matched, err = a.matchesLegacyEvidencePublication(ctx, proof)
 		if err != nil {
 			return err
-		}
-		if found && sameOverlapEvidence(proof, local) {
-			matched, err = a.matchesLegacyEvidencePublication(ctx, proof)
-			if err != nil {
-				return err
-			}
 		}
 	}
 	if !matched {

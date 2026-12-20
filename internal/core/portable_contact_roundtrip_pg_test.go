@@ -65,6 +65,12 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The backup can capture the pending recovery before the operator
+	// supplies proof. The audit must suffice even with a fresh volume.
+	reopened, err = openDatabasePortableStaging(ctx, f.app.Pool, t.TempDir(), f.cfg.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	app := &App{Pool: f.app.Pool, Audit: f.app.Audit, Users: f.app.Users, portableStaging: reopened}
 	source, err := openPortableSource(reopened, app.portableAudit(), app.Users)
 	if err != nil {
