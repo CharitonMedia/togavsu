@@ -550,15 +550,26 @@ func protectPortableImportReservations(evals []carryEval) {
 			e.reason = "The restored database already has a different portable import reservation."
 		}
 		if e.status != CarryApplied && e.status != CarryPending {
-			blocked[carryHistoryOf(e.item)] = true
+			col := carryMirrors[e.item.Table]
+			saved := carryRowVal(e.item.SavedColumns, e.item.Saved)
+			restored := carryRowVal(e.item.RestoredColumns, e.item.Restored)
+			live := carryRowVal(carryLiveColumns(e.item), e.live)
+			blocked[saved(col)] = true
+			blocked[restored(col)] = true
+			blocked[live(col)] = true
 			if e.item.Table == "core.portable_document_version_provenance" {
-				blocked[carryRowVal(e.item.SavedColumns, e.item.Saved)("file_id")] = true
+				blocked[saved("file_id")] = true
+				blocked[restored("file_id")] = true
+				blocked[live("file_id")] = true
 			}
 		}
 	}
+	delete(blocked, "")
 	for i := range evals {
 		e := &evals[i]
-		if portableImportRecord(e.item) && e.status != CarryApplied && blocked[e.item.RecordID] {
+		blockedRecord := portableImportRecord(e.item) && blocked[e.item.RecordID]
+		blockedDetail := e.item.Op == CarryDeleted && blocked[carryContactDetailOf(e.item)]
+		if e.status != CarryApplied && (blockedRecord || blockedDetail) {
 			e.base, e.status = CarryRefused, CarryRefused
 			e.reason = "This record cannot be brought back without replacing or losing its portable import reservation."
 		}
@@ -1100,6 +1111,12 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 	if len(added) == 0 {
 		return out
 	}
+	importedContacts := map[string]bool{}
+	for _, e := range evals {
+		if portableContactReceipt(e.item.Table) && e.item.Op != CarryDeleted {
+			importedContacts[carryHistoryOf(e.item)] = true
+		}
+	}
 	for i := range evals {
 		e := &evals[i]
 		if e.item.History || e.item.Op == CarryDeleted {
@@ -1116,6 +1133,13 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 				}
 				if v == ledgerID && d.item.Table == "core.trust_ledger" && !slices.Contains(out[d], e) {
 					out[d] = append(out[d], e)
+				}
+			}
+		}
+		if contactID := carryContactDetailOf(e.item); importedContacts[contactID] {
+			for _, contact := range added[contactID] {
+				if contact.item.Table == "core.practice_records" && contact.item.Kind == "contact" {
+					out[contact] = append(out[contact], e)
 				}
 			}
 		}
@@ -1152,6 +1176,27 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 		}
 	}
 	return out
+}
+
+func carryContactDetailOf(it CarryItem) string {
+	if it.Table != "core.practice_records" {
+		return ""
+	}
+	switch it.Kind {
+	case "email", "phone", "address", "tag":
+	default:
+		return ""
+	}
+	var detail struct{ ContactID string }
+	cols, row := it.SavedColumns, it.Saved
+	if it.Op == CarryDeleted {
+		cols, row = it.RestoredColumns, it.Restored
+	}
+	body := carryRowVal(cols, row)("body")
+	if json.Unmarshal([]byte(body), &detail) != nil {
+		return ""
+	}
+	return detail.ContactID
 }
 
 // carryPaymentNeeds keeps a flat-fee application or invoice transfer with its trust debit.

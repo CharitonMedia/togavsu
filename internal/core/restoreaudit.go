@@ -262,22 +262,11 @@ func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 // staging and approval before they can authorize an import.
 func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 	const marker = "legacy-portable-audit-classified"
+	// Legacy refusals only identify the backup, which can be reused by a
+	// different attempt. Treat every recorded start as a possible restore.
 	rows, err := b.app.Pool.QueryContext(ctx, `SELECT started.id, started.entity_id FROM core.audit_log started
 			WHERE started.entity = 'restore' AND started.field = 'started'
-			AND NOT EXISTS (
-				SELECT 1 FROM core.audit_log refused
-				WHERE refused.entity = 'restore' AND refused.field = 'did_not_start'
-				AND refused.entity_id = started.entity_id
-				AND (refused.created_at, refused.id) > (started.created_at, started.id)
-				AND NOT EXISTS (
-					SELECT 1 FROM core.audit_log retry
-					WHERE retry.entity = 'restore' AND retry.field = 'started'
-					AND retry.entity_id = started.entity_id
-					AND (retry.created_at, retry.id) > (started.created_at, started.id)
-					AND (retry.created_at, retry.id) < (refused.created_at, refused.id)
-				)
-			)
-		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1)`, marker)
+			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1)`, marker)
 	if err != nil {
 		return err
 	}
@@ -294,8 +283,8 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		return err
 	}
 	if len(starts) == 0 {
-		// If the old starts were all refused, persist that decision in future
-		// backups so a modern restore cannot restart legacy classification.
+		// Persist the decision in future backups so a modern restore cannot
+		// restart legacy classification.
 		_, err := b.app.Pool.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
 			VALUES ($1) ON CONFLICT DO NOTHING`, marker)
 		return err

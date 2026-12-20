@@ -107,7 +107,12 @@ func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, carryPR,
 			`contact	copy-1	{"ID":"copy-1"}	m1`,
 			`contact	original-1	{"ID":"original-1"}	m1`,
-			`contact	other-1	{"ID":"other-1"}	m1`),
+			`contact	other-1	{"ID":"other-1"}	m1`,
+			`email	email-1	{"ID":"email-1","ContactID":"original-1"}	m1`,
+			`phone	phone-1	{"ID":"phone-1","ContactID":"original-1"}	m1`,
+			`address	address-1	{"ID":"address-1","ContactID":"copy-1"}	m1`,
+			`tag	tag-1	{"ID":"tag-1","ContactID":"copy-1"}	m1`,
+			`email	email-2	{"ID":"email-2","ContactID":"other-1"}	m1`),
 		receiptTable: carryTable(receiptTable, []string{"job_id", "source_id"}, []string{"job_id", "source_id", "contact_id", "original_contact_id"},
 			"job-1\tsource-1\tcopy-1\toriginal-1"),
 		provenanceTable: carryTable(provenanceTable, []string{"source_id"}, []string{"source_id", "contact_id"},
@@ -131,6 +136,16 @@ func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 	if !slices.Contains(needs[copyContact], originalContact) {
 		t.Fatal("the copied contact can be selected without its original contact")
 	}
+	for id, details := range map[string][]string{"original-1": {"email-1", "phone-1"}, "copy-1": {"address-1", "tag-1"}} {
+		for _, detailID := range details {
+			if !slices.Contains(needs[contacts[id]], contacts[detailID]) {
+				t.Fatalf("imported contact %s can be selected without %s", id, detailID)
+			}
+		}
+	}
+	if slices.Contains(needs[contacts["other-1"]], contacts["email-2"]) {
+		t.Fatal("an unrelated contact requires its email")
+	}
 	for id, table := range map[string]string{"copy-1": receiptTable, "original-1": provenanceTable, "other-1": ""} {
 		contact := contacts[id]
 		if contact == nil {
@@ -151,12 +166,18 @@ func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
 	for _, table := range []string{"core.portable_contact_provenance", "core.portable_contact_duplicate"} {
 		items := []carryEval{
 			{item: CarryItem{Table: "core.practice_records", Kind: "contact", RecordID: "saved-contact"}, base: CarryPending, status: CarryPending},
-			{item: CarryItem{Table: table, Op: CarryAdded, History: true, Mirror: true,
-				SavedColumns: []string{"contact_id"}, Saved: []string{"saved-contact"}}, base: CarryConflict, status: CarryConflict},
+			{item: CarryItem{Table: "core.practice_records", Kind: "contact", RecordID: "restored-contact", Op: CarryDeleted}, base: CarryPending, status: CarryPending},
+			{item: CarryItem{Table: "core.practice_records", Kind: "email", Op: CarryDeleted,
+				RestoredColumns: []string{"body"}, Restored: []string{`{"ContactID":"restored-contact"}`}}, base: CarryPending, status: CarryPending},
+			{item: CarryItem{Table: table, Op: CarryChanged, History: true, Mirror: true,
+				SavedColumns: []string{"contact_id"}, Saved: []string{"saved-contact"},
+				RestoredColumns: []string{"contact_id"}, Restored: []string{"restored-contact"}}, base: CarryPending, status: CarryPending},
 		}
 		protectPortableImportReservations(items)
-		if items[0].status != CarryRefused || items[1].status != CarryRefused || carryReady(&items[0], true) || carryReady(&items[1], true) {
-			t.Fatalf("force would carry an imported contact or replace its live %s entry", table)
+		for i := range items {
+			if items[i].status != CarryRefused || carryReady(&items[i], true) {
+				t.Fatalf("force could carry %s across a conflicting %s reservation", items[i].item.Table, table)
+			}
 		}
 	}
 }
