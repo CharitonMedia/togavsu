@@ -242,7 +242,7 @@ func checkCaseCSVRecords(ctx context.Context, body []byte) error {
 			}
 			atFieldStart = true
 		case '\n':
-			recordBytes, separators = 0, 0
+			recordBytes, separators = int(0), int(0)
 			atFieldStart = true
 		default:
 			atFieldStart = false
