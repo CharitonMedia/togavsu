@@ -368,12 +368,16 @@ func samePortableHistory(row storedHistory, in PortableHistory) bool {
 }
 
 func (s *Service) loadPortableHistory(ctx context.Context, in PortableHistory) (storedHistory, bool, error) {
+	if err := s.requirePortableDocumentReservations(ctx); err != nil {
+		return storedHistory{}, false, err
+	}
 	var row storedHistory
-	err := s.st.row(ctx, `SELECT file_id, version_id, sha256, size_bytes, media_type, matter_id, folder_id, display_name, archive_sha256, source_version_id, source_version_number, created_by
+	var installationID string
+	err := s.st.row(ctx, `SELECT file_id, version_id, sha256, size_bytes, media_type, matter_id, folder_id, display_name, archive_sha256, source_version_id, source_version_number, created_by, installation_id
 		FROM portable_document_provenance
-		WHERE installation_id = ? AND source_system = ? AND dataset_id = ? AND source_file_id = ?`,
-		in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID,
-	).Scan(&row.fileID, &row.versionID, &row.sha, &row.size, &row.media, &row.matter, &row.folder, &row.name, &row.archive, &row.sourceVersion, &row.number, &row.createdBy)
+		WHERE source_system = ? AND dataset_id = ? AND source_file_id = ?`,
+		in.SourceSystem, in.DatasetID, in.SourceFileID,
+	).Scan(&row.fileID, &row.versionID, &row.sha, &row.size, &row.media, &row.matter, &row.folder, &row.name, &row.archive, &row.sourceVersion, &row.number, &row.createdBy, &installationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedHistory{}, false, nil
 	}
@@ -384,7 +388,7 @@ func (s *Service) loadPortableHistory(ctx context.Context, in PortableHistory) (
 		FROM portable_document_version_provenance
 		WHERE installation_id = ? AND source_system = ? AND dataset_id = ? AND source_file_id = ?
 		ORDER BY source_version_number`,
-		in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID)
+		installationID, in.SourceSystem, in.DatasetID, in.SourceFileID)
 	if err != nil {
 		return storedHistory{}, false, err
 	}

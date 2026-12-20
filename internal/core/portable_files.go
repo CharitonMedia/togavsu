@@ -67,6 +67,7 @@ import (
 // step creates receives its files in the same run, and a later upload of the
 // same dataset files into it.
 func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Principal, job string) (dashboard.PortableFilesResult, error) {
+	a = a.forJob(r.Context(), p, job)
 	if err := reviewAdmin(p); err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
@@ -97,13 +98,24 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	if page.Unavailable || page.Cancelled || !page.Staged || page.EvidenceState != dashboard.PortableEvidenceConfirmed {
 		return dashboard.PortableFilesResult{}, filesUnconfirmed()
 	}
+	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
+	if err != nil {
+		return dashboard.PortableFilesResult{}, err
+	}
+	defer releaseEvidence()
+	if cancelled, err := a.stagingCancelled(r.Context(), job); err != nil || cancelled {
+		return dashboard.PortableFilesResult{}, reviewUnavailable()
+	}
 	binding, bound, err := a.recallClosed(r.Context(), p, scope.Owner, scope.Job)
 	if err != nil || !bound {
 		return dashboard.PortableFilesResult{}, filesUnconfirmed()
 	}
+	if err := a.checkSourceEvidence(r.Context(), binding.ProfileID, binding.EvidenceReference, binding.EvidenceRevision); err != nil {
+		return dashboard.PortableFilesResult{}, filesUnconfirmed()
+	}
 	// Review and Recall take the repository's locks, so they run before the
 	// hold. Nothing after this point takes those locks again until unhold.
-	unhold, err := a.repo().HoldEvidenceAndScope(scope, binding.EvidenceReference)
+	unhold, err := a.repo().HoldOverlapEvidenceAndScope(scope, binding.EvidenceReference, a.overlapPeer())
 	if err != nil {
 		if errors.Is(err, portableimport.ErrNotPublished) {
 			return dashboard.PortableFilesResult{}, reviewUnavailable()
@@ -118,7 +130,8 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	if held.Cancelled {
 		return dashboard.PortableFilesResult{}, reviewFailure(portableimport.ErrCancelled)
 	}
-	if !heldImportCurrent(held, binding, scope) {
+	if !heldImportCurrent(held, binding, scope) ||
+		a.checkHeldCommitEvidence(r.Context(), binding.ProfileID, binding.EvidenceReference, binding.EvidenceRevision) != nil {
 		return dashboard.PortableFilesResult{}, filesUnconfirmed()
 	}
 	snapshot := held.Snapshot

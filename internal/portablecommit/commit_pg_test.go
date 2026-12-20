@@ -814,7 +814,7 @@ func openWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer, err := New(repo, approval, contacts, store, rec)
+	writer, err := New(repo, approval, contacts, store, rec, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

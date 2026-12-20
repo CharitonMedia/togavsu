@@ -153,17 +153,23 @@ type Grant struct {
 
 // Service approves selected ready contacts on a verified portable preview.
 type Service struct {
-	repo      *portableimport.Repository
-	users     UserDirectory
-	gate      portablesource.FirmGate
-	contracts ContractReader
-	recorder  Recorder
-	installID string
+	repo         *portableimport.Repository
+	users        UserDirectory
+	gate         portablesource.FirmGate
+	contracts    ContractReader
+	recorder     Recorder
+	installID    string
+	holdEvidence func(context.Context, Selection) (func(), error)
 }
 
 // New requires staging, a user directory, and audit. A nil contract reader
 // uses the installed contacts contract. A missing dependency is an error.
 func New(repo *portableimport.Repository, users UserDirectory, contracts ContractReader, recorder Recorder) (*Service, error) {
+	return NewWithEvidence(repo, users, contracts, recorder, nil)
+}
+
+// NewWithEvidence adds the installation's shared evidence check and exclusion.
+func NewWithEvidence(repo *portableimport.Repository, users UserDirectory, contracts ContractReader, recorder Recorder, holdEvidence func(context.Context, Selection) (func(), error)) (*Service, error) {
 	if repo == nil || users == nil || recorder == nil {
 		return nil, errors.New("portable contact approval requires staging, users, and audit")
 	}
@@ -174,7 +180,25 @@ func New(repo *portableimport.Repository, users UserDirectory, contracts Contrac
 	if contracts == nil {
 		contracts = installedContract{}
 	}
-	return &Service{repo: repo, users: users, gate: gate, contracts: contracts, recorder: recorder, installID: repo.InstallationID()}, nil
+	svc := &Service{repo: repo, users: users, gate: gate, contracts: contracts, recorder: recorder, installID: repo.InstallationID(), holdEvidence: holdEvidence}
+	repo.SetContactApprovalAbandon(func(ctx context.Context, approval portableimport.ContactApproval) error {
+		historical, err := svc.historicalApproval(ctx, approval)
+		if err != nil {
+			return err
+		}
+		if historical {
+			return portablesource.SettleHistoricalApproval(ctx, svc.recorder, approval.IntentAuditID, approval.OutcomeAuditID)
+		}
+		return svc.auditPhase(ctx, domain.Principal{}, portableimport.ApprovalPhaseAbandoned, approval)
+	})
+	return svc, nil
+}
+
+func (s *Service) lockEvidence(ctx context.Context, sel Selection) (func(), error) {
+	if s.holdEvidence == nil {
+		return func() {}, nil
+	}
+	return s.holdEvidence(ctx, sel)
 }
 
 // Recorder is the append-only audit log.
@@ -194,6 +218,14 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	if sel.FirmID != s.installID {
 		return Offer{}, ErrUnavailable
 	}
+	release, err := s.lockEvidence(ctx, sel)
+	if err != nil {
+		if errors.Is(err, ErrStale) && len(sel.SourceIDs) == 0 {
+			return s.storedOffer(ctx, sel)
+		}
+		return Offer{}, err
+	}
+	defer release()
 	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
 		if len(sel.SourceIDs) != 0 || (!errors.Is(err, ErrStale) && !errors.Is(err, ErrDenied)) {
@@ -204,6 +236,9 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 			return Offer{}, storedErr
 		}
 		return offer, nil
+	}
+	if err := s.ensureBindingPublished(ctx, bound.assoc); err != nil {
+		return Offer{}, err
 	}
 	offer, err := s.storedForDigest(ctx, sel, bound.digest)
 	if err != nil {
@@ -262,7 +297,7 @@ func (s *Service) storedOffer(ctx context.Context, sel Selection) (Offer, error)
 	if err != nil {
 		return Offer{}, lookupErr(err)
 	}
-	return offerFromStored(stored, state), nil
+	return s.activeStoredOffer(ctx, stored, state)
 }
 
 func (s *Service) storedForDigest(ctx context.Context, sel Selection, digest string) (Offer, error) {
@@ -270,7 +305,49 @@ func (s *Service) storedForDigest(ctx context.Context, sel Selection, digest str
 	if err != nil {
 		return Offer{}, lookupErr(err)
 	}
+	return s.activeStoredOffer(ctx, stored, state)
+}
+
+func (s *Service) activeStoredOffer(ctx context.Context, stored portableimport.ContactApproval, state string) (Offer, error) {
+	if state != portableimport.ContactApprovalNone {
+		historical, err := s.historicalApproval(ctx, stored)
+		if err != nil {
+			return Offer{}, err
+		}
+		if historical {
+			state = portableimport.ContactApprovalNone
+		}
+	}
 	return offerFromStored(stored, state), nil
+}
+
+func (s *Service) historicalApproval(ctx context.Context, stored portableimport.ContactApproval) (bool, error) {
+	outcome, err := s.recorder.Get(ctx, domain.ID(stored.OutcomeAuditID))
+	if err == nil && outcome.Field == "approval_abandoned" {
+		return true, nil
+	}
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return false, err
+	}
+	recorder, ok := s.recorder.(interface {
+		Historical(context.Context, domain.ID) (bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	for _, id := range []string{stored.IntentAuditID, stored.OutcomeAuditID} {
+		historical, err := recorder.Historical(ctx, domain.ID(id))
+		if historical || err != nil {
+			return historical, err
+		}
+	}
+	if _, err := s.recorder.Get(ctx, domain.ID(stored.IntentAuditID)); !errors.Is(err, repository.ErrNotFound) {
+		return false, err
+	}
+	if errors.Is(err, repository.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
 }
 
 func offerFromStored(stored portableimport.ContactApproval, state string) Offer {
@@ -295,6 +372,11 @@ func (s *Service) Revision(ctx context.Context, principal domain.Principal, sel 
 	if sel.FirmID != s.installID {
 		return "", ErrUnavailable
 	}
+	release, err := s.lockEvidence(ctx, sel)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return "", err
@@ -317,6 +399,11 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 	if sel.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
+	release, err := s.lockEvidence(ctx, sel)
+	if err != nil {
+		return Grant{}, err
+	}
+	defer release()
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return Grant{}, err
@@ -346,14 +433,27 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 	if sel.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
-	stored, ok, err := s.repo.RecoverContactApprovalOutcome(ctx, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, func(phase string, approval portableimport.ContactApproval) error {
-		return s.auditPhase(ctx, principal, phase, approval)
-	})
+	release, evidenceErr := s.lockEvidence(ctx, sel)
+	if evidenceErr != nil && !errors.Is(evidenceErr, ErrStale) {
+		return Grant{}, evidenceErr
+	}
+	if release != nil {
+		defer release()
+	}
+	// A stale selection can finish recording an earlier publication. A
+	// cancelled upload stops before recovery.
+	stored, ok, err := s.recoverPublishedOutcome(ctx, principal, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID})
+	if errors.Is(err, ErrStale) {
+		return Grant{}, ErrStale
+	}
 	if err != nil {
 		return Grant{}, lookupErr(err)
 	}
 	if !ok {
 		return Grant{}, Denial{Reason: ReasonUnverified}
+	}
+	if evidenceErr != nil {
+		return Grant{}, evidenceErr
 	}
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
@@ -374,6 +474,35 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 		}
 	}
 	return grantFrom(derived), nil
+}
+
+// RecoverPublishedOutcome records the outcome of an already sealed approval.
+// The caller verifies upload ownership. This method issues no commit grant.
+func (s *Service) RecoverPublishedOutcome(ctx context.Context, principal domain.Principal, scope portableimport.Scope) error {
+	if err := s.authorizeActor(ctx, principal); err != nil {
+		return err
+	}
+	if scope.Owner != s.installID {
+		return ErrUnavailable
+	}
+	_, _, err := s.recoverPublishedOutcome(ctx, principal, scope)
+	return err
+}
+
+func (s *Service) recoverPublishedOutcome(ctx context.Context, principal domain.Principal, scope portableimport.Scope) (portableimport.ContactApproval, bool, error) {
+	return s.repo.RecoverContactApprovalOutcome(ctx, scope, func(phase string, approval portableimport.ContactApproval) error {
+		historical, err := s.historicalApproval(ctx, approval)
+		if err != nil {
+			return err
+		}
+		if historical {
+			if err := portablesource.SettleHistoricalApproval(ctx, s.recorder, approval.IntentAuditID, approval.OutcomeAuditID); err != nil {
+				return err
+			}
+			return ErrStale
+		}
+		return s.auditPhase(ctx, principal, phase, approval)
+	})
 }
 
 // AuthorizeSelection checks the caller and the recorded approver again. It
@@ -425,6 +554,12 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 		return s.auditPhase(ctx, principal, phase, got)
 	}, authorize, func(pending portableimport.ContactApproval) (bool, error) {
 		return s.canAbandonPending(ctx, pending)
+	}, func(stored portableimport.ContactApproval) (bool, error) {
+		historical, err := s.historicalApproval(ctx, stored)
+		if err == nil && historical {
+			err = portablesource.SettleHistoricalApproval(ctx, s.recorder, stored.IntentAuditID, stored.OutcomeAuditID)
+		}
+		return historical, err
 	})
 	if err != nil {
 		return Grant{}, storeErr(err)
@@ -963,9 +1098,13 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 		principal = principalFromAudit(intent)
 		reason = intent.Reason
 	}
+	var intentLink string
+	if phase != portableimport.ApprovalPhaseIntent {
+		intentLink = approval.IntentAuditID
+	}
 	return s.record(ctx, principal, audit.Change{
 		ID: id, Entity: auditEntity, EntityID: entityID, Field: field,
-		New: trace, Reason: reason,
+		Old: intentLink, New: trace, Reason: reason,
 	})
 }
 
@@ -1054,14 +1193,20 @@ func (s *Service) ensureBindingPublished(ctx context.Context, assoc portableimpo
 }
 
 func (s *Service) record(ctx context.Context, principal domain.Principal, change audit.Change) error {
-	if _, err := s.recorder.Get(ctx, change.ID); err == nil {
+	check := func(row domain.AuditEntry) error {
+		if row.Entity != change.Entity || row.EntityID != change.EntityID || row.Field != change.Field {
+			return ErrConflict
+		}
 		return nil
+	}
+	if row, err := s.recorder.Get(ctx, change.ID); err == nil {
+		return check(row)
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return fmt.Errorf("portable contact approval audit failed: %w", err)
 	}
 	if _, err := s.recorder.Record(ctx, principal, change); err != nil {
-		if _, getErr := s.recorder.Get(ctx, change.ID); getErr == nil {
-			return nil
+		if row, getErr := s.recorder.Get(ctx, change.ID); getErr == nil {
+			return check(row)
 		}
 		return fmt.Errorf("portable contact approval audit failed: %w", err)
 	}

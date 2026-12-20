@@ -1,5 +1,5 @@
 -- +goose Up
--- portable-matter-mapping range 2460-2469, proposed for the integration lead.
+-- portable-matter-mapping range 2470-2479.
 -- One row is the stable mapping from one migrated source matter to the
 -- Togavsu matter that received it. A migration file import places a source
 -- document only in the matter its source matter id maps to here. A row is

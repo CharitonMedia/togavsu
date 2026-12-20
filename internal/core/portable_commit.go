@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
@@ -18,18 +17,39 @@ import (
 // openPortableCommit wires the new-contact writer to the same staging
 // repository, approval service, practice service, durable store, and audit log
 // the running core already opened. It does not add a schema migration.
-func openPortableCommit(repo *portableimport.Repository, approval *portableapproval.Service, contacts *practice.Service, durable *practice.Durable, aud *audit.Service) (*portablecommit.Service, error) {
-	if repo == nil || approval == nil || contacts == nil || durable == nil || aud == nil {
-		return nil, errors.New("portable contact commit requires staging, approval, contacts, and audit")
+func openPortableCommit(app *App, durable *practice.Durable) (*portablecommit.Service, error) {
+	review := &portableReviewAdmin{app: app}
+	evidence := &portablecommit.EvidencePolicy{
+		OwnsJob: func(ctx context.Context, principal domain.Principal, selection portableapproval.Selection) bool {
+			scope, ok := review.ownedScope(ctx, principal, selection.JobID)
+			return ok && scope.Owner == selection.FirmID && review.installOwned(scope)
+		},
+		Lock: func(ctx context.Context, selection portableapproval.Selection) (*portableimport.Repository, func(), error) {
+			if err := app.portableAudit().ready(); err != nil {
+				return nil, nil, err
+			}
+			release, err := review.lockOverlapEvidence(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := review.checkSourceEvidence(ctx, selection.ProfileID, selection.EvidenceReference, selection.EvidenceRevision); err != nil {
+				release()
+				return nil, nil, portableapproval.ErrStale
+			}
+			return review.overlapPeer(), release, nil
+		},
+		Check: func(ctx context.Context, selection portableapproval.Selection) error {
+			return review.checkHeldCommitEvidence(ctx, selection.ProfileID, selection.EvidenceReference, selection.EvidenceRevision)
+		},
 	}
-	return portablecommit.New(repo, approval, contacts, durable, aud)
+	return portablecommit.New(app.portableStaging, app.portableApproval, app.Practice, durable, app.portableAudit(), evidence)
 }
 
 func (a *portableReviewAdmin) commit() *portablecommit.Service {
 	if a == nil || a.app == nil {
 		return nil
 	}
-	return a.app.portableCommit
+	return a.app.portableOwner().portableCommit
 }
 
 // withContactCommit offers the separate commit action only when this process
@@ -52,6 +72,7 @@ func (a *portableReviewAdmin) withContactCommit(page dashboard.PortableReviewPag
 // revision must be that approval's revision. The selection comes from the
 // stored seal, not from the form. Approval remains a separate call.
 func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal, job string) (bool, error) {
+	a = a.forJob(r.Context(), p, job)
 	if err := reviewAdmin(p); err != nil {
 		return false, err
 	}
@@ -106,23 +127,80 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 	}
 	sel.SourceIDs = ids
 	sel.Revision = stored.Revision
-	result, err := a.commit().Commit(r.Context(), p, sel)
+	decision := portablecommit.RequireDuplicateDecision
+	switch r.PostFormValue("intent") {
+	case "commit_duplicates":
+		decision = portablecommit.CreateDuplicates
+	case "commit_new_only":
+		decision = portablecommit.ImportNewOnly
+	}
+	result, err := a.commit().CommitWithDuplicateDecision(r.Context(), p, sel, decision, r.PostFormValue("duplicate_snapshot"))
 	if err != nil {
 		return false, commitFailure(err)
 	}
 	return result.Repeated, nil
 }
 
+// Called under both evidence exclusions. A previous core can have finished
+// publishing while the commit was still acquiring those locks.
+func (a *portableReviewAdmin) checkHeldCommitEvidence(ctx context.Context, profileID, reference, revision string) error {
+	stale, peerPublished, err := a.overlapEvidenceHistory(ctx, reference, revision)
+	if err != nil || stale {
+		return portableapproval.ErrStale
+	}
+	evidence, ok, _, err := a.repo().HeldEvidence(reference, revision)
+	if err != nil || !ok || a.checkEvidencePublication(ctx, evidence, true) != nil ||
+		a.checkEvidenceProfile(ctx, profileID, evidence) != nil {
+		return portableapproval.ErrStale
+	}
+	peer := a.overlapPeer()
+	if peer == nil {
+		return nil
+	}
+	owned, err := a.hasPeerEvidenceAudit(ctx, peer.InstallationID(), reference)
+	if err != nil {
+		return portableapproval.ErrStale
+	}
+	if !owned {
+		return nil
+	}
+	other, found, current, err := peer.HeldEvidence(reference, revision)
+	if err != nil || (peerPublished && !found) {
+		return portableapproval.ErrStale
+	}
+	if current != "" && current != revision {
+		// An interrupted writer may have advanced the pointer before recording
+		// publication. Only a known superseded or outgoing peer pointer is safe to ignore.
+		superseded, onPeer, err := a.overlapEvidenceHistory(ctx, reference, current)
+		if err != nil {
+			return portableapproval.ErrStale
+		}
+		if !superseded || !onPeer {
+			recoverable, _, err := a.canRestoreEvidencePointer(ctx, peer.InstallationID(), reference, revision, current)
+			if err != nil || !recoverable || !found {
+				return portableapproval.ErrStale
+			}
+		}
+	}
+	if found && !sameOverlapEvidence(evidence, other) {
+		return portableapproval.ErrStale
+	}
+	return nil
+}
+
 func acceptedCommitForm(r *http.Request) bool {
-	if r.PostFormValue("intent") != "commit" {
+	if intent := r.PostFormValue("intent"); intent != "commit" && intent != "commit_duplicates" && intent != "commit_new_only" {
 		return false
 	}
 	for key := range r.PostForm {
 		switch key {
-		case "csrf", "intent", "revision":
+		case "csrf", "intent", "revision", "duplicate_snapshot":
 		default:
 			return false
 		}
+	}
+	if r.PostFormValue("intent") == "commit_duplicates" && r.PostFormValue("duplicate_snapshot") == "" {
+		return false
 	}
 	revision := r.PostFormValue("revision")
 	if revision == "" || strings.Contains(revision, "\x00") || len(revision) > 1<<8 {
@@ -136,6 +214,8 @@ func commitFailure(err error) error {
 		return err
 	}
 	switch {
+	case errors.Is(err, portablecommit.ErrDuplicateDecision):
+		return &domain.APIError{Code: domain.CodeConflict, Message: dashboard.PortableContactCommitDuplicateDecision}
 	case errors.Is(err, portableapproval.ErrStale):
 		return commitStale()
 	case errors.Is(err, portablecommit.ErrConflict), errors.Is(err, portableapproval.ErrConflict):

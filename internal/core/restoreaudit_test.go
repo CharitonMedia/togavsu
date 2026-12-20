@@ -88,6 +88,44 @@ func TestRestoreAuditWithNoFileDoesNothing(t *testing.T) {
 	}
 }
 
+func TestPortableStartupRetryDoesNotReplayCompletedAudit(t *testing.T) {
+	ctx := context.Background()
+	b := &backups{app: &App{Audit: newAuditService(t, audit.NewMemory(), time.Now())}, uploads: t.TempDir()}
+	blocked := errors.New("portable initialization blocked")
+	b.initPortable = func(context.Context) error { return blocked }
+	if _, err := b.recoverStartup(ctx); !errors.Is(err, blocked) {
+		t.Fatalf("first startup attempt: %v", err)
+	}
+	// Reading the audit path again would fail because it is now a directory.
+	if err := os.Mkdir(b.restoreAuditPath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.initPortable = func(context.Context) error { return nil }
+	if n, err := b.recoverStartup(ctx); err != nil || n != 0 {
+		t.Fatalf("portable retry replayed the audit: recovered=%d err=%v", n, err)
+	}
+}
+
+func TestLegacyCountdownRefusalOnlyClosesItsOwnStart(t *testing.T) {
+	at := time.Now()
+	actor := domain.ID("admin")
+	row := func(id, field string, when time.Time) domain.AuditEntry {
+		return domain.AuditEntry{Meta: domain.Meta{ID: domain.ID(id), CreatedAt: when}, EntityID: "backup", Field: field, ActorID: actor}
+	}
+	events := map[domain.ID]domain.AuditEntry{
+		"countdown": row("countdown", "schedule_requested", at),
+		"start":     row("start", "started", at.Add(time.Second)),
+		"refusal":   row("refusal", "did_not_start", at.Add(3*time.Second)),
+	}
+	if !refusedLegacyRestoreStarts(events)["start"] {
+		t.Fatal("the refused countdown was treated as a restore")
+	}
+	events["later"] = row("later", "schedule_requested", at.Add(2*time.Second))
+	if refusedLegacyRestoreStarts(events)["start"] {
+		t.Fatal("a later countdown refusal was attributed to the earlier start")
+	}
+}
+
 // A copy that can't be kept is owed, and no restore is set or starts until it is:
 // the restore would drop the only copy of that history with the database.
 func TestNoRestoreStartsWhileItsHistoryCopyIsOwed(t *testing.T) {

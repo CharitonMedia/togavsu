@@ -287,11 +287,14 @@ func samePortableOriginal(row storedOriginal, in PortableOriginal) bool {
 }
 
 func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal) (storedOriginal, bool, error) {
+	if err := s.requirePortableDocumentReservations(ctx); err != nil {
+		return storedOriginal{}, false, err
+	}
 	var row storedOriginal
 	err := s.st.row(ctx, `SELECT file_id, version_id, sha256, size_bytes, media_type, matter_id, folder_id, display_name, archive_sha256, source_version_id, created_by
 		FROM portable_document_provenance
-		WHERE installation_id = ? AND source_system = ? AND dataset_id = ? AND source_file_id = ?`,
-		in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID,
+		WHERE source_system = ? AND dataset_id = ? AND source_file_id = ?`,
+		in.SourceSystem, in.DatasetID, in.SourceFileID,
 	).Scan(&row.FileID, &row.VersionID, &row.SHA, &row.Size, &row.Media, &row.Matter, &row.Folder, &row.Name, &row.Archive, &row.SourceVersion, &row.CreatedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedOriginal{}, false, nil
@@ -300,6 +303,21 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 		return storedOriginal{}, false, err
 	}
 	return row, true, nil
+}
+
+// An upgrade can retain conflicting legacy reservations without installing the
+// unique index. Neither a replay nor a new import can use that ledger safely.
+func (s *Service) requirePortableDocumentReservations(ctx context.Context) error {
+	var unique bool
+	if err := s.st.row(ctx, `SELECT EXISTS (SELECT 1 FROM pg_index
+		WHERE indexrelid = to_regclass('core.portable_document_provenance_dataset_source')
+		AND indrelid = to_regclass('core.portable_document_provenance') AND indisunique AND indisvalid)`).Scan(&unique); err != nil {
+		return err
+	}
+	if !unique {
+		return ErrPortableConflict
+	}
+	return nil
 }
 
 // Doc Tender can change an unlocked name. The reviewed name stays in

@@ -2,18 +2,126 @@ package core
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 const commitContactName = "Synthetic Commit Person"
 const commitContactID = "cnt-commit-1"
+
+func TestSupersededPendingSourceConfirmationCanRefresh(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	job := stageCommitArchive(t, f.admin)
+	intake := sourceIntakeForm()
+	intake.Set("csrf", f.admin.csrf)
+	post := func(path string, form url.Values) resp {
+		return f.admin.do("POST", path, form, "X-CSRF-Token", "")
+	}
+	requireNotice := func(rec resp, notice string) {
+		t.Helper()
+		if rec.code != http.StatusSeeOther || !strings.Contains(rec.loc, url.QueryEscape(notice)) {
+			t.Fatalf("want %q, got %d %s", notice, rec.code, rec.loc)
+		}
+	}
+	old := sourceRevisionForm(f.admin.csrf, reviewRevision)
+	requireNotice(post(sourcePath(job), intake), "Independent evidence saved.")
+	requireNotice(post(reviewPath(job), old), "Evidence review recorded.")
+	interrupted := errors.New("interrupted source confirmation")
+	portableimport.SetRecoveryBarriers(func() error { return interrupted }, nil)
+	t.Cleanup(func() { portableimport.SetRecoveryBarriers(nil, nil) })
+	post(confirmPath(job), old)
+	portableimport.SetRecoveryBarriers(nil, nil)
+	if got := f.count(`SELECT count(*) FROM audit_log WHERE entity = 'portable_import_binding' AND field = 'source_association_intent'`); got != 1 {
+		t.Fatalf("interrupted confirmation recorded %d intents", got)
+	}
+	evidence := portableimport.Evidence{
+		FirmID: f.app.PortableStaging().InstallationID(), Reference: reviewEvidenceRef, Revision: reviewRevisionNext,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset, Payload: []byte(reviewNewerEvidence),
+	}
+	if err := f.app.PortableSource().RegisterEvidence(ctx, roundTripAdmin(f.adminID), evidence); err != nil {
+		t.Fatal(err)
+	}
+	retainedVolume := t.TempDir()
+	if err := os.CopyFS(retainedVolume, os.DirFS(filepath.Join(f.cfg.DataDir, portableImportDir))); err != nil {
+		t.Fatal(err)
+	}
+	requireNotice(post(confirmPath(job), old), dashboard.PortableSourceStale)
+	if got := f.count(`SELECT count(*) FROM audit_log WHERE entity = 'portable_import_binding' AND field = 'source_association_abandoned'`); got != 1 {
+		t.Fatalf("stale confirmation recorded %d abandonment outcomes", got)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		SELECT id FROM audit_log WHERE entity = 'portable_import_binding' AND field = 'source_association_abandoned'`); err != nil {
+		t.Fatal(err)
+	}
+	retainedRepo, err := portableimport.OpenRepositoryWithInstallationID(retainedVolume, f.cfg.Key, evidence.FirmID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredReview, err := openPortableReviewNamespace(f.app, f.app.Store, retainedRepo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.portableRuntime.Store(restoredReview.app)
+	requireNotice(post(confirmPath(job), old), dashboard.PortableSourceStale)
+	if got := f.count(`SELECT count(*) FROM audit_log JOIN portable_recovered_audit ON id = audit_id
+		WHERE entity = 'portable_import_binding' AND field = 'source_association_abandoned'`); got != 1 {
+		t.Fatalf("restored confirmation retained %d historical abandonment outcomes", got)
+	}
+	next := sourceRevisionForm(f.admin.csrf, reviewRevisionNext)
+	next.Set("evidence_payload", reviewNewerEvidence)
+	requireNotice(post(sourcePath(job), next), "Independent evidence saved.")
+	requireNotice(post(reviewPath(job), next), "Evidence review recorded.")
+	requireNotice(post(confirmPath(job), next), "Source evidence confirmed.")
+	// A restored legacy backup can also contain an unresolved operation from
+	// another installation. The published operation must not hide its namespace.
+	other, err := portableimport.NewInstallationID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherJob := stageCommitArchive(t, f.admin)
+	if _, err := f.app.Audit.Record(ctx, roundTripAdmin(f.adminID), audit.Change{
+		Entity: "portable_import_binding", EntityID: domain.ID(otherJob), Field: "source_association_intent",
+		New: "outcome=intent operation=legacy-interrupted firm=" + other + " job=" + otherJob + " profile=" + reviewProfileID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cancelledInstall, err := portableimport.NewInstallationID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelledJob := stageCommitArchive(t, f.admin)
+	if _, err := f.app.Audit.Record(ctx, roundTripAdmin(f.adminID), audit.Change{
+		Entity: "portable_import_binding", EntityID: domain.ID(cancelledJob), Field: "source_association_intent",
+		New: "outcome=intent operation=legacy-cancelled firm=" + cancelledInstall + " job=" + cancelledJob + " profile=" + reviewProfileID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requireNotice(post(dashboard.PortableReviewPath+"/"+cancelledJob+"/cancel", url.Values{"csrf": {f.admin.csrf}}), "Review cancelled.")
+	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openDatabasePortableStaging(ctx, f.app.Pool, t.TempDir(), f.cfg.Key)
+	if err != nil || reopened.InstallationID() != evidence.FirmID {
+		t.Fatalf("database-only restore did not recover the published installation: %v", err)
+	}
+	var retained bool
+	if err := f.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM portable_installation_alias WHERE installation_id = $1)`, other).Scan(&retained); err != nil || !retained {
+		t.Fatalf("database-only restore lost the unresolved installation: %v", err)
+	}
+}
 
 // TestPortableContactCommitProductionPost drives the review screen through the
 // running core: the session cookie, the form csrf field, and the production
@@ -140,7 +248,11 @@ func stageCommitArchive(t *testing.T, admin *client) string {
 
 func confirmCommitEvidence(t *testing.T, admin *client, job string) {
 	t.Helper()
-	intake := sourceIntakeForm()
+	confirmCommitEvidenceWithIntake(t, admin, job, sourceIntakeForm())
+}
+
+func confirmCommitEvidenceWithIntake(t *testing.T, admin *client, job string, intake url.Values) {
+	t.Helper()
 	intake.Set("csrf", admin.csrf)
 	steps := []struct {
 		path, notice string

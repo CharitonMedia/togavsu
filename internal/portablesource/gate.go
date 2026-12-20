@@ -2,12 +2,10 @@ package portablesource
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 // FirmGate reports whether a principal administers one destination firm.
@@ -32,18 +30,10 @@ func NewInstallGate(users UserDirectory, installID string) (FirmGate, error) {
 	if users == nil {
 		return nil, errors.New("portable source firm access requires a user directory")
 	}
-	if !validInstallID(installID) {
+	if !portableimport.ValidInstallationID(installID) {
 		return nil, errors.New("portable source firm access requires the installation identity")
 	}
 	return installGate{users: users, installID: installID}, nil
-}
-
-func validInstallID(id string) bool {
-	if strings.TrimSpace(id) != id {
-		return false
-	}
-	decoded, err := hex.DecodeString(id)
-	return err == nil && len(decoded) == sha256.Size>>1
 }
 
 // Allows checks the installation identity before looking up the administrator.

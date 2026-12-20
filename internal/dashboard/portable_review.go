@@ -118,6 +118,9 @@ const PortableContactCommitRejected = "This contact commit was refused."
 // does not match the approved facts.
 const PortableContactCommitConflict = "This contact commit conflicts with a stored contact."
 
+// PortableContactCommitDuplicateDecision asks the operator to review a repeat import.
+const PortableContactCommitDuplicateDecision = "Some approved contacts were already imported. Review the warning before continuing."
+
 // PortableFilesRejected means the file-import form or the archive was refused.
 // The text does not include a storage error.
 const PortableFilesRejected = "The migration file import was refused."
@@ -194,7 +197,11 @@ type PortableReviewPage struct {
 	// ContactCommit is true when a separate action may write the stored
 	// new-contact approval. CommitAllowed stays false: the preview itself
 	// still cannot commit.
-	ContactCommit bool
+	ContactCommit            bool
+	ContactDuplicateCount    int
+	ContactDuplicateSnapshot string
+	ContactHasNew            bool
+	ContactLastImportDate    string
 	// FilesImport is true when the confirmed upload's files may be imported
 	// into their mapped matters. The post is the only authorization; there is
 	// no per-file approval.

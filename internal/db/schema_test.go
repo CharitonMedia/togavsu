@@ -126,8 +126,8 @@ var laterRangeTables = map[string]bool{"practice_records": true, "core_file_shar
 	"invoice_autopay": true, "invoice_autopay_charges": true, "invoice_autopay_module_calls": true,
 	"invoice_autopay_module_events": true, "invoice_autopay_sync": true, "invoice_autopay_deposits": true,
 	"invoice_autopay_grant_payments": true, "invoice_autopay_transaction_payments": true,
-	"portable_contact_provenance": true, "portable_document_provenance": true, "portable_document_version_provenance": true,
-	"portable_matter_mapping": true}
+	"portable_contact_duplicate": true, "portable_contact_provenance": true, "portable_document_provenance": true, "portable_document_version_provenance": true,
+	"portable_installation_alias": true, "portable_installation_identity": true, "portable_matter_mapping": true, "portable_recovered_audit": true}
 
 func TestSchemaContract(t *testing.T) {
 	sqlText, err := SchemaSQL()
@@ -503,7 +503,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2440: "open-matter-access", 2441: "portable-contacts-commit", 2450: "portable-document-write", 2451: "portable-document-write", 2460: "portable-matter-mapping"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2440: "open-matter-access", 2441: "portable-contacts-commit", 2450: "portable-document-write", 2451: "portable-document-write", 2460: "portable-installation-identity", 2470: "portable-matter-mapping"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -514,7 +514,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 25 {
+	if len(want) != 0 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -1045,7 +1045,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440, 2441, 2450, 2451, 2460}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440, 2441, 2450, 2451, 2460, 2470}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
@@ -1169,6 +1169,58 @@ func TestContactProvenanceMigrationAllocationAndUpgrade(t *testing.T) {
 	}
 }
 
+func TestPortableIdentityMigrationPreservesLegacyAuditAndConflictingProvenance(t *testing.T) {
+	ctx := context.Background()
+	pool := openDB(t)
+	migrations, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prior []Migration
+	for _, migration := range migrations {
+		if migration.Version < 2460 {
+			prior = append(prior, migration)
+		}
+	}
+	spec := ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: prior}
+	if err := Apply(ctx, pool, spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.audit_log
+		(id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason)
+		VALUES ('restore-start', 1, 1, 'system', 'system', '', 'system', 'restore', 'backup', 'started', '', '', ''),
+		       ('outgoing-stage', 1, 1, 'system', 'system', '', 'system', 'portable_import_stage', 'job', 'state', '', 'staged', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_contact_provenance
+		(installation_id, source_system, dataset_id, entity, source_id, contact_id, projection_sha256, revision,
+		 job_id, profile_id, namespace, evidence_reference, evidence_revision, archive_digest, binding_audit_id,
+		 format_version, schema_sha256, table_version, created_at, created_by)
+		SELECT installation, 'legacy', 'dataset', 'contacts', 'source-contact', contact, 'projection', 'revision',
+		 'job', 'profile', 'namespace', 'evidence', 'revision', 'archive', 'binding', '1', 'schema', '1', 1, 'system'
+		FROM (VALUES ('old-volume', 'first-contact'), ('replacement-volume', 'second-contact')) AS copies(installation, contact)`); err != nil {
+		t.Fatal(err)
+	}
+	spec.Migrations = migrations
+	if err := Apply(ctx, pool, spec); err != nil {
+		t.Fatal(err)
+	}
+	var recovered bool
+	if err := pool.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = 'outgoing-stage'
+	)`).Scan(&recovered); err != nil || recovered {
+		t.Fatalf("a restore start falsely classified active audit: classified=%t err=%v", recovered, err)
+	}
+	var count int
+	var contactIndex, documentIndex bool
+	if err := pool.QueryRowContext(ctx, `SELECT count(*),
+		to_regclass('core.portable_contact_provenance_dataset_source') IS NOT NULL,
+		to_regclass('core.portable_document_provenance_dataset_source') IS NOT NULL
+		FROM core.portable_contact_provenance`).Scan(&count, &contactIndex, &documentIndex); err != nil || count != 2 || contactIndex || !documentIndex {
+		t.Fatalf("legacy reservations or index status changed: count=%d contact=%t document=%t err=%v", count, contactIndex, documentIndex, err)
+	}
+}
+
 func TestPortableDocumentVersionMigrationPreserves2450Rows(t *testing.T) {
 	ctx := context.Background()
 	plain := openPostgres(t, "")
@@ -1180,17 +1232,16 @@ func TestPortableDocumentVersionMigrationPreserves2450Rows(t *testing.T) {
 	// were not shipped yet either; applying them first would leave 2451 out
 	// of order.
 	var prior []Migration
-	found := false
+	var hasVersionHistory bool
 	for _, migration := range migrations {
+		if migration.Version < 2451 {
+			prior = append(prior, migration)
+		}
 		if migration.Version == 2451 {
-			found = true
+			hasVersionHistory = true
 		}
-		if migration.Version >= 2451 {
-			continue
-		}
-		prior = append(prior, migration)
 	}
-	if !found {
+	if !hasVersionHistory {
 		t.Fatal("2451 missing")
 	}
 	if err := Apply(ctx, plain, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: prior}); err != nil {
