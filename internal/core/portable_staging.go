@@ -311,7 +311,7 @@ const activePortableAudit = ` FROM core.audit_log
 func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary string) (confirmed, pending string, err error) {
 	rows, err := pool.QueryContext(ctx, `SELECT entity, entity_id, field, new_value`+activePortableAudit+`
 		((entity = 'portable_import_binding' AND field IN ('source_association_intent', 'source_association_published', 'source_association_abandoned'))
-		 OR (entity = 'portable_import_stage' AND field = 'state' AND new_value = 'staged'))`)
+		 OR (entity = 'portable_import_stage' AND field = 'state' AND new_value IN ('staged', 'cancelled')))`)
 	if err != nil {
 		return "", "", err
 	}
@@ -324,14 +324,18 @@ func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary 
 	}
 	var bindings []binding
 	terminal := make(map[operation]bool)
-	staged := make(map[string]bool)
+	staged, cancelled := make(map[string]bool), make(map[string]bool)
 	for rows.Next() {
 		var entity, id, field, value string
 		if err := rows.Scan(&entity, &id, &field, &value); err != nil {
 			return "", "", err
 		}
 		if entity == "portable_import_stage" {
-			staged[id] = true
+			if value == "cancelled" {
+				cancelled[id] = true
+			} else {
+				staged[id] = true
+			}
 			continue
 		}
 		_, tail, ok := strings.Cut(value, " firm=")
@@ -363,7 +367,7 @@ func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary 
 			confirmed = bound.installation
 			continue
 		}
-		if bound.field == "source_association_intent" && !terminal[bound.operation] {
+		if bound.field == "source_association_intent" && !cancelled[bound.job] && !terminal[bound.operation] {
 			unresolved[bound.installation] = true
 		}
 	}

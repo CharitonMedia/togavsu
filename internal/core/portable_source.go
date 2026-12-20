@@ -217,9 +217,7 @@ func (a portableAuditRecorder) SettleHistoricalApproval(ctx context.Context, int
 	if err != nil {
 		return false, err
 	}
-	if intent.Field != "approval_intent" || (outcome.Field != "approval_published" && outcome.Field != "approval_abandoned") ||
-		outcome.Entity != intent.Entity || outcome.EntityID != intent.EntityID || outcome.ActorID != intent.ActorID ||
-		(outcome.OldValue != string(intentID) && (outcome.OldValue != "" || approvalAuditRevision(intent.NewValue) != approvalAuditRevision(outcome.NewValue))) {
+	if !matchesApprovalOutcome(intent, outcome) {
 		return false, errors.New("historical approval outcome does not match the active intent")
 	}
 	const closureEntity, closureField = "portable_import_audit", "approval_restore_closed"
@@ -236,6 +234,12 @@ func (a portableAuditRecorder) SettleHistoricalApproval(ctx context.Context, int
 		Entity: closureEntity, EntityID: intentID, Field: closureField, New: string(outcomeID),
 	})
 	return err == nil, err
+}
+
+func matchesApprovalOutcome(intent, outcome domain.AuditEntry) bool {
+	return intent.Field == "approval_intent" && (outcome.Field == "approval_published" || outcome.Field == "approval_abandoned") &&
+		outcome.Entity == intent.Entity && outcome.EntityID == intent.EntityID && outcome.ActorID == intent.ActorID &&
+		(outcome.OldValue == string(intent.ID) || (outcome.OldValue == "" && approvalAuditRevision(intent.NewValue) == approvalAuditRevision(outcome.NewValue)))
 }
 
 func approvalAuditRevision(value string) string {

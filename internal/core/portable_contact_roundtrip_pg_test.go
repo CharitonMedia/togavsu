@@ -42,6 +42,45 @@ const (
 	roundTripOldStreet    = "1 Old Road"
 )
 
+func TestCancelRetainedApprovalWithActiveAbandonment(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	job := stageCommitArchive(t, f.admin)
+	confirmCommitEvidence(t, f.admin, job)
+	path := dashboard.PortableReviewPath + "/" + job
+	page := f.admin.must(http.StatusOK, "GET", path, nil)
+	// Model a retained published seal alongside the restored database's
+	// abandonment of the same operation.
+	super := f.superuser()
+	if _, err := super.ExecContext(ctx, `CREATE FUNCTION core.test_restore_abandoned_approval() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN NEW.field := 'approval_abandoned'; RETURN NEW; END $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := super.ExecContext(ctx, `CREATE TRIGGER test_restore_abandoned_approval BEFORE INSERT ON core.audit_log FOR EACH ROW
+		WHEN (NEW.entity = 'portable_contact_approval' AND NEW.field = 'approval_published')
+		EXECUTE FUNCTION core.test_restore_abandoned_approval()`); err != nil {
+		t.Fatal(err)
+	}
+	approveAllContacts(t, f.admin, job, page.body)
+	repo := f.app.PortableStaging()
+	scope := portableimport.Scope{Owner: repo.InstallationID(), Job: job}
+	seal, found, err := repo.ContactApproval(ctx, scope)
+	if err != nil || !found {
+		t.Fatalf("fixture did not retain an approval seal: %v", err)
+	}
+	outcome, err := f.app.Audit.Get(ctx, domain.ID(seal.OutcomeAuditID))
+	if err != nil || outcome.Field != "approval_abandoned" {
+		t.Fatalf("fixture did not record an active abandonment: %v", err)
+	}
+	cancel := f.admin.do("POST", path+"/cancel", url.Values{"csrf": {f.admin.csrf}}, "X-CSRF-Token", "")
+	if cancel.code != http.StatusSeeOther || !strings.Contains(cancel.loc, url.QueryEscape("Review cancelled.")) {
+		t.Fatalf("cancel with an active abandonment outcome: %d %s", cancel.code, cancel.loc)
+	}
+	if _, err := repo.Resume(ctx, scope); !errors.Is(err, portableimport.ErrCancelled) {
+		t.Fatalf("abandoned upload remained available: %v", err)
+	}
+}
+
 func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.NoBackground = true })
 	ctx := context.Background()

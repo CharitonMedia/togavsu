@@ -98,6 +98,18 @@ func TestSupersededPendingSourceConfirmationCanRefresh(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	cancelledInstall, err := portableimport.NewInstallationID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelledJob := stageCommitArchive(t, f.admin)
+	if _, err := f.app.Audit.Record(ctx, roundTripAdmin(f.adminID), audit.Change{
+		Entity: "portable_import_binding", EntityID: domain.ID(cancelledJob), Field: "source_association_intent",
+		New: "outcome=intent operation=legacy-cancelled firm=" + cancelledInstall + " job=" + cancelledJob + " profile=" + reviewProfileID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requireNotice(post(dashboard.PortableReviewPath+"/"+cancelledJob+"/cancel", url.Values{"csrf": {f.admin.csrf}}), "Review cancelled.")
 	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
 		t.Fatal(err)
 	}

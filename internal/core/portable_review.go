@@ -680,8 +680,7 @@ func (a *App) portableApprovalIntentResolved(ctx context.Context, intentID, outc
 	if errors.Is(err, repository.ErrNotFound) {
 		return audit.SettleHistoricalApproval(ctx, intent.ID, domain.ID(outcomeID))
 	}
-	return err == nil && intent.Field == "approval_intent" && outcome.Field == "approval_published" &&
-		intent.Entity == outcome.Entity && intent.EntityID == outcome.EntityID && intent.ActorID == outcome.ActorID, err
+	return err == nil && matchesApprovalOutcome(intent, outcome), err
 }
 
 func (a *App) portableApprovalIntentsClosed(ctx context.Context) (bool, error) {
