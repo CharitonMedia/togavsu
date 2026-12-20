@@ -123,12 +123,12 @@ func TestPGFilesTabShowsDocTenderFlags(t *testing.T) {
 }
 
 // TestPGFilePageShowsSummaryAndAttention: the file page names what failed, offers the
-// Doc Tender button the hook allows, carries the summary on the file's link, and is
-// not found for a reader outside the matter's wall.
+// Doc Tender button the hook allows, carries the summary on the file's link, opens
+// for any staff user on any matter, and answers not found for a bad id.
 func TestPGFilePageShowsSummaryAndAttention(t *testing.T) {
 	e := newEnv(t)
 	f := e.create(e.staff, NewFile{Name: "cut-off.pdf", MatterID: e.open}, "%PDF-1.7 trunc")
-	sealed := e.create(e.attorney, NewFile{Name: "sealed.txt", MatterID: e.walled}, "sealed")
+	other := e.create(e.attorney, NewFile{Name: "other.txt", MatterID: e.second}, "other")
 	who := e.attorney
 	viewer := func(_ context.Context, p domain.Principal, id domain.ID) (DocViewer, error) {
 		if p.UserID != who.UserID {
@@ -178,9 +178,9 @@ func TestPGFilePageShowsSummaryAndAttention(t *testing.T) {
 	if att, panel := strings.Index(body, ">Needs attention: Damaged file<"), strings.Index(body, `data-panel="file-summary"`); panel >= 0 && (att < 0 || att > panel) {
 		t.Fatal("the Needs attention warning is inside the hideable summary panel")
 	}
-	// Outside the wall the page is not found; a bad id is not found.
-	if code, _ := get(e.outsider, "/files/"+string(sealed.ID)); code != http.StatusNotFound {
-		t.Fatalf("outsider read a walled file page: %d", code)
+	// Any staff user opens a file page on any matter; a bad id is not found.
+	if code, _ := get(e.staff2, "/files/"+string(other.ID)); code != http.StatusOK {
+		t.Fatalf("second staff user file page on another matter: %d", code)
 	}
 	if code, _ := get(e.attorney, "/files/not-an-id"); code != http.StatusNotFound {
 		t.Fatalf("bad id: %d", code)

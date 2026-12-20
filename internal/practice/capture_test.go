@@ -401,30 +401,25 @@ func TestCaptureRepeatCreateDoesNotDuplicate(t *testing.T) {
 	}
 }
 
-func TestCaptureHidesWalledContact(t *testing.T) {
+func TestCaptureShowsContactOnAnyMatter(t *testing.T) {
 	f := newContactFixture(t)
 	ctx := context.Background()
-	hidden, err := f.svc.CreateContactWith(ctx, f.attorney, NewContact{
+	known, err := f.svc.CreateContactWith(ctx, f.attorney, NewContact{
 		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", MiddleName: "Q.", FamilyName: "Public"},
 		Email:   "jane.public@acme.example",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.AddParty(ctx, f.attorney, f.matter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
+	if _, err := f.svc.AddParty(ctx, f.attorney, f.matter.ID, PartyInput{ContactID: known.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
 	h := testHandler(t, f.svc)
-	_, staffBody := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
-	if strings.Contains(staffBody, string(hidden.ID)) {
-		t.Fatal("staff was shown the walled contact")
-	}
-	_, attyBody := postCapture(t, h, f.attorney, url.Values{"text": {signatureFixture}, "kind": {"person"}})
-	if !strings.Contains(attyBody, string(hidden.ID)) || !strings.Contains(attyBody, "was not changed") {
-		t.Fatal("attorney was not shown the contact inside the wall")
+	for _, p := range []domain.Principal{f.staff, f.attorney} {
+		_, body := postCapture(t, h, p, url.Values{"text": {signatureFixture}, "kind": {"person"}})
+		if !strings.Contains(body, string(known.ID)) || !strings.Contains(body, "was not changed") {
+			t.Fatalf("%v was not shown the existing contact", p.Roles)
+		}
 	}
 }
 
@@ -1243,36 +1238,6 @@ func TestCaptureSelectKeepsFiledSource(t *testing.T) {
 	h.captureMu.Unlock()
 }
 
-func TestCaptureRestoreDropsWalledDuplicate(t *testing.T) {
-	f := newContactFixture(t)
-	ctx := context.Background()
-	hidden, err := f.svc.CreateContactWith(ctx, f.attorney, NewContact{
-		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", MiddleName: "Q.", FamilyName: "Public"},
-		Email:   "jane.public@acme.example",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.AddParty(ctx, f.attorney, f.matter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
-		t.Fatal(err)
-	}
-	h := testHandler(t, f.svc)
-	code, body := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
-	if code != http.StatusOK || !strings.Contains(body, string(hidden.ID)) {
-		t.Fatal("the match was not shown before the wall")
-	}
-	capID := onlyCapture(t, h)
-	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	req := authReq(http.MethodGet, "/practice/contacts/new?capture="+url.QueryEscape(capID), nil, f.staff)
-	res := httptest.NewRecorder()
-	h.Routes().ServeHTTP(res, req)
-	if strings.Contains(res.Body.String(), string(hidden.ID)) {
-		t.Fatal("a restored review named a contact behind a wall")
-	}
-}
-
 func TestCaptureRestoreRechecksAttachedMatter(t *testing.T) {
 	f := newContactFixture(t)
 	ctx := context.Background()
@@ -1312,7 +1277,10 @@ func TestCaptureRestoreRechecksAttachedMatter(t *testing.T) {
 	if got := openCapture(t, h, f.staff, capID); !strings.Contains(got, "Estate of Vale") || !strings.Contains(got, "Jane") {
 		t.Fatal("an accessible attached matter did not restore")
 	}
-	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
+	// Closing the matter takes it out of the pickers, so it can no longer be attached.
+	closed := f.matter
+	closed.Status = StatusClosed
+	if err := f.db.UpdateMatter(ctx, closed); err != nil {
 		t.Fatal(err)
 	}
 	got := openCapture(t, h, f.staff, capID)
@@ -1346,7 +1314,7 @@ func TestCaptureRestoreRechecksAttachedMatter(t *testing.T) {
 	// A refused create posted with the now-revoked matter must not echo it either.
 	res = rejectedCreate()
 	if res.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("rejected create after the wall %d %s", res.Code, res.Body.String())
+		t.Fatalf("rejected create after the close %d %s", res.Code, res.Body.String())
 	}
 	for _, gone := range []string{"Estate of Vale", "<dt>matter</dt>", "<dt>role</dt>", `value="Estate of Vale"`} {
 		if strings.Contains(res.Body.String(), gone) {
@@ -1547,43 +1515,6 @@ func TestRejectedFiledUpdateRechecksAccess(t *testing.T) {
 	}
 	if _, still := h.captures[capID]; still {
 		t.Fatal("the refused review was kept")
-	}
-}
-
-func TestRejectedUpdateDropsAWalledContact(t *testing.T) {
-	f := newContactFixture(t)
-	ctx := context.Background()
-	hidden, err := f.svc.CreateContactWith(ctx, f.attorney, NewContact{
-		Contact: ContactInput{Kind: KindPerson, GivenName: "Jane", FamilyName: "Public"},
-		Email:   "jane.wall@acme.example",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.AddParty(ctx, f.attorney, f.matter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
-		t.Fatal(err)
-	}
-	h := testHandler(t, f.svc)
-	code, _ := postCapture(t, h, f.staff, url.Values{"text": {signatureFixture}, "kind": {"person"}})
-	if code != http.StatusOK {
-		t.Fatal(code)
-	}
-	capID := onlyCapture(t, h)
-	token, _ := csrf(t, h.Svc, f.staff, "/practice/contacts/new")
-	form := url.Values{"csrf": {token}, "kind": {"person"}, "capture": {capID}, "given_name": {"Jane"}, "ssn_ein": {"123-45-6789"}}
-	req := authReq(http.MethodPost, "/practice/contacts/"+string(hidden.ID)+"/from-capture", strings.NewReader(form.Encode()), f.staff)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
-	res := httptest.NewRecorder()
-	h.Routes().ServeHTTP(res, req)
-	if res.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("rejected update %d %s", res.Code, res.Body.String())
-	}
-	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(openCapture(t, h, f.staff, capID), string(hidden.ID)) {
-		t.Fatal("a rejected update restored a walled contact")
 	}
 }
 

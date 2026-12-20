@@ -20,7 +20,7 @@ import (
 type Idem func(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(ctx context.Context) (int, any, error)) (int, any, error)
 
 // Handler serves the calendar sync API (batch 3 PRD 6.7), its pages and the push
-// notice endpoint. Every action goes through the Engine, which applies roles and walls.
+// notice endpoint. Every action goes through the Engine, which applies roles.
 type Handler struct {
 	Sync      *Engine
 	Principal func(*http.Request) (domain.Principal, error)

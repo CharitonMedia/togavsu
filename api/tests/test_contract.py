@@ -69,7 +69,6 @@ from contract.policy import (
     notification_page,
     notification_recipient_decision,
     decide_module_permissions,
-    replace_matter_wall,
     manifest_contributions,
     module_id_slug,
     normalize_module_target,
@@ -158,7 +157,6 @@ REQUIRED_FEATURES = {
     "contact-channels",
     "matters",
     "matter-parties",
-    "matter-walls",
     "matter-close",
     "matter-reopen",
     "matter-markers",
@@ -545,56 +543,34 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(missing_scope["result"], "scope_denied")
         self.assertFalse(missing_scope["effects"])
         matter_id = "018f1a00-7b3c-7d4e-8a11-333333333333"
-        off_wall = mcp_tool_dispatch(
+        planted_matters = mcp_tool_dispatch(
             self.spec,
             {
                 "tool": "getMatter",
-                "arguments": {"path": {"matter_id": matter_id}, "on_wall": True},
+                "arguments": {"path": {"matter_id": matter_id}, "known_matters": [matter_id]},
                 "authorization": "Bearer secret",
                 "authorization_scheme": "Bearer",
                 "credential_valid": True,
                 "role": "admin",
                 "token_scopes": ["matters:read"],
-                "matter_walled": True,
-                "on_wall": False,
-                "matter_membership": {matter_id: False},
             },
         )
-        self.assertEqual(off_wall["result"], "forbidden")
-        self.assertFalse(off_wall["effects"])
-        off_wall_context = mcp_tool_dispatch(
-            self.spec,
-            {
-                "tool": "getMatter",
-                "arguments": {"path": {"matter_id": matter_id}},
-                "authorization": "Bearer secret",
-                "authorization_scheme": "Bearer",
-                "credential_valid": True,
-                "role": "staff",
-                "token_scopes": ["matters:read"],
-                "matter_walled": True,
-                "on_wall": False,
-                "matter_membership": {matter_id: False},
-            },
-        )
-        self.assertEqual(off_wall_context["result"], "not_found")
-        self.assertFalse(off_wall_context["effects"])
-        admin_off_wall = mcp_tool_dispatch(
-            self.spec,
-            {
-                "tool": "getMatter",
-                "arguments": {"path": {"matter_id": matter_id}},
-                "authorization": "Bearer secret",
-                "authorization_scheme": "Bearer",
-                "credential_valid": True,
-                "role": "admin",
-                "token_scopes": ["matters:read"],
-                "matter_walled": True,
-                "on_wall": False,
-                "matter_membership": {matter_id: False},
-            },
-        )
-        self.assertEqual(admin_off_wall["result"], "allowed")
+        self.assertEqual(planted_matters["result"], "forbidden")
+        self.assertFalse(planted_matters["effects"])
+        for role in ("staff", "attorney", "admin"):
+            firm_read = mcp_tool_dispatch(
+                self.spec,
+                {
+                    "tool": "getMatter",
+                    "arguments": {"path": {"matter_id": matter_id}},
+                    "authorization": "Bearer secret",
+                    "authorization_scheme": "Bearer",
+                    "credential_valid": True,
+                    "role": role,
+                    "token_scopes": ["matters:read"],
+                },
+            )
+            self.assertEqual(firm_read["result"], "allowed", role)
         module_denied = mcp_tool_dispatch(
             self.spec,
             {
@@ -795,9 +771,6 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(scan(current_approved_scopes=[])["effects"])
         self.assertEqual(scan(current_approved_scopes=["files:write"])["result"], "scope_denied")
         self.assertFalse(scan(current_approved_scopes=["files:write"])["effects"])
-        off_wall = scan(matter_walled=True, matter_membership={matter: False}, on_wall=False)
-        self.assertEqual(off_wall["result"], "not_found")
-        self.assertFalse(off_wall["effects"])
         payment_policy = self.spec["x-togavsu-module-delegation"]["noninteractive"]["payment_processor"]
         pay_module = {"registered": True, "module_id": "lawpay", "recipient_id": "lawpay", "approved_scopes": ["payments:write", "trust:write"]}
         operating_grant = processor_issuance(
@@ -957,7 +930,6 @@ class ContractTest(unittest.TestCase):
                 "assignment": "matter",
                 "matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333",
                 "expires_at": "2026-11-07T18:00:00Z",
-                "matter_walled": False,
                 "principal_matter_ids": ["018f1a00-7b3c-7d4e-8a11-333333333333"],
             },
         )
@@ -1115,16 +1087,16 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(set(operation["x-togavsu-access"]["roles"]), {"attorney"})
         self.assertIn("conflicts:decide", operation["x-togavsu-access"]["scopes"])
 
-    def test_search_is_staff_only_and_walled(self):
+    def test_search_is_firm_only(self):
         operation = self.spec["paths"]["/api/v1/search"]["get"]
         roles = set(operation["x-togavsu-access"]["roles"])
         self.assertNotIn("client", roles)
         self.assertNotIn("accountant", roles)
-        self.assertTrue(operation["x-togavsu-access"]["matter_wall"])
+        self.assertEqual(roles, {"admin", "attorney", "staff"})
 
-    def test_matter_reads_are_walled(self):
+    def test_matter_reads_take_includes(self):
         operation = self.spec["paths"]["/api/v1/matters/{matter_id}"]["get"]
-        self.assertTrue(operation["x-togavsu-access"]["matter_wall"])
+        self.assertEqual(operation["x-togavsu-access"]["access_inherits"], "matter")
         names = [_param_name(parameter) for parameter in operation["parameters"]]
         self.assertIn("include", names)
 
@@ -1226,7 +1198,7 @@ class ContractTest(unittest.TestCase):
                 )
             self.assertEqual(_scope_decision(scopes, ["trust:write"], "withdrawal"), "scope_denied")
 
-    def test_matter_wall_is_inherited_on_named_flows(self):
+    def test_matter_access_is_inherited_on_named_flows(self):
         expected = {
             "getMatter": "matter",
             "listMatter": "matter",
@@ -1246,113 +1218,39 @@ class ContractTest(unittest.TestCase):
         }
         for operation_id, inherits in expected.items():
             access = _operation(self.spec, operation_id)["x-togavsu-access"]
-            self.assertTrue(access["matter_wall"], operation_id)
             self.assertEqual(access["access_inherits"], inherits, operation_id)
-        put_wall = _operation(self.spec, "putMatterWall")
-        get_wall = _operation(self.spec, "getMatterWall")
-        self.assertTrue(put_wall["x-togavsu-access"]["matter_wall"])
-        self.assertTrue(get_wall["x-togavsu-access"]["matter_wall"])
-        self.assertEqual(put_wall["x-togavsu-access"]["access_inherits"], "matter")
-        self.assertEqual(get_wall["x-togavsu-access"]["access_inherits"], "matter")
-        self.assertEqual(put_wall["x-togavsu-access"]["authorize_before"], "any_mutation")
-        self.assertTrue(put_wall["x-togavsu-access"]["admin_bypasses_wall"])
-        current = {"matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333", "user_ids": ["018f1a00-7b3c-7d4e-8a11-222222222222"]}
-        off_wall = {
-            "role": "admin",
-            "matter_walled": True,
-            "on_wall": False,
-            "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"],
-            "current_wall": current,
-            "token_scopes": ["matters:write"],
-            "matter_id": current["matter_id"],
-        }
-        # No wall keeps out a signed-in admin, so an admin off the wall may replace it.
-        replaced = replace_matter_wall(put_wall, off_wall)
-        self.assertEqual(replaced["result"], "allowed")
-        self.assertTrue(replaced["mutated"])
-        self.assertEqual(replaced["event"], "matter.wall_changed")
-        delegated = replace_matter_wall(
-            put_wall,
-            {**off_wall, "viewer_role": "admin", "caller_module_id": "clock", "module_scopes": ["matters:write"]},
-        )
-        self.assertEqual(delegated["result"], "allowed")
-        self.assertTrue(delegated["mutated"])
-        for role in ("attorney", "staff", "accountant", "client"):
-            denied = replace_matter_wall(put_wall, {**off_wall, "role": role})
-            self.assertEqual(denied["result"], "forbidden", role)
-            self.assertFalse(denied["mutated"], role)
-            self.assertIsNone(denied["event"], role)
-            self.assertEqual(denied["wall"], current, role)
-        nobody = replace_matter_wall(
-            put_wall,
-            {**off_wall, "role": "module", "caller_module_id": "clock", "module_scopes": ["matters:write"]},
-        )
-        self.assertEqual(nobody["result"], "forbidden")
-        self.assertFalse(nobody["mutated"])
-        opened = replace_matter_wall(
-            put_wall,
-            {"role": "admin", "matter_walled": False, "on_wall": False, "user_ids": ["018f1a00-7b3c-7d4e-8a11-111111111111"], "token_scopes": ["matters:write"], "matter_id": current["matter_id"]},
-        )
-        self.assertEqual(opened["result"], "allowed")
-        self.assertTrue(opened["mutated"])
         nav = _operation(self.spec, "getNavContext")
-        self.assertTrue(nav["x-togavsu-access"]["matter_wall"])
-        self.assertTrue(nav["x-togavsu-access"]["admin_bypasses_wall"])
         self.assertEqual(nav["x-togavsu-access"]["badge_counts"]["filter_before"], "count")
-        for operation_id in ("getBillingWorklist", "widgetMyOpenMatters", "reportArAging", "search", "listEvents"):
-            access = _operation(self.spec, operation_id)["x-togavsu-access"]
-            self.assertTrue(access["matter_wall"], operation_id)
-            self.assertIsNot(access.get("admin_bypasses_wall"), False, operation_id)
-        for _method, _path, candidate in _ops(self.spec):
-            # No wall keeps out a signed-in admin, so no operation may say otherwise.
-            self.assertIsNot(candidate["x-togavsu-access"].get("admin_bypasses_wall"), False, candidate["operationId"])
         matter_a = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaaa"
         matter_b = "018f1a00-7b3c-7d4e-8a11-bbbbbbbbbbbb"
         contributions = [
-            {"badge": "active_matters", "count": 3, "matter_walled": True, "matter_id": matter_a, "required_scopes": ["matters:read"]},
-            {"badge": "active_matters", "count": 2, "matter_walled": False, "required_scopes": ["matters:read"]},
-            {"badge": "draft_invoices", "count": 4, "matter_walled": True, "matter_id": matter_b, "required_scopes": ["invoices:read"]},
-            {"badge": "draft_invoices", "count": 1, "matter_walled": False, "required_scopes": ["invoices:read"]},
+            {"badge": "active_matters", "count": 3, "matter_id": matter_a, "required_scopes": ["matters:read"]},
+            {"badge": "active_matters", "count": 2, "required_scopes": ["matters:read"]},
+            {"badge": "draft_invoices", "count": 4, "matter_id": matter_b, "required_scopes": ["invoices:read"]},
+            {"badge": "draft_invoices", "count": 1, "required_scopes": ["invoices:read"]},
         ]
-        off_wall_admin = authorized_badge_counts(nav, {"role": "admin", "on_wall": False, "scopes": ["matters:read", "invoices:read"]}, contributions)
-        self.assertEqual(off_wall_admin["badges"], {"active_matters": 5, "draft_invoices": 5})
-        off_wall_staff = authorized_badge_counts(nav, {"role": "staff", "on_wall": False, "scopes": ["matters:read", "invoices:read"]}, contributions)
-        self.assertEqual(off_wall_staff["badges"], {"active_matters": 2, "draft_invoices": 1})
-        both = {"role": "admin", "matter_membership": {matter_a: True, matter_b: True}, "scopes": ["matters:read", "invoices:read"]}
-        on_wall_admin = authorized_badge_counts(nav, both, contributions)
-        self.assertEqual(on_wall_admin["badges"], {"active_matters": 5, "draft_invoices": 5})
-        staff = authorized_badge_counts(nav, {"role": "staff", "matter_membership": {matter_a: True}, "scopes": ["matters:read"]}, contributions)
+        # Every firm user counts every matter's records; only scopes narrow the badges.
+        for role in ("admin", "attorney", "staff"):
+            badges = authorized_badge_counts(nav, {"role": role, "scopes": ["matters:read", "invoices:read"]}, contributions)
+            self.assertEqual(badges["badges"], {"active_matters": 5, "draft_invoices": 5}, role)
+        staff = authorized_badge_counts(nav, {"role": "staff", "scopes": ["matters:read"]}, contributions)
         self.assertEqual(staff["badges"], {"active_matters": 5})
-        self.assertEqual(nav["x-togavsu-access"]["badge_counts"]["membership"], "per_matter_id")
-        mixed_caller = {"role": "attorney", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["matters:read", "invoices:read"]}
-        mixed_badges = authorized_badge_counts(nav, mixed_caller, contributions)
-        self.assertEqual(mixed_badges["badges"], {"active_matters": 5, "draft_invoices": 1})
-        self.assertNotEqual(mixed_badges["badges"].get("draft_invoices"), 5)
-        lone_flag = authorized_badge_counts(nav, {"role": "attorney", "on_wall": True, "scopes": ["matters:read", "invoices:read"]}, contributions)
-        self.assertEqual(lone_flag["badges"], {"active_matters": 2, "draft_invoices": 1})
         history = _operation(self.spec, "listEvents")
         rows = [
-            {"id": "a", "matter_id": matter_a, "matter_walled": True, "summary": "allowed matter", "required_scopes": ["events:read"]},
-            {"id": "b", "matter_id": matter_b, "matter_walled": True, "summary": "denied matter", "required_scopes": ["events:read"]},
-            {"id": "firm", "matter_walled": False, "summary": "firm", "required_scopes": ["events:read"]},
+            {"id": "a", "matter_id": matter_a, "summary": "first matter", "required_scopes": ["events:read"]},
+            {"id": "b", "matter_id": matter_b, "summary": "second matter", "required_scopes": ["events:read"]},
+            {"id": "firm", "summary": "firm", "required_scopes": ["events:read"]},
         ]
-        admin = {"role": "admin", "matter_membership": {matter_a: False, matter_b: False}, "scopes": ["events:read"]}
-        self.assertEqual([row["id"] for row in inherited_history_rows(history, admin, rows)["rows"]], ["a", "b", "firm"])
-        self.assertEqual([row["id"] for row in matter_page(admin, rows, 10)["data"]], ["a", "b", "firm"])
-        caller = {"role": "attorney", "matter_membership": {matter_a: True, matter_b: False}, "scopes": ["events:read"]}
-        kept = inherited_history_rows(history, caller, rows)
-        self.assertEqual([row["id"] for row in kept["rows"]], ["a", "firm"])
-        self.assertNotIn("denied matter", str(kept))
-        page = matter_page(caller, rows, 1)
+        for role in ("admin", "attorney", "staff"):
+            caller = {"role": role, "scopes": ["events:read"]}
+            self.assertEqual([row["id"] for row in inherited_history_rows(history, caller, rows)["rows"]], ["a", "b", "firm"], role)
+            self.assertEqual([row["id"] for row in matter_page(caller, rows, 10)["data"]], ["a", "b", "firm"], role)
+        page = matter_page({"role": "staff", "scopes": ["events:read"]}, rows, 1)
         self.assertEqual([row["id"] for row in page["data"]], ["a"])
-        self.assertEqual(page["total"], 2)
+        self.assertEqual(page["total"], 3)
         self.assertEqual(page["next_cursor"], "more")
-        self.assertNotIn(matter_b, str(page))
-        self.assertNotIn("denied matter", str(page))
-        revoked = {**caller, "matter_membership": {matter_a: False, matter_b: False}}
-        self.assertEqual([row["id"] for row in inherited_history_rows(history, revoked, rows)["rows"]], ["firm"])
-        self.assertEqual([row["id"] for row in matter_page(revoked, rows, 10)["data"]], ["firm"])
-        self.assertIsNone(matter_page(revoked, rows, 10)["next_cursor"])
+        unscoped = {"role": "staff", "scopes": []}
+        self.assertEqual(inherited_history_rows(history, unscoped, rows)["rows"], [])
 
     def test_first_admin_enrolls_totp_before_a_session(self):
         setup = self.spec["paths"]["/api/v1/setup"]["post"]
@@ -1481,7 +1379,7 @@ class ContractTest(unittest.TestCase):
 
     def test_file_metadata_edit_respects_locks(self):
         operation = _operation(self.spec, "updateFileMetadata")
-        self.assertTrue(operation["x-togavsu-access"]["matter_wall"])
+        self.assertEqual(operation["x-togavsu-access"]["access_inherits"], "file")
         lock = operation["x-togavsu-access"]["person_lock"]
         self.assertEqual(lock["human_edit"], "allowed")
         self.assertEqual(lock["automated_actor"], "field_locked")
@@ -1791,8 +1689,9 @@ class ContractTest(unittest.TestCase):
         self.assertEqual((core_page["result"], core_page["route"], core_page["operation"], core_page["path"]), ("allowed", "deadlines", "listDeadline", "/deadlines"))
         filtered = copy.deepcopy(core_manifest)
         filtered["widgets"][1]["target"] = {"page": "/deadlines", "params": ["matter_id"]}
-        walled = open_widget_target(filtered, "deadlines", {**staff, "matter_walled": True, "on_wall": False}, {"matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333"})
-        self.assertEqual(walled["result"], "not_found")
+        any_matter = open_widget_target(filtered, "deadlines", {**staff}, {"matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333"})
+        self.assertEqual(any_matter["result"], "allowed")
+        self.assertEqual(any_matter["filters"], {"matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333"})
         filtered["widgets"][1]["target"] = {"page": "/ar_aging"}
         unauthorized = open_widget_target(filtered, "deadlines", {"role": "staff", "scopes": ["matters:read"]})
         self.assertEqual(unauthorized["result"], "forbidden")
@@ -2056,13 +1955,6 @@ class ContractTest(unittest.TestCase):
             include_views_decision(matter, {"role": "client", "approved_scopes": granted["token_scopes"], "include": ["matter-clock.targets"]}),
             "allowed",
         )
-        self.assertEqual(
-            include_views_decision(
-                matter,
-                {"role": "staff", "approved_scopes": granted["token_scopes"], "include": ["matter-clock.targets"], "matter_walled": True, "on_wall": False},
-            ),
-            "not_found",
-        )
         held = decide_module_permissions(
             {"id": "intake", "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": view_scope}]},
             [],
@@ -2088,7 +1980,6 @@ class ContractTest(unittest.TestCase):
             citation_fields.update(branch["properties"])
         self.assertEqual(citation_fields, {"page", "timestamp"})
         operation = _operation(self.spec, "getDocTenderResult")
-        self.assertTrue(operation["x-togavsu-access"]["matter_wall"])
         self.assertEqual(operation["x-togavsu-access"]["access_inherits"], "file")
         self.assertIn("doc_tender:read", operation["x-togavsu-access"]["scopes"])
         self.assertEqual(_schema_name(operation["responses"]["200"]), "DocTenderResult")
@@ -2123,7 +2014,7 @@ class ContractTest(unittest.TestCase):
             with self.assertRaises(Exception):
                 validator.validate({field: value})
 
-    def test_file_writes_use_the_file_wall(self):
+    def test_file_writes_use_the_file_access(self):
         for operation_id in (
             "renameFile",
             "moveFile",
@@ -2146,15 +2037,14 @@ class ContractTest(unittest.TestCase):
             denied = [case for case in access["access_cases"] if case["role"] == "staff" and case.get("attorney_only")]
             self.assertEqual(denied[0]["result"], "not_found", operation_id)
 
-    def test_batches_and_context_tokens_reject_walled_matters(self):
+    def test_batches_and_context_tokens_reject_missing_matters(self):
         for operation_id in ("bulkCustomFieldValue", "bulkEvent"):
             access = _operation(self.spec, operation_id)["x-togavsu-access"]
-            self.assertTrue(access["matter_wall"], operation_id)
+            self.assertEqual(access["access_inherits"], "matter", operation_id)
             self.assertEqual(access["batch_authorization"], "all_or_nothing")
             self.assertEqual(access["inaccessible_result"], "not_found")
             self.assertIn("not_found", _operation(self.spec, operation_id)["x-togavsu-error-codes"])
         token = _operation(self.spec, "createModuleContextToken")
-        self.assertTrue(token["x-togavsu-access"]["matter_wall"])
         self.assertEqual(token["x-togavsu-access"]["access_inherits"], "matter")
         self.assertIn("not_found", token["description"])
 
@@ -2296,7 +2186,7 @@ class ContractTest(unittest.TestCase):
         invoice_write.validate(item)
         with self.assertRaises(Exception):
             invoice_write.validate({**item, "total_cents": "9500"})
-        staff = {"role": "staff", "token_scopes": ["invoices:write"], "matter_walled": True, "on_wall": True, "matter_membership": {matter: True}}
+        staff = {"role": "staff", "token_scopes": ["invoices:write"]}
         store = {"invoices": [], "events": [], "idempotency": {}}
         for channel in ("http", "mcp"):
             first = bulk_invoice_apply(store, operation, {**staff, "channel": channel, "idempotency_key": "inv-1", "items": [item]})
@@ -2321,20 +2211,14 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(rejected["result"], "batch_rejected")
         self.assertEqual(rejected["events"], [])
         self.assertEqual(len(store["invoices"]), 1)
-        walled = bulk_invoice_apply(store, operation, {**staff, "on_wall": False, "matter_membership": {matter: False}, "idempotency_key": "inv-3", "items": [{**item, "matter_walled": True}]})
-        self.assertEqual(walled["result"], "not_found")
-        self.assertFalse(walled["written"])
-        self.assertEqual(len(store["invoices"]), 1)
         other_matter = "018f1a00-7b3c-7d4e-8a11-222222222222"
         mixed_items = [item, {**item, "number": "2026-0008", "matter_id": other_matter}]
-        mixed = bulk_invoice_apply(
-            store,
-            operation,
-            {**staff, "on_wall": True, "matter_membership": {matter: True, other_matter: False}, "idempotency_key": "mixed-wall", "items": mixed_items},
-        )
-        self.assertEqual(mixed["result"], "not_found")
-        self.assertFalse(mixed["written"])
-        self.assertEqual(mixed["events"], [])
+        # Staff reach every matter, so a batch across two matters writes both invoices.
+        across = {"invoices": [], "events": [], "idempotency": {}}
+        two_matters = bulk_invoice_apply(across, operation, {**staff, "idempotency_key": "two-matters", "items": mixed_items})
+        self.assertEqual(two_matters["result"], "allowed")
+        self.assertTrue(two_matters["written"])
+        self.assertEqual(len(across["invoices"]), 2)
         self.assertEqual(len(store["invoices"]), 1)
         self.assertEqual(store["events"], ["invoice.created"])
         for role in ("accountant", "client"):
@@ -2356,7 +2240,7 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(mixed["written"])
         self.assertEqual(len(store["invoices"]), 1)
         self.assertEqual(store["events"], ["invoice.created"])
-        privileged = {"role": "attorney", "token_scopes": ["invoices:write", "invoices:send", "payments:write"], "matter_walled": True, "on_wall": True, "matter_membership": {matter: True}}
+        privileged = {"role": "attorney", "token_scopes": ["invoices:write", "invoices:send", "payments:write"]}
         for label, extra in (("sent", sent), ("paid", paid), ("void", voided), ("write-off", written_off)):
             allowed = bulk_invoice_apply(store, operation, {**privileged, "idempotency_key": "attorney-" + label, "items": [extra]})
             self.assertEqual(allowed["result"], "allowed", label)
@@ -2365,7 +2249,7 @@ class ContractTest(unittest.TestCase):
         missing_send = bulk_invoice_apply(
             store,
             operation,
-            {"role": "attorney", "token_scopes": ["invoices:write"], "matter_walled": True, "on_wall": True, "idempotency_key": "no-send", "items": [sent]},
+            {"role": "attorney", "token_scopes": ["invoices:write"], "idempotency_key": "no-send", "items": [sent]},
         )
         self.assertEqual(missing_send["result"], "scope_denied")
         self.assertFalse(missing_send["written"])
@@ -2386,7 +2270,7 @@ class ContractTest(unittest.TestCase):
             operation = _operation(self.spec, operation_id)
             names = [_param_name(parameter) for parameter in operation["parameters"]]
             self.assertIn("include", names, operation_id)
-            self.assertTrue(operation["x-togavsu-access"]["matter_wall"], operation_id)
+            self.assertEqual(operation["x-togavsu-access"]["access_inherits"], "matter", operation_id)
             self.assertEqual(
                 operation["x-togavsu-access"]["include_scope_pattern"],
                 "views:{module_id}.{view}:read",
@@ -2453,19 +2337,16 @@ class ContractTest(unittest.TestCase):
         self.assertIn("version", flag["properties"])
         self.assertNotIn("version", flag["required"])
 
-    def test_ical_feeds_are_owner_bound_and_wall_filtered(self):
+    def test_ical_feeds_are_owner_bound(self):
         for operation_id in ("listIcalFeed", "getIcalFeed", "createIcalFeed", "revokeIcalFeed", "downloadIcal"):
             access = _operation(self.spec, operation_id)["x-togavsu-access"]
-            self.assertTrue(access["matter_wall"], operation_id)
+            self.assertEqual(access["access_inherits"], "matter", operation_id)
             self.assertEqual(access["feed_owner"], "self_or_admin", operation_id)
-            self.assertEqual(access["download_filter"], "omit_events_on_walled_matters", operation_id)
+            self.assertNotIn("download_filter", access, operation_id)
             cases = {(case.get("action"), case.get("role"), case.get("owner"), case.get("result")) for case in access["access_cases"]}
             self.assertIn(("read", "staff", "other_user", "not_found"), cases)
             self.assertIn(("create", "staff", "firm", "forbidden"), cases)
             self.assertIn(("create", "admin", "firm", "allowed"), cases)
-        download = _operation(self.spec, "downloadIcal")
-        omitted = [case for case in download["x-togavsu-access"]["access_cases"] if case.get("event_on_walled_matter")]
-        self.assertEqual(omitted[0]["result"], "omitted")
 
     def test_client_invoice_hides_internal_notes_and_history(self):
         from jsonschema import Draft202012Validator
@@ -2558,7 +2439,7 @@ class ContractTest(unittest.TestCase):
                 "created_at",
             ):
                 self.assertNotIn(hidden, projected, hidden)
-            recorded = project_record(operation, {"role": "client", "on_wall": True}, staff_invoice)
+            recorded = project_record(operation, {"role": "client"}, staff_invoice)
             self.assertEqual(recorded["record"], projected, operation_id)
         listed = _operation(self.spec, "listInvoice")
         self.assertEqual(listed["x-togavsu-access"]["client_csv_columns"], allow)
@@ -2577,7 +2458,7 @@ class ContractTest(unittest.TestCase):
             "internal_notes": "do not share",
             "future_staff_field": "hidden",
         }
-        history_projected = project_record(history_operation, {"role": "client", "on_wall": True}, history_row)
+        history_projected = project_record(history_operation, {"role": "client"}, history_row)
         self.assertEqual(set(history_projected["record"]), {"at", "actor_kind", "field"})
         self.assertNotIn("old_value", history_projected["record"])
 
@@ -2688,43 +2569,38 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(operation["x-togavsu-access"]["external_effects"], ["provider_invocation", "log_write"])
         self.assertEqual(operation["x-togavsu-access"]["authorize_before"], "external_effect")
         matter = "018f1a00-7b3c-7d4e-8a11-111111111111"
-        allowed_call = {"role": "staff", "token_scopes": ["ai:use"], "matter_id": matter, "matter_walled": True, "on_wall": True}
+        allowed_call = {"role": "staff", "token_scopes": ["ai:use"], "matter_id": matter}
         for channel in ("http", "mcp"):
             allowed = external_effect_decision(operation, {**allowed_call, "channel": channel})
             self.assertEqual(allowed["result"], "allowed", channel)
             self.assertTrue(allowed["provider_invoked"], channel)
             self.assertTrue(allowed["log_written"], channel)
-            for role in ("staff", "attorney"):
-                denied = external_effect_decision(operation, {**allowed_call, "channel": channel, "on_wall": False, "role": role})
-                self.assertEqual(denied["result"], "not_found", (channel, role))
-                self.assertFalse(denied["provider_invoked"], (channel, role))
-                self.assertFalse(denied["log_written"], (channel, role))
-                self.assertFalse(denied["mutated"], (channel, role))
-            admin = external_effect_decision(operation, {**allowed_call, "channel": channel, "on_wall": False, "role": "admin"})
-            self.assertEqual(admin["result"], "allowed", channel)
-            self.assertTrue(admin["provider_invoked"], channel)
+            for role in ("attorney", "admin"):
+                firm = external_effect_decision(operation, {**allowed_call, "channel": channel, "role": role})
+                self.assertEqual(firm["result"], "allowed", (channel, role))
+                self.assertTrue(firm["provider_invoked"], (channel, role))
         firmwide = external_effect_decision(operation, {"role": "staff", "token_scopes": ["ai:use"]})
         self.assertEqual(firmwide["result"], "allowed")
         self.assertTrue(firmwide["provider_invoked"])
         move = _operation(self.spec, "createStorageMove")
         copied = external_effect_decision(
             move,
-            {"role": "admin", "token_scopes": ["files:write"], "scope": "matter", "matter_id": matter, "matter_walled": True, "on_wall": False},
+            {"role": "admin", "token_scopes": ["files:write"], "scope": "matter", "matter_id": matter},
         )
-        # Storage moves are admin-only, and no wall keeps out a signed-in admin.
+        # Storage moves are admin-only.
         self.assertEqual(copied["result"], "allowed")
         self.assertTrue(copied["effects"]["byte_copy"])
         self.assertTrue(copied["mutated"])
         confirm = _operation(self.spec, "confirmStorageMove")
         deleted = external_effect_decision(
             confirm,
-            {"role": "admin", "token_scopes": ["files:write"], "matter_id": matter, "matter_walled": True, "on_wall": False},
+            {"role": "admin", "token_scopes": ["files:write"], "matter_id": matter},
         )
         self.assertEqual(deleted["result"], "allowed")
         self.assertTrue(deleted["effects"]["byte_delete"])
         staff_move = external_effect_decision(
             move,
-            {"role": "staff", "token_scopes": ["files:write"], "scope": "matter", "matter_id": matter, "matter_walled": True, "on_wall": False},
+            {"role": "staff", "token_scopes": ["files:write"], "scope": "matter", "matter_id": matter},
         )
         self.assertEqual(staff_move["result"], "forbidden")
         self.assertFalse(staff_move["effects"]["byte_copy"])
@@ -2735,7 +2611,7 @@ class ContractTest(unittest.TestCase):
             if not operation_names_matter(self.spec, path, candidate):
                 continue
             access = candidate["x-togavsu-access"]
-            if not access.get("matter_wall") or access.get("effect_order") != "authorize_before_external_effect":
+            if access.get("effect_order") != "authorize_before_external_effect":
                 missing.append(candidate["operationId"])
         self.assertEqual(missing, [])
         incomplete = dict(row)
@@ -2745,7 +2621,6 @@ class ContractTest(unittest.TestCase):
 
     def test_module_delegation_does_not_escalate_the_viewer(self):
         policy = self.spec["x-togavsu-module-delegation"]
-        self.assertFalse(policy["scope_bypasses_wall"])
         self.assertFalse(policy["scope_bypasses_viewer_role"])
         self.assertFalse(policy["grants_admin"])
         self.assertEqual(policy["context_header"], "X-Togavsu-Context-Token")
@@ -2882,12 +2757,11 @@ class ContractTest(unittest.TestCase):
         for operation_id in ("downloadBackup", "getHelpGuidePdf", "getHelpGuide", "getLlmsTxt", "putFileChunk"):
             self.assertNotIn(operation_id, names, operation_id)
         calls = [
-            ({"role": "client", "shared": True, "attorney_only": False, "on_wall": True}, "highlighted"),
-            ({"role": "staff", "shared": True, "attorney_only": False, "on_wall": True}, "audited"),
-            ({"role": "client", "shared": False, "attorney_only": False, "on_wall": True}, "not_found"),
-            ({"role": "staff", "shared": True, "attorney_only": True, "on_wall": True}, "not_found"),
-            ({"role": "attorney", "shared": True, "attorney_only": True, "on_wall": True}, "audited"),
-            ({"role": "staff", "shared": True, "attorney_only": False, "matter_walled": True, "on_wall": False}, "not_found"),
+            ({"role": "client", "shared": True, "attorney_only": False}, "highlighted"),
+            ({"role": "staff", "shared": True, "attorney_only": False}, "audited"),
+            ({"role": "client", "shared": False, "attorney_only": False}, "not_found"),
+            ({"role": "staff", "shared": True, "attorney_only": True}, "not_found"),
+            ({"role": "attorney", "shared": True, "attorney_only": True}, "audited"),
         ]
         for _method, path, operation in found:
             confirm = operation["x-togavsu-access"].get("quarantine_confirmation_input")
@@ -2925,7 +2799,6 @@ class ContractTest(unittest.TestCase):
                 "library": False,
                 "record": False,
                 "matter_id": matter,
-                "matter_walled": False,
             }
             row.update(extra)
             return row
@@ -2935,7 +2808,7 @@ class ContractTest(unittest.TestCase):
         ordinary = stored(None, id="018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa3", name="pleading.pdf")
         absent = {key: value for key, value in stored(None, id="018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa4").items() if key != "financial_classification"}
         for row in (receipt, invoice, ordinary, absent):
-            _component_validator(self.spec, "File").validate({key: value for key, value in row.items() if key != "matter_walled"})
+            _component_validator(self.spec, "File").validate(row)
         download = _operation(self.spec, "downloadFileVersion")
         get_file = _operation(self.spec, "getFile")
         invoice_pdf = _operation(self.spec, "getInvoicePdf")
@@ -2947,9 +2820,7 @@ class ContractTest(unittest.TestCase):
                 "token_scopes": ["files:read"] if operation["operationId"] != "getInvoicePdf" else ["invoices:read"],
                 "file_id": None if record is None else record.get("id"),
                 "stored_file": record,
-                "matter_walled": False,
                 "attorney_only": False,
-                "on_wall": True,
                 "confirm": True,
                 "quarantined": False,
                 "shared": True,
@@ -2979,24 +2850,21 @@ class ContractTest(unittest.TestCase):
             "file_id": ordinary["id"],
             "stored_file": ordinary,
             "financial_classification": "receipt",
-            "matter_walled": False,
             "confirm": True,
             "quarantined": False,
         }
         self.assertEqual(file_download_decision(download, forged), "not_found")
         self.assertFalse(operation_authorization(self.spec, download, forged)["effects"])
-        walled = {**receipt, "matter_walled": True}
-        wall_call = {
+        # The accountant reads a receipt on any matter.
+        receipt_call = {
             "role": "accountant",
             "token_scopes": ["files:read"],
             "file_id": receipt["id"],
-            "stored_file": walled,
-            "matter_membership": {matter: False},
+            "stored_file": {**receipt},
             "confirm": True,
             "quarantined": False,
         }
-        self.assertEqual(file_download_decision(download, wall_call), "not_found")
-        self.assertEqual(operation_authorization(self.spec, get_file, wall_call)["result"], "not_found")
+        self.assertEqual(operation_authorization(self.spec, get_file, receipt_call)["result"], "allowed")
         hidden = {**receipt, "attorney_only": True}
         hidden_call = {
             "role": "accountant",
@@ -3004,7 +2872,6 @@ class ContractTest(unittest.TestCase):
             "file_id": receipt["id"],
             "stored_file": hidden,
             "attorney_only": False,
-            "matter_walled": False,
             "confirm": True,
             "quarantined": False,
         }
@@ -3015,8 +2882,8 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(invoice_auth["result"], "allowed")
         self.assertTrue(invoice_auth["effects"])
         visible = accountant_file_rows(
-            {"role": "accountant", "matter_membership": {matter: False}},
-            [receipt, invoice, ordinary, absent, hidden, walled],
+            {"role": "accountant"},
+            [receipt, invoice, ordinary, absent, hidden],
         )
         self.assertEqual([row["id"] for row in visible], [receipt["id"], invoice["id"]])
         self.assertEqual([row["id"] for row in accountant_file_rows({"role": "staff"}, [ordinary, receipt])], [ordinary["id"], receipt["id"]])
@@ -3032,7 +2899,6 @@ class ContractTest(unittest.TestCase):
                     "role": extra.pop("role", "accountant"),
                     "token_scopes": extra.pop("token_scopes", ["files:read"]),
                     "stored_file": record,
-                    "matter_walled": False,
                     "confirm": True,
                     "arguments": {
                         "path": {
@@ -3057,7 +2923,7 @@ class ContractTest(unittest.TestCase):
         staff_read = opened("getFile", ordinary, role="staff")
         self.assertEqual(staff_read["result"], "allowed")
         self.assertTrue(staff_read["effects"])
-        pdf = opened("getInvoicePdf", None, token_scopes=["invoices:read"], matter_id=matter, matter_walled=False)
+        pdf = opened("getInvoicePdf", None, token_scopes=["invoices:read"], matter_id=matter)
         self.assertEqual(pdf["result"], "allowed")
         self.assertTrue(pdf["effects"])
 
@@ -3404,13 +3270,12 @@ class ContractTest(unittest.TestCase):
             },
         }
         cases = [
-            ({"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": False, "matter_walled": False}, "allowed", False, False),
-            ({"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": False, "below_zero": True, **trust_ok, **compensation}, "allowed", True, True),
-            ({"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": True, "matter_walled": False}, "scope_denied", False, False),
-            ({"role": "attorney", "token_scopes": ["trust:withdraw"], "trust_linked": True, "matter_walled": False}, "scope_denied", False, False),
-            ({"role": "staff", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": False}, "forbidden", False, False),
-            ({"role": "accountant", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": False, "matter_walled": False}, "forbidden", False, False),
-            ({"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": True, "on_wall": False}, "not_found", False, False),
+            ({"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": False}, "allowed", False, False),
+            ({"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "below_zero": True, **trust_ok, **compensation}, "allowed", True, True),
+            ({"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": True}, "scope_denied", False, False),
+            ({"role": "attorney", "token_scopes": ["trust:withdraw"], "trust_linked": True}, "scope_denied", False, False),
+            ({"role": "staff", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True}, "forbidden", False, False),
+            ({"role": "accountant", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": False}, "forbidden", False, False),
         ]
         for call, result, ledger, flag in cases:
             decision = payment_reversal_decision(reverse, call)
@@ -3425,7 +3290,7 @@ class ContractTest(unittest.TestCase):
                 self.assertTrue(decision["amount_unchanged"])
         trust = payment_reversal_decision(
             reverse,
-            {"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": False, "below_zero": True, **trust_ok, **compensation},
+            {"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "below_zero": True, **trust_ok, **compensation},
         )
         self.assertTrue(trust["ledger_append_only"])
         self.assertFalse(trust["original_trust_edited"])
@@ -3442,7 +3307,7 @@ class ContractTest(unittest.TestCase):
             _component_validator(self.spec, "TrustEntryWrite").validate(write_row)
         incomplete = payment_reversal_decision(
             reverse,
-            {"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": False, **trust_ok},
+            {"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, **trust_ok},
         )
         self.assertEqual(incomplete["result"], "validation_failed")
         self.assertFalse(incomplete["ledger_mutated"])
@@ -3452,7 +3317,6 @@ class ContractTest(unittest.TestCase):
                 "role": "attorney",
                 "token_scopes": ["payments:write", "trust:withdraw"],
                 "trust_linked": True,
-                "matter_walled": False,
                 **trust_ok,
                 **compensation,
                 "original_entry": {"id": compensation["trust_entry_id"], "entry_type": "transfer_to_operating", "amount_cents": 1500},
@@ -3470,7 +3334,6 @@ class ContractTest(unittest.TestCase):
                 "role": "attorney",
                 "token_scopes": ["payments:write", "trust:withdraw"],
                 "trust_linked": True,
-                "matter_walled": False,
                 **trust_ok,
                 **compensation,
                 "amount_cents": 400,
@@ -3486,7 +3349,6 @@ class ContractTest(unittest.TestCase):
                 "role": "attorney",
                 "token_scopes": ["payments:write", "trust:withdraw"],
                 "trust_linked": True,
-                "matter_walled": False,
                 **trust_ok,
                 **compensation,
                 "amount_cents": 0,
@@ -3502,7 +3364,6 @@ class ContractTest(unittest.TestCase):
                 "role": "attorney",
                 "token_scopes": ["payments:write", "trust:withdraw"],
                 "trust_linked": True,
-                "matter_walled": False,
                 **trust_ok,
                 **compensation,
                 "existing_reversal": trust["trust_entry"],
@@ -3514,14 +3375,14 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(again["trust_entry"], trust["trust_entry"])
         mismatched = payment_reversal_decision(
             reverse,
-            {"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "matter_walled": False, "reversal_account_id": "018f1a00-7b3c-7d4e-8a11-aaaaaaa00002", **trust_ok},
+            {"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "reversal_account_id": "018f1a00-7b3c-7d4e-8a11-aaaaaaa00002", **trust_ok},
         )
         self.assertEqual(mismatched["result"], "forbidden")
         self.assertFalse(mismatched["payment_mutated"])
         self.assertFalse(mismatched["ledger_mutated"])
         operating = payment_reversal_decision(
             reverse,
-            {"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": False, "matter_walled": False},
+            {"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": False},
         )
         self.assertFalse(operating["ledger_mutated"])
         create = _operation(self.spec, "createPayment")
@@ -3534,7 +3395,6 @@ class ContractTest(unittest.TestCase):
             (create, {"role": "staff", "token_scopes": ["payments:write"], "destination": "trust", "status": "pending", **trust_ok}, "allowed", False),
             (create, {"role": "staff", "token_scopes": ["payments:write"], "destination": "trust", **trust_ok}, "allowed", False),
             (bulk, {"role": "staff", "token_scopes": ["payments:write"], "trust_accounts": accounts, "firm_id": "firm-1", "items": [{"destination": "trust", "trust_account_id": account}]}, "allowed", False),
-            (create, {"role": "staff", "token_scopes": ["payments:write", "trust:write"], "destination": "trust", "status": "completed", "matter_walled": True, "on_wall": False}, "not_found", False),
             (status, {"role": "staff", "token_scopes": ["payments:write"], "destination": "trust", "status": "completed", "trust_already_posted": False}, "scope_denied", False),
             (status, {"role": "staff", "token_scopes": ["payments:write", "trust:write"], "destination": "trust", "status": "completed", "trust_already_posted": False, **trust_ok}, "allowed", True),
             (status, {"role": "staff", "token_scopes": ["payments:write"], "destination": "trust", "status": "completed", "trust_already_posted": True, **trust_ok}, "allowed", False),
@@ -3601,7 +3461,6 @@ class ContractTest(unittest.TestCase):
             "trust_account_id": None,
             "caller_scopes": ["payments:write"],
             "expires_at": "2026-11-07T18:00:00Z",
-            "matter_walled": False,
         }
         issued = processor_issuance(policy, module, initialization)
         self.assertEqual(issued["result"], "allowed")
@@ -3616,7 +3475,6 @@ class ContractTest(unittest.TestCase):
             ("unregistered", {**module, "registered": False}, initialization),
             ("recipient", {**module, "recipient_id": "other"}, initialization),
             ("other-module", {**module, "module_id": "other", "recipient_id": "other"}, initialization),
-            ("wall", module, {**initialization, "matter_walled": True, "on_wall": False}),
         ):
             denied = processor_issuance(policy, bad_module, bad_init)
             self.assertNotEqual(denied["result"], "allowed", label)
@@ -4219,7 +4077,7 @@ class ContractTest(unittest.TestCase):
         self.assertIn("query", catalog_tool["transfer"]["arguments"])
         invoice_id = "018f1a00-7b3c-7d4e-8a11-111111111111"
         pdf_version = {"id": "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaab2", "file_id": "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaab3", "invoice_id": invoice_id, "quarantined": True}
-        own = {"role": "client", "shared": True, "owner": "self", "attorney_only": False, "on_wall": True, "path_invoice_id": invoice_id, "stored_version": pdf_version}
+        own = {"role": "client", "shared": True, "owner": "self", "attorney_only": False, "path_invoice_id": invoice_id, "stored_version": pdf_version}
         self.assertEqual(file_download_decision(operation, {**own, "confirm": None}), "quarantine_confirmation_required")
         self.assertEqual(file_download_decision(operation, {**own, "confirm": False}), "quarantine_confirmation_required")
         self.assertEqual(file_download_decision(operation, {**own, "confirm": True}), "highlighted")
@@ -4233,7 +4091,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(file_download_decision(operation, {**clean, "quarantined": True}), "quarantine_confirmation_required")
         self.assertEqual(file_download_decision(operation, {**clean, "quarantined": True, "confirm": True}), "highlighted")
         invoice_matter = "018f1a00-7b3c-7d4e-8a11-000000000001"
-        trusted_invoice = {"token_scopes": ["invoices:read"], "matter_id": invoice_matter, "matter_walled": False, "client_matter_ids": [invoice_matter]}
+        trusted_invoice = {"token_scopes": ["invoices:read"], "matter_id": invoice_matter, "client_matter_ids": [invoice_matter]}
         without_row = {key: value for key, value in own.items() if key != "stored_version"}
         for label, broken in (
             ("omitted row", without_row),
@@ -4269,24 +4127,22 @@ class ContractTest(unittest.TestCase):
         history = _operation(self.spec, "historyInvoice")
         self.assertEqual(history["x-togavsu-access"]["client_fields"], list(self.spec["components"]["schemas"]["InvoiceClientHistoryEntry"]["properties"]))
         calls = [
-            ("listFile", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": False, "on_wall": True}, "allowed"),
-            ("getFile", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": False, "on_wall": True}, "allowed"),
-            ("downloadFileVersion", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": False, "on_wall": True}, "allowed"),
-            ("getInvoice", {"matter": "own_shared", "owner": "self", "on_wall": True}, "allowed"),
-            ("getInvoicePdf", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": False, "on_wall": True}, "allowed"),
-            ("listInvoice", {"matter": "own_shared", "owner": "self", "on_wall": True}, "allowed"),
-            ("getFile", {"matter": "other_client", "shared": True, "owner": "other_client", "on_wall": True}, "not_found"),
-            ("getInvoice", {"matter": "other_client", "owner": "other_client", "on_wall": True}, "not_found"),
-            ("getInvoicePdf", {"matter": "other_client", "shared": True, "owner": "other_client", "on_wall": True}, "not_found"),
-            ("getFile", {"matter": "own_unshared", "shared": False, "owner": "self", "on_wall": True}, "not_found"),
-            ("downloadFileVersion", {"matter": "own_shared", "shared": False, "owner": "self", "attorney_only": False, "on_wall": True}, "not_found"),
-            ("getFile", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": True, "on_wall": True}, "not_found"),
-            ("listFile", {"matter": "own_shared", "shared": True, "owner": "self", "matter_walled": True, "on_wall": False}, "not_found"),
-            ("getInvoice", {"matter": "own_shared", "owner": "self", "matter_walled": True, "on_wall": False}, "not_found"),
+            ("listFile", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": False}, "allowed"),
+            ("getFile", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": False}, "allowed"),
+            ("downloadFileVersion", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": False}, "allowed"),
+            ("getInvoice", {"matter": "own_shared", "owner": "self"}, "allowed"),
+            ("getInvoicePdf", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": False}, "allowed"),
+            ("listInvoice", {"matter": "own_shared", "owner": "self"}, "allowed"),
+            ("getFile", {"matter": "other_client", "shared": True, "owner": "other_client"}, "not_found"),
+            ("getInvoice", {"matter": "other_client", "owner": "other_client"}, "not_found"),
+            ("getInvoicePdf", {"matter": "other_client", "shared": True, "owner": "other_client"}, "not_found"),
+            ("getFile", {"matter": "own_unshared", "shared": False, "owner": "self"}, "not_found"),
+            ("downloadFileVersion", {"matter": "own_shared", "shared": False, "owner": "self", "attorney_only": False}, "not_found"),
+            ("getFile", {"matter": "own_shared", "shared": True, "owner": "self", "attorney_only": True}, "not_found"),
             ("getFileUpload", {"owner": "self", "matter": "own_shared"}, "allowed"),
             ("getFileUpload", {"owner": "other_client", "matter": "own_shared"}, "not_found"),
             ("updateMe", {"owner": "self", "matter": "own_shared"}, "forbidden"),
-            ("listFile", {"matter": "own_shared", "shared": True, "owner": "self", "on_wall": True, "module_scopes": ["invoices:read"]}, "scope_denied"),
+            ("listFile", {"matter": "own_shared", "shared": True, "owner": "self", "module_scopes": ["invoices:read"]}, "scope_denied"),
         ]
         for operation_id, call, expected in calls:
             self.assertEqual(_client_portal_result(self.spec, policy, operation_id, call), expected, (operation_id, call))
@@ -4395,7 +4251,7 @@ class ContractTest(unittest.TestCase):
         order = webhook["x-togavsu-delivery-authorization"]["order"]
         self.assertEqual(order[-1], "serialize")
         self.assertLess(order.index("scope"), order.index("serialize"))
-        self.assertLess(order.index("matter_wall"), order.index("serialize"))
+        self.assertLess(order.index("owner"), order.index("serialize"))
         self.assertLess(order.index("attorney_only"), order.index("serialize"))
         event = {
             "id": "018f1a00-7b3c-7d4e-8a11-eeeeeeeeeeee",
@@ -4406,9 +4262,8 @@ class ContractTest(unittest.TestCase):
             "record_id": "018f1a00-7b3c-7d4e-8a11-333333333333",
             "matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333",
             "summary": "Smith opened",
-            "matter_walled": False,
         }
-        subscriber = {"installed": True, "registered": True, "approved_scopes": ["matters:read"], "subscriptions": ["matter.created"], "on_wall": False, "attorney_only": False}
+        subscriber = {"installed": True, "registered": True, "approved_scopes": ["matters:read"], "subscriptions": ["matter.created"], "attorney_only": False}
         delivered = webhook_envelope(subscriber, event)
         self.assertEqual(delivered["record_id"], event["record_id"])
         self.assertEqual(delivered["summary"], "Smith opened")
@@ -4417,12 +4272,9 @@ class ContractTest(unittest.TestCase):
             ("no-scope", {**subscriber, "approved_scopes": ["files:read"]}, event),
             ("not-subscribed", {**subscriber, "subscriptions": ["invoice.sent"]}, event),
             ("not-installed", {**subscriber, "installed": False}, event),
-            ("wall", subscriber, {**event, "matter_walled": True}),
             ("conflict", {**subscriber, "approved_scopes": ["conflicts:read"], "subscriptions": ["conflict_review.decided"]}, {"id": event["id"], "type": "conflict_review.decided", "occurred_at": event["occurred_at"], "record_type": "conflict_review", "record_id": "018f1a00-7b3c-7d4e-8a11-999999999999", "matter_id": event["matter_id"], "summary": "attorney reason", "attorney_only_record": True}),
         ):
             self.assertIsNone(webhook_envelope(module, sample), label)
-        on_wall = webhook_envelope({**subscriber, "on_wall": True, "matter_id": event["matter_id"]}, {**event, "matter_walled": True})
-        self.assertEqual(on_wall["record_id"], event["record_id"])
         redacted = webhook_envelope(subscriber, {**event, "summary_attorney_only": True, "summary": "secret reason"})
         self.assertEqual(redacted["summary"], {"redacted": True})
         self.assertNotIn("secret reason", str(redacted))
@@ -4450,7 +4302,7 @@ class ContractTest(unittest.TestCase):
             ("processor", "payments:write", "payment.processor_authorized", "processor_authorization", {"module_id": "owner-mod", "payment_id": secret, "amount_cents": 1500}),
             ("background", "files:write", "file.background_authorized", "background_file_authorization", {"module_id": "owner-mod", "matter_id": secret, "upload_ids": []}),
         ):
-            owner = {"installed": True, "registered": True, "module_id": "owner-mod", "approved_scopes": [scope], "subscriptions": [event_type], "on_wall": True, "attorney_only": False}
+            owner = {"installed": True, "registered": True, "module_id": "owner-mod", "approved_scopes": [scope], "subscriptions": [event_type], "attorney_only": False}
             other = {**owner, "module_id": "other-mod"}
             sample = {**event, "type": event_type, "record_type": "file", grant_field: grant}
             delivered_grant = webhook_envelope(owner, sample)
@@ -4482,7 +4334,6 @@ class ContractTest(unittest.TestCase):
         ):
             self.assertEqual(published[event_type], scopes, event_type)
             self.assertEqual(background[event_type]["scopes"], scopes, event_type)
-            self.assertTrue(background[event_type]["matter_wall"], event_type)
             self.assertEqual(background[event_type]["attorney_only"], "redacted", event_type)
         self.assertNotIn("doc_tender.exception_opened", {event for _method, _path, operation in _ops(self.spec) for event in operation.get("x-togavsu-events") or []})
         self.assertNotIn("events:read", published["calendar_event.created"])
@@ -4494,7 +4345,6 @@ class ContractTest(unittest.TestCase):
             "record_id": "018f1a00-7b3c-7d4e-8a11-333333333333",
             "matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333",
             "summary": "ordinary",
-            "matter_walled": False,
         }
         catalog = [scope for scopes in published.values() for scope in scopes]
         for event_type in emitted:
@@ -4531,7 +4381,7 @@ class ContractTest(unittest.TestCase):
                         "balance_scope": "matter",
                     }
                 )
-            events_only = {"installed": True, "registered": True, "approved_scopes": ["events:read"], "subscriptions": [event_type], "on_wall": True, "attorney_only": False}
+            events_only = {"installed": True, "registered": True, "approved_scopes": ["events:read"], "subscriptions": [event_type], "attorney_only": False}
             if "events:read" not in scopes:
                 self.assertIsNone(webhook_envelope(events_only, sample), event_type)
             if not scopes:
@@ -4553,12 +4403,11 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(event_read_scopes("not.a.real.event"), [])
         self.assertIsNone(webhook_envelope({**events_only, "subscriptions": ["not.a.real.event"], "approved_scopes": catalog + ["events:read"]}, unknown))
         opened = {**base, "type": "doc_tender.exception_opened", "record_type": "file", "summary": "low confidence"}
-        subscriber = {"installed": True, "registered": True, "module_id": "tender", "approved_scopes": ["doc_tender:read"], "subscriptions": ["doc_tender.exception_opened"], "on_wall": True, "attorney_only": False}
+        subscriber = {"installed": True, "registered": True, "module_id": "tender", "approved_scopes": ["doc_tender:read"], "subscriptions": ["doc_tender.exception_opened"], "attorney_only": False}
         delivered_exception = webhook_envelope(subscriber, opened)
         self.assertIsNotNone(delivered_exception)
         self.assertEqual(delivered_exception["type"], "doc_tender.exception_opened")
         self.assertIsNone(webhook_envelope({**subscriber, "approved_scopes": ["events:read"]}, opened))
-        self.assertIsNone(webhook_envelope({**subscriber, "on_wall": False}, {**opened, "matter_walled": True}))
         self.assertIsNone(webhook_envelope(subscriber, {**opened, "attorney_only": True}))
         redacted_exception = webhook_envelope({**subscriber, "attorney_only": True}, {**opened, "summary_attorney_only": True, "attorney_only": True})
         self.assertEqual(redacted_exception["summary"], {"redacted": True})
@@ -4660,7 +4509,6 @@ class ContractTest(unittest.TestCase):
                     "approved_scopes": [scope, "views:clock.targets:read"],
                     "token_scopes": [scope, "views:clock.targets:read"],
                     "include": ["clock.targets"],
-                    "matter_walled": False,
                 }
                 self.assertEqual(include_views_decision(operation, positive), "allowed", operation_id)
                 self.assertEqual(
@@ -4668,15 +4516,9 @@ class ContractTest(unittest.TestCase):
                     "validation_failed",
                     operation_id,
                 )
-                admin_off_wall = include_views_decision(operation, {**positive, "matter_walled": True, "on_wall": False})
-                self.assertEqual(admin_off_wall, "allowed", operation_id)
                 others = [role for role in operation["x-togavsu-access"].get("roles", []) if role not in ("admin", "client")]
                 for role in others:
-                    hidden = include_views_decision(operation, {**positive, "role": role, "matter_walled": True, "on_wall": False})
-                    if operation["x-togavsu-access"].get("matter_wall"):
-                        self.assertEqual(hidden, "not_found", (operation_id, role))
-                    else:
-                        self.assertEqual(hidden, "allowed", (operation_id, role))
+                    self.assertEqual(include_views_decision(operation, {**positive, "role": role}), "allowed", (operation_id, role))
                 extension = {
                     "role": "admin",
                     "approved_scopes": [scope],
@@ -4684,7 +4526,6 @@ class ContractTest(unittest.TestCase):
                     "include": [f"clock.{key}"],
                     "extensions": [f"clock.{key}"],
                     "caller_module_id": "clock",
-                    "matter_walled": False,
                 }
                 self.assertEqual(include_views_decision(operation, extension), "allowed", operation_id)
                 self.assertEqual(include_views_decision(operation, {**extension, "caller_module_id": "other-module"}), "forbidden", operation_id)
@@ -4695,7 +4536,6 @@ class ContractTest(unittest.TestCase):
                     "token_scopes": [scope, f"views:clock.{key}:read"],
                     "include": [f"clock.{key}"],
                     "published_views": [f"clock.{key}"],
-                    "matter_walled": False,
                 }
                 self.assertEqual(include_views_decision(operation, published), "allowed", operation_id)
                 self.assertEqual(
@@ -4734,8 +4574,8 @@ class ContractTest(unittest.TestCase):
         )
         matter = _operation(self.spec, "getMatter")
         self.assertEqual(
-            include_views_decision(matter, {"role": "staff", "approved_scopes": ["matters:read", "views:clock.targets:read"], "include": ["clock.targets"], "matter_walled": True, "on_wall": False}),
-            "not_found",
+            include_views_decision(matter, {"role": "staff", "approved_scopes": ["matters:read", "views:clock.targets:read"], "include": ["clock.targets"]}),
+            "allowed",
         )
         self.assertEqual(matter["x-togavsu-access"]["extension_include"]["declared_table"], "owner_module_or_viewer")
         self.assertEqual(matter["x-togavsu-access"]["extension_include"]["other_module_unpublished_table"], "forbidden")
@@ -4772,7 +4612,6 @@ class ContractTest(unittest.TestCase):
             ),
             "forbidden",
         )
-        self.assertEqual(include_views_decision(matter, {**extension, "matter_walled": True, "on_wall": False}), "not_found")
         conflict = _operation(self.spec, "getConflictRecord")
         staff_conflict = {"role": "staff", "approved_scopes": ["conflicts:read", "views:clock.targets:read"], "include": ["clock.targets"]}
         self.assertEqual(include_views_decision(conflict, staff_conflict), "allowed")
@@ -4796,7 +4635,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(attorney["record"]["identifier"], "123-45-6789")
         hidden_file = project_record(
             _operation(self.spec, "getFile"),
-            {"role": "staff", "on_wall": True},
+            {"role": "staff"},
             {"id": "file-1", "name": "memo.pdf", "attorney_only": True},
         )
         self.assertEqual(hidden_file["result"], "not_found")
@@ -4879,7 +4718,7 @@ class ContractTest(unittest.TestCase):
             names = [_param_name(parameter) for parameter in _operation(self.spec, operation_id).get("parameters") or []]
             self.assertIn("include", names, operation_id)
         # Catalogs outside section 5 do not take include=.
-        for operation_id in ("listActivityType", "listExpenseType", "listPartyRole", "listSettings", "getMatterWall", "listStorageBackend", "listSessions"):
+        for operation_id in ("listActivityType", "listExpenseType", "listPartyRole", "listSettings", "listStorageBackend", "listSessions"):
             names = [_param_name(parameter) for parameter in _operation(self.spec, operation_id).get("parameters") or []]
             self.assertNotIn("include", names, operation_id)
             self.assertNotIn("include_scope_pattern", _operation(self.spec, operation_id)["x-togavsu-access"], operation_id)
@@ -4888,7 +4727,7 @@ class ContractTest(unittest.TestCase):
         self.assertTrue(all(_schema_accepts_included(branch) for branch in schemas["TrustFlag"]["oneOf"]))
 
     def test_new_extension_targets_include_through_the_full_path(self):
-        """include= on each added target goes through the same dispatch, scope, role, wall, and attorney-only checks as the read."""
+        """include= on each added target goes through the same dispatch, scope, role, and attorney-only checks as the read."""
         matter = "018f1a00-7b3c-7d4e-8a11-333333333333"
         file_id = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa1"
         entry = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa4"
@@ -4903,19 +4742,17 @@ class ContractTest(unittest.TestCase):
         }
         self.assertEqual(added - {row[0] for row in CORE_EXTENSION_TARGETS}, set())
 
-        def trusted(walled=False, attorney_only=False, shared=True):
+        def trusted(attorney_only=False, shared=True):
             return {
                 "stored_file": {
                     "id": file_id,
                     "matter_id": matter,
-                    "matter_walled": walled,
                     "attorney_only": attorney_only,
                     "shared_with_client": shared,
                     "quarantined": False,
                 },
                 "matter_id": matter,
-                "matter_walls": {matter: walled},
-                "matter_membership": {matter: False},
+                "known_matters": [matter],
                 "stored_record": {
                     "id": record_id,
                     "file_id": file_id,
@@ -4928,7 +4765,7 @@ class ContractTest(unittest.TestCase):
                     "status": "open",
                     "client_id": entry,
                     "matter_id": matter,
-                    "source": {"trust_entry_id": entry, "matter_id": matter, "matter_walled": walled, "client_id": entry},
+                    "source": {"trust_entry_id": entry, "matter_id": matter, "client_id": entry},
                 },
             }
 
@@ -4995,12 +4832,8 @@ class ContractTest(unittest.TestCase):
                 if "staff" not in roles:
                     denied(call(operation_id, "staff", granted, granted, view, **trusted()), "forbidden", label)
                 inside = "staff" if "staff" in roles else "attorney"
-                if access["matter_wall"]:
-                    denied(call(operation_id, inside, granted, granted, view, **trusted(walled=True)), "not_found", label)
-                    on_wall = call(operation_id, inside, granted, granted, view, **{**trusted(walled=True), "matter_membership": {matter: True}})
-                    self.assertEqual(on_wall["result"], "allowed", label)
-                else:
-                    self.assertEqual(call(operation_id, inside, granted, granted, view, **trusted(walled=True))["result"], "allowed", label)
+                # Every firm user reads the record on any matter.
+                self.assertEqual(call(operation_id, inside, granted, granted, view, **trusted())["result"], "allowed", label)
                 if access.get("attorney_only_files") == "not_found" and "staff" in roles:
                     context = {**trusted(attorney_only=True), "attorney_only": True}
                     denied(call(operation_id, "staff", granted, granted, view, **context), "not_found", label)
@@ -5018,13 +4851,13 @@ class ContractTest(unittest.TestCase):
             ("unauthorized", [{**live, "authorized": False}]),
             ("other firm", [{**live, "firm_id": "firm-2"}]),
         ):
-            context = {"stored_record": account_flag, "matter_walled": False, "trust_accounts": accounts, "firm_id": "firm-1"}
+            context = {"stored_record": account_flag, "trust_accounts": accounts, "firm_id": "firm-1"}
             denied(call("getTrustFlag", "admin", granted, granted, "clock.trust_flag", **context), "not_found", label)
-        current = call("getTrustFlag", "admin", granted, granted, "clock.trust_flag", stored_record=account_flag, matter_walled=False, trust_accounts=[live], firm_id="firm-1")
+        current = call("getTrustFlag", "admin", granted, granted, "clock.trust_flag", stored_record=account_flag, trust_accounts=[live], firm_id="firm-1")
         self.assertEqual(current["result"], "allowed")
 
     def test_doc_tender_job_and_exception_take_the_file_row(self):
-        """A job or exception's matter, wall, and attorney-only flag come from the trusted row of the file it names."""
+        """A job or exception's matter and attorney-only flag come from the trusted row of the file it names."""
         matter = "018f1a00-7b3c-7d4e-8a11-333333333333"
         other = "018f1a00-7b3c-7d4e-8a11-333333333339"
         file_id = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa1"
@@ -5032,7 +4865,7 @@ class ContractTest(unittest.TestCase):
         record_id = "018f1a00-7b3c-7d4e-8a11-bbbbbbbbbbb1"
 
         def row(**flags):
-            value = {"id": file_id, "matter_id": matter, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": False}
+            value = {"id": file_id, "matter_id": matter, "attorney_only": False, "shared_with_client": False, "quarantined": False}
             value.update(flags)
             return value
 
@@ -5068,24 +4901,20 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(opened["result"], "allowed", tool)
             self.assertTrue(opened["effects"], tool)
             # Missing or unbound rows fail closed. Caller flags do not stand in for them.
-            quiet(call(tool, role, scopes, arguments, stored_file=row(), matter_id=matter, matter_walled=False), f"{tool} no job row")
-            quiet(call(tool, role, scopes, arguments, stored_record={"id": record_id}, stored_file=row(), matter_walled=False), f"{tool} no file id")
+            quiet(call(tool, role, scopes, arguments, stored_file=row(), matter_id=matter), f"{tool} no job row")
+            quiet(call(tool, role, scopes, arguments, stored_record={"id": record_id}, stored_file=row()), f"{tool} no file id")
             quiet(call(tool, role, scopes, arguments, stored_record={"id": record_id, "file_id": None}, stored_file=row()), f"{tool} null file id")
-            quiet(call(tool, role, scopes, arguments, stored_record=stored, matter_id=matter, matter_walled=False, attorney_only=False), f"{tool} no file row")
+            quiet(call(tool, role, scopes, arguments, stored_record=stored, matter_id=matter, attorney_only=False), f"{tool} no file row")
             quiet(call(tool, role, scopes, arguments, stored_record=stored, stored_file=row(id=other_file)), f"{tool} other file")
             quiet(call(tool, role, scopes, arguments, stored_record=stored, stored_files=[row(), row(matter_id=other)]), f"{tool} two rows")
-            quiet(call(tool, role, scopes, arguments, stored_record=stored, stored_file=row(matter_walled=None)), f"{tool} unresolved wall")
-            # The file row's wall decides. A caller scalar or a disagreeing map does not.
-            quiet(call(tool, role, scopes, arguments, stored_record=stored, stored_file=row(matter_walled=True), matter_walled=False), f"{tool} walled row")
-            quiet(call(tool, role, scopes, arguments, stored_record=stored, stored_file=row(matter_walled=True), matter_walls={matter: False}), f"{tool} map unwalls")
-            quiet(
-                call(tool, role, scopes, arguments, stored_record=stored, stored_file=row(), matter_walls={matter: True}, matter_membership={matter: True}),
-                f"{tool} map walls",
-            )
-            on_wall = call(tool, role, scopes, arguments, stored_record=stored, stored_file=row(matter_walled=True), matter_membership={matter: True})
-            self.assertEqual(on_wall["result"], "allowed", tool)
+            # Every firm user reaches the file row's matter.
+            for firm_role in ("staff", "attorney", "admin"):
+                if firm_role == "staff" and role != "staff":
+                    continue
+                reached = call(tool, firm_role, scopes, arguments, stored_record=stored, stored_file=row())
+                self.assertEqual(reached["result"], "allowed", (tool, firm_role))
             # A caller matter that is not the file's matter is not_found.
-            quiet(call(tool, role, scopes, arguments, stored_record=stored, stored_file=row(), matter_id=other, matter_walls={other: False}), f"{tool} other matter")
+            quiet(call(tool, role, scopes, arguments, stored_record=stored, stored_file=row(), matter_id=other), f"{tool} other matter")
             # The file row's attorney-only flag decides.
             hidden = row(attorney_only=True)
             self.assertEqual(call(tool, "attorney", scopes, arguments, stored_record=stored, stored_file=hidden)["result"], "allowed", tool)
@@ -5098,7 +4927,7 @@ class ContractTest(unittest.TestCase):
             "allowed",
         )
         quiet(
-            call("getDocTenderException", "attorney", ["doc_tender:read"], {"path": {"exception_id": record_id}}, stored_record=stored, stored_file=unassigned, matter_id=matter, matter_walled=False),
+            call("getDocTenderException", "attorney", ["doc_tender:read"], {"path": {"exception_id": record_id}}, stored_record=stored, stored_file=unassigned, matter_id=matter),
             "unassigned with caller matter",
         )
 
@@ -5139,40 +4968,18 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(page["unread_count"], 1)
         self.assertEqual(page["total"], 2)
         self.assertNotIn("other-unread", str(page))
-        walled = {"id": "own-walled", "user_id": caller, "read_at": None, "title": "Smith matter", "link": "/matters/secret", "matter_walled": True}
-        firm = {"id": "own-firm", "user_id": caller, "read_at": None, "title": "Backup finished", "matter_walled": False}
-        off_wall = notification_page(
-            _operation(self.spec, "listNotification"),
-            {"role": "staff", "user_id": caller, "caller_user_id": caller, "on_wall": False},
-            [walled, firm],
-            1,
-        )
-        self.assertEqual([row["id"] for row in off_wall["data"]], ["own-firm"])
-        self.assertEqual(off_wall["unread_count"], 1)
-        self.assertNotIn("Smith matter", str(off_wall))
-        admin_off = notification_page(
-            _operation(self.spec, "listNotification"),
-            {"role": "admin", "user_id": caller, "caller_user_id": caller, "on_wall": False},
-            [walled, firm],
-            10,
-        )
-        self.assertEqual([row["id"] for row in admin_off["data"]], ["own-walled", "own-firm"])
-        notice_matter = "018f1a00-7b3c-7d4e-8a11-cccccccccccccccc"
-        walled = {**walled, "matter_id": notice_matter}
-        on_wall = notification_page(
-            _operation(self.spec, "listNotification"),
-            {"role": "staff", "user_id": caller, "caller_user_id": caller, "matter_id": notice_matter, "on_wall": True},
-            [walled, firm],
-            10,
-        )
-        self.assertEqual([row["id"] for row in on_wall["data"]], ["own-walled", "own-firm"])
-        self.assertEqual(
-            notification_recipient_decision(
-                _operation(self.spec, "markNotificationRead"),
-                {"role": "staff", "owner": "self", "caller_user_id": caller, "recipient_user_id": caller, "matter_walled": True, "on_wall": False},
-            ),
-            "not_found",
-        )
+        matter_notice = {"id": "own-matter", "user_id": caller, "read_at": None, "title": "Smith matter", "link": "/matters/smith", "matter_id": "018f1a00-7b3c-7d4e-8a11-cccccccccccc"}
+        firm = {"id": "own-firm", "user_id": caller, "read_at": None, "title": "Backup finished"}
+        # The recipient sees every notice addressed to them, whatever matter it names.
+        for role in ("staff", "attorney", "admin"):
+            own = notification_page(
+                _operation(self.spec, "listNotification"),
+                {"role": role, "user_id": caller, "caller_user_id": caller},
+                [matter_notice, firm],
+                10,
+            )
+            self.assertEqual([row["id"] for row in own["data"]], ["own-matter", "own-firm"], role)
+            self.assertEqual(own["unread_count"], 2, role)
 
     def test_dispatch_checks_notification_scopes_include_strings_and_marker_updates(self):
         def bearer(**extra):
@@ -5384,7 +5191,7 @@ class ContractTest(unittest.TestCase):
         for _method, _path, operation in _ops(self.spec):
             access = operation["x-togavsu-access"]
             name = operation["operationId"]
-            if access.get("batch_authorization") == "all_or_nothing" and access.get("matter_wall"):
+            if access.get("batch_authorization") == "all_or_nothing" and access.get("access_inherits") == "matter":
                 families["batch"].add(name)
             if access.get("module_principal"):
                 families["module_principal"].add(name)
@@ -5417,8 +5224,7 @@ class ContractTest(unittest.TestCase):
             return {"authorization": "Bearer secret", "authorization_scheme": "Bearer", "credential_valid": True, **extra}
 
         visible = "018f1a00-7b3c-7d4e-8a11-333333333333"
-        hidden = "018f1a00-7b3c-7d4e-8a11-333333333339"
-        membership = {visible: True, hidden: False}
+        second = "018f1a00-7b3c-7d4e-8a11-333333333339"
         client = "018f1a00-7b3c-7d4e-8a11-222222222222"
         account = "018f1a00-7b3c-7d4e-8a11-aaaaaaa00001"
         owner = "018f1a00-7b3c-7d4e-8a11-555555555555"
@@ -5430,34 +5236,28 @@ class ContractTest(unittest.TestCase):
                 "record_id": matter_id,
                 "summary": "Batch row",
                 "matter_id": matter_id,
-                "matter_walled": False,
-                "on_wall": True,
             }
 
         for operation_id in sorted(families["batch"]):
             operation = _operation(self.spec, operation_id)
             roles = operation["x-togavsu-access"]["roles"]
             for role in roles:
+                # Every firm user reaches both matters, so a two-matter batch is not hidden.
                 mixed = mcp_tool_dispatch(
                     self.spec,
                     {
-                        **bearer(role=role, token_scopes=list(operation["x-togavsu-access"]["scopes"]), matter_membership=membership),
+                        **bearer(role=role, token_scopes=list(operation["x-togavsu-access"]["scopes"])),
                         "tool": operation_id,
-                        "arguments": {"body": {"items": [item(visible), item(hidden)]}},
+                        "arguments": {"body": {"items": [item(visible), item(second)]}},
                     },
                 )
-                if role == "admin":
-                    # No wall keeps out a signed-in admin.
-                    self.assertNotEqual(mixed["result"], "not_found", operation_id)
-                else:
-                    self.assertEqual(mixed["result"], "not_found", (operation_id, role))
-                    self.assertFalse(mixed["effects"], (operation_id, role))
+                self.assertNotEqual(mixed["result"], "not_found", (operation_id, role))
         admitted = mcp_tool_dispatch(
             self.spec,
             {
-                **bearer(role="staff", token_scopes=["events:write"], matter_membership=membership),
+                **bearer(role="staff", token_scopes=["events:write"]),
                 "tool": "bulkEvent",
-                "arguments": {"body": {"items": [item(visible), item(visible)]}},
+                "arguments": {"body": {"items": [item(visible), item(second)]}},
             },
         )
         self.assertEqual(admitted["result"], "allowed")
@@ -5466,7 +5266,7 @@ class ContractTest(unittest.TestCase):
         unscoped = mcp_tool_dispatch(
             self.spec,
             {
-                **bearer(role="staff", token_scopes=[], matter_membership=membership),
+                **bearer(role="staff", token_scopes=[]),
                 "tool": "bulkEvent",
                 "arguments": {"body": {"items": [item(visible)]}},
             },
@@ -5565,7 +5365,6 @@ class ContractTest(unittest.TestCase):
                 "matter_id": visible,
                 "amount_cents": 1500,
                 "balance_after": 0,
-                "matter_walled": False,
                 "balances": [openings],
                 "firm_id": "firm-1",
             }
@@ -5584,7 +5383,7 @@ class ContractTest(unittest.TestCase):
             posted = mcp_tool_dispatch(
                 self.spec,
                 {
-                    **bearer(role="attorney", token_scopes=["trust:withdraw"], matter_id=visible, balances=[openings], firm_id="firm-1", matter_walled=False),
+                    **bearer(role="attorney", token_scopes=["trust:withdraw"], matter_id=visible, balances=[openings], firm_id="firm-1"),
                     "tool": operation_id,
                     "arguments": arguments,
                 },
@@ -5594,7 +5393,7 @@ class ContractTest(unittest.TestCase):
             missing_balances = mcp_tool_dispatch(
                 self.spec,
                 {
-                    **bearer(role="attorney", token_scopes=["trust:withdraw"], matter_id=visible, matter_walled=False),
+                    **bearer(role="attorney", token_scopes=["trust:withdraw"], matter_id=visible),
                     "tool": operation_id,
                     "arguments": arguments,
                 },
@@ -5604,31 +5403,13 @@ class ContractTest(unittest.TestCase):
             bare = mcp_tool_dispatch(
                 self.spec,
                 {
-                    **bearer(role="attorney", token_scopes=[], matter_id=visible, balances=[openings], firm_id="firm-1", matter_walled=False),
+                    **bearer(role="attorney", token_scopes=[], matter_id=visible, balances=[openings], firm_id="firm-1"),
                     "tool": operation_id,
                     "arguments": arguments,
                 },
             )
             self.assertEqual(bare["result"], "scope_denied", operation_id)
             self.assertFalse(bare["effects"], operation_id)
-            off_wall = mcp_tool_dispatch(
-                self.spec,
-                {
-                    **bearer(
-                        role="attorney",
-                        token_scopes=["trust:withdraw"],
-                        matter_id=visible,
-                        balances=[openings],
-                        firm_id="firm-1",
-                        matter_walled=True,
-                        matter_membership={visible: False},
-                    ),
-                    "tool": operation_id,
-                    "arguments": arguments,
-                },
-            )
-            self.assertEqual(off_wall["result"], "not_found", operation_id)
-            self.assertFalse(off_wall["effects"], operation_id)
 
     def test_owner_bound_events_follow_the_read_policy(self):
         owners = self.spec["x-togavsu-event-owners"]
@@ -5655,7 +5436,6 @@ class ContractTest(unittest.TestCase):
             "actor_kind": "system",
             "record_id": secret,
             "summary": summary,
-            "matter_walled": False,
         }
 
         def subscriber(event_type, user_id, role, scopes):
@@ -5665,7 +5445,6 @@ class ContractTest(unittest.TestCase):
                 "module_id": "desk",
                 "approved_scopes": scopes,
                 "subscriptions": [event_type],
-                "on_wall": True,
                 "attorney_only": False,
                 "principal_user_id": user_id,
                 "principal_role": role,
@@ -5727,7 +5506,7 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn(summary, str(denied_missing), event_type)
         history = _operation(self.spec, "listWebhookDeliveries")
         deleted = event_for("notification.deleted", self_id, asserted=other_id)
-        deleted.update({"required_scopes": ["notifications:read"], "matter_walled": False, "entity_id": secret})
+        deleted.update({"required_scopes": ["notifications:read"], "entity_id": secret})
         own_page = inherited_history_rows(history, {"role": "staff", "user_id": self_id, "scopes": ["webhooks:read", "notifications:read"]}, [deleted])
         self.assertEqual([row["record_id"] for row in own_page["rows"]], [secret])
         self.assertNotIn("predelete", own_page["rows"][0])
@@ -5773,41 +5552,25 @@ class ContractTest(unittest.TestCase):
             with self.assertRaises(Exception):
                 validator.validate(body)
         matters = [
-            {"matter_id": matter_a, "matter_walled": True, "unbilled_on": ["2026-03-02"]},
-            {"matter_id": matter_b, "matter_walled": True, "unbilled_on": ["2026-03-03"], "fee_on": "2026-03-03"},
-            {"matter_id": matter_c, "matter_walled": False, "unbilled_on": ["2026-03-04"]},
+            {"matter_id": matter_a, "unbilled_on": ["2026-03-02"]},
+            {"matter_id": matter_b, "unbilled_on": ["2026-03-03"], "fee_on": "2026-03-03"},
+            {"matter_id": matter_c, "unbilled_on": ["2026-03-04"]},
         ]
-        staff = {
-            "role": "staff",
-            "token_scopes": ["invoices:write"],
-            "matter_membership": {matter_a: True, matter_b: False},
-            "on_wall": True,
-        }
-        ranged = invoice_draft_decision(operation, {**staff, "from_date": "2026-03-01", "to_date": "2026-03-31"}, matters)
-        self.assertEqual(ranged["result"], "allowed")
-        self.assertEqual(ranged["reason"], "date_range")
-        self.assertEqual(ranged["drafted"], [matter_a, matter_c])
-        self.assertNotIn(matter_b, str(ranged))
-        admin = invoice_draft_decision(
-            operation,
-            {"role": "admin", "token_scopes": ["invoices:write"], "matter_membership": {matter_a: True, matter_b: False}, "on_wall": True, "from_date": "2026-03-01", "to_date": "2026-03-31"},
-            matters,
-        )
-        # No wall keeps out a signed-in admin, so the admin's range drafts every matter in it.
-        self.assertEqual(admin["drafted"], [matter_a, matter_b, matter_c])
+        staff = {"role": "staff", "token_scopes": ["invoices:write"]}
+        # Every firm user's range drafts every matter in it.
+        for role in ("staff", "attorney", "admin"):
+            ranged = invoice_draft_decision(operation, {**staff, "role": role, "from_date": "2026-03-01", "to_date": "2026-03-31"}, matters)
+            self.assertEqual(ranged["result"], "allowed", role)
+            self.assertEqual(ranged["reason"], "date_range", role)
+            self.assertEqual(ranged["drafted"], [matter_a, matter_b, matter_c], role)
         outside = invoice_draft_decision(operation, {**staff, "from_date": "2026-01-01", "to_date": "2026-01-31"}, matters)
         self.assertEqual(outside["result"], "allowed")
         self.assertEqual(outside["drafted"], [])
         named = invoice_draft_decision(operation, {**staff, "matter_id": matter_a}, matters)
         self.assertEqual(named["drafted"], [matter_a])
-        hidden = invoice_draft_decision(operation, {**staff, "matter_id": matter_b}, matters)
-        self.assertEqual(hidden["result"], "not_found")
-        self.assertEqual(hidden["drafted"], [])
-        self.assertNotIn(matter_b, str(hidden))
-        mixed = invoice_draft_decision(operation, {**staff, "matter_ids": [matter_a, matter_b]}, matters)
-        self.assertEqual(mixed["result"], "not_found")
-        self.assertEqual(mixed["drafted"], [])
-        self.assertNotIn(matter_b, str(mixed))
+        listed = invoice_draft_decision(operation, {**staff, "matter_ids": [matter_a, matter_b]}, matters)
+        self.assertEqual(listed["result"], "allowed")
+        self.assertEqual(listed["drafted"], [matter_a, matter_b])
         for label, call, expected in (
             ("empty", staff, "validation_failed"),
             ("one-date", {**staff, "from_date": "2026-03-01"}, "validation_failed"),
@@ -5842,7 +5605,6 @@ class ContractTest(unittest.TestCase):
             "title": "privileged motion",
             "link": "/files/privileged-motion",
             "summary": "privileged motion",
-            "matter_walled": False,
             "required_scopes": ["files:read"],
             "count": 4,
         }
@@ -5852,10 +5614,9 @@ class ContractTest(unittest.TestCase):
             "attorney_only": True,
             "identifier": "123-45-6789",
             "summary": "Ada Lovelace",
-            "matter_walled": False,
             "required_scopes": ["contacts:read"],
         }
-        staff = {"role": "staff", "on_wall": True, "scopes": ["search:use", "files:read", "contacts:read", "events:read", "audit:read"], "next_cursor": file_id}
+        staff = {"role": "staff", "scopes": ["search:use", "files:read", "contacts:read", "events:read", "audit:read"], "next_cursor": file_id}
         for operation_id in ("search", "listEvents", "widgetRecentActivity", "historyFile", "reportArAging", "listAuditLog"):
             page = inherited_history_rows(_operation(self.spec, operation_id), staff, [file_row, contact_row])
             self.assertEqual(page["total"], 1, operation_id)
@@ -5888,11 +5649,11 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(access["replaced_core"], "read_only")
         matter = "018f1a00-7b3c-7d4e-8a11-333333333331"
         other = "018f1a00-7b3c-7d4e-8a11-333333333332"
-        caller = {"role": "staff", "token_scopes": ["matters:write", "time:write", "expenses:write"], "matter_membership": {matter: True, other: False}, "on_wall": True}
+        caller = {"role": "staff", "token_scopes": ["matters:write", "time:write", "expenses:write"]}
         core = {"time": {"replaced": False, "available": True, "module_id": "time-mod"}}
         items = [
-            {"record_type": "matter", "record_id": matter, "matter_id": matter, "matter_walled": True},
-            {"record_type": "time_entry", "record_id": "time-1", "matter_id": matter, "matter_walled": True},
+            {"record_type": "matter", "record_id": matter, "matter_id": matter},
+            {"record_type": "time_entry", "record_id": "time-1", "matter_id": matter},
         ]
         allowed = custom_field_bulk_apply(operation, caller, items, core)
         self.assertEqual(allowed["result"], "allowed")
@@ -5909,15 +5670,15 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(down["written"], [])
         self.assertEqual(down["routed"], [])
         self.assertEqual(down["events"], [])
-        hidden = custom_field_bulk_apply(
+        # Staff reach every matter, so a batch across two matters writes both.
+        across = custom_field_bulk_apply(
             operation,
             caller,
-            [{"record_type": "matter", "record_id": matter, "matter_id": matter, "matter_walled": True}, {"record_type": "expense", "record_id": "expense-1", "matter_id": other, "matter_walled": True}],
-            replaced,
+            [{"record_type": "matter", "record_id": matter, "matter_id": matter}, {"record_type": "expense", "record_id": "expense-1", "matter_id": other}],
+            core,
         )
-        self.assertEqual(hidden["result"], "not_found")
-        self.assertEqual(hidden["written"], [])
-        self.assertEqual(hidden["events"], [])
+        self.assertEqual(across["result"], "allowed")
+        self.assertEqual(across["written"], [matter, "expense-1"])
         denied = custom_field_bulk_apply(operation, {**caller, "token_scopes": ["matters:write"]}, items, core)
         self.assertEqual(denied["result"], "scope_denied")
         self.assertEqual(denied["written"], [])
@@ -5950,7 +5711,6 @@ class ContractTest(unittest.TestCase):
             "record_id": secret,
             "matter_id": matter,
             "summary": summary,
-            "matter_walled": True,
             "context": {"owner": {"type": "module", "id": "drop-folder"}, "owner_user_id": "018f1a00-7b3c-7d4e-8a11-999999999999"},
         }
         owner = {
@@ -5959,9 +5719,7 @@ class ContractTest(unittest.TestCase):
             "module_id": "drop-folder",
             "approved_scopes": ["files:write"],
             "subscriptions": ["file_upload.created"],
-            "on_wall": True,
             "matter_id": matter,
-            "matter_membership": {matter: True},
             "attorney_only": False,
         }
         delivered = webhook_envelope(owner, event)
@@ -5971,7 +5729,6 @@ class ContractTest(unittest.TestCase):
             ("other-module", {**owner, "module_id": "other-mod"}),
             ("fabricated-user", {**owner, "module_id": "other-mod", "principal_user_id": "018f1a00-7b3c-7d4e-8a11-999999999999"}),
             ("revoked-grant", {**owner, "grant_revoked": True}),
-            ("off-wall", {**owner, "on_wall": False, "matter_membership": {matter: False}}),
             ("wrong-scope", {**owner, "approved_scopes": ["matters:read"]}),
             ("read-only", {**owner, "approved_scopes": ["files:read"]}),
         ):
@@ -5981,12 +5738,12 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn(summary, str(denied), label)
         history = _operation(self.spec, "listWebhookDeliveries")
         row = {**event, "required_scopes": ["files:read"], "action": "file_upload.created"}
-        own_page = inherited_history_rows(history, {"module_id": "drop-folder", "role": "staff", "scopes": ["webhooks:read", "files:write"], "matter_membership": {matter: True}, "on_wall": True}, [row])
-        read_only_page = inherited_history_rows(history, {"module_id": "drop-folder", "role": "staff", "scopes": ["webhooks:read", "files:read"], "matter_membership": {matter: True}, "on_wall": True}, [row])
+        own_page = inherited_history_rows(history, {"module_id": "drop-folder", "role": "staff", "scopes": ["webhooks:read", "files:write"]}, [row])
+        read_only_page = inherited_history_rows(history, {"module_id": "drop-folder", "role": "staff", "scopes": ["webhooks:read", "files:read"]}, [row])
         self.assertEqual(read_only_page["rows"], [])
         self.assertNotIn(secret, str(read_only_page["rows"]))
         self.assertEqual([item["record_id"] for item in own_page["rows"]], [secret])
-        other_page = inherited_history_rows(history, {"module_id": "other-mod", "principal_user_id": "018f1a00-7b3c-7d4e-8a11-999999999999", "role": "admin", "scopes": ["webhooks:read", "files:write"], "matter_membership": {matter: True}, "on_wall": True}, [row])
+        other_page = inherited_history_rows(history, {"module_id": "other-mod", "principal_user_id": "018f1a00-7b3c-7d4e-8a11-999999999999", "role": "admin", "scopes": ["webhooks:read", "files:write"]}, [row])
         self.assertEqual(other_page["rows"], [])
         self.assertNotIn(secret, str(other_page["rows"]))
 
@@ -6030,7 +5787,7 @@ class ContractTest(unittest.TestCase):
             "balance_cents": events[1]["balance_cents"],
             "scope": "account",
             "status": "open",
-            "source": {"trust_entry_id": entry, "matter_id": matter, "matter_walled": False, "client_id": client, "trust_account_id": account},
+            "source": {"trust_entry_id": entry, "matter_id": matter, "client_id": client, "trust_account_id": account},
         }
         flag_body = {key: value for key, value in flag.items() if key != "source"}
         _component_validator(self.spec, "TrustFlag").validate(flag_body)
@@ -6055,7 +5812,7 @@ class ContractTest(unittest.TestCase):
             {"id": account, "active": True, "authorized": True, "firm_id": "firm-1"},
             {"id": other, "active": False, "authorized": True, "firm_id": "firm-1"},
         ]
-        caller = {"role": "staff", "token_scopes": ["trust:read"], "firm_id": "firm-1", "matter_walled": False}
+        caller = {"role": "staff", "token_scopes": ["trust:read"], "firm_id": "firm-1"}
         stale = {**flag, "id": "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa6", "trust_account_id": other}
         foreign = {**flag, "id": "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa7", "trust_account_id": "018f1a00-7b3c-7d4e-8a11-aaaaaaa00009"}
         rows = trust_flag_rows(caller, [flag, stale, foreign], accounts, {"flag_scope": "account"})
@@ -6064,44 +5821,23 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(rows["total"], 1)
         self.assertNotIn(other, str(rows["rows"]))
         self.assertEqual(trust_flag_rows({**caller, "token_scopes": ["trust:withdraw"]}, [flag], accounts)["result"], "scope_denied")
-        hidden_matter = "018f1a00-7b3c-7d4e-8a11-333333333339"
-        hidden_entry = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa8"
+        second_matter = "018f1a00-7b3c-7d4e-8a11-333333333339"
+        second_entry = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa8"
         client_flag = {
             "id": "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa9",
             "scope": "client",
             "client_id": client,
-            "trust_entry_id": hidden_entry,
+            "trust_entry_id": second_entry,
             "balance_cents": -10,
             "status": "open",
-            "matter_walled": False,
-            "source": {"trust_entry_id": hidden_entry, "matter_id": hidden_matter, "matter_walled": True, "client_id": client},
+            "source": {"trust_entry_id": second_entry, "matter_id": second_matter, "client_id": client},
         }
-        admin_flags = trust_flag_rows(
-            {"role": "admin", "token_scopes": ["trust:read"], "firm_id": "firm-1", "matter_membership": {hidden_matter: False}, "on_wall": True},
-            [client_flag],
-            accounts,
-        )
-        self.assertEqual([row["id"] for row in admin_flags["rows"]], [client_flag["id"]])
-        for role in ("staff", "accountant"):
-            denied_flags = trust_flag_rows(
-                {"role": role, "token_scopes": ["trust:read"], "firm_id": "firm-1", "matter_membership": {hidden_matter: False}, "on_wall": True},
-                [client_flag],
-                accounts,
-                {"cursor": client_flag["id"]},
-            )
-            self.assertEqual(denied_flags["rows"], [], role)
-            self.assertEqual(denied_flags["total"], 0, role)
-            self.assertIsNone(denied_flags["next_cursor"], role)
-            self.assertNotIn(client_flag["id"], str(denied_flags), role)
-            self.assertNotIn(hidden_entry, str(denied_flags), role)
-        visible_flags = trust_flag_rows(
-            {"role": "staff", "token_scopes": ["trust:read"], "firm_id": "firm-1", "matter_membership": {hidden_matter: True}, "on_wall": True},
-            [client_flag],
-            accounts,
-        )
-        self.assertEqual([row["id"] for row in visible_flags["rows"]], [client_flag["id"]])
-        self.assertEqual(visible_flags["rows"][0]["trust_entry_id"], hidden_entry)
-        unknown = trust_flag_rows(caller, [{**client_flag, "source": None, "matter_id": matter, "matter_walled": False}], accounts)
+        # Every firm user and the accountant read the flag on any matter.
+        for role in ("admin", "attorney", "staff", "accountant"):
+            visible_flags = trust_flag_rows({"role": role, "token_scopes": ["trust:read"], "firm_id": "firm-1"}, [client_flag], accounts)
+            self.assertEqual([row["id"] for row in visible_flags["rows"]], [client_flag["id"]], role)
+            self.assertEqual(visible_flags["rows"][0]["trust_entry_id"], second_entry, role)
+        unknown = trust_flag_rows(caller, [{**client_flag, "source": None, "matter_id": matter}], accounts)
         self.assertEqual(unknown["rows"], [])
         self.assertNotIn(client_flag["id"], str(unknown))
 
@@ -6113,12 +5849,8 @@ class ContractTest(unittest.TestCase):
             if "inherited_record_access" not in operation["x-togavsu-access"]:
                 continue
             rule = operation["x-togavsu-access"]["inherited_record_access"]
-            self.assertTrue(operation["x-togavsu-access"]["matter_wall"], operation["operationId"])
-            self.assertTrue(operation["x-togavsu-access"]["admin_bypasses_wall"], operation["operationId"])
-            self.assertTrue(rule["admin_bypasses_wall"], operation["operationId"])
             self.assertEqual(rule["scopes_from"], "underlying_record", operation["operationId"])
             self.assertEqual(rule["attorney_only_values"], "redacted", operation["operationId"])
-            self.assertEqual(rule["membership"], "per_matter_id", operation["operationId"])
             covered.append(operation["operationId"])
         for operation_id in (
             "listAuditLog",
@@ -6133,14 +5865,13 @@ class ContractTest(unittest.TestCase):
             "widgetRecentActivity",
         ):
             self.assertIn(operation_id, covered, operation_id)
-        hidden = {
+        restricted = {
             "id": "018f1a00-7b3c-7d4e-8a11-111111111111",
             "entity_id": "018f1a00-7b3c-7d4e-8a11-333333333333",
             "record_id": "018f1a00-7b3c-7d4e-8a11-333333333333",
-            "summary": "walled matter opened",
+            "summary": "matter opened",
             "old_value": "secret reason",
             "new_value": "secret reason",
-            "matter_walled": True,
             "required_scopes": ["matters:read"],
             "attorney_only": True,
         }
@@ -6148,32 +5879,30 @@ class ContractTest(unittest.TestCase):
             "id": "018f1a00-7b3c-7d4e-8a11-222222222222",
             "entity_id": "018f1a00-7b3c-7d4e-8a11-444444444444",
             "summary": "firm setting",
-            "matter_walled": False,
             "required_scopes": ["settings:read"],
             "attorney_only": False,
         }
-        admin_off_wall = {"role": "admin", "on_wall": False, "scopes": ["audit:read", "webhooks:read", "matters:read", "settings:read"]}
+        firm_scopes = ["audit:read", "webhooks:read", "matters:read", "settings:read"]
         for operation_id in ("listAuditLog", "listWebhookDeliveries", "listEvents", "historyMatter", "search", "reportArAging"):
             operation = _operation(self.spec, operation_id)
-            page = inherited_history_rows(operation, admin_off_wall, [hidden, visible])
-            self.assertEqual(page["result"], "allowed", operation_id)
-            self.assertEqual([row["id"] for row in page["rows"]], [hidden["id"], visible["id"]], operation_id)
-            staff_page = inherited_history_rows(operation, {**admin_off_wall, "role": "staff"}, [hidden, visible])
-            self.assertEqual([row["id"] for row in staff_page["rows"]], [visible["id"]], operation_id)
-            self.assertNotIn(hidden["entity_id"], str(staff_page["rows"]), operation_id)
+            # Every firm user gets every matter's rows; only attorney-only values are redacted.
+            for role in ("admin", "attorney", "staff"):
+                page = inherited_history_rows(operation, {"role": role, "scopes": firm_scopes}, [restricted, visible])
+                self.assertEqual(page["result"], "allowed", (operation_id, role))
+                self.assertEqual([row["id"] for row in page["rows"]], [restricted["id"], visible["id"]], (operation_id, role))
         audit = _operation(self.spec, "listAuditLog")
         redacted = inherited_history_rows(
             audit,
-            {"role": "staff", "on_wall": True, "scopes": ["audit:read", "matters:read"]},
-            [{**hidden, "matter_walled": False}],
+            {"role": "staff", "scopes": ["audit:read", "matters:read"]},
+            [{**restricted}],
         )
         self.assertEqual(redacted["rows"][0]["old_value"], {"redacted": True})
         self.assertEqual(redacted["rows"][0]["new_value"], {"redacted": True})
         self.assertNotIn("secret reason", str(redacted["rows"]))
         narrowed = inherited_history_rows(
             audit,
-            {"role": "admin", "on_wall": True, "scopes": ["audit:read"]},
-            [hidden],
+            {"role": "admin", "scopes": ["audit:read"]},
+            [restricted],
         )
         self.assertEqual(narrowed["rows"], [])
         stamp = "2026-11-07T18:00:00Z"
@@ -6291,7 +6020,6 @@ class ContractTest(unittest.TestCase):
             "source": "email",
             "matter_id": "018f1a00-7b3c-7d4e-8a11-333333333333",
             "expires_at": "2026-11-07T20:00:00Z",
-            "matter_walled": False,
             "principal_matter_ids": ["018f1a00-7b3c-7d4e-8a11-333333333333"],
             "event_id": "018f1a00-7b3c-7d4e-8a11-bbbbbbbbbbbb",
         }
@@ -6302,14 +6030,13 @@ class ContractTest(unittest.TestCase):
         _component_validator(self.spec, "BackgroundFileAuthorization").validate(issued["grant"])
         _component_validator(self.spec, "BackgroundFileGrantRequest").validate({"assignment": "matter", "matter_id": job["matter_id"], "source": "email"})
         delivered_grant = webhook_envelope(
-            {**module, "subscriptions": ["file.background_authorized"], "on_wall": True, "attorney_only": False},
+            {**module, "subscriptions": ["file.background_authorized"], "attorney_only": False},
             issued["webhook_event"],
         )
         self.assertEqual(delivered_grant["background_file_authorization"]["matter_id"], job["matter_id"])
         _component_validator(self.spec, "WebhookEvent").validate(delivered_grant)
         self.assertIsNone(background_grant_issuance(issuance, {**module, "approved_scopes": ["matters:read"]}, job)["grant"])
         self.assertIsNone(background_grant_issuance(issuance, {**module, "installed": False}, job)["grant"])
-        self.assertIsNone(background_grant_issuance(issuance, module, {**job, "matter_walled": True, "on_wall": False})["grant"])
         self.assertIsNone(background_grant_issuance(issuance, module, {**job, "matter_id": "018f1a00-7b3c-7d4e-8a11-333333333334"})["grant"])
         renewed = background_grant_issuance(issuance, module, {**job, "previous_grant_expired": True, "viewer_present": False})
         self.assertEqual(renewed["result"], "allowed")
@@ -6448,7 +6175,7 @@ class ContractTest(unittest.TestCase):
             {"trust_account_id": account_a, "client_id": client, "matter_id": matter, "balance_cents": 5000, "active": True, "authorized": True, "firm_id": "firm-1"},
             {"trust_account_id": account_b, "client_id": client, "matter_id": matter, "balance_cents": 8000, "active": True, "authorized": True, "firm_id": "firm-1"},
         ]
-        call = {"role": "attorney", "token_scopes": ["trust:withdraw"], "client_id": client, "trust_account_id": account_a, "matter_id": matter, "amount_cents": 1500, "balances": balances, "firm_id": "firm-1", "matter_walled": False}
+        call = {"role": "attorney", "token_scopes": ["trust:withdraw"], "client_id": client, "trust_account_id": account_a, "matter_id": matter, "amount_cents": 1500, "balances": balances, "firm_id": "firm-1"}
         chosen = trust_debit_decision(call)
         self.assertEqual(chosen["result"], "allowed")
         self.assertEqual(chosen["debited_account_id"], account_a)
@@ -6460,7 +6187,6 @@ class ContractTest(unittest.TestCase):
             ("missing-account", {"trust_account_id": None}, "validation_failed"),
             ("missing-client", {"client_id": None}, "validation_failed"),
             ("scope", {"token_scopes": ["trust:read"]}, "scope_denied"),
-            ("wall", {"matter_walled": True, "on_wall": False}, "not_found"),
             ("staff", {"role": "staff"}, "forbidden"),
             ("inactive", {"balances": [{**balances[0], "active": False}, balances[1]]}, "forbidden"),
         ):
@@ -6621,7 +6347,7 @@ class ContractTest(unittest.TestCase):
         self.assertTrue(store["definitions"][0]["active"])
         reused = module_marker_registration(create, store, {**own, "marker_id": "018f1a00-7b3c-7d4e-8a11-777777777777", "label": "After hours"})
         self.assertEqual(reused["result"], "allowed")
-        staff = {"role": "staff", "token_scopes": ["matters:write"], "matter_id": matter_id, "marker_id": reused["definition"]["id"], "matter_walled": False, "committed": True}
+        staff = {"role": "staff", "token_scopes": ["matters:write"], "matter_id": matter_id, "marker_id": reused["definition"]["id"], "committed": True}
         pinned = attach_matter_marker(store, staff)
         self.assertEqual(pinned["result"], "allowed")
         self.assertEqual(pinned["events"], ["matter.updated"])
@@ -6630,13 +6356,14 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(repeat["result"], "original_result")
         self.assertEqual(repeat["events"], [])
         self.assertEqual(len(store["attachments"]), 1)
-        hidden = attach_matter_marker(store, {**staff, "matter_id": "018f1a00-7b3c-7d4e-8a11-888888888888", "matter_walled": True, "on_wall": False, "matter_membership": {"018f1a00-7b3c-7d4e-8a11-888888888888": False}})
-        self.assertEqual(hidden["result"], "not_found")
-        self.assertEqual(hidden["events"], [])
-        self.assertEqual(len(store["attachments"]), 1)
+        # Staff pin the marker on any matter.
+        second_pin = attach_matter_marker(store, {**staff, "matter_id": "018f1a00-7b3c-7d4e-8a11-888888888888"})
+        self.assertEqual(second_pin["result"], "allowed")
+        self.assertEqual(second_pin["events"], ["matter.updated"])
+        self.assertEqual(len(store["attachments"]), 2)
         dead = attach_matter_marker(store, {**staff, "marker_id": marker_id})
         self.assertEqual(dead["result"], "validation_failed")
-        self.assertEqual(len(store["attachments"]), 1)
+        self.assertEqual(len(store["attachments"]), 2)
 
     def test_trust_flag_follows_the_committed_balance(self):
         writers = (
@@ -6808,7 +6535,6 @@ class ContractTest(unittest.TestCase):
                 "amount_cents": 1500,
                 "balance_after": -20,
                 "trust_entry_id": entry_a,
-                "matter_walled": False,
                 "balances": [{"trust_account_id": account, "client_id": client, "matter_id": matter, "balance_cents": 1480, "active": True, "authorized": True, "firm_id": "firm-1"}],
                 "firm_id": "firm-1",
             }
@@ -6816,7 +6542,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(debit["result"], "allowed")
         self.assertTrue(debit["below_zero"])
         self.assertEqual([event["type"] for event in debit["events"]], ["trust.entry_posted", "trust.flag_raised"])
-        covered_call = {"role": "attorney", "token_scopes": ["trust:withdraw"], "client_id": client, "trust_account_id": account, "matter_id": matter, "amount_cents": 1500, "balance_after": 100, "matter_walled": False, "balances": [{"trust_account_id": account, "client_id": client, "matter_id": matter, "balance_cents": 1600, "active": True, "authorized": True, "firm_id": "firm-1"}], "firm_id": "firm-1"}
+        covered_call = {"role": "attorney", "token_scopes": ["trust:withdraw"], "client_id": client, "trust_account_id": account, "matter_id": matter, "amount_cents": 1500, "balance_after": 100, "balances": [{"trust_account_id": account, "client_id": client, "matter_id": matter, "balance_cents": 1600, "active": True, "authorized": True, "firm_id": "firm-1"}], "firm_id": "firm-1"}
         covered = trust_debit_decision(covered_call)
         self.assertEqual([event["type"] for event in covered["events"]], ["trust.entry_posted"])
         refused = trust_debit_decision({**covered_call, "token_scopes": ["trust:read"]})
@@ -6840,7 +6566,6 @@ class ContractTest(unittest.TestCase):
                 "role": "attorney",
                 "token_scopes": ["payments:write", "trust:withdraw"],
                 "trust_linked": True,
-                "matter_walled": False,
                 "trust_account_id": account_row,
                 "trust_accounts": accounts,
                 "firm_id": "firm-1",
@@ -6862,7 +6587,6 @@ class ContractTest(unittest.TestCase):
                 "role": "attorney",
                 "token_scopes": ["payments:write", "trust:withdraw"],
                 "trust_linked": True,
-                "matter_walled": False,
                 "trust_account_id": account_row,
                 "trust_accounts": accounts,
                 "firm_id": "firm-1",
@@ -6882,7 +6606,6 @@ class ContractTest(unittest.TestCase):
                 "role": "attorney",
                 "token_scopes": ["payments:write", "trust:withdraw"],
                 "trust_linked": True,
-                "matter_walled": False,
                 "below_zero": True,
                 "trust_account_id": account_row,
                 "trust_accounts": accounts,
@@ -6900,7 +6623,6 @@ class ContractTest(unittest.TestCase):
                 "role": "attorney",
                 "token_scopes": ["payments:write", "trust:withdraw"],
                 "trust_linked": True,
-                "matter_walled": False,
                 "below_zero": True,
                 "trust_account_id": account_row,
                 "trust_accounts": accounts,
@@ -6929,7 +6651,7 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(replayed_reversal["ledger_mutated"])
         denied_reversal = payment_reversal_decision(
             _operation(self.spec, "reversePayment"),
-            {"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": True, "matter_walled": False, "trust_account_id": account_row, "trust_accounts": accounts, "firm_id": "firm-1", **compensation},
+            {"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": True, "trust_account_id": account_row, "trust_accounts": accounts, "firm_id": "firm-1", **compensation},
         )
         self.assertEqual(denied_reversal["result"], "scope_denied")
         self.assertEqual(denied_reversal.get("events", []), [])
@@ -6999,10 +6721,9 @@ class ContractTest(unittest.TestCase):
             "record_type": "trust_entry",
             "record_id": flag["trust_entry_id"],
             "summary": "Trust balance below zero",
-            "matter_walled": False,
             **flag,
         }
-        subscriber = {"installed": True, "registered": True, "module_id": "intake", "approved_scopes": ["trust:read"], "subscriptions": ["trust.flag_raised"], "on_wall": True, "attorney_only": False}
+        subscriber = {"installed": True, "registered": True, "module_id": "intake", "approved_scopes": ["trust:read"], "subscriptions": ["trust.flag_raised"], "attorney_only": False}
         delivered = webhook_envelope(subscriber, envelope)
         self.assertEqual(delivered["balance_cents"], -60)
         self.assertEqual(delivered["balance_scope"], "matter")
@@ -7400,7 +7121,7 @@ class ContractTest(unittest.TestCase):
         Trusted context stays on the call. Requested values stay in path, query, and body.
         """
         visible = "018f1a00-7b3c-7d4e-8a11-333333333333"
-        hidden = "018f1a00-7b3c-7d4e-8a11-333333333339"
+        second = "018f1a00-7b3c-7d4e-8a11-333333333339"
         client = "018f1a00-7b3c-7d4e-8a11-222222222222"
         account = "018f1a00-7b3c-7d4e-8a11-aaaaaaa00001"
         other_account = "018f1a00-7b3c-7d4e-8a11-aaaaaaa00002"
@@ -7463,7 +7184,7 @@ class ContractTest(unittest.TestCase):
         issued = background_grant_issuance(
             issuance,
             {"installed": True, "registered": True, "module_id": "email", "approved_scopes": ["files:write"]},
-            {"module_id": "email", "source": "email", "matter_id": visible, "expires_at": "2026-11-07T20:00:00Z", "matter_walled": False, "principal_matter_ids": [visible]},
+            {"module_id": "email", "source": "email", "matter_id": visible, "expires_at": "2026-11-07T20:00:00Z", "principal_matter_ids": [visible]},
         )
         self.assertEqual(issued["result"], "allowed")
         grant = issued["grant"]
@@ -7496,7 +7217,7 @@ class ContractTest(unittest.TestCase):
         withdrawal = {"trust_account_id": account, "client_id": client, "matter_id": visible, "entry_type": "withdrawal", "amount_cents": 100, "method": "check", "description": "Distribution"}
         payment = {"contact_id": client, "matter_id": visible, "amount_cents": 100, "destination": "operating", "method": "check", "status": "pending"}
         archive_body = {"file_ids": [file_id], "confirm_quarantine": True}
-        archive_row = {"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": True}
+        archive_row = {"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": True}
         served_version = {"id": upload_id, "file_id": file_id, "quarantined": True}
         rendition_id = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaab1"
         fee_body = {"client_id": client, "trust_account_id": account, "amount_cents": 1500}
@@ -7506,7 +7227,7 @@ class ContractTest(unittest.TestCase):
         move_all_named = {"from_backend_id": backend_a, "to_backend_id": backend_b, "scope": "all", "matter_id": visible}
         reason = {"reason": "Correct the deposit"}
         event_row = {"action": "noted", "record_type": "matter", "record_id": visible, "summary": "Batch row", "matter_id": visible}
-        hidden_row = {**event_row, "record_id": hidden, "matter_id": hidden}
+        second_row = {**event_row, "record_id": second, "matter_id": second}
         for operation_id, body in (
             ("createModuleHelpPage", help_body),
             ("createModuleMarker", marker_body),
@@ -7522,17 +7243,16 @@ class ContractTest(unittest.TestCase):
             ("createStorageMove", move_matter_blank),
             ("createStorageMove", move_all_named),
             ("reversePayment", reason),
-            ("bulkEvent", {"items": [event_row, hidden_row]}),
+            ("bulkEvent", {"items": [event_row, second_row]}),
         ):
             validate(operation_id, body)
         owned_balance = {"trust_account_id": account, "client_id": client, "matter_id": visible, "matter_cents": 1000, "client_cents": 5000, "account_cents": 4000, "active": True, "authorized": True, "firm_id": "firm-1"}
         other_balance = {"trust_account_id": other_account, "client_id": client, "matter_id": visible, "matter_cents": 9000, "client_cents": 9000, "account_cents": 9000, "active": True, "authorized": True, "firm_id": "firm-1"}
         separated = trust_debit_decision(
-            {"role": "attorney", "credential": "session", "client_id": client, "trust_account_id": account, "matter_id": visible, "amount_cents": 1500, "matter_walled": False, "balances": [owned_balance, other_balance], "firm_id": "firm-1"}
+            {"role": "attorney", "credential": "session", "client_id": client, "trust_account_id": account, "matter_id": visible, "amount_cents": 1500, "balances": [owned_balance, other_balance], "firm_id": "firm-1"}
         )
         self.assertEqual(separated["result"], "allowed")
         self.assertEqual(separated["balances"], {"matter_cents": -500, "client_cents": 3500, "account_cents": 2500})
-        membership = {visible: True, hidden: False}
         malware = self.spec["x-togavsu-module-delegation"]["noninteractive"]["malware_scan"]
         scan_grant = _issue_malware_grant(
             malware,
@@ -7558,13 +7278,13 @@ class ContractTest(unittest.TestCase):
             {"family": "quarantine", "name": "archive body confirms quarantine", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=True), "stored_files": [archive_row], "tool": "createFileArchive", "arguments": {"body": archive_body}}},
             {"family": "quarantine", "name": "archive query does not confirm", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=True), "stored_files": [archive_row], "tool": "createFileArchive", "arguments": {"query": {"confirm_quarantine": True}, "body": {"file_ids": [file_id]}}}},
             {"family": "quarantine", "name": "archive body false", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=True), "stored_files": [archive_row], "tool": "createFileArchive", "arguments": {"body": {"file_ids": [file_id], "confirm_quarantine": False}}}},
-            {"family": "quarantine", "name": "version query confirms", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=True, matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": served_version, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}, "query": {_operation(self.spec, "downloadFileVersion")["x-togavsu-access"]["quarantine_confirmation_input"]["name"]: True}}}},
-            {"family": "quarantine", "name": "version query omitted", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=True, matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": served_version, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}}}},
-            {"family": "quarantine", "name": "version row raises an omitted caller flag", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": served_version, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}}}},
-            {"family": "quarantine", "name": "caller false does not lower the version row", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=False, matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": served_version, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}}}},
-            {"family": "quarantine", "name": "null version flag", "result": "not_found", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=True, matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": {**served_version, "quarantined": None}, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}, "query": {"confirm": True}}}},
-            {"family": "quarantine", "name": "rendition takes its version row", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_rendition": {"id": rendition_id, "file_version_id": upload_id}, "stored_version": served_version, "tool": "downloadFileRendition", "arguments": {"path": {"file_id": file_id, "rendition_id": rendition_id}}}},
-            {"family": "quarantine", "name": "rendition query confirms", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["files:read"], matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_rendition": {"id": rendition_id, "file_version_id": upload_id}, "stored_version": served_version, "tool": "downloadFileRendition", "arguments": {"path": {"file_id": file_id, "rendition_id": rendition_id}, "query": {"confirm": True}}}},
+            {"family": "quarantine", "name": "version query confirms", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=True, matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": served_version, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}, "query": {_operation(self.spec, "downloadFileVersion")["x-togavsu-access"]["quarantine_confirmation_input"]["name"]: True}}}},
+            {"family": "quarantine", "name": "version query omitted", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=True, matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": served_version, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}}}},
+            {"family": "quarantine", "name": "version row raises an omitted caller flag", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": served_version, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}}}},
+            {"family": "quarantine", "name": "caller false does not lower the version row", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=False, matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": served_version, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}}}},
+            {"family": "quarantine", "name": "null version flag", "result": "not_found", "call": {**bearer(role="staff", token_scopes=["files:read"], quarantined=True, matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_version": {**served_version, "quarantined": None}, "tool": "downloadFileVersion", "arguments": {"path": {"file_id": file_id, "version_id": upload_id}, "query": {"confirm": True}}}},
+            {"family": "quarantine", "name": "rendition takes its version row", "result": "quarantine_confirmation_required", "call": {**bearer(role="staff", token_scopes=["files:read"], matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_rendition": {"id": rendition_id, "file_version_id": upload_id}, "stored_version": served_version, "tool": "downloadFileRendition", "arguments": {"path": {"file_id": file_id, "rendition_id": rendition_id}}}},
+            {"family": "quarantine", "name": "rendition query confirms", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["files:read"], matter_id=None), "stored_file": {"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": True}, "stored_rendition": {"id": rendition_id, "file_version_id": upload_id}, "stored_version": served_version, "tool": "downloadFileRendition", "arguments": {"path": {"file_id": file_id, "rendition_id": rendition_id}, "query": {"confirm": True}}}},
             {"family": "background_file", "name": "module resume omitted scopes", "result": "scope_denied", "call": {**bearer(viewer_present=False, module_id="email", caller_module_id="email"), "tool": "getFileUpload", "module_scopes": ["files:write"], "registered": True, "matter_id": visible, "record": module_upload, "arguments": {"task_authorization": grant, "path": {"upload_id": upload_id}}}},
             {"family": "background_file", "name": "module resume minimal scopes", "result": "allowed", "call": {**bearer(viewer_present=False, module_id="email", caller_module_id="email", token_scopes=["files:write"], approved_scopes=["files:write"]), "tool": "getFileUpload", "module_scopes": ["files:write"], "registered": True, "matter_id": visible, "record": module_upload, "arguments": {"task_authorization": grant, "path": {"upload_id": upload_id}}}},
             {"family": "background_file", "name": "module resume empty token", "result": "scope_denied", "call": {**bearer(viewer_present=False, module_id="email", caller_module_id="email", token_scopes=[], approved_scopes=["files:write"]), "tool": "getFileUpload", "module_scopes": ["files:write"], "registered": True, "matter_id": visible, "record": module_upload, "arguments": {"task_authorization": grant, "path": {"upload_id": upload_id}}}},
@@ -7586,31 +7306,31 @@ class ContractTest(unittest.TestCase):
             {"family": "issuance", "name": "session without caller scopes", "result": "scope_denied", "call": {**cookie(role="admin", owner_role_scopes=["profile:read"]), "tool": "createApiToken", "arguments": {"body": token_body}}},
             {"family": "issuance", "name": "bearer missing tokens:write", "result": "scope_denied", "call": {**bearer(role="admin", token_scopes=["profile:read"], owner_role_scopes=["profile:read"]), "tool": "createApiToken", "arguments": {"body": token_body}}},
             {"family": "issuance", "name": "bearer minimal tokens:write", "result": "allowed", "call": {**bearer(role="admin", token_scopes=["tokens:write", "profile:read"], owner_role_scopes=["profile:read"]), "tool": "createApiToken", "arguments": {"body": token_body}}},
-            {"family": "processor_issuance", "name": "trust init payments write only", "result": "scope_denied", "call": {**bearer(role="staff", token_scopes=["payments:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1", matter_walled=False), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
-            {"family": "processor_issuance", "name": "trust init unregistered", "result": "forbidden", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=False, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1", matter_walled=False), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
-            {"family": "processor_issuance", "name": "trust init empty current approval", "result": "scope_denied", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=[], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1", matter_walled=False), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
-            {"family": "processor_issuance", "name": "trust init omitted current approval", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1", matter_walled=False), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
-            {"family": "processor_issuance", "name": "trust init minimal scopes", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1", matter_walled=False), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
-            {"family": "entry_type_scopes", "name": "cookie attorney withdrawal", "result": "allowed", "call": {**cookie(role="attorney", matter_walled=False), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
+            {"family": "processor_issuance", "name": "trust init payments write only", "result": "scope_denied", "call": {**bearer(role="staff", token_scopes=["payments:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1"), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
+            {"family": "processor_issuance", "name": "trust init unregistered", "result": "forbidden", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=False, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1"), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
+            {"family": "processor_issuance", "name": "trust init empty current approval", "result": "scope_denied", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=[], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1"), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
+            {"family": "processor_issuance", "name": "trust init omitted current approval", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1"), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
+            {"family": "processor_issuance", "name": "trust init minimal scopes", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1"), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
+            {"family": "entry_type_scopes", "name": "cookie attorney withdrawal", "result": "allowed", "call": {**cookie(role="attorney"), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
             {"family": "entry_type_scopes", "name": "empty bearer withdrawal", "result": "scope_denied", "call": {**bearer(role="attorney", token_scopes=[]), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
             {"family": "entry_type_scopes", "name": "cookie staff withdrawal", "result": "forbidden", "call": {**cookie(role="staff"), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
-            {"family": "payment_effect", "name": "cookie pending payment", "result": "allowed", "call": {**cookie(role="staff", matter_walled=False), "tool": "createPayment", "arguments": {"body": payment}}},
+            {"family": "payment_effect", "name": "cookie pending payment", "result": "allowed", "call": {**cookie(role="staff"), "tool": "createPayment", "arguments": {"body": payment}}},
             {"family": "payment_effect", "name": "empty bearer payment", "result": "scope_denied", "call": {**bearer(role="staff", token_scopes=[]), "tool": "createPayment", "arguments": {"body": payment}}},
-            {"family": "payment_reversal", "name": "cookie operating reversal", "result": "allowed", "call": {**cookie(role="attorney", trust_linked=False, matter_id=visible, matter_walled=False), "tool": "reversePayment", "arguments": {"path": {"payment_id": entry_a}, "body": reason}}},
-            {"family": "payment_reversal", "name": "empty bearer trust reversal", "result": "scope_denied", "call": {**bearer(role="attorney", token_scopes=[], trust_linked=True, matter_walled=False, trust_account_id=account), "tool": "reversePayment", "arguments": {"path": {"payment_id": entry_a}, "body": reason}}},
-            {"family": "trust_debit", "name": "cookie flat fee", "result": "allowed", "call": {**cookie(role="attorney", balances=[owned_balance, other_balance], firm_id="firm-1", matter_walled=False), "tool": "applyFlatFee", "arguments": {"path": {"matter_id": visible}, "body": fee_body}}},
-            {"family": "trust_debit", "name": "empty bearer flat fee", "result": "scope_denied", "call": {**bearer(role="attorney", token_scopes=[], balances=[owned_balance, other_balance], firm_id="firm-1", matter_walled=False), "tool": "applyFlatFee", "arguments": {"path": {"matter_id": visible}, "body": fee_body}}},
-            {"family": "trust_debit", "name": "other account balance", "result": "not_found", "call": {**bearer(role="attorney", token_scopes=["trust:withdraw"], balances=[other_balance], firm_id="firm-1", matter_walled=False), "tool": "applyFlatFee", "arguments": {"path": {"matter_id": visible}, "body": {**fee_body, "trust_account_id": account}}}},
-            {"family": "trust_debit", "name": "missing balances", "result": "not_found", "call": {**bearer(role="attorney", token_scopes=["trust:withdraw"], matter_walled=False), "tool": "applyFlatFee", "arguments": {"path": {"matter_id": visible}, "body": {**fee_body, "trust_account_id": missing_account}}}},
+            {"family": "payment_reversal", "name": "cookie operating reversal", "result": "allowed", "call": {**cookie(role="attorney", trust_linked=False, matter_id=visible), "tool": "reversePayment", "arguments": {"path": {"payment_id": entry_a}, "body": reason}}},
+            {"family": "payment_reversal", "name": "empty bearer trust reversal", "result": "scope_denied", "call": {**bearer(role="attorney", token_scopes=[], trust_linked=True, trust_account_id=account), "tool": "reversePayment", "arguments": {"path": {"payment_id": entry_a}, "body": reason}}},
+            {"family": "trust_debit", "name": "cookie flat fee", "result": "allowed", "call": {**cookie(role="attorney", balances=[owned_balance, other_balance], firm_id="firm-1"), "tool": "applyFlatFee", "arguments": {"path": {"matter_id": visible}, "body": fee_body}}},
+            {"family": "trust_debit", "name": "empty bearer flat fee", "result": "scope_denied", "call": {**bearer(role="attorney", token_scopes=[], balances=[owned_balance, other_balance], firm_id="firm-1"), "tool": "applyFlatFee", "arguments": {"path": {"matter_id": visible}, "body": fee_body}}},
+            {"family": "trust_debit", "name": "other account balance", "result": "not_found", "call": {**bearer(role="attorney", token_scopes=["trust:withdraw"], balances=[other_balance], firm_id="firm-1"), "tool": "applyFlatFee", "arguments": {"path": {"matter_id": visible}, "body": {**fee_body, "trust_account_id": account}}}},
+            {"family": "trust_debit", "name": "missing balances", "result": "not_found", "call": {**bearer(role="attorney", token_scopes=["trust:withdraw"]), "tool": "applyFlatFee", "arguments": {"path": {"matter_id": visible}, "body": {**fee_body, "trust_account_id": missing_account}}}},
             {"family": "external_effects", "name": "cookie firm move", "result": "allowed", "call": {**cookie(role="admin"), "tool": "createStorageMove", "arguments": {"body": move_all}}},
             {"family": "external_effects", "name": "empty bearer move", "result": "scope_denied", "call": {**bearer(role="admin", token_scopes=[]), "tool": "createStorageMove", "arguments": {"body": move_all}}},
             {"family": "external_effects", "name": "matter move without matter", "result": "validation_failed", "call": {**bearer(role="admin", token_scopes=["files:write"]), "tool": "createStorageMove", "arguments": {"body": move_matter_blank}}},
-            {"family": "external_effects", "name": "off-wall admin matter move", "result": "allowed", "call": {**bearer(role="admin", token_scopes=["files:write"], matter_walled=True, matter_membership={visible: False}), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
-            {"family": "external_effects", "name": "staff matter move", "result": "forbidden", "call": {**bearer(role="staff", token_scopes=["files:write"], matter_walled=True, matter_membership={visible: False}), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
+            {"family": "external_effects", "name": "admin matter move", "result": "allowed", "call": {**bearer(role="admin", token_scopes=["files:write"]), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
+            {"family": "external_effects", "name": "staff matter move", "result": "forbidden", "call": {**bearer(role="staff", token_scopes=["files:write"]), "tool": "createStorageMove", "arguments": {"body": move_matter}}},
             {"family": "external_effects", "name": "firm move names a matter", "result": "validation_failed", "call": {**bearer(role="admin", token_scopes=["files:write"]), "tool": "createStorageMove", "arguments": {"body": move_all_named}}},
-            {"family": "batch_wall", "name": "mixed off-wall batch", "result": "not_found", "call": {**bearer(role="staff", token_scopes=["events:write"], matter_membership=membership), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row, hidden_row]}}}},
-            {"family": "batch_wall", "name": "cookie on-wall batch", "result": "allowed", "call": {**cookie(role="staff", matter_membership=membership), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row, event_row]}}}},
-            {"family": "batch_wall", "name": "empty bearer batch", "result": "scope_denied", "call": {**bearer(role="staff", token_scopes=[], matter_membership=membership), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row]}}}},
+            {"family": "batch_matter", "name": "two-matter batch", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["events:write"]), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row, second_row]}}}},
+            {"family": "batch_matter", "name": "cookie batch", "result": "allowed", "call": {**cookie(role="staff"), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row, event_row]}}}},
+            {"family": "batch_matter", "name": "empty bearer batch", "result": "scope_denied", "call": {**bearer(role="staff", token_scopes=[]), "tool": "bulkEvent", "arguments": {"body": {"items": [event_row]}}}},
         ]
         principal_ids = []
         for _method, path, operation in _ops(self.spec):
@@ -7651,7 +7371,7 @@ class ContractTest(unittest.TestCase):
         cases.append({"family": "module_principal", "name": "help bearer matches current approval", "result": "allowed", "call": {**bearer(viewer_present=False, module_id="matter-clock", installed=True, approved_scopes=["help:write"], token_scopes=["help:write"], current_approved_scopes=["help:write"]), "tool": "createModuleHelpPage", "arguments": {"path": {"module_id": "matter-clock"}, "body": help_body}}})
         grant_body = {"assignment": "matter", "matter_id": visible, "source": "email"}
         validate("issueFilePublicationGrant", grant_body)
-        grant_call = {"viewer_present": False, "module_id": "email", "installed": True, "registered": True, "expires_at": "2026-11-07T20:00:00Z", "matter_walled": False, "principal_matter_ids": [visible]}
+        grant_call = {"viewer_present": False, "module_id": "email", "installed": True, "registered": True, "expires_at": "2026-11-07T20:00:00Z", "principal_matter_ids": [visible]}
         cases.extend(
             [
                 {"family": "publication_grant", "name": "publication grant effective scopes", "result": "allowed", "call": {**bearer(**grant_call, approved_scopes=["files:write"], token_scopes=["files:write"]), "tool": "issueFilePublicationGrant", "arguments": {"body": grant_body}}},
@@ -7679,16 +7399,14 @@ class ContractTest(unittest.TestCase):
         )
         activity = "018f1a00-7b3c-7d4e-8a11-121212121212"
         open_time = {"matter_id": visible, "worked_on": "2026-11-07", "increments": 2, "description": "Review", "activity_type_id": activity}
-        hidden_time = {**open_time, "matter_id": hidden}
+        second_time = {**open_time, "matter_id": second}
         validate("bulkTimeEntry", {"items": [open_time]})
-        validate("bulkTimeEntry", {"items": [open_time, hidden_time]})
+        validate("bulkTimeEntry", {"items": [open_time, second_time]})
         cases.extend(
             [
-                {"family": "batch_wall", "name": "unwalled time batch", "result": "allowed", "call": {**cookie(role="staff", matter_walls={visible: False}), "tool": "bulkTimeEntry", "arguments": {"body": {"items": [open_time]}}}},
-                {"family": "batch_wall", "name": "call wall flag for one matter", "result": "allowed", "call": {**cookie(role="staff", matter_id=visible, matter_walled=False), "tool": "bulkTimeEntry", "arguments": {"body": {"items": [open_time]}}}},
-                {"family": "batch_wall", "name": "mixed unwalled and off-wall", "result": "not_found", "call": {**cookie(role="staff", matter_walls={visible: False, hidden: True}, matter_membership={hidden: False}), "tool": "bulkTimeEntry", "arguments": {"body": {"items": [open_time, hidden_time]}}}},
-                {"family": "batch_wall", "name": "mixed unwalled and on-wall", "result": "allowed", "call": {**cookie(role="staff", matter_walls={visible: False, hidden: True}, matter_membership={hidden: True}), "tool": "bulkTimeEntry", "arguments": {"body": {"items": [open_time, hidden_time]}}}},
-                {"family": "batch_wall", "name": "item flag does not clear a wall", "result": "not_found", "call": {**bearer(role="staff", token_scopes=["time:write"], matter_walls={visible: True}, matter_membership={visible: False}), "tool": "bulkTimeEntry", "arguments": {"body": {"items": [{**open_time, "matter_walled": False}]}}}},
+                {"family": "batch_matter", "name": "one-matter time batch", "result": "allowed", "call": {**cookie(role="staff"), "tool": "bulkTimeEntry", "arguments": {"body": {"items": [open_time]}}}},
+                {"family": "batch_matter", "name": "call matter for one matter", "result": "allowed", "call": {**cookie(role="staff", matter_id=visible), "tool": "bulkTimeEntry", "arguments": {"body": {"items": [open_time]}}}},
+                {"family": "batch_matter", "name": "two-matter time batch", "result": "allowed", "call": {**cookie(role="staff"), "tool": "bulkTimeEntry", "arguments": {"body": {"items": [open_time, second_time]}}}},
             ]
         )
         present = set()
@@ -7717,8 +7435,8 @@ class ContractTest(unittest.TestCase):
                 present.add("include")
             if access.get("quarantine_confirmation") == "required":
                 present.add("quarantine")
-            if access.get("batch_authorization") == "all_or_nothing" and access.get("matter_wall"):
-                present.add("batch_wall")
+            if access.get("batch_authorization") == "all_or_nothing" and access.get("access_inherits") == "matter":
+                present.add("batch_matter")
             if access.get("issuance") == "admin_only":
                 present.add("issuance")
             if access.get("owner") == "self" and operation["operationId"] == "getFileUpload":
@@ -7739,7 +7457,7 @@ class ContractTest(unittest.TestCase):
                 "external_effects",
                 "include",
                 "quarantine",
-                "batch_wall",
+                "batch_matter",
                 "issuance",
                 "upload_owner",
                 "session_or_bearer",
@@ -7761,15 +7479,14 @@ class ContractTest(unittest.TestCase):
         other = "018f1a00-7b3c-7d4e-8a11-333333333331"
         operation = _operation(self.spec, "mergeMatter")
 
-        def decide(walls, body, membership=None, role="attorney", scopes=None):
+        def decide(known, body, role="attorney", scopes=None):
             raw = {
                 "authorization": "Bearer secret",
                 "authorization_scheme": "Bearer",
                 "credential_valid": True,
                 "role": role,
                 "token_scopes": ["matters:write"] if scopes is None else scopes,
-                "matter_walls": walls,
-                "matter_membership": {} if membership is None else membership,
+                "known_matters": known,
                 "tool": "mergeMatter",
                 "arguments": {"path": {"matter_id": source}, "body": body},
             }
@@ -7782,40 +7499,34 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(http.get("archived"), mcp.get("archived"))
             return mcp
 
-        allowed = decide({source: False, survivor: False}, {"survivor_id": survivor})
+        allowed = decide([source, survivor], {"survivor_id": survivor})
         self.assertEqual(allowed["result"], "allowed")
         self.assertTrue(allowed["effects"])
         self.assertEqual(allowed["events"], ["matter.merged"])
         self.assertTrue(allowed["relinked"])
         self.assertTrue(allowed["archived"])
-        on_wall = decide({source: True, survivor: True}, {"survivor_id": survivor}, {source: True, survivor: True})
-        self.assertEqual(on_wall["result"], "allowed")
-        self.assertTrue(on_wall["relinked"])
-        self.assertTrue(on_wall["archived"])
-        hidden_survivor = decide({source: False, survivor: True}, {"survivor_id": survivor, "matter_walled": False}, {survivor: False})
-        self.assertEqual(hidden_survivor["result"], "not_found")
-        self.assertFalse(hidden_survivor["effects"])
-        self.assertEqual(hidden_survivor["events"], [])
-        self.assertFalse(hidden_survivor["relinked"])
-        self.assertFalse(hidden_survivor["archived"])
-        hidden_source = decide({source: True, survivor: False}, {"survivor_id": survivor}, {source: False})
-        self.assertEqual(hidden_source["result"], "not_found")
-        self.assertFalse(hidden_source["effects"])
-        self.assertFalse(hidden_source["relinked"])
-        self.assertFalse(hidden_source["archived"])
-        missing = decide({source: False, survivor: False}, {})
+        admin = decide([source, survivor], {"survivor_id": survivor}, role="admin")
+        self.assertEqual(admin["result"], "allowed")
+        for known in ([source], [survivor], [], None, {source: True, survivor: True}):
+            missing_record = decide(known, {"survivor_id": survivor})
+            self.assertEqual(missing_record["result"], "not_found", known)
+            self.assertFalse(missing_record["effects"], known)
+            self.assertEqual(missing_record["events"], [], known)
+            self.assertFalse(missing_record["relinked"], known)
+            self.assertFalse(missing_record["archived"], known)
+        missing = decide([source, survivor], {})
         self.assertEqual(missing["result"], "validation_failed")
         self.assertFalse(missing["effects"])
         self.assertFalse(missing["relinked"])
         self.assertFalse(missing["archived"])
-        mismatched = decide({source: False, other: False}, {"survivor_id": survivor})
+        mismatched = decide([source, other], {"survivor_id": survivor})
         self.assertEqual(mismatched["result"], "not_found")
         self.assertFalse(mismatched["relinked"])
         self.assertFalse(mismatched["archived"])
-        same = decide({source: False}, {"survivor_id": source})
+        same = decide([source], {"survivor_id": source})
         self.assertEqual(same["result"], "validation_failed")
         self.assertFalse(same["relinked"])
-        staff = decide({source: False, survivor: False}, {"survivor_id": survivor}, role="staff")
+        staff = decide([source, survivor], {"survivor_id": survivor}, role="staff")
         self.assertEqual(staff["result"], "forbidden")
         self.assertFalse(staff["effects"])
         self.assertEqual(staff["events"], [])
@@ -7837,7 +7548,6 @@ class ContractTest(unittest.TestCase):
                 "credential_valid": True,
                 "role": role,
                 "token_scopes": ["matters:write"],
-                "matter_walled": False,
                 "tool": operation["operationId"],
                 "arguments": {"path": {"matter_id": matter}, "body": body},
                 **trusted,
@@ -7962,60 +7672,13 @@ class ContractTest(unittest.TestCase):
         with self.assertRaises(Exception):
             _component_validator(self.spec, "Timer").validate({**active, "status": "stopped"})
 
-    def test_merge_wall_values_must_be_resolved_booleans(self):
-        source = "018f1a00-7b3c-7d4e-8a11-333333333333"
-        survivor = "018f1a00-7b3c-7d4e-8a11-333333333339"
-        operation = _operation(self.spec, "mergeMatter")
-
-        def decide(walls, body):
-            raw = {
-                "authorization": "Bearer secret",
-                "authorization_scheme": "Bearer",
-                "credential_valid": True,
-                "role": "attorney",
-                "token_scopes": ["matters:write"],
-                "matter_walls": walls,
-                "matter_membership": {},
-                "tool": "mergeMatter",
-                "arguments": {"path": {"matter_id": source}, "body": body},
-            }
-            mcp = mcp_tool_dispatch(self.spec, raw)
-            http = operation_authorization(self.spec, operation, _mcp_operation_call(raw, raw["arguments"], operation))
-            self.assertEqual(http["result"], mcp["result"])
-            self.assertEqual(http["effects"], mcp["effects"])
-            self.assertEqual(http.get("relinked"), mcp.get("relinked"))
-            self.assertEqual(http.get("archived"), mcp.get("archived"))
-            self.assertEqual(http.get("events"), mcp.get("events"))
-            return mcp
-
-        allowed = decide({source: False, survivor: False}, {"survivor_id": survivor, "matter_walled": False})
-        self.assertEqual(allowed["result"], "allowed")
-        self.assertTrue(allowed["relinked"])
-        self.assertTrue(allowed["archived"])
-        self.assertEqual(allowed["events"], ["matter.merged"])
-        for walls in (
-            {source: None, survivor: False},
-            {source: False, survivor: None},
-            {source: "false", survivor: False},
-            {source: False, survivor: 0},
-            {source: False, survivor: []},
-            {survivor: False},
-            {source: False},
-        ):
-            denied = decide(walls, {"survivor_id": survivor, "matter_walled": False})
-            self.assertNotEqual(denied["result"], "allowed", walls)
-            self.assertFalse(denied["effects"], walls)
-            self.assertFalse(denied["relinked"], walls)
-            self.assertFalse(denied["archived"], walls)
-            self.assertEqual(denied["events"], [], walls)
-
     def test_file_reparent_authorizes_source_and_destination(self):
         source = "018f1a00-7b3c-7d4e-8a11-333333333333"
         destination = "018f1a00-7b3c-7d4e-8a11-333333333339"
         file_id = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa1"
         operation = _operation(self.spec, "updateFileMetadata")
 
-        def decide(role, walls, body, membership=None, stored=source, **extra):
+        def decide(role, known, body, stored=source, **extra):
             raw = {
                 "authorization": "Bearer secret",
                 "authorization_scheme": "Bearer",
@@ -8023,9 +7686,7 @@ class ContractTest(unittest.TestCase):
                 "role": role,
                 "token_scopes": ["files:write"],
                 "matter_id": stored,
-                "matter_walled": False,
-                "matter_walls": walls,
-                "matter_membership": {} if membership is None else membership,
+                "known_matters": known,
                 "tool": "updateFileMetadata",
                 "arguments": {"path": {"file_id": file_id}, "body": body},
                 **extra,
@@ -8040,55 +7701,39 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(http.get("events"), mcp.get("events"))
             return mcp
 
-        same = decide("staff", {source: False}, {"matter_id": source, "matter_walled": False})
+        same = decide("staff", [source], {"matter_id": source})
         self.assertEqual(same["result"], "allowed")
         self.assertTrue(same["effects"])
         self.assertFalse(same.get("reparented"))
-        moved = decide("staff", {source: False, destination: False}, {"matter_id": destination})
-        self.assertEqual(moved["result"], "allowed")
-        self.assertTrue(moved["reparented"])
-        self.assertEqual(moved["events"], ["file.updated"])
-        staff_into_wall = decide("staff", {source: False, destination: True}, {"matter_id": destination, "matter_walled": False}, {destination: False})
-        self.assertEqual(staff_into_wall["result"], "not_found")
-        self.assertFalse(staff_into_wall["effects"])
-        self.assertFalse(staff_into_wall["reparented"])
-        self.assertEqual(staff_into_wall["events"], [])
-        attorney_from_wall = decide("attorney", {source: True, destination: False}, {"matter_id": destination, "matter_walled": False}, {source: False, destination: True})
-        self.assertEqual(attorney_from_wall["result"], "not_found")
-        self.assertFalse(attorney_from_wall["effects"])
-        self.assertFalse(attorney_from_wall.get("reparented"))
-        self.assertEqual(attorney_from_wall.get("events") or [], [])
-        unresolved = decide("staff", {source: False, destination: None}, {"matter_id": destination, "matter_walled": False})
-        self.assertEqual(unresolved["result"], "not_found")
-        self.assertFalse(unresolved["effects"])
-        self.assertFalse(unresolved["reparented"])
-        missing_destination = decide("staff", {source: False}, {"matter_id": destination})
+        for role in ("staff", "attorney", "admin"):
+            moved = decide(role, [source, destination], {"matter_id": destination})
+            self.assertEqual(moved["result"], "allowed", role)
+            self.assertTrue(moved["reparented"], role)
+            self.assertEqual(moved["events"], ["file.updated"], role)
+        missing_destination = decide("staff", [source], {"matter_id": destination})
         self.assertEqual(missing_destination["result"], "not_found")
+        self.assertFalse(missing_destination["effects"])
         self.assertFalse(missing_destination["reparented"])
-        cleared = decide("staff", {source: False}, {"matter_id": None})
+        self.assertEqual(missing_destination["events"], [])
+        unknown = decide("staff", None, {"matter_id": destination})
+        self.assertEqual(unknown["result"], "not_found")
+        self.assertFalse(unknown["effects"])
+        cleared = decide("staff", [source], {"matter_id": None})
         self.assertEqual(cleared["result"], "allowed")
         self.assertTrue(cleared["effects"])
         self.assertTrue(cleared["cleared"])
         self.assertFalse(cleared.get("reparented"))
         self.assertEqual(cleared["events"], ["file.updated"])
-        blocked_clear = decide("staff", {source: True}, {"matter_id": None, "matter_walled": False}, {source: False})
-        self.assertEqual(blocked_clear["result"], "not_found")
-        self.assertFalse(blocked_clear["effects"])
-        self.assertEqual(blocked_clear["events"], [])
-        self.assertFalse(blocked_clear.get("cleared"))
-        attorney_only = decide("staff", {source: False, destination: False}, {"matter_id": destination, "attorney_only": False}, attorney_only=True)
+        attorney_only = decide("staff", [source, destination], {"matter_id": destination, "attorney_only": False}, attorney_only=True)
         self.assertEqual(attorney_only["result"], "not_found")
         self.assertFalse(attorney_only["effects"])
         self.assertEqual(attorney_only.get("events") or [], [])
         self.assertFalse(attorney_only.get("reparented"))
-        authorized_walls = decide("attorney", {source: True, destination: True}, {"matter_id": destination}, {source: True, destination: True})
-        self.assertEqual(authorized_walls["result"], "allowed")
-        self.assertTrue(authorized_walls["reparented"])
-        assigned = decide("staff", {destination: False}, {"matter_id": destination}, stored=None)
+        assigned = decide("staff", [destination], {"matter_id": destination}, stored=None)
         self.assertEqual(assigned["result"], "allowed")
         self.assertTrue(assigned["reparented"])
         self.assertEqual(assigned["events"], ["file.updated"])
-        unresolved_source = decide("staff", {destination: False}, {"matter_id": destination, "matter_walled": False}, stored=0)
+        unresolved_source = decide("staff", [destination], {"matter_id": destination}, stored=0)
         self.assertEqual(unresolved_source["result"], "not_found")
         self.assertFalse(unresolved_source["effects"])
         self.assertEqual(unresolved_source["events"], [])
@@ -8103,7 +7748,7 @@ class ContractTest(unittest.TestCase):
         for operation_id, scope, role, path_key, events in rows:
             target = _operation(self.spec, operation_id)
 
-            def one(body, walls, membership=None, stored=source, _operation=target, _scope=scope, _role=role, _path=path_key, **extra):
+            def one(body, known, stored=source, _operation=target, _scope=scope, _role=role, _path=path_key, **extra):
                 raw = {
                     "authorization": "Bearer secret",
                     "authorization_scheme": "Bearer",
@@ -8111,8 +7756,7 @@ class ContractTest(unittest.TestCase):
                     "role": _role,
                     "token_scopes": [_scope],
                     "matter_id": stored,
-                    "matter_walls": walls,
-                    "matter_membership": {} if membership is None else membership,
+                    "known_matters": known,
                     "tool": _operation["operationId"],
                     "arguments": {"path": {_path: file_id}, "body": body},
                     **extra,
@@ -8123,7 +7767,6 @@ class ContractTest(unittest.TestCase):
                     raw["stored_file"] = {
                         "id": source_file,
                         "matter_id": stored,
-                        "matter_walled": walls.get(stored) is True,
                         "attorney_only": False,
                         "shared_with_client": False,
                         "quarantined": False,
@@ -8135,21 +7778,21 @@ class ContractTest(unittest.TestCase):
                 self.assertEqual(http.get("events"), mcp.get("events"), _operation["operationId"])
                 return mcp
 
-            denied = one({"matter_id": destination, "attorney_only": False}, {source: False, destination: True}, {destination: False})
+            denied = one({"matter_id": destination, "attorney_only": False}, [source])
             self.assertEqual(denied["result"], "not_found", operation_id)
             self.assertFalse(denied["effects"], operation_id)
             self.assertEqual(denied.get("events") or [], [], operation_id)
-            opened = one({"matter_id": destination}, {source: False, destination: False})
+            opened = one({"matter_id": destination}, [source, destination])
             self.assertEqual(opened["result"], "allowed", operation_id)
             self.assertTrue(opened["effects"], operation_id)
             self.assertEqual(opened["events"], events, operation_id)
             if operation_id == "updateTimeEntry":
-                blank = one({"matter_id": None}, {source: False})
+                blank = one({"matter_id": None}, [source])
                 self.assertEqual(blank["result"], "validation_failed", operation_id)
                 self.assertFalse(blank["effects"], operation_id)
                 self.assertEqual(blank.get("events") or [], [], operation_id)
             else:
-                blank = one({"matter_id": None}, {source: False})
+                blank = one({"matter_id": None}, [source])
                 self.assertEqual(blank["result"], "allowed", operation_id)
                 self.assertTrue(blank.get("cleared"), operation_id)
                 self.assertEqual(blank["events"], events, operation_id)
@@ -8162,7 +7805,7 @@ class ContractTest(unittest.TestCase):
             "token_scopes": ["doc_tender:write"],
             "matter_id": source,
             "attorney_only": True,
-            "matter_walls": {source: False, destination: False},
+            "known_matters": [source, destination],
             "tool": "resolveDocTenderException",
             "arguments": {"path": {"exception_id": file_id}, "body": {"action": "assign_matter", "matter_id": destination, "attorney_only": False}},
         }
@@ -8171,7 +7814,7 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(staff_decision["effects"])
         self.assertEqual(staff_decision.get("events") or [], [])
 
-    def test_association_walls_fail_closed(self):
+    def test_association_matters_fail_closed(self):
         source = "018f1a00-7b3c-7d4e-8a11-333333333333"
         destination = "018f1a00-7b3c-7d4e-8a11-333333333339"
         file_id = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa1"
@@ -8213,34 +7856,24 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(omitted_clear["result"], "not_found")
         self.assertFalse(omitted_clear["effects"])
         self.assertEqual(omitted_clear.get("events") or [], [])
-        omitted_move = file_call({"matter_id": destination}, matter_walls={destination: False})
+        omitted_move = file_call({"matter_id": destination}, known_matters=[destination])
         self.assertEqual(omitted_move["result"], "not_found")
         self.assertFalse(omitted_move["effects"])
         self.assertEqual(omitted_move.get("events") or [], [])
-        unassigned = file_call({"matter_id": destination}, matter_id=None, matter_walls={destination: False})
+        unassigned = file_call({"matter_id": destination}, matter_id=None, known_matters=[destination])
         self.assertEqual(unassigned["result"], "allowed")
         self.assertTrue(unassigned["effects"])
         self.assertTrue(unassigned["reparented"])
-        known_clear = file_call({"matter_id": None}, matter_id=source, matter_walls={source: False})
+        known_clear = file_call({"matter_id": None}, matter_id=source, known_matters=[source])
         self.assertEqual(known_clear["result"], "allowed")
         self.assertTrue(known_clear["cleared"])
-        bad_target = file_call({"matter_id": destination}, matter_id=source, matter_walls={source: False, destination: None})
-        self.assertEqual(bad_target["result"], "not_found")
-        self.assertFalse(bad_target["effects"])
-        self.assertEqual(bad_target.get("events") or [], [])
-        missing_target = file_call({"matter_id": destination}, matter_id=source, matter_walls={source: False})
+        missing_target = file_call({"matter_id": destination}, matter_id=source, known_matters=[source])
         self.assertEqual(missing_target["result"], "not_found")
         self.assertFalse(missing_target["effects"])
-        resolved_move = file_call({"matter_id": destination}, matter_id=source, matter_walls={source: False, destination: False})
+        self.assertEqual(missing_target.get("events") or [], [])
+        resolved_move = file_call({"matter_id": destination}, matter_id=source, known_matters=[source, destination])
         self.assertEqual(resolved_move["result"], "allowed")
         self.assertTrue(resolved_move["reparented"])
-        hidden_source = file_call({"matter_id": destination}, matter_id=source, matter_walls={source: True, destination: False}, matter_membership={source: False})
-        self.assertEqual(hidden_source["result"], "not_found")
-        self.assertFalse(hidden_source["effects"])
-        unknown_source_wall = file_call({"matter_id": None}, matter_id=source, matter_walls={source: None})
-        self.assertEqual(unknown_source_wall["result"], "not_found")
-        self.assertFalse(unknown_source_wall["effects"])
-        self.assertFalse(unknown_source_wall.get("cleared"))
         created = both(
             "createTimeEntry",
             {
@@ -8249,7 +7882,6 @@ class ContractTest(unittest.TestCase):
                 "credential_valid": True,
                 "role": "staff",
                 "token_scopes": ["time:write"],
-                "matter_walled": False,
                 "tool": "createTimeEntry",
                 "arguments": {"body": time_body},
             },
@@ -8260,7 +7892,7 @@ class ContractTest(unittest.TestCase):
         time_handler = {"time": {"replaced": True, "available": True, "module_id": "time-mod"}}
         calendar_handler = {"calendar": {"replaced": True, "available": True, "module_id": "cal-mod"}}
 
-        def replaced(operation_id, scope, handler, body, walls, membership=None):
+        def replaced(operation_id, scope, handler, body, known):
             raw = {
                 "authorization": "Bearer secret",
                 "authorization_scheme": "Bearer",
@@ -8268,8 +7900,7 @@ class ContractTest(unittest.TestCase):
                 "role": "staff",
                 "token_scopes": [scope],
                 "matter_id": source,
-                "matter_walls": walls,
-                "matter_membership": {} if membership is None else membership,
+                "known_matters": known,
                 "domain_handlers": handler,
                 "tool": operation_id,
                 "arguments": {"path": {"time_entry_id" if operation_id == "updateTimeEntry" else "calendar_event_id": file_id}, "body": body},
@@ -8280,24 +7911,23 @@ class ContractTest(unittest.TestCase):
             ("updateTimeEntry", "time:write", time_handler),
             ("updateCalendarEvent", "calendar:write", calendar_handler),
         ):
-            hidden = replaced(operation_id, scope, handler, {"matter_id": destination}, {source: False, destination: True}, {destination: False})
+            hidden = replaced(operation_id, scope, handler, {"matter_id": destination}, [source])
             self.assertEqual(hidden["result"], "not_found", operation_id)
             self.assertFalse(hidden["effects"], operation_id)
             self.assertIsNone(hidden.get("routed"), operation_id)
             self.assertEqual(hidden.get("events") or [], [], operation_id)
-            routed = replaced(operation_id, scope, handler, {"matter_id": destination}, {source: False, destination: False})
+            routed = replaced(operation_id, scope, handler, {"matter_id": destination}, [source, destination])
             self.assertEqual(routed["result"], "allowed", operation_id)
             self.assertFalse(routed["effects"], operation_id)
             self.assertEqual(routed["routed"], handler[next(iter(handler))]["module_id"], operation_id)
-        calendar_clear = replaced("updateCalendarEvent", "calendar:write", calendar_handler, {"matter_id": None}, {source: False})
+        calendar_clear = replaced("updateCalendarEvent", "calendar:write", calendar_handler, {"matter_id": None}, [source])
         self.assertEqual(calendar_clear["result"], "allowed")
         self.assertFalse(calendar_clear["effects"])
         self.assertEqual(calendar_clear["routed"], "cal-mod")
-        time_null = replaced("updateTimeEntry", "time:write", time_handler, {"matter_id": None}, {source: False})
+        time_null = replaced("updateTimeEntry", "time:write", time_handler, {"matter_id": None}, [source])
         self.assertEqual(time_null["result"], "validation_failed")
         self.assertFalse(time_null["effects"])
         self.assertIsNone(time_null.get("routed"))
-        client_blocked = replaced("updateTimeEntry", "time:write", time_handler, {"matter_id": destination}, {source: False, destination: False})
         client_blocked = both(
             "updateTimeEntry",
             {
@@ -8308,7 +7938,7 @@ class ContractTest(unittest.TestCase):
                 "token_scopes": ["time:write"],
                 "matter_id": source,
                 "shared": False,
-                "matter_walls": {source: False, destination: False},
+                "known_matters": [source, destination],
                 "domain_handlers": time_handler,
                 "tool": "updateTimeEntry",
                 "arguments": {"path": {"time_entry_id": file_id}, "body": {"matter_id": destination}},
@@ -8322,47 +7952,28 @@ class ContractTest(unittest.TestCase):
         other = {"matter_id": destination, "worked_on": "2026-11-07", "increments": 2, "description": "Review", "activity_type_id": activity}
         _component_validator(self.spec, "TimeEntryWrite").validate(entry)
 
-        def batch(walls, items, membership=None, **extra):
+        def batch(items, **extra):
             raw = {
                 "cookie": "togavsu_session",
                 "credential_valid": True,
                 "role": "staff",
-                "matter_walls": walls,
                 "csrf_verifier": {"valid": True, "token": "csrf-1"},
                 "transport_headers": {"X-CSRF-Token": "csrf-1"},
                 "tool": "bulkTimeEntry",
                 "arguments": {"body": {"items": items}},
                 **extra,
             }
-            if membership is not None:
-                raw["matter_membership"] = membership
             return both("bulkTimeEntry", raw)
 
-        unwalled = batch({source: False}, [entry])
-        self.assertEqual(unwalled["result"], "allowed")
-        self.assertTrue(unwalled["effects"])
-        on_wall = batch({source: True}, [entry], {source: True})
-        self.assertEqual(on_wall["result"], "allowed")
-        self.assertTrue(on_wall["effects"])
-        off_wall = batch({source: True}, [entry])
-        self.assertEqual(off_wall["result"], "not_found")
-        self.assertFalse(off_wall["effects"])
-        null_wall = batch({source: None}, [entry])
-        self.assertEqual(null_wall["result"], "not_found")
-        self.assertFalse(null_wall["effects"])
-        self.assertEqual(null_wall.get("events") or [], [])
-        for bad in ("false", 0, 1, []):
-            malformed = batch({source: bad}, [entry])
-            self.assertEqual(malformed["result"], "not_found", bad)
-            self.assertFalse(malformed["effects"], bad)
-        mixed = batch({source: False, destination: None}, [entry, other])
-        self.assertEqual(mixed["result"], "not_found")
-        self.assertFalse(mixed["effects"])
-        mixed_hidden = batch({source: False, destination: True}, [entry, other], {destination: False})
-        self.assertEqual(mixed_hidden["result"], "not_found")
-        self.assertFalse(mixed_hidden["effects"])
+        # Staff reach every matter, so a batch across two matters writes both.
+        one_matter = batch([entry])
+        self.assertEqual(one_matter["result"], "allowed")
+        self.assertTrue(one_matter["effects"])
+        two_matters = batch([entry, other])
+        self.assertEqual(two_matters["result"], "allowed")
+        self.assertTrue(two_matters["effects"])
 
-    def test_trusted_wall_grant_and_csrf(self):
+    def test_trusted_matter_grant_and_csrf(self):
         source = "018f1a00-7b3c-7d4e-8a11-333333333333"
         destination = "018f1a00-7b3c-7d4e-8a11-333333333339"
         file_id = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa1"
@@ -8426,31 +8037,21 @@ class ContractTest(unittest.TestCase):
             return mcp_tool_dispatch(self.spec, _with_canonical_file(raw, file_id))
 
         for label, trusted in (
-            ("null", {"matter_id": source, "matter_walled": None}),
-            ("omitted", {"matter_id": source}),
-            ("string", {"matter_id": source, "matter_walled": "false"}),
-            ("zero", {"matter_id": source, "matter_walled": 0}),
-            ("list map", {"matter_id": source, "matter_walls": ["nope"], "matter_walled": False}),
-            ("null map", {"matter_id": source, "matter_walls": {source: None}, "matter_walled": False}),
+            ("number", {"matter_id": 0}),
+            ("empty", {"matter_id": ""}),
+            ("list", {"matter_id": [source]}),
         ):
             denied = quiet(file_call({"matter_id": None}, **trusted))
             self.assertEqual(denied["result"], "not_found", label)
-        cleared = file_call({"matter_id": None}, matter_id=source, matter_walled=False)
+        cleared = file_call({"matter_id": None}, matter_id=source)
         self.assertEqual(cleared["result"], "allowed")
         self.assertTrue(cleared["effects"])
         self.assertTrue(cleared["cleared"])
-        on_wall = file_call({"matter_id": None}, matter_id=source, matter_walled=True, matter_membership={source: True})
-        self.assertEqual(on_wall["result"], "allowed")
-        self.assertTrue(on_wall["cleared"])
-        off_wall = quiet(file_call({"matter_id": None}, matter_id=source, matter_walled=True))
-        self.assertEqual(off_wall["result"], "not_found")
-        map_wins = file_call({"matter_id": None}, matter_id=source, matter_walls={source: False}, matter_walled=True)
-        self.assertEqual(map_wins["result"], "allowed")
-        self.assertTrue(map_wins["cleared"])
-        reassign = quiet(file_call({"matter_id": destination}, matter_id=source, matter_walled=False))
+        reassign = quiet(file_call({"matter_id": destination}, matter_id=source))
         self.assertEqual(reassign["result"], "not_found")
-        reassign_scalar = quiet(file_call({"matter_id": destination}, matter_id=source, matter_walled=None, matter_walls={destination: False}))
-        self.assertEqual(reassign_scalar["result"], "not_found")
+        reassign_known = file_call({"matter_id": destination}, matter_id=source, known_matters=[source, destination])
+        self.assertEqual(reassign_known["result"], "allowed")
+        self.assertTrue(reassign_known["reparented"])
         created = mcp_tool_dispatch(
             self.spec,
             {
@@ -8459,7 +8060,6 @@ class ContractTest(unittest.TestCase):
                 "credential_valid": True,
                 "role": "staff",
                 "token_scopes": ["time:write"],
-                "matter_walled": False,
                 "tool": "createTimeEntry",
                 "arguments": {"body": {"matter_id": source, "worked_on": "2026-11-07", "increments": 2, "description": "Review", "activity_type_id": activity}},
             },
@@ -8549,37 +8149,35 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(bearer_contact["result"], "allowed")
         self.assertTrue(bearer_contact["effects"])
         handler = {"calendar": {"replaced": True, "available": True, "module_id": "cal-mod"}}
-        hidden = quiet(
+        missing = quiet(
             cookie_call(
                 "updateCalendarEvent",
                 {"path": {"calendar_event_id": file_id}, "body": {"matter_id": destination}},
                 matter_id=source,
-                matter_walls={source: False, destination: True},
-                matter_membership={destination: False},
+                known_matters=[source],
                 domain_handlers=handler,
             )
         )
-        self.assertEqual(hidden["result"], "csrf_required")
-        hidden_verified = quiet(
+        self.assertEqual(missing["result"], "csrf_required")
+        missing_verified = quiet(
             cookie_call(
                 "updateCalendarEvent",
                 {"path": {"calendar_event_id": file_id}, "body": {"matter_id": destination}},
                 transport_headers={"X-CSRF-Token": "csrf-1"},
                 csrf_verifier={"valid": True, "token": "csrf-1"},
                 matter_id=source,
-                matter_walls={source: False, destination: True},
-                matter_membership={destination: False},
+                known_matters=[source],
                 domain_handlers=handler,
             )
         )
-        self.assertEqual(hidden_verified["result"], "not_found")
+        self.assertEqual(missing_verified["result"], "not_found")
         routed = cookie_call(
             "updateCalendarEvent",
             {"path": {"calendar_event_id": file_id}, "body": {"matter_id": destination}},
             transport_headers={"X-CSRF-Token": "csrf-1"},
             csrf_verifier={"valid": True, "token": "csrf-1"},
             matter_id=source,
-            matter_walls={source: False, destination: False},
+            known_matters=[source, destination],
             domain_handlers=handler,
         )
         self.assertEqual(routed["result"], "allowed")
@@ -8594,7 +8192,7 @@ class ContractTest(unittest.TestCase):
                 "role": "staff",
                 "token_scopes": ["calendar:write"],
                 "matter_id": source,
-                "matter_walls": {source: False, destination: False},
+                "known_matters": [source, destination],
                 "domain_handlers": handler,
                 "tool": "updateCalendarEvent",
                 "arguments": {"path": {"calendar_event_id": file_id}, "body": {"matter_id": destination}},
@@ -8762,7 +8360,7 @@ class ContractTest(unittest.TestCase):
                     "role": "staff",
                     "tool": "updateCalendarEvent",
                     "matter_id": source,
-                    "matter_walls": {source: False, other_matter: False},
+                    "known_matters": [source, other_matter],
                     "domain_handlers": handler,
                     "arguments": arguments,
                     **trusted,
@@ -8771,16 +8369,15 @@ class ContractTest(unittest.TestCase):
 
         argument_route = quiet(calendar({"headers": {"X-CSRF-Token": "csrf-1"}, "path": {"calendar_event_id": file_id}, "body": {"matter_id": other_matter}}, csrf_verifier={"valid": True, "token": "csrf-1"}))
         self.assertEqual(argument_route["result"], "csrf_required")
-        hidden_route = quiet(
+        missing_route = quiet(
             calendar(
                 {"path": {"calendar_event_id": file_id}, "body": {"matter_id": other_matter}},
                 transport_headers={"X-CSRF-Token": "csrf-1"},
                 csrf_verifier={"valid": True, "token": "csrf-1"},
-                matter_walls={source: False, other_matter: True},
-                matter_membership={other_matter: False},
+                known_matters=[source],
             )
         )
-        self.assertEqual(hidden_route["result"], "not_found")
+        self.assertEqual(missing_route["result"], "not_found")
         routed = calendar(
             {"path": {"calendar_event_id": file_id}, "body": {"matter_id": other_matter}},
             transport_headers={"X-CSRF-Token": "csrf-1"},
@@ -8791,7 +8388,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(routed["routed"], "cal-mod")
 
         def file_row(row_id, matter, **flags):
-            return {"id": row_id, "matter_id": matter, "matter_walled": False, "attorney_only": False, "shared_with_client": True, **flags}
+            return {"id": row_id, "matter_id": matter, "attorney_only": False, "shared_with_client": True, **flags}
 
         def link(records, body=None, **trusted):
             return mcp_tool_dispatch(
@@ -8804,13 +8401,11 @@ class ContractTest(unittest.TestCase):
                     "token_scopes": ["files:write"],
                     "stored_files": records,
                     "tool": "createFileLink",
-                    "arguments": {"path": {"file_id": file_id}, "body": body or {**link_body, "from_visible": True, "to_visible": True, "same_matter": True, "attorney_only": False, "matter_walled": False}},
+                    "arguments": {"path": {"file_id": file_id}, "body": body or {**link_body, "from_visible": True, "to_visible": True, "same_matter": True, "attorney_only": False}},
                     **trusted,
                 },
             )
 
-        walled_target = quiet(link([file_row(file_id, source), file_row(other_file, source, matter_walled=True)], matter_membership={source: False}))
-        self.assertEqual(walled_target["result"], "not_found")
         attorney_target = quiet(link([file_row(file_id, source), file_row(other_file, source, attorney_only=True)]))
         self.assertEqual(attorney_target["result"], "not_found")
         wrong_matter = quiet(link([file_row(file_id, source), file_row(other_file, other_matter)]))
@@ -8819,9 +8414,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(missing_target["result"], "not_found")
         substituted = quiet(link([file_row(file_id, source), file_row("018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa3", source)]))
         self.assertEqual(substituted["result"], "not_found")
-        hidden_source = quiet(link([file_row(file_id, source, matter_walled=True), file_row(other_file, source)], matter_membership={source: False}))
-        self.assertEqual(hidden_source["result"], "not_found")
-        unresolved_target = quiet(link([file_row(file_id, source), {"id": other_file, "matter_id": source, "attorney_only": False}]))
+        unresolved_target = quiet(link([file_row(file_id, source), {"id": other_file, "matter_id": source}]))
         self.assertEqual(unresolved_target["result"], "not_found")
         linked = link([file_row(file_id, source), file_row(other_file, source)])
         self.assertEqual(linked["result"], "allowed")
@@ -8832,7 +8425,7 @@ class ContractTest(unittest.TestCase):
 
         issuance = _operation(self.spec, "issueFilePublicationGrant")
         module = {"installed": True, "registered": True, "module_id": "email", "approved_scopes": ["files:write"]}
-        job = {"module_id": "email", "source": "email", "assignment": "matter", "matter_id": source, "expires_at": "2026-11-07T20:00:00Z", "matter_walled": False}
+        job = {"module_id": "email", "source": "email", "assignment": "matter", "matter_id": source, "expires_at": "2026-11-07T20:00:00Z"}
 
         def issued(extra):
             return background_grant_issuance(issuance, module, {**job, **extra})
@@ -8868,7 +8461,6 @@ class ContractTest(unittest.TestCase):
                     "installed": True,
                     "registered": True,
                     "expires_at": "2026-11-07T20:00:00Z",
-                    "matter_walled": False,
                     "token_scopes": ["files:write"],
                     "approved_scopes": ["files:write"],
                     "tool": "issueFilePublicationGrant",
@@ -8891,15 +8483,14 @@ class ContractTest(unittest.TestCase):
                 "role": "staff",
                 "token_scopes": ["files:write"],
                 "matter_id": source,
-                "matter_walled": False,
-                "stored_file": {"id": file_id, "matter_id": source, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": False},
+                "stored_file": {"id": file_id, "matter_id": source, "attorney_only": False, "shared_with_client": False, "quarantined": False},
                 "tool": "updateFileMetadata",
                 "arguments": {"path": {"file_id": file_id}, "body": {"matter_id": None}},
             },
         )
         self.assertEqual(cleared["result"], "allowed")
         self.assertTrue(cleared["cleared"])
-        null_map = quiet(
+        no_row = quiet(
             mcp_tool_dispatch(
                 self.spec,
                 {
@@ -8909,15 +8500,13 @@ class ContractTest(unittest.TestCase):
                     "role": "staff",
                     "token_scopes": ["files:write"],
                     "matter_id": source,
-                    "matter_walls": None,
-                    "matter_walled": False,
                     "tool": "updateFileMetadata",
                     "arguments": {"path": {"file_id": file_id}, "body": {"matter_id": None}},
                 },
             )
         )
-        self.assertEqual(null_map["result"], "not_found")
-        self.assertFalse(null_map.get("cleared"))
+        self.assertEqual(no_row["result"], "not_found")
+        self.assertFalse(no_row.get("cleared"))
 
     def test_concrete_matter_and_selected_files(self):
         matter = "018f1a00-7b3c-7d4e-8a11-333333333333"
@@ -8966,34 +8555,19 @@ class ContractTest(unittest.TestCase):
                 },
             )
 
-        for label, trusted in (
-            ("missing evidence", {}),
-            ("null map", {"matter_walls": None}),
-            ("absent entry", {"matter_walls": {}}),
-            ("null value", {"matter_walls": {matter: None}}),
-            ("string value", {"matter_walls": {matter: "false"}}),
-            ("membership denied", {"matter_walls": {matter: True}, "matter_membership": {matter: False}}),
-        ):
-            denied = quiet(matter_call("getMatter", ["matters:read"], {"path": {"matter_id": matter}}, **trusted))
-            self.assertEqual(denied["result"], "not_found", label)
-            denied_write = quiet(matter_call("updateMatter", ["matters:write"], {"path": {"matter_id": matter}, "body": {"status": "open"}}, stored_status="open", **trusted))
-            self.assertEqual(denied_write["result"], "not_found", label)
-        unwalled = matter_call("getMatter", ["matters:read"], {"path": {"matter_id": matter}}, matter_walls={matter: False})
-        self.assertEqual(unwalled["result"], "allowed")
-        self.assertTrue(unwalled["effects"])
-        on_wall = matter_call("getMatter", ["matters:read"], {"path": {"matter_id": matter}}, matter_walls={matter: True}, matter_membership={matter: True})
-        self.assertEqual(on_wall["result"], "allowed")
-        self.assertTrue(on_wall["effects"])
-        written = matter_call("updateMatter", ["matters:write"], {"path": {"matter_id": matter}, "body": {"status": "open"}}, stored_status="open", matter_walled=False)
+        # Every firm user reaches the matter; no other trusted evidence is needed.
+        for role in ("staff", "attorney", "admin"):
+            read = matter_call("getMatter", ["matters:read"], {"path": {"matter_id": matter}}, role=role)
+            self.assertEqual(read["result"], "allowed", role)
+            self.assertTrue(read["effects"], role)
+        written = matter_call("updateMatter", ["matters:write"], {"path": {"matter_id": matter}, "body": {"status": "open"}}, stored_status="open")
         self.assertEqual(written["result"], "allowed")
         self.assertTrue(written["effects"])
         listed = matter_call("listMatter", ["matters:read"], {})
         self.assertEqual(listed["result"], "allowed")
         time_body = {"matter_id": matter, "worked_on": "2026-11-07", "increments": 2, "description": "Review", "activity_type_id": activity}
         _component_validator(self.spec, "TimeEntryWrite").validate(time_body)
-        missing_time = quiet(matter_call("createTimeEntry", ["time:write"], {"body": time_body}))
-        self.assertEqual(missing_time["result"], "not_found")
-        created = matter_call("createTimeEntry", ["time:write"], {"body": time_body}, matter_walled=False)
+        created = matter_call("createTimeEntry", ["time:write"], {"body": time_body})
         self.assertEqual(created["result"], "allowed")
         self.assertTrue(created["effects"])
 
@@ -9014,7 +8588,7 @@ class ContractTest(unittest.TestCase):
             )
 
         def row(row_id, matter_id=matter, **flags):
-            return {"id": row_id, "matter_id": matter_id, "matter_walled": False, "attorney_only": False, "shared_with_client": True, "quarantined": False, "folder_id": folder_id, **flags}
+            return {"id": row_id, "matter_id": matter_id, "attorney_only": False, "shared_with_client": True, "quarantined": False, "folder_id": folder_id, **flags}
 
         for label, records in (
             ("no rows", []),
@@ -9025,8 +8599,6 @@ class ContractTest(unittest.TestCase):
         ):
             denied = quiet(link(records))
             self.assertEqual(denied["result"], "not_found", label)
-        both_hidden = quiet(link([row(file_id, matter_walled=True), row(other_file, matter_walled=True)], matter_membership={matter: False}))
-        self.assertEqual(both_hidden["result"], "not_found")
         linked = link([row(file_id), row(other_file)])
         self.assertEqual(linked["result"], "allowed")
         self.assertTrue(linked["effects"])
@@ -9047,8 +8619,9 @@ class ContractTest(unittest.TestCase):
                 },
             )
 
-        mixed = quiet(archive({"file_ids": [file_id, other_file]}, [row(file_id), row(other_file, matter_walled=True)], matter_membership={matter: False}, attorney_only=False, matter_walled=False))
-        self.assertEqual(mixed["result"], "not_found")
+        two_files = archive({"file_ids": [file_id, other_file]}, [row(file_id), row(other_file, matter_id=other)], attorney_only=False)
+        self.assertEqual(two_files["result"], "allowed")
+        self.assertTrue(two_files["effects"])
         attorney_only = quiet(archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], attorney_only=False))
         self.assertEqual(attorney_only["result"], "not_found")
         client_hidden = quiet(archive({"file_ids": [file_id]}, [row(file_id, shared_with_client=False)], role="client", shared=True, client_matter_ids=[matter]))
@@ -9073,8 +8646,6 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(both_selectors["effects"])
         unknown_folder = quiet(archive({"folder_id": folder_id}, [row(file_id)], stored_folders=[]))
         self.assertEqual(unknown_folder["result"], "not_found")
-        hidden_member = quiet(archive({"folder_id": folder_id}, [row(file_id), row(other_file, matter_walled=True)], stored_folders=[{"id": folder_id}], matter_membership={matter: False}))
-        self.assertEqual(hidden_member["result"], "not_found")
         folder_ok = archive({"folder_id": folder_id}, [row(file_id), row(other_file)], stored_folders=[{"id": folder_id}])
         self.assertEqual(folder_ok["result"], "allowed")
         self.assertTrue(folder_ok["effects"])
@@ -9108,19 +8679,6 @@ class ContractTest(unittest.TestCase):
             [row(file_id)],
         )
         self.assertEqual(entries_rendition["result"], "allowed")
-        hidden_entry = quiet(
-            archive(
-                {
-                    "entries": [
-                        {"file_id": file_id, "version_id": version_id, "path": "ok.pdf"},
-                        {"file_id": other_file, "version_id": version_id, "path": "secret.pdf"},
-                    ]
-                },
-                [row(file_id), row(other_file, matter_walled=True)],
-                matter_membership={matter: False},
-            )
-        )
-        self.assertEqual(hidden_entry["result"], "not_found")
         bad_entry_path = archive(
             {"entries": [{"file_id": file_id, "version_id": version_id, "path": "../x.pdf"}]},
             [row(file_id)],
@@ -9201,33 +8759,32 @@ class ContractTest(unittest.TestCase):
             ("getDocTenderJob", "doc_tender:read", "job_id", job),
         ):
             body = {"body": time_patch} if tool == "updateTimeEntry" else {}
-            denied = quiet(call(tool, [scope], {"path": {path_key: path_id}, **body}, matter_walls=None, matter_walled=False))
+            denied = quiet(call(tool, [scope], {"path": {path_key: path_id}, **body}))
             self.assertEqual(denied["result"], "not_found", tool)
         absent = quiet(call("getTimeEntry", ["time:read"], {"path": {"time_entry_id": entry}}))
         self.assertEqual(absent["result"], "not_found")
-        malformed = quiet(call("getTimeEntry", ["time:read"], {"path": {"time_entry_id": entry}}, matter_id=0, matter_walled=False))
+        malformed = quiet(call("getTimeEntry", ["time:read"], {"path": {"time_entry_id": entry}}, matter_id=0))
         self.assertEqual(malformed["result"], "not_found")
-        null_time = quiet(call("updateTimeEntry", ["time:write"], {"path": {"time_entry_id": entry}, "body": time_patch}, matter_id=None, matter_walled=False))
+        null_time = quiet(call("updateTimeEntry", ["time:write"], {"path": {"time_entry_id": entry}, "body": time_patch}, matter_id=None))
         self.assertEqual(null_time["result"], "not_found")
         body_rescue = quiet(
             call(
                 "updateTimeEntry",
                 ["time:write"],
                 {"path": {"time_entry_id": entry}, "body": {"matter_id": matter, "description": "Review"}},
-                matter_walled=False,
-                matter_walls={matter: False},
             )
         )
         self.assertEqual(body_rescue["result"], "not_found")
-        hidden = quiet(call("getTimeEntry", ["time:read"], {"path": {"time_entry_id": entry}}, matter_id=matter, matter_walls={matter: True}, matter_membership={matter: False}))
-        self.assertEqual(hidden["result"], "not_found")
-        assigned = call("getTimeEntry", ["time:read"], {"path": {"time_entry_id": entry}}, matter_id=matter, matter_walled=False)
+        # Every firm user reaches the entry's matter.
+        for role in ("attorney", "admin"):
+            self.assertEqual(call("getTimeEntry", ["time:read"], {"path": {"time_entry_id": entry}}, matter_id=matter, role=role)["result"], "allowed", role)
+        assigned = call("getTimeEntry", ["time:read"], {"path": {"time_entry_id": entry}}, matter_id=matter)
         self.assertEqual(assigned["result"], "allowed")
         self.assertTrue(assigned["effects"])
-        updated = call("updateTimeEntry", ["time:write"], {"path": {"time_entry_id": entry}, "body": time_patch}, matter_id=matter, matter_walls={matter: False})
+        updated = call("updateTimeEntry", ["time:write"], {"path": {"time_entry_id": entry}, "body": time_patch}, matter_id=matter)
         self.assertEqual(updated["result"], "allowed")
         self.assertTrue(updated["effects"])
-        removed = call("deleteCalendarEvent", ["calendar:write"], {"path": {"calendar_event_id": event}}, matter_id=matter, matter_walled=False)
+        removed = call("deleteCalendarEvent", ["calendar:write"], {"path": {"calendar_event_id": event}}, matter_id=matter)
         self.assertEqual(removed["result"], "allowed")
         self.assertTrue(removed["effects"])
         unassigned_event = call("getCalendarEvent", ["calendar:read"], {"path": {"calendar_event_id": event}}, matter_id=None)
@@ -9238,25 +8795,23 @@ class ContractTest(unittest.TestCase):
             ["files:read"],
             {"path": {"file_id": file_id}},
             matter_id=None,
-            stored_file={"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": False},
+            stored_file={"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": False},
         )
         self.assertEqual(unassigned_file["result"], "allowed")
-        routed_hidden = quiet(
+        routed_unknown = quiet(
             call(
                 "updateTimeEntry",
                 ["time:write"],
                 {"path": {"time_entry_id": entry}, "body": time_patch},
-                matter_walls=None,
                 domain_handlers=handler,
             )
         )
-        self.assertEqual(routed_hidden["result"], "not_found")
+        self.assertEqual(routed_unknown["result"], "not_found")
         routed = call(
             "updateTimeEntry",
             ["time:write"],
             {"path": {"time_entry_id": entry}, "body": time_patch},
             matter_id=matter,
-            matter_walled=False,
             domain_handlers=handler,
         )
         self.assertEqual(routed["result"], "allowed")
@@ -9277,7 +8832,6 @@ class ContractTest(unittest.TestCase):
             return {
                 "id": row_id,
                 "matter_id": matter_id,
-                "matter_walled": False,
                 "attorney_only": False,
                 "shared_with_client": True,
                 "quarantined": False,
@@ -9307,8 +8861,8 @@ class ContractTest(unittest.TestCase):
             _component_validator(self.spec, "FileArchiveRequest").validate({"file_ids": [file_id], "owner": "self", "shared_with_client": True})
         spoofed = quiet(client_archive([file_row(file_id, foreign)], {"file_ids": [file_id], "owner": "self", "shared_with_client": True}))
         self.assertEqual(spoofed["result"], "not_found")
-        foreign_wall = quiet(client_archive([file_row(file_id, foreign, matter_walled=True)], client_matter_ids=[matter], matter_membership={foreign: False}))
-        self.assertEqual(foreign_wall["result"], "not_found")
+        foreign_scope = quiet(client_archive([file_row(file_id, foreign)], client_matter_ids=[matter]))
+        self.assertEqual(foreign_scope["result"], "not_found")
         missing_relationship = quiet(client_archive([file_row(file_id, matter)], client_matter_ids=None, client_contact_id=None))
         self.assertEqual(missing_relationship["result"], "not_found")
         mixed = quiet(client_archive([file_row(file_id, matter), file_row(other_file, foreign)], client_matter_ids=[matter]))
@@ -9373,16 +8927,16 @@ class ContractTest(unittest.TestCase):
         )
         handler = {"time": {"replaced": True, "available": True, "module_id": "time-mod"}}
         for tool, scopes, path in samples:
-            denied = quiet(staff(tool, scopes, path, matter_walls=None))
+            denied = quiet(staff(tool, scopes, path))
             self.assertEqual(denied["result"], "not_found", tool)
-            rescued = quiet(staff(tool, scopes, path, matter_walled=False, arguments={"body": {"matter_id": matter}}))
+            rescued = quiet(staff(tool, scopes, path, arguments={"body": {"matter_id": matter}}))
             self.assertEqual(rescued["result"], "not_found", tool)
-            allowed = staff(tool, scopes, path, matter_id=matter, matter_walled=False)
+            allowed = staff(tool, scopes, path, matter_id=matter)
             self.assertEqual(allowed["result"], "allowed", tool)
             self.assertTrue(allowed["effects"], tool)
         routed_denied = quiet(staff("stopTimer", ["time:write"], {"timer_id": "018f1a00-7b3c-7d4e-8a11-333333333331"}, domain_handlers=handler))
         self.assertEqual(routed_denied["result"], "not_found")
-        routed = staff("stopTimer", ["time:write"], {"timer_id": "018f1a00-7b3c-7d4e-8a11-333333333331"}, matter_id=matter, matter_walls={matter: False}, domain_handlers=handler)
+        routed = staff("stopTimer", ["time:write"], {"timer_id": "018f1a00-7b3c-7d4e-8a11-333333333331"}, matter_id=matter, domain_handlers=handler)
         self.assertEqual(routed["result"], "allowed")
         self.assertFalse(routed["effects"])
         self.assertEqual(routed["routed"], "time-mod")
@@ -9391,7 +8945,7 @@ class ContractTest(unittest.TestCase):
             ["files:read"],
             {"file_id": file_id},
             matter_id=None,
-            stored_file={"id": file_id, "matter_id": None, "matter_walled": False, "attorney_only": False, "shared_with_client": False, "quarantined": False},
+            stored_file={"id": file_id, "matter_id": None, "attorney_only": False, "shared_with_client": False, "quarantined": False},
         )
         self.assertEqual(unassigned["result"], "allowed")
         listed = mcp_tool_dispatch(
@@ -9404,7 +8958,6 @@ class ContractTest(unittest.TestCase):
             return {
                 "id": file_id,
                 "matter_id": matter_id,
-                "matter_walled": False,
                 "attorney_only": False,
                 "shared_with_client": True,
                 "quarantined": False,
@@ -9455,7 +9008,6 @@ class ContractTest(unittest.TestCase):
                 "role": "staff",
                 "token_scopes": ["files:read"],
                 "stored_file": file_row(foreign),
-                "matter_walled": False,
                 "tool": "getFile",
                 "arguments": {"path": {"file_id": file_id}},
             },
@@ -9509,7 +9061,6 @@ class ContractTest(unittest.TestCase):
             row = {
                 "id": file_id,
                 "matter_id": matter,
-                "matter_walled": False,
                 "attorney_only": False,
                 "shared_with_client": True,
                 "quarantined": False,
@@ -9611,21 +9162,19 @@ class ContractTest(unittest.TestCase):
             ("historyInvoice", ["invoices:read"], {"path": {"invoice_id": invoice_id}}),
             ("getInvoicePdf", ["invoices:read"], {"path": {"invoice_id": invoice_id}, "query": {"confirm_quarantine": True}}),
         ):
-            missing = quiet(invoice(tool, "client", scopes, arguments, matter_id=foreign, matter_walled=False))
+            missing = quiet(invoice(tool, "client", scopes, arguments, matter_id=foreign))
             self.assertEqual(missing["result"], "not_found", tool)
-            empty = quiet(invoice(tool, "client", scopes, arguments, matter_id=foreign, matter_walled=False, **spoof))
+            empty = quiet(invoice(tool, "client", scopes, arguments, matter_id=foreign, **spoof))
             self.assertEqual(empty["result"], "not_found", tool)
-            foreign_list = quiet(invoice(tool, "client", scopes, arguments, matter_id=foreign, matter_walled=False, client_matter_ids=[matter], shared=True, owner="self"))
+            foreign_list = quiet(invoice(tool, "client", scopes, arguments, matter_id=foreign, client_matter_ids=[matter], shared=True, owner="self"))
             self.assertEqual(foreign_list["result"], "not_found", tool)
-            ambiguous = quiet(invoice(tool, "client", scopes, arguments, matter_id=matter, matter_walled=False, client_matter_ids=[matter, matter]))
+            ambiguous = quiet(invoice(tool, "client", scopes, arguments, matter_id=matter, client_matter_ids=[matter, matter]))
             self.assertEqual(ambiguous["result"], "not_found", tool)
-            malformed = quiet(invoice(tool, "client", scopes, arguments, matter_id=matter, matter_walled=False, client_matter_ids=[matter, None]))
+            malformed = quiet(invoice(tool, "client", scopes, arguments, matter_id=matter, client_matter_ids=[matter, None]))
             self.assertEqual(malformed["result"], "not_found", tool)
-            own = invoice(tool, "client", scopes, arguments, matter_id=matter, matter_walled=False, client_matter_ids=[matter])
+            own = invoice(tool, "client", scopes, arguments, matter_id=matter, client_matter_ids=[matter])
             self.assertEqual(own["result"], "allowed", tool)
             self.assertTrue(own["effects"], tool)
-            walled = quiet(invoice(tool, "client", scopes, arguments, matter_id=matter, matter_walls={matter: True}, matter_membership={matter: False}, client_matter_ids=[matter], shared=True))
-            self.assertEqual(walled["result"], "not_found", tool)
         listed_missing = quiet(invoice("listInvoice", "client", ["invoices:read"], {}))
         self.assertEqual(listed_missing["result"], "not_found")
         listed = invoice("listInvoice", "client", ["invoices:read"], {}, client_matter_ids=[matter])
@@ -9633,11 +9182,11 @@ class ContractTest(unittest.TestCase):
         self.assertTrue(listed["effects"])
         listed_foreign = quiet(invoice("listInvoice", "client", ["invoices:read"], {"query": {"matter_id": foreign}}, client_matter_ids=[matter], shared=True, owner="self"))
         self.assertEqual(listed_foreign["result"], "not_found")
-        staff_invoice = invoice("getInvoice", "staff", ["invoices:read"], {"path": {"invoice_id": invoice_id}}, matter_id=matter, matter_walled=False)
+        staff_invoice = invoice("getInvoice", "staff", ["invoices:read"], {"path": {"invoice_id": invoice_id}}, matter_id=matter)
         self.assertEqual(staff_invoice["result"], "allowed")
-        accountant_invoice = invoice("getInvoice", "accountant", ["invoices:read"], {"path": {"invoice_id": invoice_id}}, matter_id=matter, matter_walled=False)
+        accountant_invoice = invoice("getInvoice", "accountant", ["invoices:read"], {"path": {"invoice_id": invoice_id}}, matter_id=matter)
         self.assertEqual(accountant_invoice["result"], "allowed")
-        client_write = quiet(invoice("updateInvoice", "client", ["invoices:write"], {"path": {"invoice_id": invoice_id}, "body": {}}, matter_id=matter, matter_walled=False, client_matter_ids=[matter]))
+        client_write = quiet(invoice("updateInvoice", "client", ["invoices:write"], {"path": {"invoice_id": invoice_id}, "body": {}}, matter_id=matter, client_matter_ids=[matter]))
         self.assertEqual(client_write["result"], "forbidden")
 
         def flag(scope, **extra):
@@ -9660,7 +9209,7 @@ class ContractTest(unittest.TestCase):
         _component_validator(self.spec, "TrustFlag").validate(client_flag)
         _component_validator(self.spec, "TrustFlag").validate(account_flag)
         _component_validator(self.spec, "TrustFlag").validate(matter_flag)
-        ledger = {"trust_entry_id": entry_id, "matter_id": matter, "matter_walled": False, "client_id": contact}
+        ledger = {"trust_entry_id": entry_id, "matter_id": matter, "client_id": contact}
         client_flag = {**client_flag, "source": ledger}
         account_flag = {**account_flag, "source": ledger}
         matter_flag = {**matter_flag, "source": ledger}
@@ -9686,22 +9235,9 @@ class ContractTest(unittest.TestCase):
             ["trust:read"],
             {"path": {"trust_flag_id": flag_id}},
             stored_record=matter_flag,
-            matter_walled=False,
         )
         self.assertEqual(matter_read["result"], "allowed")
         self.assertTrue(matter_read["effects"])
-        matter_hidden = quiet(
-            call(
-                "getTrustFlag",
-                "staff",
-                ["trust:read"],
-                {"path": {"trust_flag_id": flag_id}},
-                stored_record=matter_flag,
-                matter_walls={matter: True},
-                matter_membership={matter: False},
-            )
-        )
-        self.assertEqual(matter_hidden["result"], "not_found")
         for stored in (
             None,
             flag("firm"),
@@ -9711,7 +9247,7 @@ class ContractTest(unittest.TestCase):
             flag("account"),
         ):
             trusted = {} if stored is None else {"stored_record": stored}
-            denied_flag = quiet(call("getTrustFlag", "staff", ["trust:read"], {"path": {"trust_flag_id": flag_id}}, matter_walled=False, **trusted))
+            denied_flag = quiet(call("getTrustFlag", "staff", ["trust:read"], {"path": {"trust_flag_id": flag_id}}, **trusted))
             self.assertEqual(denied_flag["result"], "not_found")
         listed_flags = call("listTrustFlag", "staff", ["trust:read"], {})
         self.assertEqual(listed_flags["result"], "allowed")
@@ -9729,24 +9265,13 @@ class ContractTest(unittest.TestCase):
             "staff",
             ["modules:read"],
             {"path": {"module_id": "intake"}, "body": {"matter_id": matter}},
-            matter_walls={matter: False},
+            known_matters=[matter],
         )
         self.assertEqual(scoped["result"], "allowed")
         self.assertTrue(scoped["effects"])
         self.assertFalse(scoped.get("reparented"))
         unknown_matter = quiet(call("createModuleContextToken", "staff", ["modules:read"], {"path": {"module_id": "intake"}, "body": {"matter_id": matter}}))
         self.assertEqual(unknown_matter["result"], "not_found")
-        walled_matter = quiet(
-            call(
-                "createModuleContextToken",
-                "staff",
-                ["modules:read"],
-                {"path": {"module_id": "intake"}, "body": {"matter_id": matter}},
-                matter_walls={matter: True},
-                matter_membership={matter: False},
-            )
-        )
-        self.assertEqual(walled_matter["result"], "not_found")
         for tool, scopes, path in (
             ("getInvoice", ["invoices:read"], {"invoice_id": invoice_id}),
             ("getTrustEntry", ["trust:read"], {"trust_entry_id": trust_entry_id}),
@@ -9756,7 +9281,7 @@ class ContractTest(unittest.TestCase):
         ):
             denied_parent = quiet(call(tool, "staff", scopes, {"path": path}))
             self.assertEqual(denied_parent["result"], "not_found", tool)
-            allowed_parent = call(tool, "staff", scopes, {"path": path}, matter_id=matter, matter_walled=False)
+            allowed_parent = call(tool, "staff", scopes, {"path": path}, matter_id=matter)
             self.assertEqual(allowed_parent["result"], "allowed", tool)
             self.assertTrue(allowed_parent["effects"], tool)
         unassigned_event = call("getCalendarEvent", "staff", ["calendar:read"], {"path": {"calendar_event_id": time_id}}, matter_id=None)
@@ -9804,7 +9329,6 @@ class ContractTest(unittest.TestCase):
             row = {
                 "id": file_id,
                 "matter_id": row_matter,
-                "matter_walled": False,
                 "attorney_only": False,
                 "shared_with_client": True,
                 "quarantined": False,
@@ -9812,7 +9336,7 @@ class ContractTest(unittest.TestCase):
             row.update(flags)
             return row
 
-        walled = file_row(matter, matter_walled=True)
+        stored_row = file_row(matter)
         for tool, scopes, arguments in (
             ("getFile", ["files:read"], {"path": {"file_id": file_id}}),
             ("updateFileMetadata", ["files:write"], {"path": {"file_id": file_id}, "body": {"matter_id": None}}),
@@ -9820,11 +9344,11 @@ class ContractTest(unittest.TestCase):
             ("listFileVersions", ["files:read"], {"path": {"file_id": file_id}}),
             ("downloadFileVersion", ["files:read"], {"path": {"file_id": file_id, "version_id": version_id}, "query": {"confirm_quarantine": True}}),
         ):
-            bypass = quiet(call(tool, "staff", scopes, arguments, stored_file=walled, matter_id=None, matter_walled=False))
+            bypass = quiet(call(tool, "staff", scopes, arguments, stored_file=stored_row, matter_id=None))
             self.assertEqual(bypass["result"], "not_found", tool)
-            moved = quiet(call(tool, "staff", scopes, arguments, stored_file=walled, matter_id=other, matter_walls={other: False}))
+            moved = quiet(call(tool, "staff", scopes, arguments, stored_file=stored_row, matter_id=other))
             self.assertEqual(moved["result"], "not_found", tool)
-            missing = quiet(call(tool, "staff", scopes, arguments, matter_id=matter, matter_walled=False))
+            missing = quiet(call(tool, "staff", scopes, arguments, matter_id=matter))
             self.assertEqual(missing["result"], "not_found", tool)
             conflicted = quiet(
                 call(
@@ -9833,7 +9357,6 @@ class ContractTest(unittest.TestCase):
                     scopes,
                     arguments,
                     stored_files=[file_row(matter), file_row(other, id=file_id)],
-                    matter_walls={matter: False},
                 )
             )
             self.assertEqual(conflicted["result"], "not_found", tool)
@@ -9844,40 +9367,27 @@ class ContractTest(unittest.TestCase):
                 arguments,
                 stored_file=file_row(matter),
                 matter_id=matter,
-                matter_walls={matter: False},
             )
             self.assertEqual(opened["result"], "allowed", tool)
             self.assertTrue(opened["effects"], tool)
-            # The stored row and the trusted map disagree about the row's matter. Fail closed either way.
-            map_unwalls = quiet(call(tool, "staff", scopes, arguments, stored_file=walled, matter_walls={matter: False}))
-            self.assertEqual(map_unwalls["result"], "not_found", tool)
-            map_walls = quiet(
-                call(tool, "staff", scopes, arguments, stored_file=file_row(matter), matter_walls={matter: True}, matter_membership={matter: True})
-            )
-            self.assertEqual(map_walls["result"], "not_found", tool)
-            malformed = quiet(call(tool, "staff", scopes, arguments, stored_file=file_row(matter), matter_walls={matter: None}))
-            self.assertEqual(malformed["result"], "not_found", tool)
-            # The row is authoritative. A map that omits the row's matter does not replace it.
-            row_walled = quiet(call(tool, "staff", scopes, arguments, stored_file=walled, matter_walls={other: False}))
-            self.assertEqual(row_walled["result"], "not_found", tool)
-            on_wall = call(tool, "staff", scopes, arguments, stored_file=walled, matter_walls={matter: True}, matter_membership={matter: True})
-            self.assertEqual(on_wall["result"], "allowed", tool)
-            row_open = call(tool, "staff", scopes, arguments, stored_file=file_row(matter), matter_walls={other: True})
-            self.assertEqual(row_open["result"], "allowed", tool)
-        client_walled = quiet(
+            # The row is authoritative, and every firm user reaches its matter.
+            for role in ("staff", "attorney", "admin"):
+                row_open = call(tool, role, scopes, arguments, stored_file=file_row(matter))
+                self.assertEqual(row_open["result"], "allowed", (tool, role))
+        client_mismatch = quiet(
             call(
                 "getFile",
                 "client",
                 ["files:read"],
                 {"path": {"file_id": file_id}},
-                stored_file=walled,
+                stored_file=stored_row,
                 matter_id=None,
                 client_matter_ids=[matter],
                 shared=True,
                 owner="self",
             )
         )
-        self.assertEqual(client_walled["result"], "not_found")
+        self.assertEqual(client_mismatch["result"], "not_found")
         client_open = call(
             "getFile",
             "client",
@@ -9888,31 +9398,22 @@ class ContractTest(unittest.TestCase):
         )
         self.assertEqual(client_open["result"], "allowed")
         self.assertTrue(client_open["effects"])
-        archive = quiet(
-            call(
-                "createFileArchive",
-                "staff",
-                ["files:read"],
-                {"body": {"file_ids": [file_id]}},
-                stored_files=[walled],
-                matter_id=None,
-                matter_walled=False,
-                matter_membership={matter: False},
-            )
+        archive = call(
+            "createFileArchive",
+            "staff",
+            ["files:read"],
+            {"body": {"file_ids": [file_id]}},
+            stored_files=[stored_row],
         )
-        self.assertEqual(archive["result"], "not_found")
-        link = quiet(
-            call(
-                "createFileLink",
-                "staff",
-                ["files:write"],
-                {"path": {"file_id": file_id}, "body": {"to_file_id": other_file, "relationship": "attachment"}},
-                stored_files=[walled, file_row(matter, id=other_file, matter_walled=True)],
-                matter_id=None,
-                matter_membership={matter: False},
-            )
+        self.assertEqual(archive["result"], "allowed")
+        link = call(
+            "createFileLink",
+            "staff",
+            ["files:write"],
+            {"path": {"file_id": file_id}, "body": {"to_file_id": other_file, "relationship": "attachment"}},
+            stored_files=[stored_row, file_row(matter, id=other_file)],
         )
-        self.assertEqual(link["result"], "not_found")
+        self.assertEqual(link["result"], "allowed")
 
         def flag(scope, **extra):
             row = {
@@ -9924,7 +9425,7 @@ class ContractTest(unittest.TestCase):
                 "balance_cents": -5,
                 "scope": scope,
                 "status": "open",
-                "source": {"trust_entry_id": entry_id, "matter_id": matter, "matter_walled": False, "client_id": contact},
+                "source": {"trust_entry_id": entry_id, "matter_id": matter, "client_id": contact},
             }
             row.update(extra)
             return row
@@ -9937,16 +9438,15 @@ class ContractTest(unittest.TestCase):
             ("account", {"trust_account_id": account}),
         ):
             stored = flag(scope, **extra)
-            read = call("getTrustFlag", "staff", ["trust:read"], {"path": {"trust_flag_id": flag_id}}, stored_record=stored, matter_walled=False, trust_accounts=current_accounts, firm_id="firm-1")
+            read = call("getTrustFlag", "staff", ["trust:read"], {"path": {"trust_flag_id": flag_id}}, stored_record=stored, trust_accounts=current_accounts, firm_id="firm-1")
             self.assertEqual(read["result"], "allowed", scope)
             self.assertTrue(read["effects"], scope)
             resolved = call(
                 "resolveTrustFlag",
                 "attorney",
                 ["trust:write"],
-                {"path": {"trust_flag_id": flag_id}, "body": {"note": "Reviewed", "source": {"matter_id": other, "matter_walled": False}}},
+                {"path": {"trust_flag_id": flag_id}, "body": {"note": "Reviewed", "source": {"matter_id": other}}},
                 stored_record=stored,
-                matter_walled=False,
                 trust_accounts=current_accounts,
                 firm_id="firm-1",
             )
@@ -9957,7 +9457,6 @@ class ContractTest(unittest.TestCase):
                 ["trust:read"],
                 {"path": {"trust_flag_id": flag_id}},
                 stored_record=stored,
-                matter_walled=False,
                 domain_handlers=handler,
                 trust_accounts=current_accounts,
                 firm_id="firm-1",
@@ -9965,25 +9464,10 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(routed["result"], "allowed", scope)
             self.assertFalse(routed["effects"], scope)
             self.assertEqual(routed["routed"], "trust-mod", scope)
-            hidden_source = flag(scope, **extra)
-            hidden_source["source"] = {"trust_entry_id": entry_id, "matter_id": matter, "matter_walled": True, "client_id": contact}
-            denied = quiet(
-                call(
-                    "getTrustFlag",
-                    "staff",
-                    ["trust:read"],
-                    {"path": {"trust_flag_id": flag_id}, "body": {"source": {"trust_entry_id": entry_id, "matter_id": matter, "matter_walled": False}}},
-                    stored_record=hidden_source,
-                    matter_walls={matter: False},
-                    matter_membership={matter: False},
-                    domain_handlers=handler,
-                )
-            )
-            self.assertEqual(denied["result"], "not_found", scope)
             unknown = quiet(call("resolveTrustFlag", "attorney", ["trust:write"], {"path": {"trust_flag_id": flag_id}, "body": {"note": "Reviewed"}}, stored_record={key: value for key, value in stored.items() if key != "source"}))
             self.assertEqual(unknown["result"], "not_found", scope)
         mismatched = flag("client", client_id=contact)
-        mismatched["source"] = {"trust_entry_id": other_file, "matter_id": matter, "matter_walled": False}
+        mismatched["source"] = {"trust_entry_id": other_file, "matter_id": matter}
         self.assertEqual(quiet(call("getTrustFlag", "staff", ["trust:read"], {"path": {"trust_flag_id": flag_id}}, stored_record=mismatched))["result"], "not_found")
         # An account-scope flag the list omits is not readable or resolvable directly.
         account_flag = flag("account", trust_account_id=account)
@@ -9999,7 +9483,7 @@ class ContractTest(unittest.TestCase):
             ("account firm unset", [{**live, "firm_id": None}], None),
         )
         for label, accounts, firm in account_cases:
-            trusted = {"stored_record": account_flag, "matter_walled": False}
+            trusted = {"stored_record": account_flag}
             if accounts is not None:
                 trusted["trust_accounts"] = accounts
             if firm is not None:
@@ -10014,7 +9498,7 @@ class ContractTest(unittest.TestCase):
             ("staff", "getTrustFlag", ["trust:read"], {"path": {"trust_flag_id": flag_id}}),
             ("attorney", "resolveTrustFlag", ["trust:write"], {"path": {"trust_flag_id": flag_id}, "body": {"note": "Reviewed"}}),
         ):
-            current = call(tool, role, scopes, arguments, stored_record=account_flag, matter_walled=False, trust_accounts=[live], firm_id="firm-1")
+            current = call(tool, role, scopes, arguments, stored_record=account_flag, trust_accounts=[live], firm_id="firm-1")
             self.assertEqual(current["result"], "allowed", tool)
             self.assertTrue(current["effects"], tool)
         self.assertEqual(
@@ -10022,8 +9506,8 @@ class ContractTest(unittest.TestCase):
             [flag_id],
         )
         listed = trust_flag_rows(
-            {"role": "staff", "token_scopes": ["trust:read"], "matter_membership": {matter: False}},
-            [flag("client", client_id=contact), flag("account", trust_account_id=account, source={"trust_entry_id": entry_id, "matter_id": matter, "matter_walled": True, "client_id": contact})],
+            {"role": "staff", "token_scopes": ["trust:read"]},
+            [flag("client", client_id=contact), flag("account", trust_account_id=account, source={"trust_entry_id": entry_id, "matter_id": matter, "client_id": contact})],
             [{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}],
         )
         self.assertEqual(listed["result"], "allowed")
@@ -10035,7 +9519,7 @@ class ContractTest(unittest.TestCase):
                 "client",
                 ["modules:read"],
                 {"path": {"module_id": "intake"}, "body": {"matter_id": other}},
-                matter_walls={other: False},
+                known_matters=[other],
             )
         )
         self.assertEqual(foreign["result"], "not_found")
@@ -10045,7 +9529,7 @@ class ContractTest(unittest.TestCase):
                 "client",
                 ["modules:read"],
                 {"path": {"module_id": "intake"}, "body": {"matter_id": matter}},
-                matter_walls={matter: False},
+                known_matters=[matter],
                 shared=True,
             )
         )
@@ -10056,7 +9540,7 @@ class ContractTest(unittest.TestCase):
                 "client",
                 ["modules:read"],
                 {"path": {"module_id": "intake"}, "body": {"matter_id": matter}},
-                matter_walls={matter: False},
+                known_matters=[matter],
                 client_matter_ids=[matter],
                 client_shared_matter_ids=[other],
                 owner="self",
@@ -10080,7 +9564,7 @@ class ContractTest(unittest.TestCase):
             "client",
             ["modules:read"],
             {"path": {"module_id": "intake"}, "body": {"matter_id": matter}},
-            matter_walls={matter: False},
+            known_matters=[matter],
             client_matter_ids=[matter],
             client_shared_matter_ids=[matter],
         )
@@ -10094,7 +9578,7 @@ class ContractTest(unittest.TestCase):
             "staff",
             ["modules:read"],
             {"path": {"module_id": "intake"}, "body": {"matter_id": other}},
-            matter_walls={other: False},
+            known_matters=[other],
         )
         self.assertEqual(staff["result"], "allowed")
         self.assertTrue(staff["effects"])
@@ -10118,7 +9602,6 @@ class ContractTest(unittest.TestCase):
             row = {
                 "id": file_id,
                 "matter_id": matter,
-                "matter_walled": False,
                 "attorney_only": False,
                 "shared_with_client": True,
                 "quarantined": False,
@@ -10352,8 +9835,6 @@ def _client_portal_result(spec: dict, policy: dict, operation_id: str, call: dic
         return "scope_denied"
     if call.get("attorney_only") and access.get("attorney_only_files") == "not_found":
         return "not_found"
-    if access.get("matter_wall") and call.get("matter_walled") and not call.get("on_wall"):
-        return "not_found"
     client = access.get("client")
     if client == "shared":
         if call.get("matter") in ("other_client", "own_unshared") or call.get("owner") == "other_client":
@@ -10423,12 +9904,10 @@ def _download_outcome(operation: dict, call: dict) -> str:
         return "missing_highlight"
     if call.get("attorney_only") and call["role"] in ("staff", "client", "accountant"):
         return "not_found"
-    if call.get("matter_walled") and not call.get("on_wall"):
-        return "not_found"
     if call["role"] == "client" and not call.get("shared"):
         return "not_found"
-    if access.get("attorney_only_files") != "not_found" or not access.get("matter_wall"):
-        return "missing_wall"
+    if access.get("attorney_only_files") != "not_found":
+        return "missing_attorney_only"
     return "highlighted" if call["role"] == "client" else "audited"
 
 
@@ -10475,8 +9954,6 @@ def _delegation_result(case: dict) -> str:
         return "forbidden"
     if case.get("attorney_only") and case["viewer_role"] == "client":
         return "not_found"
-    if case.get("matter_walled") and not case.get("on_wall"):
-        return "not_found"
     return "allowed"
 
 
@@ -10512,26 +9989,16 @@ def _scope_decision(entry_type_scopes: dict, token_scopes: list[str], entry_type
 def _with_canonical_file(raw: dict, file_id: str) -> dict:
     """Turn a trusted matter id into the stored file row these metadata scenarios already describe.
 
-    The row takes the trusted map's wall for its matter when the map has one, so the row and the map
-    agree. A scenario where they disagree passes its own stored_file.
+    A scenario that needs a different row passes its own stored_file.
     """
     if "stored_file" in raw or "stored_files" in raw or "matter_id" not in raw:
         return raw
     matter = raw.get("matter_id")
-    wall = raw.get("matter_walled")
-    walls = raw.get("matter_walls")
-    if matter is None:
-        resolved = False
-    elif isinstance(matter, str) and isinstance(walls, dict) and type(walls.get(matter)) is bool:
-        resolved = walls[matter]
-    elif isinstance(matter, str) and type(wall) is bool:
-        resolved = wall
-    else:
+    if matter is not None and not isinstance(matter, str):
         return raw
     row = {
         "id": file_id,
         "matter_id": matter,
-        "matter_walled": resolved,
         "attorney_only": raw.get("attorney_only") is True,
         "shared_with_client": False,
         "quarantined": raw.get("quarantined") is True,

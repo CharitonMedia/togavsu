@@ -28,7 +28,7 @@ const (
 )
 
 // signatureRows is the signing module's rows for one signature request that p may read:
-// one per signer. Walls and client access apply through the file each row is keyed to.
+// one per signer. Roles and client access apply through the file each row is keyed to.
 func (a *App) signatureRows(ctx context.Context, p domain.Principal, id domain.ID) ([]modules.Row, error) {
 	if on, err := a.moduleEnabled(ctx, signingModule); err != nil {
 		return nil, err

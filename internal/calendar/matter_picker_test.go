@@ -21,15 +21,15 @@ func (r readOnlyMatters) Search(ctx context.Context, p domain.Principal, q strin
 	return r.m.Search(ctx, p, q)
 }
 
-// The calendar and deadline forms pick a matter by name and post its id. A walled matter
-// is left out for anyone off the wall. The new event and new deadline forms leave out a
+// The calendar and deadline forms pick a matter by name and post its id. Every firm
+// user can pick every matter. The new event and new deadline forms leave out a
 // closed matter; the "All matters" filters keep it. A typed id is the fallback when
 // matters can't be listed.
 func TestCalendarFormsPickMatterByName(t *testing.T) {
 	f := newFixture(t)
 	srv := f.server()
 	open := f.matter("Open case")
-	sealed := f.walled("Sealed case")
+	second := f.matter("Second case")
 	closed := f.matter("Closed case")
 	closed.Status = practice.StatusClosed
 	if err := f.pm.UpdateMatter(f.ctx, closed); err != nil {
@@ -48,11 +48,11 @@ func TestCalendarFormsPickMatterByName(t *testing.T) {
 		if !strings.Contains(form, `id="`+ids[0]+`"`) || strings.Contains(form, "Closed case") || !strings.Contains(filter, opt(closed)) {
 			t.Fatalf("%s: the new form offers a closed matter, or the filter drops it:\n%s", path, page)
 		}
-		if strings.Contains(page, "Sealed case") || strings.Contains(page, string(sealed.ID)) || strings.Contains(page, "Matter id") {
-			t.Fatalf("%s: staff saw the walled matter or a typed id field", path)
+		if !strings.Contains(page, opt(second)) || strings.Contains(page, "Matter id") {
+			t.Fatalf("%s: staff can't pick the second matter, or saw a typed id field", path)
 		}
-		if _, page := send(t, srv.URL, f.attorney, http.MethodGet, path, "", nil); !strings.Contains(page, opt(sealed)) {
-			t.Fatalf("%s: the attorney on the wall can't pick the walled matter", path)
+		if _, page := send(t, srv.URL, f.attorney, http.MethodGet, path, "", nil); !strings.Contains(page, opt(second)) {
+			t.Fatalf("%s: the attorney can't pick the second matter", path)
 		}
 		_, page = send(t, srv.URL, f.staff, http.MethodGet, path+"?matter_id="+string(open.ID), "", nil)
 		if !strings.Contains(page, `<option value="`+string(open.ID)+`" selected>`) {

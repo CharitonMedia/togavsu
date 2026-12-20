@@ -72,7 +72,7 @@ func (s *Service) Expense(ctx context.Context, p domain.Principal, id domain.ID)
 
 // Expenses lists expenses on matters the caller can see.
 func (s *Service) Expenses(ctx context.Context, p domain.Principal, f ExpenseFilter) ([]Expense, error) {
-	if err := s.readBilling(ctx, p, ""); err != nil {
+	if err := s.readBilling(ctx, p, f.MatterID); err != nil {
 		return nil, err
 	}
 	rows, _, err := findOf[Expense](ctx, s.d.Store, kindExpense, Where{MatterID: f.MatterID, InvoiceID: f.InvoiceID,
@@ -314,7 +314,7 @@ func (s *Service) AttachReceipt(ctx context.Context, p domain.Principal, id doma
 }
 
 // checkReceipt refuses a receipt file the caller cannot read or that is not a receipt on
-// the expense's matter. The files service owns that answer (FileLink), so walls, roles and
+// the expense's matter. The files service owns that answer (FileLink), so roles, scope and
 // attorney-only rules apply there, not in billing. With Deps.Receipts unwired it refuses.
 func (s *Service) checkReceipt(ctx context.Context, p domain.Principal, matterID, fileID domain.ID) error {
 	if s.d.Receipts == nil {

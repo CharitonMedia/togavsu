@@ -14,20 +14,18 @@ If a value isn't allowed, nothing on the tab is saved. The page keeps what you t
 Enter the firm name as it should print on documents and invoices, and a shorter one for the sidebar. Address, phone, email, website, and the logo's file id go here too. Every time in Togavsu shows in the time zone you pick. Matter numbers follow YYYY-NNNN by default, as in 2026-0042.
 
 ## Users and roles {#admin-users_roles}
-<!-- tab: users_roles | path: /admin?tab=users_roles | where: Administrative > Users and roles | keywords: add user, deactivate, roles, walls, hourly rate -->
+<!-- tab: users_roles | path: /admin?tab=users_roles | where: Administrative > Users and roles | keywords: add user, deactivate, roles, hourly rate -->
 The table lists every user with phone and roles. The Seats box counts active admin, attorney, staff, and accountant users. Client-portal users aren't seats.
 
 To add someone, fill in **Add a user** with a name, an email, their roles, and a starting password of at least 12 characters, then click **Add user**. The other fields can wait. A new user sets up two-factor at first sign-in only when the Security tab requires it for one of their roles. Click **Edit** on a row to change a user.
 
 ## Edit a user {#admin-user}
-<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | keywords: roles, hourly rate, bar number, bar state, linked contact, matter wall, deactivate -->
+<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | keywords: roles, hourly rate, bar number, bar state, linked contact, deactivate -->
 Change the user's name, email, phone, roles, and default hourly rate here, plus the bar number and state for an attorney or the linked contact for a client user. Click **Save**. Every changed field goes in the audit log with its old and new value.
-
-**Matter walls** lists the walled matters you can see. Click **Add to wall** or **Remove from wall** for this user. To put a wall on a matter in the first place, do it from the matter. You can't take the last person off a wall here, because an empty wall opens the matter.
 
 **Deactivate** ends the user's sessions and stops their API tokens. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin.
 
-You can move or hide the Account, Matter walls, and Deactivate panels with **Customize**, as on the [Administrative page](/help/topics/admin). One set of setups covers this page for every user you edit.
+You can move or hide the Account and Deactivate panels with **Customize**, as on the [Administrative page](/help/topics/admin). One set of setups covers this page for every user you edit.
 
 ## Security {#admin-security}
 <!-- tab: security | path: /admin?tab=security | where: Administrative > Security | keywords: two-factor, idle, lockout, rate limit -->
@@ -141,7 +139,7 @@ Every AI call in Togavsu gets its model and key from this tab.
 - Per-task overrides and Doc Tender's models.
 - Model prices, in cents per million tokens, for the AI call log. A model with no price logs at 0 cents.
 
-By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Either can run on a local model instead. The **AI call log** at the bottom filters by task and provider. It leaves out calls on walled matters you're not on.
+By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Either can run on a local model instead. The **AI call log** at the bottom filters by task and provider.
 
 ## Help {#admin-help}
 <!-- tab: help | path: /admin?tab=help | where: Administrative > Help | keywords: help sections, help items, video, image -->
@@ -200,7 +198,7 @@ The backup passphrase you set at first run is stored here, encrypted. A restore 
 
 After a core-only update, an older supervisor can still restore immediately. Set the warning to 0 for a new emergency restore. Update the supervisor before scheduling a countdown or using an API idempotency key. If a restore loses its connection, check its outcome before trying again.
 
-**Work saved after a restore** lists the records staff saved after the backup a restore, or an update undo, went back to. Togavsu collects them while the restore runs and groups them by matter, such as "2 time entries, 1 trust sign-off". **Bring back** puts one record back and **Bring back all** puts back every record that's ready. Togavsu stops for a moment while records go in, so tell staff first. **Leave out** marks a record you don't want; it stays on the list and you can bring it back later. A record that changed again after the restore needs **Bring back anyway**. A record this version has no place for waits until an update can hold it. Some records need others brought back with them, such as a file and its new version; Togavsu names them, the record's button brings them back together, and **Bring back all** skips a record until what it needs comes too. A saved password or key that was sealed with an older key than the one in use now can't come back; enter it again in Settings. Matter walls don't apply here: a restore puts back every matter, so the list shows the work on every matter, walled ones included, and you can bring it back or leave it out. The list stays until you delete it. **Delete this list** removes it, and the safety backup from before the restore still holds that work until local retention removes it. Tokens do the same through `/api/v1/carryovers`.
+**Work saved after a restore** lists the records staff saved after the backup a restore, or an update undo, went back to. Togavsu collects them while the restore runs and groups them by matter, such as "2 time entries, 1 trust sign-off". **Bring back** puts one record back and **Bring back all** puts back every record that's ready. Togavsu stops for a moment while records go in, so tell staff first. **Leave out** marks a record you don't want; it stays on the list and you can bring it back later. A record that changed again after the restore needs **Bring back anyway**. A record this version has no place for waits until an update can hold it. Some records need others brought back with them, such as a file and its new version; Togavsu names them, the record's button brings them back together, and **Bring back all** skips a record until what it needs comes too. A saved password or key that was sealed with an older key than the one in use now can't come back; enter it again in Settings. A restore puts back every matter, so the list shows the work on every matter, and you can bring it back or leave it out. The list stays until you delete it. **Delete this list** removes it, and the safety backup from before the restore still holds that work until local retention removes it. Tokens do the same through `/api/v1/carryovers`.
 
 Keep at least one destination off this computer.
 
@@ -212,7 +210,7 @@ Each token in the list shows the user it acts as and its scopes. Revoked tokens 
 3. Tick its scopes.
 4. Click **Issue token**.
 
-The token shows once, on the page right after you issue it. A token works inside that user's role and walls, with only its scopes, and its scopes can't reach past your role or the user's. **Revoke** stops a token on its next request. Module tokens are issued when a module is installed.
+The token shows once, on the page right after you issue it. A token works inside that user's role, with only its scopes, and its scopes can't reach past your role or the user's. **Revoke** stops a token on its next request. Module tokens are issued when a module is installed.
 
 Webhook deliveries get 8 tries over 24 hours by default. For llms.txt, choose whether to show the firm name and add a firm paragraph if you want one. Keep client and matter details out of it.
 

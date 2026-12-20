@@ -110,11 +110,10 @@ func filesDB(t *testing.T) *sql.DB {
 	return pool
 }
 
-// dir is the test Directory and wall reader: matters, walls and client contacts.
+// dir is the test Directory and matter reader: matters and client contacts.
 type dir struct {
 	mu       sync.Mutex
 	matters  map[domain.ID]Matter
-	walls    map[domain.ID][]domain.ID
 	clients  map[domain.ID]domain.ID // matter -> client contact
 	contacts map[domain.ID]domain.ID // user -> contact
 	areas    map[domain.ID][]string  // practice area -> default folders
@@ -154,15 +153,12 @@ func (d *dir) UserContact(_ context.Context, user domain.ID) (domain.ID, error) 
 	return d.contacts[user], nil
 }
 
-func (d *dir) View(_ context.Context, p domain.Principal, matter domain.ID) (domain.WallView, error) {
+func (d *dir) View(_ context.Context, p domain.Principal, matter domain.ID) (domain.MatterView, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	v := domain.WallView{}
-	for _, u := range d.walls[matter] {
-		v.Walled = true
-		if u == p.UserID {
-			v.Allows = true
-		}
+	v := domain.MatterView{}
+	if _, exists := d.matters[matter]; !exists {
+		return v, domain.NotFound("matter")
 	}
 	c, ok := d.contacts[p.UserID]
 	v.ClientMatter = ok && d.clients[matter] == c
@@ -209,8 +205,8 @@ type quiet struct{}
 
 func (quiet) SettingChanged(context.Context, settings.Change) error { return nil }
 
-// env is one test install: users of every role, an open matter, a walled matter, a
-// closed matter, a client contact, and a local disk default backend.
+// env is one test install: users of every role (two staff users), two open matters
+// (the client is a party only on the first), a closed matter, a client contact, and a local disk default backend.
 type env struct {
 	t        *testing.T
 	pool     *sql.DB
@@ -225,10 +221,10 @@ type env struct {
 	// versionErrs are queries a version callback could not run on its context.
 	versionErrs []error
 
-	admin, attorney, staff, outsider, accountant, client domain.Principal
-	open, walled, closed                                 domain.ID
-	clientContact, otherContact                          domain.ID
-	local                                                BackendView
+	admin, attorney, staff, staff2, accountant, client domain.Principal
+	open, second, closed                               domain.ID
+	clientContact, otherContact                        domain.ID
+	local                                              BackendView
 }
 
 func id(t *testing.T) domain.ID {
@@ -272,7 +268,7 @@ VALUES (?,?,?,?,?,?,?,1,0,?,'','')`, u, at, at, sys, "User "+roles, string(u)+"@
 	e.admin = user(`["admin","attorney"]`, "", domain.RoleAdmin, domain.RoleAttorney)
 	e.attorney = user(`["attorney"]`, "", domain.RoleAttorney)
 	e.staff = user(`["staff"]`, "", domain.RoleStaff)
-	e.outsider = user(`["staff"]`, "", domain.RoleStaff)
+	e.staff2 = user(`["staff"]`, "", domain.RoleStaff)
 	e.accountant = user(`["accountant"]`, "", domain.RoleAccountant)
 	e.client = user(`["client"]`, e.clientContact, domain.RoleClient)
 	area := id(t)
@@ -284,13 +280,12 @@ opened_on, closed_on, close_reason, statute_of_limitations, billing_type, flat_f
 VALUES (?,?,?,?,?,?,?,?,'','','','','','','','','hourly',0,0,?)`, m, at, at, sys, number, "Matter "+number, area, status, e.attorney.UserID)
 		return m
 	}
-	e.open, e.walled, e.closed = matter("2026-0001", "open"), matter("2026-0002", "open"), matter("2025-0099", "closed")
+	e.open, e.second, e.closed = matter("2026-0001", "open"), matter("2026-0002", "open"), matter("2025-0099", "closed")
 	e.dir = &dir{
 		matters: map[domain.ID]Matter{
-			e.open: {ID: e.open, Number: "2026-0001", Status: "open"}, e.walled: {ID: e.walled, Number: "2026-0002", Status: "open"},
+			e.open: {ID: e.open, Number: "2026-0001", Status: "open"}, e.second: {ID: e.second, Number: "2026-0002", Status: "open"},
 			e.closed: {ID: e.closed, Number: "2025-0099", Status: "closed"},
 		},
-		walls:    map[domain.ID][]domain.ID{e.walled: {e.attorney.UserID, e.staff.UserID}},
 		clients:  map[domain.ID]domain.ID{e.open: e.clientContact},
 		contacts: map[domain.ID]domain.ID{e.client.UserID: e.clientContact},
 	}
@@ -309,7 +304,7 @@ VALUES (?,?,?,?,?,?,?,?,'','','','','','','','','hourly',0,0,?)`, m, at, at, sys
 		t.Fatal(err)
 	}
 	e.cfg = Config{
-		Pool: pool, Audit: aud, Settings: reg, Directory: e.dir, Walls: e.dir, Mail: e.mail, Key: key,
+		Pool: pool, Audit: aud, Settings: reg, Directory: e.dir, Matters: e.dir, Mail: e.mail, Key: key,
 		StagingDir: e.root + "/staging", Now: e.clock.now,
 		OnVersion: func(ctx context.Context, ev VersionCreated) {
 			e.versions = append(e.versions, ev)

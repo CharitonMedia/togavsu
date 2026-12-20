@@ -61,7 +61,7 @@ class LawPayContractTest(unittest.TestCase):
         self.assertIn('intake_reference', operating['properties'])
         audit = spec['paths']['/api/v1/matters/{matter_id}/conflict-audit-records']['get']
         self.assertEqual(audit['x-togavsu-access']['scopes'], ['conflicts:read', 'matters:read'])
-        self.assertTrue(audit['x-togavsu-access']['matter_wall'])
+        self.assertEqual(audit['x-togavsu-access']['access_inherits'], 'matter')
         self.assertIn('[redacted]', audit['description'])
         for method, suffix, scope in [('get', '', 'payments:read'), ('post', '/write-failure', 'payments:write')]:
             receipt = spec['paths']['/api/v1/operating/payments/{payment_id}' + suffix][method]

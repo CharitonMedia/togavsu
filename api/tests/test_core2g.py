@@ -37,7 +37,7 @@ class Core2GContract(unittest.TestCase):
         validator = Draft202012Validator(self.schemas['CalendarOccupancyBlock'])
         body = dict(starts_at='2026-11-20T12:00:00Z', ends_at='2026-11-20T13:00:00Z', all_day=False)
         validator.validate(body)
-        for field in ('id', 'title', 'matter_id', 'attendee_user_ids', 'video', 'wall'):
+        for field in ('id', 'title', 'matter_id', 'attendee_user_ids', 'video', 'kind'):
             with self.subTest(field=field), self.assertRaises(ValidationError):
                 validator.validate(dict(body, **{field: 'secret'}))
         op = self.spec['paths']['/api/v1/calendar-events']['get']

@@ -18,7 +18,7 @@ func TestCoreUpdate2GPumpVisibilityErrorDoesNotStall(t *testing.T) {
 	}
 	svc, err := modules.New(modules.Deps{
 		DB: e.app.Pool, Key: testKey, Audit: e.app.Audit, Settings: e.app.Settings,
-		Walls: e.app.Practice.Policy.Walls, Contacts: e.app.Practice, Signing: e.market,
+		Matters: e.app.Practice.Policy.Matters, Contacts: e.app.Practice, Signing: e.market,
 		Users: e.app.Users, Tokens: modules.IdentityTokens{Svc: e.app.Identity}, Runtime: e.rt,
 		PaymentReadable: func(context.Context, string, domain.Event) (bool, error) {
 			return false, errors.New("synthetic visibility failure")

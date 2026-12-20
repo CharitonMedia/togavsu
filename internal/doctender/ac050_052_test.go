@@ -14,16 +14,17 @@ import (
 )
 
 // AC-050 P1, P2, F1, F2 (phase 4 parts): the Markdown copy has the original's base
-// name with .md, follows the original's wall, and is what Files search matches.
-func TestAC050MarkdownNameWallAndSearch(t *testing.T) {
+// name with .md, follows the original's access (every firm user reaches it), and is
+// what Files search matches.
+func TestAC050MarkdownNameAccessAndSearch(t *testing.T) {
 	e := newEnv(t)
 	e.dir.mu.Lock()
-	m := e.dir.matters[e.walled]
+	m := e.dir.matters[e.second]
 	m.ClientLast, m.Number = "Example", "2026-0002"
-	e.dir.matters[e.walled] = m
+	e.dir.matters[e.second] = m
 	e.dir.mu.Unlock()
 	body := "MOTION TO WITHDRAW\nDated 2026-10-15.\nThe phrase quietly-unique-marmalade appears only in this body.\n"
-	f := e.upload(e.staff, e.walled, "Scan 77.txt", "text/plain", []byte(body))
+	f := e.upload(e.staff, e.second, "Scan 77.txt", "text/plain", []byte(body))
 	e.drain()
 	got := e.get(e.attorney, f.ID)
 	if got.Name != "example-2026-0002-motion-to-withdraw-2026-10-15.txt" {
@@ -33,26 +34,27 @@ func TestAC050MarkdownNameWallAndSearch(t *testing.T) {
 	if r.Name != "example-2026-0002-motion-to-withdraw-2026-10-15.md" || !strings.Contains(md, "quietly-unique-marmalade") {
 		t.Fatalf("markdown %q", r.Name)
 	}
-	// Outside the wall: no list, no copy, no search hit, no Doc Tender result.
-	if _, _, err := e.files.MarkdownCopy(e.ctx, e.outsider, f.ID); err == nil {
-		t.Fatal("outsider read the Markdown copy")
+	// Any firm user reads the copy and the Doc Tender result, and the search hit is
+	// this file, under its pattern name, from the Markdown.
+	if _, _, err := e.files.MarkdownCopy(e.ctx, e.attorney2, f.ID); err != nil {
+		t.Fatalf("second attorney Markdown copy: %v", err)
 	}
-	if _, err := e.files.OpenRendition(e.ctx, e.outsider, f.ID, r.ID, false); err == nil {
-		t.Fatal("outsider downloaded the Markdown copy")
+	if d, err := e.files.OpenRendition(e.ctx, e.attorney2, f.ID, r.ID, false); err != nil {
+		t.Fatalf("second attorney download of the Markdown copy: %v", err)
+	} else {
+		d.Close()
 	}
-	if hits, err := e.files.Search(e.ctx, e.outsider, "marmalade", 8); err != nil || len(hits) != 0 {
-		t.Fatalf("outsider search hits %d (%v)", len(hits), err)
+	if _, err := e.svc.FileResult(e.ctx, e.attorney2, f.ID); err != nil {
+		t.Fatalf("second attorney result: %v", err)
 	}
-	if _, err := e.svc.FileResult(e.ctx, e.outsider, f.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider read the result: %v", err)
+	if jobs, _, err := e.svc.Jobs(e.ctx, e.attorney2, JobQuery{}); err != nil || len(jobs) == 0 {
+		t.Fatalf("second attorney sees %d jobs (%v)", len(jobs), err)
 	}
-	if jobs, _, err := e.svc.Jobs(e.ctx, e.outsider, JobQuery{}); err != nil || len(jobs) != 0 {
-		t.Fatalf("outsider sees %d jobs (%v)", len(jobs), err)
-	}
-	// On the wall: the search hit is this file, under its pattern name, from the Markdown.
-	hits, err := e.files.Search(e.ctx, e.attorney, "marmalade", 8)
-	if err != nil || len(hits) != 1 || hits[0].ID != f.ID || hits[0].Name != got.Name {
-		t.Fatalf("search %+v %v", hits, err)
+	for _, who := range []domain.Principal{e.attorney, e.attorney2, e.staff} {
+		hits, err := e.files.Search(e.ctx, who, "marmalade", 8)
+		if err != nil || len(hits) != 1 || hits[0].ID != f.ID || hits[0].Name != got.Name {
+			t.Fatalf("search %+v %v", hits, err)
+		}
 	}
 	if hits, _ := e.files.Search(e.ctx, e.attorney, "Scan 77", 8); len(hits) != 0 {
 		t.Fatalf("the arrival name matched as the file's name: %+v", hits)
@@ -351,7 +353,7 @@ func TestReviewActions(t *testing.T) {
 func TestHTTPRoutesAndPages(t *testing.T) {
 	e := newEnv(t)
 	h := e.handler(t)
-	walled := e.upload(e.staff, e.walled, "w.pdf", "application/pdf", damagedPDF())
+	damaged := e.upload(e.staff, e.second, "w.pdf", "application/pdf", damagedPDF())
 	e.drain()
 	res := e.call(h, e.attorney, "GET", "/api/v1/doc-tender/exceptions?status=open", "")
 	var page struct {
@@ -361,14 +363,15 @@ func TestHTTPRoutesAndPages(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &page); err != nil || res.Code != http.StatusOK || len(page.Data) != 1 {
 		t.Fatalf("attorney queue %d %s", res.Code, res.Body)
 	}
-	if res := e.call(h, e.outsider, "GET", "/api/v1/doc-tender/exceptions?status=open", ""); !strings.Contains(res.Body.String(), `"data":[]`) {
-		t.Fatalf("outsider queue %s", res.Body)
+	// Every attorney sees the same queue, whatever the matter.
+	if res := e.call(h, e.attorney2, "GET", "/api/v1/doc-tender/exceptions?status=open", ""); !strings.Contains(res.Body.String(), string(page.Data[0].ID)) {
+		t.Fatalf("second attorney queue %s", res.Body)
 	}
-	if res := e.call(h, e.outsider, "GET", "/api/v1/doc-tender/exceptions/"+string(page.Data[0].ID), ""); res.Code != http.StatusNotFound {
-		t.Fatalf("outsider read the item: %d", res.Code)
+	if res := e.call(h, e.attorney2, "GET", "/api/v1/doc-tender/exceptions/"+string(page.Data[0].ID), ""); res.Code != http.StatusOK {
+		t.Fatalf("second attorney read the item: %d", res.Code)
 	}
-	if res := e.call(h, e.outsider, "GET", "/doc-tender/review/"+string(page.Data[0].ID), ""); res.Code != http.StatusNotFound {
-		t.Fatalf("outsider opened the item page: %d", res.Code)
+	if res := e.call(h, e.attorney2, "GET", "/doc-tender/review/"+string(page.Data[0].ID), ""); res.Code != http.StatusOK {
+		t.Fatalf("second attorney opened the item page: %d", res.Code)
 	}
 	if res := e.call(h, e.staff, "GET", "/api/v1/doc-tender/exceptions", ""); res.Code != http.StatusForbidden {
 		t.Fatalf("staff queue: %d", res.Code)
@@ -389,11 +392,10 @@ func TestHTTPRoutesAndPages(t *testing.T) {
 	if res := e.call(h, e.attorney, "POST", "/api/v1/doc-tender/exceptions/"+string(page.Data[0].ID)+"/resolve", `{"action":"bogus"}`); res.Code != http.StatusConflict && res.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("bad action %d", res.Code)
 	}
-	if res := e.call(h, e.staff, "GET", "/api/v1/files/"+string(walled.ID)+"/doc-tender-status", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "damaged") {
-		t.Fatalf("status %d %s", res.Code, res.Body)
-	}
-	if res := e.call(h, e.outsider, "GET", "/api/v1/files/"+string(walled.ID)+"/doc-tender-status", ""); res.Code != http.StatusNotFound {
-		t.Fatalf("outsider status %d", res.Code)
+	for _, who := range []domain.Principal{e.staff, e.attorney2} {
+		if res := e.call(h, who, "GET", "/api/v1/files/"+string(damaged.ID)+"/doc-tender-status", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "damaged") {
+			t.Fatalf("status %d %s", res.Code, res.Body)
+		}
 	}
 	cats := e.call(h, e.staff, "GET", "/api/v1/doc-tender/categories", "")
 	if cats.Code != http.StatusOK || !strings.Contains(cats.Body.String(), `"key":"court_filing"`) {
@@ -421,8 +423,8 @@ func (e *env) handler(t *testing.T) *Handler {
 			return e.attorney, nil
 		case string(e.staff.UserID):
 			return e.staff, nil
-		case string(e.outsider.UserID):
-			return e.outsider, nil
+		case string(e.attorney2.UserID):
+			return e.attorney2, nil
 		}
 		return domain.Principal{}, domain.Unauthenticated("no session")
 	})

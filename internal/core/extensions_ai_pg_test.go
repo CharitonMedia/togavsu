@@ -17,7 +17,6 @@ import (
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
 
-	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
@@ -65,10 +64,6 @@ func TestExtensionsAIMediation(t *testing.T) {
 	x := newExt(t, func(c *Config) { c.ProviderURLs = map[string]string{"openai": secondary.URL} })
 	ctx := context.Background()
 	open, _ := x.matter("Estate of Harlow", "", nil)
-	walled, _ := x.matter("Estate of Quist", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
 	for k, v := range map[string]string{
 		"ai.primary_provider": "compatible", "ai.compatible_base_url": deadURL, "ai.compatible_api_key": "synthetic-primary-ai-key",
 		"ai.primary_strong_model": "primary-strong", "ai.primary_fast_model": "primary-fast",
@@ -130,11 +125,6 @@ func TestExtensionsAIMediation(t *testing.T) {
 	}
 	if r := x.staff.do("GET", "/api/v1/ai/calls", nil); r.code != http.StatusForbidden {
 		t.Fatalf("staff read the call log: %d", r.code)
-	}
-	// A walled matter is not found for the staff viewer before any provider is called.
-	if r := module.do("POST", "/api/v1/ai/calls", map[string]any{"task": "summaries", "input": map[string]any{"prompt": "x"}, "matter_id": walled},
-		modules.ContextHeader, ct.Token); r.code != http.StatusNotFound {
-		t.Fatalf("walled matter: %d %s", r.code, r.body)
 	}
 	// A token without ai:use can't call; a user session can't use a module's token route.
 	reader := newClient(t, x.srv.URL)
@@ -204,7 +194,7 @@ func TestExtensionsUIModules(t *testing.T) {
 // tab in its sandboxed frame, the help center with the module guide and the admin home
 // with the module-alerts widget, as the roles that use them (scripts/ci/documents-qc.mjs
 // in headless Chromium). Every page must load with no console or page error or failed
-// request; staff get the walled matter as a 404. It runs when TOGAVSU_QC_DIR, CHROME and
+// request; staff open a second matter like any other. It runs when TOGAVSU_QC_DIR, CHROME and
 // PUPPETEER_CORE are set, and writes the screenshots and qc.json there.
 func TestExtensionsScreens(t *testing.T) {
 	out := os.Getenv("TOGAVSU_QC_DIR")
@@ -218,10 +208,7 @@ func TestExtensionsScreens(t *testing.T) {
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": addr})
 	x.trustKey("Firm build key", x.priv.Public().(ed25519.PublicKey))
 	open, _ := x.matter("Estate of Harlow", "", nil)
-	walled, _ := x.matter("Sealed Guardianship", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID), domain.ID(x.adminID)}); err != nil {
-		t.Fatal(err)
-	}
+	second, _ := x.matter("Guardianship of Example", "", nil)
 	if _, problem := x.tabForm(x.admin, "install-listing", url.Values{"listing_id": {"matter-clock"}, "version": {"1.0.0"}}, nil); problem != "" {
 		t.Fatalf("marketplace install: %s", problem)
 	}
@@ -274,7 +261,7 @@ func TestExtensionsScreens(t *testing.T) {
 		{"04-module-home-tab", "staff", "/modules/matter-clock/tabs/hours", 1000},
 		{"05-module-matter-tab", "attorney", "/modules/matter-clock/tabs/matter?matter_id=" + open, 1000},
 		{"06-help-module-guide", "staff", "/help", 0},
-		{"07-walled-matter-staff", "staff", "/practice/matters/" + walled, 0},
+		{"07-second-matter-staff", "staff", "/practice/matters/" + second, 0},
 		{"08-modules-tab-staff", "staff", "/admin?tab=modules", 0},
 	}
 	plan := map[string]any{"base": x.srv.URL, "pages": steps,
@@ -309,7 +296,7 @@ func TestExtensionsScreens(t *testing.T) {
 	for _, p := range got.Pages {
 		want := http.StatusOK
 		switch p.Name {
-		case "07-walled-matter-staff", "08-modules-tab-staff":
+		case "08-modules-tab-staff":
 			want = http.StatusNotFound
 		}
 		if p.Name == "08-modules-tab-staff" && p.Status == http.StatusForbidden {
@@ -324,9 +311,6 @@ func TestExtensionsScreens(t *testing.T) {
 		}
 		if len(console) > 0 || len(failed) > 0 {
 			t.Errorf("%s: console %v, failed requests %v", p.Name, p.Console, p.Failed)
-		}
-		if strings.Contains(p.Title, "Sealed") && p.Name == "07-walled-matter-staff" {
-			t.Errorf("%s shows the walled matter", p.Name)
 		}
 	}
 	summary, _ := json.MarshalIndent(map[string]any{"pages": got.Pages}, "", " ")

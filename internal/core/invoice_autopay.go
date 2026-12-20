@@ -14,7 +14,7 @@ import (
 )
 
 // Invoice autopay endpoints and staff screens (batch 3 PRD 5.7 and 5.10). The service
-// checks roles, walls and the client's own autopay; these handlers only carry requests.
+// checks roles, client scope and the client's own autopay; these handlers only carry requests.
 func (a *App) autopayRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/invoice-autopay", a.listAutopayJSON)
 	m.HandleFunc("GET /api/v1/invoice-autopay/{autopay_id}", a.getAutopayJSON)

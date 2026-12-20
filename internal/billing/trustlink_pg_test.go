@@ -89,7 +89,7 @@ func realTrustFx(t *testing.T) *realTrust {
 	}
 	rec := &trustRec{}
 	hook := &TrustEvents{Next: rec}
-	tr, err := trust.New(trust.Deps{DB: pool, Audit: aud, Settings: reg, Practice: f.pm, Users: ids.Users(), Walls: f.ps.Policy.Walls, Events: hook,
+	tr, err := trust.New(trust.Deps{DB: pool, Audit: aud, Settings: reg, Practice: f.pm, Users: ids.Users(), Matters: f.ps.Policy.Matters, Events: hook,
 		BalanceSink: func(_ context.Context, row domain.TrustBalance) error {
 			rec.mu.Lock()
 			defer rec.mu.Unlock()

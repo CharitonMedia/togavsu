@@ -571,14 +571,6 @@ func eventDoc(row TimelineEntry) map[string]any {
 	}
 }
 
-func wallDoc(matter domain.ID, rows []domain.MatterWall) map[string]any {
-	ids := make([]domain.ID, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.UserID)
-	}
-	return map[string]any{"matter_id": matter, "user_ids": ids}
-}
-
 func pageDoc(n int) map[string]any {
 	return listPage(n, "")
 }

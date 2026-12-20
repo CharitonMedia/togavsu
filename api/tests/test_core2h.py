@@ -15,12 +15,12 @@ class Core2HContract(unittest.TestCase):
         tool = next(t for t in tools if t['name'] == 'listCalendarEvent')
         self.assertEqual(tool['description'], operation['description'])
         for text in (tool['description'], spec['components']['schemas']['CalendarOccupancyBlock']['description']):
-            self.assertIn('no assigned attendee user', text)
-            self.assertIn('inactive user', text)
+            self.assertIn('starts_at', text)
+            self.assertIn('all_day', text)
         self.assertEqual(tool['scopes'], ['calendar:read'])
         validator = Draft202012Validator(spec['components']['schemas']['CalendarOccupancyBlock'])
         interval = dict(starts_at='2026-11-21T10:00:00Z', ends_at='2026-11-21T11:00:00Z', all_day=False)
         validator.validate(interval)
-        for field in ('id', 'title', 'matter_id', 'contact_id', 'attendee_user_ids', 'kind', 'walled', 'video', 'count'):
+        for field in ('id', 'title', 'matter_id', 'contact_id', 'attendee_user_ids', 'kind', 'video', 'count'):
             with self.subTest(field=field), self.assertRaises(ValidationError):
                 validator.validate(dict(interval, **{field: 'private'}))

@@ -46,8 +46,6 @@ func (h *Handler) practiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/matter-markers/{matter_marker_id}", h.writeAPI(h.removeMarkerJSON))
 	mux.HandleFunc("GET /api/v1/matters/{matter_id}/close-preview", h.readAPI(h.closePreviewJSON))
 	mux.HandleFunc("GET /api/v1/matters/{matter_id}/timeline", h.readAPI(h.timelineJSON))
-	mux.HandleFunc("GET /api/v1/matters/{matter_id}/wall", h.readAPI(h.wallGetJSON))
-	mux.HandleFunc("PUT /api/v1/matters/{matter_id}/wall", h.writeAPI(h.wallJSON))
 	mux.HandleFunc("GET /api/v1/worklists/matters-missing-case-number", h.readAPI(h.needsCaseJSON))
 	mux.HandleFunc("GET /api/v1/matter-parties", h.readAPI(h.partiesJSON))
 	mux.HandleFunc("POST /api/v1/matter-parties", h.writeAPI(h.createPartyJSON))
@@ -350,20 +348,6 @@ func (h *Handler) timelineJSON(w http.ResponseWriter, r *http.Request, p domain.
 		data = append(data, eventDoc(row))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": pageDoc(len(data))})
-}
-
-func (h *Handler) wallJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	var body struct {
-		UserIDs []domain.ID `json:"user_ids"`
-	}
-	if !decodeJSON(w, r.Body, &body) {
-		return
-	}
-	if err := h.Svc.SetWall(r.Context(), p, domain.ID(r.PathValue("matter_id")), body.UserIDs); err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"matter_id": r.PathValue("matter_id"), "user_ids": body.UserIDs})
 }
 
 func (h *Handler) needsCaseJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

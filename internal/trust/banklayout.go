@@ -77,7 +77,7 @@ func (h *Handler) writeImport(w http.ResponseWriter, r *http.Request, p domain.P
 
 // importPage is the import screen with no import under way: where Customize on an
 // import result or a column choice returns, so the viewer arranges the screen's panels
-// here. It reads the account as the bank lines screen does, so a walled account stays
+// here. It reads the account as the bank lines screen does, so a missing account is
 // not found.
 func (h *Handler) importPage(w http.ResponseWriter, r *http.Request) {
 	p, v, ok := h.bankBase(w, r, "Import Bank Statement")

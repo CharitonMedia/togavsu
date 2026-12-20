@@ -697,66 +697,60 @@ func TestFinanceTrustInvariants(t *testing.T) {
 }
 
 // TestFinancePermissions is AC-003, AC-004 and the audit half of AC-018 for billing and
-// trust on the running core: walls hide billing and trust records from staff on every
-// surface; the accountant reads and writes nothing; token scopes follow entry_type;
-// every write is audited with actor and source.
+// trust on the running core: every firm user sees billing and trust records on every
+// matter and surface; the accountant reads and writes nothing; token scopes follow
+// entry_type; every write is audited with actor and source.
 func TestFinancePermissions(t *testing.T) {
 	f := newFin(t)
 	open, openClient := f.matter("Estate of Rivera", "rivera@client.example", nil)
-	walled, walledClient := f.matter("Estate of Quist", "quist@client.example", nil)
-	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{f.adminID, f.attyID}})
-	wEntry := f.post(f.admin, walled, walledClient, "deposit", 900_00)
-	f.post(f.atty, walled, walledClient, "withdrawal", 950_00) // raises a flag on the walled matter
-	f.timeEntry(walled, 4, 200_00)
-	wInv := items(t, f.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": walled}))[0]["id"].(string)
+	second, secondClient := f.matter("Estate of Quist", "quist@client.example", nil)
+	wEntry := f.post(f.admin, second, secondClient, "deposit", 900_00)
+	f.post(f.atty, second, secondClient, "withdrawal", 950_00) // raises a flag on the second matter
+	f.timeEntry(second, 4, 200_00)
+	wInv := items(t, f.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": second}))[0]["id"].(string)
 	oEntry := f.post(f.staff, open, openClient, "deposit", 100_00)
 	f.timeEntry(open, 2, 200_00)
 	oInv := items(t, f.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": open}))[0]["id"].(string)
 
-	// AC-003: the staff user sees the open matter and never the walled one.
+	// AC-003: the staff user reaches both matters on every surface.
 	for _, path := range []string{
-		"/api/v1/trust-ledger", "/api/v1/trust-ledger?matter_id=" + walled, "/api/v1/trust/balances", "/api/v1/trust/balances?matter_id=" + walled, "/api/v1/trust-flags", "/api/v1/reports/trust-balances",
-		"/api/v1/reports/trust-client-ledger?client_id=" + walledClient, "/api/v1/reports/trust-account-ledger?trust_account_id=" + f.account,
+		"/api/v1/trust-ledger", "/api/v1/trust-ledger?matter_id=" + second, "/api/v1/trust/balances", "/api/v1/trust/balances?matter_id=" + second, "/api/v1/trust-flags", "/api/v1/reports/trust-balances",
+		"/api/v1/reports/trust-client-ledger?client_id=" + secondClient, "/api/v1/reports/trust-account-ledger?trust_account_id=" + f.account,
 		"/api/v1/widgets/trust-alerts", "/api/v1/notifications", "/api/v1/invoices", "/api/v1/time-entries", "/api/v1/payments",
 		"/api/v1/billing/worklist", "/api/v1/reports/ar-aging", "/api/v1/reports/unbilled-time", "/api/v1/reports/time-by-user",
 		"/api/v1/search?q=Quist", "/billing", "/billing/invoices", "/billing/time", "/trust/ledger", "/trust/balances", "/trust/flags",
 	} {
-		r := f.staff.do("GET", path, nil)
-		if r.code >= 500 {
+		if r := f.staff.do("GET", path, nil); r.code >= 500 {
 			t.Fatalf("staff %s: %d %s", path, r.code, r.body)
 		}
-		for _, secret := range []string{walled, wEntry, wInv, "Quist"} {
-			if strings.Contains(r.body, secret) && !(strings.Contains(path, "q=Quist") && secret == "Quist" && !strings.Contains(r.body, walled)) {
-				t.Fatalf("staff sees the walled matter at %s (%s): %.600s", path, secret, r.body)
-			}
-		}
 	}
-	if r := f.staff.must(http.StatusOK, "GET", "/api/v1/trust-ledger", nil); !strings.Contains(r.body, oEntry) {
-		t.Fatal("staff cannot see the open matter's ledger")
+	if r := f.staff.must(http.StatusOK, "GET", "/api/v1/trust-ledger", nil); !strings.Contains(r.body, oEntry) || !strings.Contains(r.body, wEntry) {
+		t.Fatal("staff cannot see both matters' ledger entries")
+	}
+	if r := f.staff.must(http.StatusOK, "GET", "/api/v1/invoices", nil); !strings.Contains(r.body, wInv) || !strings.Contains(r.body, oInv) {
+		t.Fatal("staff cannot see both matters' invoices")
 	}
 	for _, path := range []string{"/api/v1/trust-ledger/" + wEntry, "/api/v1/invoices/" + wInv,
-		"/api/v1/invoices/" + wInv + "/pdf", "/trust/matters/" + walled, "/billing/invoices/" + wInv} {
-		if r := f.staff.do("GET", path, nil); r.code != http.StatusNotFound || strings.Contains(r.body, "Quist") {
-			t.Fatalf("staff opened %s: %d", path, r.code)
-		}
+		"/api/v1/invoices/" + wInv + "/pdf", "/trust/matters/" + second, "/billing/invoices/" + wInv} {
+		f.staff.must(http.StatusOK, "GET", path, nil)
 	}
 	rows := f.count(`SELECT count(*) FROM trust_ledger`)
-	if r := f.entry(f.staff, walled, walledClient, "deposit", 1_00); r.code != http.StatusNotFound {
-		t.Fatalf("staff posted on the walled matter: %d %s", r.code, r.body)
+	if r := f.entry(f.staff, second, secondClient, "deposit", 1_00); r.code != http.StatusCreated {
+		t.Fatalf("staff posting on the second matter: %d %s", r.code, r.body)
 	}
-	if f.count(`SELECT count(*) FROM trust_ledger`) != rows {
-		t.Fatal("a refused post wrote a ledger row")
+	if f.count(`SELECT count(*) FROM trust_ledger`) != rows+1 {
+		t.Fatal("staff's post wrote no ledger row")
 	}
 	call := mcpCall(f.staff, toolName(t, "GET", "/api/v1/trust-ledger/{trust_entry_id}"), map[string]any{"path": map[string]string{"trust_entry_id": wEntry}})
-	if !strings.Contains(call.body, `"isError":true`) || strings.Contains(call.body, walled) {
-		t.Fatalf("staff read the walled entry over MCP: %s", call.body)
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, second) {
+		t.Fatalf("staff reading the entry over MCP: %s", call.body)
 	}
 	call = mcpCall(f.staff, toolName(t, "GET", "/api/v1/invoices"), map[string]any{})
-	if strings.Contains(call.body, wInv) || strings.Contains(call.body, `"isError":true`) {
+	if !strings.Contains(call.body, wInv) || strings.Contains(call.body, `"isError":true`) {
 		t.Fatalf("MCP invoice list for staff: %s", call.body)
 	}
 	if r := f.atty.must(http.StatusOK, "GET", "/api/v1/trust-ledger", nil); !strings.Contains(r.body, wEntry) {
-		t.Fatal("the attorney inside the wall cannot see the entry")
+		t.Fatal("the attorney cannot see the entry")
 	}
 
 	// AC-004: the accountant reads billing and trust and every write is refused.
@@ -860,12 +854,13 @@ func TestFinancePermissions(t *testing.T) {
 	if a := audit("trust_account", f.account); !strings.Contains(a, f.adminID) {
 		t.Fatalf("trust account audit: %s", a)
 	}
-	var walledAudit int
-	if err := f.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_id = $1`, wEntry).Scan(&walledAudit); err != nil || walledAudit == 0 {
-		t.Fatalf("walled entry has no audit row: %v", err)
+	var entryAudit int
+	if err := f.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity_id = $1`, wEntry).Scan(&entryAudit); err != nil || entryAudit == 0 {
+		t.Fatalf("the second matter's entry has no audit row: %v", err)
 	}
-	if a := f.staff.do("GET", "/api/v1/audit-log?entity_type=trust_entry&entity_id="+wEntry, nil); a.code < 400 && strings.Contains(a.body, wEntry) {
-		t.Fatalf("staff read the walled entry's audit rows: %s", a.body)
+	// The audit log is the admin's: a staff session reads none of it.
+	if a := f.staff.do("GET", "/api/v1/audit-log?entity_type=trust_entry&entity_id="+wEntry, nil); a.code < 400 {
+		t.Fatalf("staff read the audit log: %d %s", a.code, a.body)
 	}
 }
 
@@ -1068,5 +1063,19 @@ func TestFinanceCrossDomainTransfers(t *testing.T) {
 	}
 	if r := f.acct.must(http.StatusOK, "GET", "/api/v1/reports/ar-aging", nil); !strings.Contains(r.body, inv1) {
 		t.Fatalf("AR aging after restart lacks the reopened invoice: %s", r.body)
+	}
+}
+
+func TestFinanceListsMissingMatter(t *testing.T) {
+	f := newFin(t)
+	missing, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/v1/time-entries", "/api/v1/expenses", "/api/v1/trust-ledger", "/api/v1/invoices", "/api/v1/payments", "/api/v1/notes", "/api/v1/invoice-autopay"} {
+		r := f.admin.do("GET", path+"?matter_id="+string(missing), nil)
+		if r.code != http.StatusNotFound || r.json["code"] != "not_found" {
+			t.Errorf("%s with missing matter: %d %s", path, r.code, r.body)
+		}
 	}
 }

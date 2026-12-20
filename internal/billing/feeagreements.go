@@ -16,7 +16,7 @@ import (
 // services, status (draft, sent, signed, void), signed date, void reason and the signed
 // copy as a file record. E-signature is a module's; the core keeps the record and the
 // file. Access follows the matter: admins, attorneys and staff who may read or write the
-// matter, inside its wall; accountants and clients get none (the contract's roles).
+// matter; accountants and clients get none (the contract's roles).
 
 const kindFeeAgreement = "fee_agreement"
 
@@ -63,7 +63,7 @@ type SignedCopies interface {
 	CheckMatterFile(ctx context.Context, p domain.Principal, matter, file domain.ID) error
 }
 
-// MatterFiles checks a file sits on a matter without a caller's wall or role (CORE-25
+// MatterFiles checks a file sits on a matter without a caller's role (CORE-25
 // signature service call).
 type MatterFiles interface {
 	MatterFileExists(ctx context.Context, matter, file domain.ID) error
@@ -109,7 +109,7 @@ func (s *Service) FeeAgreements(ctx context.Context, p domain.Principal, matter 
 	return out, nil
 }
 
-// FeeAgreement returns one agreement p may read; one behind a wall is not found.
+// FeeAgreement returns one agreement p may read.
 func (s *Service) FeeAgreement(ctx context.Context, p domain.Principal, id domain.ID) (FeeAgreement, error) {
 	row, err := s.feeAgreement(ctx, id)
 	if err != nil {
@@ -244,14 +244,6 @@ func (s *Service) signatureUpdate(ctx context.Context, p domain.Principal, id do
 		}
 		if before.SignatureModuleID == "" || before.SignatureModuleID != p.ModuleID {
 			return &domain.APIError{Code: "scope_denied", Message: "operation does not allow a module service call"}
-		}
-		// Service principals sit outside every wall (PRD 4.1): a walled matter is not_found.
-		view, err := s.d.Walls.View(t.ctx, p, before.MatterID)
-		if err != nil {
-			return err
-		}
-		if view.Walled {
-			return domain.NotFound("matter")
 		}
 		if before.Status != "sent" {
 			return domain.Invalid("status", "a "+before.Status+" agreement can't become signed by the signature module")

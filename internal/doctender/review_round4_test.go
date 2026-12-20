@@ -182,7 +182,7 @@ func TestGroupingIsOneReadWithNoSecondModel(t *testing.T) {
 }
 
 // Opus checkpoint P2: review mail and the daily notice describe an attorney-only file
-// by kind only, as they do a walled one, since the recipients may be any address.
+// by kind only, since the recipients may be any address.
 func TestReviewMailRedactsAttorneyOnlyFiles(t *testing.T) {
 	e := newEnv(t)
 	e.set("doctender.review_recipients", "admins, outside@example.test")

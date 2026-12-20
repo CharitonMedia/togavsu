@@ -111,8 +111,6 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | matter-parties | `GET` | `/api/v1/matter-parties/{party_id}` | `getMatterParty` | required:getMatterParty | admin, attorney, staff | matters:read |
 | matter-parties | `PATCH` | `/api/v1/matter-parties/{party_id}` | `updateMatterParty` | required:updateMatterParty | admin, attorney, staff | matters:write |
 | matter-parties, bulk | `POST` | `/api/v1/matter-parties:bulk` | `bulkMatterParty` | required:bulkMatterParty | admin, attorney, staff | matters:write |
-| matter-walls | `PUT` | `/api/v1/matters/{matter_id}/wall` | `putMatterWall` | required:putMatterWall | admin | matters:write |
-| matter-walls | `GET` | `/api/v1/matters/{matter_id}/wall` | `getMatterWall` | required:getMatterWall | admin | matters:read |
 | matter-markers | `GET` | `/api/v1/matter-markers` | `listMatterMarker` | required:listMatterMarker | admin, attorney, staff | matters:read |
 | matter-markers | `POST` | `/api/v1/matter-markers` | `createMatterMarker` | required:createMatterMarker | admin, attorney, staff | matters:write |
 | matter-markers | `GET` | `/api/v1/matter-markers/{matter_marker_id}` | `getMatterMarker` | required:getMatterMarker | admin, attorney, staff | matters:read |
@@ -569,4 +567,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 563.
+Operations: 561.

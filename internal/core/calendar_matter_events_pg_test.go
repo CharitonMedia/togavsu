@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"reflect"
 	"sort"
@@ -17,14 +16,13 @@ import (
 // Postgres.EventsAfter (AC-017, the matter page's events and upcoming panels): with the
 // matter and the after cursor in one query, every batch holds only that matter's events,
 // in start then id order, with none skipped or repeated across batches, attendees intact,
-// the window still applied, and a matter the caller can't read still not found.
+// the window still applied, and staff reading every matter.
 func TestCalendarMatterEventsInBatches(t *testing.T) {
 	f := newFin(t)
 	ctx := context.Background()
 	alpha, _ := f.matter("Alder Batch Matter", "", nil)
 	beta, _ := f.matter("Birch Batch Matter", "", nil)
-	walled, _ := f.matter("Cedar Walled Matter", "", nil)
-	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{f.adminID, f.attyID}})
+	cedar, _ := f.matter("Cedar Batch Matter", "", nil)
 	staffID := str(t, f.staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
 	admin := domain.Principal{UserID: domain.ID(f.adminID), Roles: []domain.Role{domain.RoleAdmin, domain.RoleAttorney}, Source: domain.SourceUI}
 	staff := domain.Principal{UserID: domain.ID(staffID), Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}
@@ -41,15 +39,15 @@ func TestCalendarMatterEventsInBatches(t *testing.T) {
 	}
 	// alpha and beta interleave; hours 2, 5 and 9 hold two alpha events, and hours 2,
 	// 5 and 7 hold events of both matters. Hour 0 and hour 12 fall outside the window
-	// used below; the walled matter shares slots too.
+	// used below; the cedar matter shares slots too.
 	seeds := []seed{
 		{alpha, 0, []domain.ID{atty}},
 		{beta, 1, []domain.ID{atty}},
 		{alpha, 2, []domain.ID{atty}}, {alpha, 2, nil}, {beta, 2, []domain.ID{atty, adminU}},
 		{alpha, 3, []domain.ID{adminU}},
-		{walled, 3, []domain.ID{atty}},
+		{cedar, 3, []domain.ID{atty}},
 		{beta, 4, nil},
-		{alpha, 5, []domain.ID{atty, adminU}}, {alpha, 5, []domain.ID{atty}}, {beta, 5, nil}, {walled, 5, nil},
+		{alpha, 5, []domain.ID{atty, adminU}}, {alpha, 5, []domain.ID{atty}}, {beta, 5, nil}, {cedar, 5, nil},
 		{alpha, 6, nil},
 		{alpha, 7, []domain.ID{atty}}, {beta, 7, []domain.ID{atty}},
 		{beta, 8, nil},
@@ -188,11 +186,9 @@ func TestCalendarMatterEventsInBatches(t *testing.T) {
 			}
 		}
 		check("alpha hours 4 to 8", got, mid[:2])
-		// A matter the caller can't read is not found, as before.
-		_, err = f.app.Calendar.ListEvents(ctx, staff, calendar.EventFilter{MatterID: domain.ID(walled), From: from, To: to, Max: 2})
-		var api *domain.APIError
-		if !errors.As(err, &api) || api.Code != domain.CodeNotFound {
-			t.Fatalf("staff listing the walled matter's events: %v, want not found", err)
+		// Every firm user reads every matter's events.
+		if got, err := f.app.Calendar.ListEvents(ctx, staff, calendar.EventFilter{MatterID: domain.ID(cedar), From: from, To: to, Max: 4}); err != nil || len(got) == 0 {
+			t.Fatalf("staff listing the cedar matter's events: %+v %v", got, err)
 		}
 		// Staff still read the open matter's events.
 		got, err = f.app.Calendar.ListEvents(ctx, staff, calendar.EventFilter{MatterID: domain.ID(beta), From: from, To: to, Max: len(betaAll)})

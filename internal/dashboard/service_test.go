@@ -34,7 +34,7 @@ func newTestService(t *testing.T, sources map[string]Source) (*Service, *setting
 		t.Fatal(err)
 	}
 	n := 0
-	svc, err := New(Deps{Store: NewMemory(), Settings: reg, Catalog: NewCatalog(sources), IDs: func() (domain.ID, error) {
+	svc, err := New(Deps{Store: NewMemory(), Settings: reg, Catalog: NewCatalog(sources, nil), IDs: func() (domain.ID, error) {
 		n++
 		return domain.ID(fmt.Sprintf("0190c000-0000-7000-8000-%012d", n)), nil
 	}})
@@ -271,7 +271,7 @@ func TestManifestWidgetsNeedAClickThroughTarget(t *testing.T) {
 	if err := ValidateManifestWidgets("matter-clock", []ManifestWidget{{ID: "max", Title: "Max", Target: "/x", W: 4, H: fixed.MaxWidgetHeight}}); err != nil {
 		t.Fatalf("a widget at the layout limit was refused: %v", err)
 	}
-	c := NewCatalog(nil)
+	c := NewCatalog(nil, nil)
 	if err := c.AddModule("matter-clock", []ManifestWidget{{ID: "ok", Title: "OK", Target: "/m/ok"}, {ID: "bad", Title: "Bad"}}, nil); err == nil {
 		t.Fatal("a manifest with one target-less widget installed")
 	}

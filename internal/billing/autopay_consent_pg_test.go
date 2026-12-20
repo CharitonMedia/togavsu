@@ -236,16 +236,3 @@ func TestOrdinaryProcessorGrantRejectsDeactivatedClient(t *testing.T) {
 		t.Fatal("ordinary grant accepted a payment for a deactivated client")
 	}
 }
-
-func TestAutopayWallAllowsCurrentAdministrator(t *testing.T) {
-	r := newConsentRig(t)
-	if err := r.f.ps.SetWall(r.f.ctx, domain.SystemPrincipal(), r.grant.MatterID, []domain.ID{r.f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	if !r.f.svc.autopayWallOK(r.f.ctx, r.f.admin.UserID, r.grant.MatterID) {
-		t.Fatal("admin omitted from wall could not receive autopay mail")
-	}
-	if r.f.svc.autopayWallOK(r.f.ctx, r.f.staff.UserID, r.grant.MatterID) {
-		t.Fatal("staff outside the wall could receive autopay mail")
-	}
-}

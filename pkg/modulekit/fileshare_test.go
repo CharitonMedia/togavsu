@@ -28,7 +28,7 @@ func TestGetFileShareLink(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if r.Header.Get("X-Togavsu-Context-Token") == "outside-wall" {
+		if r.Header.Get("X-Togavsu-Context-Token") == "unreadable-file" {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusNotFound)
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": "not_found", "message": "file not found", "status": 404})
@@ -46,7 +46,7 @@ func TestGetFileShareLink(t *testing.T) {
 	if got.URL != "https://firm.example/share/f/synthetic" || got.ExpiresAt != "2026-12-09T13:00:00Z" {
 		t.Fatalf("link: %+v", got)
 	}
-	_, err = modulekit.GetFileShareLink(ctx, core.Client(), core.URL, "module-token", "outside-wall", fileID)
+	_, err = modulekit.GetFileShareLink(ctx, core.Client(), core.URL, "module-token", "unreadable-file", fileID)
 	if modulekit.Code(err) != "not_found" || strings.Contains(err.Error(), "/share/f/") {
 		t.Fatalf("refusal: %v", err)
 	}

@@ -21,8 +21,8 @@ var ErrNotShareable = domain.Conflict("This file can't be shared now. It's in th
 // caller can carry. The caller rolls back the link's use, so it still works elsewhere.
 var ErrShareTooLarge = errors.New("files: the shared version is over the caller's size limit")
 
-// CheckShareable reports whether p may share file id: p must be able to read it (walls
-// and attorney-only rules apply, and a hidden file is not found), and the file must be
+// CheckShareable reports whether p may share file id: p must be able to read it (role,
+// client-scope and attorney-only rules apply, and a hidden file is not found), and the file must be
 // live with a current version no scanner quarantined.
 func (s *Service) CheckShareable(ctx context.Context, p domain.Principal, id domain.ID) (FileView, error) {
 	f, _, err := s.shareable(ctx, p, id)
@@ -52,7 +52,7 @@ func (s *Service) OpenShared(ctx context.Context, p domain.Principal, id domain.
 }
 
 // CheckShared picks the current version of file id for a share link made by p,
-// opening and logging nothing. It checks the file again as p, so a file walled,
+// opening and logging nothing. It checks the file again as p, so a file hidden,
 // trashed or quarantined since the link was made is refused. When fits is set and
 // refuses the version's size, the answer is ErrShareTooLarge. It runs inside the
 // caller's transaction when ctx has one.

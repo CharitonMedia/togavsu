@@ -170,12 +170,9 @@ func TestMarkerDefinitionsAPI(t *testing.T) {
 	// Pin, then move the pin to another marker and to another matter.
 	m1, _ := f.matter("Estate of Arden", "", nil)
 	m2, _ := f.matter("Estate of Brook", "", nil)
-	walled, _ := f.matter("Estate of Crane", "", nil)
-	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{f.adminID}})
 	pin := f.staff.must(http.StatusCreated, "POST", "/api/v1/matter-markers", map[string]any{"matter_id": m1, "marker_id": vipID})
 	pinID := str(t, pin.json, "id")
 	want(t, f.acct.do("PATCH", "/api/v1/matter-markers/"+pinID, map[string]any{"matter_id": m2}), http.StatusForbidden, "")
-	want(t, f.staff.do("PATCH", "/api/v1/matter-markers/"+pinID, map[string]any{"matter_id": walled}), http.StatusNotFound, "not_found")
 	want(t, f.staff.do("PATCH", "/api/v1/matter-markers/"+string(mustID(t)), map[string]any{"matter_id": m2}), http.StatusNotFound, "not_found")
 	want(t, f.staff.do("PATCH", "/api/v1/matter-markers/"+pinID, map[string]any{"marker_id": string(mustID(t))}), http.StatusBadRequest, "marker_id")
 	want(t, f.staff.do("PATCH", "/api/v1/matter-markers/"+pinID, map[string]any{"practice_area_id": f.area}), http.StatusBadRequest, "practice_area_id")

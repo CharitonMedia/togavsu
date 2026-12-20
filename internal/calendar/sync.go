@@ -17,7 +17,7 @@ const (
 )
 
 // BusyTitle is what anyone but its owner sees for an event that came from a user's own
-// outside calendar, and what a walled event shows in outside calendars.
+// outside calendar, and what a busy_only sync detail sends to outside calendars.
 const BusyTitle = "Busy"
 
 // Sync sends calendar writes to connected outside calendars (batch 3 PRD 6.2). The

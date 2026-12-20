@@ -176,12 +176,6 @@ func TestCoreUpdate2FPublicationAuthorAndStatus(t *testing.T) {
 			t.Fatalf("rollback upload %s: %d %s", upload, state.Code, state.Body)
 		}
 	}
-	// A viewer inside the wall cannot name an outside-wall publication author.
-	contextToken := c.ContextFor(coretest.Attorney, module, c.Walled)
-	wallUp := stage2f(t, bot, c.Walled, "refused-wall-author.txt", coretest.ContextHeader, contextToken)
-	if got := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": wallUp, "on_behalf_of_user_id": c.Staff.ID}, coretest.ContextHeader, contextToken); got.Code < 400 {
-		t.Fatalf("outside-wall author accepted: %s", got.Body)
-	}
 	c.Admin.Must(http.StatusOK, "POST", "/api/v1/users/"+c.Staff.ID+"/deactivate", nil)
 	inactiveUp := stage2f(t, bot, c.Open, "inactive-author.txt")
 	if got := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": inactiveUp, "on_behalf_of_user_id": c.Staff.ID}); got.Code < 400 {
@@ -190,18 +184,6 @@ func TestCoreUpdate2FPublicationAuthorAndStatus(t *testing.T) {
 	up = stage2f(t, bot, c.Open, "refused-status.txt")
 	if got := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": up, "status": "invented"}); got.Code < 400 {
 		t.Fatalf("invalid status accepted: %s", got.Body)
-	}
-	// The on-behalf author never supplies access to the service principal.
-	if got := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": up, "matter_id": c.Walled, "on_behalf_of_user_id": c.Attorney.ID}); got.Code != http.StatusNotFound {
-		t.Fatalf("wall bypass: %d %s", got.Code, got.Body)
-	}
-	// Walling the matter after publication also blocks the service's own status path.
-	c.Wall(c.Open, c.Attorney)
-	if got := bot.Do("POST", "/api/v1/files/"+id+"/status", map[string]any{"status": "draft"}); got.Code != http.StatusNotFound {
-		t.Fatalf("status crossed wall: %d %s", got.Code, got.Body)
-	}
-	if got := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/files/"+id, nil); got.JSON["status"] != "final" {
-		t.Fatalf("denied status changed file: %s", got.Body)
 	}
 
 }

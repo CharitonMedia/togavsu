@@ -447,7 +447,7 @@
    "ok": true
   },
   {
-   "name": "staff-03-search-walled",
+   "name": "staff-03-search-all",
    "role": "staff",
    "url": "/search?q=Quist&scope=all",
    "width": 1366,
