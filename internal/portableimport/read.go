@@ -1070,37 +1070,25 @@ func decodeAllocation(line []byte) (*decoded, error) {
 		if err != nil {
 			return nil, err
 		}
-		// The amount or invoice may be malformed even when the payment
-		// reference is valid. Reconcile that payment with the held row.
-		fields, err := portabledata.ReadJSONObject(line, "staged allocation")
-		if err == nil {
-			var payment ref
-			if _, err := decodeStrict(fields["payment"], &payment); err == nil {
-				if validated, _, _, _, ok := requiredRef(payment, "payments"); ok {
-					held.paymentID = validated.ID
-				}
-			}
-		}
-		return held, nil
+		return withHeldAllocationRefs(held, line), nil
 	}
 	if !validID(row.ID) {
-		return heldRow("payment_allocations", row.ID, "malformed_record", "allocation fields are invalid"), nil
+		held := heldRow("payment_allocations", row.ID, "malformed_record", "allocation fields are invalid")
+		return withHeldAllocationRefs(held, line), nil
 	}
 	amount, currency, moneyErr := canonicalMoney(row.Amount)
 	payment, paymentDeps, code, message, ok := requiredRef(row.Payment, "payments")
 	if moneyErr != nil || (!ok && code == "malformed_record") {
 		if moneyErr != nil {
 			held := heldRow("payment_allocations", row.ID, "malformed_record", "allocation amount is invalid")
-			held.paymentID = payment.ID
-			return held, nil
+			return withHeldAllocationRefs(held, line), nil
 		}
-		return heldRow("payment_allocations", row.ID, code, message), nil
+		return withHeldAllocationRefs(heldRow("payment_allocations", row.ID, code, message), line), nil
 	}
 	invoice, invoiceDeps, invoiceCode, invoiceMessage, invoiceOK := requiredRef(row.Invoice, "invoices")
 	if !invoiceOK && invoiceCode == "malformed_record" {
 		held := heldRow("payment_allocations", row.ID, invoiceCode, invoiceMessage)
-		held.paymentID = payment.ID
-		return held, nil
+		return withHeldAllocationRefs(held, line), nil
 	}
 	body, err := accepted("payment_allocations", row.ID, allocationBody{
 		ID: row.ID, Payment: payment, Invoice: invoice, Amount: moneyProjection{amount, currency},
@@ -1118,6 +1106,30 @@ func decodeAllocation(line []byte) (*decoded, error) {
 		body.holdCode, body.holdMessage = invoiceCode, invoiceMessage
 	}
 	return body, nil
+}
+
+// Held allocations still affect their payment's reconciliation and matter
+// checks. Preserve exact reference identities without accepting the row.
+func withHeldAllocationRefs(held *decoded, line []byte) *decoded {
+	fields, err := portabledata.ReadJSONObject(line, "staged allocation")
+	if err == nil {
+		held.paymentID = canonicalReferenceID(fields["payment"], "payments")
+		held.invoiceID = canonicalReferenceID(fields["invoice"], "invoices")
+	}
+	return held
+}
+
+func canonicalReferenceID(raw []byte, expected string) string {
+	fields, err := portabledata.ReadJSONObject(raw, "allocation reference")
+	if err != nil {
+		return ""
+	}
+	var entity, id string
+	if json.Unmarshal(fields["entity"], &entity) != nil || entity != expected ||
+		json.Unmarshal(fields["id"], &id) != nil || !validID(id) {
+		return ""
+	}
+	return id
 }
 
 func decodeTrustAccount(line []byte) (*decoded, error) {
