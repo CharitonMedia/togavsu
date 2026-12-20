@@ -28,6 +28,8 @@ import (
 // The file name cannot match an upload token, so upload cleanup leaves it alone.
 const restoreAuditFile = ".restore-audit.jsonl"
 
+const classifiedRestoreStart = "portable-audit-classified"
+
 func (b *backups) restoreAuditPath() string { return filepath.Join(b.uploads, restoreAuditFile) }
 
 // errRestoreAuditCopy is why a restore didn't start or wasn't set: the copy of its
@@ -195,7 +197,9 @@ func (b *backups) recordRestoreStart(ctx context.Context, p domain.Principal, id
 		return errRestoreAuditCopy
 	}
 	b.copyOnDrain.Store(true)
-	row, err := b.recordRow(ctx, p, "restore", id, "started", value)
+	row, err := b.app.Audit.Record(ctx, p, audit.Change{
+		Entity: "restore", EntityID: domain.ID(id), Field: "started", Old: classifiedRestoreStart, New: value,
+	})
 	if err != nil {
 		return err
 	}
@@ -261,33 +265,32 @@ func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 // the backup. Preserve those audit rows as history and require a fresh
 // staging and approval before they can authorize an import.
 func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
-	const marker = "legacy-portable-audit-classified"
 	// Legacy refusals only identify the backup, which can be reused by a
-	// different attempt. Treat every recorded start as a possible restore.
+	// different attempt. Classify each old start independently of newer ones.
 	rows, err := b.app.Pool.QueryContext(ctx, `SELECT started.id, started.entity_id FROM core.audit_log started
 			WHERE started.entity = 'restore' AND started.field = 'started'
-			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1)`, marker)
+			AND started.old_value IS DISTINCT FROM $1
+			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit
+				WHERE audit_id = 'legacy-restore:' || started.id)`, classifiedRestoreStart)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	starts := make(map[domain.ID]domain.ID)
+	var classify []domain.ID
 	for rows.Next() {
 		var id, backup domain.ID
 		if err := rows.Scan(&id, &backup); err != nil {
 			return err
 		}
 		starts[id] = backup
+		classify = append(classify, id)
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 	if len(starts) == 0 {
-		// Persist the decision in future backups so a modern restore cannot
-		// restart legacy classification.
-		_, err := b.app.Pool.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
-			VALUES ($1) ON CONFLICT DO NOTHING`, marker)
-		return err
+		return nil
 	}
 	file, err := os.Open(b.restoreAuditPath())
 	unverifiedJournal := errors.Is(err, os.ErrNotExist)
@@ -328,14 +331,11 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 	}
 	return audit.WithTx(ctx, b.app.Pool, func(ctx context.Context) error {
 		tx := audit.Tx(ctx, b.app.Pool)
-		var claimed string
-		err := tx.QueryRowContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
-			VALUES ($1) ON CONFLICT DO NOTHING RETURNING audit_id`, marker).Scan(&claimed)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
+		for _, id := range classify {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+				VALUES ('legacy-restore:' || $1) ON CONFLICT DO NOTHING`, id); err != nil {
+				return err
+			}
 		}
 		if unverifiedJournal {
 			// A legacy restore without a matching journal cannot establish which
@@ -416,7 +416,8 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (_ int, resultErr err
 // Keep audit history imported from the outgoing database, but mark rows
 // absent from the backup so they cannot authenticate staged portable work.
 func (b *backups) recoverAuditRow(ctx context.Context, row domain.AuditEntry) (bool, error) {
-	if b.app.Pool == nil || !portableAuthorityAudit(row.Entity) {
+	restoreStart := row.Entity == "restore" && row.Field == "started"
+	if b.app.Pool == nil || (!restoreStart && !portableAuthorityAudit(row.Entity)) {
 		return b.app.Audit.Recover(ctx, row)
 	}
 	var added bool
@@ -426,8 +427,14 @@ func (b *backups) recoverAuditRow(ctx context.Context, row domain.AuditEntry) (b
 		if err != nil || !added {
 			return err
 		}
+		id := string(row.ID)
+		if restoreStart {
+			// This start entered the database through recovery that already
+			// classifies any accompanying outgoing portable rows.
+			id = "legacy-restore:" + id
+		}
 		_, err = audit.Tx(ctx, b.app.Pool).ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
-			VALUES ($1) ON CONFLICT DO NOTHING`, row.ID)
+			VALUES ($1) ON CONFLICT DO NOTHING`, id)
 		return err
 	})
 	return added && err == nil, err

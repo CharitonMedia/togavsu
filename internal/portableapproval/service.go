@@ -302,7 +302,14 @@ func (s *Service) historicalApproval(ctx context.Context, stored portableimport.
 			return historical, err
 		}
 	}
-	return false, nil
+	if _, err := s.recorder.Get(ctx, domain.ID(stored.IntentAuditID)); !errors.Is(err, repository.ErrNotFound) {
+		return false, err
+	}
+	_, err := s.recorder.Get(ctx, domain.ID(stored.OutcomeAuditID))
+	if errors.Is(err, repository.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
 }
 
 func offerFromStored(stored portableimport.ContactApproval, state string) Offer {

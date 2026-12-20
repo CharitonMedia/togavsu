@@ -386,8 +386,10 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err := legacyRestore.reconcileRestoreAudit(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	// Clear the marker to simulate opening a different legacy backup.
-	if _, err := source.app.Pool.ExecContext(ctx, `DELETE FROM portable_recovered_audit WHERE audit_id = 'legacy-portable-audit-classified'`); err != nil {
+	// An earlier upgrade may have persisted the former global marker before
+	// the previous Core restored this database.
+	if _, err := source.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		VALUES ('legacy-portable-audit-classified') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
 	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "older-backup", "started", "backup older-backup"); err != nil {
@@ -413,7 +415,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if _, active := unrelatedReview.stagedActor(ctx, freshJob); !active {
 		t.Fatal("legacy classification invalidated a job outside the old journal")
 	}
-	if _, err := source.app.Pool.ExecContext(ctx, `DELETE FROM portable_recovered_audit WHERE audit_id = 'legacy-portable-audit-classified'`); err != nil {
+	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "unavailable-journal", "started", "backup unavailable-journal"); err != nil {
 		t.Fatal(err)
 	}
 	withoutJournal := &backups{app: source.app, uploads: t.TempDir()}

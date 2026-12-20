@@ -529,12 +529,22 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 // this removes. Registration drops the lifecycle lock after it holds the
 // evidence lock, so the lifecycle lock alone does not exclude that writer.
 func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResult, error) {
+	return r.CleanupHistorical(ctx, cutoff, nil, nil)
+}
+
+// CleanupHistorical also expires unaudited seals for scopes known to belong
+// to discarded history, provided their approval intents are also inactive.
+func (r *Repository) CleanupHistorical(ctx context.Context, cutoff time.Time, scopes []Scope, inactive func(context.Context, string) (bool, error)) (CleanupResult, error) {
 	var result CleanupResult
 	if err := r.available(); err != nil {
 		return result, err
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
+	}
+	historical := make(map[string]Scope, len(scopes))
+	for _, scope := range scopes {
+		historical[scopeDigest(scope)] = scope
 	}
 	unlock, err := lockDir(r.root)
 	if err != nil {
@@ -561,7 +571,7 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 		if err != nil {
 			return result, err
 		}
-		job, partial, cleanErr := r.cleanupDir(ctx, dir, cutoff)
+		job, partial, cleanErr := r.cleanupDir(ctx, dir, cutoff, historical[entry.Name()], inactive)
 		release()
 		if cleanErr != nil {
 			return result, cleanErr
@@ -1209,11 +1219,8 @@ func scopeDirName(name string) bool {
 	return err == nil
 }
 
-func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time) (bool, bool, error) {
-	if pending, err := recentUnauditedApproval(dir, fileContactApproval, fileContactApprovalAudited, cutoff); err != nil || pending {
-		return false, false, err
-	}
-	if pending, err := recentUnauditedApproval(dir, fileDocumentApproval, fileDocumentApprovalAudited, cutoff); err != nil || pending {
+func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time, historical Scope, inactive func(context.Context, string) (bool, error)) (bool, bool, error) {
+	if blocked, err := r.keepUnauditedApproval(ctx, dir, historical, inactive); err != nil || blocked {
 		return false, false, err
 	}
 	if at, ok := markerTime(dir); ok {
@@ -1267,21 +1274,44 @@ func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Tim
 	return false, true, nil
 }
 
-// Give an interrupted publication a full retention window to recover its
-// audit receipt. An expired seal cannot keep an expired archive indefinitely.
-func recentUnauditedApproval(dir, seal, receipt string, cutoff time.Time) (bool, error) {
-	info, err := os.Stat(filepath.Join(dir, seal))
-	if errors.Is(err, os.ErrNotExist) {
+func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scope Scope, inactive func(context.Context, string) (bool, error)) (bool, error) {
+	contact := checkContactApprovalRemoval(dir)
+	document := checkDocumentApprovalRemoval(dir)
+	if contact != nil && !errors.Is(contact, ErrApprovalAuditPending) {
+		return false, contact
+	}
+	if document != nil && !errors.Is(document, ErrDocumentApprovalAuditPending) {
+		return false, document
+	}
+	if contact == nil && document == nil {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
+	if scope.Owner == "" || inactive == nil {
+		return true, nil
 	}
-	_, err = os.Stat(filepath.Join(dir, receipt))
-	if errors.Is(err, os.ErrNotExist) {
-		return !info.ModTime().Before(cutoff), nil
+	body, ok, err := r.publishedBody(scope)
+	if err != nil || !ok {
+		return true, err
 	}
-	return false, err
+	if contact != nil {
+		seal, found, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApproval)
+		if err != nil || !found {
+			return true, err
+		}
+		if allowed, err := inactive(ctx, seal.IntentAuditID); err != nil || !allowed {
+			return true, err
+		}
+	}
+	if document != nil {
+		seal, found, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApproval)
+		if err != nil || !found {
+			return true, err
+		}
+		if allowed, err := inactive(ctx, seal.IntentAuditID); err != nil || !allowed {
+			return true, err
+		}
+	}
+	return false, nil
 }
 
 func removeScopeDir(dir string) error {

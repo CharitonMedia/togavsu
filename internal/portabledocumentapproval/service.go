@@ -307,7 +307,14 @@ func (s *Service) historicalApproval(ctx context.Context, previous portableimpor
 			return historical, err
 		}
 	}
-	return false, nil
+	if _, err := s.recorder.Get(ctx, domain.ID(previous.IntentAuditID)); !errors.Is(err, repository.ErrNotFound) {
+		return false, err
+	}
+	_, err := s.recorder.Get(ctx, domain.ID(previous.OutcomeAuditID))
+	if errors.Is(err, repository.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
 }
 
 func (s *Service) canAbandonPending(ctx context.Context, pending portableimport.DocumentApproval) (bool, error) {
