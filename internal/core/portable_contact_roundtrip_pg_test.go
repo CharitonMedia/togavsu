@@ -170,6 +170,17 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	openStaging(damagedVolume, replacement.PortableStaging().InstallationID())
+	originalHandler := dest.handler.Load()
+	replacementHandler := replacement.Handler()
+	dest.handler.Store(&replacementHandler)
+	if rejected := postArchive(t, dest.admin, damaged); rejected.code != http.StatusSeeOther ||
+		!strings.Contains(rejected.loc, url.QueryEscape(dashboard.PortableReviewRejected)) {
+		t.Fatalf("replacement accepted a damaged upload: %d %s", rejected.code, rejected.loc)
+	}
+	var replacementProvisional bool
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT provisional FROM portable_installation_identity WHERE singleton`).Scan(&replacementProvisional); err != nil || !replacementProvisional {
+		t.Fatalf("a rejected upload finalized the replacement identity: %v", err)
+	}
 	overlapJob, err := newOpaqueJob()
 	if err != nil {
 		t.Fatal(err)
@@ -182,9 +193,6 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err := oldReview.recordTransition(ctx, roundTripAdmin(dest.adminID), overlapJob, "staged"); err != nil {
 		t.Fatal(err)
 	}
-	originalHandler := dest.handler.Load()
-	replacementHandler := replacement.Handler()
-	dest.handler.Store(&replacementHandler)
 	const overlapReference = "cutover-overlap-evidence"
 	overlapIntake := sourceIntakeForm()
 	overlapIntake.Set("evidence_reference", overlapReference)
@@ -398,7 +406,14 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		VALUES ('legacy-portable-audit-classified') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "older-backup", "started", "backup older-backup"); err != nil {
+	legacyStart, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The old process stopped replaying before it inserted the start row.
+	if err := legacyRestore.keepRestoreRow(ctx, domain.AuditEntry{
+		Meta: domain.Meta{ID: legacyStart}, Entity: "restore", EntityID: "older-backup", Field: "started", NewValue: "backup older-backup",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	// A later countdown can refuse the same backup before writing its start.

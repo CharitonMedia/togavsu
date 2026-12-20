@@ -361,8 +361,8 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	}
 	if a.app.Pool != nil {
 		var installationID string
-		if err := a.app.Pool.QueryRowContext(r.Context(), `UPDATE core.portable_installation_identity SET provisional = FALSE
-			WHERE singleton RETURNING installation_id`).Scan(&installationID); err != nil {
+		if err := a.app.Pool.QueryRowContext(r.Context(), `SELECT installation_id FROM core.portable_installation_identity
+			WHERE singleton`).Scan(&installationID); err != nil {
 			return "", reviewUnavailable()
 		}
 		a, err = a.forInstallation(installationID)
@@ -387,11 +387,25 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 		cancelFailedPortableUpload(r.Context(), repo, scope)
 		return "", reviewRejected()
 	}
-	if err := a.recordTransition(r.Context(), p, job, "staged"); err != nil {
+	if err := a.finishStage(r.Context(), p, scope); err != nil {
 		cancelFailedPortableUpload(r.Context(), repo, scope)
 		return "", err
 	}
 	return job, nil
+}
+
+func (a *portableReviewAdmin) finishStage(ctx context.Context, p domain.Principal, scope portableimport.Scope) error {
+	if a.app.Pool == nil {
+		return a.recordTransition(ctx, p, scope.Job, "staged")
+	}
+	return audit.WithTx(ctx, a.app.Pool, func(ctx context.Context) error {
+		var identity string
+		if err := audit.Tx(ctx, a.app.Pool).QueryRowContext(ctx, `UPDATE core.portable_installation_identity
+			SET provisional = FALSE WHERE singleton AND installation_id = $1 RETURNING installation_id`, scope.Owner).Scan(&identity); err != nil {
+			return reviewUnavailable()
+		}
+		return a.recordTransition(ctx, p, scope.Job, "staged")
+	})
 }
 
 func cancelFailedPortableUpload(ctx context.Context, repo *portableimport.Repository, scope portableimport.Scope) {
