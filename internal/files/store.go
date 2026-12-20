@@ -11,6 +11,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
+	"github.com/CharitonMedia/togavsu/internal/storage"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -627,6 +628,10 @@ type location struct {
 	Sealed  bool
 	// known is false for a fallback that came from the version row alone.
 	known bool
+	// raw is the unsealed adapter the bytes were just written through. putOn
+	// sets it so dropObject can undo that put without reading the backend row
+	// again. It is never stored; a location read from the database has none.
+	raw storage.Backend
 }
 
 func (s *store) location(ctx context.Context, object domain.ID, fallback location) (location, error) {
