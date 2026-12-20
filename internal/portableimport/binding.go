@@ -664,6 +664,50 @@ func (r *Repository) WriteSourceMarker(ctx context.Context, scope Scope, marker 
 	}, historical...)
 }
 
+// ReconcilePendingBinding removes a pending seal only after the caller
+// verifies and closes the operation. It never changes a published seal.
+func (r *Repository) ReconcilePendingBinding(ctx context.Context, scope Scope, closePending func(Association) (bool, error)) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if checkScope(scope) != nil || closePending == nil {
+		return ErrScope
+	}
+	release, err := r.lockScope(scope, false)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if r.cancelled(scope) {
+		return ErrCancelled
+	}
+	body, ok, err := r.publishedBody(scope)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotPublished
+	}
+	pending, found, err := r.readAssociation(scope, body.SnapshotDigest, fileBindingPending)
+	if errors.Is(err, ErrCorrupt) {
+		return nil
+	}
+	if err != nil || !found {
+		return err
+	}
+	if !associationMatches(scope, body.SnapshotDigest, pending) {
+		return ErrCorrupt
+	}
+	closed, err := closePending(pending)
+	if err != nil || !closed {
+		return err
+	}
+	return r.discardPending(scope)
+}
+
 // MutateUnbound runs record while this scope lock is held and no association
 // is published or pending. ConfirmBinding takes that same scope lock, so a
 // confirmation cannot land between the check and record. record must not

@@ -297,17 +297,20 @@ const activePortableAudit = ` FROM core.audit_log
 // staged job can locate registrations that still require exact proof.
 func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary string) (confirmed, pending string, err error) {
 	rows, err := pool.QueryContext(ctx, `SELECT entity, entity_id, field, new_value`+activePortableAudit+`
-		((entity = 'portable_import_binding' AND field IN ('source_association_intent', 'source_association_published'))
+		((entity = 'portable_import_binding' AND field IN ('source_association_intent', 'source_association_published', 'source_association_abandoned'))
 		 OR (entity = 'portable_import_stage' AND field = 'state' AND new_value = 'staged'))`)
 	if err != nil {
 		return "", "", err
 	}
 	defer rows.Close()
+	type operation struct{ entityID, payload string }
 	type binding struct {
 		job, installation string
-		published         bool
+		field             string
+		operation         operation
 	}
 	var bindings []binding
+	terminal := make(map[operation]bool)
 	staged := make(map[string]bool)
 	for rows.Next() {
 		var entity, id, field, value string
@@ -322,29 +325,37 @@ func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary 
 		installation, tail, hasJob := strings.Cut(tail, " job=")
 		job, _, hasFields := strings.Cut(tail, " ")
 		if ok && hasJob && hasFields && portableimport.ValidInstallationID(installation) && validReviewJob(job) {
-			bindings = append(bindings, binding{job: job, installation: installation, published: field == "source_association_published"})
+			// The operation ID and sealed coordinates are identical in every
+			// phase. Only the leading outcome label changes.
+			_, payload, _ := strings.Cut(value, " ")
+			key := operation{entityID: id, payload: payload}
+			if field != "source_association_intent" {
+				terminal[key] = true
+			}
+			bindings = append(bindings, binding{job: job, installation: installation, field: field, operation: key})
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return "", "", err
 	}
-	var ambiguousPending bool
 	for _, bound := range bindings {
 		if !staged[bound.job] || bound.installation == primary {
 			continue
 		}
-		if bound.published {
+		if bound.field == "source_association_published" {
 			if confirmed != "" && confirmed != bound.installation {
 				return "", "", errors.New("portable import associations have multiple legacy installation identities")
 			}
 			confirmed = bound.installation
 			continue
 		}
-		ambiguousPending = ambiguousPending || (pending != "" && pending != bound.installation)
+		if bound.field != "source_association_intent" || terminal[bound.operation] {
+			continue
+		}
+		if pending != "" && pending != bound.installation {
+			return "", "", errors.New("portable import has unresolved associations in multiple legacy installation identities")
+		}
 		pending = bound.installation
-	}
-	if ambiguousPending {
-		pending = ""
 	}
 	return confirmed, pending, nil
 }
