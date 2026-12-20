@@ -418,6 +418,12 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 	var probe []CarryItem
 	var probeAt []int
 	for i, it := range set.Items {
+		// Sets collected before these tables were classified as mirrors
+		// must also carry a receipt only with its contact.
+		switch it.Table {
+		case "core.portable_contact_provenance", "core.portable_contact_duplicate":
+			it.History, it.Mirror = true, true
+		}
 		e := carryEval{item: it, base: CarryPending}
 		if m, ok := st.Marks[it.Key]; ok {
 			mark := m

@@ -100,38 +100,40 @@ func TestCarryBringBackRecordWritesItsStoreHistory(t *testing.T) {
 	}
 }
 
-func TestCarryDuplicateReceiptWithItsContact(t *testing.T) {
+func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 	const receiptTable = "core.portable_contact_duplicate"
+	const provenanceTable = "core.portable_contact_provenance"
 	saved := CarryData{
 		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, carryPR,
 			`contact	copy-1	{"ID":"copy-1"}	m1`,
+			`contact	original-1	{"ID":"original-1"}	m1`,
 			`contact	other-1	{"ID":"other-1"}	m1`),
 		receiptTable: carryTable(receiptTable, []string{"job_id", "source_id"}, []string{"job_id", "source_id", "contact_id"},
 			"job-1\tsource-1\tcopy-1"),
+		provenanceTable: carryTable(provenanceTable, []string{"source_id"}, []string{"source_id", "contact_id"},
+			"source-1\toriginal-1"),
 	}
 	items := CarryDiff(saved, CarryData{})
 	evals := make([]carryEval, len(items))
-	var copied, other *carryEval
+	contacts := make(map[string]*carryEval)
 	for i, item := range items {
 		evals[i] = carryEval{item: item, status: CarryPending}
-		switch item.RecordID {
-		case "copy-1":
-			if !item.History {
-				copied = &evals[i]
-			}
-		case "other-1":
-			other = &evals[i]
+		if !item.History {
+			contacts[item.RecordID] = &evals[i]
 		}
 	}
-	if copied == nil || other == nil {
-		t.Fatal("saved contacts are absent from the selective carry-over set")
-	}
-	with := carryHistoryWith(evals, []*carryEval{copied}, nil, map[string]bool{copied.item.Key: true}, nil, nil, false, false)
-	if len(with) != 1 || with[0].item.Table != receiptTable {
-		t.Fatalf("the copied contact did not bring back its import receipt: %+v", with)
-	}
-	without := carryHistoryWith(evals, []*carryEval{other}, nil, map[string]bool{other.item.Key: true}, nil, nil, false, false)
-	if len(without) != 0 {
-		t.Fatal("bringing back an unrelated contact selected the duplicate receipt")
+	for id, table := range map[string]string{"copy-1": receiptTable, "original-1": provenanceTable, "other-1": ""} {
+		contact := contacts[id]
+		if contact == nil {
+			t.Fatalf("the selective carry-over set lost contact %s", id)
+		}
+		broughtBack := carryHistoryWith(evals, []*carryEval{contact}, nil, map[string]bool{contact.item.Key: true}, nil, nil, false, false)
+		if table == "" {
+			if len(broughtBack) != 0 {
+				t.Fatal("bringing back an unrelated contact selected an import receipt")
+			}
+		} else if len(broughtBack) != 1 || broughtBack[0].item.Table != table {
+			t.Fatalf("contact %s did not bring back its receipt in %s: %+v", id, table, broughtBack)
+		}
 	}
 }

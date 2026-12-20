@@ -46,7 +46,8 @@ CREATE TABLE portable_contact_duplicate (
   source_system TEXT NOT NULL,
   dataset_id TEXT NOT NULL,
   source_id TEXT NOT NULL,
-  contact_id TEXT NOT NULL UNIQUE REFERENCES contacts(id) ON DELETE CASCADE,
+  -- Contact projection is flushed at the end of the same transaction.
+  contact_id TEXT NOT NULL UNIQUE REFERENCES contacts(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
   original_contact_id TEXT NOT NULL,
   projection_sha256 TEXT NOT NULL,
   created_at BIGINT NOT NULL,
