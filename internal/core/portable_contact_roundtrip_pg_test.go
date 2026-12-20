@@ -276,6 +276,32 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if err != nil || !found || !bytes.Equal(saved.Payload, evidence.Payload) {
 		t.Fatalf("the verified namespace is missing previously published evidence: %t, %v", found, err)
 	}
+	job, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&portableReviewAdmin{app: f.app}).recordTransition(ctx, actor, job, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		Entity: "portable_import_binding", EntityID: domain.ID(job), Field: "source_association_intent",
+		New: "outcome=intent firm=" + legacy + " job=" + job + " profile=" + unrelated.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.openPortableRuntime(ctx, f.app.Store, t.TempDir(), f.cfg.Key); err != nil {
+		t.Fatalf("database-only restore with an association intent: %v", err)
+	}
+	unrelated.FirmID = f.app.PortableStaging().InstallationID()
+	if unrelated.FirmID == legacy {
+		t.Fatal("an association intent alone adopted the legacy identity")
+	}
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, unrelated); err != nil {
+		t.Fatalf("registration proof after database-only restore: %v", err)
+	}
 }
 
 // TestPortableContactRoundTrip creates contacts on a synthetic source install
@@ -770,7 +796,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if _, active := unrelatedReview.stagedActor(ctx, freshJob); !active {
 		t.Fatal("rechecking the already classified start invalidated fresh staging")
 	}
-	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "unavailable-journal", "started", "backup unavailable-journal"); err != nil {
+	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "drain-fixture", "schedule_requested", "backup drain fixture"); err != nil {
 		t.Fatal(err)
 	}
 	laterJob, err := newOpaqueJob()
@@ -784,21 +810,8 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if _, err := source.app.Pool.ExecContext(ctx, `INSERT INTO core.audit_log
 		(id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason)
 		SELECT $1, created_at + 1, created_at + 1, actor_id, actor_id, role, source, 'portable_import_stage', $2, 'state', '', 'staged', ''
-		FROM core.audit_log WHERE entity = 'restore' AND entity_id = 'unavailable-journal' AND field = 'started'`, laterAudit, laterJob); err != nil {
+		FROM core.audit_log WHERE entity = 'restore' AND entity_id = 'drain-fixture' AND field = 'schedule_requested'`, laterAudit, laterJob); err != nil {
 		t.Fatal(err)
-	}
-	withoutJournal := &backups{app: source.app, uploads: t.TempDir()}
-	if err := os.WriteFile(withoutJournal.restoreAuditPath(), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := withoutJournal.classifyLegacyPortableAudit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, active := unrelatedReview.stagedActor(ctx, freshJob); active {
-		t.Fatal("an ambiguous legacy database with an empty journal retained staging authority")
-	}
-	if _, active := unrelatedReview.stagedActor(ctx, laterJob); !active {
-		t.Fatal("classification invalidated a job created after the legacy restore attempt")
 	}
 	for _, fromModernSnapshot := range []bool{true, false} {
 		drainStart, err := domain.NewID()
@@ -860,6 +873,23 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		if _, active := unrelatedReview.stagedActor(ctx, laterJob); active != fromModernSnapshot {
 			t.Fatalf("staging active=%t, captured in the modern snapshot=%t", active, fromModernSnapshot)
 		}
+	}
+	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "unavailable-journal", "started", "backup unavailable-journal"); err != nil {
+		t.Fatal(err)
+	}
+	missingDrainJob, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unrelatedReview.recordTransition(ctx, sourceAdmin, missingDrainJob, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	withoutJournal := &backups{app: source.app, uploads: t.TempDir()}
+	if err := withoutJournal.classifyLegacyPortableAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, missingDrainJob); active {
+		t.Fatal("a missing legacy journal let a shutdown upload retain staging authority")
 	}
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())
 	unchanged()

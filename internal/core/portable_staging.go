@@ -82,7 +82,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if provisional {
 		primary = ""
 	}
-	confirmed, err := confirmedPortableInstallation(ctx, pool, primary)
+	confirmed, pending, err := recoverablePortableInstallation(ctx, pool, primary)
 	if err != nil {
 		return nil, err
 	}
@@ -103,11 +103,14 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 			AND field = 'registration_published')`).Scan(&registered); err != nil {
 			return nil, err
 		}
+		if registered && pending != "" {
+			candidate = pending
+		}
 		legacy, err := portableimport.OpenLegacyRepository(root, key)
 		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, portableimport.ErrInvalidLegacyInstallationID) {
 			return nil, err
 		}
-		if legacy != nil && (previousID == "" || candidate == legacy.InstallationID()) {
+		if legacy != nil && ((previousID == "" && pending == "") || candidate == legacy.InstallationID()) {
 			candidate = legacy.InstallationID()
 			var current *portableimport.Repository
 			if id != "" {
@@ -123,13 +126,15 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		}
 	}
 	var registrationRecovery bool
-	if id == "" {
+	if id == "" || (provisional && registered && candidate != "") {
 		if registered && candidate == "" {
 			return nil, errors.New("portable import registrations have no recoverable installation identity")
 		}
-		id, err = portableimport.NewInstallationID()
-		if err != nil {
-			return nil, err
+		if id == "" {
+			id, err = portableimport.NewInstallationID()
+			if err != nil {
+				return nil, err
+			}
 		}
 		registrationRecovery = registered
 		provisional = candidate != "" && !registrationRecovery
@@ -143,7 +148,8 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if _, err := pool.ExecContext(ctx, `WITH installed AS (
 		INSERT INTO core.portable_installation_identity AS stored
 			(installation_id, legacy_candidate, provisional, registration_recovery) VALUES ($1, $2, $3, $5)
-		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id, provisional = FALSE, legacy_candidate = EXCLUDED.legacy_candidate
+		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id, provisional = FALSE,
+			legacy_candidate = EXCLUDED.legacy_candidate, registration_recovery = EXCLUDED.registration_recovery
 		WHERE stored.provisional AND stored.installation_id = $4 AND NOT EXCLUDED.provisional
 		RETURNING installation_id
 	) INSERT INTO core.portable_installation_alias (installation_id)
@@ -283,24 +289,26 @@ const activePortableAudit = ` FROM core.audit_log
 	LEFT JOIN core.portable_recovered_audit ON audit_id = id
 	WHERE audit_id IS NULL AND `
 
-// Some backups predate the singleton but contain an acknowledged source
-// association. Recover its namespace only from a binding and staged job
-// that both belong to the database.
-func confirmedPortableInstallation(ctx context.Context, pool *sql.DB, primary string) (string, error) {
-	rows, err := pool.QueryContext(ctx, `SELECT entity, entity_id, new_value`+activePortableAudit+`
-		((entity = 'portable_import_binding' AND field = 'source_association_published')
+// A published association confirms an identity. An intent paired with a
+// staged job can locate registrations that still require exact proof.
+func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary string) (confirmed, pending string, err error) {
+	rows, err := pool.QueryContext(ctx, `SELECT entity, entity_id, field, new_value`+activePortableAudit+`
+		((entity = 'portable_import_binding' AND field IN ('source_association_intent', 'source_association_published'))
 		 OR (entity = 'portable_import_stage' AND field = 'state' AND new_value = 'staged'))`)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer rows.Close()
-	type binding struct{ job, installation string }
+	type binding struct {
+		job, installation string
+		published         bool
+	}
 	var bindings []binding
 	staged := make(map[string]bool)
 	for rows.Next() {
-		var entity, id, value string
-		if err := rows.Scan(&entity, &id, &value); err != nil {
-			return "", err
+		var entity, id, field, value string
+		if err := rows.Scan(&entity, &id, &field, &value); err != nil {
+			return "", "", err
 		}
 		if entity == "portable_import_stage" {
 			staged[id] = true
@@ -310,23 +318,31 @@ func confirmedPortableInstallation(ctx context.Context, pool *sql.DB, primary st
 		installation, tail, hasJob := strings.Cut(tail, " job=")
 		job, _, hasFields := strings.Cut(tail, " ")
 		if ok && hasJob && hasFields && portableimport.ValidInstallationID(installation) && validReviewJob(job) {
-			bindings = append(bindings, binding{job: job, installation: installation})
+			bindings = append(bindings, binding{job: job, installation: installation, published: field == "source_association_published"})
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", err
+		return "", "", err
 	}
-	var installation string
+	var ambiguousPending bool
 	for _, bound := range bindings {
 		if !staged[bound.job] || bound.installation == primary {
 			continue
 		}
-		if installation != "" && installation != bound.installation {
-			return "", errors.New("portable import associations have multiple legacy installation identities")
+		if bound.published {
+			if confirmed != "" && confirmed != bound.installation {
+				return "", "", errors.New("portable import associations have multiple legacy installation identities")
+			}
+			confirmed = bound.installation
+			continue
 		}
-		installation = bound.installation
+		ambiguousPending = ambiguousPending || (pending != "" && pending != bound.installation)
+		pending = bound.installation
 	}
-	return installation, nil
+	if ambiguousPending {
+		pending = ""
+	}
+	return confirmed, pending, nil
 }
 
 func legacyPortableStagingID(ctx context.Context, pool *sql.DB, current, repo *portableimport.Repository, registered bool) (string, error) {

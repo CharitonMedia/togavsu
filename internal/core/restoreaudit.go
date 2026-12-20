@@ -285,7 +285,10 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		return err
 	}
 	defer rows.Close()
-	type journalStart struct{ before, through int }
+	type journalStart struct {
+		before, through int
+		bounded         bool
+	}
 	classify := make(map[domain.ID]bool)
 	events := make(map[domain.ID]domain.AuditEntry)
 	for rows.Next() {
@@ -326,6 +329,11 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			}
 			lineBytes := bytes.TrimSpace(scanner.Bytes())
 			if string(lineBytes) == restoreSnapshotBoundary {
+				if !lastStart.IsZero() {
+					span := journalStarts[lastStart]
+					span.bounded = true
+					journalStarts[lastStart] = span
+				}
 				lastStart = ""
 				continue
 			}
@@ -378,6 +386,7 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		}
 	}
 	var legacyCutoff sql.NullInt64
+	var unboundedLegacyReplay bool
 	var replayEnd int
 	for id, inDatabase := range classify {
 		if refused[id] {
@@ -386,6 +395,11 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		span := journalStarts[id]
 		replayEnd = max(replayEnd, span.before)
 		if inDatabase {
+			// A missing start or replay prefix leaves no way to tell which
+			// later rows were copied during shutdown. Require fresh review.
+			if span.through == span.before && !span.bounded {
+				unboundedLegacyReplay = true
+			}
 			// Modern attempts mark their pre-start snapshot. The preceding
 			// legacy drain can be included without treating the later snapshot
 			// as outgoing. Where an old modern-start record has no boundary,
@@ -423,9 +437,9 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		if legacyCutoff.Valid {
 			// A rebuilt journal can be missing older portable decisions.
 			if _, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
-				SELECT id FROM core.audit_log WHERE created_at <= $1
+				SELECT id FROM core.audit_log WHERE ($2 OR created_at <= $1)
 				AND (entity LIKE 'portable!_import!_%' ESCAPE '!'
-				OR entity IN ('portable_contact_approval', 'portable_document_approval')) ON CONFLICT DO NOTHING`, legacyCutoff.Int64); err != nil {
+				OR entity IN ('portable_contact_approval', 'portable_document_approval')) ON CONFLICT DO NOTHING`, legacyCutoff.Int64, unboundedLegacyReplay); err != nil {
 				return err
 			}
 		}
