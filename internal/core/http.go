@@ -518,6 +518,11 @@ func shared(err error) error {
 // token with no context token is the service principal (CORE-01), audited as source
 // service, and only reaches operations marked for it.
 func (a *App) principal(r *http.Request) (domain.Principal, error) {
+	return a.resolvePrincipal(r, true)
+}
+
+// resolvePrincipal can recheck the same request without recording another module call.
+func (a *App) resolvePrincipal(r *http.Request, recordCall bool) (domain.Principal, error) {
 	c, err := a.caller(r)
 	if err != nil {
 		return c.Principal, err
@@ -568,13 +573,13 @@ func (a *App) principal(r *http.Request) (domain.Principal, error) {
 		a.elevateServiceStaff(&p, r)
 		// CORE-01: every service call writes an audit row (module, operation, source service),
 		// including reads that would otherwise leave no write-side audit.
-		if !runtime {
+		if recordCall && !runtime {
 			if err := a.auditServiceCall(r, p); err != nil {
 				return p, err
 			}
 		}
 	}
-	if p.ModuleID != "" && !p.UserID.IsZero() {
+	if recordCall && p.ModuleID != "" && !p.UserID.IsZero() {
 		if err := a.auditServiceCall(r, p); err != nil {
 			return p, err
 		}

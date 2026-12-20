@@ -498,7 +498,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		if err != nil {
 			return domain.Principal{}, err
 		}
-		return app.principal(r.WithContext(context.WithValue(r.Context(), callerKey{}, &callerMemo{done: true, c: caller})))
+		return app.resolvePrincipal(r.WithContext(context.WithValue(r.Context(), callerKey{}, &callerMemo{done: true, c: caller})), false)
 	}
 	app.practice = ph.Routes()
 	dataDir, cli, dist := cfg.DataDir, cfg.WordcraftCLI, cfg.EditorDist
