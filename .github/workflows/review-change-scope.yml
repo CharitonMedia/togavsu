@@ -1,69 +1,48 @@
-name: Product test routing
+name: Review change scope
 on:
   workflow_call:
     outputs:
-      skip:
-        description: Comma-delimited suites excluded by the base branch policy
-        value: ${{ jobs.classify.outputs.skip }}
+      review_only:
+        value: ${{ jobs.classify.outputs.review_only }}
 permissions:
   contents: read
-  pull-requests: read
 jobs:
   classify:
     runs-on: ubuntu-latest
     outputs:
-      skip: ${{ steps.scope.outputs.skip }}
+      review_only: ${{ steps.scope.outputs.review_only }}
     steps:
       - name: Default to full tests
-        run: echo "Full tests apply unless the base branch policy selects a narrower suite."
+        run: echo "Product tests apply unless the exact change qualifies for review-only tests."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        id: merge
+        id: base
         if: >-
-          github.event_name == 'pull_request' &&
-          !startsWith(github.head_ref, 'integration/') &&
-          !startsWith(github.head_ref, 'claude/togavsu-release-') &&
-          !startsWith(github.head_ref, 'release/') &&
-          github.head_ref != 'batch2'
+          github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !startsWith(github.head_ref, 'claude/togavsu-release-final-')
         continue-on-error: true
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
           persist-credentials: false
-          fetch-depth: 2
-      - name: Apply the base branch policy to the tested merge
+          sparse-checkout: scripts/ci/review-pr-scope.py
+          sparse-checkout-cone-mode: false
+      - name: Check the exact PR changes using the base branch's policy
         id: scope
-        if: steps.merge.outcome == 'success'
+        if: steps.base.outcome == 'success'
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          TASK_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if [[ "$(git rev-parse HEAD^1)" != "$BASE_SHA" || "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ]]; then
-            echo "The checkout does not match the event's base and head. Run full tests."
-            exit 0
+          if [ -f scripts/ci/review-pr-scope.py ] &&
+             git fetch --no-tags --filter=blob:none origin "refs/pull/$PR_NUMBER/head" &&
+             [ "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" ] &&
+             scope=$(python3 scripts/ci/review-pr-scope.py "$BASE_SHA" "$HEAD_SHA") &&
+             [ "$scope" = review-only ]; then
+            echo "review_only=true" >> "$GITHUB_OUTPUT"
+            echo "Only review and merge automation changed. Setup checks will test it."
+          else
+            echo "Run full tests for changes outside review automation or an unknown scope."
           fi
-          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq . > "$RUNNER_TEMP/ci-pr.json" ||
-             ! jq -e --arg base "$BASE_SHA" --arg ref "$BASE_REF" --arg head "$HEAD_SHA" \
-               --argjson labels "$TASK_LABELS" '
-                 def tasks: map(select(startswith("togavsu-task:"))) | sort;
-                 .base.sha == $base and .base.ref == $ref and .head.sha == $head
-                 and ([.labels[].name] | tasks) == ($labels | tasks)
-               ' "$RUNNER_TEMP/ci-pr.json" >/dev/null; then
-            echo "The event's base, head or assignment is no longer current or could not be verified. Run full tests."
-            exit 0
-          fi
-          if ! git show "$BASE_SHA:docs/build/tasks.json" > "$RUNNER_TEMP/ci-tasks.json" ||
-             ! jq -e --argjson labels "$TASK_LABELS" '
-               all(.tasks[]; . as $task |
-                 (.report_path == null or ($labels | index("togavsu-task:" + $task.id) | not)))
-             ' "$RUNNER_TEMP/ci-tasks.json" >/dev/null ||
-             ! git show "$BASE_SHA:scripts/ci/review-pr-scope.py" > "$RUNNER_TEMP/ci-scope.py" ||
-             ! skip=$(python3 "$RUNNER_TEMP/ci-scope.py" --merged "$BASE_SHA" HEAD) ||
-             [[ ! "$skip" =~ ^,([a-z]+,)*$ && "$skip" != ",," ]]; then
-            echo "Full tests apply to phase evidence and whenever routing is unavailable."
-            exit 0
-          fi
-          echo "skip=$skip" >> "$GITHUB_OUTPUT"
-          echo "Suites excluded by the base branch policy: $skip"

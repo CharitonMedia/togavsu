@@ -18,7 +18,7 @@ python -m unittest discover -s tests -p 'test_*.py'
 python -m tests.harness
 ```
 
-The `QA harness tests` job in Product CI reproduces these steps in a fresh environment and runs the full harness plus OCR checks. It does not install the application or accept any product criterion. On another OS, install the equivalent Tesseract tools and use the documented font locations in the corpus generator before running the same Python commands.
+Product CI runs the full harness and OCR checks. The QA bootstrap workflow runs the same checks on pushes to main, where Product CI does not run. It does not install the application or accept any product criterion. On another OS, install the equivalent Tesseract tools and use the documented font locations in the corpus generator before running the same Python commands.
 
 ## Commands
 

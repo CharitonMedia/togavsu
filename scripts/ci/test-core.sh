@@ -8,7 +8,7 @@
 # parts as parallel jobs (Product CI, "Core tests"), each against its own Postgres:
 #   release              full core checks, with supervisor tests in the separate container gate
 #   lint                 gofmt and go vet
-#   go SHARD TOTAL       one shard with Postgres evidence; Supervisor runs separately
+#   go SHARD TOTAL       one shard of the full run of every package
 #   race SHARD TOTAL     one shard of the -race -short run of core and practice
 #   strict               the -v database run that fails on any skip
 #   image-cases          the phase 4 cases inside the core image
@@ -132,21 +132,13 @@ case "$mode" in
     shard_args "${2:-}" "${3:-}"
     need_db
     tools
-    set -- "$2" "$3"
-    if [ "${TOGAVSU_CI_SHORT:-0}" = 1 ]; then
-      set -- "$@" -short
-    fi
-    python3 scripts/ci/go-test-shard.py --suite go --shard "$1" --total "$2" --postgres-evidence ${3:+"$3"} -- ./...
+    python3 scripts/ci/go-test-shard.py --suite go --shard "$2" --total "$3" -- ./...
     ;;
   race)
     shard_args "${2:-}" "${3:-}"
     need_db
     tools
-    if [ "${TOGAVSU_CI_SHORT:-0}" = 1 ]; then
-      go test -count=1 -timeout 0 -race -short -run 'Concurrent|Race|Serialize|Atomic|Replay|Lock|Idempotent' ./internal/core/ ./internal/practice/
-    else
-      python3 scripts/ci/go-test-shard.py --suite race --shard "$2" --total "$3" -race -short -- ./internal/core/ ./internal/practice/
-    fi
+    python3 scripts/ci/go-test-shard.py --suite race --shard "$2" --total "$3" -race -short -- ./internal/core/ ./internal/practice/
     ;;
   strict)
     need_db

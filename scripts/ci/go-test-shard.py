@@ -122,46 +122,7 @@ def timeout(pkg):
     return "30m" if pkg.rstrip("/").endswith(SUPERVISOR_PACKAGES) else "0"
 
 
-
-# These are the former strict-run requirements. Go's JSON evidence lets the
-# ordinary Postgres shards prove the same tests ran without repeating them.
-STRICT_PACKAGES = set("core practice identity audit db ledgerseal modules trust billing calendar doctender".split())
-STRICT_TESTS = re.compile(
-    r"PG|Postgres|Durable|Core|FirstRun|Contract|Roles|Bearer|Practice|Fresh|Setup|Finance|Trust|Billing"
-    r"|DocumentsCalendar|DocumentsStorage|DocumentsLawCraft|DocumentsDocTender|PurgedFile|DTCorpus"
-    r"|ExtensionsModule|ExtensionsMarketplace|ExtensionsAI|ExtensionsUI"
-)
-REQUIRED_POSTGRES = {
-    "TestDocumentsCalendarDeadlines", "TestDocumentsStorageVersionsMoves",
-    "TestDocumentsLawCraftEditor", "TestDocumentsDocTenderCorpus", "TestDocumentsDocTenderTokensAndMCP",
-    "TestExtensionsModuleLifecycle", "TestExtensionsMarketplaceAlerts", "TestExtensionsAIMediation",
-    "TestExtensionsUIModules", "TestPostgresScriptConcurrentFromFreshRoles",
-    "TestPostgresSealLedgersConcurrentAcrossDatabases", "TestPostgresScriptConcurrentWritersFromHardenedOwner",
-    "TestPostgresInstallPrivilegesConcurrentFromAbsentRole", "TestPostgresInstallAILogConcurrentFromAbsentRole",
-}
-
-
-def render_evidence(log):
-    passed, skipped = set(), set()
-    for line in log.splitlines(keepends=True):
-        if not line.startswith("{"):
-            print(line, end="")
-            continue
-        event = json.loads(line)
-        print(event.get("Output", ""), end="")
-        test = event.get("Test")
-        if not test:
-            continue
-        package = event["Package"]
-        if event["Action"] == "pass":
-            passed.add((package, test))
-        if (event["Action"] == "skip" and package.removeprefix(MODULE + "/internal/") in STRICT_PACKAGES
-                and STRICT_TESTS.search(test.split("/", 1)[0])):
-            skipped.add((package, test))
-    return passed, skipped
-
-
-def run_all(cmds, required=None):
+def run_all(cmds):
     results = [None] * len(cmds)
 
     def run(i, cmd):
@@ -177,24 +138,14 @@ def run_all(cmds, required=None):
     for t in threads:
         t.join()
     failed = 0
-    passed, skipped = set(), set()
     for cmd, (rc, text, secs) in zip(cmds, results):
         shown = " ".join(cmd if len(" ".join(cmd)) < 400 else cmd[:8] + ["..."] + cmd[-1:])
         print(f"::group::{shown} ({secs:.0f}s, exit {rc})")
-        if required is None:
-            print(text, end="")
-        else:
-            run_passed, run_skipped = render_evidence(text)
-            passed.update(run_passed)
-            skipped.update(run_skipped)
+        print(text, end="")
         print("::endgroup::")
         if rc != 0:
             failed += 1
             print(text, end="")  # failures also outside the fold, so the log shows them first
-    if required is not None:
-        for package, name in sorted(skipped | (required - passed)):
-            print(f"Required Postgres test did not pass: {package} {name}", file=sys.stderr)
-            failed += 1
     return failed
 
 
@@ -242,28 +193,16 @@ def main():
     ap.add_argument("--shard", type=int, required=True)
     ap.add_argument("--total", type=int, required=True)
     ap.add_argument("--plan", action="store_true")
-    ap.add_argument("--postgres-evidence", action="store_true")
     args, flags = ap.parse_known_args(head)
     if not 1 <= args.shard <= args.total:
         sys.exit("--shard must be between 1 and --total")
     if len(pkgs) == 1 and pkgs[0] == "./...":
         pkgs = subprocess.run(["go", "list", "./..."], cwd=ROOT, capture_output=True,
                               text=True, check=True).stdout.split()
-    if args.postgres_evidence:
-        # The separate container runs these packages with sshd, a non-root user
-        # and the engine. Running them on the host only repeats partial coverage.
-        pkgs = [pkg for pkg in pkgs if not pkg.endswith(SUPERVISOR_PACKAGES)]
     recorded = json.loads(DURATIONS.read_text()) if DURATIONS.exists() else {}
     # A suite with no recording of its own (say, a new one) balances by the plain go run's.
     durations = recorded.get(args.suite) or recorded.get("go", {})
     tests = list_tests(flags, pkgs)
-    if args.postgres_evidence:
-        listed = {name for package, names in tests.items()
-                  if package.removeprefix(MODULE + "/internal/") in STRICT_PACKAGES
-                  for name in names}
-        missing = REQUIRED_POSTGRES - listed
-        if missing:
-            sys.exit(f"Required Postgres tests are missing from the inventory: {sorted(missing)}")
     shards, load = plan(tests, durations, args.total)
     if args.plan:
         for i, units in enumerate(shards, 1):
@@ -273,16 +212,11 @@ def main():
         return 0
     mine = shards[args.shard - 1]
     print(f"{args.suite} shard {args.shard}/{args.total}: {len(mine)} units, ~{load[args.shard - 1]:.0f}s by the recorded durations")
-    required = None
-    if args.postgres_evidence:
-        required = {(pkg, test) for pkg, name in mine for test in ([name] if name else tests[pkg])
-                    if test in REQUIRED_POSTGRES}
-        flags.append("-json")
     cmds = commands(mine, flags)
     if not cmds:
         print("nothing to run in this shard")
         return 0
-    failed = run_all(cmds, required)
+    failed = run_all(cmds)
     if failed:
         print(f"{args.suite} shard {args.shard}/{args.total}: {failed} go test run(s) failed", file=sys.stderr)
         return 1

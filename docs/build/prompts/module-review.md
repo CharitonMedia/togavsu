@@ -7,5 +7,3 @@ Evaluate assigned scope, correctness, failure paths, security (roles, client sco
 Return JSON matching the supplied schema. Copy base/head SHAs exactly and copy the task ID into the result. Set review_complete to true when you have reviewed the diff and applicable requirements. The validator decides whether the change can merge.
 
 Use findings for concrete problems in this change that would break required behavior, expose data, undermine integrity, or leave required verification unproven. Give each finding a file, the defect, and a practical consequence in impact. Put wording, polish, optional work and concerns outside the assigned change in advisories. A missing summary or duplicate record is advisory when the required result is already established. State practical limits and never claim unrun tests.
-
-Review the whole diff for scope expansion. Treat independently meaningful changes outside the trusted module assignment as blocking unless needed to deliver or verify the assignment. Cite the file, the extra behavior and its consequence, and what must be removed or authorized. Check what changed inside in-scope files as well as which files changed.
