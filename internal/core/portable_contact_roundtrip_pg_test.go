@@ -291,6 +291,37 @@ func TestPortableContactRoundTrip(t *testing.T) {
 			t.Fatalf("newer overlap evidence could not be used: %d %s", response.code, response.loc)
 		}
 	}
+	primaryReview := (&portableReviewAdmin{app: replacement}).forJob(ctx, actor, newJob)
+	newScope, ok := primaryReview.ownedScope(ctx, actor, newJob)
+	if !ok {
+		t.Fatal("current preview is unavailable to its owner")
+	}
+	newSelection, err := primaryReview.approvalSelection(ctx, actor, newScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer, err := primaryReview.approval().Offer(ctx, actor, newSelection)
+	if err != nil || !offer.Current || len(offer.SourceIDs) == 0 {
+		t.Fatalf("current approval preview unavailable: %v", err)
+	}
+	previousSource, err := openPortableSource(repo, dest.app.Audit, dest.app.Users)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := previousSource.RegisterEvidence(ctx, actor, portableimport.Evidence{
+		FirmID: wantInstallID, Reference: overlapReference, Revision: "legacy-rev-3", Namespace: reviewNamespace,
+		SourceSystem: reviewSystem, DatasetID: reviewDataset, Payload: []byte("Newer evidence from the previous core"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	staleOffer, err := primaryReview.approval().Offer(ctx, actor, newSelection)
+	if err != nil || staleOffer.Current || len(staleOffer.Shown) != 0 {
+		t.Fatalf("direct preview used evidence superseded by the previous core: %v", err)
+	}
+	newSelection.SourceIDs = offer.SourceIDs
+	if _, err := primaryReview.approval().Revision(ctx, actor, newSelection); !errors.Is(err, portableapproval.ErrStale) {
+		t.Fatalf("direct revision used evidence superseded by the previous core: %v", err)
+	}
 	unchanged()
 	dest.handler.Store(originalHandler)
 	// Simulate a backup that does not contain the replacement's later job.
@@ -463,6 +494,20 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "unavailable-journal", "started", "backup unavailable-journal"); err != nil {
 		t.Fatal(err)
 	}
+	laterJob, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	laterAudit, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.app.Pool.ExecContext(ctx, `INSERT INTO core.audit_log
+		(id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason)
+		SELECT $1, created_at + 1, created_at + 1, actor_id, actor_id, role, source, 'portable_import_stage', $2, 'state', '', 'staged', ''
+		FROM core.audit_log WHERE entity = 'restore' AND entity_id = 'unavailable-journal' AND field = 'started'`, laterAudit, laterJob); err != nil {
+		t.Fatal(err)
+	}
 	withoutJournal := &backups{app: source.app, uploads: t.TempDir()}
 	if err := os.WriteFile(withoutJournal.restoreAuditPath(), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -472,6 +517,9 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	if _, active := unrelatedReview.stagedActor(ctx, freshJob); active {
 		t.Fatal("an ambiguous legacy database with an empty journal retained staging authority")
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, laterJob); !active {
+		t.Fatal("classification invalidated a job created after the legacy restore attempt")
 	}
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())
 	unchanged()

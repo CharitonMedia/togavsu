@@ -207,6 +207,14 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	if sel.FirmID != s.installID {
 		return Offer{}, ErrUnavailable
 	}
+	release, err := s.lockEvidence(ctx, sel)
+	if err != nil {
+		if errors.Is(err, ErrStale) && len(sel.SourceIDs) == 0 {
+			return s.storedOffer(ctx, sel)
+		}
+		return Offer{}, err
+	}
+	defer release()
 	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
 		if len(sel.SourceIDs) != 0 || (!errors.Is(err, ErrStale) && !errors.Is(err, ErrDenied)) {
@@ -347,6 +355,11 @@ func (s *Service) Revision(ctx context.Context, principal domain.Principal, sel 
 	if sel.FirmID != s.installID {
 		return "", ErrUnavailable
 	}
+	release, err := s.lockEvidence(ctx, sel)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return "", err
