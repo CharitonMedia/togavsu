@@ -49,7 +49,7 @@ type Store interface {
 	Evidence(ctx context.Context, firmID, reference, revision string) (portableimport.Evidence, bool, error)
 	SaveEvidenceWithAudit(ctx context.Context, evidence portableimport.Evidence, record func(bool, string) error) error
 	Association(ctx context.Context, scope portableimport.Scope) (portableimport.Association, bool, error)
-	ConfirmBinding(ctx context.Context, scope portableimport.Scope, reference, revision string, assoc portableimport.Association, phase func(string, portableimport.Association) error, takeover func(portableimport.Association) error, authorizePublication func() error) (portableimport.Association, error)
+	ConfirmBinding(ctx context.Context, scope portableimport.Scope, reference, revision string, assoc portableimport.Association, phase func(string, portableimport.Association) error, takeover func(portableimport.Association) error, authorizePublication func() error, historical ...func(portableimport.Association) (bool, error)) (portableimport.Association, error)
 }
 
 // Recorder appends and reads audit rows. *audit.Service implements it.
@@ -365,6 +365,8 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 			return err
 		}
 		return s.authorizeReviewedSource(ctx, req.FirmID, review)
+	}, func(previous portableimport.Association) (bool, error) {
+		return s.historicalBinding(ctx, previous)
 	})
 	if err != nil {
 		return Binding{}, confirmErr(err)
@@ -397,6 +399,22 @@ func (s *Service) authorizeReviewedSource(ctx context.Context, firmID string, re
 	return ErrUnavailable
 }
 
+func (s *Service) historicalBinding(ctx context.Context, assoc portableimport.Association) (bool, error) {
+	recorder, ok := s.recorder.(interface {
+		Historical(context.Context, domain.ID) (bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	for _, id := range []string{assoc.IntentAuditID, assoc.OutcomeAuditID} {
+		historical, err := recorder.Historical(ctx, domain.ID(id))
+		if historical || err != nil {
+			return historical, err
+		}
+	}
+	return false, nil
+}
+
 // Recall returns the stored association after the same firm check.
 func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID, jobID string) (Binding, error) {
 	if err := s.authorize(ctx, principal, firmID); err != nil {
@@ -413,6 +431,13 @@ func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID
 		return Binding{}, err
 	}
 	if !ok || assoc.FirmID != firmID || assoc.JobID != jobID {
+		return Binding{}, ErrUnavailable
+	}
+	historical, err := s.historicalBinding(ctx, assoc)
+	if err != nil {
+		return Binding{}, err
+	}
+	if historical {
 		return Binding{}, ErrUnavailable
 	}
 	if err := s.auditPhase(ctx, principal, portableimport.AssociationPhaseOutcome, assoc); err != nil {

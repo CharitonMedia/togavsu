@@ -1522,7 +1522,7 @@ func (s *touchStore) SaveEvidenceWithAudit(context.Context, portableimport.Evide
 func (s *touchStore) Association(context.Context, portableimport.Scope) (portableimport.Association, bool, error) {
 	return portableimport.Association{}, false, s.bump()
 }
-func (s *touchStore) ConfirmBinding(context.Context, portableimport.Scope, string, string, portableimport.Association, func(string, portableimport.Association) error, func(portableimport.Association) error, func() error) (portableimport.Association, error) {
+func (s *touchStore) ConfirmBinding(context.Context, portableimport.Scope, string, string, portableimport.Association, func(string, portableimport.Association) error, func(portableimport.Association) error, func() error, ...func(portableimport.Association) (bool, error)) (portableimport.Association, error) {
 	return portableimport.Association{}, s.bump()
 }
 

@@ -425,6 +425,9 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 		}
 		live, ok := schema[it.Table]
 		switch {
+		case CarrySkipped(it.Table):
+			e.base = CarryRefused
+			e.reason = "This table belongs to the restored database and is not carried over."
 		case carryPortableAudit(it):
 			e.base = CarryRefused
 			e.reason = "Portable import audit history is preserved by restore audit recovery."

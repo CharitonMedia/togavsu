@@ -624,7 +624,7 @@ func (r *Repository) Association(ctx context.Context, scope Scope) (Association,
 // binding is not replaced when a later revision becomes current; only its
 // outcome phase runs. Pending bytes are left in place when publication does
 // not finish.
-func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference, revision string, assoc Association, phase func(string, Association) error, takeover func(Association) error, authorizePublication func() error) (Association, error) {
+func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference, revision string, assoc Association, phase func(string, Association) error, takeover func(Association) error, authorizePublication func() error, historical ...func(Association) (bool, error)) (Association, error) {
 	if err := r.available(); err != nil {
 		return Association{}, err
 	}
@@ -667,6 +667,17 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	published, publishedOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBinding)
 	if err != nil {
 		return Association{}, err
+	}
+	isHistorical := func(Association) (bool, error) { return false, nil }
+	for _, check := range historical {
+		isHistorical = check
+	}
+	if publishedOK {
+		ignore, err := isHistorical(published)
+		if err != nil {
+			return Association{}, err
+		}
+		publishedOK = !ignore
 	}
 	if publishedOK {
 		if !sameBinding(published, assoc) || !validLabel(published.OperationID) || !validLabel(published.IntentAuditID) || !validLabel(published.OutcomeAuditID) {

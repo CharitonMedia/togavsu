@@ -414,16 +414,16 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("an older writer could not reserve a new source ID: %v", err)
 	}
 	openStaging(t.TempDir(), wantInstallID)
-	for _, dir := range []string{t.TempDir(), dest.cfg.DataDir} {
-		if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1, provisional = TRUE`, "provisional-restore"); err != nil {
-			t.Fatal(err)
-		}
-		// Avoid the mixed-provenance fixture below when testing a unique namespace.
-		if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, wantInstallID); err != nil {
-			t.Fatal(err)
-		}
-		openStaging(dir, wantInstallID)
+	// Carried provenance preserves replay history but cannot change the
+	// already recorded provisional installation on a fresh staging volume.
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1, provisional = TRUE`, "provisional-restore"); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, wantInstallID); err != nil {
+		t.Fatal(err)
+	}
+	openStaging(t.TempDir(), "provisional-restore")
+
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = 'unseen-source'`, "other-install"); err != nil {
 		t.Fatal(err)
 	}
@@ -705,6 +705,12 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	})
 	if err == nil && offer.Current {
 		t.Fatal("an outgoing binding authorized an approval after restore")
+	}
+
+	postRetry(confirmPath(retryJob), revisionForm, "Source evidence confirmed.")
+	reconfirmed, found, err := restored.PortableStaging().Association(ctx, retryScope)
+	if err != nil || !found || reconfirmed.OperationID == binding.OperationID {
+		t.Fatalf("explicit confirmation did not create a new binding: %v", err)
 	}
 
 	// Re-upload a file whose contacts are present in the restored database.

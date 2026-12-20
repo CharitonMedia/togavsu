@@ -55,7 +55,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		return portableimport.OpenRepositoryWithInstallationID(root, key, id)
 	}
 	previousID := id
-	if id == "" || provisional {
+	if id == "" {
 		// Retain an unambiguous legacy provenance identity when a backup has
 		// no singleton or staging volume. Replay itself is scoped to the database.
 		var first, last sql.NullString
