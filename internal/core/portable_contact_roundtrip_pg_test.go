@@ -491,15 +491,15 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("an older writer could not reserve a new source ID: %v", err)
 	}
 	openStaging(t.TempDir(), wantInstallID)
-	// Carried provenance preserves replay history but cannot change the
-	// already recorded provisional installation on a fresh staging volume.
+	// A confirmed association, unlike carried provenance alone, can
+	// reconcile a provisional identity on a fresh staging volume.
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1, provisional = TRUE`, "provisional-restore"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, wantInstallID); err != nil {
 		t.Fatal(err)
 	}
-	openStaging(t.TempDir(), "provisional-restore")
+	openStaging(t.TempDir(), wantInstallID)
 
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = 'unseen-source'`, "other-install"); err != nil {
 		t.Fatal(err)
@@ -510,6 +510,23 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	const legacyID = "install-1"
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, legacyID); err != nil {
+		t.Fatal(err)
+	}
+	clearIdentity()
+	openStaging(t.TempDir(), legacyID)
+
+	var confirmedAlternative string
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate FROM portable_installation_identity WHERE singleton`).Scan(&confirmedAlternative); err != nil {
+		t.Fatal(err)
+	}
+	if confirmedAlternative != wantInstallID {
+		t.Fatal("provenance bootstrap lost the separately confirmed installation namespace")
+	}
+
+	// Isolate the next legacy backup fixture from the earlier associations.
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		SELECT id FROM audit_log WHERE entity = 'portable_import_binding'
+		ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
 	clearIdentity()

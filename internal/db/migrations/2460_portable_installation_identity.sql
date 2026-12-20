@@ -27,13 +27,8 @@ CREATE UNIQUE INDEX portable_contact_provenance_dataset_source
 CREATE UNIQUE INDEX portable_document_provenance_dataset_source
   ON portable_document_provenance (source_system, dataset_id, source_file_id);
 
-INSERT INTO portable_installation_identity (installation_id)
-SELECT MIN(installation_id) FROM (
-  SELECT installation_id FROM portable_contact_provenance
-  UNION ALL
-  SELECT installation_id FROM portable_document_provenance
-) AS existing_provenance
-HAVING MIN(installation_id) = MAX(installation_id);
+-- Core reconciles committed provenance and confirmed associations together
+-- before creating the singleton on an upgraded database.
 
 -- Explicit duplicate imports have their own upload-specific receipt. The
 -- original source reservation remains authoritative for ordinary replay.

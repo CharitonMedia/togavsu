@@ -75,14 +75,22 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 			provisional = false
 		}
 	}
-	if id == "" || provisional {
-		confirmed, err := confirmedPortableInstallation(ctx, pool)
-		if err != nil {
-			return nil, err
-		}
-		if confirmed != "" {
+	primary := id
+	if provisional {
+		primary = ""
+	}
+	confirmed, err := confirmedPortableInstallation(ctx, pool, primary)
+	if err != nil {
+		return nil, err
+	}
+	if confirmed != "" {
+		if id == "" || provisional {
 			id = confirmed
 			provisional = false
+		} else {
+			// Committed provenance supplies the primary namespace. Keep the
+			// confirmed alternative for audit checks even on a fresh volume.
+			candidate = confirmed
 		}
 	}
 	if id == "" || provisional {
@@ -138,7 +146,7 @@ const activePortableAudit = ` FROM core.audit_log
 // Some backups predate the singleton but contain an acknowledged source
 // association. Recover its namespace only from a binding and staged job
 // that both belong to the database.
-func confirmedPortableInstallation(ctx context.Context, pool *sql.DB) (string, error) {
+func confirmedPortableInstallation(ctx context.Context, pool *sql.DB, primary string) (string, error) {
 	rows, err := pool.QueryContext(ctx, `SELECT entity, entity_id, new_value`+activePortableAudit+`
 		((entity = 'portable_import_binding' AND field = 'source_association_published')
 		 OR (entity = 'portable_import_stage' AND field = 'state' AND new_value = 'staged'))`)
@@ -170,7 +178,7 @@ func confirmedPortableInstallation(ctx context.Context, pool *sql.DB) (string, e
 	}
 	var installation string
 	for _, bound := range bindings {
-		if !staged[bound.job] {
+		if !staged[bound.job] || bound.installation == primary {
 			continue
 		}
 		if installation != "" && installation != bound.installation {
