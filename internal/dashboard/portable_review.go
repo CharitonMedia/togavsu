@@ -227,6 +227,8 @@ type PortableReviewAdmin interface {
 }
 
 func (h *Handler) portableReviewRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET "+MyCaseImportPath, h.screen(h.myCasePage))
+	m.HandleFunc("POST "+MyCaseImportPath, h.screen(h.myCasePage))
 	m.HandleFunc("GET "+PortableReviewPath, h.screen(h.portableReviewPage))
 	m.HandleFunc("GET "+PortableReviewPath+"/{job}", h.screen(h.portableReviewPage))
 	m.HandleFunc("POST "+PortableReviewPath, func(w http.ResponseWriter, r *http.Request) {

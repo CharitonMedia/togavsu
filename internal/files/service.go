@@ -538,14 +538,21 @@ func (s *Service) defaultBackend(ctx context.Context) (domain.StorageBackend, er
 
 // putOn stores r under key on one backend, sealed when that backend encrypts.
 func (s *Service) putOn(ctx context.Context, backend domain.ID, key string, r io.Reader, size int64) (location, error) {
-	_, row, err := s.adapter(ctx, backend)
+	return s.putOnWithSeal(ctx, backend, key, r, size, false)
+}
+
+func (s *Service) putOnWithSeal(ctx context.Context, backend domain.ID, key string, r io.Reader, size int64, seal bool) (location, error) {
+	raw, row, err := s.adapter(ctx, backend)
 	if err != nil {
 		return location{}, err
 	}
-	loc := location{Backend: backend, Key: key, Sealed: sealsNew(row), known: true}
-	b, err := s.at(ctx, loc)
-	if err != nil {
-		return location{}, err
+	loc := location{Backend: backend, Key: key, Sealed: seal || sealsNew(row), known: true}
+	b := s.counted(raw)
+	if loc.Sealed {
+		b, err = storage.NewSealed(b, s.blobKey)
+		if err != nil {
+			return location{}, err
+		}
 	}
 	if err := b.Put(ctx, key, r, size); err != nil {
 		return location{}, fmt.Errorf("files: store bytes on %s: %w", row.Name, err)
@@ -618,12 +625,12 @@ func (s *Service) keepDefaultKind(ctx context.Context, p domain.Principal, b dom
 }
 
 // putObject stores r under key where new files go.
-func (s *Service) putObject(ctx context.Context, key string, r io.Reader, size int64) (location, error) {
+func (s *Service) putObject(ctx context.Context, key string, r io.Reader, size int64, seal bool) (location, error) {
 	row, err := s.newFileBackend(ctx)
 	if err != nil {
 		return location{}, err
 	}
-	return s.putOn(ctx, row.ID, key, r, size)
+	return s.putOnWithSeal(ctx, row.ID, key, r, size, seal)
 }
 
 // object identifies stored bytes and what they must hash to.

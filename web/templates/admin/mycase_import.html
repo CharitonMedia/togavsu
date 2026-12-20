@@ -1,0 +1,25 @@
+{{define "mycase_import.html"}}{{template "shell-top" .}}
+<p><a href="/admin?tab=migration">Migration import</a></p>
+{{with .Page}}
+<section class="card" aria-labelledby="mycase-result">
+<h2 id="mycase-result">Import result</h2>
+<p role="status">Matters created: {{.MattersCreated}}. Existing matters reused: {{.MattersReused}}. Documents filed: {{.FilesFiled}}. Already filed: {{.FilesAlreadyFiled}}. Skipped: {{.FilesSkipped}}.</p>
+{{if .Issues}}
+<table>
+<thead><tr><th scope="col">MyCase ID</th><th scope="col">Document</th><th scope="col">Reason</th></tr></thead>
+<tbody>{{range .Issues}}<tr><td>{{.CaseID}}</td><td>{{.File}}</td><td>{{.Reason}}</td></tr>{{end}}</tbody>
+</table>
+{{end}}
+</section>
+{{end}}
+<form class="card" method="post" action="/admin/portable-import/mycase" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="mycase-dataset">Dataset ID</label>
+<input id="mycase-dataset" name="source_dataset_id" required>
+<p class="hint">Use the same dataset ID for every ZIP from this MyCase export.</p>
+<label for="mycase-zip">MyCase ZIP</label>
+<input id="mycase-zip" name="archive" type="file" accept=".zip" required>
+<p class="hint">Put cases.csv at the ZIP root and documents in folders named by MyCase ID. For folders named by case title, include togavsu-case-folders.csv with the columns MyCase ID and Folder.</p>
+<button type="submit">Import matters and files</button>
+</form>
+{{template "shell-bottom" .}}{{end}}
