@@ -392,8 +392,9 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		assertHidden(t, preview, "unrecognized-source-text")
 	})
 	t.Run("missing rendition bytes require an exclusion", func(t *testing.T) {
+		const renditionPath = "documents/file-1/ver-1/renditions/rend-1"
 		renditionStreams := mapsClone(streams)
-		renditionStreams["file_renditions"] = jsonl(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"ver-1"}}`)
+		renditionStreams["file_renditions"] = jsonl(fmt.Sprintf(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"ver-1"},"size_bytes":%d,"sha256":%q}`, len(documentBody), fmt.Sprintf("%x", sum)))
 		options := archiveOptions{streams: renditionStreams, extra: map[string]string{path: documentBody}, completeness: "partial"}
 		preview := mustStage(t, NewStore(), buildArchive(t, options))
 		if !hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
@@ -403,6 +404,23 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		preview = mustStage(t, NewStore(), buildArchive(t, options))
 		if hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
 			t.Fatalf("excluded rendition bytes were treated as missing: %+v", preview.Findings)
+		}
+		options.exclusions = json.RawMessage(`[{"entity":"file_versions","id":"ver-1","reason":"unavailable"}]`)
+		options.extra = nil
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+			t.Fatalf("rendition did not inherit the version exclusion: %+v", preview.Findings)
+		}
+		options.extra = map[string]string{renditionPath: documentBody}
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+			t.Fatalf("excluded rendition bytes were accepted: %+v", preview.Findings)
+		}
+		options.exclusions = nil
+		options.extra = map[string]string{path: documentBody, renditionPath: documentBody + "x"}
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "checksum_mismatch", "file_renditions", "rend-1") {
+			t.Fatalf("inconsistent rendition bytes were accepted: %+v", preview.Findings)
 		}
 	})
 	t.Run("missing original on unsupported version", func(t *testing.T) {

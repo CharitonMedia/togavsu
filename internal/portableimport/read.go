@@ -82,6 +82,7 @@ type decoded struct {
 	currentRefProvided bool
 	versionNumber      *uint64
 	canonicalDoc       bool
+	quarantined        bool
 	paymentID          string
 	invoiceID          string
 	accountID          string
@@ -89,8 +90,15 @@ type decoded struct {
 	amount             string
 	partial            bool
 	member             string
+	rendition          *renditionMember
 	holdCode           string
 	holdMessage        string
+}
+
+type renditionMember struct {
+	Path string  `json:"member"`
+	SHA  string  `json:"sha256"`
+	Size *uint64 `json:"size_bytes"`
 }
 
 type depRef struct {
@@ -229,7 +237,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	if err := parsed.holdExcludedDocumentVersions(members); err != nil {
 		return parsedArchive{}, err
 	}
-	if err := parsed.checkHeldRenditionMembers(members); err != nil {
+	if err := parsed.checkHeldRenditionMembers(members, checksums); err != nil {
 		return parsedArchive{}, err
 	}
 	parsed.holdInconsistentDocumentVersions()
@@ -264,7 +272,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	return parsed, nil
 }
 
-func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File) error {
+func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, checksums map[string]string) error {
 	for id := range p.excludedRenditions {
 		if p.held[recordKey("file_renditions", id)] == nil {
 			return errors.New("document exclusion references a missing rendition")
@@ -285,9 +293,24 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File) 
 		}
 		path := "documents/" + version.fileID + "/" + versionID + "/renditions/" + row.sourceID
 		_, excluded := p.excludedRenditions[row.sourceID]
-		wantBytes := !p.excludeDocuments && !excluded
-		if (row.member != "" && row.member != path) || (members[path] != nil) != wantBytes {
+		_, parentExcluded := p.excludedVersions[versionID]
+		wantBytes := !p.excludeDocuments && !excluded && !parentExcluded && !version.quarantined
+		member := members[path]
+		meta := row.rendition
+		if meta == nil || (meta.Path != "" && meta.Path != path) || (member != nil) != wantBytes {
 			row.brokenRef = true
+			continue
+		}
+		if !wantBytes {
+			continue
+		}
+		if !validSHA256(meta.SHA) || meta.SHA != checksums[path] {
+			row.holdCode = "checksum_mismatch"
+			continue
+		}
+		if meta.Size == nil || *meta.Size != member.UncompressedSize64 {
+			row.holdCode = "size_mismatch"
+			continue
 		}
 		row.member = path
 	}
@@ -595,12 +618,22 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "file_versions":
 		required["file"] = "files"
 		canonical = canonicalVersionFields(fields)
+		row.quarantined = string(bytes.TrimSpace(fields["quarantined"])) == "true"
 	case "file_links":
 		required["from_file"], required["to_file"] = "files", "files"
 	case "file_renditions":
 		required["file_version"] = "file_versions"
-		if member, supplied := fields["member"]; supplied && json.Unmarshal(member, &row.member) != nil {
+		var meta renditionMember
+		shaErr := json.Unmarshal(fields["sha256"], &meta.SHA)
+		sizeErr := json.Unmarshal(fields["size_bytes"], &meta.Size)
+		var pathErr error
+		if raw, supplied := fields["member"]; supplied {
+			pathErr = json.Unmarshal(raw, &meta.Path)
+		}
+		if shaErr != nil || sizeErr != nil || pathErr != nil {
 			valid = false
+		} else {
+			row.rendition = &meta
 		}
 	case "folders":
 		if presentDocumentRef(fields["matter"]) {
@@ -645,8 +678,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	if row.entity == "file_versions" && len(row.deps) != 0 {
 		path, pathOK := documentPath(row.deps[0].id, row.sourceID)
 		_, excluded := p.excludedVersions[row.sourceID]
-		quarantined := string(bytes.TrimSpace(fields["quarantined"])) == "true"
-		if !pathOK || (members[path] == nil && !p.excludeDocuments && !excluded && !quarantined) {
+		if !pathOK || (members[path] == nil && !p.excludeDocuments && !excluded && !row.quarantined) {
 			valid = false
 		}
 	}
@@ -1643,6 +1675,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	if err != nil || body == nil {
 		return body, err
 	}
+	body.quarantined = row.Quarantined != nil && *row.Quarantined
 	if pathOK {
 		body.member = memberPath
 	}
@@ -1656,7 +1689,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		return body, nil
 	}
 	member := members[memberPath]
-	if row.Quarantined != nil && *row.Quarantined {
+	if body.quarantined {
 		body.holdCode = "withheld_required_reference"
 		body.holdMessage = "the file version is quarantined"
 		if member != nil {
