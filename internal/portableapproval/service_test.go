@@ -845,6 +845,18 @@ func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
 		t.Fatal("prior outcome was stored while the recorder was blocked")
 	}
 	blocked.block = false
+	cancelled, err := NewWithEvidence(fx.repo, fx.users, fx.contracts, blocked, func(context.Context, Selection) (func(), error) {
+		return nil, ErrUnavailable
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cancelled.Revalidate(ctx, fx.admin, sel); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("cancelled approval revalidation: %v", err)
+	}
+	if countField(t, fx, "approval_published") != 0 {
+		t.Fatal("cancelled upload recovered an approval publication")
+	}
 	stale, err := NewWithEvidence(fx.repo, fx.users, fx.contracts, blocked, func(context.Context, Selection) (func(), error) {
 		return nil, ErrStale
 	})

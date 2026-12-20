@@ -382,11 +382,15 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 	if sel.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
-	release, err := s.lockEvidence(ctx, sel)
-	if err != nil {
-		return Grant{}, err
+	release, evidenceErr := s.lockEvidence(ctx, sel)
+	if evidenceErr != nil && !errors.Is(evidenceErr, ErrStale) {
+		return Grant{}, evidenceErr
 	}
-	defer release()
+	if release != nil {
+		defer release()
+	}
+	// A stale selection can still finish the audit for an earlier write.
+	// A cancelled upload is unavailable and stops before recovery.
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return Grant{}, err
@@ -429,6 +433,9 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 	}
 	if !ok {
 		return Grant{}, Denial{Reason: ReasonUnverified}
+	}
+	if evidenceErr != nil {
+		return Grant{}, evidenceErr
 	}
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
