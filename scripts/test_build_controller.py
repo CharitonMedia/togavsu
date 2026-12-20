@@ -950,7 +950,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_location_normalization_preserves_defect_numbers_and_file_identity(self):
         first = [{"file": "api.go:12:3", "detail": "Wrong HTTP 401 (lines 12-14)"}]
-        moved = [{"file": "api.go#L40-L42", "detail": "Wrong HTTP 401 (line 40)"}]
+        moved = [{"file": "api.go#L40-L42", "detail": "Wrong HTTP 401 (lines 40\u201342)"}]
         self.assertEqual(review_problem(first), review_problem(moved))
         moved[0]["detail"] = "Wrong HTTP 403 (line 40)"
         self.assertNotEqual(review_problem(first), review_problem(moved))

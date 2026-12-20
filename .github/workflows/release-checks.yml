@@ -1,12 +1,14 @@
 name: Release checks
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   push:
     branches: [main, batch2]
     tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
+  pull-requests: read
 # Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
 concurrency:
   # A newer push to the same pull request replaces this run. Only a first attempt joins the
@@ -16,7 +18,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 jobs:
   scope:
-    uses: CharitonMedia/togavsu/.github/workflows/review-change-scope.yml@f60316a66ece1e2352588efdcc5ceaff17756b4b
+    uses: CharitonMedia/togavsu/.github/workflows/review-change-scope.yml@f218a4a9715d53717330f75d1aefaaa35f793ab2
 
   release-checks:
     needs: scope

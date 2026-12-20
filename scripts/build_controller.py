@@ -158,7 +158,7 @@ def review_problem(findings):
         detail = " ".join(finding.get("detail", "").split())
         if path:
             detail = re.sub(re.escape(path) + location + r"(?![\w:])", lambda _: path, detail)
-        detail = re.sub(r"\blines?\s+\d+(?::\d+)?(?:\s*[-â€“]\s*\d+(?::\d+)?)?\b",
+        detail = re.sub(r"\blines?\s+\d+(?::\d+)?(?:\s*[-–]\s*\d+(?::\d+)?)?\b",
             "line <location>", detail, flags=re.I)
         normalized.append({"file": path, "detail": detail})
     return {"review_findings": sorted(normalized, key=lambda f: json.dumps(f, sort_keys=True))}

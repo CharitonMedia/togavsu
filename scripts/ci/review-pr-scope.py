@@ -40,7 +40,7 @@ PRODUCT = set(b"""access audit billing calendar calsync core courtcal dashboard 
     pagelayout pdffont practice qrcode smtpsend storage testkit trust""".split())
 BACKUP = set(b"audit core db doctender files identity ledgerseal modules repository storage trust".split())
 API = set(b"access core identity marketplace modules practice".split())
-UI = set(b"core dashboard demo frame help pagelayout".split())
+UI = set(b"calsync core dashboard demo frame help pagelayout".split())
 RACE = set(b"access audit billing core db doctender files identity ledgerseal modules practice storage trust".split())
 SHARED = set(b"bootstrap domain egress fieldkey ledgerseal moduleproxy netpolicy repository settings supervisor".split())
 
@@ -73,7 +73,7 @@ def optional_suites(diff):
             if package in UI or path.endswith((b".html", b".css", b".js", b".tmpl", b".gohtml")):
                 selected.add("ui")
             if package in {b"editor", b"doctender"} or (
-                    package == b"core" and parts[-1].startswith((b"documents", b"editor", b"lawcraft"))):
+                    package == b"core" and parts[-1].startswith((b"documents", b"editor", b"lawcraft", b"module_card"))):
                 selected.add("image")
             if package == b"modules":
                 selected.add("release")
@@ -81,7 +81,8 @@ def optional_suites(diff):
                 selected.add("race")
         elif path.startswith(b"web/"):
             selected.add("ui")
-            if path.startswith(b"web/editor/"):
+            if path.startswith((b"web/editor/", b"web/templates/editor/", b"web/templates/files/",
+                                b"web/templates/doctender/", b"web/templates/billing/", b"web/templates/shell/")):
                 selected.add("image")
         elif path.startswith((b"api/", b"docs/api/")):
             selected.add("api")
