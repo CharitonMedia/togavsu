@@ -114,7 +114,7 @@ type Service struct {
 
 // SettleHistoricalApproval closes a restored intent without making its
 // historical outcome available to authorization.
-func SettleHistoricalApproval(ctx context.Context, recorder Recorder, intent, outcome string) error {
+func SettleHistoricalApproval(ctx context.Context, recorder any, intent, outcome string) error {
 	if ledger, ok := recorder.(interface {
 		SettleHistoricalApproval(context.Context, domain.ID, domain.ID) (bool, error)
 	}); ok {
