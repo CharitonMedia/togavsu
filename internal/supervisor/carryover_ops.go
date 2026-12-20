@@ -421,7 +421,13 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 		// Sets collected before these tables were classified as mirrors
 		// must also carry a receipt only with its contact.
 		switch it.Table {
-		case "core.portable_contact_provenance", "core.portable_contact_duplicate":
+		case "core.portable_contact_provenance":
+			it.History, it.Mirror = true, true
+			sourceKey := []string{"source_system", "dataset_id", "entity", "source_id"}
+			if it.Op == CarryAdded && carryHasAll(it.SavedColumns, sourceKey) {
+				it.KeyColumns = sourceKey
+			}
+		case "core.portable_contact_duplicate":
 			it.History, it.Mirror = true, true
 		}
 		e := carryEval{item: it, base: CarryPending}
@@ -511,13 +517,17 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 	return evals, nil
 }
 
+func portableContactReceipt(table string) bool {
+	return table == "core.portable_contact_provenance" || table == "core.portable_contact_duplicate"
+}
+
 // A saved source reservation is immutable. Force may replace a contact
 // edit, but it cannot redirect replay to another imported contact.
 func protectPortableContactReservations(evals []carryEval) {
 	blocked := make(map[string]bool)
 	for i := range evals {
 		e := &evals[i]
-		if e.item.Table != "core.portable_contact_provenance" {
+		if !portableContactReceipt(e.item.Table) {
 			continue
 		}
 		if e.status == CarryConflict || (e.item.Op != CarryAdded && e.status != CarryApplied) {
@@ -906,7 +916,7 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 		}
 	}
 	for _, item := range evals {
-		if item.item.Table != "core.portable_contact_provenance" && item.item.Table != "core.portable_contact_duplicate" {
+		if !portableContactReceipt(item.item.Table) {
 			continue
 		}
 		if records[carryHistoryOf(item.item)] && item.status != CarryApplied && !seen[item.item.Key] {
@@ -1089,6 +1099,20 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 				}
 				if v == ledgerID && d.item.Table == "core.trust_ledger" && !slices.Contains(out[d], e) {
 					out[d] = append(out[d], e)
+				}
+			}
+		}
+	}
+	for i := range evals {
+		it := evals[i].item
+		if it.Table != "core.portable_contact_duplicate" || it.Op != CarryAdded {
+			continue
+		}
+		original := carryRowVal(it.SavedColumns, it.Saved)("original_contact_id")
+		for _, copyContact := range added[carryHistoryOf(it)] {
+			for _, originalContact := range added[original] {
+				if copyContact != originalContact && !slices.Contains(out[copyContact], originalContact) {
+					out[copyContact] = append(out[copyContact], originalContact)
 				}
 			}
 		}

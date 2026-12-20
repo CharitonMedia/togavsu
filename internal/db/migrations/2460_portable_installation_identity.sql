@@ -13,16 +13,6 @@ CREATE TABLE portable_recovered_audit (
   audit_id TEXT PRIMARY KEY
 );
 
--- Older cores replayed the outgoing audit ledger without recording which
--- entries came from the backup. If one started a restore, this version
--- cannot distinguish those entries. Preserve the history but require fresh
--- staging and approval. The committed contact and document provenance stays.
-INSERT INTO portable_recovered_audit (audit_id)
-SELECT id FROM audit_log
-WHERE (entity LIKE 'portable!_import!_%' ESCAPE '!'
-       OR entity IN ('portable_contact_approval', 'portable_document_approval'))
-  AND EXISTS (SELECT 1 FROM audit_log WHERE entity = 'restore' AND field = 'started');
-
 -- A carried record or an older core can write under the former destination
 -- namespace while a newer core is running. Reserve each source ID across
 -- namespaces in this firm database, even before startup reconciles the identity.

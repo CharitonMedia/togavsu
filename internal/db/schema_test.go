@@ -1154,7 +1154,7 @@ func TestContactProvenanceMigrationAllocationAndUpgrade(t *testing.T) {
 	}
 }
 
-func TestPortableIdentityMigrationClassifiesAuditFromOlderRestore(t *testing.T) {
+func TestPortableIdentityMigrationDoesNotClassifyUnconfirmedRestore(t *testing.T) {
 	ctx := context.Background()
 	pool := openDB(t)
 	migrations, err := Embedded()
@@ -1184,8 +1184,8 @@ func TestPortableIdentityMigrationClassifiesAuditFromOlderRestore(t *testing.T) 
 	var recovered bool
 	if err := pool.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = 'outgoing-stage'
-	)`).Scan(&recovered); err != nil || !recovered {
-		t.Fatalf("old restore's audit remained active: classified=%t err=%v", recovered, err)
+	)`).Scan(&recovered); err != nil || recovered {
+		t.Fatalf("a restore start falsely classified active audit: classified=%t err=%v", recovered, err)
 	}
 }
 

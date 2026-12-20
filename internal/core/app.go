@@ -496,6 +496,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// review screen can approve eligible new contacts from that repository.
 	// Commit is a separate action for that stored approval. The database stores
 	// the destination identity so restores keep the same provenance namespace.
+	app.backups = newBackups(app, cfg, dataDir, now)
+	if err := app.backups.classifyLegacyPortableAudit(ctx); err != nil {
+		return fail(err)
+	}
 	staging, err := openDatabasePortableStaging(ctx, pool, dataDir, cfg.Key)
 	if err != nil {
 		return fail(err)
@@ -593,7 +597,6 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.providerURLs = cfg.ProviderURLs
-	app.backups = newBackups(app, cfg, dataDir, now)
 	app.routes()
 	files := cfg.HelpFiles
 	if files == nil {

@@ -108,8 +108,8 @@ func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 			`contact	copy-1	{"ID":"copy-1"}	m1`,
 			`contact	original-1	{"ID":"original-1"}	m1`,
 			`contact	other-1	{"ID":"other-1"}	m1`),
-		receiptTable: carryTable(receiptTable, []string{"job_id", "source_id"}, []string{"job_id", "source_id", "contact_id"},
-			"job-1\tsource-1\tcopy-1"),
+		receiptTable: carryTable(receiptTable, []string{"job_id", "source_id"}, []string{"job_id", "source_id", "contact_id", "original_contact_id"},
+			"job-1\tsource-1\tcopy-1\toriginal-1"),
 		provenanceTable: carryTable(provenanceTable, []string{"source_id"}, []string{"source_id", "contact_id"},
 			"source-1\toriginal-1"),
 	}
@@ -121,6 +121,15 @@ func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 		if !item.History {
 			contacts[item.RecordID] = &evals[i]
 		}
+	}
+	copyContact := contacts["copy-1"]
+	originalContact := contacts["original-1"]
+	if copyContact == nil || originalContact == nil {
+		t.Fatal("the selective carry-over set lost the original or copied contact")
+	}
+	needs := carryNeeds(evals)
+	if !slices.Contains(needs[copyContact], originalContact) {
+		t.Fatal("the copied contact can be selected without its original contact")
 	}
 	for id, table := range map[string]string{"copy-1": receiptTable, "original-1": provenanceTable, "other-1": ""} {
 		contact := contacts[id]
@@ -139,13 +148,15 @@ func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 }
 
 func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
-	items := []carryEval{
-		{item: CarryItem{Table: "core.practice_records", Kind: "contact", RecordID: "saved-contact"}, base: CarryPending, status: CarryPending},
-		{item: CarryItem{Table: "core.portable_contact_provenance", Op: CarryAdded, History: true, Mirror: true,
-			SavedColumns: []string{"contact_id"}, Saved: []string{"saved-contact"}}, base: CarryConflict, status: CarryConflict},
-	}
-	protectPortableContactReservations(items)
-	if items[0].status != CarryRefused || items[1].status != CarryRefused || carryReady(&items[0], true) || carryReady(&items[1], true) {
-		t.Fatal("force would carry an imported contact or replace its live source reservation")
+	for _, table := range []string{"core.portable_contact_provenance", "core.portable_contact_duplicate"} {
+		items := []carryEval{
+			{item: CarryItem{Table: "core.practice_records", Kind: "contact", RecordID: "saved-contact"}, base: CarryPending, status: CarryPending},
+			{item: CarryItem{Table: table, Op: CarryAdded, History: true, Mirror: true,
+				SavedColumns: []string{"contact_id"}, Saved: []string{"saved-contact"}}, base: CarryConflict, status: CarryConflict},
+		}
+		protectPortableContactReservations(items)
+		if items[0].status != CarryRefused || items[1].status != CarryRefused || carryReady(&items[0], true) || carryReady(&items[1], true) {
+			t.Fatalf("force would carry an imported contact or replace its live %s entry", table)
+		}
 	}
 }

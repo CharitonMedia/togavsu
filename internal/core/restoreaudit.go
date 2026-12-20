@@ -8,8 +8,10 @@ import (
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -252,6 +254,60 @@ func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 		return dir.Sync()
 	}
 	return nil
+}
+
+// classifyLegacyPortableAudit handles ledgers replayed by older cores that
+// did not record which entries came from the outgoing database. A restore
+// start audit alone cannot tell us whether the supervisor admitted the restore.
+func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
+	if b.secret == "" {
+		return nil
+	}
+	const marker = "legacy-portable-audit-classified"
+	var needed bool
+	err := b.app.Pool.QueryRowContext(ctx, `SELECT
+		EXISTS (SELECT 1 FROM core.audit_log WHERE entity = 'restore' AND field = 'started')
+		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1)`, marker).Scan(&needed)
+	if err != nil || !needed {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, domain.RestoreAuditStartupLimit)
+	defer cancel()
+	var history struct {
+		Restores []supRestore `json:"restores"`
+	}
+	if err := b.call(ctx, http.MethodGet, "/v1/restores", "", nil, &history); err != nil {
+		return fmt.Errorf("read restore history for portable audit upgrade: %w", err)
+	}
+	cutoff := legacyPortableAuditCutoff(history.Restores)
+	return audit.WithTx(ctx, b.app.Pool, func(ctx context.Context) error {
+		tx := audit.Tx(ctx, b.app.Pool)
+		var claimed string
+		err := tx.QueryRowContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+			VALUES ($1) ON CONFLICT DO NOTHING RETURNING audit_id`, marker).Scan(&claimed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil || cutoff.IsZero() {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+			SELECT id FROM core.audit_log WHERE created_at <= $1
+			AND (entity LIKE 'portable!_import!_%' ESCAPE '!'
+				OR entity IN ('portable_contact_approval', 'portable_document_approval'))
+			ON CONFLICT DO NOTHING`, domain.UnixMicroUTC(cutoff))
+		return err
+	})
+}
+
+func legacyPortableAuditCutoff(history []supRestore) time.Time {
+	var cutoff time.Time
+	for _, rec := range history {
+		if rec.Status == "completed" && rec.Started.After(cutoff) {
+			cutoff = rec.Started
+		}
+	}
+	return cutoff
 }
 
 // recoverRestoreAudit puts back every kept restore row the audit log lacks: the rows a
