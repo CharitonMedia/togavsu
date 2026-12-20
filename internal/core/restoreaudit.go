@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log"
 	"maps"
@@ -293,9 +294,8 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	var journalRows []string
 	journalStarts := make(map[domain.ID]journalStart)
-	var lastStart domain.ID
+	var lastStart, latestStart domain.ID
 	file, err := os.Open(b.restoreAuditPath())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -307,24 +307,20 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		}
 		scanner := bufio.NewScanner(file)
 		scanner.Buffer(make([]byte, 64*1024), 1<<20)
+		var line int
 		for scanner.Scan() {
+			line++
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			var row struct {
-				domain.AuditEntry
-				Sealed json.RawMessage
-			}
+			var row domain.AuditEntry
 			if json.Unmarshal(bytes.TrimSpace(scanner.Bytes()), &row) != nil || row.ID.IsZero() {
 				continue
 			}
-			if len(row.Sealed) != 0 || portableAuthorityAudit(row.Entity) {
-				journalRows = append(journalRows, string(row.ID))
-				if !lastStart.IsZero() {
-					span := journalStarts[lastStart]
-					span.through = len(journalRows)
-					journalStarts[lastStart] = span
-				}
+			if row.Entity != "restore" && !lastStart.IsZero() {
+				span := journalStarts[lastStart]
+				span.through = line
+				journalStarts[lastStart] = span
 			}
 			if row.Entity != "restore" {
 				continue
@@ -332,9 +328,13 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			lastStart = ""
 			_, inDatabase := events[row.ID]
 			if !inDatabase {
-				events[row.ID] = row.AuditEntry
+				events[row.ID] = row
 			}
-			if row.Field != "started" || row.OldValue == classifiedRestoreStart {
+			if row.Field != "started" {
+				continue
+			}
+			latestStart = row.ID
+			if row.OldValue == classifiedRestoreStart {
 				continue
 			}
 			if !inDatabase {
@@ -348,7 +348,7 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 				}
 			}
 			lastStart = row.ID
-			journalStarts[lastStart] = journalStart{before: len(journalRows), through: len(journalRows)}
+			journalStarts[lastStart] = journalStart{before: line, through: line}
 		}
 		if err := scanner.Err(); err != nil {
 			return err
@@ -364,17 +364,19 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		span := journalStarts[id]
 		replayEnd = max(replayEnd, span.before)
 		if inDatabase {
-			// After admission, the old core appended its drain snapshot.
-			// An interrupted replay that never inserted started can only
-			// have inserted the earlier prefix.
-			replayEnd = max(replayEnd, span.through)
+			// An admitted restore may have a final drain snapshot. If
+			// another restore starts later, the same interval can also
+			// contain its pre-start snapshot. A legacy journal has no
+			// boundary that would let us attribute that tail to the drain.
+			if id == latestStart {
+				replayEnd = max(replayEnd, span.through)
+			}
 			startedAt := domain.UnixMicroUTC(events[id].CreatedAt)
 			if !legacyCutoff.Valid || startedAt > legacyCutoff.Int64 {
 				legacyCutoff = sql.NullInt64{Int64: startedAt, Valid: true}
 			}
 		}
 	}
-	legacyReplay := journalRows[:replayEnd]
 	if len(classify) == 0 {
 		return nil
 	}
@@ -396,15 +398,51 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		if !claimed {
 			return nil
 		}
-		// A journal rebuilt from restore events alone can omit older rows.
-		// Use the recorded start as the fallback boundary and leave decisions
-		// made later active unless the earlier journal already contains them.
-		_, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
-			SELECT id FROM core.audit_log WHERE (id = ANY($1::text[]) OR created_at <= $2::bigint)
-			AND (entity LIKE 'portable!_import!_%' ESCAPE '!'
-			OR entity IN ('portable_contact_approval', 'portable_document_approval')) ON CONFLICT DO NOTHING`, legacyReplay, legacyCutoff)
-		return err
+		if legacyCutoff.Valid {
+			// A rebuilt journal can be missing older portable decisions.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+				SELECT id FROM core.audit_log WHERE created_at <= $1
+				AND (entity LIKE 'portable!_import!_%' ESCAPE '!'
+				OR entity IN ('portable_contact_approval', 'portable_document_approval')) ON CONFLICT DO NOTHING`, legacyCutoff.Int64); err != nil {
+				return err
+			}
+		}
+		if file != nil {
+			return b.classifyLegacyJournalPrefix(ctx, tx, file, replayEnd)
+		}
+		return nil
 	})
+}
+
+// Stream just the implicated prefix after claiming a legacy start. A normal
+// restart reads restore events only and retains no journal-sized list of IDs.
+func (b *backups) classifyLegacyJournalPrefix(ctx context.Context, tx *sql.Tx, file *os.File, end int) error {
+	const journalStartOffset = int64(0)
+	if _, err := file.Seek(journalStartOffset, io.SeekStart); err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64*1024), 1<<20)
+	for range end {
+		if !scanner.Scan() {
+			return scanner.Err()
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		row, err := b.decodeAuditRow(scanner.Bytes())
+		if err != nil {
+			return err
+		}
+		if row.ID.IsZero() || !portableAuthorityAudit(row.Entity) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+			SELECT id FROM core.audit_log WHERE id = $1 AND entity = $2 ON CONFLICT DO NOTHING`, row.ID, row.Entity); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // A refusal can close the preceding start for the same backup and actor.
