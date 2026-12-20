@@ -427,6 +427,11 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			if it.Op == CarryAdded && carryHasAll(it.SavedColumns, sourceKey) {
 				it.KeyColumns = sourceKey
 			}
+		case "core.portable_document_provenance":
+			sourceKey := []string{"source_system", "dataset_id", "source_file_id"}
+			if it.Op == CarryAdded && carryHasAll(it.SavedColumns, sourceKey) {
+				it.KeyColumns = sourceKey
+			}
 		case "core.portable_contact_duplicate":
 			it.History, it.Mirror = true, true
 		}
@@ -521,20 +526,24 @@ func portableContactReceipt(table string) bool {
 	return table == "core.portable_contact_provenance" || table == "core.portable_contact_duplicate"
 }
 
+func portableImportReservation(table string) bool {
+	return portableContactReceipt(table) || table == "core.portable_document_provenance"
+}
+
 // A saved source reservation is immutable. Force may replace a contact
 // edit, but it cannot redirect replay to another imported contact.
 func protectPortableContactReservations(evals []carryEval) {
 	blocked := make(map[string]bool)
 	for i := range evals {
 		e := &evals[i]
-		if !portableContactReceipt(e.item.Table) {
+		if !portableImportReservation(e.item.Table) {
 			continue
 		}
 		if e.status == CarryConflict || (e.item.Op != CarryAdded && e.status != CarryApplied) {
 			e.base, e.status = CarryRefused, CarryRefused
 			e.reason = "The restored database already has a different portable import reservation."
 		}
-		if e.status != CarryApplied && e.status != CarryPending {
+		if portableContactReceipt(e.item.Table) && e.status != CarryApplied && e.status != CarryPending {
 			blocked[carryHistoryOf(e.item)] = true
 		}
 	}

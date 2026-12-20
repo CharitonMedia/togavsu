@@ -304,8 +304,10 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 func legacyPortableAuditCutoff(history []supRestore) time.Time {
 	var cutoff time.Time
 	for _, rec := range history {
-		if rec.Status == "completed" && rec.Started.After(cutoff) {
-			cutoff = rec.Started
+		// The previous core drains writers after Started and can capture
+		// their final audit rows before the restore completes.
+		if rec.Status == "completed" && rec.Finished.After(cutoff) {
+			cutoff = rec.Finished
 		}
 	}
 	return cutoff

@@ -13,6 +13,12 @@ CREATE TABLE portable_recovered_audit (
   audit_id TEXT PRIMARY KEY
 );
 
+-- Databases with no legacy restore history already use classified audit
+-- recovery. Include the marker in backups even before their first restore.
+INSERT INTO portable_recovered_audit (audit_id)
+SELECT 'legacy-portable-audit-classified'
+WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE entity = 'restore' AND field = 'started');
+
 -- A carried record or an older core can write under the former destination
 -- namespace while a newer core is running. Reserve each source ID across
 -- namespaces in this firm database, even before startup reconciles the identity.
