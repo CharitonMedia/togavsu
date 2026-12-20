@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -116,6 +118,7 @@ type Repository struct {
 	// abandonDocument records a terminal audit row for a pending document
 	// approval before that seal is discarded. A nil hook keeps the seal.
 	abandonDocument func(context.Context, Scope, DocumentApproval) error
+	abandonContact  func(context.Context, ContactApproval) error
 }
 
 type durableBody struct {
@@ -144,6 +147,45 @@ type diskStamp struct {
 // and keeps a copy of the 32-byte core field key. The caller owns the
 // durability of that parent. An invalid key fails before creating dir.
 func OpenRepository(dir string, key []byte) (*Repository, error) {
+	return openRepository(dir, key, "")
+}
+
+// OpenRepositoryWithInstallationID uses the destination identity restored with
+// the database. Preview files on the data volume are scoped to that identity.
+func OpenRepositoryWithInstallationID(dir string, key []byte, id string) (*Repository, error) {
+	if !ValidInstallationID(id) {
+		return nil, errors.New("portable import installation identity is invalid")
+	}
+	return openRepository(dir, key, id)
+}
+
+// OpenLegacyRepository opens staging under an existing volume identity.
+// A volume without an identity returns os.ErrNotExist without creating one.
+func OpenLegacyRepository(dir string, key []byte) (*Repository, error) {
+	if len(key) != sha256.Size {
+		return nil, ErrKeyUnavailable
+	}
+	if dir == "" {
+		return nil, errors.New("portable import staging directory is required")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, fileInstallID))
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseInstallID(raw)
+	if err != nil {
+		return nil, err
+	}
+	return openRepository(dir, key, id)
+}
+
+// ValidInstallationID accepts generated identities and legacy document provenance tokens.
+func ValidInstallationID(id string) bool {
+	return id != "" && id != "." && id != ".." && len(id) <= 1<<8-1 && utf8.ValidString(id) &&
+		!strings.ContainsAny(id, `/\`) && strings.IndexFunc(id, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) < int(0)
+}
+
+func openRepository(dir string, key []byte, id string) (*Repository, error) {
 	if len(key) != sha256.Size {
 		return nil, ErrKeyUnavailable
 	}
@@ -161,17 +203,26 @@ func OpenRepository(dir string, key []byte) (*Repository, error) {
 		return nil, err
 	}
 	repo := &Repository{root: dir, key: append([]byte(nil), key...), now: time.Now}
-	id, err := loadInstallID(dir)
-	if err != nil {
-		return nil, err
+	if id == "" {
+		var err error
+		id, err = loadInstallID(dir)
+		if err != nil {
+			return nil, err
+		}
 	}
 	repo.installID = id
 	return repo, nil
 }
 
+// WithInstallationID opens another namespace on the same staging volume.
+func (r *Repository) WithInstallationID(id string) (*Repository, error) {
+	if err := r.available(); err != nil {
+		return nil, err
+	}
+	return OpenRepositoryWithInstallationID(r.root, r.key, id)
+}
+
 // InstallationID is the stable destination identity for this repository.
-// It is created once under the repository directory and does not change when
-// a firm display name changes. Two repositories receive different ids.
 func (r *Repository) InstallationID() string {
 	if r == nil {
 		return ""
@@ -200,7 +251,7 @@ func loadInstallID(root string) (string, error) {
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	id, err := newInstallID()
+	id, err := NewInstallationID()
 	if err != nil {
 		return "", err
 	}
@@ -229,7 +280,8 @@ func loadInstallID(root string) (string, error) {
 	return id, nil
 }
 
-func newInstallID() (string, error) {
+// NewInstallationID generates an opaque destination namespace.
+func NewInstallationID() (string, error) {
 	buf := make([]byte, sha256.Size>>1)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
@@ -237,13 +289,16 @@ func newInstallID() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
+// ErrInvalidLegacyInstallationID identifies a malformed staging identity file.
+var ErrInvalidLegacyInstallationID = errors.New("portable import installation identity is invalid")
+
 func parseInstallID(raw []byte) (string, error) {
 	id := strings.TrimSuffix(string(raw), "\n")
 	if len(id) != hex.EncodedLen(sha256.Size>>1) || strings.TrimSpace(id) != id {
-		return "", errors.New("portable import installation identity is invalid")
+		return "", ErrInvalidLegacyInstallationID
 	}
 	if _, err := hex.DecodeString(id); err != nil {
-		return "", errors.New("portable import installation identity is invalid")
+		return "", ErrInvalidLegacyInstallationID
 	}
 	return id, nil
 }
@@ -407,16 +462,22 @@ func (r *Repository) Projection(ctx context.Context, scope Scope, entity, source
 // A repeated call succeeds. Later Stage and Resume fail closed until Cleanup
 // removes the marker.
 func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
-	return r.cancel(ctx, scope, true)
+	return r.cancel(ctx, scope, true, nil, nil)
+}
+
+// CancelWithApprovalHistory verifies stored approval intents against the
+// active audit history before removing their seals.
+func (r *Repository) CancelWithApprovalHistory(ctx context.Context, scope Scope, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) error {
+	return r.cancel(ctx, scope, true, resolved, noOutstanding)
 }
 
 // CancelIfPresent removes a failed upload's staged data without creating a
 // cancellation marker for an upload that never reached the repository.
 func (r *Repository) CancelIfPresent(ctx context.Context, scope Scope) error {
-	return r.cancel(ctx, scope, false)
+	return r.cancel(ctx, scope, false, nil, nil)
 }
 
-func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error {
+func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -438,16 +499,31 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 		return err
 	}
 	dir := r.scopePath(scope)
-	if err := checkContactApprovalRemoval(dir); err != nil {
+	blocked, err := r.keepUnauditedApproval(ctx, dir, scope, resolved, noOutstanding)
+	if err != nil {
 		return err
 	}
-	if err := checkDocumentApprovalRemoval(dir); err != nil {
-		return err
+	if blocked {
+		if err := checkContactApprovalRemoval(dir); err != nil {
+			return err
+		}
+		if err := checkDocumentApprovalRemoval(dir); err != nil {
+			return err
+		}
+		return ErrApprovalAuditPending
 	}
-	if err := r.abandonDocumentPendingLocked(ctx, scope); err != nil {
+	if err := r.abandonDocumentPendingLocked(ctx, scope, resolved); err != nil {
 		return err
 	}
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
+		return err
+	}
+	// Retain the digest source until both dependent approval seals are
+	// removed so an interrupted cancellation can verify them again.
+	if err := r.removeContactApprovals(dir); err != nil {
+		return err
+	}
+	if err := r.removeDocumentApprovals(dir); err != nil {
 		return err
 	}
 	for _, name := range []string{filePublished, filePending, fileMeta, fileBinding, fileBindingPending,
@@ -456,12 +532,6 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
 			return err
 		}
-	}
-	if err := r.removeContactApprovals(dir); err != nil {
-		return err
-	}
-	if err := r.removeDocumentApprovals(dir); err != nil {
-		return err
 	}
 	return persistDir(dir)
 }
@@ -475,12 +545,33 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 // this removes. Registration drops the lifecycle lock after it holds the
 // evidence lock, so the lifecycle lock alone does not exclude that writer.
 func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResult, error) {
+	return r.CleanupHistorical(ctx, cutoff, nil, nil, nil)
+}
+
+// CleanupDirectory enforces retention on an existing volume while its import
+// identity is unavailable. It does not create an installation identity.
+func CleanupDirectory(ctx context.Context, dir string, key []byte, cutoff time.Time, noOutstanding func(context.Context) (bool, error)) (CleanupResult, error) {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return CleanupResult{}, nil
+	} else if err != nil {
+		return CleanupResult{}, err
+	}
+	return (&Repository{root: filepath.Clean(dir), key: key}).CleanupHistorical(ctx, cutoff, nil, nil, noOutstanding)
+}
+
+// CleanupHistorical can expire a seal when its intent has no active audit or
+// the active ledger contains its publication outcome.
+func (r *Repository) CleanupHistorical(ctx context.Context, cutoff time.Time, scopes []Scope, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) (CleanupResult, error) {
 	var result CleanupResult
 	if err := r.available(); err != nil {
 		return result, err
 	}
 	if err := ctx.Err(); err != nil {
 		return result, err
+	}
+	historical := make(map[string]Scope, len(scopes))
+	for _, scope := range scopes {
+		historical[scopeDigest(scope)] = scope
 	}
 	unlock, err := lockDir(r.root)
 	if err != nil {
@@ -507,7 +598,7 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 		if err != nil {
 			return result, err
 		}
-		job, partial, cleanErr := r.cleanupDir(ctx, dir, cutoff)
+		job, partial, cleanErr := r.cleanupDir(ctx, dir, cutoff, historical[entry.Name()], resolved, noOutstanding)
 		release()
 		if cleanErr != nil {
 			return result, cleanErr
@@ -689,6 +780,29 @@ func (r *Repository) scopeLockPath(scope Scope) string {
 	return filepath.Join(r.root, scopeLockDir, scopeDigest(scope))
 }
 
+// HasUploadHistory checks for a retained upload lock. A preview lookup cannot
+// create it. The caller must independently verify the job's audit history.
+func (r *Repository) HasUploadHistory(scope Scope) (bool, error) {
+	if err := r.available(); err != nil {
+		return false, err
+	}
+	if err := checkScope(scope); err != nil {
+		return false, err
+	}
+	info, err := os.Lstat(r.uploadLockPath(scope))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular(), nil
+}
+
+func (r *Repository) uploadLockPath(scope Scope) string {
+	return filepath.Join(r.root, scopeLockDir, "upload-"+scopeDigest(scope))
+}
+
 // ExclusionBusy reports whether the scope exclusion is already held. A busy
 // result does not take the lock. Callers use it to see that a commit still
 // holds the exclusion.
@@ -745,7 +859,7 @@ func (r *Repository) LockUpload(ctx context.Context, scope Scope) (func(), error
 	if err := mkdirDurable(locks, r.root); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(locks, "upload-"+scopeDigest(scope))
+	path := r.uploadLockPath(scope)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, fsModeFile)
 	if err != nil {
 		return nil, err
@@ -1132,40 +1246,25 @@ func scopeDirName(name string) bool {
 	return err == nil
 }
 
-func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time) (bool, bool, error) {
-	if err := checkContactApprovalRemoval(dir); errors.Is(err, ErrApprovalAuditPending) {
-		return false, false, nil
-	} else if err != nil {
-		return false, false, err
+func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time, historical Scope, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) (bool, bool, error) {
+	at, published := markerTime(dir)
+	if !published {
+		at, published = publishedTime(dir)
 	}
-	if err := checkDocumentApprovalRemoval(dir); errors.Is(err, ErrDocumentApprovalAuditPending) {
-		return false, false, nil
-	} else if err != nil {
-		return false, false, err
-	}
-	if at, ok := markerTime(dir); ok {
-		if at.Before(cutoff) {
-			if err := r.releaseExpiredDocumentPending(ctx, dir); err != nil {
-				if errors.Is(err, ErrDocumentApprovalIntentPending) {
-					return false, false, nil
-				}
-				return false, false, err
-			}
-			if err := removeScopeDir(dir); err != nil {
-				return false, false, err
-			}
-			return true, false, nil
+	if !published || at.Before(cutoff) {
+		if blocked, err := r.keepUnauditedApproval(ctx, dir, historical, resolved, noOutstanding); err != nil || blocked {
+			return false, false, err
 		}
-		removed, err := removeStaleScratch(dir, cutoff)
-		return false, removed, err
 	}
-	if at, ok := publishedTime(dir); ok {
+	if published {
 		if at.Before(cutoff) {
-			if err := r.releaseExpiredDocumentPending(ctx, dir); err != nil {
-				if errors.Is(err, ErrDocumentApprovalIntentPending) {
-					return false, false, nil
+			if err := r.releaseExpiredDocumentPending(ctx, dir, resolved); err != nil {
+				if !errors.Is(err, ErrDocumentApprovalIntentPending) {
+					return false, false, err
 				}
-				return false, false, err
+				if blocked, err := preserveUnknownApproval(ctx, noOutstanding); err != nil || blocked {
+					return false, false, err
+				}
 			}
 			if err := removeScopeDir(dir); err != nil {
 				return false, false, err
@@ -1192,6 +1291,125 @@ func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Tim
 		}
 	}
 	return false, true, nil
+}
+
+func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scope Scope, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) (bool, error) {
+	contact := checkContactApprovalRemoval(dir)
+	document := checkDocumentApprovalRemoval(dir)
+	if contact != nil && !errors.Is(contact, ErrApprovalAuditPending) {
+		return false, contact
+	}
+	if document != nil && !errors.Is(document, ErrDocumentApprovalAuditPending) {
+		return false, document
+	}
+	hasContact, hasDocument := contact != nil, document != nil
+	var hasPendingContact, hasPendingDocument bool
+	if resolved != nil || noOutstanding != nil {
+		var err error
+		hasContact, err = publishedApprovalExists(dir, fileContactApproval)
+		if err != nil {
+			return false, err
+		}
+		hasDocument, err = publishedApprovalExists(dir, fileDocumentApproval)
+		if err != nil {
+			return false, err
+		}
+		hasPendingContact, err = publishedApprovalExists(dir, fileContactApprovalPending)
+		if err != nil {
+			return false, err
+		}
+	}
+	if noOutstanding != nil {
+		var err error
+		hasPendingDocument, err = publishedApprovalExists(dir, fileDocumentApprovalPending)
+		if err != nil {
+			return false, err
+		}
+	}
+	if r.abandonContact != nil && resolved == nil && noOutstanding == nil {
+		var err error
+		hasPendingContact, err = publishedApprovalExists(dir, fileContactApprovalPending)
+		if err != nil {
+			return false, err
+		}
+	}
+	if !hasContact && !hasDocument && !hasPendingContact && !hasPendingDocument {
+		return false, nil
+	}
+	if scope.Owner == "" || resolved == nil && (hasContact || hasDocument || r.abandonContact == nil) {
+		return preserveUnknownApproval(ctx, noOutstanding)
+	}
+	body, ok, err := r.publishedBody(scope)
+	if errors.Is(err, ErrCorrupt) || errors.Is(err, ErrKeyUnavailable) || errors.Is(err, ErrScope) {
+		return preserveUnknownApproval(ctx, noOutstanding)
+	}
+	if err != nil {
+		return true, err
+	}
+	if !ok {
+		return preserveUnknownApproval(ctx, noOutstanding)
+	}
+	for _, file := range []struct {
+		name  string
+		found bool
+	}{{fileContactApproval, hasContact}, {fileContactApprovalPending, hasPendingContact}} {
+		if !file.found {
+			continue
+		}
+		seal, found, err := r.readContactApproval(scope, body.SnapshotDigest, file.name)
+		if errors.Is(err, ErrCorrupt) {
+			return preserveUnknownApproval(ctx, noOutstanding)
+		}
+		if err != nil || !found {
+			return true, err
+		}
+		if resolved != nil {
+			allowed, err := resolved(ctx, seal.IntentAuditID, seal.OutcomeAuditID)
+			if err != nil {
+				return true, err
+			}
+			if allowed {
+				continue
+			}
+		}
+		if file.name != fileContactApprovalPending || r.abandonContact == nil {
+			return true, nil
+		}
+		if err := r.abandonContact(ctx, seal); err != nil {
+			return true, err
+		}
+	}
+	if hasDocument {
+		seal, found, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApproval)
+		if errors.Is(err, ErrCorrupt) {
+			return preserveUnknownApproval(ctx, noOutstanding)
+		}
+		if err != nil || !found {
+			return true, err
+		}
+		if allowed, err := resolved(ctx, seal.IntentAuditID, seal.OutcomeAuditID); err != nil || !allowed {
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+func publishedApprovalExists(dir, name string) (bool, error) {
+	_, err := os.Stat(filepath.Join(dir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// An unreadable or unidentifiable seal can expire once the active ledger
+// establishes that there are no unresolved approval intents anywhere.
+func preserveUnknownApproval(ctx context.Context, noOutstanding func(context.Context) (bool, error)) (bool, error) {
+	if noOutstanding == nil {
+		return true, nil
+	}
+	clear, err := noOutstanding(ctx)
+	return !clear, err
 }
 
 func removeScopeDir(dir string) error {

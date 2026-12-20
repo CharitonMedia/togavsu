@@ -50,6 +50,29 @@ type record struct {
 	del  bool
 }
 
+// Ordinary practice mutations update Memory before they commit. Approval
+// needs the persisted definitions so it cannot observe a pending retirement.
+func (d *Durable) committedFields(ctx context.Context) ([]FieldDef, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT body FROM practice_records WHERE kind = 'field'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var defs []FieldDef
+	for rows.Next() {
+		var raw []byte
+		var def FieldDef
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &def); err != nil {
+			return nil, err
+		}
+		defs = append(defs, def)
+	}
+	return defs, rows.Err()
+}
+
 func put(kind string, id domain.ID, body any) record {
 	return record{kind: kind, id: string(id), body: body}
 }

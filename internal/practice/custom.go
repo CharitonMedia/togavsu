@@ -380,7 +380,7 @@ func (s *Service) requireCustom(ctx context.Context, p domain.Principal, recordT
 		}
 	}
 	for _, def := range s.db.Fields() {
-		if def.RecordType != recordType || def.Retired || !def.Required || !fieldApplies(def, area) {
+		if !requiredCustomField(def, recordType, area) {
 			continue
 		}
 		val, ok := provided[def.ID]
@@ -393,6 +393,33 @@ func (s *Service) requireCustom(ctx context.Context, p domain.Principal, recordT
 	}
 	_ = ctx
 	return nil
+}
+
+// PortableContactNeedsCustomFields reports whether a new contact needs custom
+// values before the portable writer can create it.
+func (s *Service) PortableContactNeedsCustomFields(ctx context.Context) (bool, error) {
+	var defs []FieldDef
+	if store, ok := s.db.(interface {
+		committedFields(context.Context) ([]FieldDef, error)
+	}); ok {
+		var err error
+		defs, err = store.committedFields(ctx)
+		if err != nil {
+			return false, err
+		}
+	} else {
+		defs = s.db.Fields()
+	}
+	for _, def := range defs {
+		if requiredCustomField(def, RecordContact, "") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func requiredCustomField(def FieldDef, recordType string, area domain.ID) bool {
+	return def.RecordType == recordType && !def.Retired && def.Required && fieldApplies(def, area)
 }
 
 func (s *Service) shownFields(ctx context.Context, p domain.Principal, recordType string, recordID, area domain.ID) ([]ShownField, error) {

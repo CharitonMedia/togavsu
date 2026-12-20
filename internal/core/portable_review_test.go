@@ -49,6 +49,25 @@ const (
 	reviewGarbage   = "NOT-A-ZIP-SECRET-PAYLOAD-8841"
 )
 
+func TestEvidenceHistoryFollowsPublishedPredecessors(t *testing.T) {
+	history := evidenceHistory{previous: map[string][]string{
+		"revision A": nil,
+		"revision C": {"revision A"},
+		"revision B": nil,
+	}}
+	if !history.stale("revision A") || !history.stale("revision B") || !history.stale("revision C") {
+		t.Fatal("a fork must not authorize any already published revision")
+	}
+	delete(history.previous, "revision A")
+	if !history.stale("revision A") {
+		t.Fatal("a missing publication cannot erase a recorded supersession")
+	}
+	history.previous["revision D"] = []string{"revision C", "revision B"}
+	if history.stale("revision D") || !history.stale("revision C") || !history.stale("revision B") {
+		t.Fatal("the new publication must supersede both branches")
+	}
+}
+
 func TestPublicReviewOmitsProtectedAggregates(t *testing.T) {
 	preview := portableimport.Preview{
 		ClaimedSourceSystem: reviewSystem, ClaimedSourceDatasetID: reviewDataset, ExportID: reviewExportID,
