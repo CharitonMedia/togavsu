@@ -1,6 +1,5 @@
 import importlib.util
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -71,29 +70,35 @@ class ReviewScopeTests(unittest.TestCase):
             with self.subTest(diff=diff):
                 self.assertFalse(scope.review_only(diff))
 
-    def test_default_routing_succeeds_and_release_final_keeps_full_tests(self):
+    def test_exact_scope_merges_applicable_suites(self):
+        diff = change(b"internal/files/import.go") + change(b"web/templates/import.html")
+        self.assertEqual(scope.optional_suites(diff), {"backup", "ui", "race"})
+        self.assertEqual(scope.optional_suites(change(b"internal/core/portable_http.go")),
+                         {"backup", "api", "ui", "race"})
+        self.assertEqual(scope.optional_suites(change(b"api/openapi/v1/openapi.json")), {"api"})
+
+    def test_uncertain_changes_have_full_coverage(self):
+        for diff in (b"", b"incomplete", change(b"internal/newpackage/api.go"),
+                     change(b"internal/settings/settings.go"), change(b"go.mod"),
+                     change(b".github/workflows/product-ci.yml"),
+                     change(b"internal/files/link.go", new_mode=b"120000")):
+            with self.subTest(diff=diff):
+                self.assertEqual(scope.optional_suites(diff), scope.OPTIONAL)
+
+    def test_routing_uses_verified_base_policy_on_any_pr_base(self):
         workflow = (ROOT / ".github/workflows/review-change-scope.yml").read_text()
-        job, steps = workflow.split("  classify:\n", 1)[1].split("    steps:\n", 1)
-        self.assertNotIn("if:", job)
-        default_step = steps.split("      - uses:", 1)[0]
-        self.assertIn("Default to full tests", default_step)
-        self.assertIn("run: echo", default_step)
-        self.assertNotIn("if:", default_step)
-        self.assertIn("!startsWith(github.head_ref, 'claude/togavsu-release-final-')", steps)
-        self.assertNotIn("labels", workflow)
+        self.assertNotIn("github.base_ref ==", workflow)
+        self.assertIn('git rev-parse HEAD^1', workflow)
+        self.assertIn('git rev-parse HEAD^2', workflow)
+        self.assertIn('git show "$BASE_SHA:scripts/ci/review-pr-scope.py"', workflow)
+        self.assertIn("!startsWith(github.head_ref, 'claude/togavsu-release-')", workflow)
+        self.assertIn(".report_path == null", workflow)
 
-    def test_product_jobs_use_a_pinned_routing_workflow(self):
-        workflow = (ROOT / ".github/workflows/product-ci.yml").read_text()
-        jobs = re.split(r"(?m)(?=^  [a-z][a-z0-9-]+:\n)", workflow.split("jobs:\n", 1)[1])
-        scope_job, *test_jobs = filter(None, jobs)
-        self.assertRegex(scope_job, r"(?m)^    uses: CharitonMedia/togavsu/\.github/workflows/review-change-scope\.yml@[a-f0-9]{40}$")
-        self.assertTrue(test_jobs)
-        for job in test_jobs:
-            self.assertIn("needs.scope.outputs.review_only != 'true'", job)
-            self.assertRegex(job, r"(?m)^    needs: (scope|\[scope, )")
-
-    def test_release_checks_still_run_for_every_pull_request(self):
-        workflow = (ROOT / ".github/workflows/release-checks.yml").read_text()
-        self.assertIn("  pull_request:\n    branches: [batch2, main]", workflow)
-        job = workflow.split("  release-checks:\n", 1)[1].split("    steps:\n", 1)[0]
-        self.assertNotRegex(job, r"(?m)^    (if|needs):")
+    def test_product_and_release_use_the_same_routing(self):
+        for name in ("product-ci", "release-checks"):
+            workflow = (ROOT / f".github/workflows/{name}.yml").read_text()
+            self.assertIn("  pull_request:\n", workflow)
+            self.assertIn("uses: ./.github/workflows/review-change-scope.yml", workflow)
+        release = (ROOT / ".github/workflows/release-checks.yml").read_text()
+        self.assertIn("contains(needs.scope.outputs.skip, ',release,')", release)
+        self.assertIn("sh scripts/ci/test-sign-release.sh", release)

@@ -1430,8 +1430,13 @@ func testDocTenderCorpus(t *testing.T) {
 	}
 
 	// --- AC-044: 120 scanned pages, a failure injected at page 49 resumes at page 49 ---
-	prov.FailOCR("PAGE 49 OF 120", 2)
-	scan := str(t, d.upload(d.staff, matter, "exhibit-scan.pdf", "application/pdf", ScannedPDF(120), nil), "id")
+	pageCount, failedPage := 120, 49
+	if testing.Short() {
+		pageCount, failedPage = 12, 5
+	}
+	failedPageText := fmt.Sprintf("PAGE %d OF %d", failedPage, pageCount)
+	prov.FailOCR(failedPageText, 2)
+	scan := str(t, d.upload(d.staff, matter, "exhibit-scan.pdf", "application/pdf", ScannedPDF(pageCount), nil), "id")
 	d.drain()
 	units := d.unitRows(scan)
 	var pages []map[string]any
@@ -1440,20 +1445,20 @@ func testDocTenderCorpus(t *testing.T) {
 			pages = append(pages, u)
 		}
 	}
-	if len(pages) != 120 {
-		t.Fatalf("%d page units, want 120", len(pages))
+	if len(pages) != pageCount {
+		t.Fatalf("%d page units, want %d", len(pages), pageCount)
 	}
-	for _, u := range pages[:48] {
+	for _, u := range pages[:failedPage-1] {
 		if u["status"] != "passed" || u["attempts"] != 1 {
 			t.Fatalf("%v before the failure", u)
 		}
 	}
-	if pages[48]["status"] != "pending" || pages[48]["attempts"] != 1 {
-		t.Fatalf("page 49 after the first injected failure: %v", pages[48])
+	if pages[failedPage-1]["status"] != "pending" || pages[failedPage-1]["attempts"] != 1 {
+		t.Fatalf("page %d after the first injected failure: %v", failedPage, pages[failedPage-1])
 	}
-	for _, u := range pages[49:] {
+	for _, u := range pages[failedPage:] {
 		if u["attempts"] != 0 {
-			t.Fatalf("%v started before page 49 passed", u["unit"])
+			t.Fatalf("%v started before page %d passed", u["unit"], failedPage)
 		}
 	}
 	readsBefore := len(prov.OCRReads())
@@ -1461,18 +1466,18 @@ func testDocTenderCorpus(t *testing.T) {
 	// the third reads page 49.
 	clk.advance(2 * time.Minute)
 	d.drain()
-	if u := d.unitRows(scan)[48]; u["status"] != "pending" || u["attempts"] != 2 {
-		t.Fatalf("page 49 after the injected failures: %v", u)
+	if u := d.unitRows(scan)[failedPage-1]; u["status"] != "pending" || u["attempts"] != 2 {
+		t.Fatalf("page %d after the injected failures: %v", failedPage, u)
 	}
 	clk.advance(15 * time.Minute)
 	d.drain()
 	after := prov.OCRReads()[readsBefore:]
-	if len(after) == 0 || !strings.Contains(after[0], "PAGE 49 OF 120") {
-		t.Fatalf("the resumed job read %q first, want page 49", after[:min(1, len(after))])
+	if len(after) == 0 || !strings.Contains(after[0], failedPageText) {
+		t.Fatalf("the resumed job read %q first, want page %d", after[:min(1, len(after))], failedPage)
 	}
 	for _, r := range after {
-		for k := 1; k <= 48; k++ {
-			if strings.Contains(r, fmt.Sprintf("PAGE %d OF 120\n", k)) {
+		for k := 1; k < failedPage; k++ {
+			if strings.Contains(r, fmt.Sprintf("PAGE %d OF %d\n", k, pageCount)) {
 				t.Fatalf("page %d was read again after the resume", k)
 			}
 		}
@@ -1487,13 +1492,13 @@ func testDocTenderCorpus(t *testing.T) {
 	if _, err := exec.LookPath("tesseract"); err != nil && os.Getenv("DOCTENDER_REQUIRE_TESSERACT") != "" {
 		t.Fatal("tesseract is required (DOCTENDER_REQUIRE_TESSERACT is set) and is not on PATH")
 	}
-	for k, u := range d.unitRows(scan)[:120] {
-		if u["status"] != "passed" || !strings.Contains(u["text"].(string), fmt.Sprintf("PAGE %d OF 120", k+1)) || u["check_method"] != "answered" {
+	for k, u := range d.unitRows(scan)[:pageCount] {
+		if u["status"] != "passed" || !strings.Contains(u["text"].(string), fmt.Sprintf("PAGE %d OF %d", k+1, pageCount)) || u["check_method"] != "answered" {
 			t.Fatalf("page %d: %v", k+1, u)
 		}
 	}
 	_, scanMD := d.markdown(d.atty, scan)
-	if !strings.Contains(scanMD, "## Page 49\n\nEXHIBIT SCAN\nPAGE 49 OF 120") || strings.Contains(scanMD, "unresolved") {
+	if !strings.Contains(scanMD, fmt.Sprintf("## Page %d\n\nEXHIBIT SCAN\n%s", failedPage, failedPageText)) || strings.Contains(scanMD, "unresolved") {
 		t.Fatalf("scan Markdown:\n%.600s", scanMD)
 	}
 

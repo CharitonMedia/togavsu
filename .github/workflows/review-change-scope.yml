@@ -1,48 +1,55 @@
-name: Review change scope
+name: Product test routing
 on:
   workflow_call:
     outputs:
-      review_only:
-        value: ${{ jobs.classify.outputs.review_only }}
+      skip:
+        description: Comma-delimited suites excluded by the base branch policy
+        value: ${{ jobs.classify.outputs.skip }}
 permissions:
   contents: read
 jobs:
   classify:
     runs-on: ubuntu-latest
     outputs:
-      review_only: ${{ steps.scope.outputs.review_only }}
+      skip: ${{ steps.scope.outputs.skip }}
     steps:
       - name: Default to full tests
-        run: echo "Product tests apply unless the exact change qualifies for review-only tests."
+        run: echo "Full tests apply unless the base branch policy selects a narrower suite."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        id: base
+        id: merge
         if: >-
-          github.event_name == 'pull_request' && github.base_ref == 'main' &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          !startsWith(github.head_ref, 'claude/togavsu-release-final-')
+          github.event_name == 'pull_request' &&
+          !startsWith(github.head_ref, 'integration/') &&
+          !startsWith(github.head_ref, 'claude/togavsu-release-') &&
+          !startsWith(github.head_ref, 'release/') &&
+          github.head_ref != 'batch2'
         continue-on-error: true
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          fetch-depth: 0
           persist-credentials: false
-          sparse-checkout: scripts/ci/review-pr-scope.py
-          sparse-checkout-cone-mode: false
-      - name: Check the exact PR changes using the base branch's policy
+          fetch-depth: 2
+      - name: Apply the base branch policy to the tested merge
         id: scope
-        if: steps.base.outcome == 'success'
+        if: steps.merge.outcome == 'success'
         shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TASK_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          if [ -f scripts/ci/review-pr-scope.py ] &&
-             git fetch --no-tags --filter=blob:none origin "refs/pull/$PR_NUMBER/head" &&
-             [ "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" ] &&
-             scope=$(python3 scripts/ci/review-pr-scope.py "$BASE_SHA" "$HEAD_SHA") &&
-             [ "$scope" = review-only ]; then
-            echo "review_only=true" >> "$GITHUB_OUTPUT"
-            echo "Only review and merge automation changed. Setup checks will test it."
-          else
-            echo "Run full tests for changes outside review automation or an unknown scope."
+          if [[ "$(git rev-parse HEAD^1)" != "$BASE_SHA" || "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ]]; then
+            echo "The checkout does not match the event's base and head. Run full tests."
+            exit 0
           fi
+          if ! git show "$BASE_SHA:docs/build/tasks.json" > "$RUNNER_TEMP/ci-tasks.json" ||
+             ! jq -e --argjson labels "$TASK_LABELS" '
+               all(.tasks[]; . as $task |
+                 (.report_path == null or ($labels | index("togavsu-task:" + $task.id) | not)))
+             ' "$RUNNER_TEMP/ci-tasks.json" >/dev/null ||
+             ! git show "$BASE_SHA:scripts/ci/review-pr-scope.py" > "$RUNNER_TEMP/ci-scope.py" ||
+             ! skip=$(python3 "$RUNNER_TEMP/ci-scope.py" --merged "$BASE_SHA" HEAD) ||
+             [[ ! "$skip" =~ ^,([a-z]+,)*$ && "$skip" != ",," ]]; then
+            echo "Full tests apply to phase evidence and whenever routing is unavailable."
+            exit 0
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "Suites excluded by the base branch policy: $skip"

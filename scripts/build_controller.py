@@ -532,6 +532,12 @@ class Remote:
             native.update(status="in_progress", conclusion=None)
         if run.get("status") == "completed" and run.get("conclusion") != "success" and native["conclusion"] == "success":
             native["conclusion"] = run.get("conclusion")  # Never let a synthetic success mask a failed genuine workflow.
+        if (native["conclusion"] == "skipped" and run.get("conclusion") == "success"
+                and run.get("path") == ".github/workflows/product-ci.yml"
+                and re.fullmatch(r"Supervisor (suite|checks and UI QC|update under load)"
+                                 r"|Core (race tests [0-9]+/[0-9]+|image cases|first run and demo build)", job["name"])):
+            # The required aggregate checks validate each omission against the routing result.
+            return None
         return native
 
     def changed_files(self, number):

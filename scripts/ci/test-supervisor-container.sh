@@ -26,5 +26,7 @@ fi
 if [ -n "${TOGAVSU_IT_REGISTRY_PORT:-}" ]; then
   set -- "$@" -e TOGAVSU_IT_REGISTRY_PORT
 fi
-"$docker" build -q -f "$root/scripts/ci/supervisor-test-image/Dockerfile" -t "$image" "$root/scripts/ci" >/dev/null
+if [ "${TOGAVSU_SUPERVISOR_TEST_IMAGE_READY:-0}" != 1 ]; then
+  "$docker" build --progress=plain -f "$root/scripts/ci/supervisor-test-image/Dockerfile" -t "$image" "$root/scripts/ci"
+fi
 exec "$docker" run "$@" "$image" sh scripts/ci/test-supervisor.sh

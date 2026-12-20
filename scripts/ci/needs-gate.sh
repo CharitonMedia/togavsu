@@ -5,10 +5,22 @@
 # its log, so the reason shows on the required check itself, not only on the shard.
 # GATE_JOBS: an extended regex for the names of the jobs behind this check.
 set -eu
-# Scope is a routing decision. It can be skipped on normal product runs.
-test_jobs=$(printf '%s\n' "$NEEDS" | jq 'del(.scope)')
+# Accept a skipped component only when this run's routing excludes it.
+test_jobs=$(printf '%s\n' "$NEEDS" | jq --arg scope "${SKIP_SUITES:-}" '
+  def omitted($suite): $scope | contains("," + $suite + ",");
+  del(.scope)
+  | with_entries(select((.value.result == "skipped" and
+      ((.key == "supervisor-suite" and omitted("supervisor"))
+      or (.key == "supervisor-checks" and omitted("supervisor") and omitted("ui"))
+      or (.key == "core-race" and omitted("race"))
+      or ((.key == "supervisor-update-load" or .key == "core-image-cases" or .key == "core-first-run")
+          and omitted("extended")))) | not))')
+if ! printf '%s\n' "$NEEDS" | jq -e '.scope.result == "success"' >/dev/null; then
+  echo "Product test routing did not complete" >&2
+  exit 1
+fi
 printf '%s\n' "$test_jobs" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-if printf '%s\n' "$test_jobs" | jq -e 'length > 0 and all(.[]; .result == "success")' >/dev/null; then
+if printf '%s\n' "$test_jobs" | jq -e 'all(.[]; .result == "success")' >/dev/null; then
   echo "every job passed"
   exit 0
 fi
