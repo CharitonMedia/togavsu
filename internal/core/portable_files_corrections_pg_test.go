@@ -167,20 +167,44 @@ func TestPortableFilesIntegrityPreflightWritesNothing(t *testing.T) {
 
 func TestPortableFilesPreflightChecksOrphansWithoutFilesStream(t *testing.T) {
 	archive := syntheticArchive(t)
-	if archiveHasFiles(archive) {
-		t.Fatal("fixture has a files stream")
-	}
-	if _, err := preflightMatterFiles(context.Background(), archive, nil); err != nil {
-		t.Fatalf("ordinary archive without files: %v", err)
+	if _, hasFiles, err := preflightMatterFiles(context.Background(), archive, nil); err != nil || hasFiles {
+		t.Fatalf("ordinary archive without files: hasFiles=%t, err=%v", hasFiles, err)
 	}
 	orphan := rewriteArchiveMember(t, archive, "documents/file-1/version-1/original", func([]byte) []byte {
 		return []byte("synthetic orphan")
 	})
-	if archiveHasFiles(orphan) {
-		t.Fatal("orphan fixture acquired a files stream")
+	if hasFiles, hasDocuments, err := archiveDocumentContents(bytes.NewReader(orphan), int64(len(orphan))); err != nil || hasFiles || !hasDocuments {
+		t.Fatalf("orphan fixture: hasFiles=%t, hasDocuments=%t, err=%v", hasFiles, hasDocuments, err)
 	}
-	if _, err := preflightMatterFiles(context.Background(), orphan, nil); err == nil {
+	if _, _, err := preflightMatterFiles(context.Background(), orphan, nil); err == nil {
 		t.Fatal("orphaned document bytes passed preflight")
+	}
+}
+
+func TestPortableFilesLinksCasesBeforeTheirDocumentsArrive(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-cases-before-files"
+	matter, _ := d.matter("Synthetic Existing Matter", "case-client@firm.example", nil)
+	before := d.count(`SELECT count(*) FROM matters`)
+	job := stageConfirmedUpload(t, d, "mycase_cases", dataset,
+		[]byte("Case/Matter Name,Practice Area,MyCase ID\nSynthetic Existing Matter,Probate,7401\n"))
+	page := d.admin.do("GET", dashboard.PortableReviewPath+"/"+job, nil)
+	if page.code != http.StatusOK || !strings.Contains(page.body, `name="link.matters:7401"`) {
+		t.Fatalf("cases-only link offer: %d %s", page.code, page.body)
+	}
+	rec := postMatterFiles(d, job, url.Values{"link.matters:7401": {matter}})
+	if rec.code != http.StatusOK || d.count(`SELECT count(*) FROM matters`) != before ||
+		d.count(`SELECT count(*) FROM portable_matter_mapping WHERE dataset_id = $1 AND source_matter_id = 'matters:7401' AND matter_id = $2`, dataset, matter) != 1 {
+		t.Fatalf("cases-only link: %d %s", rec.code, rec.body)
+	}
+	bundle := stageConfirmedUpload(t, d, "mycase_documents", dataset, myCaseBundleZip(t, [][2]string{
+		{"cases.csv", "Case/Matter Name,Practice Area,MyCase ID\n,Probate,7401\n"},
+		{"7401/Letter.txt", "synthetic linked original"},
+	}))
+	rec = postMatterFiles(d, bundle, nil)
+	if rec.code != http.StatusOK || d.count(`SELECT count(*) FROM matters`) != before ||
+		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 1 {
+		t.Fatalf("documents for linked case with missing title: %d %s", rec.code, rec.body)
 	}
 }
 

@@ -199,7 +199,7 @@ type PortableReviewPage struct {
 	// into their mapped matters. The post is the only authorization; there is
 	// no per-file approval.
 	FilesImport bool
-	// MatterLinks lists each source matter the upload's documents name, such
+	// MatterLinks lists source matters in the upload or named by documents, such
 	// as a MyCase "matters:<MyCase ID>", with the Togavsu matter it is linked
 	// to, if any. The file-import post may link the unlinked ones.
 	MatterLinks []PortableMatterLink

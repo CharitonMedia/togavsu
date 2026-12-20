@@ -7,6 +7,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
@@ -19,12 +20,12 @@ const mattersStream = "data/matters.jsonl"
 // carries none. PracticeArea is a source label, never a Togavsu id. A client
 // or party reference is never used to create a link.
 type StagedMatter struct {
-	SourceID          string
-	Title             string
-	PracticeArea      string
-	ClientUnavailable bool
-	MyCaseIDOnly      bool
-	Rejected          bool
+	SourceID           string
+	Title              string
+	PracticeArea       string
+	ClientUnavailable  bool
+	MyCaseTitleMissing bool
+	Rejected           bool
 }
 
 // StagedMatters reads the matters stream of one immutable archive. The core
@@ -77,9 +78,19 @@ func StagedMatters(ctx context.Context, input io.ReaderAt, size int64) ([]Staged
 		reason, _ := parseString(client["reason"])
 		withheld, _ := parseBool(client["withheld"])
 		row.ClientUnavailable = err == nil && kind == "contacts" && withheld && reason == portableimport.MyCaseClientUnavailable
-		// The converter emits exactly id and client when it has no case row.
-		row.MyCaseIDOnly = row.ClientUnavailable && strings.HasPrefix(id, "matters:") &&
-			len(fields) == len([2]struct{}{}) && len(client) == len([3]struct{}{})
+		// A native case with a missing title carries only id, client, and
+		// optionally a valid practice area. Reject any other source shape.
+		area, hasArea := fields["practice_area"]
+		fieldCount := len([2]struct{}{})
+		validArea := !hasArea
+		if hasArea {
+			fieldCount++
+			label, ok := parseString(area)
+			validArea = ok && portableimport.ValidMatterRecordID(label) && !strings.ContainsFunc(label, unicode.IsControl) &&
+				!strings.Contains(label, "enc:v1:")
+		}
+		row.MyCaseTitleMissing = row.ClientUnavailable && strings.HasPrefix(id, "matters:") &&
+			fields["title"] == nil && validArea && len(fields) == fieldCount && len(client) == len([3]struct{}{})
 		out = append(out, row)
 		return nil
 	})

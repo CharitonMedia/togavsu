@@ -126,8 +126,7 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	if err := a.recordTransition(r.Context(), p, job, "files_import_requested"); err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
-	hasFiles := archiveHasFiles(snapshot)
-	staged, err := preflightMatterFiles(r.Context(), snapshot, requested)
+	staged, hasFiles, err := preflightMatterFiles(r.Context(), snapshot, requested)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
@@ -212,34 +211,59 @@ func heldImportCurrent(held portableimport.HeldImport, binding portablesource.Bi
 
 // preflightMatterFiles checks everything the step needs from the archive
 // before it writes, including document integrity when the files stream is
-// absent. The matters stream must parse. A requested link must name
-// a source matter this upload's documents name. It returns the staged matters.
-func preflightMatterFiles(ctx context.Context, snapshot []byte, requested []requestedLink) ([]portabledocuments.StagedMatter, error) {
+// absent. A requested link must name a case in the matters stream or one
+// referenced by this upload's documents.
+func preflightMatterFiles(ctx context.Context, snapshot []byte, requested []requestedLink) ([]portabledocuments.StagedMatter, bool, error) {
 	input, size := bytes.NewReader(snapshot), int64(len(snapshot))
-	if err := portabledocuments.CheckMatterFiles(ctx, input, size); err != nil {
-		return nil, stepError(err)
+	hasFiles, hasDocuments, err := archiveDocumentContents(input, size)
+	if err != nil {
+		return nil, false, stepError(err)
+	}
+	if hasDocuments {
+		if err := portabledocuments.CheckMatterFiles(ctx, input, size); err != nil {
+			return nil, false, stepError(err)
+		}
 	}
 	staged, err := portabledocuments.StagedMatters(ctx, input, size)
 	if err != nil {
-		return nil, stepError(err)
+		return nil, false, stepError(err)
 	}
 	if len(requested) == 0 {
-		return staged, nil
+		return staged, hasFiles, nil
 	}
-	sources, err := portabledocuments.SourceMatters(ctx, input, size)
+	named, err := matterLinkSources(ctx, input, size, hasFiles, staged)
 	if err != nil {
-		return nil, stepError(err)
-	}
-	named := make(map[string]struct{}, len(sources))
-	for _, id := range sources {
-		named[id] = struct{}{}
+		return nil, false, stepError(err)
 	}
 	for _, link := range requested {
 		if _, ok := named[link.sourceID]; !ok {
-			return nil, filesRejected()
+			return nil, false, filesRejected()
 		}
 	}
-	return staged, nil
+	return staged, hasFiles, nil
+}
+
+// matterLinkSources is shared by the offer and POST validation. A case
+// listed before its files arrive must be linkable during the same import.
+func matterLinkSources(ctx context.Context, input *bytes.Reader, size int64, hasFiles bool, staged []portabledocuments.StagedMatter) (map[string]struct{}, error) {
+	ids := make(map[string]struct{}, len(staged))
+	for _, row := range staged {
+		if files.ValidPortableSourceMatterID(row.SourceID) {
+			ids[row.SourceID] = struct{}{}
+		}
+	}
+	if hasFiles {
+		references, err := portabledocuments.SourceMatters(ctx, input, size)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range references {
+			if files.ValidPortableSourceMatterID(id) {
+				ids[id] = struct{}{}
+			}
+		}
+	}
+	return ids, nil
 }
 
 // applyMatterStaging uses the published verdict for the bytes read under the
@@ -275,11 +299,11 @@ func applyMatterStaging(matters []portabledocuments.StagedMatter, preview portab
 		myCase := disposition == "held" && system == "mycase" && preview.ClaimedSourceSystem == "mycase"
 		myCaseClient := myCase && row.ClientUnavailable && withheldClients[row.SourceID] && !malformed[row.SourceID]
 		row.Rejected = otherFindings[row.SourceID] || malformed[row.SourceID] || !(accepted || myCaseClient)
-		// A documents bundle without cases.csv emits an ID-only matter.
-		// Its documents can use a previously stored link to an existing
-		// matter, but this record cannot create a new one.
-		idOnly := myCase && row.MyCaseIDOnly && malformed[row.SourceID]
-		if !otherFindings[row.SourceID] && (myCaseClient || idOnly) {
+		// The converter omits a missing title, with or without an area.
+		// Its documents can use an existing matter link, but this record
+		// cannot create a new matter.
+		missingTitle := myCase && row.MyCaseTitleMissing && malformed[row.SourceID]
+		if !otherFindings[row.SourceID] && (myCaseClient || missingTitle) {
 			clientHolds[row.SourceID] = true
 		}
 	}
@@ -316,19 +340,26 @@ func (a *portableReviewAdmin) createStagedMatters(ctx context.Context, p domain.
 	return out, nil
 }
 
-// archiveHasFiles reports whether the staged archive carries a files stream.
-// A cases or contacts upload has none, and its step only creates matters.
-func archiveHasFiles(snapshot []byte) bool {
-	reader, err := zip.NewReader(bytes.NewReader(snapshot), int64(len(snapshot)))
+// archiveDocumentContents distinguishes a file stream from other document
+// data that still needs validation, including originals without any stream.
+func archiveDocumentContents(input *bytes.Reader, size int64) (hasFiles, hasDocuments bool, err error) {
+	reader, err := zip.NewReader(input, size)
 	if err != nil {
-		return true
+		return false, false, err
 	}
 	for _, member := range reader.File {
-		if member.Name == "data/files.jsonl" {
-			return true
+		switch member.Name {
+		case "data/files.jsonl":
+			hasFiles, hasDocuments = true, true
+		case "data/file_versions.jsonl", "data/file_renditions.jsonl", "data/file_links.jsonl":
+			hasDocuments = true
+		default:
+			if strings.HasPrefix(member.Name, "documents/") {
+				hasDocuments = true
+			}
 		}
 	}
-	return false
+	return hasFiles, hasDocuments, nil
 }
 
 // withMatters adds the matter step's counts and fixed reasons to out.
@@ -415,9 +446,8 @@ func recordMatterLinks(ctx context.Context, documents *files.Service, p domain.P
 	return linked, problems, nil
 }
 
-// decorateMatterLinks lists the source matters this confirmed upload's
-// documents name, each with its stored link, and the matters the
-// administrator can pick. A failure leaves the list empty; the file step
+// decorateMatterLinks lists this upload's source matters, each with its
+// stored link, and the matters the administrator can pick. A failure leaves the list empty; the file step
 // still reports every unmapped file.
 func (a *portableReviewAdmin) decorateMatterLinks(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
 	documents := a.files()
@@ -434,7 +464,16 @@ func (a *portableReviewAdmin) decorateMatterLinks(ctx context.Context, p domain.
 		return page
 	}
 	source := files.PortableSource{InstallationID: scope.Owner, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID}
-	sources, err := portabledocuments.SourceMatters(ctx, bytes.NewReader(snapshot), int64(len(snapshot)))
+	input, size := bytes.NewReader(snapshot), int64(len(snapshot))
+	hasFiles, _, err := archiveDocumentContents(input, size)
+	if err != nil {
+		return page
+	}
+	staged, err := portabledocuments.StagedMatters(ctx, input, size)
+	if err != nil {
+		return page
+	}
+	sources, err := matterLinkSources(ctx, input, size, hasFiles, staged)
 	if err != nil || len(sources) == 0 {
 		return page
 	}
@@ -450,11 +489,14 @@ func (a *portableReviewAdmin) decorateMatterLinks(ctx context.Context, p domain.
 	for _, row := range stored {
 		current[row.SourceMatterID] = string(row.MatterID)
 	}
-	page.MatterLinks = make([]dashboard.PortableMatterLink, 0, len(sources))
-	for _, id := range sources {
-		if files.ValidPortableSourceMatterID(id) {
-			page.MatterLinks = append(page.MatterLinks, dashboard.PortableMatterLink{SourceMatterID: id, MatterID: current[id], Field: matterLinkField + id})
-		}
+	ordered := make([]string, 0, len(sources))
+	for id := range sources {
+		ordered = append(ordered, id)
+	}
+	sort.Strings(ordered)
+	page.MatterLinks = make([]dashboard.PortableMatterLink, 0, len(ordered))
+	for _, id := range ordered {
+		page.MatterLinks = append(page.MatterLinks, dashboard.PortableMatterLink{SourceMatterID: id, MatterID: current[id], Field: matterLinkField + id})
 	}
 	page.MatterChoices = lists.Readable
 	return page

@@ -392,7 +392,7 @@ func (d *Durable) Transact(ctx context.Context, service *Service, fn func(contex
 		if sent {
 			// The commit might have landed. Load the durable state instead
 			// of publishing changes based on an uncertain reply.
-			err = errors.Join(err, d.load(context.WithoutCancel(ctx)))
+			d.reload(ctx)
 		}
 		return err
 	}
