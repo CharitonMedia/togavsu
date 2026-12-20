@@ -64,6 +64,47 @@ func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
 	}
 	successor := evidence
 	successor.Revision = reviewRevisionNext
+	alias, err := portableimport.NewInstallationID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_installation_alias (installation_id) VALUES ($1)`, alias); err != nil {
+		t.Fatal(err)
+	}
+	olderRepo, err := f.app.PortableStaging().WithInstallationID(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderEvidence, outgoingEvidence := evidence, successor
+	olderEvidence.FirmID, outgoingEvidence.FirmID = alias, alias
+	aliasEntity := portablesource.EvidenceRegistrationAuditEntityID(alias, evidence.Reference)
+	aliasIntent, err := portablesource.EvidenceIntentAuditID(string(aliasEntity), "", olderEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: aliasIntent, Entity: "portable_import_evidence", EntityID: aliasEntity, Field: "registration_intent", New: evidence.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []portableimport.Evidence{olderEvidence, outgoingEvidence} {
+		if err := olderRepo.SaveEvidence(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outgoingID, err := portablesource.EvidencePublicationAuditID(string(aliasEntity), evidence.Revision, outgoingEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: outgoingID, Entity: "portable_import_evidence", EntityID: aliasEntity, Field: "registration_published",
+		Old: evidence.Revision, New: outgoingEvidence.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, outgoingID); err != nil {
+		t.Fatal(err)
+	}
 	changed := evidence
 	changed.Payload = []byte("different evidence")
 	for _, attempt := range []portableimport.Evidence{successor, changed} {
@@ -73,6 +114,9 @@ func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
 	}
 	if err := f.app.PortableSource().RegisterEvidence(ctx, actor, evidence); err != nil {
 		t.Fatalf("exact retry of restored evidence intent: %v", err)
+	}
+	if current, ok, err := olderRepo.CurrentEvidenceRevision(ctx, alias, evidence.Reference); err != nil || !ok || current != evidence.Revision {
+		t.Fatalf("exact retry left the older alias at %q: %v", current, err)
 	}
 	if err := f.app.PortableSource().RegisterEvidence(ctx, actor, successor); err != nil {
 		t.Fatalf("successor after resolving the intent: %v", err)
@@ -133,6 +177,10 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	}
 	if err := source.RegisterProfile(ctx, actor, profile); err != nil {
 		t.Fatalf("original profile did not reconnect its namespace: %v", err)
+	}
+	var adopted string
+	if err := f.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM portable_installation_identity WHERE singleton`).Scan(&adopted); err != nil || adopted != legacy {
+		t.Fatalf("verified legacy namespace was not adopted: %q, %v", adopted, err)
 	}
 	if err := source.RegisterProfile(ctx, actor, unrelated); err != nil {
 		t.Fatalf("verified installation cannot register a new profile: %v", err)

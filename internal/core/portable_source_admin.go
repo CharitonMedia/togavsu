@@ -392,7 +392,30 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 
 // mirrorEvidenceRegistration advances the previous core's local pointer before
 // publishing on the primary repository. The caller holds the shared exclusion.
-func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, predecessors []string) error {
+func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, predecessors []string, pending map[string]string) error {
+	namespaces, err := portableAuditNamespaces(ctx, a.app.Pool)
+	if err != nil {
+		return err
+	}
+	for _, namespace := range namespaces {
+		entity := portablesource.EvidenceRegistrationAuditEntityID(namespace, evidence.Reference)
+		previous, retry := pending[string(entity)]
+		if namespace == evidence.FirmID || !retry {
+			continue
+		}
+		repo, err := a.repo().WithInstallationID(namespace)
+		if err != nil {
+			return err
+		}
+		mirrored := evidence
+		mirrored.FirmID = namespace
+		if err := a.restorePendingEvidence(ctx, repo, mirrored); err != nil {
+			return err
+		}
+		if err := a.publishMirroredEvidence(ctx, p, repo, mirrored, portablesource.EvidenceRegistrationHistory{RetryPrevious: &previous}); err != nil {
+			return err
+		}
+	}
 	peer := a.overlapPeer()
 	if peer == nil || peer.InstallationID() == evidence.FirmID {
 		return nil
@@ -411,22 +434,26 @@ func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p 
 	if !owned {
 		return nil
 	}
+	evidence.FirmID = peer.InstallationID()
+	peerEntity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	if _, reconciled := pending[string(peerEntity)]; reconciled {
+		return nil
+	}
+	return a.publishMirroredEvidence(ctx, p, peer, evidence, portablesource.EvidenceRegistrationHistory{Predecessors: predecessors})
+}
+
+func (a *portableReviewAdmin) publishMirroredEvidence(ctx context.Context, p domain.Principal, repo *portableimport.Repository, evidence portableimport.Evidence, history portablesource.EvidenceRegistrationHistory) error {
 	// The mirror uses the same ready, filtered audit recorder. The outer
 	// registration already holds the policy lock and checked both histories.
 	recorder := struct{ portablesource.Recorder }{a.app.portableAudit()}
-	source, err := openPortableSource(peer, recorder, a.app.Users)
+	source, err := openPortableSource(repo, recorder, a.app.Users)
 	if err != nil {
 		return portablesource.ErrUnavailable
 	}
-	evidence.FirmID = peer.InstallationID()
-	predecessors, err = a.pendingEvidencePredecessors(ctx, evidence, predecessors)
-	if err != nil {
-		return err
-	}
-	if err := a.prepareEvidenceRegistration(ctx, peer, evidence); err != nil {
+	if err := a.prepareEvidenceRegistration(ctx, repo, evidence); err != nil {
 		return portablesource.ErrUnavailable
 	}
-	return source.RegisterEvidenceAfter(ctx, p, evidence, predecessors)
+	return source.RegisterEvidenceWithHistory(ctx, p, evidence, history)
 }
 
 func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profile portableimport.Profile, requireLocal bool) error {

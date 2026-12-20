@@ -128,7 +128,14 @@ func SettleHistoricalApproval(ctx context.Context, recorder any, intent, outcome
 // history and holds the shared exclusion through publication.
 type RegistrationAuthority interface {
 	HoldProfileRegistration(context.Context, portableimport.Profile) (func(), error)
-	HoldEvidenceRegistration(context.Context, domain.Principal, portableimport.Evidence, []string) ([]string, func(), error)
+	HoldEvidenceRegistration(context.Context, domain.Principal, portableimport.Evidence, EvidenceRegistrationHistory) (EvidenceRegistrationHistory, func(), error)
+}
+
+// EvidenceRegistrationHistory supplies the known predecessors and, when
+// retrying a recorded intent, its original audit predecessor value.
+type EvidenceRegistrationHistory struct {
+	Predecessors  []string
+	RetryPrevious *string
 }
 
 type evidenceReviewAuthority interface {
@@ -185,6 +192,10 @@ func (s *Service) RegisterEvidence(ctx context.Context, principal domain.Princip
 // RegisterEvidenceAfter records the predecessor revisions known in the firm
 // database, together with the predecessor from the local staging pointer.
 func (s *Service) RegisterEvidenceAfter(ctx context.Context, principal domain.Principal, evidence portableimport.Evidence, predecessors []string) error {
+	return s.RegisterEvidenceWithHistory(ctx, principal, evidence, EvidenceRegistrationHistory{Predecessors: predecessors})
+}
+
+func (s *Service) RegisterEvidenceWithHistory(ctx context.Context, principal domain.Principal, evidence portableimport.Evidence, history EvidenceRegistrationHistory) error {
 	if err := s.authorize(ctx, principal, evidence.FirmID); err != nil {
 		return err
 	}
@@ -193,20 +204,23 @@ func (s *Service) RegisterEvidenceAfter(ctx context.Context, principal domain.Pr
 		return ErrUnavailable
 	}
 	if authority, ok := s.recorder.(RegistrationAuthority); ok {
-		known, release, err := authority.HoldEvidenceRegistration(ctx, principal, evidence, predecessors)
+		known, release, err := authority.HoldEvidenceRegistration(ctx, principal, evidence, history)
 		if err != nil {
 			return err
 		}
 		defer release()
-		predecessors = known
+		history = known
 	}
 	fingerprint := evidenceFingerprint(evidence)
 	err := s.store.SaveEvidenceWithAudit(ctx, evidence, func(published bool, previous string) error {
+		if history.RetryPrevious != nil {
+			return s.auditRegistration(ctx, principal, published, "portable_import_evidence", evidence.FirmID, evidence.Reference, *history.RetryPrevious, evidence.Revision, fingerprint)
+		}
 		var known []string
 		if previous != "" {
 			known = append(known, previous)
 		}
-		for _, revision := range predecessors {
+		for _, revision := range history.Predecessors {
 			if !acceptable(revision) || strings.ContainsAny(revision, "\r\n") || revision == evidence.Revision {
 				return ErrUnavailable
 			}

@@ -120,57 +120,65 @@ func (a portableAuditRecorder) HoldReviewedSource(ctx context.Context, profile p
 	return release, nil
 }
 
-func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, predecessors []string) ([]string, func(), error) {
+func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, registration portablesource.EvidenceRegistrationHistory) (portablesource.EvidenceRegistrationHistory, func(), error) {
 	release, err := a.registrationLock(ctx)
 	if err != nil {
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
 	review := &portableReviewAdmin{app: a.app}
 	if err := review.checkEvidencePublication(ctx, evidence, false); err != nil {
 		release()
 		var api *domain.APIError
 		if errors.As(err, &api) && api.Code == domain.CodeConflict {
-			return nil, nil, portablesource.ErrSuperseded
+			return registration, nil, portablesource.ErrSuperseded
 		}
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
 	if a.pool == nil {
-		return predecessors, release, nil
+		return registration, release, nil
 	}
 	if err := review.recoverLegacyRegistration(ctx, nil, &evidence); err != nil {
 		release()
-		return nil, nil, err
+		return registration, nil, err
 	}
 	history, err := review.readEvidenceHistory(ctx, evidence.Reference)
 	if err != nil {
 		release()
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
-	var known []string
+	registration = portablesource.EvidenceRegistrationHistory{}
 	if _, published := history.previous[evidence.Revision]; !published {
-		known = history.heads()
+		registration.Predecessors = history.heads()
 	}
-	known, err = review.pendingEvidencePredecessors(ctx, evidence, known)
+	pending, err := review.pendingEvidencePredecessors(ctx, evidence)
 	if err != nil {
 		release()
-		return nil, nil, err
+		return registration, nil, err
+	}
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	if previous, ok := pending[string(entity)]; ok {
+		registration.RetryPrevious = &previous
+		if err := review.restorePendingEvidence(ctx, review.repo(), evidence); err != nil {
+			release()
+			return registration, nil, err
+		}
 	}
 	if err := review.prepareEvidenceRegistration(ctx, review.repo(), evidence); err != nil {
 		release()
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
 	if err := review.repo().CheckEvidenceReplacement(ctx, evidence); err != nil {
 		release()
 		if errors.Is(err, portableimport.ErrAssociationConflict) {
-			return nil, nil, portablesource.ErrConflict
+			return registration, nil, portablesource.ErrConflict
 		}
-		return nil, nil, portablesource.ErrUnavailable
+		return registration, nil, portablesource.ErrUnavailable
 	}
-	if err := review.mirrorEvidenceRegistration(ctx, p, evidence, known); err != nil {
+	if err := review.mirrorEvidenceRegistration(ctx, p, evidence, registration.Predecessors, pending); err != nil {
 		release()
-		return nil, nil, err
+		return registration, nil, err
 	}
-	return known, release, nil
+	return registration, release, nil
 }
 
 func (a portableAuditRecorder) ready() error {

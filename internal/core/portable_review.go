@@ -163,7 +163,7 @@ func (a *portableReviewAdmin) evidenceRegistrationRows(ctx context.Context, refe
 // The database can retain a publication intent even when its installation
 // marker was lost with the old staging volume. Only its exact retry may
 // proceed, using the predecessor list recorded for the local namespace.
-func (a *portableReviewAdmin) pendingEvidencePredecessors(ctx context.Context, evidence portableimport.Evidence, known []string) ([]string, error) {
+func (a *portableReviewAdmin) pendingEvidencePredecessors(ctx context.Context, evidence portableimport.Evidence) (map[string]string, error) {
 	rows, err := a.evidenceRegistrationRows(ctx, evidence.Reference, `field = 'registration_intent' AND NOT EXISTS (
 		SELECT 1 FROM core.audit_log outcome
 		WHERE outcome.entity = audit_log.entity AND outcome.entity_id = audit_log.entity_id
@@ -175,7 +175,7 @@ func (a *portableReviewAdmin) pendingEvidencePredecessors(ctx context.Context, e
 		return nil, err
 	}
 	defer rows.Close()
-	local := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	pending := make(map[string]string)
 	for rows.Next() {
 		var id, entity, previous, revision string
 		if err := rows.Scan(&id, &entity, &previous, &revision); err != nil {
@@ -188,14 +188,31 @@ func (a *portableReviewAdmin) pendingEvidencePredecessors(ctx context.Context, e
 		if revision != evidence.Revision || id != string(expected) {
 			return nil, portablesource.ErrConflict
 		}
-		if entity == string(local) {
-			known = nil
-			if previous != "" {
-				known = strings.Split(previous, "\n")
-			}
+		if old, found := pending[entity]; found && old != previous {
+			return nil, portablesource.ErrConflict
 		}
+		pending[entity] = previous
 	}
-	return known, rows.Err()
+	return pending, rows.Err()
+}
+
+func (a *portableReviewAdmin) restorePendingEvidence(ctx context.Context, repo *portableimport.Repository, evidence portableimport.Evidence) error {
+	current, found, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference)
+	if err != nil || !found || current == evidence.Revision {
+		return err
+	}
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	var outgoing bool
+	err = a.app.Pool.QueryRowContext(ctx, `SELECT
+		COUNT(*) FILTER (WHERE field = 'registration_published' AND audit_id IS NOT NULL) > 0
+		AND COUNT(*) FILTER (WHERE audit_id IS NULL) = 0
+		FROM core.audit_log LEFT JOIN core.portable_recovered_audit ON audit_id = id
+		WHERE entity = 'portable_import_evidence' AND entity_id = $1 AND new_value = $2
+		AND field IN ('registration_intent', 'registration_published')`, entity, current).Scan(&outgoing)
+	if err != nil || !outgoing {
+		return err
+	}
+	return repo.RestoreEvidencePointer(ctx, evidence, current, false)
 }
 
 // Evidence history is a graph of publication predecessors. Multiple heads

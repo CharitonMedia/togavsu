@@ -178,9 +178,17 @@ func (a *portableReviewAdmin) recoverLegacyRegistration(ctx context.Context, pro
 			return err
 		}
 		if matched {
-			_, err = a.app.Pool.ExecContext(ctx, `UPDATE core.portable_installation_identity
-				SET registration_recovery = FALSE, legacy_candidate = $1
-				WHERE singleton AND registration_recovery AND legacy_candidate = $2`, namespace, candidate)
+			// Uploads staged before proof still use the temporary namespace.
+			// Keep it routable while new uploads use the verified identity.
+			_, err = a.app.Pool.ExecContext(ctx, `WITH prior AS (
+				SELECT installation_id FROM core.portable_installation_identity
+				WHERE singleton AND registration_recovery AND legacy_candidate = $2 FOR UPDATE
+			), adopted AS (
+				UPDATE core.portable_installation_identity AS chosen
+				SET registration_recovery = FALSE, installation_id = $1, legacy_candidate = $1
+				FROM prior WHERE chosen.singleton RETURNING prior.installation_id
+			) INSERT INTO core.portable_installation_alias (installation_id)
+			SELECT installation_id FROM adopted WHERE installation_id <> $1 ON CONFLICT DO NOTHING`, namespace, candidate)
 			return err
 		}
 	}
