@@ -264,7 +264,23 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 	const marker = "legacy-portable-audit-classified"
 	var needed bool
 	err := b.app.Pool.QueryRowContext(ctx, `SELECT
-		EXISTS (SELECT 1 FROM core.audit_log WHERE entity = 'restore' AND field = 'started')
+		EXISTS (
+			SELECT 1 FROM core.audit_log started
+			WHERE started.entity = 'restore' AND started.field = 'started'
+			AND NOT EXISTS (
+				SELECT 1 FROM core.audit_log refused
+				WHERE refused.entity = 'restore' AND refused.field = 'did_not_start'
+				AND refused.entity_id = started.entity_id
+				AND (refused.created_at, refused.id) > (started.created_at, started.id)
+				AND NOT EXISTS (
+					SELECT 1 FROM core.audit_log retry
+					WHERE retry.entity = 'restore' AND retry.field = 'started'
+					AND retry.entity_id = started.entity_id
+					AND (retry.created_at, retry.id) > (started.created_at, started.id)
+					AND (retry.created_at, retry.id) < (refused.created_at, refused.id)
+				)
+			)
+		)
 		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1)`, marker).Scan(&needed)
 	if err != nil || !needed {
 		return err

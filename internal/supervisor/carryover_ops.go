@@ -1134,6 +1134,23 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 			}
 		}
 	}
+	// An imported file's source receipt describes its full version history.
+	// Selecting the file must include every version represented by a saved
+	// provenance row, not only the version currently displayed.
+	for i := range evals {
+		it := evals[i].item
+		if it.Table != "core.portable_document_provenance" && it.Table != "core.portable_document_version_provenance" {
+			continue
+		}
+		values := carryRowVal(it.SavedColumns, it.Saved)
+		for _, file := range added[values("file_id")] {
+			for _, version := range added[values("version_id")] {
+				if version.item.Table == "core.file_versions" && !slices.Contains(out[file], version) {
+					out[file] = append(out[file], version)
+				}
+			}
+		}
+	}
 	return out
 }
 

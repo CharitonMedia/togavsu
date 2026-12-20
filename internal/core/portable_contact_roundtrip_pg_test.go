@@ -337,6 +337,21 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err := legacyRestore.reconcileRestoreAudit(ctx, true); err != nil {
 		t.Fatal(err)
 	}
+	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "refused-backup", "started", "backup refused-backup"); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "refused-backup", "did_not_start", "restore refused"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.app.Pool.ExecContext(ctx, `DELETE FROM portable_recovered_audit WHERE audit_id = 'legacy-portable-audit-classified'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyRestore.classifyLegacyPortableAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, unrelatedJob); !active {
+		t.Fatal("a refused restore invalidated existing staging")
+	}
 	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "older-backup", "started", "backup older-backup"); err != nil {
 		t.Fatal(err)
 	}
@@ -345,9 +360,6 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := unrelatedReview.recordTransition(ctx, sourceAdmin, freshJob, "staged"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := source.app.Pool.ExecContext(ctx, `DELETE FROM portable_recovered_audit WHERE audit_id = 'legacy-portable-audit-classified'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := legacyRestore.classifyLegacyPortableAudit(ctx); err != nil {
