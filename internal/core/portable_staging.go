@@ -140,10 +140,14 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if !portableimport.ValidInstallationID(id) {
 		return nil, errors.New("portable import legacy installation identity is invalid")
 	}
-	if _, err := pool.ExecContext(ctx, `INSERT INTO core.portable_installation_identity AS stored
-		(installation_id, legacy_candidate, provisional, registration_recovery) VALUES ($1, $2, $3, $5)
+	if _, err := pool.ExecContext(ctx, `WITH installed AS (
+		INSERT INTO core.portable_installation_identity AS stored
+			(installation_id, legacy_candidate, provisional, registration_recovery) VALUES ($1, $2, $3, $5)
 		ON CONFLICT (singleton) DO UPDATE SET installation_id = EXCLUDED.installation_id, provisional = FALSE, legacy_candidate = EXCLUDED.legacy_candidate
-		WHERE stored.provisional AND stored.installation_id = $4 AND NOT EXCLUDED.provisional`,
+		WHERE stored.provisional AND stored.installation_id = $4 AND NOT EXCLUDED.provisional
+		RETURNING installation_id
+	) INSERT INTO core.portable_installation_alias (installation_id)
+	SELECT $4 FROM installed WHERE $4 <> '' AND installation_id <> $4 ON CONFLICT DO NOTHING`,
 		id, candidate, provisional, previousID, registrationRecovery); err != nil {
 		return nil, err
 	}

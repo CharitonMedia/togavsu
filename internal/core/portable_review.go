@@ -202,17 +202,19 @@ func (a *portableReviewAdmin) restorePendingEvidence(ctx context.Context, repo *
 		return err
 	}
 	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
-	var outgoing bool
-	err = a.app.Pool.QueryRowContext(ctx, `SELECT
-		COUNT(*) FILTER (WHERE field = 'registration_published' AND audit_id IS NOT NULL) > 0
-		AND COUNT(*) FILTER (WHERE audit_id IS NULL) = 0
-		FROM core.audit_log LEFT JOIN core.portable_recovered_audit ON audit_id = id
-		WHERE entity = 'portable_import_evidence' AND entity_id = $1 AND new_value = $2
-		AND field IN ('registration_intent', 'registration_published')`, entity, current).Scan(&outgoing)
-	if err != nil || !outgoing {
+	outgoing := func(revision string) (bool, error) {
+		var historical bool
+		err := a.app.Pool.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE audit_id IS NOT NULL) > 0
+			AND COUNT(*) FILTER (WHERE audit_id IS NULL) = 0
+			FROM core.audit_log LEFT JOIN core.portable_recovered_audit ON audit_id = id
+			WHERE entity = 'portable_import_evidence' AND entity_id = $1 AND new_value = $2
+			AND field IN ('registration_intent', 'registration_published')`, entity, revision).Scan(&historical)
+		return historical, err
+	}
+	if verified, err := outgoing(current); err != nil || !verified {
 		return err
 	}
-	return repo.RestoreEvidencePointer(ctx, evidence, current, false)
+	return repo.RestoreEvidenceIntent(ctx, evidence, current, outgoing)
 }
 
 // Evidence history is a graph of publication predecessors. Multiple heads

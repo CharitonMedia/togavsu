@@ -87,17 +87,24 @@ func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []portableimport.Evidence{olderEvidence, outgoingEvidence} {
-		if err := olderRepo.SaveEvidence(ctx, item); err != nil {
-			t.Fatal(err)
-		}
+	if err := olderRepo.SaveEvidence(ctx, olderEvidence); err != nil {
+		t.Fatal(err)
 	}
-	outgoingID, err := portablesource.EvidencePublicationAuditID(string(aliasEntity), evidence.Revision, outgoingEvidence)
+	interrupted := errors.New("outgoing publication stopped before its audit outcome")
+	if err := olderRepo.SaveEvidenceWithAudit(ctx, outgoingEvidence, func(published bool, _ string) error {
+		if published {
+			return interrupted
+		}
+		return nil
+	}); !errors.Is(err, interrupted) {
+		t.Fatalf("fixture did not leave an interrupted outgoing publication: %v", err)
+	}
+	outgoingID, err := portablesource.EvidenceIntentAuditID(string(aliasEntity), evidence.Revision, outgoingEvidence)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
-		ID: outgoingID, Entity: "portable_import_evidence", EntityID: aliasEntity, Field: "registration_published",
+		ID: outgoingID, Entity: "portable_import_evidence", EntityID: aliasEntity, Field: "registration_intent",
 		Old: evidence.Revision, New: outgoingEvidence.Revision,
 	}); err != nil {
 		t.Fatal(err)
@@ -891,13 +898,19 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	openStaging(t.TempDir(), wantInstallID)
 	// A confirmed association, unlike carried provenance alone, can
 	// reconcile a provisional identity on a fresh staging volume.
-	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1, provisional = TRUE`, "provisional-restore"); err != nil {
+	const provisionalRestore = "provisional-restore"
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1, provisional = TRUE`, provisionalRestore); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1`, wantInstallID); err != nil {
 		t.Fatal(err)
 	}
 	openStaging(t.TempDir(), wantInstallID)
+	var retainedProvisional bool
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM portable_installation_alias WHERE installation_id = $1)`, provisionalRestore).Scan(&retainedProvisional); err != nil || !retainedProvisional {
+		t.Fatalf("startup discarded the reconciled namespace: %v", err)
+	}
 
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance SET installation_id = $1 WHERE source_id = 'unseen-source'`, "other-install"); err != nil {
 		t.Fatal(err)
