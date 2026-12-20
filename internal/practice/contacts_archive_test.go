@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"io"
@@ -92,7 +93,16 @@ func TestContactsArchiveAuthorizationAndAudit(t *testing.T) {
 	}
 }
 
-func TestContactsZIPDownloadsCommittedSnapshotAfterRollback(t *testing.T) {
+func TestContactsDownloadsCommittedSnapshotAfterRollback(t *testing.T) {
+	for _, format := range []string{"zip", "csv"} {
+		t.Run(format, func(t *testing.T) {
+			testContactsDownloadSnapshot(t, format)
+		})
+	}
+}
+
+func testContactsDownloadSnapshot(t *testing.T, format string) {
+	t.Helper()
 	ctx := context.Background()
 	store, err := OpenDurable(ctx, requirePG(t), nil)
 	if err != nil {
@@ -123,7 +133,7 @@ func TestContactsZIPDownloadsCommittedSnapshotAfterRollback(t *testing.T) {
 	result := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, authReq(http.MethodGet, "/api/v1/contacts?format=zip&q=committed", nil, admin))
+		handler.ServeHTTP(response, authReq(http.MethodGet, "/api/v1/contacts?format="+format+"&q=committed", nil, admin))
 		result <- response
 	}()
 	select {
@@ -135,7 +145,17 @@ func TestContactsZIPDownloadsCommittedSnapshotAfterRollback(t *testing.T) {
 	select {
 	case response := <-result:
 		if response.Code != http.StatusOK {
-			t.Fatalf("archive response %d: %s", response.Code, response.Body.String())
+			t.Fatalf("download response %d: %s", response.Code, response.Body.String())
+		}
+		if format == "csv" {
+			records, err := csv.NewReader(response.Body).ReadAll()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(records) != 2 || len(records[1]) < 3 || records[1][0] != string(row.ID) || records[1][2] != row.FullName {
+				t.Fatalf("downloaded unexpected rows: %v", records)
+			}
+			return
 		}
 		reader := bytes.NewReader(response.Body.Bytes())
 		archive, err := zip.NewReader(reader, reader.Size())

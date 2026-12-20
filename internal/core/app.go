@@ -484,6 +484,15 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	ph.ApplicationVersion = Version
+	ph.ContactsDatasetID = func(ctx context.Context) (string, error) {
+		var id string
+		err := audit.Conn(ctx, pool).QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity
+			WHERE singleton AND NOT provisional AND NOT registration_recovery FOR SHARE`).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", domain.Conflict("The database must establish its import identity before downloading a Contacts ZIP.")
+		}
+		return id, err
+	}
 	ph.RefreshPrincipal = func(r *http.Request) (domain.Principal, error) {
 		caller, err := app.authenticateRequest(r, true)
 		if err != nil {

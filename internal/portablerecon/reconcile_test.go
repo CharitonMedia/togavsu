@@ -101,6 +101,29 @@ func TestMissingSourceLink(t *testing.T) {
 	}
 }
 
+func TestAdjacentPeriodOpeningMatchesPriorClosing(t *testing.T) {
+	req := load(t, "match.json")
+	next := req.Statements[0]
+	next.SourceID = "stmt-2"
+	next.PeriodStart = "2026-02-01"
+	next.PeriodEnd = "2026-02-28"
+	next.StatementOn = next.PeriodEnd
+	next.OpeningMinor = next.BalanceMinor
+	req.Statements = append(req.Statements, next)
+	if res := run(t, req); res.Status != StatusReconciled {
+		t.Fatalf("matching balance should reconcile: %#v", res.Blockers)
+	}
+	req.Statements[1].OpeningMinor = "120000"
+	req.Statements[1].BalanceMinor = "120000"
+	res := run(t, req)
+	expectBlocked(t, res, CodeBalanceMismatch)
+	for _, bucket := range res.Buckets {
+		if bucket.Reconciled {
+			t.Fatalf("period adjacent to disputed balance reconciled: %#v", bucket)
+		}
+	}
+}
+
 func TestVerifiedLinkRequiresCompatibleKinds(t *testing.T) {
 	for _, kind := range []string{"flat_fee_credit", "unknown"} {
 		t.Run(kind, func(t *testing.T) {

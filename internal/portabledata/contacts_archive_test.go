@@ -18,7 +18,8 @@ func TestContactsArchiveRoundTrip(t *testing.T) {
 		var buffer bytes.Buffer
 		ctx := context.Background()
 		created := time.Date(2026, time.December, 17, 9, 0, 0, 0, time.UTC)
-		if err := WriteContactsArchive(ctx, &buffer, "synthetic-export", "dev", created, contacts); err != nil {
+		source := ContactsArchiveSource{System: "togavsu", DatasetID: "synthetic-firm"}
+		if err := WriteContactsArchive(ctx, &buffer, "synthetic-export", "dev", created, source, contacts); err != nil {
 			t.Fatal(err)
 		}
 		reader := bytes.NewReader(buffer.Bytes())
@@ -32,6 +33,18 @@ func TestContactsArchiveRoundTrip(t *testing.T) {
 		archive, err := zip.NewReader(reader, reader.Size())
 		if err != nil {
 			t.Fatal(err)
+		}
+		manifest, err := archive.Open("manifest.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gotSource ContactsArchiveSource
+		decodeErr := json.NewDecoder(manifest).Decode(&gotSource)
+		if err := manifest.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if decodeErr != nil || gotSource != source {
+			t.Fatalf("manifest source %+v, %v, want %+v", gotSource, decodeErr, source)
 		}
 		data, err := archive.Open("data/contacts.jsonl")
 		if err != nil {
@@ -57,13 +70,13 @@ func TestContactsArchiveRejectsDuplicateAndCanceledExport(t *testing.T) {
 	var buffer bytes.Buffer
 	created := time.Now().UTC()
 	contacts := []ContactRecord{{ID: "same"}, {ID: "same"}}
-	if err := WriteContactsArchive(context.Background(), &buffer, "synthetic", "dev", created, contacts); err == nil {
+	if err := WriteContactsArchive(context.Background(), &buffer, "synthetic", "dev", created, ContactsArchiveSource{}, contacts); err == nil {
 		t.Fatal("accepted duplicate contact ID")
 	}
 	buffer.Reset()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := WriteContactsArchive(ctx, &buffer, "synthetic", "dev", created, nil); !errors.Is(err, context.Canceled) || buffer.Len() != 0 {
+	if err := WriteContactsArchive(ctx, &buffer, "synthetic", "dev", created, ContactsArchiveSource{}, nil); !errors.Is(err, context.Canceled) || buffer.Len() != 0 {
 		t.Fatalf("canceled write yielded %v and %d bytes", err, buffer.Len())
 	}
 }

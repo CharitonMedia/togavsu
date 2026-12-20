@@ -131,19 +131,18 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 		h.contactsArchive(w, r, p, matches)
 		return
 	}
+	if exportCSV {
+		h.contactsCSV(w, r, p, matches)
+		return
+	}
 	rows, err := h.Svc.ListContacts(r.Context(), p)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	var out []map[string]any
-	var exportContacts []domain.Contact
 	for _, row := range rows {
 		if !matches(h.Svc, row) {
-			continue
-		}
-		if exportCSV {
-			exportContacts = append(exportContacts, row)
 			continue
 		}
 		doc, err := h.contactDocument(r.Context(), p, row)
@@ -153,12 +152,7 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 		}
 		out = append(out, doc)
 	}
-	switch {
-	case exportCSV:
-		h.contactsCSV(w, r, p, exportContacts, rows)
-	default:
-		writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
-	}
+	writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
 }
 
 func (h *Handler) contactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
