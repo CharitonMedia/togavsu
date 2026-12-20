@@ -1158,19 +1158,31 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 			}
 		}
 	}
-	// An imported file's source receipt describes its full version history.
-	// Selecting the file must include every version represented by a saved
-	// provenance row, not only the version currently displayed.
+	// A receipt can refer to earlier versions and to the matter where the
+	// file was originally imported, even if the file has since moved.
+	files := make(map[string]*carryEval)
+	for i := range evals {
+		e := &evals[i]
+		if !e.item.History && e.item.Table == "core.files" && e.item.Op != CarryDeleted {
+			files[e.item.RecordID] = e
+		}
+	}
 	for i := range evals {
 		it := evals[i].item
-		if it.Table != "core.portable_document_provenance" && it.Table != "core.portable_document_version_provenance" {
+		if it.Op == CarryDeleted || (it.Table != "core.portable_document_provenance" && it.Table != "core.portable_document_version_provenance") {
 			continue
 		}
 		values := carryRowVal(it.SavedColumns, it.Saved)
-		for _, file := range added[values("file_id")] {
-			for _, version := range added[values("version_id")] {
-				if version.item.Table == "core.file_versions" && !slices.Contains(out[file], version) {
-					out[file] = append(out[file], version)
+		file := files[values("file_id")]
+		if file == nil {
+			continue
+		}
+		for _, key := range []struct{ column, table, kind string }{
+			{"version_id", "core.file_versions", ""}, {"matter_id", "core.practice_records", "matter"}, {"created_by", "core.users", ""},
+		} {
+			for _, parent := range added[values(key.column)] {
+				if parent.item.Table == key.table && (key.kind == "" || parent.item.Kind == key.kind) && !slices.Contains(out[file], parent) {
+					out[file] = append(out[file], parent)
 				}
 			}
 		}

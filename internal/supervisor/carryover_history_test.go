@@ -197,20 +197,22 @@ func TestCarryDocumentReservationConflictBlocksItsFileAndVersion(t *testing.T) {
 	}
 }
 
-func TestCarryImportedFileRequiresEarlierVersions(t *testing.T) {
+func TestCarryMovedImportedFileRequiresEarlierVersionAndOriginalMatter(t *testing.T) {
 	evals := []carryEval{
-		{item: CarryItem{Key: "file", Table: "core.files", RecordID: "file-1", Op: CarryAdded}, status: CarryPending},
+		{item: CarryItem{Key: "file", Table: "core.files", RecordID: "file-1", Op: CarryAdded,
+			SavedColumns: []string{"matter_id"}, Saved: []string{"existing-matter"}}, status: CarryPending},
 		{item: CarryItem{Key: "version-1", Table: "core.file_versions", RecordID: "version-1", Op: CarryAdded}, status: CarryPending},
 		{item: CarryItem{Key: "version-2", Table: "core.file_versions", RecordID: "version-2", Op: CarryAdded}, status: CarryPending},
 		{item: CarryItem{Table: "core.portable_document_provenance", History: true, Op: CarryAdded,
-			SavedColumns: []string{"file_id", "version_id"}, Saved: []string{"file-1", "version-2"}}},
+			SavedColumns: []string{"file_id", "version_id", "matter_id"}, Saved: []string{"file-1", "version-2", "original-matter"}}},
 		{item: CarryItem{Table: "core.portable_document_version_provenance", History: true, Op: CarryAdded,
 			SavedColumns: []string{"file_id", "version_id"}, Saved: []string{"file-1", "version-1"}}},
+		{item: CarryItem{Key: "original-matter", Table: "core.practice_records", Kind: "matter", RecordID: "original-matter", Op: CarryAdded}, status: CarryPending},
 	}
 	selected := []*carryEval{&evals[0], &evals[2]}
 	seen := map[string]bool{"file": true, "version-2": true}
 	missing := carryNeedsMissing(selected, carryNeeds(evals), seen)
-	if !slices.Equal(missing, []string{"version-1"}) {
-		t.Fatalf("selecting only the current version must require the earlier version: %v", missing)
+	if !slices.Equal(missing, []string{"original-matter", "version-1"}) {
+		t.Fatalf("selecting the moved file must require the earlier version and original matter: %v", missing)
 	}
 }
