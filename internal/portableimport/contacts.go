@@ -166,28 +166,45 @@ func decodeContact(line []byte) (*decoded, error) {
 
 // Contact custom fields can contain source contact identities even though
 // the destination cannot apply the fields themselves.
-func contactLinkDependencies(line []byte) []depRef {
+func contactLinkDependencies(line []byte) ([]depRef, bool) {
 	fields, err := portabledata.ReadJSONObject(line, "contact record")
 	if err != nil || fields["custom_fields"] == nil {
-		return nil
+		return nil, true
 	}
 	var rows []json.RawMessage
 	if err := json.Unmarshal(fields["custom_fields"], &rows); err != nil {
-		return nil
+		return nil, true
 	}
 	var deps []depRef
+	valid := true
 	for _, raw := range rows {
 		field, err := portabledata.ReadJSONObject(raw, "contact custom field")
 		if err != nil {
 			continue
 		}
-		var kind, target string
-		if json.Unmarshal(field["type"], &kind) == nil && kind == "contact" &&
-			json.Unmarshal(field["value"], &target) == nil && target != "" {
-			deps = append(deps, depRef{entity: "contacts", id: target})
+		var kind string
+		if json.Unmarshal(field["type"], &kind) != nil || kind != "contact" {
+			continue
+		}
+		var target *string
+		valueErr := json.Unmarshal(field["value"], &target)
+		var withheld *contactWithheld
+		if raw, present := field["withheld"]; present {
+			if _, err := decodeStrict(raw, &withheld); err != nil {
+				valid = false
+				continue
+			}
+		}
+		switch {
+		case valueErr == nil && target != nil && writerID(*target) && withheld == nil:
+			deps = append(deps, depRef{entity: "contacts", id: *target})
+		case (field["value"] == nil || (valueErr == nil && target == nil)) && withheld != nil && withheldReason(withheld.Reason):
+			// An explicitly withheld value has no target to resolve.
+		default:
+			valid = false
 		}
 	}
-	return deps
+	return deps, valid
 }
 
 func normalizeContact(row contactInput) (map[string]any, string) {

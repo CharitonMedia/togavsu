@@ -79,4 +79,15 @@ func TestCloseImportedMatterRequiresSourceTimeline(t *testing.T) {
 	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{OpenedOn: &later}); !isCode(err, domain.CodeValidation) {
 		t.Fatalf("opening date after close was not rejected: %v", err)
 	}
+	// Simulate a date recorded by an earlier version before this validation.
+	edited.OpenedOn = later
+	if err := svc.db.UpdateMatter(ctx, edited); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{Name: &name}); err != nil {
+		t.Fatalf("an unrelated edit of a legacy matter was rejected: %v", err)
+	}
+	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{OpenedOn: &later}); !isCode(err, domain.CodeValidation) {
+		t.Fatalf("explicit resubmission of an invalid date was accepted: %v", err)
+	}
 }

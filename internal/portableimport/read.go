@@ -565,10 +565,18 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 			return err
 		}
 		if entity == "contacts" {
-			row.deps = contactLinkDependencies(line)
+			var valid bool
+			row.deps, valid = contactLinkDependencies(line)
+			if !valid {
+				if row.holdCode == "" {
+					row.holdCode = "missing_dependency"
+				} else {
+					row.brokenRef = true
+				}
+			}
 		}
 		if row.holdCode != "" && row.projection == nil {
-			row.brokenRef = !p.recoverRequiredReferences(row, line, members)
+			row.brokenRef = !p.recoverRequiredReferences(row, line, members) || row.brokenRef
 		}
 		// Each serialized staged record carries the export ID alongside its projection.
 		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes); err != nil {

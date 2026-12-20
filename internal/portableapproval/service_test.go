@@ -352,6 +352,10 @@ func TestContactLinkRequiresExistingTargetOrWithholding(t *testing.T) {
 		eligible   bool
 	}{
 		{"absent contact", `"value":"contact-missing"`, false},
+		{"omitted target", `"withheld":null`, false},
+		{"null target", `"value":null`, false},
+		{"empty target", `"value":""`, false},
+		{"invalid target shape", `"value":123`, false},
 		{"withheld contact", `"withheld":{"reason":"outside_scope"}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

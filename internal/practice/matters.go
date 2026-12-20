@@ -679,7 +679,7 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 			opened = s.clock().Format("2006-01-02")
 		}
 	}
-	if opened != prev.OpenedOn && prev.ClosedOn != "" && opened > prev.ClosedOn {
+	if in.OpenedOn != "" && prev.ClosedOn != "" && opened > prev.ClosedOn {
 		return domain.Matter{}, domain.Invalid("opened_on", "The opening date follows the matter's closing date.")
 	}
 	row := domain.Matter{
