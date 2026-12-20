@@ -63,6 +63,36 @@ func TestOverlapHoldBlocksPreviousCoreEvidenceWriter(t *testing.T) {
 	}
 }
 
+func TestRegisterNewerAuditedEvidenceOnOlderVolume(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	evidence := Evidence{
+		FirmID: repo.InstallationID(), Reference: "restore-evidence", Revision: "rev-a",
+		Namespace: "legacy", SourceSystem: "export", DatasetID: "dataset",
+		Payload: []byte("original evidence"),
+	}
+	if err := repo.SaveEvidence(ctx, evidence); err != nil {
+		t.Fatal(err)
+	}
+	newer := evidence
+	newer.Revision = "rev-b"
+	newer.Payload = []byte("newer evidence")
+	if err := repo.RestoreEvidencePointer(ctx, newer, evidence.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveEvidenceWithAudit(ctx, newer, func(_ bool, previous string) error {
+		if previous != evidence.Revision {
+			t.Fatalf("previous revision = %q, want %q", previous, evidence.Revision)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if current, ok, err := repo.CurrentEvidenceRevision(ctx, newer.FirmID, newer.Reference); err != nil || !ok || current != newer.Revision {
+		t.Fatalf("current revision = %q, found %t: %v", current, ok, err)
+	}
+}
+
 func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {
 	repo := newStagingRepo(t)
 	scope := testScope()

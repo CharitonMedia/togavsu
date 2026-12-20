@@ -496,6 +496,11 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 	if err != nil {
 		return err
 	}
+	if advance && !found && !acknowledged && !slices.Contains(pointer.Superseded, evidence.Revision) {
+		// This volume predates the verified database publication. Leave the
+		// pointer for the regular audited registration to install the bytes.
+		return nil
+	}
 	if !found || !bytes.Equal(raw, have) || !acknowledged || digest != evidenceDigest(have) {
 		return ErrCorrupt
 	}

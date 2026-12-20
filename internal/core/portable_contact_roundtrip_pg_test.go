@@ -363,6 +363,17 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if _, err := repo.Resume(ctx, cancelledScope); !errors.Is(err, portableimport.ErrCancelled) {
 		t.Fatalf("legacy cancellation was lost: %v", err)
 	}
+	auditCancelledJob := stageRoundTrip(t, dest.admin, archive.Bytes())
+	auditCancelledReview := &portableReviewAdmin{app: dest.app}
+	if err := auditCancelledReview.recordTransition(ctx, actor, auditCancelledJob, "cancelled"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Resume(ctx, portableimport.Scope{Owner: wantInstallID, Job: auditCancelledJob}); err != nil {
+		t.Fatalf("the retained volume must still have the cancelled preview: %v", err)
+	}
+	if _, owned := auditCancelledReview.ownedScope(ctx, actor, auditCancelledJob); owned {
+		t.Fatal("database cancellation allowed reuse of the retained preview")
+	}
 
 	expiredJob := stageRoundTrip(t, dest.admin, archive.Bytes())
 	intake := sourceIntakeForm()
@@ -385,6 +396,15 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	openStaging(dest.cfg.DataDir, wantInstallID)
 	if result, err := repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil || result.RemovedJobs < 1 {
 		t.Fatalf("cleanup did not expire the staged preview: %+v %v", result, err)
+	}
+	// The profile and evidence were published before the source-intake
+	// outcome. Model that interrupted intake after its preview expired.
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		SELECT id FROM audit_log WHERE entity = 'portable_import_stage' AND entity_id = $1 AND field = 'source_intake'`, expiredJob); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := hasAuditedStaging(ctx, repo, expiredJob, true); err != nil || !found {
+		t.Fatalf("expired intake lost its retained upload lock: %v", err)
 	}
 	clearIdentity()
 	openStaging(dest.cfg.DataDir, wantInstallID)

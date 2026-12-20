@@ -697,7 +697,21 @@ func (a *portableReviewAdmin) scopePresent(ctx context.Context, scope portableim
 		return false, reviewUnavailable()
 	}
 	_, err := repo.Resume(ctx, scope)
-	if err == nil || errors.Is(err, portableimport.ErrCancelled) {
+	if errors.Is(err, portableimport.ErrCancelled) {
+		return true, nil
+	}
+	if err == nil {
+		// The retained volume can predate an active database cancellation.
+		// Its live preview then has no authority to resume the upload.
+		if a.app.Pool != nil {
+			var cancelled bool
+			err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
+				entity = 'portable_import_stage' AND entity_id = $1
+				AND field = 'state' AND new_value = 'cancelled')`, scope.Job).Scan(&cancelled)
+			if err != nil || cancelled {
+				return false, reviewUnavailable()
+			}
+		}
 		return true, nil
 	}
 	if errors.Is(err, portableimport.ErrNotPublished) {

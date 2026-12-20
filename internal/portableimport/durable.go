@@ -764,9 +764,9 @@ func (r *Repository) scopeLockPath(scope Scope) string {
 	return filepath.Join(r.root, scopeLockDir, scopeDigest(scope))
 }
 
-// HasIntakeHistory checks for a retained upload lock from source intake.
-// Use it with an audited intake record. A preview lookup cannot create it.
-func (r *Repository) HasIntakeHistory(scope Scope) (bool, error) {
+// HasUploadHistory checks for a retained upload lock. A preview lookup cannot
+// create it. The caller must independently verify the job's audit history.
+func (r *Repository) HasUploadHistory(scope Scope) (bool, error) {
 	if err := r.available(); err != nil {
 		return false, err
 	}

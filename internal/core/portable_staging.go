@@ -93,7 +93,13 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 			candidate = confirmed
 		}
 	}
+	var registered bool
 	if id == "" || provisional {
+		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
+			entity IN ('portable_import_profile', 'portable_import_evidence')
+			AND field = 'registration_published')`).Scan(&registered); err != nil {
+			return nil, err
+		}
 		legacy, err := portableimport.OpenLegacyRepository(root, key)
 		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, portableimport.ErrInvalidLegacyInstallationID) {
 			return nil, err
@@ -107,19 +113,13 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 					return nil, err
 				}
 			}
-			id, err = legacyPortableStagingID(ctx, pool, current, legacy)
+			id, err = legacyPortableStagingID(ctx, pool, current, legacy, registered)
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
 	if id == "" {
-		var registered bool
-		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
-			entity IN ('portable_import_profile', 'portable_import_evidence')
-			AND field = 'registration_published')`).Scan(&registered); err != nil {
-			return nil, err
-		}
 		if registered {
 			return nil, errors.New("portable import registrations have no recoverable installation identity")
 		}
@@ -198,9 +198,10 @@ func confirmedPortableInstallation(ctx context.Context, pool *sql.DB, primary st
 	return installation, nil
 }
 
-func legacyPortableStagingID(ctx context.Context, pool *sql.DB, current, repo *portableimport.Repository) (string, error) {
-	// A staged preview proves ownership while live. Its audited intake and
-	// retained upload lock prove it after the preview and marker expire.
+func legacyPortableStagingID(ctx context.Context, pool *sql.DB, current, repo *portableimport.Repository, registered bool) (string, error) {
+	// The retained upload lock is created only after a live upload's owner
+	// is verified. Source registration takes it before publishing, so a
+	// published registration can predate the job's intake audit.
 	rows, err := pool.QueryContext(ctx, `SELECT entity_id, SUM(CASE WHEN field = 'source_intake' AND new_value = 'recorded' THEN 1 ELSE 0 END) > 0
 		`+activePortableAudit+`entity = 'portable_import_stage'
 		GROUP BY entity_id HAVING SUM(CASE WHEN field = 'state' AND new_value = 'staged' THEN 1 ELSE 0 END) > 0`)
@@ -222,9 +223,10 @@ func legacyPortableStagingID(ctx context.Context, pool *sql.DB, current, repo *p
 		if err := rows.Scan(&job, &hasIntake); err != nil {
 			return "", err
 		}
+		useUploadLock := hasIntake || registered
 		if validReviewJob(job) {
 			if current != nil {
-				found, err := hasAuditedStaging(ctx, current, job, hasIntake)
+				found, err := hasAuditedStaging(ctx, current, job, useUploadLock)
 				if err != nil {
 					return "", err
 				}
@@ -233,7 +235,7 @@ func legacyPortableStagingID(ctx context.Context, pool *sql.DB, current, repo *p
 				}
 			}
 			if !legacyFound {
-				legacyFound, err = hasAuditedStaging(ctx, repo, job, hasIntake)
+				legacyFound, err = hasAuditedStaging(ctx, repo, job, useUploadLock)
 				if err != nil {
 					return "", err
 				}
@@ -249,10 +251,10 @@ func legacyPortableStagingID(ctx context.Context, pool *sql.DB, current, repo *p
 	return currentID, rows.Err()
 }
 
-func hasAuditedStaging(ctx context.Context, repo *portableimport.Repository, job string, hasIntake bool) (bool, error) {
+func hasAuditedStaging(ctx context.Context, repo *portableimport.Repository, job string, useUploadLock bool) (bool, error) {
 	scope := portableimport.Scope{Owner: repo.InstallationID(), Job: job}
-	if hasIntake {
-		if found, err := repo.HasIntakeHistory(scope); found || err != nil {
+	if useUploadLock {
+		if found, err := repo.HasUploadHistory(scope); found || err != nil {
 			return found, err
 		}
 	}
