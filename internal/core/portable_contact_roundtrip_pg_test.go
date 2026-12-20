@@ -1563,7 +1563,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, err := review.commit().PriorImports(ctx, actor, dupSelection)
-	if err != nil || status.Duplicates != 1 || status.NewContacts != 0 {
+	if err != nil || status.Duplicates != 1 || status.HasNew {
 		t.Fatalf("partial duplicate receipts classified incorrectly: %+v, %v", status, err)
 	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_contact_duplicate WHERE job_id = $1`, dupJob); err != nil {

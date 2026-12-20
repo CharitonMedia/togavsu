@@ -91,10 +91,10 @@ func (s *Service) assignContact(ctx context.Context, grant portableapproval.Gran
 }
 
 type ImportStatus struct {
-	NewContacts int
-	Duplicates  int
-	LastImport  time.Time
-	Snapshot    string
+	HasNew     bool
+	Duplicates int
+	LastImport time.Time
+	Snapshot   string
 }
 
 // PriorImports distinguishes contacts with no reservation from copies that
@@ -138,7 +138,7 @@ func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, 
 			return ImportStatus{}, err
 		}
 		if !contactID.Valid {
-			status.NewContacts++
+			status.HasNew = true
 		}
 		if !outstanding {
 			continue

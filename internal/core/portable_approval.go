@@ -205,7 +205,7 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		page.ContactCommit = false
 		return page
 	}
-	page.ContactHasNew = status.NewContacts > 0
+	page.ContactHasNew = status.HasNew
 	if !status.LastImport.IsZero() {
 		page.ContactDuplicateCount = status.Duplicates
 		page.ContactDuplicateSnapshot = status.Snapshot
