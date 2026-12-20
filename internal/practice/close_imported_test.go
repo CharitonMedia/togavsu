@@ -7,12 +7,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// TestCloseImportedMatterRequiresSourceTimeline: a historical close records
-// the source's own timeline. The practice entry point refuses a close that
-// runs before the matter's opening, so a closed historical matter can never
-// be created with a close before its opening — including a matter whose
-// opening is the service's own default date: the default never stands in for
-// a missing source open date on a closed historical matter.
 func TestCloseImportedMatterRequiresSourceTimeline(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()
@@ -56,11 +50,15 @@ func TestCloseImportedMatterRequiresSourceTimeline(t *testing.T) {
 	if _, _, err := svc.CloseImportedMatter(ctx, admin, plain.ID, "2020-01-01"); !isCode(err, domain.CodeValidation) {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.CloseImportedMatter(ctx, admin, plain.ID, ""); !isCode(err, domain.CodeValidation) {
+	unknown, err := svc.CreateImportedMatter(ctx, admin, MatterInput{Name: "Undated Estate", PracticeAreaID: area})
+	if err != nil {
 		t.Fatal(err)
 	}
-	stillPlain, err := svc.db.Matter(ctx, plain.ID)
-	if err != nil || stillPlain.Status != StatusOpen {
-		t.Fatalf("status %q err %v: a refused close changed the matter", stillPlain.Status, err)
+	if unknown.OpenedOn != "" {
+		t.Fatalf("an unknown source opening date was filled in: %q", unknown.OpenedOn)
+	}
+	closedUnknown, _, err := svc.CloseImportedMatter(ctx, admin, unknown.ID, "")
+	if err != nil || closedUnknown.Status != StatusClosed || closedUnknown.ClosedOn != "" {
+		t.Fatalf("undated close: status %q date %q error %v", closedUnknown.Status, closedUnknown.ClosedOn, err)
 	}
 }

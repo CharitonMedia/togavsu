@@ -36,17 +36,30 @@ func TestDirectMyCaseImportFilesIntoMatchingMatter(t *testing.T) {
 	if code, got := d.download(d.admin, file, version); code != http.StatusOK || string(got) != "first synthetic original" {
 		t.Fatalf("download: %d %q", code, got)
 	}
+	const opaque = "\xff\x00\x80\x89raw\x1f"
 	again := postMyCaseBundle(t, d, dataset, [][2]string{
 		{"7001/Correspondence/Letter.txt", "first synthetic original"},
+		{"7001/Raw.bin", opaque},
+		{"7001/Empty", ""},
 		{"7001/Second.txt", "second synthetic original"},
 		{"7002/NoMapping.txt", "unmatched synthetic original"},
 	})
-	if again.code != http.StatusOK || !strings.Contains(again.body, "Documents filed: 1. Already filed: 1. Skipped: 1.") {
+	if again.code != http.StatusOK || !strings.Contains(again.body, "Documents filed: 3. Already filed: 1. Skipped: 1.") {
 		t.Fatalf("split import: %d %s %s", again.code, again.loc, again.body)
 	}
 	if d.count(`SELECT count(*) FROM matters`) != before+1 ||
-		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 2 {
+		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 4 {
 		t.Fatal("the split import must reuse the matter and add only the new matched file")
+	}
+
+	for name, want := range map[string]string{"Raw.bin": opaque, "Empty": ""} {
+		if err := d.app.Pool.QueryRow(`SELECT file_id, version_id FROM core.portable_document_provenance
+			WHERE matter_id = $1 AND folder_id = '' AND display_name = $2`, matter, name).Scan(&file, &version); err != nil {
+			t.Fatal(err)
+		}
+		if code, got := d.download(d.admin, file, version); code != http.StatusOK || string(got) != want {
+			t.Fatalf("download %s: %d %q", name, code, got)
+		}
 	}
 
 	conflict := postMyCaseBundle(t, d, dataset, [][2]string{
@@ -54,7 +67,7 @@ func TestDirectMyCaseImportFilesIntoMatchingMatter(t *testing.T) {
 		{"7001/Unrelated.txt", "must not be filed into the existing matter"},
 	})
 	if conflict.code != http.StatusOK || !strings.Contains(conflict.body, "The case details differ from the linked matter.") ||
-		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 2 {
+		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 4 {
 		t.Fatalf("conflicting import: %d %s %s", conflict.code, conflict.loc, conflict.body)
 	}
 }
@@ -331,10 +344,7 @@ func TestDirectMyCaseImportKeepsCaseConflictAcrossUploads(t *testing.T) {
 	}
 }
 
-// A nonempty Open Date outside YYYY-MM-DD is reported per case and creates no
-// matter from that row: the import never stands the import date in for the
-// source's date. A mapped case still files its documents and keeps its date.
-func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
+func TestDirectMyCaseImportFilesDocumentsDespiteRejectedOpenDate(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	const dataset = "synthetic-rejected-opendate"
 	before := d.count(`SELECT count(*) FROM matters`)
@@ -342,19 +352,25 @@ func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n" +
 			"7001,Synthetic Estate,Probate,01/02/2026\n" +
 			"7002,Synthetic Trust,Probate,2026-01-02\n"},
-		{"7001/Rejected.txt", "must not be filed into an uncreated matter"},
+		{"7001/Rejected.txt", "filed despite an unreadable opening date"},
 		{"7002/Deed.txt", "filed into the dated matter"},
 	})
-	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 1.") ||
-		!strings.Contains(first.body, "Documents filed: 1.") || !strings.Contains(first.body, "Skipped: 1.") ||
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 2.") ||
+		!strings.Contains(first.body, "Documents filed: 2.") || !strings.Contains(first.body, "Skipped: 0.") ||
 		!strings.Contains(first.body, "not a YYYY-MM-DD date") {
 		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
 	}
-	if d.count(`SELECT count(*) FROM matters`) != before+1 {
-		t.Fatal("a rejected open date must not create a matter")
+	if d.count(`SELECT count(*) FROM matters`) != before+2 {
+		t.Fatal("both cases must be created, including the case with an unreadable date")
 	}
-	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset) != 1 {
-		t.Fatal("a rejected open date must not create a mapping")
+	var unknownOpened string
+	if err := d.app.Pool.QueryRow(`SELECT m.opened_on FROM core.matters m
+		JOIN core.mycase_matter_mapping link ON link.matter_id = m.id
+		WHERE link.dataset_id = $1 AND link.case_id = '7001'`, dataset).Scan(&unknownOpened); err != nil {
+		t.Fatal(err)
+	}
+	if unknownOpened != "" {
+		t.Fatalf("the import invented an opening date: %q", unknownOpened)
 	}
 	var matter string
 	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7002'`, dataset).Scan(&matter); err != nil {
@@ -391,7 +407,7 @@ func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 	if opened != "2026-01-02" {
 		t.Fatalf("opened_on %q: a rejected date must not replace the matter's date", opened)
 	}
-	if d.count(`SELECT count(*) FROM matters`) != before+1 {
+	if d.count(`SELECT count(*) FROM matters`) != before+2 {
 		t.Fatal("the re-import must not create another matter")
 	}
 
@@ -456,7 +472,7 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 		{"7001/Closed.txt", "filed into the closed matter"},
 		{"7005/Open.txt", "filed into the created matter"},
 	})
-	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 2.") ||
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 5.") ||
 		!strings.Contains(first.body, "Documents filed: 2.") || !strings.Contains(first.body, "Skipped: 0.") {
 		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
 	}
@@ -464,17 +480,17 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 		"has no closing date",
 		"Case Closed cell is not TRUE or FALSE",
 		"Closed Date is not a YYYY-MM-DD date",
-		"states a Closed Date while",
+		"has a Closed Date without a closed status",
 	} {
 		if !strings.Contains(first.body, want) {
 			t.Fatalf("import did not report %q: %d %s %s", want, first.code, first.loc, first.body)
 		}
 	}
-	if d.count(`SELECT count(*) FROM matters`) != before+2 {
-		t.Fatal("an unverifiable lifecycle row must not create a matter")
+	if d.count(`SELECT count(*) FROM matters`) != before+5 {
+		t.Fatal("only the case with an unreadable status should be withheld")
 	}
-	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset) != 2 {
-		t.Fatal("an unverifiable lifecycle row must not create a mapping")
+	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset) != 5 {
+		t.Fatal("expected mappings for five cases")
 	}
 
 	var status, closedOn string
@@ -489,7 +505,7 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 
 	// A linked case reported closed also withholds documents on later uploads.
 	second := postMyCaseBundle(t, d, dataset, [][2]string{
-		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date\n7005,Synthetic Estate,Probate,TRUE,2026-02-02\n"},
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date\n7005,Synthetic Open,Probate,TRUE,2026-02-02\n"},
 		{"7005/Second.txt", "must not be filed into the existing matter"},
 	})
 	if second.code != http.StatusOK || !strings.Contains(second.body, "Existing matters reused: 0.") ||
@@ -503,16 +519,14 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 	if filesOnly.code != http.StatusOK || !strings.Contains(filesOnly.body, "Documents filed: 0.") {
 		t.Fatalf("closed case files-only import: %d %s %s", filesOnly.code, filesOnly.loc, filesOnly.body)
 	}
-	if d.count(`SELECT count(*) FROM matters`) != before+2 {
+	if d.count(`SELECT count(*) FROM matters`) != before+5 {
 		t.Fatal("the re-import must not create another matter")
 	}
 }
 
 // The source case's closure state and date freeze with the mapping, the
-// same as the other source facts. An identical export still replays after a
-// local matter edit; a row whose closure state or date differs from the
-// frozen facts conflicts and withholds its documents; a matching row
-// confirms. A differing row's facts are never adopted.
+// same as the other source facts. A different date warns while a different
+// closure state conflicts. An identical export still replays after a local edit.
 func TestDirectMyCaseImportFreezesSourceClosure(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	const dataset = "synthetic-frozen-closure"
@@ -553,19 +567,23 @@ func TestDirectMyCaseImportFreezesSourceClosure(t *testing.T) {
 		t.Fatalf("replay after a local edit: %d %s %s", replay.code, replay.loc, replay.body)
 	}
 
-	// A row whose Closed Date differs from the frozen date conflicts and
-	// withholds its documents; the frozen facts are never adopted.
+	// Different source dates produce a warning and leave the matter unchanged.
 	differing := postMyCaseBundle(t, d, dataset, [][2]string{
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date,Open Date\n" +
-			"7001,Synthetic Estate,Probate,TRUE,2026-06-06,2025-01-02\n"},
-		{"7001/Different.txt", "must not be filed while the closure date differs"},
+			"7001,Synthetic Estate,Probate,TRUE,2026-06-06,2025-02-02\n"},
+		{"7001/Different.txt", "filed even when the dates differ"},
 	})
-	if differing.code != http.StatusOK || !strings.Contains(differing.body, "The case details differ from the linked matter.") ||
-		!strings.Contains(differing.body, "Existing matters reused: 0.") || !strings.Contains(differing.body, "Documents filed: 0.") {
-		t.Fatalf("differing closure date: %d %s %s", differing.code, differing.loc, differing.body)
+	if differing.code != http.StatusOK || !strings.Contains(differing.body, "The source dates differ") ||
+		!strings.Contains(differing.body, "Existing matters reused: 1.") || !strings.Contains(differing.body, "Documents filed: 1.") {
+		t.Fatalf("differing dates: %d %s %s", differing.code, differing.loc, differing.body)
 	}
-	if got := d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter); got != 2 {
-		t.Fatalf("files on the matter: %d, want the two filed originals only", got)
+	contradiction := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed\n7001,Synthetic Estate,Probate,FALSE\n"},
+		{"7001/Open.txt", "cannot file while the closure status contradicts the source"},
+	})
+	if contradiction.code != http.StatusOK || !strings.Contains(contradiction.body, "The case details differ") ||
+		!strings.Contains(contradiction.body, "Documents filed: 0.") {
+		t.Fatalf("differing closure state: %d %s %s", contradiction.code, contradiction.loc, contradiction.body)
 	}
 
 	omitted := postMyCaseBundle(t, d, dataset, [][2]string{
@@ -692,11 +710,7 @@ func TestDirectMyCaseImportDistinguishesOmittedFromFalseClosure(t *testing.T) {
 	}
 }
 
-// A closed case row needs the source's own timeline: the import never opens
-// a closed historical matter on the import date, and never records a close
-// before the opening. Such a row creates no matter and reports per case; a
-// sibling with a verifiable timeline still imports.
-func TestDirectMyCaseImportSkipsClosedRowsWithoutValidTimeline(t *testing.T) {
+func TestDirectMyCaseImportFilesClosedMattersWithIncompleteDates(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	const dataset = "synthetic-closed-timeline"
 	before := d.count(`SELECT count(*) FROM matters`)
@@ -705,24 +719,33 @@ func TestDirectMyCaseImportSkipsClosedRowsWithoutValidTimeline(t *testing.T) {
 			"7001,Synthetic Estate,Probate,TRUE,2026-01-02,\n" +
 			"7002,Synthetic Appeal,Probate,TRUE,2020-01-02,2021-01-02\n" +
 			"7003,Synthetic Trust,Probate,FALSE,,2026-01-02\n"},
-		{"7001/Closed.txt", "must not be filed into an uncreated matter"},
-		{"7002/Closed.txt", "must not be filed into an uncreated matter"},
+		{"7001/Closed.txt", "filed into the closed matter"},
+		{"7002/Closed.txt", "filed into the closed matter"},
 		{"7003/Open.txt", "filed into the open matter"},
 	})
-	if r.code != http.StatusOK || !strings.Contains(r.body, "Matters created: 1.") ||
-		!strings.Contains(r.body, "Documents filed: 1.") || !strings.Contains(r.body, "Skipped: 2.") {
+	if r.code != http.StatusOK || !strings.Contains(r.body, "Matters created: 3.") ||
+		!strings.Contains(r.body, "Documents filed: 3.") || !strings.Contains(r.body, "Skipped: 0.") {
 		t.Fatalf("import: %d %s %s", r.code, r.loc, r.body)
 	}
-	for _, want := range []string{"has no Open Date", "before its Open Date"} {
-		if !strings.Contains(r.body, want) {
-			t.Fatalf("import did not report %q: %d %s %s", want, r.code, r.loc, r.body)
+	if !strings.Contains(r.body, "before its Open Date") {
+		t.Fatalf("import did not report the reversed date: %s", r.body)
+	}
+	if d.count(`SELECT count(*) FROM matters`) != before+3 {
+		t.Fatal("all cases must be created regardless of dates")
+	}
+	for _, want := range []struct{ id, opened, closed string }{
+		{"7001", "", "2026-01-02"},
+		{"7002", "2021-01-02", ""},
+	} {
+		var state, opened, closed string
+		if err := d.app.Pool.QueryRow(`SELECT m.status, m.opened_on, m.closed_on FROM core.matters m
+			JOIN core.mycase_matter_mapping link ON link.matter_id = m.id
+			WHERE link.dataset_id = $1 AND link.case_id = $2`, dataset, want.id).Scan(&state, &opened, &closed); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if d.count(`SELECT count(*) FROM matters`) != before+1 {
-		t.Fatal("a closed row without a verifiable timeline must not create a matter")
-	}
-	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset) != 1 {
-		t.Fatal("a closed row without a verifiable timeline must not create a mapping")
+		if state != "closed" || opened != want.opened || closed != want.closed {
+			t.Fatalf("case %s: status %q, opening date %q, closing date %q", want.id, state, opened, closed)
+		}
 	}
 	var status string
 	if err := d.app.Pool.QueryRow(`SELECT m.status FROM core.matters m

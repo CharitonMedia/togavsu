@@ -210,30 +210,16 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			}
 		}
 		for _, c := range cases {
-			// A nonempty Open Date the reader could not verify is reported
-			// per case. It is never silently dropped: no matter is created
-			// from the row with the import date standing in for it.
 			if c.OpenDateRejected != "" {
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseOpenDateReason})
 			}
-			closedReason := myCaseClosedReason(c)
+			if warning := myCaseClosingDateWarning(c); warning != "" {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: warning})
+			}
 			linked, exists := linkedCases[c.ID]
 			if !exists {
-				// A closed row also needs the source's own timeline: the
-				// matter input would stand the import date in for a missing
-				// Open Date, and the practice service refuses a close that
-				// runs before the opening. The import reports the row per
-				// case instead of asking it to break that invariant.
-				reason := closedReason
-				if reason == "" {
-					reason = myCaseClosedHistoryReason(c)
-				}
-				if reason != "" {
-					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: reason})
-					continue
-				}
-				if c.OpenDateRejected != "" {
-					// The issue for the rejected cell was reported above.
+				if c.ClosedRejected != "" {
+					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseClosedFlagReason})
 					continue
 				}
 				area := byName[c.PracticeArea]
@@ -241,15 +227,16 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case needs a name and one matching active Togavsu practice area."})
 					continue
 				}
-				// An Open Date cell the bundle reader kept is already the YYYY-MM-DD
-				// date the normal matter input accepts. An empty value keeps the
-				// service's own opened-date default; the import invents none.
-				matter, err := service.CreateMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate})
+				matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate})
 				if err != nil {
 					return err
 				}
 				if c.Closed {
-					if _, _, err := service.CloseImportedMatter(ctx, p, matter.ID, c.ClosedDate); err != nil {
+					closedOn := c.ClosedDate
+					if c.OpenDate != "" && closedOn < c.OpenDate {
+						closedOn = ""
+					}
+					if _, _, err := service.CloseImportedMatter(ctx, p, matter.ID, closedOn); err != nil {
 						return err
 					}
 				}
@@ -276,14 +263,13 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 				result.MattersCreated++
 				continue
 			}
+			if (c.OpenDate != "" && linked.OpenDate != "" && c.OpenDate != linked.OpenDate) ||
+				(c.ClosedDate != "" && linked.ClosedDate != "" && c.ClosedDate != linked.ClosedDate) {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The source dates differ from the dates recorded for this case. The import leaves the matter's dates unchanged."})
+			}
 			var conflictReason string
-			if closedReason != "" {
-				if c.ClosedRejected != "" {
-					conflictReason = closedReason
-				} else {
-					// A date warning does not change a matched matter or prevent filing.
-					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: closedReason})
-				}
+			if c.ClosedRejected != "" {
+				conflictReason = myCaseClosedFlagReason
 			}
 			if c.Closed && conflictReason == "" {
 				view, err := service.GetMatter(ctx, p, linkedMatters[c.ID])
@@ -331,9 +317,7 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			if unresolved[c.ID] {
 				if (linked.Title != "" && c.Title != linked.Title) ||
 					(linked.PracticeArea != "" && c.PracticeArea != linked.PracticeArea) ||
-					(linked.OpenDate != "" && c.OpenDate != linked.OpenDate) ||
-					(linked.ClosedStated && !c.ClosedStated) ||
-					(linked.ClosedDate != "" && c.ClosedDate != linked.ClosedDate) {
+					(linked.ClosedStated && !c.ClosedStated) {
 					continue
 				}
 				// A matching source row confirms the case and clears the
@@ -438,64 +422,26 @@ func (app *App) myCaseConflictRefresh(ctx context.Context, dataset string, mappi
 	return rows.Close()
 }
 
-// myCaseClosedReason reports a lifecycle the import cannot represent safely.
-func myCaseClosedReason(c portablemycase.CaseRow) string {
+func myCaseClosingDateWarning(c portablemycase.CaseRow) string {
 	switch {
-	case c.ClosedRejected != "":
-		return myCaseClosedFlagReason
 	case c.ClosedDateRejected != "":
-		return myCaseClosedDateReason
+		return "The case's Closed Date is not a YYYY-MM-DD date, so the import did not use it."
 	case c.Closed && c.ClosedDate == "":
-		return myCaseClosedCaseReason
+		return "The case has no closing date in the MyCase export."
+	case c.Closed && c.OpenDate != "" && c.ClosedDate < c.OpenDate:
+		return "The case's Closed Date is before its Open Date, so the import did not use the closing date."
 	case !c.Closed && c.ClosedDate != "":
-		return myCaseClosedDateConflictReason
+		return "The case has a Closed Date without a closed status, so the import did not use the closing date."
 	}
 	return ""
 }
 
-// myCaseFactsDiffer reports whether a bundle case row states a fact that
-// contradicts the mapping's frozen source fact. A fact only conflicts when
-// the bundle supplies one and the mapping froze one; an empty side is not a
-// comparison.
+// myCaseFactsDiffer detects a conflict independent of historical dates.
+// An omitted field does not contradict a recorded source fact.
 func myCaseFactsDiffer(c, linked portablemycase.CaseRow) bool {
 	return (c.Title != "" && linked.Title != "" && c.Title != linked.Title) ||
 		(c.PracticeArea != "" && linked.PracticeArea != "" && c.PracticeArea != linked.PracticeArea) ||
-		(c.OpenDate != "" && linked.OpenDate != "" && c.OpenDate != linked.OpenDate) ||
-		myCaseClosureFactsDiffer(c, linked)
-}
-
-// myCaseClosureFactsDiffer reports whether a bundle case row states a
-// lifecycle that contradicts the mapping's frozen closure state or date.
-// The frozen state is three-valued: NULL (a mapping created before the
-// closure freeze, a carry-over row that does not carry the column, or a
-// source row that stated no verified lifecycle) states nothing and is not
-// compared. An explicitly supplied FALSE cell freezes FALSE like TRUE, so a
-// later row stating the opposite lifecycle differs. A row that omits the
-// cell states nothing and is not a comparison, the same rule the other
-// source facts follow. Confirming a persisted conflict requires that the row state every frozen fact.
-func myCaseClosureFactsDiffer(c, linked portablemycase.CaseRow) bool {
-	if linked.ClosedStated && c.ClosedStated && c.Closed != linked.Closed {
-		return true
-	}
-	return linked.ClosedDate != "" && c.ClosedDate != "" && linked.ClosedDate != c.ClosedDate
-}
-
-// myCaseClosedHistoryReason reports a closed row the import cannot turn
-// into a closed historical matter: the matter input would stand the import
-// date in for a missing Open Date, or the source's close would run before
-// its opening. The practice service enforces the same invariant at its own
-// entry point; this keeps the import from ever asking it to.
-func myCaseClosedHistoryReason(c portablemycase.CaseRow) string {
-	if !c.Closed {
-		return ""
-	}
-	if c.OpenDate == "" {
-		return myCaseClosedOpenDateReason
-	}
-	if c.ClosedDate != "" && c.ClosedDate < c.OpenDate {
-		return myCaseClosedBeforeOpenReason
-	}
-	return ""
+		(linked.ClosedStated && c.ClosedStated && c.Closed != linked.Closed)
 }
 
 func myCaseDigest(body []byte) string {
@@ -514,38 +460,7 @@ func myCaseWarningReason(warning string) string {
 }
 
 const (
-	// myCaseOpenDateReason reports a nonempty Open Date cell the bundle
-	// reader could not verify as the YYYY-MM-DD date the matter input
-	// accepts. The import never stands the import date in for the cell.
-	myCaseOpenDateReason = "The case's Open Date is not a YYYY-MM-DD date, so the import did not use it. If the case is new, no matter was created from this row. Correct the date in cases.csv and import the case again."
-	// myCaseUnresolvedReason accounts for the skipped documents of a case
-	// whose mapping carries the persisted conflict flag.
+	myCaseOpenDateReason   = "The case's Open Date is not a YYYY-MM-DD date, so the import did not use it."
 	myCaseUnresolvedReason = "This case stays unresolved because its details differ from the linked matter. A case row matching the matter's source facts confirms it and files its documents."
-	// myCaseClosedFlagReason reports a nonempty Case Closed cell the bundle
-	// reader could not verify as TRUE or FALSE. The import never guesses a
-	// case's lifecycle from it.
-	myCaseClosedFlagReason = "The case's Case Closed cell is not TRUE or FALSE, so the import did not read the case's lifecycle. If the case is new, no matter was created from this row. Correct the cell in cases.csv and import the case again."
-	// myCaseClosedCaseReason reports a case the export states is closed. The
-	// import creates no matter for it: the practice service closes a matter
-	// with its own close record and the close date it stamps at the close, so
-	// the source's Closed Date has nowhere to go.
-	myCaseClosedCaseReason = "The case is closed in the MyCase export but has no closing date. Supply the source Closed Date to import the case and its documents."
-	// myCaseClosedDateReason reports a nonempty Closed Date cell the bundle
-	// reader could not verify as the YYYY-MM-DD date the import accepts. The
-	// import never stands another date in for the cell.
-	myCaseClosedDateReason = "The case's Closed Date is not a YYYY-MM-DD date, so the import did not use it. If the case is new, no matter was created from this row. Correct the date in cases.csv and import the case again."
-	// myCaseClosedDateConflictReason reports a row whose Closed Date cell
-	// states a closed date while Case Closed does not say TRUE. The import
-	// never picks a side of a contradictory lifecycle row.
-	myCaseClosedDateConflictReason = "The case row states a Closed Date while its Case Closed cell does not say TRUE, so the import did not read the case's lifecycle. If the case is new, no matter was created from this row. Correct the row in cases.csv and import the case again."
-	// myCaseClosedOpenDateReason reports a case the export states is closed
-	// but carries no Open Date. The import never opens a closed historical
-	// matter on the import date: the matter input's own default would stand
-	// an invented date in for the source's, and the source's close may run
-	// before it.
-	myCaseClosedOpenDateReason = "The case is closed in the MyCase export but has no Open Date. The import never opens a closed historical matter on the import date. Supply the source Open Date to import the case and its documents."
-	// myCaseClosedBeforeOpenReason reports a closed case whose Closed Date
-	// precedes its Open Date. The import never records a close before the
-	// opening: the matter's timeline must run forward.
-	myCaseClosedBeforeOpenReason = "The case is closed in the MyCase export on a date before its Open Date, so the import did not create the matter. Correct the row in cases.csv and import the case again."
+	myCaseClosedFlagReason = "The case's Case Closed cell is not TRUE or FALSE. Correct the status in cases.csv and import the case again."
 )
