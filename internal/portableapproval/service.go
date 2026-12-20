@@ -153,17 +153,23 @@ type Grant struct {
 
 // Service approves selected ready contacts on a verified portable preview.
 type Service struct {
-	repo      *portableimport.Repository
-	users     UserDirectory
-	gate      portablesource.FirmGate
-	contracts ContractReader
-	recorder  Recorder
-	installID string
+	repo         *portableimport.Repository
+	users        UserDirectory
+	gate         portablesource.FirmGate
+	contracts    ContractReader
+	recorder     Recorder
+	installID    string
+	holdEvidence func(context.Context, Selection) (func(), error)
 }
 
 // New requires staging, a user directory, and audit. A nil contract reader
 // uses the installed contacts contract. A missing dependency is an error.
 func New(repo *portableimport.Repository, users UserDirectory, contracts ContractReader, recorder Recorder) (*Service, error) {
+	return NewWithEvidence(repo, users, contracts, recorder, nil)
+}
+
+// NewWithEvidence adds the installation's shared evidence check and exclusion.
+func NewWithEvidence(repo *portableimport.Repository, users UserDirectory, contracts ContractReader, recorder Recorder, holdEvidence func(context.Context, Selection) (func(), error)) (*Service, error) {
 	if repo == nil || users == nil || recorder == nil {
 		return nil, errors.New("portable contact approval requires staging, users, and audit")
 	}
@@ -174,7 +180,14 @@ func New(repo *portableimport.Repository, users UserDirectory, contracts Contrac
 	if contracts == nil {
 		contracts = installedContract{}
 	}
-	return &Service{repo: repo, users: users, gate: gate, contracts: contracts, recorder: recorder, installID: repo.InstallationID()}, nil
+	return &Service{repo: repo, users: users, gate: gate, contracts: contracts, recorder: recorder, installID: repo.InstallationID(), holdEvidence: holdEvidence}, nil
+}
+
+func (s *Service) lockEvidence(ctx context.Context, sel Selection) (func(), error) {
+	if s.holdEvidence == nil {
+		return func() {}, nil
+	}
+	return s.holdEvidence(ctx, sel)
 }
 
 // Recorder is the append-only audit log.
@@ -356,6 +369,11 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 	if sel.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
+	release, err := s.lockEvidence(ctx, sel)
+	if err != nil {
+		return Grant{}, err
+	}
+	defer release()
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return Grant{}, err
@@ -385,6 +403,11 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 	if sel.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
+	release, err := s.lockEvidence(ctx, sel)
+	if err != nil {
+		return Grant{}, err
+	}
+	defer release()
 	stored, ok, err := s.repo.RecoverContactApprovalOutcome(ctx, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, func(phase string, approval portableimport.ContactApproval) error {
 		return s.auditPhase(ctx, principal, phase, approval)
 	})

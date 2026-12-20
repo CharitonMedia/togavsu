@@ -532,8 +532,8 @@ func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResu
 	return r.CleanupHistorical(ctx, cutoff, nil, nil)
 }
 
-// CleanupHistorical also expires unaudited seals for scopes known to belong
-// to discarded history, provided their approval intents are also inactive.
+// CleanupHistorical can expire an unaudited seal in an identified scope when
+// its approval intent belongs to discarded history or is absent from the ledger.
 func (r *Repository) CleanupHistorical(ctx context.Context, cutoff time.Time, scopes []Scope, inactive func(context.Context, string) (bool, error)) (CleanupResult, error) {
 	var result CleanupResult
 	if err := r.available(); err != nil {
@@ -1290,11 +1290,19 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 		return true, nil
 	}
 	body, ok, err := r.publishedBody(scope)
+	if errors.Is(err, ErrCorrupt) || errors.Is(err, ErrKeyUnavailable) || errors.Is(err, ErrScope) {
+		// A restored database may use a different field key. Leave this
+		// one scope alone and continue cleaning up the rest of the volume.
+		return true, nil
+	}
 	if err != nil || !ok {
 		return true, err
 	}
 	if contact != nil {
 		seal, found, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApproval)
+		if errors.Is(err, ErrCorrupt) {
+			return true, nil
+		}
 		if err != nil || !found {
 			return true, err
 		}
@@ -1304,6 +1312,9 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 	}
 	if document != nil {
 		seal, found, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApproval)
+		if errors.Is(err, ErrCorrupt) {
+			return true, nil
+		}
 		if err != nil || !found {
 			return true, err
 		}

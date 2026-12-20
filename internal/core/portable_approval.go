@@ -17,13 +17,25 @@ import (
 // openPortableApproval wires the contacts approval service to the encrypted
 // staging repository. A nil contract reader uses the installed contacts
 // contract. This does not add a schema migration or a domain write.
-func openPortableApproval(repo *portableimport.Repository, aud portableapproval.Recorder, users interface {
-	Get(context.Context, domain.ID) (domain.User, error)
-}) (*portableapproval.Service, error) {
-	if repo == nil || aud == nil || users == nil {
+func openPortableApproval(app *App) (*portableapproval.Service, error) {
+	if app.portableStaging == nil || app.Audit == nil || app.Users == nil {
 		return nil, errors.New("portable contact approval requires staging, audit, and user access")
 	}
-	return portableapproval.New(repo, users, nil, aud)
+	review := &portableReviewAdmin{app: app}
+	return portableapproval.NewWithEvidence(app.portableStaging, app.Users, nil, app.portableAudit(), func(ctx context.Context, sel portableapproval.Selection) (func(), error) {
+		if err := app.portableAudit().ready(); err != nil {
+			return nil, portableapproval.ErrUnavailable
+		}
+		release, err := review.lockOverlapEvidence(ctx)
+		if err != nil {
+			return nil, portableapproval.ErrUnavailable
+		}
+		if err := review.checkSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+			release()
+			return nil, portableapproval.ErrStale
+		}
+		return release, nil
+	})
 }
 
 // PortableApproval returns the contacts approval service. The review screen
@@ -102,12 +114,6 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 		release()
 		return dashboard.PortableReviewPage{}, nil, approvalFailure(err)
 	}
-	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
-	if err != nil {
-		release()
-		return dashboard.PortableReviewPage{}, nil, err
-	}
-	defer releaseEvidence()
 	if err := a.checkSourceEvidence(r.Context(), sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
 		release()
 		return dashboard.PortableReviewPage{}, nil, err

@@ -414,31 +414,28 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 		return err
 	}
 	rows, err := a.Pool.QueryContext(ctx, `SELECT DISTINCT stage.entity_id, identity.installation_id, identity.legacy_candidate
-		FROM core.audit_log stage JOIN core.portable_recovered_audit recovered ON recovered.audit_id = stage.id
+		FROM core.audit_log stage
 		CROSS JOIN core.portable_installation_identity identity
-		WHERE stage.entity = 'portable_import_stage' AND stage.field = 'state' AND stage.new_value = 'staged'
-		AND NOT EXISTS (SELECT 1 FROM core.audit_log active WHERE active.entity = stage.entity
-			AND active.entity_id = stage.entity_id AND active.field = stage.field AND active.new_value = 'staged'
-			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = active.id))`)
+		WHERE stage.entity = 'portable_import_stage' AND stage.field = 'state' AND stage.new_value = 'staged'`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	var historical []portableimport.Scope
+	var scopes []portableimport.Scope
 	for rows.Next() {
 		var job, current, legacy string
 		if err := rows.Scan(&job, &current, &legacy); err != nil {
 			return err
 		}
-		historical = append(historical, portableimport.Scope{Owner: current, Job: job})
+		scopes = append(scopes, portableimport.Scope{Owner: current, Job: job})
 		if legacy != "" {
-			historical = append(historical, portableimport.Scope{Owner: legacy, Job: job})
+			scopes = append(scopes, portableimport.Scope{Owner: legacy, Job: job})
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	_, err = a.portableStaging.CleanupHistorical(ctx, now.Add(-keep), historical, func(ctx context.Context, id string) (bool, error) {
+	_, err = a.portableStaging.CleanupHistorical(ctx, now.Add(-keep), scopes, func(ctx context.Context, id string) (bool, error) {
 		_, err := a.portableAudit().Get(ctx, domain.ID(id))
 		if errors.Is(err, repository.ErrNotFound) {
 			return true, nil

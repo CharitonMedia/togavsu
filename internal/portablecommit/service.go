@@ -146,6 +146,13 @@ func (s *Service) CommitWithDuplicateDecision(ctx context.Context, principal dom
 	if sel.FirmID == "" || sel.FirmID != s.repo.InstallationID() || sel.Revision == "" {
 		return Result{}, ErrUnavailable
 	}
+	grant, err := s.approval.Revalidate(audit.Detach(ctx), principal, sel)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := grantReady(grant, sel); err != nil {
+		return Result{}, err
+	}
 	var peer *portableimport.Repository
 	if s.evidence != nil {
 		other, release, err := s.evidence.Lock(ctx, sel)
@@ -154,13 +161,6 @@ func (s *Service) CommitWithDuplicateDecision(ctx context.Context, principal dom
 		}
 		defer release()
 		peer = other
-	}
-	grant, err := s.approval.Revalidate(audit.Detach(ctx), principal, sel)
-	if err != nil {
-		return Result{}, err
-	}
-	if err := grantReady(grant, sel); err != nil {
-		return Result{}, err
 	}
 	scope := portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}
 	var unlock func()

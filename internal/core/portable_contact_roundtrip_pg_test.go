@@ -253,6 +253,12 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if current, ok, err := repo.CurrentEvidenceRevision(ctx, wantInstallID, overlapReference); err != nil || !ok || current != reviewRevisionNext {
 		t.Fatalf("previous core still sees superseded evidence: %q %v", current, err)
 	}
+	if _, err := recoveredOverlap.approval().Revalidate(ctx, actor, selection); !errors.Is(err, portableapproval.ErrStale) {
+		t.Fatalf("direct approval revalidation did not reject superseded evidence: %v", err)
+	}
+	if _, err := recoveredOverlap.approval().Approve(ctx, actor, selection); !errors.Is(err, portableapproval.ErrStale) {
+		t.Fatalf("direct approval did not reject superseded evidence: %v", err)
+	}
 	if _, err := recoveredOverlap.commit().Commit(ctx, actor, selection); !errors.Is(err, portableapproval.ErrStale) {
 		t.Fatalf("direct commit did not reject superseded evidence: %v", err)
 	}

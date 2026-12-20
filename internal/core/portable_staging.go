@@ -309,13 +309,13 @@ func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer
 	if err != nil {
 		return nil, err
 	}
-	approval, err := openPortableApproval(repo, portableAudit, app.Users)
-	if err != nil {
-		return nil, err
-	}
 	namespace := &App{
 		Pool: app.Pool, Audit: app.Audit, Users: app.Users, Practice: app.Practice, backups: app.backups,
-		portableStaging: repo, portableSource: source, portableApproval: approval, portableOverlapPrimary: peer,
+		portableStaging: repo, portableSource: source, portableOverlapPrimary: peer,
+	}
+	namespace.portableApproval, err = openPortableApproval(namespace)
+	if err != nil {
+		return nil, err
 	}
 	commit, err := openPortableCommit(namespace, durable)
 	if err != nil {

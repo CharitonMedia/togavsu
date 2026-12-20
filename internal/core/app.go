@@ -511,7 +511,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableSource = source
-	contactApproval, err := openPortableApproval(staging, portableAudit, users)
+	contactApproval, err := openPortableApproval(app)
 	if err != nil {
 		return fail(err)
 	}
