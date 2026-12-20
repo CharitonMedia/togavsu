@@ -450,6 +450,15 @@ func TestDurableCleanupUsesCallerCutoff(t *testing.T) {
 	if _, err := repo.Stage(context.Background(), oldScope, bytes.NewReader(raw), int64(len(raw))); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{fileContactApproval, fileDocumentApproval} {
+		seal := filepath.Join(repo.scopePath(oldScope), name)
+		if err := os.WriteFile(seal, []byte("interrupted publication"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(seal, oldAt, oldAt); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cancelledScope := Scope{Owner: "owner-1", Job: "cancelled-job"}
 	if _, err := repo.Stage(context.Background(), cancelledScope, bytes.NewReader(raw), int64(len(raw))); err != nil {
 		t.Fatal(err)

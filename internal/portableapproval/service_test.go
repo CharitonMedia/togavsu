@@ -757,7 +757,7 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	if err := fx.repo.Cancel(ctx, scope); !errors.Is(err, portableimport.ErrApprovalAuditPending) {
 		t.Fatalf("cancel with missing outcome: %v", err)
 	}
-	if result, err := fx.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil || result.RemovedJobs != 0 {
+	if result, err := fx.repo.Cleanup(ctx, time.Now().Add(-time.Hour)); err != nil || result.RemovedJobs != 0 {
 		t.Fatalf("cleanup with missing outcome: %+v %v", result, err)
 	}
 	blocked.block = false

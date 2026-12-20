@@ -123,6 +123,7 @@ type Service struct {
 	gate         portablesource.FirmGate
 	recorder     Recorder
 	installID    string
+	holdEvidence func(context.Context, Request) (func(), error)
 }
 
 // Recorder is the append-only audit log.
@@ -133,6 +134,12 @@ type Recorder interface {
 
 // New requires staging, a user directory, destination permission, and audit.
 func New(repo *portableimport.Repository, users UserDirectory, destinations DestinationAuthorizer, recorder Recorder) (*Service, error) {
+	return NewWithEvidence(repo, users, destinations, recorder, nil)
+}
+
+// NewWithEvidence also checks and holds installation-wide evidence authority
+// through approval publication or revalidation.
+func NewWithEvidence(repo *portableimport.Repository, users UserDirectory, destinations DestinationAuthorizer, recorder Recorder, holdEvidence func(context.Context, Request) (func(), error)) (*Service, error) {
 	if repo == nil || users == nil || destinations == nil || recorder == nil {
 		return nil, errors.New("portable document approval requires staging, users, destination permission, and audit")
 	}
@@ -140,7 +147,7 @@ func New(repo *portableimport.Repository, users UserDirectory, destinations Dest
 	if err != nil {
 		return nil, err
 	}
-	svc := &Service{repo: repo, users: users, destinations: destinations, gate: gate, recorder: recorder, installID: repo.InstallationID()}
+	svc := &Service{repo: repo, users: users, destinations: destinations, gate: gate, recorder: recorder, installID: repo.InstallationID(), holdEvidence: holdEvidence}
 	repo.SetDocumentApprovalAbandon(func(ctx context.Context, scope portableimport.Scope, approval portableimport.DocumentApproval) error {
 		historical, err := svc.historicalApproval(ctx, approval)
 		if historical || err != nil {
@@ -160,6 +167,11 @@ func (s *Service) Revision(ctx context.Context, principal domain.Principal, req 
 	if req.FirmID != s.installID {
 		return "", ErrUnavailable
 	}
+	release, err := s.lockEvidence(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	derived, err := s.derive(ctx, principal, req)
 	if err != nil {
 		return "", err
@@ -180,6 +192,11 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, req R
 	if req.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
+	release, err := s.lockEvidence(ctx, req)
+	if err != nil {
+		return Grant{}, err
+	}
+	defer release()
 	derived, err := s.derive(ctx, principal, req)
 	if err != nil {
 		return Grant{}, err
@@ -205,6 +222,11 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 	if req.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
+	release, err := s.lockEvidence(ctx, req)
+	if err != nil {
+		return Grant{}, err
+	}
+	defer release()
 	stored, ok, err := s.repo.RecoverDocumentApprovalOutcome(ctx, portableimport.Scope{Owner: req.FirmID, Job: req.JobID}, func(phase string, approval portableimport.DocumentApproval) error {
 		return s.auditPhase(ctx, principal, phase, approval)
 	})
@@ -232,6 +254,13 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 		return Grant{}, ErrStale
 	}
 	return grantFrom(derived), nil
+}
+
+func (s *Service) lockEvidence(ctx context.Context, req Request) (func(), error) {
+	if s.holdEvidence == nil {
+		return func() {}, nil
+	}
+	return s.holdEvidence(ctx, req)
 }
 
 type material struct {

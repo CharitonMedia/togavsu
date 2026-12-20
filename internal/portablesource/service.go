@@ -366,12 +366,29 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 		}
 		return s.authorizeReviewedSource(ctx, req.FirmID, review)
 	}, func(previous portableimport.Association) (bool, error) {
-		return s.HistoricalBinding(ctx, previous)
+		return s.BindingNeedsConfirmation(ctx, previous)
 	})
 	if err != nil {
 		return Binding{}, confirmErr(err)
 	}
 	return bindingFrom(stored), nil
+}
+
+// BindingNeedsConfirmation permits explicit review and confirmation after a
+// rollback removed both binding rows. Passive recall still requires the intent.
+func (s *Service) BindingNeedsConfirmation(ctx context.Context, assoc portableimport.Association) (bool, error) {
+	historical, err := s.HistoricalBinding(ctx, assoc)
+	if historical || err != nil {
+		return historical, err
+	}
+	if _, err := s.recorder.Get(ctx, domain.ID(assoc.IntentAuditID)); !errors.Is(err, repository.ErrNotFound) {
+		return false, err
+	}
+	_, err = s.recorder.Get(ctx, domain.ID(assoc.OutcomeAuditID))
+	if errors.Is(err, repository.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
 }
 
 // HasActiveEvidenceReview reports whether a current administrator reviewed

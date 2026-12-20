@@ -7,19 +7,30 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentapproval"
-	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 // openPortableDocumentApproval wires the single-original approval service to
 // the encrypted staging repository and the file service's destination check.
 // It does not add a route, a schema migration, or a destination file write.
-func openPortableDocumentApproval(repo *portableimport.Repository, aud portabledocumentapproval.Recorder, users interface {
-	Get(context.Context, domain.ID) (domain.User, error)
-}, documents *files.Service) (*portabledocumentapproval.Service, error) {
-	if repo == nil || aud == nil || users == nil || documents == nil {
+func openPortableDocumentApproval(app *App, documents *files.Service) (*portabledocumentapproval.Service, error) {
+	if app.portableStaging == nil || app.Audit == nil || app.Users == nil || documents == nil {
 		return nil, errors.New("portable document approval requires staging, audit, users, and file access")
 	}
-	return portabledocumentapproval.New(repo, users, portableDestinationGate{documents}, aud)
+	review := &portableReviewAdmin{app: app}
+	return portabledocumentapproval.NewWithEvidence(app.portableStaging, app.Users, portableDestinationGate{documents}, app.portableAudit(), func(ctx context.Context, req portabledocumentapproval.Request) (func(), error) {
+		if err := app.portableAudit().ready(); err != nil {
+			return nil, portabledocumentapproval.ErrUnavailable
+		}
+		release, err := review.lockOverlapEvidence(ctx)
+		if err != nil {
+			return nil, portabledocumentapproval.ErrUnavailable
+		}
+		if err := review.checkSourceEvidence(ctx, req.ProfileID, req.EvidenceReference, req.EvidenceRevision); err != nil {
+			release()
+			return nil, portabledocumentapproval.ErrStale
+		}
+		return release, nil
+	})
 }
 
 // portableDestinationGate checks matter walls and folder placement without

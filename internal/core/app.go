@@ -530,7 +530,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.docs = docs
-	documentApproval, err := openPortableDocumentApproval(staging, portableAudit, users, docs.Files)
+	documentApproval, err := openPortableDocumentApproval(app, docs.Files)
 	if err != nil {
 		return fail(err)
 	}

@@ -341,7 +341,7 @@ func (a *portableReviewAdmin) publishUnbound(ctx context.Context, scope portable
 	err := a.repo().WriteSourceMarker(ctx, scope, marker, []byte(value), func() error {
 		return a.writeMarker(ctx, p, scope.Job, field)
 	}, func(assoc portableimport.Association) (bool, error) {
-		return a.source().HistoricalBinding(ctx, assoc)
+		return a.source().BindingNeedsConfirmation(ctx, assoc)
 	})
 	if errors.Is(err, portableimport.ErrAssociationConflict) {
 		return sourceConflict()

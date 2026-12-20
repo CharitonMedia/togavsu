@@ -1210,14 +1210,10 @@ func scopeDirName(name string) bool {
 }
 
 func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time) (bool, bool, error) {
-	if err := checkContactApprovalRemoval(dir); errors.Is(err, ErrApprovalAuditPending) {
-		return false, false, nil
-	} else if err != nil {
+	if pending, err := recentUnauditedApproval(dir, fileContactApproval, fileContactApprovalAudited, cutoff); err != nil || pending {
 		return false, false, err
 	}
-	if err := checkDocumentApprovalRemoval(dir); errors.Is(err, ErrDocumentApprovalAuditPending) {
-		return false, false, nil
-	} else if err != nil {
+	if pending, err := recentUnauditedApproval(dir, fileDocumentApproval, fileDocumentApprovalAudited, cutoff); err != nil || pending {
 		return false, false, err
 	}
 	if at, ok := markerTime(dir); ok {
@@ -1269,6 +1265,23 @@ func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Tim
 		}
 	}
 	return false, true, nil
+}
+
+// Give an interrupted publication a full retention window to recover its
+// audit receipt. An expired seal cannot keep an expired archive indefinitely.
+func recentUnauditedApproval(dir, seal, receipt string, cutoff time.Time) (bool, error) {
+	info, err := os.Stat(filepath.Join(dir, seal))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(filepath.Join(dir, receipt))
+	if errors.Is(err, os.ErrNotExist) {
+		return !info.ModTime().Before(cutoff), nil
+	}
+	return false, err
 }
 
 func removeScopeDir(dir string) error {
