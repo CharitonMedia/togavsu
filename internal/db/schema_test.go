@@ -1154,6 +1154,41 @@ func TestContactProvenanceMigrationAllocationAndUpgrade(t *testing.T) {
 	}
 }
 
+func TestPortableIdentityMigrationClassifiesAuditFromOlderRestore(t *testing.T) {
+	ctx := context.Background()
+	pool := openDB(t)
+	migrations, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prior []Migration
+	for _, migration := range migrations {
+		if migration.Version < 2460 {
+			prior = append(prior, migration)
+		}
+	}
+	spec := ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: prior}
+	if err := Apply(ctx, pool, spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.audit_log
+		(id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason)
+		VALUES ('restore-start', 1, 1, 'system', 'system', '', 'system', 'restore', 'backup', 'started', '', '', ''),
+		       ('outgoing-stage', 1, 1, 'system', 'system', '', 'system', 'portable_import_stage', 'job', 'state', '', 'staged', '')`); err != nil {
+		t.Fatal(err)
+	}
+	spec.Migrations = migrations
+	if err := Apply(ctx, pool, spec); err != nil {
+		t.Fatal(err)
+	}
+	var recovered bool
+	if err := pool.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = 'outgoing-stage'
+	)`).Scan(&recovered); err != nil || !recovered {
+		t.Fatalf("old restore's audit remained active: classified=%t err=%v", recovered, err)
+	}
+}
+
 func TestPortableDocumentVersionMigrationPreserves2450Rows(t *testing.T) {
 	ctx := context.Background()
 	plain := openPostgres(t, "")

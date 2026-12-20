@@ -443,16 +443,17 @@ func CarryHistory(table string) bool {
 // and bringing back one without the other would leave the copy behind (an added matter
 // with no core.matters row has nothing for its trust entries to point at).
 var carryMirrors = map[string]string{
-	"core.matters":          "id",
-	"core.contacts":         "id",
-	"core.notes":            "id",
-	"core.practice_areas":   "id",
-	"core.counties":         "id",
-	"core.referral_sources": "id",
-	"core.invoices":         "id",
-	"core.payments":         "id",
-	"core.expenses":         "id",
-	"core.invoice_lines":    "invoice_id",
+	"core.matters":                    "id",
+	"core.contacts":                   "id",
+	"core.notes":                      "id",
+	"core.practice_areas":             "id",
+	"core.counties":                   "id",
+	"core.referral_sources":           "id",
+	"core.invoices":                   "id",
+	"core.payments":                   "id",
+	"core.expenses":                   "id",
+	"core.invoice_lines":              "invoice_id",
+	"core.portable_contact_duplicate": "contact_id",
 }
 
 // CarryMirror reports whether a table copies practice or billing records, or is one of
