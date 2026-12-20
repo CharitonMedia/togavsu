@@ -488,6 +488,42 @@ func (s *Service) BindingNeedsConfirmation(ctx context.Context, assoc portableim
 	return false, err
 }
 
+// AbandonObsoleteBinding closes a verified pending operation. The caller
+// holds the shared evidence lock and has established that it was superseded.
+func (s *Service) AbandonObsoleteBinding(ctx context.Context, principal domain.Principal, assoc portableimport.Association) (bool, error) {
+	if err := s.authorize(ctx, principal, assoc.FirmID); err != nil {
+		return false, err
+	}
+	intent, err := AssociationAuditChange(portableimport.AssociationPhaseIntent, assoc)
+	if err != nil {
+		return false, err
+	}
+	abandoned, err := AssociationAuditChange(portableimport.AssociationPhaseAbandoned, assoc)
+	if err != nil {
+		return false, err
+	}
+	outcome, err := s.recorder.Get(ctx, abandoned.ID)
+	if err == nil {
+		return outcome.Entity == abandoned.Entity && outcome.EntityID == abandoned.EntityID &&
+			outcome.Field == abandoned.Field && outcome.NewValue == abandoned.New, nil
+	}
+	if !errors.Is(err, repository.ErrNotFound) {
+		return false, err
+	}
+	row, err := s.recorder.Get(ctx, intent.ID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if row.Entity != intent.Entity || row.EntityID != intent.EntityID || row.Field != intent.Field || row.NewValue != intent.New {
+		return false, ErrUnavailable
+	}
+	_, err = s.recorder.Record(ctx, principal, abandoned)
+	return err == nil, err
+}
+
 // HasActiveEvidenceReview reports whether a current administrator reviewed
 // these exact sealed bytes for this staged upload.
 func (s *Service) HasActiveEvidenceReview(ctx context.Context, principal domain.Principal, evidence portableimport.Evidence, profileID, jobID, digest string) bool {

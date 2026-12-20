@@ -66,6 +66,9 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 	if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
 		return err
 	}
+	if err := a.reconcileObsoleteBinding(r.Context(), p, scope); err != nil {
+		return err
+	}
 	marker, hasMarker, err := a.readIntake(r.Context(), scope)
 	if err != nil {
 		return sourceAuditError()
@@ -162,6 +165,9 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 	defer releaseEvidence()
 	r = r.WithContext(context.WithValue(r.Context(), portableRegistrationLockKey{}, a.app.Pool))
 	sourceConfirmGate()
+	if err := a.reconcileObsoleteBinding(r.Context(), p, scope); err != nil {
+		return err
+	}
 	marker, hasMarker, err := a.readIntake(r.Context(), scope)
 	if err != nil {
 		return sourceAuditError()
@@ -184,6 +190,29 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 	}
 	if !confirmedBinding(binding, install, job, marker) {
 		return sourceAuditError()
+	}
+	return nil
+}
+
+// The upload and shared evidence locks are held across reconciliation and
+// the remaining intake or confirmation work.
+func (a *portableReviewAdmin) reconcileObsoleteBinding(ctx context.Context, p domain.Principal, scope portableimport.Scope) error {
+	if a.app.Pool == nil {
+		return nil
+	}
+	err := a.repo().ReconcilePendingBinding(ctx, scope, func(pending portableimport.Association) (bool, error) {
+		history, err := a.readEvidenceHistory(ctx, pending.EvidenceReference)
+		if err != nil || !history.stale(pending.EvidenceRevision) {
+			return false, err
+		}
+		heads := history.heads()
+		if len(heads) == 0 || history.stale(heads[0]) {
+			return false, nil
+		}
+		return a.source().AbandonObsoleteBinding(ctx, p, pending)
+	})
+	if err != nil {
+		return sourceFailure(err)
 	}
 	return nil
 }
