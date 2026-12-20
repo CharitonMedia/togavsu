@@ -54,6 +54,22 @@ if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RE
   . "$root/scripts/ci/tagged-core-compose.sh"
   tagged_core_compose_services "$docker" >> "$work/marketplace-ci.yaml"
 fi
+# Product CI supplies the images it already built for this revision. Keep
+# Compose's ordinary source build and the tagged release checks independent.
+if [ "${TOGAVSU_CI_CANDIDATE_IMAGES:-0}" = 1 ] && [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" != 1 ]; then
+  "$docker" image inspect togavsu-core:local togavsu-supervisor:local >/dev/null
+  cat >> "$work/marketplace-ci.yaml" <<'EOF'
+  core:
+    build: !reset null
+    pull_policy: never
+  migrate:
+    build: !reset null
+    pull_policy: never
+  supervisor:
+    build: !reset null
+    pull_policy: never
+EOF
+fi
 # GitHub-hosted Ubuntu already listens on TCP 443, and compose.yaml publishes Caddy on
 # 0.0.0.0:80 and 0.0.0.0:443. --hosted-test-ports overrides only those host bindings,
 # on loopback, below Linux's ephemeral range (32768-60999) and clear of the backup
