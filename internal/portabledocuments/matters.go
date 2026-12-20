@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
@@ -22,6 +23,7 @@ type StagedMatter struct {
 	Title             string
 	PracticeArea      string
 	ClientUnavailable bool
+	MyCaseIDOnly      bool
 	Rejected          bool
 }
 
@@ -70,12 +72,14 @@ func StagedMatters(ctx context.Context, input io.ReaderAt, size int64) ([]Staged
 		row := StagedMatter{SourceID: id}
 		row.Title, _ = parseString(fields["title"])
 		row.PracticeArea, _ = parseString(fields["practice_area"])
-		var client struct {
-			Withheld bool   `json:"withheld"`
-			Reason   string `json:"reason"`
-		}
-		row.ClientUnavailable = json.Unmarshal(fields["client"], &client) == nil &&
-			client.Withheld && client.Reason == portableimport.MyCaseClientUnavailable
+		client, err := readObject(fields["client"], "matter client")
+		kind, _ := parseString(client["entity"])
+		reason, _ := parseString(client["reason"])
+		withheld, _ := parseBool(client["withheld"])
+		row.ClientUnavailable = err == nil && kind == "contacts" && withheld && reason == portableimport.MyCaseClientUnavailable
+		// The converter emits exactly id and client when it has no case row.
+		row.MyCaseIDOnly = row.ClientUnavailable && strings.HasPrefix(id, "matters:") &&
+			len(fields) == len([2]struct{}{}) && len(client) == len([3]struct{}{})
 		out = append(out, row)
 		return nil
 	})

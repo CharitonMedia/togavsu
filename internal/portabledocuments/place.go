@@ -7,6 +7,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 // Reasons a migration file was not placed. Each is reported per source file;
@@ -71,6 +72,12 @@ type MatterFilesRequest struct {
 	// this run and that was refused. Their files are reported with
 	// PlaceLinkRefused and never written, whatever Matters says for them.
 	Refused []string
+	// Staging is the verified preview for Archive. The migration entry
+	// point supplies it to preserve file and version holds.
+	Staging *portableimport.Preview
+	// MyCaseClientHolds identifies only the supported unavailable-client
+	// and ID-only matter shapes whose dependent files may still be filed.
+	MyCaseClientHolds map[string]bool
 }
 
 // PlacedFile is one source file stored in its mapped matter, or found already
@@ -147,10 +154,11 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 	if err != nil {
 		return MatterFiles{}, err
 	}
-	names := make(map[string]string, len(prep.Files))
+	byID := make(map[string]File, len(prep.Files))
 	for _, file := range prep.Files {
-		names[file.ID] = file.name
+		byID[file.ID] = file
 	}
+	staging := indexPlacementStaging(req.Staging)
 	out := MatterFiles{
 		Placed:           []PlacedFile{},
 		NotPlaced:        []UnplacedFile{},
@@ -161,7 +169,8 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		name := names[document.SourceID]
+		file := byID[document.SourceID]
+		name := file.name
 		unplaced := UnplacedFile{SourceFileID: document.SourceID, SourceMatterID: document.Matter.SourceID}
 		if _, skip := refused[document.Matter.SourceID]; skip && document.Matter.SourceID != "" {
 			unplaced.Reason = PlaceLinkRefused
@@ -174,6 +183,11 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 			continue
 		}
 		versions := append([]VersionPlan(nil), document.Versions...)
+		if !staging.accepts(file, req.MyCaseClientHolds[file.Matter.ID]) {
+			unplaced.Reason = PlaceHeld
+			out.NotPlaced = append(out.NotPlaced, unplaced)
+			continue
+		}
 		if err := sameHistory(prep, document, versions); err != nil {
 			unplaced.Reason = PlaceHeld
 			out.NotPlaced = append(out.NotPlaced, unplaced)
@@ -275,6 +289,59 @@ func SourceMatters(ctx context.Context, input io.ReaderAt, size int64) ([]string
 		out = append(out, id)
 	}
 	return out, nil
+}
+
+// placementStaging classifies only file and version decisions. A dependency
+// hold can be excused only when the checked document shape proves that its
+// only external dependency is a MyCase matter with the supported hold.
+type placementStaging map[portableimport.Identity]string
+
+func indexPlacementStaging(preview *portableimport.Preview) placementStaging {
+	if preview == nil {
+		return nil
+	}
+	records := make(placementStaging)
+	for _, row := range preview.Records {
+		if row.Identity.Entity == "files" || row.Identity.Entity == "file_versions" {
+			records[row.Identity] = row.Disposition
+		}
+	}
+	for _, finding := range preview.Findings {
+		key := portableimport.Identity{Entity: finding.Entity, SourceID: finding.SourceID}
+		state, exists := records[key]
+		if !exists || state == "blocked" {
+			continue
+		}
+		if finding.Code == "missing_dependency" && (state == "held" || state == "dependency") {
+			records[key] = "dependency"
+		} else {
+			records[key] = "blocked"
+		}
+	}
+	return records
+}
+
+func (s placementStaging) accepts(file File, myCaseClientHold bool) bool {
+	if s == nil {
+		return true
+	}
+	// The original preparation keeps the source folder and contact, even
+	// though placement itself saves at the destination matter root.
+	dependency := myCaseClientHold && file.Contact == (Reference{}) && file.Folder == (Reference{})
+	if !s.acceptsRecord("files", file.ID, dependency) {
+		return false
+	}
+	for _, version := range file.Versions {
+		if !s.acceptsRecord("file_versions", version.ID, dependency && version.Original == OriginalVerified) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s placementStaging) acceptsRecord(entity, id string, dependency bool) bool {
+	state := s[portableimport.Identity{Entity: entity, SourceID: id}]
+	return state == "inserted" || state == "unchanged" || (dependency && state == "dependency")
 }
 
 // placementBlock returns the reason a planned document is not placed, or ""

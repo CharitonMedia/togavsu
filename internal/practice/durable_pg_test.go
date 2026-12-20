@@ -178,6 +178,46 @@ func TestDurableSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestDurableNoOpTransactionPublishesStoredMatters(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	reader, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewWithSettings(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerService, err := NewWithSettings(writer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(1), domain.RoleAdmin, domain.RoleAttorney)
+	putUser(t, writer.Memory, admin, "Avery Admin")
+	area := makeArea(t, writerService, admin, "Probate")
+	matter, err := makeMatterErr(writerService, admin, area, "Stored migration matter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Matter(ctx, matter.ID); err == nil {
+		t.Fatal("reader already saw the stored matter")
+	}
+	if err := reader.Transact(ctx, service, func(ctx context.Context, local *Service) error {
+		_, err := local.db.Matter(ctx, matter.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Matter(ctx, matter.ID); err != nil {
+		t.Fatal("a no-op retry did not publish the stored matter", err)
+	}
+}
+
 // TestDurableFailedCommitLeavesNoTrace: an audit append that fails rolls back the
 // practice rows written with it, and Memory reloads so the write is not served.
 func TestDurableFailedCommitLeavesNoTrace(t *testing.T) {

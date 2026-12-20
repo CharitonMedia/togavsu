@@ -150,6 +150,38 @@ func TestPortableFilesIntegrityPreflightWritesNothing(t *testing.T) {
 		d.count(`SELECT count(*) FROM portable_matter_mapping WHERE dataset_id = $1`, dataset) != 0 {
 		t.Fatal("a refused archive left a matter, mapping, or file behind")
 	}
+
+	// The document validator can verify these bytes, but staging refuses
+	// the conflicting legacy metadata on an otherwise canonical version.
+	malformed := rewriteArchiveMember(t, archive, "data/file_versions.jsonl", func(body []byte) []byte {
+		return bytes.Replace(body, []byte(`"size_bytes":`), []byte(`"size":0,"size_bytes":`), 1)
+	})
+	job = stageConfirmedUpload(t, d, "portable_zip", dataset, malformed)
+	rec = postMatterFiles(d, job, nil)
+	if rec.code != http.StatusOK ||
+		!strings.Contains(rec.body, "Files placed: <strong>0</strong>. Already placed by an earlier run: <strong>0</strong>. Not placed: <strong>1</strong>.") ||
+		d.count(`SELECT count(*) FROM files`) != files {
+		t.Fatalf("held version was not preserved: %d %s %s", rec.code, rec.loc, rec.body)
+	}
+}
+
+func TestPortableFilesPreflightChecksOrphansWithoutFilesStream(t *testing.T) {
+	archive := syntheticArchive(t)
+	if archiveHasFiles(archive) {
+		t.Fatal("fixture has a files stream")
+	}
+	if _, err := preflightMatterFiles(context.Background(), archive, nil); err != nil {
+		t.Fatalf("ordinary archive without files: %v", err)
+	}
+	orphan := rewriteArchiveMember(t, archive, "documents/file-1/version-1/original", func([]byte) []byte {
+		return []byte("synthetic orphan")
+	})
+	if archiveHasFiles(orphan) {
+		t.Fatal("orphan fixture acquired a files stream")
+	}
+	if _, err := preflightMatterFiles(context.Background(), orphan, nil); err == nil {
+		t.Fatal("orphaned document bytes passed preflight")
+	}
 }
 
 // Uploading the same case again is a new archive with a new digest. A dataset

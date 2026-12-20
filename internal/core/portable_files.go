@@ -127,11 +127,11 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 		return dashboard.PortableFilesResult{}, err
 	}
 	hasFiles := archiveHasFiles(snapshot)
-	staged, err := preflightMatterFiles(r.Context(), snapshot, hasFiles, requested)
+	staged, err := preflightMatterFiles(r.Context(), snapshot, requested)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
-	applyMatterStaging(staged, held.Preview, source.SourceSystem)
+	myCaseClientHolds := applyMatterStaging(staged, held.Preview, source.SourceSystem)
 	linked, linkProblems, err := recordMatterLinks(r.Context(), documents, p, source, requested)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
@@ -161,11 +161,13 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 		mappings[i] = portabledocuments.Mapping{SourceID: row.SourceMatterID, DestinationID: string(row.MatterID)}
 	}
 	placed, err := portabledocuments.PlaceMatterFiles(r.Context(), documents, p, portabledocuments.MatterFilesRequest{
-		Archive:  bytes.NewReader(snapshot),
-		Size:     int64(len(snapshot)),
-		Identity: portabledocuments.Identity{InstallationID: source.InstallationID, SourceSystem: source.SourceSystem, DatasetID: source.DatasetID},
-		Matters:  mappings,
-		Refused:  refused,
+		Archive:           bytes.NewReader(snapshot),
+		Size:              int64(len(snapshot)),
+		Identity:          portabledocuments.Identity{InstallationID: source.InstallationID, SourceSystem: source.SourceSystem, DatasetID: source.DatasetID},
+		Matters:           mappings,
+		Refused:           refused,
+		Staging:           &held.Preview,
+		MyCaseClientHolds: myCaseClientHolds,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -209,15 +211,13 @@ func heldImportCurrent(held portableimport.HeldImport, binding portablesource.Bi
 }
 
 // preflightMatterFiles checks everything the step needs from the archive
-// before it writes. With a files stream, the archive must pass placement's
-// integrity checks. The matters stream must parse. A requested link must name
+// before it writes, including document integrity when the files stream is
+// absent. The matters stream must parse. A requested link must name
 // a source matter this upload's documents name. It returns the staged matters.
-func preflightMatterFiles(ctx context.Context, snapshot []byte, hasFiles bool, requested []requestedLink) ([]portabledocuments.StagedMatter, error) {
+func preflightMatterFiles(ctx context.Context, snapshot []byte, requested []requestedLink) ([]portabledocuments.StagedMatter, error) {
 	input, size := bytes.NewReader(snapshot), int64(len(snapshot))
-	if hasFiles {
-		if err := portabledocuments.CheckMatterFiles(ctx, input, size); err != nil {
-			return nil, stepError(err)
-		}
+	if err := portabledocuments.CheckMatterFiles(ctx, input, size); err != nil {
+		return nil, stepError(err)
 	}
 	staged, err := portabledocuments.StagedMatters(ctx, input, size)
 	if err != nil {
@@ -244,7 +244,7 @@ func preflightMatterFiles(ctx context.Context, snapshot []byte, hasFiles bool, r
 
 // applyMatterStaging uses the published verdict for the bytes read under the
 // hold. Only MyCase's explicit unavailable-client marker can excuse a hold.
-func applyMatterStaging(matters []portabledocuments.StagedMatter, preview portableimport.Preview, system string) {
+func applyMatterStaging(matters []portabledocuments.StagedMatter, preview portableimport.Preview, system string) map[string]bool {
 	dispositions := make(map[string]string)
 	for _, record := range preview.Records {
 		if record.Identity.Entity == "matters" {
@@ -252,25 +252,38 @@ func applyMatterStaging(matters []portabledocuments.StagedMatter, preview portab
 		}
 	}
 	withheldClients := make(map[string]bool)
+	malformed := make(map[string]bool)
 	otherFindings := make(map[string]bool)
 	for _, finding := range preview.Findings {
 		if finding.Entity != "matters" {
 			continue
 		}
-		if finding.Code == "withheld_required_reference" {
+		switch finding.Code {
+		case "withheld_required_reference":
 			withheldClients[finding.SourceID] = true
-		} else {
+		case "malformed_record":
+			malformed[finding.SourceID] = true
+		default:
 			otherFindings[finding.SourceID] = true
 		}
 	}
+	clientHolds := make(map[string]bool)
 	for i := range matters {
 		row := &matters[i]
 		disposition := dispositions[row.SourceID]
 		accepted := disposition == "inserted" || disposition == "unchanged"
-		myCaseClient := disposition == "held" && system == "mycase" && preview.ClaimedSourceSystem == "mycase" &&
-			row.ClientUnavailable && withheldClients[row.SourceID]
-		row.Rejected = otherFindings[row.SourceID] || !(accepted || myCaseClient)
+		myCase := disposition == "held" && system == "mycase" && preview.ClaimedSourceSystem == "mycase"
+		myCaseClient := myCase && row.ClientUnavailable && withheldClients[row.SourceID] && !malformed[row.SourceID]
+		row.Rejected = otherFindings[row.SourceID] || malformed[row.SourceID] || !(accepted || myCaseClient)
+		// A documents bundle without cases.csv emits an ID-only matter.
+		// Its documents can use a previously stored link to an existing
+		// matter, but this record cannot create a new one.
+		idOnly := myCase && row.MyCaseIDOnly && malformed[row.SourceID]
+		if !otherFindings[row.SourceID] && (myCaseClient || idOnly) {
+			clientHolds[row.SourceID] = true
+		}
 	}
+	return clientHolds
 }
 
 // stepError keeps cancellation and turns any other archive failure into the

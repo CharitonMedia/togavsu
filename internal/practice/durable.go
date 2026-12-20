@@ -382,18 +382,24 @@ func (d *Durable) Transact(ctx context.Context, service *Service, fn func(contex
 		local.Policy.Matters = matterSource{&local}
 	}
 	u := &unit{d: private}
-	if err := audit.WithTx(context.WithValue(ctx, unitKey{}, u), d.db, func(ctx context.Context) error {
+	sent, err := audit.WithTxCommit(context.WithValue(ctx, unitKey{}, u), d.db, func(ctx context.Context) error {
 		if err := fn(ctx, &local); err != nil {
 			return err
 		}
 		return private.persistUnit(ctx, u.recs, u.audits, u.pre, u.post...)
-	}); err != nil {
+	})
+	if err != nil {
+		if sent {
+			// The commit might have landed. Load the durable state instead
+			// of publishing changes based on an uncertain reply.
+			err = errors.Join(err, d.load(context.WithoutCancel(ctx)))
+		}
 		return err
 	}
-	if len(u.recs) > 0 || len(u.audits) > 0 {
-		d.Memory.adopt(private.Memory)
-		d.seq = private.seq
-	}
+	// A retry can find every link already committed and write nothing.
+	// Publish its verified snapshot so those matters are visible to files.
+	d.Memory.adopt(private.Memory)
+	d.seq = private.seq
 	return nil
 }
 
