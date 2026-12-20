@@ -8,13 +8,11 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// clientWalls is memWalls with every matter counted as the client's own.
-type clientWalls struct{ memWalls }
+// clientMatters counts every matter as the client's own.
+type clientMatters struct{}
 
-func (w clientWalls) View(ctx context.Context, p domain.Principal, matter domain.ID) (domain.WallView, error) {
-	v, err := w.memWalls.View(ctx, p, matter)
-	v.ClientMatter = true
-	return v, err
+func (clientMatters) View(context.Context, domain.Principal, domain.ID) (domain.MatterView, error) {
+	return domain.MatterView{ClientMatter: true}, nil
 }
 
 // The client portal's trust ledger dates an entry by the firm's calendar day.
@@ -22,7 +20,7 @@ func TestPGClientLedgerDatesInFirmZone(t *testing.T) {
 	e := newEnv(t)
 	at := time.Date(2026, 1, 15, 3, 30, 0, 0, time.UTC)
 	e.svc.now = func() time.Time { return at }
-	e.svc.policy = domain.Policy{Walls: clientWalls{memWalls{e.practice}}}
+	e.svc.policy = domain.Policy{Matters: clientMatters{}}
 	e.post(e.staff, e.in(TypeDeposit, 100))
 	u, err := e.users.Get(e.ctx, e.client.UserID)
 	if err != nil {

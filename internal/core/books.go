@@ -23,7 +23,7 @@ var booksReaderOps = map[string]bool{
 }
 
 // booksReaderPrincipal is a module service principal with the accountant field set and
-// no user id, so matter walls treat it as a caller outside every wall (CORE-02).
+// no user id: it reads the books read-only (CORE-02).
 func booksReaderPrincipal(moduleID string) domain.Principal {
 	return domain.Principal{
 		ModuleID: moduleID,
@@ -117,7 +117,7 @@ func (a *App) booksContactReadable(ctx context.Context, p domain.Principal, id d
 	if id.IsZero() {
 		return false, nil
 	}
-	if ok, err := a.Practice.UnwalledClientContact(ctx, id); err != nil {
+	if ok, err := a.Practice.IsClientContact(ctx, id); err != nil {
 		return false, err
 	} else if ok {
 		return true, nil

@@ -94,8 +94,8 @@ func TestPGModuleDevices(t *testing.T) {
 	}
 
 	if r := e.do("POST", "/api/v1/modules/matter-clock/device-context-tokens",
-		map[string]any{"secret": secret, "matter_id": string(e.walled.ID)}, modAuth...); r.code != http.StatusNotFound {
-		t.Fatalf("walled matter: %d %s", r.code, r.body)
+		map[string]any{"secret": secret, "matter_id": string(e.other.ID)}, modAuth...); r.code != http.StatusCreated {
+		t.Fatalf("other matter: %d %s", r.code, r.body)
 	}
 	if r := e.do("POST", "/api/v1/modules/matter-clock/device-context-tokens",
 		map[string]any{"secret": secret, "matter_id": string(e.open.ID)}, modAuth...); r.code != http.StatusCreated {

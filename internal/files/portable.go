@@ -50,7 +50,7 @@ type PortableImported struct {
 }
 
 // AuthorizePortableDestination checks that p may add a file at matterID and
-// folderID. It uses the same actor, matter-wall, and folder checks as
+// folderID. It uses the same actor, matter, and folder checks as
 // ImportPortableOriginal and does not store a file or a byte.
 func (s *Service) AuthorizePortableDestination(ctx context.Context, p domain.Principal, matterID, folderID domain.ID) error {
 	if err := ctx.Err(); err != nil {

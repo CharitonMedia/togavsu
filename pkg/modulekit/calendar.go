@@ -6,7 +6,7 @@ import (
 )
 
 // CalendarOccupancyBlock contains only starts_at, ends_at and all_day. The flag
-// is the sole widening of the times-only shape, including behind matter walls.
+// is the sole widening of the times-only shape, across every matter.
 type CalendarOccupancyBlock = calendar.OccupancyBlock
 
 // CalendarBusyBlock is the same restricted shape for view=busy.

@@ -343,7 +343,7 @@ func TestAutopayFailedChargeStaysFailed(t *testing.T) {
 }
 
 // TestAutopayPLN14APIAndMCP is PLN-14 for autopay: list, get and stop through the API and
-// MCP tools, scopes, walls, a client's own view, and no authorization by token or staff.
+// MCP tools, scopes, every firm user on every matter, a client's own view, and no authorization by token or staff.
 func TestAutopayPLN14APIAndMCP(t *testing.T) {
 	r := newAutopayRig(t)
 	f := r.f
@@ -428,22 +428,12 @@ func TestAutopayPLN14APIAndMCP(t *testing.T) {
 		t.Fatal("a non-client authorization charged or saved autopay")
 	}
 
-	// A wall the staff user is outside hides the autopay from them.
-	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
-		t.Fatal(err)
+	// Staff see the autopay, like every firm user.
+	f.staff.must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+r.autopayID, nil)
+	if res := f.staff.must(http.StatusOK, "GET", "/api/v1/invoice-autopay", nil); !strings.Contains(res.body, r.autopayID) {
+		t.Fatal("staff's autopay list misses the autopay")
 	}
-	if res := f.staff.do("GET", "/api/v1/invoice-autopay/"+r.autopayID, nil); res.code != http.StatusNotFound {
-		t.Fatalf("walled get: %d", res.code)
-	}
-	if res := f.staff.must(http.StatusOK, "GET", "/api/v1/invoice-autopay", nil); strings.Contains(res.body, r.autopayID) {
-		t.Fatal("walled autopay listed")
-	}
-	if res := f.staff.do("POST", "/api/v1/invoice-autopay/"+r.autopayID+"/stop", nil); res.code != http.StatusNotFound {
-		t.Fatalf("walled stop: %d", res.code)
-	}
-	if res := f.staff.do("GET", "/billing/autopay/"+r.autopayID, nil); res.code != http.StatusNotFound {
-		t.Fatalf("walled page: %d", res.code)
-	}
+	f.staff.must(http.StatusOK, "GET", "/billing/autopay/"+r.autopayID, nil)
 
 	// Stop through MCP with a write token cancels the scheduled charge at LawPay.
 	stopper := token(f.attyID, "payments:write", "payments:read")
@@ -464,15 +454,14 @@ func TestAutopayPLN14APIAndMCP(t *testing.T) {
 	}
 }
 
-// TestAutopayAuditKeepsTheWall: the autopay authorization and its charges are written to
-// the shared audit ledger with the client's IP and cap. The audit API and the MCP audit
-// tool show them to administrators regardless of matter wall.
-func TestAutopayAuditKeepsTheWall(t *testing.T) {
+// TestAutopayAudit: the autopay authorization and its charges are written to the shared
+// audit ledger with the client's IP and cap. The audit API and the MCP audit tool show
+// them to administrators.
+func TestAutopayAudit(t *testing.T) {
 	r := newAutopayRig(t)
 	f := r.f
 	inv, _ := r.invoice(t, r.matter, 25, 300_00)
 	chargeID, _, _, _ := r.charge(t, inv)
-	ctx := context.Background()
 	for _, id := range []string{r.autopayID, chargeID} {
 		if f.count(`SELECT count(*) FROM core.audit_log WHERE entity_id = $1`, id) == 0 {
 			t.Fatalf("no audit row for %s", id)
@@ -492,32 +481,18 @@ func TestAutopayAuditKeepsTheWall(t *testing.T) {
 		return out
 	}
 
-	// On the wall: the admin sees both records.
-	if err := f.app.Practice.SetWall(ctx, domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.adminID), domain.ID(f.attyID)}); err != nil {
-		t.Fatal(err)
-	}
 	for where, body := range reads() {
 		// Each charge row names its autopay; the autopay's own rows don't name the charge.
 		if !strings.Contains(body, r.autopayID) || (where != "autopay API" && !strings.Contains(body, chargeID)) {
-			t.Fatalf("admin on the wall misses the autopay audit rows at %s: %.600s", where, body)
-		}
-	}
-
-	// Outside the wall: administrators retain full audit access.
-	if err := f.app.Practice.SetWall(ctx, domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
-		t.Fatal(err)
-	}
-	for where, body := range reads() {
-		if !strings.Contains(body, r.autopayID) || (where != "autopay API" && !strings.Contains(body, chargeID)) {
-			t.Fatalf("admin outside the wall misses audit rows at %s: %.600s", where, body)
+			t.Fatalf("the admin misses the autopay audit rows at %s: %.600s", where, body)
 		}
 	}
 }
 
-// TestProcessorInitAuditKeepsTheWall: a processor initialization's audit rows carry its
-// matter, contact, amount and autopay flag. The audit API and the MCP audit tool show them
-// to an administrator regardless of matter wall.
-func TestProcessorInitAuditKeepsTheWall(t *testing.T) {
+// TestProcessorInitAudit: a processor initialization's audit rows carry its matter,
+// contact, amount and autopay flag. The audit API and the MCP audit tool show them to an
+// administrator.
+func TestProcessorInitAudit(t *testing.T) {
 	x := newExt(t)
 	f := x.fin
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.core_trust_account", map[string]any{"value": f.account})
@@ -536,7 +511,6 @@ func TestProcessorInitAuditKeepsTheWall(t *testing.T) {
 	if f.count(`SELECT count(*) FROM core.audit_log WHERE entity = 'processor_initialization' AND entity_id = $1`, initID) == 0 {
 		t.Fatalf("no audit row for %s", initID)
 	}
-	ctx := context.Background()
 	reads := func() map[string]string {
 		out := map[string]string{
 			"init API":  f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=processor_initialization&entity_id="+initID, nil).body,
@@ -550,21 +524,9 @@ func TestProcessorInitAuditKeepsTheWall(t *testing.T) {
 		return out
 	}
 
-	if err := f.app.Practice.SetWall(ctx, domain.SystemPrincipal(), domain.ID(matter), []domain.ID{domain.ID(f.adminID), domain.ID(f.attyID)}); err != nil {
-		t.Fatal(err)
-	}
 	for where, body := range reads() {
 		if !strings.Contains(body, initID) {
-			t.Fatalf("admin on the wall misses the initialization's audit rows at %s: %.600s", where, body)
-		}
-	}
-
-	if err := f.app.Practice.SetWall(ctx, domain.SystemPrincipal(), domain.ID(matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
-		t.Fatal(err)
-	}
-	for where, body := range reads() {
-		if !strings.Contains(body, initID) {
-			t.Fatalf("admin outside the wall misses the initialization's audit rows at %s: %.600s", where, body)
+			t.Fatalf("the admin misses the initialization's audit rows at %s: %.600s", where, body)
 		}
 	}
 }
@@ -1182,53 +1144,6 @@ func (p *recordingProcessor) reserved() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]string(nil), p.hit...)
-}
-
-// TestAutopayEmailsKeepTheWall: on a walled matter the autopay emails name the matter
-// only to people on the wall. A client outside it gets a short note, and an attorney
-// outside it gets nothing.
-func TestAutopayEmailsKeepTheWall(t *testing.T) {
-	r := newAutopayRig(t)
-	f := r.f
-	small, due := r.invoice(t, r.matter, 25, 300_00)
-	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
-		t.Fatal(err)
-	}
-	seen := len(f.smtp.to(apClientEmail))
-	big, _ := r.invoice(t, r.matter, 25, 1000_00)
-	var number string
-	if err := f.app.Pool.QueryRow(`SELECT number FROM core.invoices WHERE id=$1`, big).Scan(&number); err != nil {
-		t.Fatal(err)
-	}
-	if !mailWith(f.smtp.to(attyEmail), "Invoice "+number+" is over the autopay limit") {
-		t.Fatal("attorney on the wall got no over-limit email")
-	}
-	news := f.smtp.to(apClientEmail)[seen:]
-	if !mailWith(news, "needs attention") {
-		t.Fatal("client outside the wall got no note")
-	}
-	for _, leak := range []string{"Placeholder", number, "/portal"} {
-		if mailWith(news, leak) {
-			t.Fatalf("client outside the wall was told %q", leak)
-		}
-	}
-
-	// With the attorney outside the wall too, a failed charge tells them nothing.
-	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.adminID)}); err != nil {
-		t.Fatal(err)
-	}
-	attyMails, clientMails := len(f.smtp.to(attyEmail)), len(f.smtp.to(apClientEmail))
-	_, sid, _, _ := r.charge(t, small)
-	r.g.OccurrenceOutcomes(sid, fake.Decline)
-	r.reach(t, due)
-	r.poll(t)
-	if len(f.smtp.to(attyEmail)) != attyMails {
-		t.Fatal("attorney outside the wall was emailed")
-	}
-	news = f.smtp.to(apClientEmail)[clientMails:]
-	if !mailWith(news, "needs attention") || mailWith(news, "Placeholder") {
-		t.Fatal("client failure note on a walled matter")
-	}
 }
 
 // TestAutopayAuthorizedIPBehindProxy (PLN-10, PRD 5.7): behind the reverse proxy the
@@ -2059,100 +1974,6 @@ func TestAutopayTwoCoresApplicationHoldsTheBalance(t *testing.T) {
 				t.Fatalf("%d application failures logged for staff", n)
 			}
 		})
-	}
-}
-
-// TestAutopayMissedChargeEmailKeepsTheWall: a LawPay autopay charge that can't be
-// recorded emails the missed-charge alert. On a walled matter the attorney on the wall
-// gets the details; the admin gets the full alert and the extra address gets only the
-// walled note.
-func TestAutopayMissedChargeEmailKeepsTheWall(t *testing.T) {
-	r := newAutopayRig(t)
-	f := r.f
-	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.missed_charge_email_extra", map[string]any{"value": "books@outside.example"})
-	inv, due := r.invoice(t, r.matter, 25, 300_00)
-	charge, _, _, _ := r.charge(t, inv)
-	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
-		t.Fatal(err)
-	}
-	// The source payment's trust account is closed, so the deposit can't be recorded.
-	other := str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/trust-accounts", map[string]any{"bank": "Synthetic Bank", "name": "Second IOLTA", "iolta": true, "last_four": "5353"}).json, "id")
-	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.core_trust_account", map[string]any{"value": other})
-	f.admin.must(http.StatusOK, "PATCH", "/api/v1/trust-accounts/"+f.account, map[string]any{"active": false})
-	r.reach(t, due)
-	_ = f.app.Billing.PollAutopay(context.Background())
-	if f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid'`, charge) != 0 {
-		t.Fatal("the charge was recorded")
-	}
-	if !mailWith(f.smtp.to(attyEmail), "LawPay charge could not be recorded") {
-		t.Fatal("the attorney on the wall got no missed-charge email")
-	}
-	if !mailWith(f.smtp.to(adminEmail), "LawPay charge could not be recorded") {
-		t.Fatal("administrator did not receive the full alert")
-	}
-	for _, to := range []string{"books@outside.example"} {
-		got := f.smtp.to(to)
-		if !mailWith(got, "The matter is walled, so this email doesn't name it") {
-			t.Fatalf("%s got no walled note", to)
-		}
-		for _, leak := range []string{"Placeholder", "could not be recorded", "Sample"} {
-			if mailWith(got, leak) {
-				t.Fatalf("%s outside the wall was told %q", to, leak)
-			}
-		}
-	}
-}
-
-// TestAutopayEnrollmentMissedChargeEmailKeepsTheWall: the client ticks the autopay box
-// on a walled matter, LawPay approves the deposit, and the deposit can't be recorded. The
-// missed-charge email keeps the wall: the lead attorney on the wall gets the client, matter,
-// amount and transaction; the admin gets the full alert and the extra address gets only the
-// note that names nothing.
-func TestAutopayEnrollmentMissedChargeEmailKeepsTheWall(t *testing.T) {
-	f, g := pmsCore(t)
-	matter, contact := f.matter("Sample v. Placeholder", apClientEmail, nil)
-	kit, clientUser := testkit.EnrollUser(t, f.app.Identity, f.srv.URL, f.admin.kit(), "PMS Client", apClientEmail, domain.ID(contact), domain.RoleClient)
-	c := wrapClient(kit)
-	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.missed_charge_email_extra", map[string]any{"value": "books@outside.example"})
-	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(matter), []domain.ID{domain.ID(f.attyID), clientUser}); err != nil {
-		t.Fatal(err)
-	}
-	init := c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter})
-	offer, _ := init.json["autopay"].(map[string]any)
-	if offer == nil || offer["offered"] != true {
-		t.Fatalf("autopay offer: %s", init.body)
-	}
-	r := &autopayRig{f: f, g: g, matter: matter, contact: contact, client: c}
-	r.refuseInserts(t, "billing_records", "NEW.kind = 'payment' AND NEW.matter_id = '"+matter+"'")
-	charges := g.ChargeCalls
-	res := c.do("POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": str(t, init.json, "session_token"),
-		"amount_cents": 12345, "autopay": true, "autopay_cap_cents": apCapCents, "autopay_authorization_text": str(t, offer, "authorization_text")})
-	if res.code != http.StatusInternalServerError || res.json["code"] != "post_charge_write_failed" || g.ChargeCalls != charges+1 {
-		t.Fatalf("payment write should fail after LawPay approved the charge: %d %s", res.code, res.body)
-	}
-	tx := str(t, res.json, "lawpay_transaction_id")
-	if f.count(`SELECT count(*) FROM core.invoice_autopay WHERE matter_id=$1`, matter) != 0 {
-		t.Fatal("autopay turned on without its payment")
-	}
-	atty := unfold(f.smtp.to(attyEmail))
-	for _, want := range []string{"LawPay charge could not be recorded", "Placeholder", tx, "123.45"} {
-		if !mailWith(atty, want) {
-			t.Fatalf("the lead attorney on the wall was not told %q", want)
-		}
-	}
-	if !mailWith(f.smtp.to(adminEmail), "LawPay charge could not be recorded") {
-		t.Fatal("administrator did not receive the full alert")
-	}
-	for _, to := range []string{"books@outside.example"} {
-		got := unfold(f.smtp.to(to))
-		if !mailWith(got, "The matter is walled, so this email doesn't name it") {
-			t.Fatalf("%s got no walled note", to)
-		}
-		for _, leak := range []string{"Placeholder", "Sample", tx, "123.45", "12345", "could not be recorded", matter, contact} {
-			if mailWith(got, leak) {
-				t.Fatalf("%s outside the wall was told %q", to, leak)
-			}
-		}
 	}
 }
 

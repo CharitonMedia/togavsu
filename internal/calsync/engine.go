@@ -51,8 +51,7 @@ type Deps struct {
 	Store    Store
 	Settings *settings.Registry
 	Audit    *audit.Service
-	// Policy carries the practice wall reader, so the engine sends a walled matter's
-	// event in full only to a user inside the wall (PRD 6.4).
+	// Policy carries the practice matter reader; restoring a deleted event applies it.
 	Policy domain.Policy
 	Users  calendar.Users
 	// Matter reads a matter's number and responsible attorney, as the system.
@@ -100,8 +99,8 @@ func New(d Deps) (*Engine, error) {
 		return nil, errors.New("calsync: settings registry is required")
 	case d.Audit == nil:
 		return nil, errors.New("calsync: audit service is required")
-	case d.Policy.Walls == nil:
-		return nil, errors.New("calsync: wall reader is required")
+	case d.Policy.Matters == nil:
+		return nil, errors.New("calsync: policy matter reader is required")
 	case d.Users == nil:
 		return nil, errors.New("calsync: user reader is required")
 	case d.Matter == nil:
@@ -308,8 +307,7 @@ type target struct {
 
 // targets lists where row goes: the firm calendar gets every Togavsu event; a user's
 // calendar gets the events they attend or own. An external event goes back only to the
-// calendar it came from. A walled matter's event is busy on the firm calendar and on
-// the calendar of a user outside the wall.
+// calendar it came from. Every Togavsu event goes out at calendar.sync_detail.
 func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy) ([]target, error) {
 	if row.ID.IsZero() {
 		return nil, nil
@@ -325,7 +323,14 @@ func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy)
 				continue
 			}
 			for _, l := range links {
-				if l.ID == c.LinkID {
+				if l.ID != c.LinkID {
+					continue
+				}
+				active, err := e.activeLinkOwner(ctx, l)
+				if err != nil {
+					return nil, err
+				}
+				if active {
 					out = append(out, target{link: l, detail: DetailTitle})
 				}
 			}
@@ -336,14 +341,6 @@ func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy)
 	if err != nil {
 		return nil, err
 	}
-	walled := false
-	if !row.MatterID.IsZero() {
-		view, err := e.d.Policy.Walls.View(ctx, system(), row.MatterID)
-		if err != nil {
-			return nil, err
-		}
-		walled = view.Walled
-	}
 	people := map[domain.ID]bool{}
 	for _, id := range row.Attendees {
 		people[id] = true
@@ -353,50 +350,34 @@ func (e *Engine) targets(ctx context.Context, row calendar.Event, copies []Copy)
 	}
 	var out []target
 	for _, l := range links {
-		if l.Firm() {
-			d := detail
-			if walled {
-				d = DetailBusy
-			}
-			out = append(out, target{link: l, detail: d})
+		if !l.Firm() && !people[l.OwnerUserID] {
 			continue
 		}
-		if !people[l.OwnerUserID] {
-			continue
+		active, err := e.activeLinkOwner(ctx, l)
+		if err != nil {
+			return nil, err
 		}
-		d := detail
-		if walled {
-			inside, err := e.insideWall(ctx, l.OwnerUserID, row.MatterID)
-			if err != nil {
-				return nil, err
-			}
-			if !inside {
-				d = DetailBusy
-			}
+		if active {
+			out = append(out, target{link: l, detail: detail})
 		}
-		out = append(out, target{link: l, detail: d})
 	}
 	return out, nil
 }
 
-// insideWall reports whether user may read matter under its wall.
-func (e *Engine) insideWall(ctx context.Context, user, matter domain.ID) (bool, error) {
-	u, err := e.d.Users.Get(ctx, user)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return false, nil
-		}
-		return false, err
+// activeLinkOwner keeps personal calendar delivery tied to an active account.
+func (e *Engine) activeLinkOwner(ctx context.Context, link Link) (bool, error) {
+	if link.Firm() {
+		return true, nil
 	}
-	roles, err := domain.ParseRoles(u.Roles)
-	if err != nil || !u.Active {
+	user, err := e.d.Users.Get(ctx, link.OwnerUserID)
+	if errors.Is(err, repository.ErrNotFound) {
 		return false, nil
 	}
-	view, err := e.d.Policy.Walls.View(ctx, domain.Principal{UserID: u.ID, Roles: roles}, matter)
-	if err != nil {
+	if err != nil || !user.Active {
 		return false, err
 	}
-	return !view.Walled || view.Allows, nil
+	roles, err := domain.ParseRoles(user.Roles)
+	return err == nil && staff(domain.Principal{UserID: user.ID, Roles: roles}) == nil, nil
 }
 
 // render cuts row to what one outside calendar may hold (calendar.sync_detail).
@@ -620,7 +601,7 @@ func (e *Engine) reconcile(ctx context.Context, prev, next calendar.Event, skip 
 		}
 	}
 	for _, c := range copies {
-		if wanted[c.LinkID] || c.LinkID == skip {
+		if wanted[c.LinkID] || c.LinkID == skip || (next.IsExternal() && c.Source) {
 			continue
 		}
 		if paused {
@@ -861,27 +842,30 @@ func (e *Engine) flushOne(ctx context.Context, c Copy, limit int) error {
 		}
 		return err
 	}
-	link, err := e.d.Store.Link(ctx, c.LinkID)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return e.d.Store.DeleteCopy(ctx, c.ID)
-		}
-		return err
-	}
-	detail := DetailTitle
 	targets, err := e.targets(ctx, row, []Copy{c})
 	if err != nil {
 		return err
 	}
 	for _, t := range targets {
-		if t.link.ID == link.ID {
-			detail = t.detail
+		if t.link.ID != c.LinkID {
+			continue
 		}
+		if err := e.pushOne(ctx, w, c, t, calendar.Event{}, row); err != nil {
+			return e.markFailed(ctx, c, limit, err)
+		}
+		return w.Save(ctx)
 	}
-	if err := e.pushOne(ctx, w, c, target{link: link, detail: detail}, calendar.Event{}, row); err != nil {
-		return e.markFailed(ctx, c, limit, err)
+	// A queued update may outlive its intended recipient. Keep the mapping for
+	// an existing remote copy, but cancel the pending write.
+	_, err = e.d.Store.Link(ctx, c.LinkID)
+	if errors.Is(err, repository.ErrNotFound) || (err == nil && c.ExternalID == "") {
+		return e.d.Store.DeleteCopy(ctx, c.ID)
 	}
-	return w.Save(ctx)
+	if err != nil {
+		return err
+	}
+	c.State, c.Pending, c.LastError, c.Attempts = StateSent, "", "", noTries
+	return e.d.Store.PutCopy(ctx, c)
 }
 
 // markFailed records one refused try on a waiting copy, with the provider's message.

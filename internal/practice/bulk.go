@@ -13,7 +13,7 @@ import (
 // bulkRoutes mounts POST /api/v1/{record}:bulk for the practice records (PRD 7: a bulk
 // endpoint per record type validates and writes the batch in one transaction and rejects
 // the whole batch when any item fails). Each item runs through the record's own create
-// handler, so it gets the same access, wall, validation, audit and event rules, inside
+// handler, so it gets the same access, validation, audit and event rules, inside
 // one practice unit of work: the first failing item discards every earlier item.
 func (h *Handler) bulkRoutes(mux *http.ServeMux) {
 	for path, one := range map[string]apiHandler{

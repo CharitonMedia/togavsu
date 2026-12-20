@@ -41,8 +41,7 @@ TRUSTED_NOT_IN_ARGUMENTS = {
     "core_history",
     "current_approved_scopes",
     "domain_handlers",
-    "matter_membership",
-    "matter_walls",
+    "known_matters",
     "module_scopes",
     "role",
     "token_scopes",
@@ -135,7 +134,7 @@ class Stage1InventoryTest(unittest.TestCase):
         self.assertEqual(len(self.classification["classes"][0]["methods"]), 8)
         self.assertEqual(len(self.classification["nested_structural_helpers"]), 3)
         reads = live["test_client_context_reads_follow_published_access"]
-        self.assertEqual(reads["explicit_case_count"], 18)
+        self.assertEqual(reads["explicit_case_count"], 16)
         self.assertEqual(reads["kind"], "both")
 
     def test_fixtures_are_runtime_pending_and_traceable(self):
@@ -196,22 +195,6 @@ class Stage1InventoryTest(unittest.TestCase):
         self.assertIsNone(by_id["reg-listCalendarEvent-core-history"]["expected"]["routed"])
         self.assertTrue(by_id["reg-listCalendarEvent-core-history"]["expected"]["effects"])
         self.assertTrue(by_id["reg-listCalendarEvent-core-history"]["trusted_context"]["core_history"])
-        unwalled = by_id["reg-bulkTimeEntry-unwalled"]
-        self.assertEqual(unwalled["expected"]["result"], "allowed")
-        self.assertTrue(unwalled["expected"]["effects"])
-        self.assertIn("matter_walls", unwalled["trusted_context"])
-        mixed = by_id["reg-bulkTimeEntry-mixed-off-wall"]
-        self.assertEqual(mixed["expected"]["result"], "not_found")
-        self.assertFalse(mixed["expected"]["effects"])
-        ignored = by_id["reg-bulkTimeEntry-item-flag-ignored"]
-        self.assertEqual(ignored["expected"]["result"], "not_found")
-        self.assertEqual(ignored["fixture_kind"], "policy_probe")
-        trusted_wall = by_id["reg-bulkTimeEntry-trusted-wall"]
-        self.assertEqual(trusted_wall["fixture_kind"], "endpoint")
-        self.assertEqual(trusted_wall["expected"]["result"], "not_found")
-        self.assertFalse(trusted_wall["expected"]["effects"])
-        self.assertNotIn("matter_walled", trusted_wall["request"]["arguments"]["body"]["items"][0])
-        self.assertTrue(ignored["trusted_context"]["matter_walls"]["018f1a00-7b3c-7d4e-8a11-333333333333"])
         for operation_id in ("createModuleMarker", "updateModuleMarker", "createModuleHelpPage", "replaceModuleHelpPages"):
             for suffix in ("empty-token", "empty-current"):
                 probe = by_id[f"reg-{operation_id}-{suffix}"]
@@ -253,11 +236,6 @@ class Stage1InventoryTest(unittest.TestCase):
             schema = operation["requestBody"]["content"]["application/json"]["schema"]
             errors = list(_schema_validator(spec, schema).iter_errors(body))
             self.assertEqual(errors, [], fixture["id"])
-        probe = next(row for row in self.fixtures["fixtures"] if row["id"] == "reg-bulkTimeEntry-item-flag-ignored")
-        schema = operations["bulkTimeEntry"]["requestBody"]["content"]["application/json"]["schema"]
-        item = probe["request"]["arguments"]["body"]["items"][0]
-        errors = list(_schema_validator(spec, schema["properties"]["items"]["items"]).iter_errors(item))
-        self.assertTrue(errors)
 
     def test_source_index_does_not_claim_conversion(self):
         self.assertEqual(self.manifest["document"], "source_index")
@@ -277,7 +255,7 @@ class Stage1InventoryTest(unittest.TestCase):
             self.assertFalse(domain["complete"])
             self.assertEqual(domain["status"], "not_converted")
         reads = next(row for row in self.manifest["entries"] if row["id"].endswith("test_client_context_reads_follow_published_access"))
-        self.assertEqual(sum(table["literal_rows"] for table in reads["literal_rows"]), 18)
+        self.assertEqual(sum(table["literal_rows"] for table in reads["literal_rows"]), 16)
         self.assertTrue(any(part.get("kind") == "dict" for table in reads["literal_rows"] for item in table["rows"] for part in item))
         joined = "\n".join(reads["assertion_statements"])
         self.assertIn("assertEqual", joined)
@@ -344,10 +322,9 @@ class Stage1InventoryTest(unittest.TestCase):
             {
                 "portable-contacts-zip",
                 "lawlab-second-round-search-mail",
-                "merge-matter-both-walls",
+                "merge-matter-both-matters",
                 "matter-patch-cannot-reopen",
                 "stopped-timer-response",
-                "merge-wall-boolean",
                 "file-reparent-both-matters",
                 "factor-reauthentication",
                 "opaque-task-credential",

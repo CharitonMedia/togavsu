@@ -33,21 +33,18 @@ func (failLister) PickerMatters(context.Context, domain.Principal) (practice.Mat
 
 // TestBillingMatterPickers: the time and expense screens draw practice's shared pickers.
 // The time filter lists every readable matter, closed ones too; the forms that create
-// time or expenses list open matters only; walled matters stay out for anyone outside
-// the wall; an edit form keeps its record's own closed matter by name.
+// time or expenses list open matters only, every open matter for every firm user; an edit
+// form keeps its record's own closed matter by name.
 func TestBillingMatterPickers(t *testing.T) {
 	f := newFx(t)
 	withUsers(f)
 	a := newAPI(t, f)
 	open, _ := f.matter("Alpha", "hourly", 0, 0)
-	walled, _ := f.matter("Walled", "hourly", 0, 0)
+	second, _ := f.matter("Beta", "hourly", 0, 0)
 	closed, _ := f.matter("Closed", "hourly", 0, 0)
 	cost := f.expense(closed.ID, 12_00, 0)
 	closed.Status = matterClosed
 	if err := f.pm.UpdateMatter(f.ctx, closed); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ps.SetWall(f.ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
 		t.Fatal(err)
 	}
 	has := func(field string, m domain.Matter) bool { return strings.Contains(field, `value="`+string(m.ID)+`"`) }
@@ -55,21 +52,21 @@ func TestBillingMatterPickers(t *testing.T) {
 	_, body := a.page(f.staff, "/billing/time")
 	filter := picker(t, body, "time-filter-matter")
 	if !strings.HasPrefix(filter, "<select") || !strings.Contains(filter, `<option value="">All matters</option>`) ||
-		!has(filter, open) || !has(filter, closed) || has(filter, walled) {
+		!has(filter, open) || !has(filter, closed) || !has(filter, second) {
 		t.Fatalf("time filter: %s", filter)
 	}
 	for _, id := range []string{"log-matter", "time-row-0-matter"} {
-		if field := picker(t, body, id); !has(field, open) || has(field, closed) || has(field, walled) {
+		if field := picker(t, body, id); !has(field, open) || has(field, closed) || !has(field, second) {
 			t.Fatalf("%s: %s", id, field)
 		}
 	}
-	if _, body := a.page(f.attorney, "/billing/time"); !has(picker(t, body, "log-matter"), walled) {
-		t.Fatal("a wall member picks the walled matter")
+	if _, body := a.page(f.attorney, "/billing/time"); !has(picker(t, body, "log-matter"), second) {
+		t.Fatal("the attorney can't pick the second matter")
 	}
 
 	_, body = a.page(f.staff, "/billing/expenses")
 	for _, id := range []string{"new-expense-matter", "expense-row-0-matter"} {
-		if field := picker(t, body, id); !strings.HasPrefix(field, "<select") || !has(field, open) || has(field, closed) || has(field, walled) {
+		if field := picker(t, body, id); !strings.HasPrefix(field, "<select") || !has(field, open) || has(field, closed) || !has(field, second) {
 			t.Fatalf("%s: %s", id, field)
 		}
 	}
@@ -113,20 +110,16 @@ func capped(m domain.Matter) practice.MatterLists {
 
 // TestLogTimeKeepsMatterPastPickerCap: a Log time link to a matter past the picker's cap
 // keeps the matter and the flat-fee default when the caller may log time on it; a
-// closed or walled matter stays unchosen.
+// closed matter stays unchosen.
 func TestLogTimeKeepsMatterPastPickerCap(t *testing.T) {
 	f := newFx(t)
 	withUsers(f)
 	a := newAPI(t, f)
 	first, _ := f.matter("First", "hourly", 0, 0)
 	flat, _ := f.matter("Flat", "flat", 900_00, 0)
-	walled, _ := f.matter("Walled", "hourly", 0, 0)
 	closed, _ := f.matter("Closed", "hourly", 0, 0)
 	closed.Status = matterClosed
 	if err := f.pm.UpdateMatter(f.ctx, closed); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ps.SetWall(f.ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
 		t.Fatal(err)
 	}
 	a.handler.Matters = listsLister{capped(first)}
@@ -142,7 +135,7 @@ func TestLogTimeKeepsMatterPastPickerCap(t *testing.T) {
 		if !strings.Contains(body, "Flat-fee matters start as non-billable.") || strings.Contains(body, `name="billable" value="1" checked`) {
 			t.Fatalf("%s lost the flat-fee default", path)
 		}
-		for _, m := range []domain.Matter{walled, closed} {
+		for _, m := range []domain.Matter{closed} {
 			_, body := a.page(f.staff, path+"?matter_id="+string(m.ID))
 			if field := picker(t, body, id); strings.Contains(field, `value="`+string(m.ID)+`"`) {
 				t.Fatalf("%s chose %s: %s", path, m.Name, field)
@@ -183,25 +176,17 @@ func TestTimerCardMatterPicker(t *testing.T) {
 }
 
 // TestTimeFilterLabelPastPickerCap: the time filter names a matter past the picker's cap
-// when the caller may read it, and not a walled one.
+// when the caller may read it.
 func TestTimeFilterLabelPastPickerCap(t *testing.T) {
 	f := newFx(t)
 	withUsers(f)
 	a := newAPI(t, f)
 	first, _ := f.matter("First", "hourly", 0, 0)
 	later, _ := f.matter("Later", "hourly", 0, 0)
-	walled, _ := f.matter("Hidden", "hourly", 0, 0)
-	if err := f.ps.SetWall(f.ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
 	a.handler.Matters = listsLister{capped(first)}
 	_, body := a.page(f.staff, "/billing/time?matter_id="+string(later.ID))
 	if want := `<p class="lede">` + practice.MatterLabel(later) + `.`; !strings.Contains(body, want) {
 		t.Fatalf("no label %q in:\n%s", want, body)
-	}
-	_, body = a.page(f.staff, "/billing/time?matter_id="+string(walled.ID))
-	if strings.Contains(body, "Hidden") || !strings.Contains(body, `<p class="lede">All matters.`) {
-		t.Fatal("walled matter named in the filter label")
 	}
 }
 

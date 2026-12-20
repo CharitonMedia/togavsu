@@ -526,7 +526,7 @@ func (e *Engine) DeletedEvents(ctx context.Context, p domain.Principal) ([]Delet
 	return out, nil
 }
 
-// canRestore applies the matter wall and the busy-only owner rule to a deleted event.
+// canRestore applies the calendar write rule and the busy-only owner rule to a deleted event.
 func (e *Engine) canRestore(ctx context.Context, p domain.Principal, row calendar.Event) error {
 	if row.BusyOnly && row.ExternalOwner != p.UserID && p.Source != domain.SourceSystem {
 		return domain.NotFound("deleted event")

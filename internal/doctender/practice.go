@@ -9,8 +9,8 @@ import (
 
 // PracticeMatters reads matters, their primary client and parties from the practice
 // store, for naming tokens and matter matching. It does no access checks: Doc Tender
-// reads files through the files service, which applies walls and roles. Svc, when set,
-// lists the matters a reviewer can pick, walls checked by practice.
+// reads files through the files service, which applies roles and client scope. Svc,
+// when set, lists the matters a reviewer can pick, as practice decides.
 type PracticeMatters struct {
 	Store practice.Store
 	Svc   *practice.Service

@@ -7,7 +7,7 @@
 //
 // Access never lives here. Every widget row, badge count, search hit and
 // notification comes from the owning domain service called with the viewer's
-// principal, so a walled matter is absent from the home screen exactly as it is
+// principal, so a matter a client cannot reach is absent from the home screen exactly as it is
 // absent from the API. Hiding a sidebar entry is presentation only; the routes it
 // links to check access themselves.
 //

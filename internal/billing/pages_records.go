@@ -15,7 +15,7 @@ import (
 
 // Screens for one time entry, expenses, bulk entry and draft-invoice editing (PRD 5, 8.3,
 // 8.15), each with its Edit history card. Every read and write goes through the Service,
-// which applies roles and walls.
+// which applies roles and client scope.
 
 // bulkIndexes returns the row numbers a bulk-entry form posted (fields named items.N.field),
 // in order. The template decides how many blank rows it offers; blank rows are skipped.

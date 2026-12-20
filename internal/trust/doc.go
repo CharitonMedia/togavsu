@@ -12,8 +12,8 @@
 //     transaction raises a flag, queues the email to the admins, the responsible attorney
 //     and any extra recipients, and adds an in-app notification for the admins and the
 //     responsible attorney.
-//   - Every read and write is checked in this service through domain.Policy, including
-//     matter walls, so HTTP, MCP, widgets and reports get one answer.
+//   - Every read and write is checked in this service through domain.Policy (roles and
+//     client scope), so HTTP, MCP, widgets and reports get one answer.
 //
 // Every write runs in one Postgres transaction with its audit rows (audit.WithTx on the
 // same pool). Trust writes are serialized by locking the trust account rows, so two

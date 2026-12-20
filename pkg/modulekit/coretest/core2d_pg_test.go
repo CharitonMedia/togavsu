@@ -52,7 +52,7 @@ type received2d struct {
 	headers http.Header
 }
 
-func TestCoreUpdate2DReadsWallsMailSettingsAndPhone(t *testing.T) {
+func TestCoreUpdate2DReadsRecordsMailSettingsAndPhone(t *testing.T) {
 	c := coretest.New(t)
 	const id = "kit-two-d"
 	var mu sync.Mutex
@@ -94,10 +94,10 @@ func TestCoreUpdate2DReadsWallsMailSettingsAndPhone(t *testing.T) {
 		return str(t, who.Must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"title": title, "due_on": day, "matter_id": matter, "responsible_user_id": c.Attorney.ID}).JSON, "id")
 	}
 	openEvent := event(c.Admin, c.Open, "Open event")
-	wallEvent := event(c.Attorney, c.Walled, "WALL-EVENT-SECRET")
-	_ = event(c.Attorney, c.Walled, "WALL-SIBLING-SECRET")
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	otherEvent := event(c.Attorney, other, "OTHER-EVENT")
 	openDeadline := deadline(c.Admin, c.Open, "Open deadline")
-	wallDeadline := deadline(c.Attorney, c.Walled, "WALL-DEADLINE-SECRET")
+	otherDeadline := deadline(c.Attorney, other, "OTHER-DEADLINE")
 	address := c.Admin.Must(http.StatusCreated, "POST", "/api/v1/contact-addresses", map[string]any{"contact_id": c.ClientContact, "label": "work", "line1": "1 Synthetic St"})
 	phone := c.Admin.Must(http.StatusCreated, "POST", "/api/v1/contact-phones", map[string]any{"contact_id": c.ClientContact, "label": "work", "e164": "+15555550123", "effective_from": "2026-01-01"})
 	phoneID := str(t, phone.JSON, "id")
@@ -110,23 +110,20 @@ func TestCoreUpdate2DReadsWallsMailSettingsAndPhone(t *testing.T) {
 	if firm.JSON["time_zone"] == nil {
 		t.Fatal("firm.time_zone missing")
 	}
-	for _, path := range []string{"/api/v1/calendar-events/" + wallEvent, "/api/v1/deadlines/" + wallDeadline, "/api/v1/matters/" + c.Walled} {
-		mustBot(http.StatusNotFound, "GET", path, nil)
-		mustBot(http.StatusNotFound, "GET", path, nil, modulekit.ContextHeader, c.ContextFor(coretest.Staff, id, ""))
-		r := mustBot(http.StatusOK, "GET", path, nil, modulekit.ContextHeader, c.ContextFor(coretest.Attorney, id, c.Walled))
-		if strings.Contains(r.Body, "wall_member_user_ids") || strings.Contains(r.Body, `"walled"`) {
-			t.Fatalf("wall metadata: %s", r.Body)
+	// Every matter's records reach the module and every firm user's context.
+	for _, path := range []string{"/api/v1/calendar-events/" + otherEvent, "/api/v1/deadlines/" + otherDeadline, "/api/v1/matters/" + other} {
+		mustBot(http.StatusOK, "GET", path, nil)
+		mustBot(http.StatusOK, "GET", path, nil, modulekit.ContextHeader, c.ContextFor(coretest.Staff, id, ""))
+		mustBot(http.StatusOK, "GET", path, nil, modulekit.ContextHeader, c.ContextFor(coretest.Attorney, id, other))
+	}
+	for path, want := range map[string]string{"/api/v1/calendar-events": otherEvent, "/api/v1/deadlines": otherDeadline} {
+		if r := mustBot(http.StatusOK, "GET", path, nil); !strings.Contains(r.Body, want) {
+			t.Fatalf("list %s lacks %s: %s", path, want, r.Body)
 		}
 	}
-	for _, path := range []string{"/api/v1/calendar-events", "/api/v1/deadlines", "/api/v1/matter-parties"} {
-		r := mustBot(http.StatusOK, "GET", path, nil)
-		if strings.Contains(r.Body, "WALL-") || strings.Contains(r.Body, c.Walled) {
-			t.Fatalf("walled list leaked: %s", r.Body)
-		}
-	}
-	directory := mustBot(http.StatusOK, "GET", "/api/v1/user-directory?matter_id="+c.Walled, nil, modulekit.ContextHeader, c.ContextFor(coretest.Attorney, id, c.Walled))
-	if !strings.Contains(directory.Body, c.Attorney.Email) || strings.Contains(directory.Body, c.Staff.ID) || !strings.Contains(directory.Body, c.Admin.ID) {
-		t.Fatalf("directory wall filter: %s", directory.Body)
+	directory := mustBot(http.StatusOK, "GET", "/api/v1/user-directory?matter_id="+other, nil, modulekit.ContextHeader, c.ContextFor(coretest.Attorney, id, other))
+	if !strings.Contains(directory.Body, c.Attorney.Email) || !strings.Contains(directory.Body, c.Staff.ID) || !strings.Contains(directory.Body, c.Admin.ID) {
+		t.Fatalf("directory: %s", directory.Body)
 	}
 	if strings.Contains(c.Client.Must(http.StatusOK, "GET", "/api/v1/user-directory", nil).Body, "work_email") {
 		t.Fatal("client work email leak")
@@ -141,12 +138,12 @@ func TestCoreUpdate2DReadsWallsMailSettingsAndPhone(t *testing.T) {
 	}
 	mu.Unlock()
 	grant := "legacy-or-forged-event-token"
-	mustBot(http.StatusNotFound, "GET", "/api/v1/calendar-events/"+wallEvent, nil, "X-Togavsu-Event-Authorization", grant)
-	rpc := mustBot(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "getCalendarEvent", "arguments": map[string]any{"path": map[string]any{"calendar_event_id": wallEvent}}}}, "X-Togavsu-Event-Authorization", grant)
+	mustBot(http.StatusNotFound, "GET", "/api/v1/calendar-events/00000000-0000-0000-0000-000000000000", nil, "X-Togavsu-Event-Authorization", grant)
+	rpc := mustBot(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "getCalendarEvent", "arguments": map[string]any{"path": map[string]any{"calendar_event_id": "00000000-0000-0000-0000-000000000000"}}}}, "X-Togavsu-Event-Authorization", grant)
 	if !strings.Contains(rpc.Body, "not_found") {
-		t.Fatalf("MCP crossed wall: %s", rpc.Body)
+		t.Fatalf("MCP read a missing event with a legacy credential: %s", rpc.Body)
 	}
-	badHeader := mustBot(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{"name": "getCalendarEvent", "arguments": map[string]any{"path": map[string]any{"calendar_event_id": wallEvent}, "headers": map[string]string{"Authorization": "spoofed"}}}})
+	badHeader := mustBot(http.StatusOK, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{"name": "getCalendarEvent", "arguments": map[string]any{"path": map[string]any{"calendar_event_id": otherEvent}, "headers": map[string]string{"Authorization": "spoofed"}}}})
 	if !strings.Contains(badHeader.Body, "header is not allowed") {
 		t.Fatal("MCP accepted credential override")
 	}
@@ -196,7 +193,6 @@ func TestCoreUpdate2DReadsWallsMailSettingsAndPhone(t *testing.T) {
 	if !strings.Contains(mail.Body, "sent") || len(c.Mail.Messages()) != before+1 {
 		t.Fatalf("service contact mail %s", mail.Body)
 	}
-	mustBot(http.StatusNotFound, "POST", "/api/v1/mail/messages", map[string]any{"subject": "Hidden", "text": "Synthetic", "matter_id": c.Walled, "to_contact_ids": []string{c.ClientContact}})
 	// The module event is visible in both shared timeline and Activities Feed, named.
 	mustBot(http.StatusCreated, "POST", "/api/v1/events", map[string]any{"action": id + ".called", "record_type": "matter", "record_id": c.Open, "matter_id": c.Open, "summary": "Synthetic module call"})
 	for _, path := range []string{"/api/v1/matters/" + c.Open + "/timeline", "/api/v1/events?matter_id=" + c.Open, "/practice/matters/" + c.Open, "/practice/activity"} {
@@ -241,7 +237,10 @@ func TestCoreUpdate2DReadsWallsMailSettingsAndPhone(t *testing.T) {
 			t.Fatal(r.Body)
 		}
 	}
-	mustLimited(http.StatusNotFound, "GET", "/api/v1/matters/"+c.Walled, nil, "X-Togavsu-Event-Authorization", grant)
+	// A legacy credential changes nothing about what the module's own token reads.
+	if plain, legacy := limited.Do("GET", "/api/v1/matters/"+c.Open, nil), limited.Do("GET", "/api/v1/matters/"+c.Open, nil, "X-Togavsu-Event-Authorization", grant); plain.Code != legacy.Code {
+		t.Fatalf("legacy credential changed the limited module's matter read: %d vs %d %s", plain.Code, legacy.Code, legacy.Body)
+	}
 	// Assert each service read adds exactly one operation/path/module audit row.
 	for _, tc := range []struct{ path, operation string }{
 		{"/api/v1/calendar-events/" + openEvent, "getCalendarEvent"},
@@ -260,7 +259,7 @@ func TestCoreUpdate2DReadsWallsMailSettingsAndPhone(t *testing.T) {
 		}
 	}
 	c.Admin.Must(http.StatusOK, "POST", "/api/v1/modules/"+id+"/disable", nil)
-	mustBot(http.StatusUnauthorized, "GET", "/api/v1/calendar-events/"+wallEvent, nil, "X-Togavsu-Event-Authorization", grant)
+	mustBot(http.StatusUnauthorized, "GET", "/api/v1/calendar-events/"+otherEvent, nil, "X-Togavsu-Event-Authorization", grant)
 }
 
 func TestCoreUpdate2DContractForwardingTargetAndLimit(t *testing.T) {
@@ -287,7 +286,7 @@ func TestCoreUpdate2DContractForwardingTargetAndLimit(t *testing.T) {
 			}
 			cli := c.NewClient()
 			cli.Bearer = m.Token
-			read := cli.Do("GET", "/api/v1/matters/"+c.Walled, nil, modulekit.ContextHeader, tok)
+			read := cli.Do("GET", "/api/v1/matters/"+c.Open, nil, modulekit.ContextHeader, tok)
 			mu.Lock()
 			forwarded = tok
 			mu.Unlock()
@@ -321,7 +320,7 @@ func TestCoreUpdate2DContractForwardingTargetAndLimit(t *testing.T) {
 	}
 	consumer := c.ModuleClient("consumer-two-d")
 	prov := c.ModuleClient("provider-two-d")
-	viewer := c.ContextFor(coretest.Attorney, "consumer-two-d", c.Walled)
+	viewer := c.ContextFor(coretest.Attorney, "consumer-two-d", c.Open)
 	got := consumer.Do("POST", "/api/v1/modules/contracts/"+contract+"/read", map[string]any{}, modulekit.ContextHeader, viewer)
 	if got.Code != 200 || got.JSON["read_status"] != float64(200) {
 		t.Fatalf("provider delegated read: %d %s", got.Code, got.Body)
@@ -332,7 +331,7 @@ func TestCoreUpdate2DContractForwardingTargetAndLimit(t *testing.T) {
 	if token == "" || token == viewer {
 		t.Fatal("forwarded token was not audience-bound")
 	}
-	raw := prov.Do("GET", "/api/v1/matters/"+c.Walled, nil, modulekit.ContextHeader, viewer)
+	raw := prov.Do("GET", "/api/v1/matters/"+c.Open, nil, modulekit.ContextHeader, viewer)
 	if raw.Code != 403 {
 		t.Fatalf("provider accepted direct consumer token: %d %s", raw.Code, raw.Body)
 	}
@@ -340,7 +339,7 @@ func TestCoreUpdate2DContractForwardingTargetAndLimit(t *testing.T) {
 	if verified.Code != 200 || verified.JSON["viewer_user_id"] != c.Attorney.ID {
 		t.Fatalf("verify forwarded context %d %s", verified.Code, verified.Body)
 	}
-	stolen := c.ModuleClient("other-two-d").Do("GET", "/api/v1/matters/"+c.Walled, nil, modulekit.ContextHeader, token)
+	stolen := c.ModuleClient("other-two-d").Do("GET", "/api/v1/matters/"+c.Open, nil, modulekit.ContextHeader, token)
 	if stolen.Code != 403 {
 		t.Fatal("unrelated module accepted forwarded token")
 	}
@@ -366,7 +365,7 @@ func TestCoreUpdate2DContractForwardingTargetAndLimit(t *testing.T) {
 		t.Fatalf("contract response size: %d %s", limit.Code, limit.Body)
 	}
 	c.Admin.Must(http.StatusNoContent, "DELETE", "/api/v1/modules/contract-links/"+links["consumer-two-d"], nil)
-	revoked := prov.Do("GET", "/api/v1/matters/"+c.Walled, nil, modulekit.ContextHeader, token)
+	revoked := prov.Do("GET", "/api/v1/matters/"+c.Open, nil, modulekit.ContextHeader, token)
 	if revoked.Code != 403 {
 		t.Fatalf("forwarded token survived unlink: %d %s", revoked.Code, revoked.Body)
 	}
@@ -408,13 +407,6 @@ func TestCoreUpdate2DPurgeRestrictAndConverter(t *testing.T) {
 	failed = c.Admin.Do("POST", "/api/v1/files/"+id+"/conversions", map[string]any{"format": "pdf"})
 	if failed.Code != http.StatusInternalServerError || c.Count(`SELECT COUNT(*) FROM core.files`) != before {
 		t.Fatalf("converter failure %d %s", failed.Code, failed.Body)
-	}
-	hidden := upload2d(t, c.Attorney, c.Walled)
-	wallFile := str(t, hidden, "id")
-	n := len(c.Converter.Calls())
-	c.Staff.Must(http.StatusNotFound, "POST", "/api/v1/files/"+wallFile+"/conversions", map[string]any{"format": "pdf"})
-	if len(c.Converter.Calls()) != n {
-		t.Fatal("hidden file reached converter")
 	}
 	db := c.ModuleDB("retention-two-d")
 	if _, err := db.Exec(`INSERT INTO retained_files(file_id) VALUES ($1)`, id); err != nil {
@@ -473,7 +465,7 @@ func TestCoreUpdate2DInboundAuthorizationOptIn(t *testing.T) {
 	}
 }
 
-func TestCoreUpdate2DServiceWallsEveryRecord(t *testing.T) {
+func TestCoreUpdate2DServiceReadsEveryRecord(t *testing.T) {
 	c := coretest.New(t)
 	const id = "event-kinds-two-d"
 	var mu sync.Mutex
@@ -494,14 +486,13 @@ func TestCoreUpdate2DServiceWallsEveryRecord(t *testing.T) {
 		})
 	})
 	install2d(t, c, id, []string{"contacts:read", "calendar:read", "deadlines:read", "notes:read", "files:read", "events:write", "users:directory"}, "")
-	matter, contact := c.Matter("Walled event records", "event-only@synthetic.example", nil)
-	// Emit records while open, then wall them before the module reads delivered events.
-	note := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/notes", map[string]any{"title": "WALL-NOTE", "body": "Synthetic note body", "matter_id": matter})
-	deadline := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"title": "WALL-DEADLINE", "due_on": time.Now().AddDate(0, 0, 1).UTC().Format("2006-01-02"), "responsible_user_id": c.Attorney.ID, "matter_id": matter})
+	matter, contact := c.Matter("Event records", "event-only@synthetic.example", nil)
+	note := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/notes", map[string]any{"title": "RECORD-NOTE", "body": "Synthetic note body", "matter_id": matter})
+	deadline := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"title": "RECORD-DEADLINE", "due_on": time.Now().AddDate(0, 0, 1).UTC().Format("2006-01-02"), "responsible_user_id": c.Attorney.ID, "matter_id": matter})
 	at := time.Now().Add(time.Hour).UTC()
-	event := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "WALL-EVENT", "kind": "other", "starts_at": at.Format(time.RFC3339), "ends_at": at.Add(time.Hour).Format(time.RFC3339), "matter_id": matter})
+	event := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "RECORD-EVENT", "kind": "other", "starts_at": at.Format(time.RFC3339), "ends_at": at.Add(time.Hour).Format(time.RFC3339), "matter_id": matter})
 	file := upload2d(t, c.Attorney, matter)
-	address := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/contact-addresses", map[string]any{"contact_id": contact, "label": "work", "line1": "WALL-ADDRESS"})
+	address := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/contact-addresses", map[string]any{"contact_id": contact, "label": "work", "line1": "RECORD-ADDRESS"})
 	phone := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/contact-phones", map[string]any{"contact_id": contact, "label": "work", "e164": "+15555550128", "effective_from": "2026-01-01"})
 	email := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/contact-emails", map[string]any{"contact_id": contact, "label": "work", "email": "named@synthetic.example"})
 	parties := c.Attorney.Must(http.StatusOK, "GET", "/api/v1/matter-parties?matter_id="+matter, nil)
@@ -511,19 +502,12 @@ func TestCoreUpdate2DServiceWallsEveryRecord(t *testing.T) {
 	count := delivered
 	mu.Unlock()
 	if count == 0 {
-		t.Fatal("no event delivered before wall")
+		t.Fatal("no event delivered")
 	}
-	c.Wall(matter, c.Attorney)
 	bot := c.ModuleClient(id)
-	// A module-appended event naming a walled contact without a matter grants nothing.
-	appended := bot.Do("POST", "/api/v1/events", map[string]any{"action": id + ".contact_named", "record_type": "contact", "record_id": contact, "summary": "Synthetic reference"})
-	if appended.Code != http.StatusCreated {
-		t.Fatal(appended.Body)
-	}
-	c.DeliverEvents()
 	records := map[string]string{matter: "matters", contact: "contacts", str(t, note.JSON, "id"): "notes", str(t, deadline.JSON, "id"): "deadlines", str(t, event.JSON, "id"): "calendar-events", str(t, file, "id"): "files", str(t, address.JSON, "id"): "contact-addresses", str(t, phone.JSON, "id"): "contact-phones", str(t, email.JSON, "id"): "contact-emails", party: "matter-parties"}
-	inside := c.ContextFor(coretest.Attorney, id, matter)
-	outside := c.ContextFor(coretest.Staff, id, "")
+	attorney := c.ContextFor(coretest.Attorney, id, matter)
+	staff := c.ContextFor(coretest.Staff, id, "")
 	for record, collection := range records {
 		t.Run(collection, func(t *testing.T) {
 			path := "/api/v1/" + collection + "/" + record
@@ -534,63 +518,35 @@ func TestCoreUpdate2DServiceWallsEveryRecord(t *testing.T) {
 			if after := c.Count(query, operation, path, id); after != before+1 {
 				t.Fatalf("exact record audit %s: before %d after %d", operation, before, after)
 			}
-			for _, headers := range [][]string{nil, {"X-Togavsu-Event-Authorization", "legacy-delivered-event-token"}, {modulekit.ContextHeader, outside}} {
+			// The module's own token, a legacy credential (ignored) and any firm user's
+			// context all read the record and find it in the list.
+			for _, headers := range [][]string{nil, {"X-Togavsu-Event-Authorization", "legacy-delivered-event-token"}, {modulekit.ContextHeader, staff}, {modulekit.ContextHeader, attorney}} {
 				got := bot.Do("GET", path, nil, headers...)
-				if got.Code != http.StatusNotFound || !strings.Contains(got.Body, "not_found") {
-					t.Fatalf("wall get %s: %d %s", collection, got.Code, got.Body)
+				if got.Code != http.StatusOK {
+					t.Fatalf("get %s: %d %s", collection, got.Code, got.Body)
 				}
-			}
-			got := bot.Do("GET", path, nil, modulekit.ContextHeader, inside)
-			if got.Code != http.StatusOK {
-				t.Fatalf("inside get %s: %d %s", collection, got.Code, got.Body)
-			}
-			if strings.Contains(got.Body, "wall_member_user_ids") || strings.Contains(got.Body, `"walled"`) {
-				t.Fatalf("membership disclosed: %s", got.Body)
-			}
-			for _, headers := range [][]string{nil, {"X-Togavsu-Event-Authorization", "legacy-delivered-event-token"}, {modulekit.ContextHeader, outside}} {
 				list := bot.Do("GET", listPath2d(collection), nil, headers...)
-				if list.Code != http.StatusOK || strings.Contains(list.Body, record) {
-					t.Fatalf("wall list %s: %d %s", collection, list.Code, list.Body)
+				if list.Code != http.StatusOK || !strings.Contains(list.Body, record) {
+					t.Fatalf("list %s: %d %s", collection, list.Code, list.Body)
 				}
 			}
 		})
 	}
-	for _, headers := range [][]string{nil, {modulekit.ContextHeader, outside}} {
-		got := bot.Do("GET", "/api/v1/user-directory?matter_id="+matter, nil, headers...)
-		if got.Code != http.StatusNotFound {
-			t.Fatalf("directory wall: %d %s", got.Code, got.Body)
+	for _, headers := range [][]string{nil, {modulekit.ContextHeader, staff}} {
+		if got := bot.Do("GET", "/api/v1/user-directory?matter_id="+matter, nil, headers...); got.Code != http.StatusOK {
+			t.Fatalf("directory: %d %s", got.Code, got.Body)
 		}
 	}
 	contactMatters := "/api/v1/matter-parties?contact_id=" + contact
-	omitted := bot.Do("GET", contactMatters, nil)
-	if omitted.Code != http.StatusOK || strings.Contains(omitted.Body, matter) || len(omitted.JSON) != 2 || len(omitted.JSON["data"].([]any)) != 0 || omitted.JSON["page"] == nil {
-		t.Fatalf("contact matters wall omission: %d %s", omitted.Code, omitted.Body)
-	}
-	delegatedMatters := bot.Do("GET", contactMatters, nil, modulekit.ContextHeader, inside)
-	if delegatedMatters.Code != http.StatusOK || !strings.Contains(delegatedMatters.Body, matter) {
-		t.Fatalf("delegated contact matters: %d %s", delegatedMatters.Code, delegatedMatters.Body)
-	}
-	omittedMCP := bot.Do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "listMatterParty", "arguments": map[string]any{"query": map[string]any{"contact_id": contact}}}})
-	if omittedMCP.Code != http.StatusOK || strings.Contains(omittedMCP.Body, matter) || !strings.Contains(omittedMCP.Body, `"data":[]`) || strings.Contains(omittedMCP.Body, `"isError":true`) {
-		t.Fatalf("MCP contact wall omission: %d %s", omittedMCP.Code, omittedMCP.Body)
-	}
-	c.Wall(matter)
-	lifted := bot.Do("GET", contactMatters, nil)
-	if lifted.Code != http.StatusOK || !strings.Contains(lifted.Body, matter) {
-		t.Fatalf("contact matters next read after lifting wall: %d %s", lifted.Code, lifted.Body)
-	}
-	for record, collection := range records {
-		got := bot.Do("GET", "/api/v1/"+collection+"/"+record, nil)
-		if got.Code != http.StatusOK {
-			t.Fatalf("lifted get %s: %d %s", collection, got.Code, got.Body)
-		}
-		list := bot.Do("GET", listPath2d(collection), nil)
-		if list.Code != http.StatusOK || !strings.Contains(list.Body, record) {
-			t.Fatalf("lifted list %s: %d %s", collection, list.Code, list.Body)
+	for _, headers := range [][]string{nil, {modulekit.ContextHeader, attorney}} {
+		got := bot.Do("GET", contactMatters, nil, headers...)
+		if got.Code != http.StatusOK || !strings.Contains(got.Body, matter) {
+			t.Fatalf("contact matters: %d %s", got.Code, got.Body)
 		}
 	}
-	if got := bot.Do("GET", "/api/v1/user-directory?matter_id="+matter, nil); got.Code != http.StatusOK {
-		t.Fatalf("lifted directory: %d %s", got.Code, got.Body)
+	viaMCP := bot.Do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "listMatterParty", "arguments": map[string]any{"query": map[string]any{"contact_id": contact}}}})
+	if viaMCP.Code != http.StatusOK || !strings.Contains(viaMCP.Body, matter) || strings.Contains(viaMCP.Body, `"isError":true`) {
+		t.Fatalf("MCP contact matters: %d %s", viaMCP.Code, viaMCP.Body)
 	}
 }
 

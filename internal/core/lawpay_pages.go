@@ -117,7 +117,7 @@ func (a *App) staffPayBody(r *http.Request, p domain.Principal, payment template
 }
 
 // consultForm asks which matter and client a consultation payment is for. The matter
-// picker lists the open matters p can read, walls checked by practice; when they can't
+// picker lists the open matters p can read, as practice lists them; when they can't
 // be listed it's a typed matter id box.
 func (a *App) consultForm(r *http.Request, p domain.Principal) template.HTML {
 	var picks practice.MatterList

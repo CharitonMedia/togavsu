@@ -7,7 +7,7 @@ from contract.build import MCP_PATH, OPENAPI_PATH
 
 
 class CalendarBusyContractTest(unittest.TestCase):
-    def test_calendar_busy_description_excludes_unassigned_walled_events(self):
+    def test_calendar_busy_description_names_the_requested_user(self):
         spec = json.loads(OPENAPI_PATH.read_text(encoding="utf-8"))
         catalog = json.loads(MCP_PATH.read_text(encoding="utf-8"))
         operation = spec["paths"]["/api/v1/calendar-events"]["get"]
@@ -19,9 +19,7 @@ class CalendarBusyContractTest(unittest.TestCase):
         ):
             with self.subTest(catalog=catalog):
                 self.assertIn("only events where the requested active user is an attendee", description)
-                self.assertIn("never includes unassigned walled events", description)
-                self.assertIn("those appear only on the service occupancy read", description)
-                self.assertNotIn("Walled events with no active attendee user also appear even when not assigned to the requested user.", description)
+                self.assertIn("view=occupancy is for a module's service principal", description)
 
 
 if __name__ == "__main__":

@@ -8,8 +8,7 @@ import (
 )
 
 // A storage location names its version or rendition by object_id with no foreign key,
-// and object_kind says which. It belongs to that object's file and matter, so the walls of
-// that matter apply to it. Where a version and a rendition share an id, object_kind picks.
+// and object_kind says which. It belongs to that object's file and matter. Where a version and a rendition share an id, object_kind picks.
 func TestCarryDiffLocationMatterThroughObject(t *testing.T) {
 	data := func() CarryData {
 		d := carryFileData()
@@ -197,7 +196,7 @@ func TestCarryVersionCompanionInConflict(t *testing.T) {
 }
 
 // A companion on another matter than the version comes along all the same: carry-over
-// is admin-only, and an admin is never walled off from a matter.
+// is admin-only, and an admin reaches every matter.
 func TestCarryNamedVersionTakesCompanionOnAnotherMatter(t *testing.T) {
 	c, db, _, _ := testCarryoverWith(t, func(set *CarrySet, db *fakeCarryDB) {
 		carryCompanionsFixture(set, db)

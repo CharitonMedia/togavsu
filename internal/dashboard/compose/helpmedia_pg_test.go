@@ -14,15 +14,15 @@ import (
 )
 
 // fakeFiles stands in for the files service the core will pass (FileVersions): it
-// answers a file's current version, and hides walled files from everyone but admins.
+// answers a file's current version, and hides restricted files from everyone but admins.
 type fakeFiles struct {
 	versions map[domain.ID]domain.ID
-	walled   map[domain.ID]bool
+	hidden   map[domain.ID]bool
 }
 
 func (f fakeFiles) CurrentVersion(_ context.Context, p domain.Principal, file domain.ID) (domain.ID, error) {
 	v, ok := f.versions[file]
-	if !ok || (f.walled[file] && !p.HasRole(domain.RoleAdmin)) {
+	if !ok || (f.hidden[file] && !p.HasRole(domain.RoleAdmin)) {
 		return "", domain.NotFound("file")
 	}
 	return v, nil
@@ -31,10 +31,10 @@ func (f fakeFiles) CurrentVersion(_ context.Context, p domain.Principal, file do
 const (
 	helpImage  = domain.ID("0190d000-0000-7000-8000-000000000001")
 	helpVideo  = domain.ID("0190d000-0000-7000-8000-000000000002")
-	helpWalled = domain.ID("0190d000-0000-7000-8000-000000000003")
+	helpHidden = domain.ID("0190d000-0000-7000-8000-000000000003")
 	imageVer   = domain.ID("0190d000-0000-7000-8000-0000000000a1")
 	videoVer   = domain.ID("0190d000-0000-7000-8000-0000000000a2")
-	walledVer  = domain.ID("0190d000-0000-7000-8000-0000000000a3")
+	hiddenVer  = domain.ID("0190d000-0000-7000-8000-0000000000a3")
 )
 
 // contractGET reports whether path is a GET route in the published OpenAPI document.
@@ -64,7 +64,7 @@ func contractGET(t *testing.T, path string) bool {
 // a note, not a broken element; image links are refused because the shell CSP allows
 // only same-origin images.
 func TestUIHelpMediaItems(t *testing.T) {
-	ff := fakeFiles{versions: map[domain.ID]domain.ID{helpImage: imageVer, helpVideo: videoVer, helpWalled: walledVer}, walled: map[domain.ID]bool{helpWalled: true}}
+	ff := fakeFiles{versions: map[domain.ID]domain.ID{helpImage: imageVer, helpVideo: videoVer, helpHidden: hiddenVer}, hidden: map[domain.ID]bool{helpHidden: true}}
 	e := newEnvWith(t, Options{Files: ff})
 	e.admin.form("/admin/help/sections", url.Values{"title": {"Screens"}})
 	sec := items(t, e.admin.must(http.StatusOK, "GET", "/api/v1/help/sections", nil))[0]["id"].(string)
@@ -86,7 +86,7 @@ func TestUIHelpMediaItems(t *testing.T) {
 	for _, v := range []url.Values{
 		{"title": {"The matter screen"}, "kind": {"image"}, "file_id": {string(helpImage)}},
 		{"title": {"Intake recording"}, "kind": {"video"}, "file_id": {string(helpVideo)}},
-		{"title": {"Partner notes"}, "kind": {"image"}, "file_id": {string(helpWalled)}},
+		{"title": {"Partner notes"}, "kind": {"image"}, "file_id": {string(helpHidden)}},
 		{"title": {"Intake walkthrough"}, "kind": {"video"}, "body": {"https://videos.firm.example/intake"}},
 	} {
 		if loc := add(v); strings.Contains(loc, "error=") {
@@ -107,10 +107,10 @@ func TestUIHelpMediaItems(t *testing.T) {
 		}
 	}
 	if !regexp.MustCompile(`<h4>Partner notes</h4>\s*<p class="hint">This image isn't available to you\.</p>`).MatchString(page.body) {
-		t.Fatal("the walled image does not show its note")
+		t.Fatal("the restricted image does not show its note")
 	}
-	if strings.Contains(page.body, string(walledVer)) || strings.Contains(page.body, "<img src=\"https") {
-		t.Fatal("/help leaked a walled file or rendered an outside image")
+	if strings.Contains(page.body, string(hiddenVer)) || strings.Contains(page.body, "<img src=\"https") {
+		t.Fatal("/help leaked a restricted file or rendered an outside image")
 	}
 	// Every media element on the page points at a contract route the browser may load.
 	srcs := regexp.MustCompile(`<(?:img|video)[^>]* src="([^"]+)"`).FindAllStringSubmatch(page.body, -1)
@@ -128,9 +128,9 @@ func TestUIHelpMediaItems(t *testing.T) {
 	if !strings.Contains(page.csp, "img-src 'self' data:") || !strings.Contains(page.csp, "media-src 'self';") {
 		t.Fatalf("CSP: %s", page.csp)
 	}
-	// The admin, who may read the walled file, sees it.
-	if a := e.admin.must(http.StatusOK, "GET", "/help", nil); !strings.Contains(a.body, string(walledVer)) {
-		t.Fatal("admin cannot see the walled image")
+	// The admin, who may read the restricted file, sees it.
+	if a := e.admin.must(http.StatusOK, "GET", "/help", nil); !strings.Contains(a.body, string(hiddenVer)) {
+		t.Fatal("admin cannot see the restricted image")
 	}
 }
 

@@ -20,9 +20,7 @@ func TestCORE37PreviewCommitResultsAndRollback(t *testing.T) {
 	f := newFin(t)
 	ctx := context.Background()
 	matter, _ := f.matter("Import parity", "parity@example.test", nil)
-	wall, _ := f.matter("Import wall", "wall@example.test", nil)
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/billing.invoice_number_start", map[string]any{"value": 9000})
-	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+wall+"/wall", map[string]any{"user_ids": []string{f.attyID}})
 	staffID := str(t, f.staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
 	staff := domain.Principal{UserID: domain.ID(staffID), Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}
 	attorney := domain.Principal{UserID: domain.ID(f.attyID), Roles: []domain.Role{domain.RoleAttorney}, Source: domain.SourceUI}
@@ -64,9 +62,9 @@ func TestCORE37PreviewCommitResultsAndRollback(t *testing.T) {
 	good.Status = billing.StatusDraft
 	skipped := item("1000", "earlier-run")
 	skipped.Status = billing.StatusDraft
-	walled := good
-	walled.MatterID = domain.ID(wall)
-	walled.Number = "1003"
+	absent := good
+	absent.MatterID = mustID(t)
+	absent.Number = "1003"
 	unauthorized := item("1004", "unauthorized")
 	missing := item("1005", "within-file")
 	missing.Status = billing.StatusDraft
@@ -83,7 +81,7 @@ func TestCORE37PreviewCommitResultsAndRollback(t *testing.T) {
 	duplicate := missing
 	duplicate.Number = "1009"
 	duplicate.DocumentFileName = ""
-	mixed := []billing.InvoiceImport{good, skipped, walled, unauthorized, missing, email, amount, date, duplicate}
+	mixed := []billing.InvoiceImport{good, skipped, absent, unauthorized, missing, email, amount, date, duplicate}
 	prev, err := f.app.Billing.BulkInvoicesPreview(ctx, staff, mixed)
 	if err != nil {
 		t.Fatal(err)

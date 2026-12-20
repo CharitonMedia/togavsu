@@ -46,12 +46,18 @@ func TestClientMatterAccessWindow(t *testing.T) {
 		domain.MatterParty{Meta: domain.Meta{ID: "party-3"}, MatterID: "matter-closed-stale", ContactID: contactID, Role: "client"},
 	)
 	reader := Reader{
-		Walls: wallsFake{f}, Parties: partyFake{f}, Users: userFake{f},
+		Parties: partyFake{f}, Users: userFake{f},
 		Matters: matters, Now: func() time.Time { return now },
 		Days: func(context.Context) int { return domain.ClientAccessDaysAfterClose },
 	}
 	g := New(reader)
 	ctx := context.Background()
+	if err := g.VisibleMatter(ctx, staff(), "no-such-matter"); !IsNotFound(err) {
+		t.Fatalf("missing matter: %v", err)
+	}
+	if err := New(Reader{}).VisibleMatter(ctx, client(), openMatter); err != domain.ErrMatterReader {
+		t.Fatalf("unconfigured matter reader: %v", err)
+	}
 
 	if err := g.Allow(ctx, client(), domain.ResourceRef{
 		Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: openMatter, SharedWithClient: true,

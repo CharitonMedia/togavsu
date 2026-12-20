@@ -212,8 +212,8 @@ func (s *Service) ListDeadlines(ctx context.Context, p domain.Principal, f Deadl
 		return nil, domain.NotFound("matter")
 	}
 	today := s.Today(ctx).Format(dateLayout)
-	// With Max set, a first read of a few times Max rows usually fills it; only when walls
-	// hide too many of them is the whole list read.
+	// With Max set, a first read of a few times Max rows usually fills it; only when access
+	// rules hide too many of them is the whole list read.
 	first := f
 	first.limit = f.Max << 2
 	for _, q := range []DeadlineFilter{first, f} {

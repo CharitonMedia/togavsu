@@ -26,14 +26,11 @@ func TestContactsArchiveAuthorizationAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	walled, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, FullName: "Archive Example behind wall"})
+	client, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, FullName: "Archive Example client"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.AddParty(ctx, f.staff, f.matter.ID, PartyInput{ContactID: walled.ID, Role: "client", Primary: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
+	if _, err := f.svc.AddParty(ctx, f.staff, f.matter.ID, PartyInput{ContactID: client.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
 	h := testHandler(t, f.svc)
@@ -78,8 +75,8 @@ func TestContactsArchiveAuthorizationAndAudit(t *testing.T) {
 	defer records.Close()
 	decoder := json.NewDecoder(records)
 	var record portabledata.ContactRecord
-	// Administrators can read walled contacts, and the contact service lists active rows first.
-	for _, want := range []domain.Contact{walled, visible} {
+	// The contact service lists active rows first.
+	for _, want := range []domain.Contact{client, visible} {
 		if err := decoder.Decode(&record); err != nil || record != portableContact(want) {
 			t.Fatalf("unexpected record %+v: %v", record, err)
 		}

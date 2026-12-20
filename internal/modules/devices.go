@@ -239,7 +239,7 @@ WHERE id = $2 AND revoked_at IS NULL`, now, row.id)
 }
 
 // ExchangeModuleDeviceGrant turns a device secret into a 10-minute context token for that user.
-// Only the named module's own bearer may call. Optional matter_id is wall-checked.
+// Only the named module's own bearer may call. Optional matter_id is access-checked.
 func (s *Service) ExchangeModuleDeviceGrant(ctx context.Context, p domain.Principal, module string, in DeviceContextRequest) (ContextToken, error) {
 	if err := ownModuleDeviceExchange(p, module); err != nil {
 		return ContextToken{}, err

@@ -54,6 +54,7 @@ func TestRolePageLayoutUpgradeKeepsHomeContract(t *testing.T) {
 	}
 	slices.Sort(want)
 	if !slices.Equal(want, []int{rolePageLayoutMigration, 2440, 2450, 2451, 2460}) {
+	if !slices.Equal(want, []int{rolePageLayoutMigration, 2440, 2441, 2450, 2451}) {
 		t.Fatalf("upgrade should apply role page layouts at %d and portable provenance migrations, got %v", rolePageLayoutMigration, want)
 	}
 	pool, err := db.OpenPostgres(dsn, "core")

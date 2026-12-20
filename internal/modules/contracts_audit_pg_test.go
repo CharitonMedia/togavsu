@@ -108,7 +108,7 @@ func TestCallContractFailsClosedWhenAuditFails(t *testing.T) {
 	}
 	svc, err := modules.New(modules.Deps{
 		DB: e.app.Pool, Key: testKey, Audit: failAudit, Settings: e.app.Settings,
-		Walls: e.app.Practice.Policy.Walls, Contacts: e.app.Practice, Signing: e.market,
+		Matters: e.app.Practice.Policy.Matters, Contacts: e.app.Practice, Signing: e.market,
 		Users: e.app.Users, Tokens: modules.IdentityTokens{Svc: e.app.Identity},
 		Runtime: e.rt, HTTP: http.DefaultClient,
 	})
@@ -136,7 +136,7 @@ func TestCallContractFailsClosedWhenAuditFails(t *testing.T) {
 	}
 	okSvc, err := modules.New(modules.Deps{
 		DB: e.app.Pool, Key: testKey, Audit: okAudit, Settings: e.app.Settings,
-		Walls: e.app.Practice.Policy.Walls, Contacts: e.app.Practice, Signing: e.market,
+		Matters: e.app.Practice.Policy.Matters, Contacts: e.app.Practice, Signing: e.market,
 		Users: e.app.Users, Tokens: modules.IdentityTokens{Svc: e.app.Identity},
 		Runtime: e.rt, HTTP: http.DefaultClient,
 	})

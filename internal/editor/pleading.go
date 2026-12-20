@@ -30,8 +30,8 @@ type MatterInfo struct {
 	Parties               []Party
 }
 
-// Matters reads a matter as the caller. It returns not found for a matter behind a wall
-// the caller is not on, as practice does. PracticeMatters implements it.
+// Matters reads a matter as the caller. It returns not found for a matter the caller
+// may not read, as practice does. PracticeMatters implements it.
 type Matters interface {
 	Matter(ctx context.Context, p domain.Principal, id domain.ID) (MatterInfo, error)
 }
@@ -176,7 +176,7 @@ func captionSides(m MatterInfo) (first, second map[string]any, hasClient, hasOth
 }
 
 // CanPlead checks that p may start a New Pleading on the matter: an editor role and
-// the matter as p sees it, so a walled or missing matter is not_found on the form too.
+// the matter as p sees it, so an unreadable or missing matter is not_found on the form too.
 func (s *Service) CanPlead(ctx context.Context, p domain.Principal, matterID domain.ID) error {
 	if err := requireEditor(p); err != nil {
 		return err

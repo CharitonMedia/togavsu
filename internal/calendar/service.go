@@ -35,12 +35,12 @@ type MatterInfo struct {
 }
 
 // Matters reads a matter as the caller. It must return a not_found APIError when
-// the matter is missing or behind a wall the caller is not on. Practice satisfies it
-// through PracticeMatters.
+// the matter is missing or the caller cannot read it. Practice satisfies it through
+// PracticeMatters.
 type Matters interface {
 	Matter(ctx context.Context, p domain.Principal, id domain.ID) (MatterInfo, error)
-	// Search finds matters the caller can see by name, number or case number. It
-	// must omit walled matters; the calendar rechecks each hit anyway.
+	// Search finds matters the caller can see by name, number or case number. The
+	// calendar rechecks each hit anyway.
 	Search(ctx context.Context, p domain.Principal, query string) ([]MatterChoice, error)
 }
 
@@ -69,8 +69,8 @@ type Mailer interface {
 	Send(ctx context.Context, to, subject, body string) error
 }
 
-// Deps wires the service. Policy must carry the practice wall reader so that the
-// calendar sees exactly the walls practice enforces.
+// Deps wires the service. Policy must carry the practice matter reader so that the
+// calendar applies exactly the client scope practice enforces.
 type Deps struct {
 	Store    Store
 	Policy   domain.Policy
@@ -104,8 +104,8 @@ func New(d Deps) (*Service, error) {
 	switch {
 	case d.Store == nil:
 		return nil, errors.New("calendar: store is required")
-	case d.Policy.Walls == nil:
-		return nil, errors.New("calendar: wall reader is required")
+	case d.Policy.Matters == nil:
+		return nil, errors.New("calendar: policy matter reader is required")
 	case d.Matters == nil:
 		return nil, errors.New("calendar: matter reader is required")
 	case d.Users == nil:
@@ -252,8 +252,7 @@ func normalizeOffsets(in []int) ([]int, error) {
 	return out, nil
 }
 
-// gate checks a calendar action. A wall denial is not_found so a walled row is
-// indistinguishable from a missing one.
+// gate checks a calendar action.
 func (s *Service) gate(ctx context.Context, p domain.Principal, action domain.Action, matter domain.ID) error {
 	dec, err := s.d.Policy.Authorize(ctx, p, domain.ResourceRef{Resource: domain.ResCalendar, Action: action, MatterID: matter})
 	if err != nil {
@@ -262,11 +261,8 @@ func (s *Service) gate(ctx context.Context, p domain.Principal, action domain.Ac
 	if dec.Allow {
 		return nil
 	}
-	switch dec.Reason {
-	case domain.ReasonUnauthenticated:
+	if dec.Reason == domain.ReasonUnauthenticated {
 		return domain.Unauthenticated("sign in")
-	case domain.ReasonMatterWall:
-		return domain.NotFound("record")
 	}
 	return domain.Forbidden("calendar access denied")
 }

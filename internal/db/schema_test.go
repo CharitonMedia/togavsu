@@ -174,6 +174,21 @@ func TestSchemaContract(t *testing.T) {
 		}
 		bodies[m[1]] += "\n  " + m[2] + " " + m[3]
 	}
+	// A table a later migration's Up section drops is gone from the schema.
+	ms, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropTable := regexp.MustCompile(`(?im)^DROP TABLE\s+(?:IF EXISTS\s+)?(?:core\.)?([a-z_]+)\s*;`)
+	for _, m := range ms {
+		up := m.SQL
+		if i := strings.Index(up, "-- +goose Down"); i >= 0 {
+			up = up[:i]
+		}
+		for _, d := range dropTable.FindAllStringSubmatch(up, -1) {
+			delete(bodies, d[1])
+		}
+	}
 	seen := map[string]bool{}
 	for _, rec := range domain.RecordTypes() {
 		name := rec.TableName()
@@ -196,7 +211,7 @@ func TestSchemaContract(t *testing.T) {
 			t.Errorf("unexpected table %s", name)
 		}
 	}
-	if len(seen) != 54 {
+	if len(seen) != 53 {
 		t.Fatal(len(seen))
 	}
 }
@@ -1031,6 +1046,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 		versions = append(versions, m.Version)
 	}
 	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440, 2450, 2451, 2460}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440, 2441, 2450, 2451}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {

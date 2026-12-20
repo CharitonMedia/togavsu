@@ -73,7 +73,7 @@ func TestPGTenderRespectsPersonLockedFields(t *testing.T) {
 	if _, err := e.svc.Link(ctx, sys, pdf.ID, photo.ID, "photo_of"); !isCode(err, domain.CodeValidation) {
 		t.Fatalf("unknown relationship = %v", err)
 	}
-	other := e.create(e.attorney, NewFile{Name: "w.jpg", MatterID: e.walled}, "w")
+	other := e.create(e.attorney, NewFile{Name: "w.jpg", MatterID: e.second}, "w")
 	if _, err := e.svc.Link(ctx, sys, pdf.ID, other.ID, "attachment"); !isCode(err, domain.CodeValidation) {
 		t.Fatalf("cross-matter link = %v", err)
 	}

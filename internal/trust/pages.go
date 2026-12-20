@@ -59,7 +59,7 @@ func dateIn(t time.Time, loc *time.Location) string {
 	return t.In(zoneOr(loc)).Format("2006-01-02")
 }
 
-// MatterLister lists the matters p can pick, walls checked by practice. *practice.Service
+// MatterLister lists the matters p can pick, scope checked by practice. *practice.Service
 // satisfies it.
 type MatterLister interface {
 	PickerMatters(ctx context.Context, p domain.Principal) (practice.MatterLists, error)

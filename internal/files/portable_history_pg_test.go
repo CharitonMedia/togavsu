@@ -81,7 +81,7 @@ func TestPortableHistoryOrderedOriginalsAndReplay(t *testing.T) {
 	if countRows(t, e, `SELECT count(*) FROM files`) != 1 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 1 || countRows(t, e, `SELECT count(*) FROM portable_document_version_provenance`) != 3 || countRows(t, e, `SELECT count(*) FROM file_versions WHERE file_id = $1`, string(got.FileID)) != 3 {
 		t.Fatal("replay wrote another file or version")
 	}
-	otherMatter, originalMatter := e.WalledMatter(), e.OpenMatter()
+	otherMatter, originalMatter := e.SecondMatter(), e.OpenMatter()
 	if _, err := e.Service().UpdateMetadata(ctx, e.Admin(), got.FileID, files.Metadata{MatterID: &otherMatter}); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestPortableHistoryAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := e.Service().CreateFolder(ctx, e.Staff(), e.WalledMatter(), "Elsewhere", 0)
+	missingMatter, err := domain.NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,13 +217,13 @@ func TestPortableHistoryAccess(t *testing.T) {
 		folder domain.ID
 		code   string
 	}{
-		{name: "outsider", caller: e.Outsider(), matter: e.WalledMatter(), folder: other.ID, code: "not_found"},
+		{name: "missing matter", caller: e.SecondStaff(), matter: missingMatter, folder: folder.ID, code: "not_found"},
 		{name: "client", caller: e.Client(), matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
 		{name: "accountant", caller: e.Accountant(), matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
 		{name: "module", caller: domain.Principal{UserID: e.Staff().UserID, Roles: e.Staff().Roles, Source: domain.SourceModule, ModuleID: "synthetic-module"}, matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
 		{name: "public", caller: domain.Principal{UserID: e.Staff().UserID, Roles: e.Staff().Roles, Source: domain.SourceUI, PublicWorkflowID: "public-step"}, matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
 		{name: "system", caller: domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceSystem}, matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
-		{name: "wrong folder", caller: e.Staff(), matter: e.WalledMatter(), folder: folder.ID, code: "validation"},
+		{name: "wrong folder", caller: e.Staff(), matter: e.SecondMatter(), folder: folder.ID, code: "validation"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

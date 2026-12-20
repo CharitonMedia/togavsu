@@ -7,11 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
+func TestContactsCSVIncludesMatterContactsAndNeutralizesFormulas(t *testing.T) {
 	f := newContactFixture(t)
 	ctx := context.Background()
 	link, err := f.svc.CreateField(ctx, f.admin, FieldDef{RecordType: RecordContact, Label: "Related contact", FieldType: FieldContact})
@@ -26,7 +24,7 @@ func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hidden, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, FullName: "Walled client"})
+	client, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, FullName: "Matter client"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +32,7 @@ func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
 		Kind: KindPerson, FullName: "=Example, Person", Archived: true,
 		Custom: []CustomInput{
 			{DefinitionID: f.employer.ID, Value: "Example Firm"},
-			{DefinitionID: link.ID, Value: string(hidden.ID)},
+			{DefinitionID: link.ID, Value: string(client.ID)},
 			{DefinitionID: otherLink.ID, Value: string(other.ID)},
 		},
 	})
@@ -44,10 +42,7 @@ func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
 	if _, err := f.svc.AddPhone(ctx, f.staff, visible.ID, "work", "+16605550100", "2000-01-01", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.AddParty(ctx, f.staff, f.matter.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.svc.SetWall(ctx, f.admin, f.matter.ID, []domain.ID{f.attorney.UserID}); err != nil {
+	if _, err := f.svc.AddParty(ctx, f.staff, f.matter.ID, PartyInput{ContactID: client.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -76,8 +71,8 @@ func TestContactsCSVUsesContactVisibilityAndNeutralizesFormulas(t *testing.T) {
 	if got := cells["Employer ["+string(f.employer.ID)+"]"]; got != "Example Firm" {
 		t.Fatalf("exported employer = %q", got)
 	}
-	if got, ok := cells["Related contact ["+string(link.ID)+"]"]; !ok || got != "" {
-		t.Fatal("export must include the linked contact column with the walled reference omitted")
+	if got, ok := cells["Related contact ["+string(link.ID)+"]"]; !ok || got != string(client.ID) {
+		t.Fatal("export must include the linked contact on the matter")
 	}
 	if got := cells["Other contact ["+string(otherLink.ID)+"]"]; got != string(other.ID) {
 		t.Fatalf("exported visible contact outside the filter = %q", got)

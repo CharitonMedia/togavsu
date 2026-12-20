@@ -72,13 +72,13 @@ type finance struct {
 // flow to the practice store through the balance sink, invoices through the mirror, and
 // committed trust entries sync flat-fee invoices through billing.TrustEvents.
 func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *settings.Registry, store *practice.Durable,
-	users trust.Users, walls domain.WallReader, fsvc *files.Service, custom billing.CustomFields, p func(*http.Request) (domain.Principal, error), scopes func(*http.Request, ...string) error, now func() time.Time, mail *systemMailer) (*finance, error) {
+	users trust.Users, matters domain.MatterReader, fsvc *files.Service, custom billing.CustomFields, p func(*http.Request) (domain.Principal, error), scopes func(*http.Request, ...string) error, now func() time.Time, mail *systemMailer) (*finance, error) {
 	if err := trust.InstallPrivileges(ctx, pool); err != nil {
 		return nil, fmt.Errorf("core: trust privileges: %w", err)
 	}
 	events := &billing.TrustEvents{Next: trustCoreEvents{pool: pool, now: now}}
 	tr, err := trust.New(trust.Deps{
-		DB: pool, Audit: aud, Settings: reg, Practice: store, Users: users, Walls: walls,
+		DB: pool, Audit: aud, Settings: reg, Practice: store, Users: users, Matters: matters,
 		Events: events, BalanceSink: store.PutTrust, Now: now,
 	})
 	if err != nil {
@@ -102,7 +102,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 		return nil, fmt.Errorf("core: billing core rows: %w", err)
 	}
 	bs, err := billing.New(billing.Deps{
-		Store: bstore, Practice: store, Walls: walls, Audit: aud, Settings: reg,
+		Store: bstore, Practice: store, Matters: matters, Audit: aud, Settings: reg,
 		Trust: link, Mail: mail, Mirror: store, Receipts: fileLink, InvoiceFiles: fileLink, Custom: custom, Now: now,
 		Logo: fileLink.Logo,
 		Users: func(ctx context.Context) ([]domain.User, error) {

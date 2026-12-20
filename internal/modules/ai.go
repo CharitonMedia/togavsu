@@ -269,11 +269,20 @@ type AICallQuery struct {
 }
 
 // AICalls lists the AI call log for admins, newest first, with each call's attempts, and
-// returns the next page's cursor ("" on the last page). The admin does not bypass a
-// matter wall: a call on a matter the admin can't read is left out.
+// returns the next page's cursor ("" on the last page). A call on a matter the admin
+// can't read is left out.
 func (s *Service) AICalls(ctx context.Context, p domain.Principal, q AICallQuery) ([]AICall, string, error) {
 	if err := requireAdmin(p); err != nil {
 		return nil, "", err
+	}
+	if !q.MatterID.IsZero() {
+		decision, err := s.canReadMatter(ctx, p, q.MatterID)
+		if err != nil {
+			return nil, "", err
+		}
+		if !decision.Allow {
+			return nil, "", domain.NotFound("matter")
+		}
 	}
 	if q.Limit < one {
 		q.Limit = one

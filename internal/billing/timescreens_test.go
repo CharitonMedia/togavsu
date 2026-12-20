@@ -208,10 +208,6 @@ func TestLogTimePopoutPreselectedMatter(t *testing.T) {
 	a := newAPI(t, f)
 	m, _ := f.matter("Preselected estate", "hourly", 0, 0)
 	flat, _ := f.matter("Flat estate", "flat", 500_00, 0)
-	walled, _ := f.matter("Walled estate", "hourly", 0, 0)
-	if err := f.ps.SetWall(f.ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
 
 	code, body := a.page(f.staff, "/billing/ui/log-time?matter_id="+string(m.ID))
 	if code != 200 || !strings.Contains(body, `value="`+string(m.ID)+`" selected`) || !strings.Contains(body, "on "+m.Number+" · Preselected estate") ||
@@ -222,9 +218,6 @@ func TestLogTimePopoutPreselectedMatter(t *testing.T) {
 	if _, body := a.page(f.staff, "/billing/ui/log-time?matter_id="+string(flat.ID)); strings.Contains(body, `name="billable" value="1" checked`) ||
 		!strings.Contains(body, "Flat-fee matter") {
 		t.Fatal("a flat-fee matter starts non-billable")
-	}
-	if _, body := a.page(f.staff, "/billing/ui/log-time?matter_id="+string(walled.ID)); strings.Contains(body, "Walled estate") || strings.Contains(body, " selected>") && strings.Contains(body, string(walled.ID)) {
-		t.Fatal("a walled matter must not be named or chosen")
 	}
 	if code, body := a.page(f.staff, "/billing/time/log?matter_id="+string(m.ID)); code != 200 || !strings.Contains(body, `value="`+string(m.ID)+`" selected`) ||
 		strings.Contains(body, `hx-post="/billing/time"`) {
@@ -405,39 +398,21 @@ func TestTimeScreensShowNoExpense(t *testing.T) {
 	}
 }
 
-func TestTimeScreensKeepWalls(t *testing.T) {
+func TestTimeScreensShowEveryMatter(t *testing.T) {
 	f := newFx(t)
 	a := newAPI(t, f)
 	open, _ := f.matter("Open estate", "hourly", 0, 0)
-	walled, _ := f.matter("Secret estate", "hourly", 0, 0)
-	f.logTime(f.attorney, walled.ID, "2026-06-01", 5, nil)
-	hidden := f.logTime(f.attorney, walled.ID, "2026-06-02", 5, nil)
+	second, _ := f.matter("Second estate", "hourly", 0, 0)
+	f.logTime(f.attorney, second.ID, "2026-06-01", 5, nil)
+	f.logTime(f.attorney, second.ID, "2026-06-02", 5, nil)
 	f.logTime(f.staff, open.ID, "2026-06-01", 5, nil)
-	if err := f.ps.SetWall(f.ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	_, body := a.page(f.staff, "/billing/time")
-	if strings.Contains(body, "Secret estate") || strings.Contains(body, string(walled.ID)) || rowCount(body) != 1 {
-		t.Fatalf("walled matter leaked:\n%s", body)
-	}
-	if _, body := a.page(f.staff, "/billing/time?matter_id="+string(walled.ID)); rowCount(body) != 0 || strings.Contains(body, "Secret estate") {
-		t.Fatal("filtering on a walled matter must show nothing")
-	}
-	if _, body := a.page(f.attorney, "/billing/time"); rowCount(body) != 3 {
-		t.Fatal("the attorney inside the wall sees every entry")
-	}
-	if code, _ := a.page(f.staff, "/billing/ui/time/"+string(hidden.ID)+"/edit"); code != 404 {
-		t.Fatalf("walled inline edit %d", code)
-	}
-	snap := f.snapshot()
-	if _, loc := a.form(f.staff, "/billing/time/"+string(hidden.ID)+"/delete", url.Values{}, true); errOf(loc) == "" || f.snapshot() != snap {
-		t.Fatal("walled delete must be refused")
-	}
-	if _, body, _ := a.hx(f.staff, "/billing/timers", url.Values{"matter_id": {string(walled.ID)}}); !strings.Contains(body, `role="alert"`) || f.snapshot() != snap {
-		t.Fatalf("timer on a walled matter must be refused:\n%s", body)
-	}
-	if _, body := a.page(f.staff, "/billing/ui/timers"); strings.Contains(body, "Secret estate") {
-		t.Fatal("timer matter list leaked the walled matter")
+	for _, p := range []domain.Principal{f.staff, f.attorney} {
+		if _, body := a.page(p, "/billing/time"); rowCount(body) != 3 {
+			t.Fatalf("%v sees %d of 3 entries", p.Roles, rowCount(body))
+		}
+		if _, body := a.page(p, "/billing/time?matter_id="+string(second.ID)); rowCount(body) != 2 {
+			t.Fatalf("%v filter on the second matter shows %d of 2", p.Roles, rowCount(body))
+		}
 	}
 }
 
@@ -745,39 +720,5 @@ func TestTimerPatchClearsMatterWithNull(t *testing.T) {
 	code, raw, _ = a.do(f.staff, "PATCH", "/api/v1/timers/"+id, map[string]any{"matter_id": m.ID})
 	if tm := decodeMap(t, raw); code != 200 || tm["matter_id"] != string(m.ID) {
 		t.Fatalf("set matter again %d %v", code, tm)
-	}
-}
-
-// Codex checkpoint on PR 134 (4ddeee3b): a timer on a matter later walled from its owner is
-// hidden from them, so it does not count toward billing.timers_active_max; they can still
-// start timers up to the cap, and the popout's count matches.
-func TestTimerCapIgnoresWalledTimers(t *testing.T) {
-	f := newFx(t)
-	a := newAPI(t, f)
-	restore := overrideSettings(f.svc, settingOverride{"billing.timers_active_max": "2"})
-	defer restore()
-	walled, _ := f.matter("Walled timer estate", "hourly", 0, 0)
-	one, _ := f.matter("Open timer one", "hourly", 0, 0)
-	two, _ := f.matter("Open timer two", "hourly", 0, 0)
-	three, _ := f.matter("Open timer three", "hourly", 0, 0)
-	if _, _, err := f.svc.StartTimer(f.ctx, f.staff, walled.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ps.SetWall(f.ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	if rows, _ := f.svc.Timers(f.ctx, f.staff); len(rows) != 0 {
-		t.Fatalf("walled timer must be hidden: %+v", rows)
-	}
-	for _, m := range []domain.ID{one.ID, two.ID} {
-		if _, _, err := f.svc.StartTimer(f.ctx, f.staff, m); err != nil {
-			t.Fatalf("start up to the cap: %v", err)
-		}
-	}
-	if _, _, err := f.svc.StartTimer(f.ctx, f.staff, three.ID); err == nil || !strings.Contains(err.Error(), "you have 2 timers") {
-		t.Fatalf("past the cap must be refused: %v", err)
-	}
-	if _, body := a.page(f.staff, "/billing/ui/timers"); !strings.Contains(body, "2 of 2 used") {
-		t.Fatalf("popout count:\n%s", body)
 	}
 }

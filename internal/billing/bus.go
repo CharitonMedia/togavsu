@@ -21,7 +21,7 @@ func (s *Service) Today(ctx context.Context) string { return s.today(ctx) }
 // InvoicesDueSoon returns the firm-local date today and every open invoice (sent or
 // viewed, balance over zero) whose due date is today or within days after it. It is the
 // core's own read for the module bus: it takes no principal, and the bus applies each
-// module's scopes and walls before anything is queued.
+// module's scopes before anything is queued.
 // ponytail: ceiling: reads every invoice record once a day. Upgrade path: query
 // billing_records by status and due_on. Trigger: the daily pass takes over a second.
 func (s *Service) InvoicesDueSoon(ctx context.Context, days int) (string, []DueSoon, error) {
@@ -48,7 +48,7 @@ func (s *Service) InvoicesDueSoon(ctx context.Context, days int) (string, []DueS
 
 // InvoiceBalance is an invoice's balance due in cents, for the amount an invoices.*
 // module event carries. It takes no principal; the bus has already applied the module's
-// scopes and walls to the event.
+// scopes to the event.
 func (s *Service) InvoiceBalance(ctx context.Context, id domain.ID) (int64, error) {
 	inv, err := s.invoice(ctx, id)
 	if err != nil {
