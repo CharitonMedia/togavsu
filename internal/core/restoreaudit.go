@@ -413,10 +413,10 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 func refusedLegacyRestoreStarts(events map[domain.ID]domain.AuditEntry) map[domain.ID]bool {
 	ordered := slices.Collect(maps.Values(events))
 	slices.SortFunc(ordered, func(a, b domain.AuditEntry) int {
-		if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
-			return order
+		if a.CreatedAt.Equal(b.CreatedAt) {
+			return strings.Compare(string(a.ID), string(b.ID))
 		}
-		return strings.Compare(string(a.ID), string(b.ID))
+		return a.CreatedAt.Compare(b.CreatedAt)
 	})
 	pending := make(map[domain.ID]domain.AuditEntry)
 	scheduled := make(map[domain.ID]domain.AuditEntry)
