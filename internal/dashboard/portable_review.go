@@ -242,11 +242,11 @@ type PortableFilesResult struct {
 	UnmappedPracticeAreas []string
 	MattersLinked         int
 	LinkProblems          []PortableLinkProblem
-	Placed           int
-	AlreadyPlaced    int
-	NotPlaced        []PortableUnplacedFile
-	LinksNotWritten  int
-	RenditionsClosed int
+	Placed                int
+	AlreadyPlaced         int
+	NotPlaced             []PortableUnplacedFile
+	LinksNotWritten       int
+	RenditionsClosed      int
 }
 
 // PortableUnplacedFile is one source file that was not placed and why.

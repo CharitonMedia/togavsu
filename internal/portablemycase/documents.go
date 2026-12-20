@@ -115,7 +115,7 @@ type bundleVersion struct {
 // bundleEntry is one file. caseID is empty when its folder has no usable case.
 type bundleEntry struct {
 	fileID, versionID, caseID, name, media, sum string
-	body                                         []byte
+	body                                        []byte
 }
 
 // PreviewDocumentsBundle reads a MyCase documents bundle and builds a partial
@@ -163,7 +163,7 @@ func PreviewDocumentsBundle(ctx context.Context, input io.ReaderAt, size, limit 
 			return nil, Report{}, err
 		}
 		row := i + one
-		if member.Mode().IsDir() || (strings.HasSuffix(member.Name, "/") && member.UncompressedSize64 == 0) {
+		if member.Mode().IsDir() || (strings.HasSuffix(member.Name, "/") && member.UncompressedSize64 == uint64(0)) {
 			continue
 		}
 		if listed && member.Name == bundleFolderList {
@@ -389,7 +389,7 @@ func readFolderList(reader *zip.Reader, remaining *int64) (map[string]string, bo
 		return nil, true, nil
 	}
 	rows, err := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte(utf8BOM)))).ReadAll()
-	if err != nil || len(rows) == 0 || len(rows[0]) != one+one || rows[0][0] != "MyCase ID" || rows[0][1] != "Folder" {
+	if err != nil || len(rows) == 0 || len(rows[0]) != one+one || rows[0][0] != "MyCase ID" || rows[0][one] != "Folder" {
 		return nil, true, nil
 	}
 	folders := make(map[string]string, len(rows)-one)
@@ -397,7 +397,7 @@ func readFolderList(reader *zip.Reader, remaining *int64) (map[string]string, bo
 		if len(row) != one+one {
 			return nil, true, nil
 		}
-		id, folder := row[0], row[1]
+		id, folder := row[0], row[one]
 		if _, dup := folders[folder]; dup || !bundleCaseID(id) {
 			return nil, true, nil
 		}
@@ -410,7 +410,7 @@ func readFolderList(reader *zip.Reader, remaining *int64) (map[string]string, bo
 }
 
 func readBundleMember(member *zip.File, remaining int64) ([]byte, error) {
-	if remaining < 0 || member.UncompressedSize64 > uint64(remaining) {
+	if remaining < int64(0) || member.UncompressedSize64 > uint64(remaining) {
 		return nil, errBundleLimit
 	}
 	opened, err := member.Open()

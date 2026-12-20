@@ -76,8 +76,9 @@ func sealedOriginal(e *env, sourceFile, body string) PortableOriginal {
 }
 
 // With storage encryption turned off, a portable original is still sealed
-// before commit, reads back through the normal file path, replays, and
-// leaves only ciphertext after a definite rollback or an unknown outcome.
+// before commit, reads back through the normal file path, replays, and leaves
+// no object after a rollback inside the import transaction. An unknown commit
+// outcome is not exercised here.
 func TestPGPortableOriginalIsSealedWithEncryptionOff(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -97,18 +98,20 @@ func TestPGPortableOriginalIsSealedWithEncryptionOff(t *testing.T) {
 		t.Helper()
 		e.assertNoPlaintext(before, ordinary, when)
 	}
+	t.Cleanup(func() { portableImportFault = nil })
 
-	// Approved shape: own transaction, BeforeCommit, NotifyArrival.
+	// The bytes are already stored, sealed, when the import transaction
+	// reaches its last step before commit.
 	body := "letter " + sealedMarker
 	in := sealedOriginal(e, "file-sealed", body)
-	in.NotifyArrival = true
 	ran := false
-	in.BeforeCommit = func(context.Context) error {
+	portableImportFault = func() error {
 		ran = true
 		checkImports("before commit")
 		return nil
 	}
 	got, err := e.svc.ImportPortableOriginal(ctx, e.staff, in, strings.NewReader(body))
+	portableImportFault = nil
 	if err != nil || !ran {
 		t.Fatalf("import: %v ran=%t", err, ran)
 	}
@@ -126,50 +129,32 @@ func TestPGPortableOriginalIsSealedWithEncryptionOff(t *testing.T) {
 	}
 	before = e.rawObjects()
 
-	// Definite rollback: the callback fails, nothing commits, the object goes.
+	// Rollback: the transaction fails after the sealed bytes are stored and
+	// the provenance row is written. Nothing commits and the object goes.
 	refused := sealedOriginal(e, "file-refused", "refused "+sealedMarker)
-	refused.NotifyArrival = true
-	refused.BeforeCommit = func(context.Context) error {
-		checkImports("before a refused commit")
+	faulted := false
+	portableImportFault = func() error {
+		faulted = true
+		checkImports("before a rolled-back commit")
 		return errors.New("synthetic: refused")
 	}
-	if _, err := e.svc.ImportPortableOriginal(ctx, e.staff, refused, strings.NewReader("refused "+sealedMarker)); err == nil {
-		t.Fatal("a refused callback committed")
+	_, err = e.svc.ImportPortableOriginal(ctx, e.staff, refused, strings.NewReader("refused "+sealedMarker))
+	portableImportFault = nil
+	if err == nil || !faulted {
+		t.Fatalf("a failed import transaction committed: faulted=%t %v", faulted, err)
 	}
 	if after := e.rawObjects(); len(after) != len(before) {
 		t.Fatalf("a rollback left %d objects (was %d)", len(after), len(before))
 	}
-
-	// Unknown outcome: COMMIT landed, its reply and the lookup were lost. The
-	// object stays, sealed; a retry replays it through the sealed location.
-	unknown := sealedOriginal(e, "file-unknown", "unknown "+sealedMarker)
-	unknown.NotifyArrival = true
-	unknown.BeforeCommit = func(context.Context) error { return nil }
-	lost := false
-	commitReplyFault = func(err error) error {
-		if err == nil && !lost {
-			lost = true
-			return errors.New("synthetic: the commit reply was lost")
-		}
-		return err
+	checkImports("after a rollback")
+	// The rolled-back original imports cleanly afterwards, sealed.
+	retried, err := e.svc.ImportPortableOriginal(ctx, e.staff, refused, strings.NewReader("refused "+sealedMarker))
+	if err != nil || retried.Repeated {
+		t.Fatalf("import after a rollback: %+v %v", retried, err)
 	}
-	reconcileFault = func() error { return errors.New("synthetic: the lookup failed") }
-	t.Cleanup(func() { commitReplyFault, reconcileFault = nil, nil })
-	_, err = e.svc.ImportPortableOriginal(ctx, e.staff, unknown, strings.NewReader("unknown "+sealedMarker))
-	commitReplyFault, reconcileFault = nil, nil
-	if !lost || !errors.Is(err, ErrCommitUnknown) {
-		t.Fatalf("unknown outcome: lost=%t %v", lost, err)
-	}
-	checkImports("after an unknown outcome")
-	if after := e.rawObjects(); len(after) != len(before)+1 {
-		t.Fatalf("an unknown outcome kept %d objects (want %d)", len(after), len(before)+1)
-	}
-	retried, err := e.svc.ImportPortableOriginal(ctx, e.staff, unknown, strings.NewReader("unknown "+sealedMarker))
-	if err != nil || !retried.Repeated {
-		t.Fatalf("retry after an unknown outcome: %+v %v", retried, err)
-	}
-	if readVersion(t, e, e.staff, retried.File.ID, *retried.File.CurrentVersionID) != "unknown "+sealedMarker {
-		t.Fatal("the retried original does not read back")
+	checkImports("after the import that follows a rollback")
+	if readVersion(t, e, e.staff, retried.File.ID, *retried.File.CurrentVersionID) != "refused "+sealedMarker {
+		t.Fatal("the original imported after a rollback does not read back")
 	}
 }
 

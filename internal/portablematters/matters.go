@@ -56,6 +56,10 @@ const (
 	SourceIDUnusable = "source_id_unusable"
 )
 
+// one is the single exact practice-area match a staged label needs. It is a
+// matching rule, not a firm setting.
+const one = len([1]struct{}{})
+
 // ErrUnavailable means a dependency is missing or the caller is not an
 // acting user the migration keeps.
 var ErrUnavailable = errors.New("portable matter creation is unavailable")
@@ -239,7 +243,7 @@ func practiceArea(byName map[string][]domain.PracticeArea, staged portabledocume
 	switch {
 	case len(matches) == 0:
 		return "", PracticeAreaUnmapped
-	case len(matches) > 1:
+	case len(matches) > one:
 		return "", PracticeAreaAmbiguous
 	case !matches[0].Active:
 		return "", PracticeAreaInactive

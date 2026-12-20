@@ -41,14 +41,19 @@ func TestNativeBackupMapsVerifiedContactFields(t *testing.T) {
 	if result.Companies[0].SourceID != "MC-3001" || *result.Companies[0].Name != "Example Workshop" || *result.Companies[0].Archived != "no" {
 		t.Fatalf("company %+v", result.Companies[0])
 	}
-	if result.Matters[0].SourceID != "MC-2001" {
+	// Practice Area is a verified case header and maps as source text. The
+	// fixture has no Case/Matter Name column, so no title is invented.
+	if m := result.Matters[0]; m.SourceID != "MC-2001" || m.PracticeArea == nil || *m.PracticeArea != "Example Area" || m.Title != nil {
 		t.Fatalf("matter %+v", result.Matters[0])
 	}
 	if !hasUnresolved(result, areaContacts, kindRelationship, 5) {
 		t.Fatal("person company position was dropped")
 	}
-	if !hasUnresolved(result, areaMatters, kindUnresolvedCol, 2) || !hasUnresolved(result, areaMatters, kindUnresolvedCol, 3) {
+	if !hasUnresolved(result, areaMatters, kindUnresolvedCol, 2) {
 		t.Fatal("case column positions were dropped")
+	}
+	if hasUnresolved(result, areaMatters, kindUnresolvedCol, 3) {
+		t.Fatal("the mapped Practice Area column is still reported unresolved")
 	}
 	if !hasUnresolved(result, areaMatters, kindHeaderRepeated, 4) || !hasUnresolved(result, areaMatters, kindHeaderRepeated, 7) {
 		t.Fatal("repeated attorney positions were dropped")
@@ -63,12 +68,12 @@ func TestNativeBackupMapsVerifiedContactFields(t *testing.T) {
 	assertFinding(t, result, kindAreaAbsent, areaAccountActivity, 0, 0)
 	assertFinding(t, result, kindWritesNone, "", 0, 0)
 	encoded := mustJSON(t, result)
-	for _, leaked := range []string{"Unverified Shop", "2026-01-02", "Example Area", "North", "South", "East", "West", "synthetic.pdf", "deposit", "12.50", "not-a-secret", "credentials", "Lead Attorney", "First Name", "people.csv"} {
+	for _, leaked := range []string{"Unverified Shop", "2026-01-02", "North", "South", "East", "West", "synthetic.pdf", "deposit", "12.50", "not-a-secret", "credentials", "Lead Attorney", "First Name", "people.csv"} {
 		if strings.Contains(encoded, leaked) {
 			t.Fatalf("result leaked %q", leaked)
 		}
 	}
-	if !strings.Contains(encoded, "MC-1001") || !strings.Contains(encoded, "Example Workshop") {
+	if !strings.Contains(encoded, "MC-1001") || !strings.Contains(encoded, "Example Workshop") || !strings.Contains(encoded, "Example Area") {
 		t.Fatal("mapped source text missing")
 	}
 }

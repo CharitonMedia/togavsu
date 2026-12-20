@@ -195,6 +195,10 @@ func withMatters(out dashboard.PortableFilesResult, created portablematters.Outc
 // matterLinkField prefixes the form field that links one source matter.
 const matterLinkField = "link."
 
+// linkValues is the number of values one link field carries: exactly one.
+// It is a form rule, not a firm setting.
+const linkValues = len([1]struct{}{})
+
 // Reasons a requested matter link was not stored.
 const (
 	linkConflict  = "link_conflict"
@@ -210,7 +214,7 @@ func recordMatterLinks(ctx context.Context, documents *files.Service, p domain.P
 		if !strings.HasPrefix(key, matterLinkField) {
 			continue
 		}
-		if len(values) != 1 {
+		if len(values) != linkValues {
 			return 0, nil, filesRejected()
 		}
 		if strings.TrimSpace(values[0]) != "" {

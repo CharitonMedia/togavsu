@@ -289,15 +289,19 @@ func mattersDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	extra, err := os.ReadFile("../core/migrations/1550_event_module.sql")
-	if err != nil {
-		t.Fatal(err)
+	// Gather every migration before applying the ordered set, as the composed
+	// core does. 1801 adds the matter intake columns practice writes.
+	for _, name := range []string{"1550_event_module.sql", "1801_matter_intake.sql"} {
+		extra, err := os.ReadFile("../core/migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, err := db.LoadFS(fstest.MapFS{name: {Data: extra}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms = append(ms, release...)
 	}
-	release, err := db.LoadFS(fstest.MapFS{"1550_event_module.sql": {Data: extra}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ms = append(ms, release...)
 	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
 		t.Fatal(err)
 	}
