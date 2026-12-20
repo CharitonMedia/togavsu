@@ -132,7 +132,7 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 	case "commit_duplicates":
 		decision = portablecommit.CreateDuplicates
 	case "commit_new_only":
-		decision = portablecommit.ReplayExisting
+		decision = portablecommit.ImportNewOnly
 	}
 	result, err := a.commit().CommitWithDuplicateDecision(r.Context(), p, sel, decision, r.PostFormValue("duplicate_snapshot"))
 	if err != nil {

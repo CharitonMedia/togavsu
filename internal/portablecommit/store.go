@@ -3,6 +3,7 @@ package portablecommit
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -89,42 +90,70 @@ func (s *Service) assignContact(ctx context.Context, grant portableapproval.Gran
 	return nil
 }
 
-// PriorImports summarizes the approved copies and binds confirmation to
-// the original reservations for copies that this upload still needs to write.
-func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, selection portableapproval.Selection) (int, time.Time, string, error) {
+type ImportStatus struct {
+	NewContacts int
+	Duplicates  int
+	LastImport  time.Time
+	Snapshot    string
+}
+
+// PriorImports distinguishes contacts with no reservation from copies that
+// this upload still needs to write, and binds confirmation to those copies.
+func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, selection portableapproval.Selection) (ImportStatus, error) {
 	if s.evidence == nil || !s.evidence.OwnsJob(ctx, principal, selection) {
-		return 0, time.Time{}, "", ErrUnavailable
+		return ImportStatus{}, ErrUnavailable
 	}
 	approval, err := s.approval.Revalidate(ctx, principal, selection)
 	if err != nil {
-		return 0, time.Time{}, "", err
+		return ImportStatus{}, err
 	}
-	var count int
-	var latest time.Time
-	var originals []string
+	ids := make([]string, 0, len(approval.Contacts))
 	for _, contact := range approval.Contacts {
-		var original reservation
-		err := s.durable.Pool().QueryRowContext(ctx, `SELECT contact_id, created_at FROM portable_contact_provenance
-			WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4
-			  AND job_id <> $5 AND contact_id <> ''
-			  AND NOT EXISTS (
-			    SELECT 1 FROM portable_contact_duplicate
-			    WHERE job_id = $5 AND source_system = $1 AND dataset_id = $2 AND source_id = $4
-			  )`, approval.SourceSystem, approval.DatasetID, entityContacts,
-			contact.SourceID, approval.JobID).Scan(&original.ContactID, &original.CreatedAt)
-		if errors.Is(err, sql.ErrNoRows) {
+		ids = append(ids, contact.SourceID)
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return ImportStatus{}, err
+	}
+	rows, err := s.durable.Pool().QueryContext(ctx, `SELECT wanted.source_id, p.contact_id, p.created_at,
+		COALESCE(p.job_id <> $4 AND p.contact_id <> '' AND d.contact_id IS NULL, FALSE)
+		FROM jsonb_array_elements_text($5::jsonb) AS wanted(source_id)
+		LEFT JOIN portable_contact_provenance p ON p.source_system = $1 AND p.dataset_id = $2
+		  AND p.entity = $3 AND p.source_id = wanted.source_id
+		LEFT JOIN portable_contact_duplicate d ON d.job_id = $4 AND d.source_system = $1
+		  AND d.dataset_id = $2 AND d.source_id = wanted.source_id`,
+		approval.SourceSystem, approval.DatasetID, entityContacts, approval.JobID, string(encoded))
+	if err != nil {
+		return ImportStatus{}, err
+	}
+	defer rows.Close()
+	var status ImportStatus
+	var originals []string
+	for rows.Next() {
+		var sourceID string
+		var contactID sql.NullString
+		var createdAt sql.NullInt64
+		var outstanding bool
+		if err := rows.Scan(&sourceID, &contactID, &createdAt, &outstanding); err != nil {
+			return ImportStatus{}, err
+		}
+		if !contactID.Valid {
+			status.NewContacts++
+		}
+		if !outstanding {
 			continue
 		}
-		if err != nil {
-			return 0, time.Time{}, "", err
-		}
-		originals = append(originals, duplicateIdentity(contact.SourceID, original))
-		count++
-		if imported := domain.FromUnixMicro(original.CreatedAt); imported.After(latest) {
-			latest = imported
+		originals = append(originals, duplicateIdentity(sourceID, reservation{ContactID: contactID.String, CreatedAt: createdAt.Int64}))
+		status.Duplicates++
+		if imported := domain.FromUnixMicro(createdAt.Int64); imported.After(status.LastImport) {
+			status.LastImport = imported
 		}
 	}
-	return count, latest, duplicateFingerprint(originals), nil
+	if err := rows.Err(); err != nil {
+		return ImportStatus{}, err
+	}
+	status.Snapshot = duplicateFingerprint(originals)
+	return status, nil
 }
 
 func (s *Service) loadDuplicate(ctx context.Context, grant portableapproval.Grant, sourceID string) (reservation, bool, error) {

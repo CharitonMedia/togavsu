@@ -200,16 +200,16 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 	for _, row := range stored.Contacts {
 		sel.SourceIDs = append(sel.SourceIDs, row.SourceID)
 	}
-	count, lastImport, snapshot, err := a.commit().PriorImports(ctx, p, sel)
+	status, err := a.commit().PriorImports(ctx, p, sel)
 	if err != nil {
 		page.ContactCommit = false
 		return page
 	}
-	if !lastImport.IsZero() {
-		page.ContactDuplicateCount = count
-		page.ContactDuplicateSnapshot = snapshot
-		page.ContactHasNew = count < len(stored.Contacts)
-		page.ContactLastImportDate = lastImport.UTC().Format("2006-01-02")
+	page.ContactHasNew = status.NewContacts > 0
+	if !status.LastImport.IsZero() {
+		page.ContactDuplicateCount = status.Duplicates
+		page.ContactDuplicateSnapshot = status.Snapshot
+		page.ContactLastImportDate = status.LastImport.UTC().Format("2006-01-02")
 	}
 	return page
 }

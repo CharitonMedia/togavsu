@@ -181,6 +181,17 @@ func TestRestorePublishedEvidenceOverInterruptedOutgoing(t *testing.T) {
 	if current, ok, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference); err != nil || !ok || current != evidence.Revision {
 		t.Fatalf("restored publication left the pointer at %q: %v", current, err)
 	}
+	altered := outgoing
+	altered.Payload = []byte("different outgoing evidence")
+	if err := source.RegisterEvidence(ctx, actor, altered); err == nil {
+		t.Fatal("an interrupted outgoing registration accepted different bytes")
+	}
+	if err := source.RegisterEvidence(ctx, actor, outgoing); err != nil {
+		t.Fatalf("exact retry of the interrupted outgoing registration: %v", err)
+	}
+	if current, ok, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference); err != nil || !ok || current != outgoing.Revision {
+		t.Fatalf("retry left the evidence pointer at %q: %v", current, err)
+	}
 }
 
 func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
@@ -1551,15 +1562,51 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		WHERE job_id = $1 AND source_id = $2`, dupJob, dupSelection.SourceIDs[0]); err != nil {
 		t.Fatal(err)
 	}
-	count, _, snapshot, err := review.commit().PriorImports(ctx, actor, dupSelection)
-	if err != nil || count != 1 {
-		t.Fatalf("outstanding duplicate count = %d, want one: %v", count, err)
+	status, err := review.commit().PriorImports(ctx, actor, dupSelection)
+	if err != nil || status.Duplicates != 1 || status.NewContacts != 0 {
+		t.Fatalf("partial duplicate receipts classified incorrectly: %+v, %v", status, err)
 	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_contact_duplicate WHERE job_id = $1`, dupJob); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := review.commit().CommitWithDuplicateDecision(ctx, actor, dupSelection, portablecommit.CreateDuplicates, snapshot); !errors.Is(err, portablecommit.ErrDuplicateDecision) || contacts() != beforeDuplicate*2 {
+	if _, err := review.commit().CommitWithDuplicateDecision(ctx, actor, dupSelection, portablecommit.CreateDuplicates, status.Snapshot); !errors.Is(err, portablecommit.ErrDuplicateDecision) || contacts() != beforeDuplicate*2 {
 		t.Fatalf("a confirmation authorized more duplicates than shown: %v", err)
+	}
+	if _, err := restored.Practice.PatchContact(ctx, actor, domain.ID(originalID), practice.ContactPatch{FullName: &editedName}); err != nil {
+		t.Fatal(err)
+	}
+	const newName = "New mixed-import contact"
+	if _, err := source.app.Practice.CreateContact(ctx, sourceAdmin, practice.ContactInput{Kind: practice.KindPerson, FullName: newName}); err != nil {
+		t.Fatal(err)
+	}
+	mixedExport := roundTripExport()
+	mixedExport.ExportID = "exp-mixed-contacts"
+	var mixedArchive bytes.Buffer
+	if err := source.app.Practice.WritePortableContacts(ctx, sourceAdmin, mixedExport, &mixedArchive); err != nil {
+		t.Fatal(err)
+	}
+	mixedJob := stageRoundTrip(t, dest.admin, mixedArchive.Bytes())
+	confirmCommitEvidenceWithIntake(t, dest.admin, mixedJob, dupIntake)
+	mixedPath := dashboard.PortableReviewPath + "/" + mixedJob
+	mixedPage := dest.admin.must(http.StatusOK, "GET", mixedPath, nil)
+	mixedRevision := approveAllContacts(t, dest.admin, mixedJob, mixedPage.body)
+	mixedWarning := dest.admin.must(http.StatusOK, "GET", mixedPath, nil)
+	if !strings.Contains(mixedWarning.body, "Import new contacts only") {
+		t.Fatal("a mixed upload did not offer to import only new contacts")
+	}
+	newOnly := commitFields(dest.admin.csrf, mixedRevision)
+	newOnly.Set("intent", "commit_new_only")
+	mixedCommit := dest.admin.do("POST", mixedPath+"/contacts/commit", newOnly, "X-CSRF-Token", "")
+	if mixedCommit.code != http.StatusSeeOther || !strings.Contains(mixedCommit.loc, url.QueryEscape(dashboard.PortableContactCommitNotice)) || contacts() != beforeDuplicate*2+1 {
+		t.Fatalf("new-only commit did not write exactly one contact: %d %s", mixedCommit.code, mixedCommit.loc)
+	}
+	var retainedName string
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT full_name FROM contacts WHERE id = $1`, originalID).Scan(&retainedName); err != nil || retainedName != editedName {
+		t.Fatalf("new-only commit changed the existing contact to %q: %v", retainedName, err)
+	}
+	afterMixed := dest.admin.must(http.StatusOK, "GET", mixedPath, nil)
+	if strings.Contains(afterMixed.body, "Import new contacts only") {
+		t.Fatal("a completed mixed upload still offered to import new contacts")
 	}
 
 	// Use a separate established namespace after the legacy adoption fixture.

@@ -355,16 +355,16 @@ func (a *portableReviewAdmin) restoreEvidencePointer(ctx context.Context, repo *
 	return repo.RestoreEvidenceFromHistory(ctx, evidence, current, advance, a.outgoingEvidenceRevision(ctx, evidence))
 }
 
-// Only an explicit registration can reattest a historical publication. The
+// Only an explicit registration can reattest a historical write. The
 // retained acknowledgment and the historical audit must both match its bytes.
 func (a *portableReviewAdmin) prepareEvidenceRegistration(ctx context.Context, repo *portableimport.Repository, evidence portableimport.Evidence) error {
 	if err := a.restoreEvidencePointer(ctx, repo, evidence); err != nil {
 		return err
 	}
 	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
-	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, old_value FROM core.audit_log
+	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, field, old_value FROM core.audit_log
 		JOIN core.portable_recovered_audit ON audit_id = id WHERE entity = 'portable_import_evidence'
-		AND entity_id = $1 AND field = 'registration_published' AND new_value = $2`, entity, evidence.Revision)
+		AND entity_id = $1 AND field IN ('registration_intent', 'registration_published') AND new_value = $2`, entity, evidence.Revision)
 	if err != nil {
 		return err
 	}
@@ -372,11 +372,15 @@ func (a *portableReviewAdmin) prepareEvidenceRegistration(ctx context.Context, r
 	var historical bool
 	for rows.Next() {
 		historical = true
-		var id, previous string
-		if err := rows.Scan(&id, &previous); err != nil {
+		var id, field, previous string
+		if err := rows.Scan(&id, &field, &previous); err != nil {
 			return err
 		}
-		expected, err := portablesource.EvidencePublicationAuditID(string(entity), previous, evidence)
+		auditID := portablesource.EvidencePublicationAuditID
+		if field == "registration_intent" {
+			auditID = portablesource.EvidenceIntentAuditID
+		}
+		expected, err := auditID(string(entity), previous, evidence)
 		if err != nil {
 			return err
 		}
