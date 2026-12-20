@@ -250,6 +250,22 @@ func TestPortableOriginalStorageBoundary(t *testing.T) {
 			t.Fatal("short original was stored")
 		}
 	})
+	t.Run("canceled after storing bytes", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		files.SetPortableImportFault(func() error {
+			cancel()
+			return context.Canceled
+		})
+		t.Cleanup(func() { files.SetPortableImportFault(nil) })
+		in := base
+		in.Size = int64(len(payload))
+		in.SHA256 = hex.EncodeToString(sum[:])
+		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled import: %v", err)
+		}
+	})
 	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) || countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
 		t.Fatal("rejected bytes left a file or object")
 	}
