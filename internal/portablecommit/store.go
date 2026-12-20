@@ -90,7 +90,7 @@ func (s *Service) assignContact(ctx context.Context, grant portableapproval.Gran
 }
 
 // PriorImports summarizes the approved copies and binds confirmation to
-// their original destination reservations.
+// the original reservations for copies that this upload still needs to write.
 func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, selection portableapproval.Selection) (int, time.Time, string, error) {
 	if s.evidence == nil || !s.evidence.OwnsJob(ctx, principal, selection) {
 		return 0, time.Time{}, "", ErrUnavailable
@@ -104,14 +104,14 @@ func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, 
 	var originals []string
 	for _, contact := range approval.Contacts {
 		var original reservation
-		var copied bool
-		err := s.durable.Pool().QueryRowContext(ctx, `SELECT contact_id, created_at, EXISTS (
+		err := s.durable.Pool().QueryRowContext(ctx, `SELECT contact_id, created_at FROM portable_contact_provenance
+			WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4
+			  AND job_id <> $5 AND contact_id <> ''
+			  AND NOT EXISTS (
 			    SELECT 1 FROM portable_contact_duplicate
 			    WHERE job_id = $5 AND source_system = $1 AND dataset_id = $2 AND source_id = $4
-			  ) FROM portable_contact_provenance
-			WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4
-			  AND job_id <> $5 AND contact_id <> ''`, approval.SourceSystem, approval.DatasetID, entityContacts,
-			contact.SourceID, approval.JobID).Scan(&original.ContactID, &original.CreatedAt, &copied)
+			  )`, approval.SourceSystem, approval.DatasetID, entityContacts,
+			contact.SourceID, approval.JobID).Scan(&original.ContactID, &original.CreatedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -119,11 +119,9 @@ func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, 
 			return 0, time.Time{}, "", err
 		}
 		originals = append(originals, duplicateIdentity(contact.SourceID, original))
-		if !copied {
-			count++
-			if imported := domain.FromUnixMicro(original.CreatedAt); imported.After(latest) {
-				latest = imported
-			}
+		count++
+		if imported := domain.FromUnixMicro(original.CreatedAt); imported.After(latest) {
+			latest = imported
 		}
 	}
 	return count, latest, duplicateFingerprint(originals), nil

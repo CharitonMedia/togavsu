@@ -147,6 +147,9 @@ func (s *Service) CommitWithDuplicateDecision(ctx context.Context, principal dom
 	if sel.FirmID == "" || sel.FirmID != s.repo.InstallationID() || sel.Revision == "" {
 		return Result{}, ErrUnavailable
 	}
+	if s.evidence != nil && !s.evidence.OwnsJob(ctx, principal, sel) {
+		return Result{}, ErrUnavailable
+	}
 	grant, err := s.approval.Revalidate(audit.Detach(ctx), principal, sel)
 	if err != nil {
 		return Result{}, err
@@ -232,9 +235,6 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		var original string
 		var needsDecision bool
 		if !inserted && row.JobID != grant.JobID {
-			if duplicates == CreateDuplicates {
-				originals = append(originals, duplicateIdentity(item.sourceID, row))
-			}
 			previous, found, err := s.loadDuplicate(ctx, grant, item.sourceID)
 			if err != nil {
 				return Result{}, err
@@ -242,6 +242,7 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 			if found {
 				row = previous
 			} else if duplicates == CreateDuplicates {
+				originals = append(originals, duplicateIdentity(item.sourceID, row))
 				original = row.ContactID
 			} else if duplicates == RequireDuplicateDecision {
 				needsDecision = true
@@ -280,7 +281,9 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		wrote++
 		result.Contacts = append(result.Contacts, Committed{SourceID: item.sourceID, ContactID: contactID})
 	}
-	if duplicates == CreateDuplicates && confirmed != duplicateFingerprint(originals) {
+	// A fully completed retry needs no new authorization because it writes
+	// nothing. Every write must still match the outstanding set shown.
+	if duplicates == CreateDuplicates && wrote > none && confirmed != duplicateFingerprint(originals) {
 		return Result{}, ErrDuplicateDecision
 	}
 	if wrote > none {

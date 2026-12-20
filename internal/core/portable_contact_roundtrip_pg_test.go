@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
+	"github.com/CharitonMedia/togavsu/internal/portablecommit"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -1105,6 +1106,13 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	for _, row := range dupSeal.Contacts {
 		dupSelection.SourceIDs = append(dupSelection.SourceIDs, row.SourceID)
 	}
+	nonOwner, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := review.commit().Commit(ctx, roundTripAdmin(string(nonOwner)), dupSelection); !errors.Is(err, portablecommit.ErrUnavailable) {
+		t.Fatalf("direct commit did not reject a non-owner: %v", err)
+	}
 	direct, err := review.commit().Commit(ctx, actor, dupSelection)
 	if err != nil || !direct.Repeated || len(direct.Contacts) != len(dupSelection.SourceIDs) {
 		t.Fatalf("direct replay of the duplicate upload: %+v %v", direct, err)
@@ -1115,6 +1123,25 @@ func TestPortableContactRoundTrip(t *testing.T) {
 			WHERE job_id = $1 AND source_id = $2`, dupJob, row.SourceID).Scan(&copyID); err != nil || row.ContactID != copyID {
 			t.Fatalf("direct replay did not return its duplicate receipt: %v", err)
 		}
+	}
+	// Model recovery of only some of this upload's duplicate receipts. A
+	// confirmation for the one missing copy cannot authorize more copies.
+	if len(dupSelection.SourceIDs) < 2 {
+		t.Fatal("the duplicate receipt fixture needs at least two contacts")
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_contact_duplicate
+		WHERE job_id = $1 AND source_id = $2`, dupJob, dupSelection.SourceIDs[0]); err != nil {
+		t.Fatal(err)
+	}
+	count, _, snapshot, err := review.commit().PriorImports(ctx, actor, dupSelection)
+	if err != nil || count != 1 {
+		t.Fatalf("outstanding duplicate count = %d, want one: %v", count, err)
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_contact_duplicate WHERE job_id = $1`, dupJob); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := review.commit().CommitWithDuplicateDecision(ctx, actor, dupSelection, portablecommit.CreateDuplicates, snapshot); !errors.Is(err, portablecommit.ErrDuplicateDecision) || contacts() != beforeDuplicate*2 {
+		t.Fatalf("a confirmation authorized more duplicates than shown: %v", err)
 	}
 
 	// Use a separate established namespace after the legacy adoption fixture.
