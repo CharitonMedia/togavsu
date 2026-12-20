@@ -1,5 +1,5 @@
 -- +goose Up
--- open-matter-access migration 2440. Togavsu has no matter walls (decision of Dec 19,
+-- open-matter-access range 2440-2449. Togavsu has no matter walls (decision of Dec 19,
 -- 2026): every signed-in staff, attorney and admin user reaches every matter. Older
 -- migrations stay as they were.
 DROP TABLE IF EXISTS matter_walls;

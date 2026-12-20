@@ -366,19 +366,23 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 		if err != nil {
 			return err
 		}
+		var before map[int]bool
+		if !spec.OneTransaction {
+			before, err = ledgerVersions(ctx, private, store, spec.Schema)
+			if err != nil {
+				return err
+			}
+		}
 		provider, err := goose.NewProvider("", private, files,
 			goose.WithStore(store),
 			goose.WithSessionLocker(schemaSession{schema: spec.Schema}),
+			goose.WithAllowOutofOrder(pendingMain2440(spec, before)),
 			goose.WithDisableGlobalRegistry(true),
 		)
 		if err != nil {
 			return err
 		}
 		if !spec.OneTransaction {
-			before, err := ledgerVersions(ctx, private, store, spec.Schema)
-			if err != nil {
-				return err
-			}
 			var runErr error
 			versions, runErr = run(ctx, provider)
 			if runErr == nil {
@@ -414,6 +418,24 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 		return nil
 	})
 	return versions, err
+}
+
+// Once the portable branch's migration has moved to 2441, main's 2440 can
+// occupy the vacated version even if the portable branch already ran newer SQL.
+func pendingMain2440(spec ApplySpec, applied map[int]bool) bool {
+	if spec.Owner != CoreOwner || applied[2440] || !applied[2441] {
+		return false
+	}
+	latest := 2441
+	for version := range applied {
+		latest = max(latest, version)
+	}
+	for _, migration := range spec.Migrations {
+		if migration.Version < latest && migration.Version != 2440 && !applied[migration.Version] {
+			return false
+		}
+	}
+	return true
 }
 
 // ledgerVersions reads which of the owner's versions schema_migrations holds. Goose's
