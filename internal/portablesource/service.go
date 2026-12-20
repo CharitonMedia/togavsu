@@ -119,6 +119,17 @@ type RegistrationAuthority interface {
 	HoldEvidenceRegistration(context.Context, portableimport.Evidence, []string) ([]string, func(), error)
 }
 
+type evidenceReviewAuthority interface {
+	HoldReviewedSource(context.Context, portableimport.Profile, portableimport.Evidence) (func(), error)
+}
+
+func (s *Service) holdReviewedSource(ctx context.Context, profile portableimport.Profile, evidence portableimport.Evidence) (func(), error) {
+	if authority, ok := s.recorder.(evidenceReviewAuthority); ok {
+		return authority.HoldReviewedSource(ctx, profile, evidence)
+	}
+	return func() {}, nil
+}
+
 // New requires staging storage, firm access, and audit. A missing dependency
 // is an error. The service does not confirm without those checks.
 func New(store Store, gate FirmGate, recorder Recorder) (*Service, error) {
@@ -298,6 +309,11 @@ func (s *Service) RecordEvidenceReview(ctx context.Context, principal domain.Pri
 	if !profileMatchesEvidence(profile, evidence) {
 		return ErrMismatch
 	}
+	release, err := s.holdReviewedSource(ctx, profile, evidence)
+	if err != nil {
+		return err
+	}
+	defer release()
 	archiveDigest, err := s.store.PublishedDigest(ctx, portableimport.Scope{Owner: review.FirmID, Job: review.JobID})
 	if err != nil {
 		return lookupErr(err)
@@ -370,6 +386,11 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	if len(evidence.Payload) == 0 {
 		return Binding{}, ErrUnavailable
 	}
+	release, err := s.holdReviewedSource(ctx, profile, evidence)
+	if err != nil {
+		return Binding{}, err
+	}
+	defer release()
 	scope := portableimport.Scope{Owner: req.FirmID, Job: req.JobID}
 	digest, err := s.store.PublishedDigest(ctx, scope)
 	if err != nil {

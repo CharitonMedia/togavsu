@@ -521,10 +521,6 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableCommit = contactCommit
-	app.portableOverlap, err = openPortableOverlap(ctx, app, store, dataDir, cfg.Key)
-	if err != nil {
-		return fail(err)
-	}
 	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Walls, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)
@@ -535,6 +531,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableDocumentApproval = documentApproval
+	app.portableOverlap, err = openPortableOverlap(ctx, app, store, dataDir, cfg.Key)
+	if err != nil {
+		return fail(err)
+	}
 	fin, err := openFinance(ctx, pool, aud, reg, store, users, app.Practice.Policy.Walls, docs.Files, app.Practice, app.principal, app.scopes, now, sysMail)
 	if err != nil {
 		return fail(err)

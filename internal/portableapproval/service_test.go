@@ -845,6 +845,18 @@ func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
 		t.Fatal("prior outcome was stored while the recorder was blocked")
 	}
 	blocked.block = false
+	stale, err := NewWithEvidence(fx.repo, fx.users, fx.contracts, blocked, func(context.Context, Selection) (func(), error) {
+		return nil, ErrStale
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stale.Revalidate(ctx, fx.admin, sel); !errors.Is(err, ErrStale) {
+		t.Fatalf("stale approval revalidation: %v", err)
+	}
+	if countField(t, fx, "approval_published") != 1 {
+		t.Fatal("stale approval lost its interrupted publication audit")
+	}
 	granted, err := svc.Approve(ctx, replacementAdmin, replacement)
 	if err != nil || granted.Revision != fresh || granted.TableVersion != "2151" || granted.CommitAllowed || granted.DomainWrites != 0 {
 		t.Fatalf("refresh %+v %v", granted, err)

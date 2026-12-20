@@ -114,6 +114,7 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 		return err
 	}
 	defer releaseEvidence()
+	r = r.WithContext(context.WithValue(r.Context(), portableRegistrationLockKey{}, a.app.Pool))
 	marker, evidence, profile, digest, err := a.currentEvidence(r.Context(), scope, install)
 	if err != nil {
 		return err
@@ -158,6 +159,7 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 		return err
 	}
 	defer releaseEvidence()
+	r = r.WithContext(context.WithValue(r.Context(), portableRegistrationLockKey{}, a.app.Pool))
 	sourceConfirmGate()
 	marker, hasMarker, err := a.readIntake(r.Context(), scope)
 	if err != nil {

@@ -72,6 +72,27 @@ func (a portableAuditRecorder) HoldProfileRegistration(ctx context.Context, prof
 	return release, nil
 }
 
+func (a portableAuditRecorder) HoldReviewedSource(ctx context.Context, profile portableimport.Profile, evidence portableimport.Evidence) (func(), error) {
+	release, err := a.registrationLock(ctx)
+	if err != nil {
+		return nil, portablesource.ErrUnavailable
+	}
+	review := &portableReviewAdmin{app: a.app}
+	if err := review.checkEvidencePublication(ctx, evidence, true); err != nil {
+		release()
+		var api *domain.APIError
+		if errors.As(err, &api) && api.Code == domain.CodeConflict {
+			return nil, portablesource.ErrSuperseded
+		}
+		return nil, portablesource.ErrUnavailable
+	}
+	if err := review.checkRegisteredProfile(ctx, profile, true); err != nil {
+		release()
+		return nil, portablesource.ErrUnavailable
+	}
+	return release, nil
+}
+
 func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, evidence portableimport.Evidence, predecessors []string) ([]string, func(), error) {
 	release, err := a.registrationLock(ctx)
 	if err != nil {
