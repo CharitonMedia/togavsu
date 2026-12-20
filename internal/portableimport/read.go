@@ -332,10 +332,16 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 		}
 	}
 	for _, row := range p.held {
-		if row.entity != "file_versions" || row.holdCode != "missing_dependency" || row.member == "" || members[row.member] != nil {
+		if row.entity != "file_versions" {
 			continue
 		}
-		if _, excluded := p.excludedVersions[row.sourceID]; p.excludeDocuments || excluded {
+		_, excluded := p.excludedVersions[row.sourceID]
+		excluded = excluded || p.excludeDocuments
+		if row.holdCode == "withheld_required_reference" && row.member == "" && !row.quarantined && !excluded {
+			// A withheld file reference does not itself exclude the original.
+			row.brokenRef = true
+		}
+		if row.holdCode == "missing_dependency" && row.member != "" && members[row.member] == nil && excluded {
 			row.holdCode = "withheld_required_reference"
 			row.holdMessage = "the manifest excludes this file version"
 		}

@@ -552,6 +552,22 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			}
 		})
 	}
+	t.Run("withheld file reference still requires an original or exclusion", func(t *testing.T) {
+		heldStreams := mapsClone(streams)
+		heldVersion := strings.Replace(version, `"file":{"entity":"files","id":"file-1"}`, `"file":{"withheld":"outside_scope"}`, 1)
+		heldStreams["file_versions"] = strings.Replace(heldVersion, `,"member":"documents/file-1/ver-1/original"`, "", 1)
+		options := archiveOptions{streams: heldStreams, completeness: "partial"}
+		preview := mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
+			t.Fatalf("withheld file reference masked missing original bytes: %+v", preview.Findings)
+		}
+		options.exclusions = json.RawMessage(`[{"entity":"file_versions","id":"ver-1","reason":"unavailable"}]`)
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "withheld_required_reference", "file_versions", "ver-1") ||
+			hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
+			t.Fatalf("explicit original exclusion was not honored: %+v", preview.Findings)
+		}
+	})
 	for _, tc := range []struct {
 		name, finding string
 		members       map[string]string
