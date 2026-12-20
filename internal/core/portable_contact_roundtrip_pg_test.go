@@ -218,7 +218,10 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if !ok || overlapScope.Owner != wantInstallID || !recoveredOverlap.installOwned(overlapScope) {
 		t.Fatal("recorded namespace did not recover the owned encrypted upload")
 	}
-	const extraNamespace = "third-volume-namespace"
+	extraNamespace, err := portableimport.NewInstallationID()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(legacyPath, []byte(extraNamespace+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +541,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if _, active := unrelatedReview.stagedActor(ctx, laterJob); !active {
 		t.Fatal("classification invalidated a job created after the legacy restore attempt")
 	}
-	for _, laterRestore := range []bool{true, false} {
+	for _, fromModernSnapshot := range []bool{true, false} {
 		drainStart, err := domain.NewID()
 		if err != nil {
 			t.Fatal(err)
@@ -551,6 +554,11 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		}
 		drainJournal := &backups{app: source.app, uploads: t.TempDir()}
 		for _, id := range []domain.ID{drainStart, laterAudit} {
+			if fromModernSnapshot && id == laterAudit {
+				if err := drainJournal.appendRestoreLine(ctx, []byte(restoreSnapshotBoundary)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			row, err := source.app.Audit.Get(ctx, id)
 			if err != nil {
 				t.Fatal(err)
@@ -559,17 +567,7 @@ func TestPortableContactRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if laterRestore {
-			newStart, err := domain.NewID()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := drainJournal.keepRestoreRow(ctx, domain.AuditEntry{
-				Meta: domain.Meta{ID: newStart}, Entity: "restore", EntityID: "modern-backup", Field: "started", OldValue: classifiedRestoreStart,
-			}); err != nil {
-				t.Fatal(err)
-			}
-		} else {
+		if !fromModernSnapshot {
 			// A later refused admission must not hide the earlier drain.
 			for i, phase := range []string{"schedule_requested", "started", "did_not_start"} {
 				id, err := domain.NewID()
@@ -584,12 +582,24 @@ func TestPortableContactRoundTrip(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if err := drainJournal.appendRestoreLine(ctx, []byte(restoreSnapshotBoundary)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		newStart, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := drainJournal.keepRestoreRow(ctx, domain.AuditEntry{
+			Meta: domain.Meta{ID: newStart}, Entity: "restore", EntityID: "modern-backup", Field: "started", OldValue: classifiedRestoreStart,
+		}); err != nil {
+			t.Fatal(err)
 		}
 		if err := drainJournal.classifyLegacyPortableAudit(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if _, active := unrelatedReview.stagedActor(ctx, laterJob); active != laterRestore {
-			t.Fatalf("staging active=%t with a later restore=%t", active, laterRestore)
+		if _, active := unrelatedReview.stagedActor(ctx, laterJob); active != fromModernSnapshot {
+			t.Fatalf("staging active=%t, captured in the modern snapshot=%t", active, fromModernSnapshot)
 		}
 	}
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())

@@ -33,6 +33,10 @@ const restoreAuditFile = ".restore-audit.jsonl"
 
 const classifiedRestoreStart = "portable-audit-classified"
 
+// A modern pre-restore snapshot follows this durable journal boundary. Audit
+// rows before it can belong to the preceding legacy restore's final drain.
+const restoreSnapshotBoundary = `{"portable_snapshot_start":true}`
+
 func (b *backups) restoreAuditPath() string { return filepath.Join(b.uploads, restoreAuditFile) }
 
 // errRestoreAuditCopy is why a restore didn't start or wasn't set: the copy of its
@@ -185,6 +189,10 @@ func (b *backups) reconcileRestoreAudit(ctx context.Context, all bool) error {
 // goes to the supervisor. Every owed copy is kept first. If the start's copy can't be
 // kept, the restore doesn't start, so the database it would replace still holds it.
 func (b *backups) recordRestoreStart(ctx context.Context, p domain.Principal, id, value string) error {
+	if err := b.appendRestoreLine(ctx, []byte(restoreSnapshotBoundary)); err != nil {
+		log.Printf("core: could not mark the start of the audit snapshot: %v", err)
+		return errRestoreAuditCopy
+	}
 	if err := b.reconcileRestoreAudit(ctx, true); err != nil {
 		log.Printf("core: could not preserve the audit ledger: %v", err)
 		return errRestoreAuditCopy
@@ -316,8 +324,13 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			lineBytes := bytes.TrimSpace(scanner.Bytes())
+			if string(lineBytes) == restoreSnapshotBoundary {
+				lastStart = ""
+				continue
+			}
 			var row domain.AuditEntry
-			if json.Unmarshal(bytes.TrimSpace(scanner.Bytes()), &row) != nil || row.ID.IsZero() {
+			if json.Unmarshal(lineBytes, &row) != nil || row.ID.IsZero() {
 				continue
 			}
 			if row.Entity != "restore" && !lastStart.IsZero() {
@@ -373,11 +386,11 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		span := journalStarts[id]
 		replayEnd = max(replayEnd, span.before)
 		if inDatabase {
-			// An admitted restore may have a final drain snapshot. If
-			// another restore starts later, the same interval can also
-			// contain its pre-start snapshot. A legacy journal has no
-			// boundary that would let us attribute that tail to the drain.
-			if id == latestStart {
+			// Modern attempts mark their pre-start snapshot. The preceding
+			// legacy drain can be included without treating the later snapshot
+			// as outgoing. Where an old modern-start record has no boundary,
+			// require fresh review of the ambiguous journaled decisions.
+			if id == latestStart || events[latestStart].OldValue == classifiedRestoreStart {
 				replayEnd = max(replayEnd, span.through)
 			}
 			startedAt := domain.UnixMicroUTC(events[id].CreatedAt)
@@ -531,7 +544,7 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (_ int, resultErr err
 	for sc.Scan() {
 		n++
 		raw := bytes.TrimSpace(sc.Bytes())
-		if len(raw) == 0 {
+		if len(raw) == 0 || string(raw) == restoreSnapshotBoundary {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
