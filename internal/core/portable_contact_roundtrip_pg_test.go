@@ -1082,8 +1082,25 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("the approval fixture is unavailable: %v", err)
 	}
 	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
-		VALUES ($1), ($2)`, previousApproval.IntentAuditID, previousApproval.OutcomeAuditID); err != nil {
+		VALUES ($1)`, previousApproval.OutcomeAuditID); err != nil {
 		t.Fatal(err)
+	}
+	oldSelection, err := restoredReview.approvalSelection(ctx, actor, retryScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSelection.Revision = previousApproval.Revision
+	for _, contact := range previousApproval.Contacts {
+		oldSelection.SourceIDs = append(oldSelection.SourceIDs, contact.SourceID)
+	}
+	if _, err := restored.PortableApproval().Revalidate(ctx, actor, oldSelection); !errors.Is(err, portableapproval.ErrStale) {
+		t.Fatalf("the restored intent regained its historical approval: %v", err)
+	}
+	var closed bool
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
+		WHERE entity = 'portable_import_audit' AND field = 'approval_restore_closed'
+		AND entity_id = $1 AND new_value = $2)`, previousApproval.IntentAuditID, previousApproval.OutcomeAuditID).Scan(&closed); err != nil || !closed {
+		t.Fatalf("the restored approval intent was not closed: %v", err)
 	}
 	restoredApproval := dest.admin.must(http.StatusOK, "GET", retryPath, nil)
 	if strings.Contains(restoredApproval.body, `id="commit-approved-contacts"`) {

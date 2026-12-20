@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -173,6 +175,59 @@ func (a portableAuditRecorder) Historical(ctx context.Context, id domain.ID) (bo
 		SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1
 	)`, id).Scan(&recovered)
 	return recovered, err
+}
+
+// SettleHistoricalApproval records an audit closure for an active intent
+// with an outgoing outcome. The outcome itself remains historical.
+func (a portableAuditRecorder) SettleHistoricalApproval(ctx context.Context, intentID, outcomeID domain.ID) (bool, error) {
+	historical, err := a.Historical(ctx, outcomeID)
+	if err != nil || !historical {
+		return false, err
+	}
+	intent, err := a.Get(ctx, intentID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	outcome, err := a.Service.Get(ctx, outcomeID)
+	if err != nil {
+		return false, err
+	}
+	if intent.Field != "approval_intent" || (outcome.Field != "approval_published" && outcome.Field != "approval_abandoned") ||
+		outcome.Entity != intent.Entity || outcome.EntityID != intent.EntityID || outcome.ActorID != intent.ActorID ||
+		(outcome.OldValue != string(intentID) && (outcome.OldValue != "" || approvalAuditRevision(intent.NewValue) != approvalAuditRevision(outcome.NewValue))) {
+		return false, errors.New("historical approval outcome does not match the active intent")
+	}
+	const closureEntity, closureField = "portable_import_audit", "approval_restore_closed"
+	rows, err := a.Rows(ctx, audit.RowQuery{Entity: closureEntity, EntityID: intentID, Field: closureField})
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.NewValue == string(outcomeID) {
+			return true, nil
+		}
+	}
+	_, err = a.Service.Record(ctx, domain.Principal{Source: domain.SourceSystem}, audit.Change{
+		Entity: closureEntity, EntityID: intentID, Field: closureField, New: string(outcomeID),
+	})
+	return err == nil, err
+}
+
+func approvalAuditRevision(value string) string {
+	if trace, ok := strings.CutPrefix(value, "revision="); ok {
+		revision, _, _ := strings.Cut(trace, " ")
+		return revision
+	}
+	var legacy struct {
+		Revision string `json:"preview_revision"`
+	}
+	if json.Unmarshal([]byte(value), &legacy) == nil && legacy.Revision != "" {
+		return legacy.Revision
+	}
+	return value
 }
 
 func (a portableAuditRecorder) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {

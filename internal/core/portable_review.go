@@ -602,7 +602,7 @@ func (a *App) portableApprovalIntentResolved(ctx context.Context, intentID, outc
 	}
 	outcome, err := audit.Get(ctx, domain.ID(outcomeID))
 	if errors.Is(err, repository.ErrNotFound) {
-		return false, nil
+		return audit.SettleHistoricalApproval(ctx, intent.ID, domain.ID(outcomeID))
 	}
 	return err == nil && intent.Field == "approval_intent" && outcome.Field == "approval_published" &&
 		intent.Entity == outcome.Entity && intent.EntityID == outcome.EntityID && intent.ActorID == outcome.ActorID, err
@@ -619,11 +619,30 @@ func (a *App) portableApprovalIntentsClosed(ctx context.Context) (bool, error) {
 		AND intent.field = 'approval_intent'
 		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = intent.id)
 		AND NOT EXISTS (
+			SELECT 1 FROM core.audit_log closure
+			WHERE closure.entity = 'portable_import_audit' AND closure.entity_id = intent.id
+			AND closure.field = 'approval_restore_closed'
+			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = closure.id)
+		)
+		AND NOT EXISTS (
 			SELECT 1 FROM core.audit_log outcome WHERE outcome.entity = intent.entity AND outcome.entity_id = intent.entity_id
-			AND outcome.actor_id = intent.actor_id AND outcome.new_value = intent.new_value
+			AND outcome.actor_id = intent.actor_id
 			AND (outcome.created_at, outcome.id) > (intent.created_at, intent.id)
 			AND outcome.field IN ('approval_published', 'approval_abandoned')
 			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = outcome.id)
+			AND (outcome.old_value = intent.id OR (outcome.old_value = ''
+				AND (outcome.new_value = intent.new_value
+					OR substring(outcome.new_value from '^revision=([0-9a-f]{64})( |$)') =
+						COALESCE(substring(intent.new_value from '"preview_revision"[[:space:]]*:[[:space:]]*"([0-9a-f]{64})"'), intent.new_value))
+				AND NOT EXISTS (
+					SELECT 1 FROM core.audit_log later
+					WHERE later.entity = intent.entity AND later.entity_id = intent.entity_id
+					AND later.actor_id = intent.actor_id AND later.field = 'approval_intent'
+					AND (later.created_at, later.id) > (intent.created_at, intent.id)
+					AND (later.created_at, later.id) < (outcome.created_at, outcome.id)
+					AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = later.id)
+				)
+			))
 		)
 	)`).Scan(&closed)
 	return closed, err

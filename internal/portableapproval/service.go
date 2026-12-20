@@ -426,8 +426,21 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 	// A stale selection can finish recording an earlier publication. A
 	// cancelled upload stops before recovery.
 	stored, ok, err := s.repo.RecoverContactApprovalOutcome(ctx, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, func(phase string, approval portableimport.ContactApproval) error {
+		historical, err := s.historicalApproval(ctx, approval)
+		if err != nil {
+			return err
+		}
+		if historical {
+			if err := portablesource.SettleHistoricalApproval(ctx, s.recorder, approval.IntentAuditID, approval.OutcomeAuditID); err != nil {
+				return err
+			}
+			return ErrStale
+		}
 		return s.auditPhase(ctx, principal, phase, approval)
 	})
+	if errors.Is(err, ErrStale) {
+		return Grant{}, ErrStale
+	}
 	if err != nil {
 		return Grant{}, lookupErr(err)
 	}
@@ -508,7 +521,11 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 	}, authorize, func(pending portableimport.ContactApproval) (bool, error) {
 		return s.canAbandonPending(ctx, pending)
 	}, func(stored portableimport.ContactApproval) (bool, error) {
-		return s.historicalApproval(ctx, stored)
+		historical, err := s.historicalApproval(ctx, stored)
+		if err == nil && historical {
+			err = portablesource.SettleHistoricalApproval(ctx, s.recorder, stored.IntentAuditID, stored.OutcomeAuditID)
+		}
+		return historical, err
 	})
 	if err != nil {
 		return Grant{}, storeErr(err)
@@ -1047,9 +1064,13 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 		principal = principalFromAudit(intent)
 		reason = intent.Reason
 	}
+	var intentLink string
+	if phase != portableimport.ApprovalPhaseIntent {
+		intentLink = approval.IntentAuditID
+	}
 	return s.record(ctx, principal, audit.Change{
 		ID: id, Entity: auditEntity, EntityID: entityID, Field: field,
-		New: trace, Reason: reason,
+		Old: intentLink, New: trace, Reason: reason,
 	})
 }
 

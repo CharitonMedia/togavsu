@@ -517,18 +517,20 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resol
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
 		return err
 	}
+	// Retain the digest source until both dependent approval seals are
+	// removed so an interrupted cancellation can verify them again.
+	if err := r.removeContactApprovals(dir); err != nil {
+		return err
+	}
+	if err := r.removeDocumentApprovals(dir); err != nil {
+		return err
+	}
 	for _, name := range []string{filePublished, filePending, fileMeta, fileBinding, fileBindingPending,
 		string(SourceIntakeMarker), string(SourceReviewMarker),
 		string(SourceIntakeMarker) + stampPartialExt, string(SourceReviewMarker) + stampPartialExt} {
 		if err := removeIfExists(filepath.Join(dir, name)); err != nil {
 			return err
 		}
-	}
-	if err := r.removeContactApprovals(dir); err != nil {
-		return err
-	}
-	if err := r.removeDocumentApprovals(dir); err != nil {
-		return err
 	}
 	return persistDir(dir)
 }
