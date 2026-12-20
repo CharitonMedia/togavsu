@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -270,7 +271,7 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 }
 
 func duplicateIdentity(sourceID string, row reservation) string {
-	return strings.Join([]string{sourceID, row.ContactID, strconv.FormatInt(row.CreatedAt, 10)}, "\x00")
+	return strings.Join([]string{sourceID, row.ContactID, fmt.Sprint(row.CreatedAt)}, "\x00")
 }
 
 func duplicateFingerprint(originals []string) string {
