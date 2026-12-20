@@ -130,6 +130,50 @@ func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
 	}
 }
 
+func TestRestorePublishedEvidenceOverInterruptedOutgoing(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	repo := f.app.PortableStaging()
+	evidence := portableimport.Evidence{
+		FirmID: repo.InstallationID(), Reference: reviewEvidenceRef, Revision: reviewRevision,
+		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset, Payload: []byte(reviewEvidenceSecret),
+	}
+	source := f.app.PortableSource()
+	if err := source.RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatal(err)
+	}
+	outgoing := evidence
+	outgoing.Revision = reviewRevisionNext
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	intent, err := portablesource.EvidenceIntentAuditID(string(entity), evidence.Revision, outgoing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interrupted := errors.New("outgoing publication stopped before its audit outcome")
+	if err := repo.SaveEvidenceWithAudit(ctx, outgoing, func(published bool, previous string) error {
+		if published {
+			return interrupted
+		}
+		_, err := f.app.Audit.Record(ctx, actor, audit.Change{
+			ID: intent, Entity: "portable_import_evidence", EntityID: entity, Field: "registration_intent",
+			Old: previous, New: outgoing.Revision,
+		})
+		return err
+	}); !errors.Is(err, interrupted) {
+		t.Fatalf("fixture did not leave an interrupted outgoing publication: %v", err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatalf("restored publication could not be used: %v", err)
+	}
+	if current, ok, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference); err != nil || !ok || current != evidence.Revision {
+		t.Fatalf("restored publication left the pointer at %q: %v", current, err)
+	}
+}
+
 func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.NoBackground = true })
 	ctx := context.Background()
@@ -160,21 +204,18 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := openDatabasePortableStaging(ctx, f.app.Pool, f.cfg.DataDir, f.cfg.Key)
-	if err != nil {
+	if _, err := openDatabasePortableStaging(ctx, f.app.Pool, f.cfg.DataDir, f.cfg.Key); err != nil {
 		t.Fatal(err)
 	}
 	// The backup can capture the pending recovery before the operator
 	// supplies proof. The audit must suffice even with a fresh volume.
-	reopened, err = openDatabasePortableStaging(ctx, f.app.Pool, t.TempDir(), f.cfg.Key)
-	if err != nil {
+	if err := f.app.openPortableRuntime(ctx, f.app.Store, t.TempDir(), f.cfg.Key); err != nil {
 		t.Fatal(err)
 	}
-	app := &App{Pool: f.app.Pool, Audit: f.app.Audit, Users: f.app.Users, portableStaging: reopened}
-	source, err := openPortableSource(reopened, app.portableAudit(), app.Users)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reopened := f.app.PortableStaging()
+	source := f.app.PortableSource()
+	approval := f.app.PortableApproval()
+	documentApproval := f.app.PortableDocumentApproval()
 	profile.FirmID = reopened.InstallationID()
 	unrelated := profile
 	unrelated.ID = "unrelated-profile"
@@ -213,7 +254,14 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if err := f.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM portable_installation_identity WHERE singleton`).Scan(&adopted); err != nil || adopted != legacy {
 		t.Fatalf("verified legacy namespace was not adopted: %q, %v", adopted, err)
 	}
-	if err := source.RegisterProfile(ctx, actor, unrelated); err != nil {
+	if got := f.app.PortableStaging().InstallationID(); got != legacy {
+		t.Fatalf("running staging still uses %q after adopting %q", got, legacy)
+	}
+	if f.app.PortableSource() == source || f.app.PortableApproval() == approval || f.app.PortableDocumentApproval() == documentApproval {
+		t.Fatal("running portable services still use the temporary namespace")
+	}
+	unrelated.FirmID = legacy
+	if err := f.app.PortableSource().RegisterProfile(ctx, actor, unrelated); err != nil {
 		t.Fatalf("verified installation cannot register a new profile: %v", err)
 	}
 	evidence.FirmID = reopened.InstallationID()

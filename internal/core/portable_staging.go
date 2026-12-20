@@ -192,18 +192,42 @@ func (a *portableReviewAdmin) recoverLegacyRegistration(ctx context.Context, pro
 	if verified == "" {
 		return errLegacyRegistrationProof
 	}
+	parent := a.app.portableParent
+	var replacement *App
+	if parent != nil {
+		previous := parent.portableOwner()
+		repo, err := a.repo().WithInstallationID(verified)
+		if err != nil {
+			return err
+		}
+		next, err := openPortableReviewNamespace(parent, parent.Store, repo, previous.portableStaging)
+		if err != nil {
+			return err
+		}
+		replacement = next.app
+		replacement.portableOverlap = &portableReviewAdmin{app: previous}
+	}
 	// Uploads staged before proof still use the temporary namespace.
 	// Keep it routable while new uploads use the verified identity.
-	_, err = a.app.Pool.ExecContext(ctx, `WITH prior AS (
+	var adopted string
+	err = a.app.Pool.QueryRowContext(ctx, `WITH prior AS (
 		SELECT installation_id FROM core.portable_installation_identity
 		WHERE singleton AND registration_recovery AND legacy_candidate = $2 FOR UPDATE
 	), adopted AS (
 		UPDATE core.portable_installation_identity AS chosen
 		SET registration_recovery = FALSE, installation_id = $1, legacy_candidate = $1
-		FROM prior WHERE chosen.singleton RETURNING prior.installation_id
-	) INSERT INTO core.portable_installation_alias (installation_id)
-	SELECT installation_id FROM adopted WHERE installation_id <> $1 ON CONFLICT DO NOTHING`, verified, candidate)
-	return err
+		FROM prior WHERE chosen.singleton RETURNING chosen.installation_id, prior.installation_id AS previous
+	), remembered AS (
+		INSERT INTO core.portable_installation_alias (installation_id)
+		SELECT previous FROM adopted WHERE previous <> $1 ON CONFLICT DO NOTHING
+	) SELECT installation_id FROM adopted`, verified, candidate).Scan(&adopted)
+	if err != nil {
+		return err
+	}
+	if replacement != nil {
+		parent.portableRuntime.Store(replacement)
+	}
+	return nil
 }
 
 func (a *portableReviewAdmin) matchesLegacyRegistration(ctx context.Context, namespace string, profile *portableimport.Profile, evidence *portableimport.Evidence) (bool, error) {
@@ -425,10 +449,14 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 }
 
 func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer *portableimport.Repository) (*portableReviewAdmin, error) {
+	parent := app.portableParent
+	if parent == nil {
+		parent = app
+	}
 	namespace := &App{
 		Pool: app.Pool, Store: app.Store, Audit: app.Audit, Users: app.Users, Practice: app.Practice, backups: app.backups,
 		docs:            app.docs,
-		portableStaging: repo, portableOverlapPrimary: peer,
+		portableStaging: repo, portableOverlapPrimary: peer, portableParent: parent,
 	}
 	source, err := openPortableSource(repo, namespace.portableAudit(), app.Users)
 	if err != nil {

@@ -201,8 +201,16 @@ func (a *portableReviewAdmin) restorePendingEvidence(ctx context.Context, repo *
 	if err != nil || !found || current == evidence.Revision {
 		return err
 	}
+	outgoing := a.outgoingEvidenceRevision(ctx, evidence)
+	if verified, err := outgoing(current); err != nil || !verified {
+		return err
+	}
+	return repo.RestoreEvidenceFromHistory(ctx, evidence, current, false, outgoing)
+}
+
+func (a *portableReviewAdmin) outgoingEvidenceRevision(ctx context.Context, evidence portableimport.Evidence) func(string) (bool, error) {
 	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
-	outgoing := func(revision string) (bool, error) {
+	return func(revision string) (bool, error) {
 		var historical bool
 		err := a.app.Pool.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE audit_id IS NOT NULL) > 0
 			AND COUNT(*) FILTER (WHERE audit_id IS NULL) = 0
@@ -211,10 +219,6 @@ func (a *portableReviewAdmin) restorePendingEvidence(ctx context.Context, repo *
 			AND field IN ('registration_intent', 'registration_published')`, entity, revision).Scan(&historical)
 		return historical, err
 	}
-	if verified, err := outgoing(current); err != nil || !verified {
-		return err
-	}
-	return repo.RestoreEvidenceIntent(ctx, evidence, current, outgoing)
 }
 
 // Evidence history is a graph of publication predecessors. Multiple heads
@@ -308,7 +312,7 @@ func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, refere
 }
 
 // The target must already be the verified database head. Replace a historical
-// pointer or advance past a known publication. Leave interrupted writes alone.
+// pointer or advance past a known publication. Preserve active intents.
 func (a *portableReviewAdmin) canRestoreEvidencePointer(ctx context.Context, install, reference, revision, current string) (recoverable, advance bool, err error) {
 	if a.app.Pool == nil {
 		return false, false, nil
@@ -317,7 +321,7 @@ func (a *portableReviewAdmin) canRestoreEvidencePointer(ctx context.Context, ins
 	err = a.app.Pool.QueryRowContext(ctx, `SELECT
 		COUNT(*) FILTER (WHERE new_value = $2 AND field = 'registration_published' AND audit_id IS NULL) > 0,
 		COUNT(*) FILTER (WHERE new_value = $3 AND field = 'registration_published' AND audit_id IS NULL) > 0,
-		COUNT(*) FILTER (WHERE new_value = $3 AND field = 'registration_published' AND audit_id IS NOT NULL) > 0,
+		COUNT(*) FILTER (WHERE new_value = $3 AND audit_id IS NOT NULL) > 0,
 		COUNT(*) FILTER (WHERE new_value = $3 AND audit_id IS NULL) > 0
 		FROM core.audit_log LEFT JOIN core.portable_recovered_audit ON audit_id = id
 		WHERE entity = 'portable_import_evidence' AND entity_id = $1
@@ -341,7 +345,7 @@ func (a *portableReviewAdmin) restoreEvidencePointer(ctx context.Context, repo *
 	if err != nil || !recoverable {
 		return err
 	}
-	return repo.RestoreEvidencePointer(ctx, evidence, current, advance)
+	return repo.RestoreEvidenceFromHistory(ctx, evidence, current, advance, a.outgoingEvidenceRevision(ctx, evidence))
 }
 
 // Only an explicit registration can reattest a historical publication. The

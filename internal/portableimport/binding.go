@@ -490,10 +490,10 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 	return r.restoreEvidencePointer(ctx, evidence, expected, advance, nil)
 }
 
-// RestoreEvidenceIntent reinstates the exact bytes of the restored intent
-// and can discard an installation marker verified as outgoing history.
-func (r *Repository) RestoreEvidenceIntent(ctx context.Context, evidence Evidence, expected string, outgoing func(string) (bool, error)) error {
-	return r.restoreEvidencePointer(ctx, evidence, expected, false, outgoing)
+// RestoreEvidenceFromHistory reinstates the exact bytes verified by the
+// caller and can discard a marker verified as outgoing history.
+func (r *Repository) RestoreEvidenceFromHistory(ctx context.Context, evidence Evidence, expected string, advance bool, outgoing func(string) (bool, error)) error {
+	return r.restoreEvidencePointer(ctx, evidence, expected, advance, outgoing)
 }
 
 func (r *Repository) restoreEvidencePointer(ctx context.Context, evidence Evidence, expected string, advance bool, outgoing func(string) (bool, error)) error {
