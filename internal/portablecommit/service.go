@@ -87,16 +87,27 @@ type Service struct {
 	durable  *practice.Durable
 	recorder Recorder
 	clock    func() time.Time
+	evidence *EvidencePolicy
+}
+
+// EvidencePolicy supplies the installation's shared evidence exclusion and
+// checks its audit history while both repository locks are held.
+type EvidencePolicy struct {
+	Lock  func(context.Context, portableapproval.Selection) (peer *portableimport.Repository, unlock func(), err error)
+	Check func(context.Context, portableapproval.Selection) error
 }
 
 // New requires the staging repository, the contacts approval service, the
 // practice service backed by durable, and audit. durable's pool is the only
 // transaction this writer will use.
-func New(repo *portableimport.Repository, approval *portableapproval.Service, contacts *practice.Service, durable *practice.Durable, recorder Recorder) (*Service, error) {
+func New(repo *portableimport.Repository, approval *portableapproval.Service, contacts *practice.Service, durable *practice.Durable, recorder Recorder, evidence *EvidencePolicy) (*Service, error) {
 	if repo == nil || approval == nil || contacts == nil || durable == nil || durable.Pool() == nil || recorder == nil {
 		return nil, errors.New("portable contact commit requires staging, approval, contacts, and audit")
 	}
-	return &Service{repo: repo, approval: approval, contacts: contacts, durable: durable, recorder: recorder, clock: time.Now}, nil
+	if evidence != nil && (evidence.Lock == nil || evidence.Check == nil) {
+		return nil, errors.New("portable contact commit evidence policy is incomplete")
+	}
+	return &Service{repo: repo, approval: approval, contacts: contacts, durable: durable, recorder: recorder, clock: time.Now, evidence: evidence}, nil
 }
 
 // Commit writes sel or replays it. Approval grants stay non-committing; a
@@ -117,13 +128,12 @@ func New(repo *portableimport.Repository, approval *portableapproval.Service, co
 //     mutation exclusion is held. Commit returns only after that transaction
 //     commits or rolls back, and only then releases the filesystem exclusion.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection) (Result, error) {
-	return s.CommitWithEvidenceCheck(ctx, principal, sel, nil, nil, ReplayExisting, "")
+	return s.CommitWithDuplicateDecision(ctx, principal, sel, ReplayExisting, "")
 }
 
-// CommitWithEvidenceCheck runs check while holding the evidence exclusion for
-// both repositories and keeps that exclusion through the contact transaction.
-// check must not acquire a repository lock.
-func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, peer *portableimport.Repository, check func() error, duplicates DuplicateDecision, confirmed string) (Result, error) {
+// CommitWithDuplicateDecision applies the operator's choice under the same
+// evidence exclusion as Commit.
+func (s *Service) CommitWithDuplicateDecision(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, duplicates DuplicateDecision, confirmed string) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -135,6 +145,15 @@ func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.
 	}
 	if sel.FirmID == "" || sel.FirmID != s.repo.InstallationID() || sel.Revision == "" {
 		return Result{}, ErrUnavailable
+	}
+	var peer *portableimport.Repository
+	if s.evidence != nil {
+		other, release, err := s.evidence.Lock(ctx, sel)
+		if err != nil {
+			return Result{}, err
+		}
+		defer release()
+		peer = other
 	}
 	grant, err := s.approval.Revalidate(audit.Detach(ctx), principal, sel)
 	if err != nil {
@@ -154,8 +173,8 @@ func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.
 		return Result{}, holdErr(err)
 	}
 	defer unlock()
-	if check != nil {
-		if err := check(); err != nil {
+	if s.evidence != nil {
+		if err := s.evidence.Check(ctx, sel); err != nil {
 			return Result{}, err
 		}
 	}

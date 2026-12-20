@@ -276,7 +276,10 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 	}
 	repo, err := portableimport.OpenLegacyRepository(root, key)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, portableimport.ErrInvalidLegacyInstallationID) {
-		return nil, nil
+		if candidate == "" || candidate == app.portableStaging.InstallationID() {
+			return nil, nil
+		}
+		repo, err = app.portableStaging.WithInstallationID(candidate)
 	}
 	if err != nil {
 		return nil, err
@@ -301,7 +304,7 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 }
 
 func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer *portableimport.Repository) (*portableReviewAdmin, error) {
-	portableAudit := portableAuditRecorder{Service: app.Audit, pool: app.Pool}
+	portableAudit := app.portableAudit()
 	source, err := openPortableSource(repo, portableAudit, app.Users)
 	if err != nil {
 		return nil, err
@@ -310,14 +313,16 @@ func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer
 	if err != nil {
 		return nil, err
 	}
-	commit, err := openPortableCommit(repo, approval, app.Practice, durable, app.Audit)
+	namespace := &App{
+		Pool: app.Pool, Audit: app.Audit, Users: app.Users, Practice: app.Practice, backups: app.backups,
+		portableStaging: repo, portableSource: source, portableApproval: approval, portableOverlapPrimary: peer,
+	}
+	commit, err := openPortableCommit(namespace, durable)
 	if err != nil {
 		return nil, err
 	}
-	return &portableReviewAdmin{app: &App{
-		Pool: app.Pool, Audit: app.Audit, Users: app.Users, portableStaging: repo, portableSource: source, portableApproval: approval, portableCommit: commit,
-		portableOverlapPrimary: peer,
-	}}, nil
+	namespace.portableCommit = commit
+	return &portableReviewAdmin{app: namespace}, nil
 }
 
 // PortableStaging returns the encrypted preview repository opened with the

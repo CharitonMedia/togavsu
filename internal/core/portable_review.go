@@ -461,7 +461,7 @@ func (a *portableReviewAdmin) recordTransition(ctx context.Context, p domain.Pri
 	if a.app.Audit == nil {
 		return reviewUnavailable()
 	}
-	_, err := a.app.Audit.Record(ctx, p, audit.Change{
+	_, err := a.app.portableAudit().Record(ctx, p, audit.Change{
 		Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "state", New: state,
 	})
 	if err != nil {
@@ -553,6 +553,9 @@ func (a *portableReviewAdmin) installScope(job string) (portableimport.Scope, bo
 }
 
 func (a *portableReviewAdmin) stagedActor(ctx context.Context, job string) (domain.ID, bool) {
+	if a.app.portableAudit().ready() != nil {
+		return "", false
+	}
 	if a.app.Pool != nil {
 		var first, last string
 		err := a.app.Pool.QueryRowContext(ctx, `SELECT COALESCE(MIN(actor_id), ''), COALESCE(MAX(actor_id), '')

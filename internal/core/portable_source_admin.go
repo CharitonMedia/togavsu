@@ -407,7 +407,7 @@ func (a *portableReviewAdmin) registerEvidence(ctx context.Context, p domain.Pri
 				// The previous core reads its own pointer under its existing
 				// commit lock. Advance it before publishing here so a commit
 				// there either finishes first or observes the supersession.
-				source, err := openPortableSource(peer, portableAuditRecorder{Service: a.app.Audit, pool: a.app.Pool}, a.app.Users)
+				source, err := openPortableSource(peer, a.app.portableAudit(), a.app.Users)
 				if err != nil {
 					return portablesource.ErrUnavailable
 				}

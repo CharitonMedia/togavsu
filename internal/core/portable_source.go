@@ -35,10 +35,25 @@ func openPortableSource(repo *portableimport.Repository, aud portablesource.Reco
 // content again. Passive binding and approval recovery cannot do that.
 type portableAuditRecorder struct {
 	*audit.Service
-	pool *sql.DB
+	pool    *sql.DB
+	restore *backups
+}
+
+func (a *App) portableAudit() portableAuditRecorder {
+	return portableAuditRecorder{Service: a.Audit, pool: a.Pool, restore: a.backups}
+}
+
+func (a portableAuditRecorder) ready() error {
+	if a.restore != nil && !a.restore.portableAuditReady.Load() {
+		return reviewUnavailable()
+	}
+	return nil
 }
 
 func (a portableAuditRecorder) Historical(ctx context.Context, id domain.ID) (bool, error) {
+	if err := a.ready(); err != nil {
+		return false, err
+	}
 	var recovered bool
 	err := audit.Conn(ctx, a.pool).QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1
@@ -47,6 +62,9 @@ func (a portableAuditRecorder) Historical(ctx context.Context, id domain.ID) (bo
 }
 
 func (a portableAuditRecorder) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {
+	if err := a.ready(); err != nil {
+		return domain.AuditEntry{}, err
+	}
 	row, err := a.Service.Get(ctx, id)
 	if err != nil {
 		return domain.AuditEntry{}, err
@@ -62,6 +80,9 @@ func (a portableAuditRecorder) Get(ctx context.Context, id domain.ID) (domain.Au
 }
 
 func (a portableAuditRecorder) Rows(ctx context.Context, query audit.RowQuery) ([]domain.AuditEntry, error) {
+	if err := a.ready(); err != nil {
+		return nil, err
+	}
 	rows, err := a.Service.Rows(ctx, query)
 	if err != nil {
 		return nil, err
@@ -80,6 +101,9 @@ func (a portableAuditRecorder) Rows(ctx context.Context, query audit.RowQuery) (
 }
 
 func (a portableAuditRecorder) Record(ctx context.Context, p domain.Principal, change audit.Change) (domain.AuditEntry, error) {
+	if err := a.ready(); err != nil {
+		return domain.AuditEntry{}, err
+	}
 	switch change.Entity {
 	case "portable_import_profile", "portable_import_evidence", "portable_import_evidence_review":
 	default:

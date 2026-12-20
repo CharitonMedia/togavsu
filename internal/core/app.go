@@ -505,7 +505,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableStaging = staging
-	portableAudit := portableAuditRecorder{Service: aud, pool: pool}
+	portableAudit := app.portableAudit()
 	source, err := openPortableSource(staging, portableAudit, users)
 	if err != nil {
 		return fail(err)
@@ -516,7 +516,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableApproval = contactApproval
-	contactCommit, err := openPortableCommit(staging, contactApproval, app.Practice, store, aud)
+	contactCommit, err := openPortableCommit(app, store)
 	if err != nil {
 		return fail(err)
 	}

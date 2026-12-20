@@ -59,6 +59,10 @@ const maxBackupUpload = 64 << 30
 // the core's admin check, scopes and audit log, and serves the supervisor the
 // file bytes it puts in each archive.
 type backups struct {
+	// Portable approvals may recover a missing outcome from staging, so they
+	// must wait until the journal has classified outgoing audit rows.
+	portableAuditReady atomic.Bool
+
 	copyOnDrain atomic.Bool
 	app         *App
 	url         string

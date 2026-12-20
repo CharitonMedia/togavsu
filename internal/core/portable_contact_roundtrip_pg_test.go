@@ -198,8 +198,40 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		replacement.PortableStaging().InstallationID(), wantInstallID); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(legacyPath); err != nil {
+		t.Fatal(err)
+	}
+	recoveredOverlap, err := openPortableOverlap(ctx, replacement, replacement.Store, dest.cfg.DataDir, dest.cfg.Key)
+	if err != nil || recoveredOverlap == nil {
+		t.Fatalf("open recorded overlap without install-id: %v", err)
+	}
+	actor := roundTripAdmin(dest.adminID)
+	overlapScope, ok := recoveredOverlap.ownedScope(ctx, actor, overlapJob)
+	if !ok || overlapScope.Owner != wantInstallID || !recoveredOverlap.installOwned(overlapScope) {
+		t.Fatal("recorded namespace did not recover the owned encrypted upload")
+	}
+	if err := os.WriteFile(legacyPath, []byte(wantInstallID+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	overlapPage := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+overlapJob, nil)
 	overlapApproval := approveAllContacts(t, dest.admin, overlapJob, overlapPage.body)
+	selection, err := recoveredOverlap.approvalSelection(ctx, actor, overlapScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, found, err := recoveredOverlap.repo().ContactApproval(ctx, overlapScope)
+	if err != nil || !found || stored.Revision != overlapApproval {
+		t.Fatalf("load overlap approval for a service call: %v", err)
+	}
+	selection.Revision = stored.Revision
+	for _, contact := range stored.Contacts {
+		selection.SourceIDs = append(selection.SourceIDs, contact.SourceID)
+	}
+	replacement.backups.portableAuditReady.Store(false)
+	if _, err := recoveredOverlap.approval().Revalidate(ctx, actor, selection); err == nil {
+		t.Fatal("approval revalidated while restore audit classification was pending")
+	}
+	replacement.backups.portableAuditReady.Store(true)
 	newJob := stageRoundTrip(t, dest.admin, archive.Bytes())
 	conflictingProfile := sourceIntakeForm()
 	conflictingProfile.Set("csrf", dest.admin.csrf)
@@ -220,6 +252,9 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	if current, ok, err := repo.CurrentEvidenceRevision(ctx, wantInstallID, overlapReference); err != nil || !ok || current != reviewRevisionNext {
 		t.Fatalf("previous core still sees superseded evidence: %q %v", current, err)
+	}
+	if _, err := recoveredOverlap.commit().Commit(ctx, actor, selection); !errors.Is(err, portableapproval.ErrStale) {
+		t.Fatalf("direct commit did not reject superseded evidence: %v", err)
 	}
 	replayJob := stageRoundTrip(t, dest.admin, raw)
 	replayEvidence := sourceIntakeForm()

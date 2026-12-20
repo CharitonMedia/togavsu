@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
@@ -18,11 +17,28 @@ import (
 // openPortableCommit wires the new-contact writer to the same staging
 // repository, approval service, practice service, durable store, and audit log
 // the running core already opened. It does not add a schema migration.
-func openPortableCommit(repo *portableimport.Repository, approval *portableapproval.Service, contacts *practice.Service, durable *practice.Durable, aud *audit.Service) (*portablecommit.Service, error) {
-	if repo == nil || approval == nil || contacts == nil || durable == nil || aud == nil {
-		return nil, errors.New("portable contact commit requires staging, approval, contacts, and audit")
+func openPortableCommit(app *App, durable *practice.Durable) (*portablecommit.Service, error) {
+	review := &portableReviewAdmin{app: app}
+	evidence := &portablecommit.EvidencePolicy{
+		Lock: func(ctx context.Context, selection portableapproval.Selection) (*portableimport.Repository, func(), error) {
+			if err := app.portableAudit().ready(); err != nil {
+				return nil, nil, err
+			}
+			release, err := review.lockOverlapEvidence(ctx)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := review.checkSourceEvidence(ctx, selection.ProfileID, selection.EvidenceReference, selection.EvidenceRevision); err != nil {
+				release()
+				return nil, nil, portableapproval.ErrStale
+			}
+			return review.overlapPeer(), release, nil
+		},
+		Check: func(ctx context.Context, selection portableapproval.Selection) error {
+			return review.checkHeldCommitEvidence(ctx, selection.ProfileID, selection.EvidenceReference, selection.EvidenceRevision)
+		},
 	}
-	return portablecommit.New(repo, approval, contacts, durable, aud)
+	return portablecommit.New(app.portableStaging, app.portableApproval, app.Practice, durable, app.portableAudit(), evidence)
 }
 
 func (a *portableReviewAdmin) commit() *portablecommit.Service {
@@ -98,14 +114,6 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 	if stored.ProfileID != sel.ProfileID || stored.EvidenceReference != sel.EvidenceReference || stored.EvidenceRevision != sel.EvidenceRevision {
 		return false, commitStale()
 	}
-	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
-	if err != nil {
-		return false, err
-	}
-	defer releaseEvidence()
-	if err := a.checkSourceEvidence(r.Context(), sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
-		return false, commitStale()
-	}
 	ids := make([]string, len(stored.Contacts))
 	for i, contact := range stored.Contacts {
 		if contact.SourceID == "" {
@@ -122,9 +130,7 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 	case "commit_new_only":
 		decision = portablecommit.ReplayExisting
 	}
-	result, err := a.commit().CommitWithEvidenceCheck(r.Context(), p, sel, a.overlapPeer(), func() error {
-		return a.checkHeldCommitEvidence(r.Context(), sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision)
-	}, decision, r.PostFormValue("duplicate_snapshot"))
+	result, err := a.commit().CommitWithDuplicateDecision(r.Context(), p, sel, decision, r.PostFormValue("duplicate_snapshot"))
 	if err != nil {
 		return false, commitFailure(err)
 	}

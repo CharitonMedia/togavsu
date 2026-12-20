@@ -360,7 +360,12 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 // restore dropped with the database it replaced. A row the log has is left alone, so
 // it runs at every start. A line that doesn't read is skipped and logged; one that
 // can't be put back now is retried by the background worker.
-func (b *backups) recoverRestoreAudit(ctx context.Context) (int, error) {
+func (b *backups) recoverRestoreAudit(ctx context.Context) (_ int, resultErr error) {
+	defer func() {
+		if resultErr == nil {
+			b.portableAuditReady.Store(true)
+		}
+	}()
 	if b.app.Audit == nil {
 		return 0, nil
 	}
