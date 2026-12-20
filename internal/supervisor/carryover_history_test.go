@@ -111,7 +111,7 @@ func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 			`email	email-1	{"ID":"email-1","ContactID":"original-1"}	m1`,
 			`phone	phone-1	{"ID":"phone-1","ContactID":"original-1"}	m1`,
 			`address	address-1	{"ID":"address-1","ContactID":"copy-1"}	m1`,
-			`tag	tag-1	{"ID":"tag-1","ContactID":"copy-1"}	m1`,
+			`tag	tag-1	{"ID":"tag-1","ContactID":"copy-1","Label":"said \\"yes\\""}	m1`,
 			`email	email-2	{"ID":"email-2","ContactID":"other-1"}	m1`),
 		receiptTable: carryTable(receiptTable, []string{"job_id", "source_id"}, []string{"job_id", "source_id", "contact_id", "original_contact_id"},
 			"job-1\tsource-1\tcopy-1\toriginal-1"),
@@ -143,6 +143,9 @@ func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 			}
 		}
 	}
+	if !slices.Contains(needs[contacts["tag-1"]], copyContact) {
+		t.Fatal("an escaped contact tag could be brought back without its parent")
+	}
 	if slices.Contains(needs[contacts["other-1"]], contacts["email-2"]) {
 		t.Fatal("an unrelated contact requires its email")
 	}
@@ -169,6 +172,8 @@ func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
 			{item: CarryItem{Table: "core.practice_records", Kind: "contact", RecordID: "restored-contact", Op: CarryDeleted}, base: CarryPending, status: CarryPending},
 			{item: CarryItem{Table: "core.practice_records", Kind: "email", Op: CarryDeleted,
 				RestoredColumns: []string{"body"}, Restored: []string{`{"ContactID":"restored-contact"}`}}, base: CarryPending, status: CarryPending},
+			{item: CarryItem{Table: "core.practice_records", Kind: "tag", Op: CarryAdded,
+				SavedColumns: []string{"body"}, Saved: []string{`{"ContactID":"saved-contact","Label":"said \\"yes\\""}`}}, base: CarryPending, status: CarryPending},
 			{item: CarryItem{Table: table, Op: CarryChanged, History: true, Mirror: true,
 				SavedColumns: []string{"contact_id"}, Saved: []string{"saved-contact"},
 				RestoredColumns: []string{"contact_id"}, Restored: []string{"restored-contact"}}, base: CarryPending, status: CarryPending},

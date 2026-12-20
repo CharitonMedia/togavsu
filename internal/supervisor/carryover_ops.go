@@ -568,7 +568,7 @@ func protectPortableImportReservations(evals []carryEval) {
 	for i := range evals {
 		e := &evals[i]
 		blockedRecord := portableImportRecord(e.item) && blocked[e.item.RecordID]
-		blockedDetail := e.item.Op == CarryDeleted && blocked[carryContactDetailOf(e.item)]
+		blockedDetail := blocked[carryContactDetailOf(e.item)]
 		if e.status != CarryApplied && (blockedRecord || blockedDetail) {
 			e.base, e.status = CarryRefused, CarryRefused
 			e.reason = "This record cannot be brought back without replacing or losing its portable import reservation."
@@ -1136,11 +1136,16 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 				}
 			}
 		}
-		if contactID := carryContactDetailOf(e.item); importedContacts[contactID] {
-			for _, contact := range added[contactID] {
-				if contact.item.Table == "core.practice_records" && contact.item.Kind == "contact" {
-					out[contact] = append(out[contact], e)
-				}
+		contactID := carryContactDetailOf(e.item)
+		for _, contact := range added[contactID] {
+			if contact.item.Table != "core.practice_records" || contact.item.Kind != "contact" {
+				continue
+			}
+			if !slices.Contains(out[e], contact) {
+				out[e] = append(out[e], contact)
+			}
+			if importedContacts[contactID] {
+				out[contact] = append(out[contact], e)
 			}
 		}
 	}
