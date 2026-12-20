@@ -192,7 +192,11 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		page.ContactCommit = false
 		return page
 	}
-	count, lastImport, snapshot, err := a.commit().PriorImports(ctx, stored)
+	sel.Revision = stored.Revision
+	for _, row := range stored.Contacts {
+		sel.SourceIDs = append(sel.SourceIDs, row.SourceID)
+	}
+	count, lastImport, snapshot, err := a.commit().PriorImports(ctx, p, sel)
 	if err != nil {
 		page.ContactCommit = false
 		return page

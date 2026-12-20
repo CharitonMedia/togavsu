@@ -419,11 +419,11 @@ func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profil
 	if a.app.Pool == nil {
 		return nil
 	}
-	local, peer, candidate, err := a.evidenceAuditNamespaces(ctx)
+	local, peer, candidate, primary, err := a.evidenceAuditNamespaces(ctx)
 	if err != nil {
 		return sourceUnavailable()
 	}
-	for _, namespace := range []string{local, peer, candidate} {
+	for _, namespace := range []string{local, peer, candidate, primary} {
 		if namespace == "" {
 			continue
 		}

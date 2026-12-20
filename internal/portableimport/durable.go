@@ -529,23 +529,23 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool) error
 // this removes. Registration drops the lifecycle lock after it holds the
 // evidence lock, so the lifecycle lock alone does not exclude that writer.
 func (r *Repository) Cleanup(ctx context.Context, cutoff time.Time) (CleanupResult, error) {
-	return r.CleanupHistorical(ctx, cutoff, nil, nil)
+	return r.CleanupHistorical(ctx, cutoff, nil, nil, nil)
 }
 
 // CleanupDirectory enforces retention on an existing volume while its import
 // identity is unavailable. It does not create an installation identity.
-func CleanupDirectory(ctx context.Context, dir string, key []byte, cutoff time.Time) (CleanupResult, error) {
+func CleanupDirectory(ctx context.Context, dir string, key []byte, cutoff time.Time, noOutstanding func(context.Context) (bool, error)) (CleanupResult, error) {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return CleanupResult{}, nil
 	} else if err != nil {
 		return CleanupResult{}, err
 	}
-	return (&Repository{root: filepath.Clean(dir), key: key}).Cleanup(ctx, cutoff)
+	return (&Repository{root: filepath.Clean(dir), key: key}).CleanupHistorical(ctx, cutoff, nil, nil, noOutstanding)
 }
 
 // CleanupHistorical can expire an unaudited seal in an identified scope when
 // its approval intent belongs to discarded history or is absent from the ledger.
-func (r *Repository) CleanupHistorical(ctx context.Context, cutoff time.Time, scopes []Scope, inactive func(context.Context, string) (bool, error)) (CleanupResult, error) {
+func (r *Repository) CleanupHistorical(ctx context.Context, cutoff time.Time, scopes []Scope, inactive func(context.Context, string) (bool, error), noOutstanding func(context.Context) (bool, error)) (CleanupResult, error) {
 	var result CleanupResult
 	if err := r.available(); err != nil {
 		return result, err
@@ -582,7 +582,7 @@ func (r *Repository) CleanupHistorical(ctx context.Context, cutoff time.Time, sc
 		if err != nil {
 			return result, err
 		}
-		job, partial, cleanErr := r.cleanupDir(ctx, dir, cutoff, historical[entry.Name()], inactive)
+		job, partial, cleanErr := r.cleanupDir(ctx, dir, cutoff, historical[entry.Name()], inactive, noOutstanding)
 		release()
 		if cleanErr != nil {
 			return result, cleanErr
@@ -1230,33 +1230,23 @@ func scopeDirName(name string) bool {
 	return err == nil
 }
 
-func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time, historical Scope, inactive func(context.Context, string) (bool, error)) (bool, bool, error) {
-	if blocked, err := r.keepUnauditedApproval(ctx, dir, historical, inactive); err != nil || blocked {
+func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Time, historical Scope, inactive func(context.Context, string) (bool, error), noOutstanding func(context.Context) (bool, error)) (bool, bool, error) {
+	if blocked, err := r.keepUnauditedApproval(ctx, dir, historical, inactive, noOutstanding); err != nil || blocked {
 		return false, false, err
 	}
-	if at, ok := markerTime(dir); ok {
-		if at.Before(cutoff) {
-			if err := r.releaseExpiredDocumentPending(ctx, dir); err != nil {
-				if errors.Is(err, ErrDocumentApprovalIntentPending) {
-					return false, false, nil
-				}
-				return false, false, err
-			}
-			if err := removeScopeDir(dir); err != nil {
-				return false, false, err
-			}
-			return true, false, nil
-		}
-		removed, err := removeStaleScratch(dir, cutoff)
-		return false, removed, err
+	at, published := markerTime(dir)
+	if !published {
+		at, published = publishedTime(dir)
 	}
-	if at, ok := publishedTime(dir); ok {
+	if published {
 		if at.Before(cutoff) {
 			if err := r.releaseExpiredDocumentPending(ctx, dir); err != nil {
-				if errors.Is(err, ErrDocumentApprovalIntentPending) {
-					return false, false, nil
+				if !errors.Is(err, ErrDocumentApprovalIntentPending) {
+					return false, false, err
 				}
-				return false, false, err
+				if blocked, err := preserveUnknownApproval(ctx, noOutstanding); err != nil || blocked {
+					return false, false, err
+				}
 			}
 			if err := removeScopeDir(dir); err != nil {
 				return false, false, err
@@ -1285,7 +1275,7 @@ func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Tim
 	return false, true, nil
 }
 
-func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scope Scope, inactive func(context.Context, string) (bool, error)) (bool, error) {
+func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scope Scope, inactive func(context.Context, string) (bool, error), noOutstanding func(context.Context) (bool, error)) (bool, error) {
 	contact := checkContactApprovalRemoval(dir)
 	document := checkDocumentApprovalRemoval(dir)
 	if contact != nil && !errors.Is(contact, ErrApprovalAuditPending) {
@@ -1298,13 +1288,11 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 		return false, nil
 	}
 	if scope.Owner == "" || inactive == nil {
-		return true, nil
+		return preserveUnknownApproval(ctx, noOutstanding)
 	}
 	body, ok, err := r.publishedBody(scope)
 	if errors.Is(err, ErrCorrupt) || errors.Is(err, ErrKeyUnavailable) || errors.Is(err, ErrScope) {
-		// A restored database may use a different field key. Leave this
-		// one scope alone and continue cleaning up the rest of the volume.
-		return true, nil
+		return preserveUnknownApproval(ctx, noOutstanding)
 	}
 	if err != nil || !ok {
 		return true, err
@@ -1312,7 +1300,7 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 	if contact != nil {
 		seal, found, err := r.readContactApproval(scope, body.SnapshotDigest, fileContactApproval)
 		if errors.Is(err, ErrCorrupt) {
-			return true, nil
+			return preserveUnknownApproval(ctx, noOutstanding)
 		}
 		if err != nil || !found {
 			return true, err
@@ -1324,7 +1312,7 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 	if document != nil {
 		seal, found, err := r.readDocumentApproval(scope, body.SnapshotDigest, fileDocumentApproval)
 		if errors.Is(err, ErrCorrupt) {
-			return true, nil
+			return preserveUnknownApproval(ctx, noOutstanding)
 		}
 		if err != nil || !found {
 			return true, err
@@ -1334,6 +1322,16 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 		}
 	}
 	return false, nil
+}
+
+// An unreadable or unidentifiable seal can expire once the active ledger
+// establishes that there are no unresolved approval intents anywhere.
+func preserveUnknownApproval(ctx context.Context, noOutstanding func(context.Context) (bool, error)) (bool, error) {
+	if noOutstanding == nil {
+		return true, nil
+	}
+	clear, err := noOutstanding(ctx)
+	return !clear, err
 }
 
 func removeScopeDir(dir string) error {

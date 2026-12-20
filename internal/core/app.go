@@ -509,7 +509,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return app.openPortableRuntime(ctx, store, dataDir, cfg.Key)
 	}
 	app.portableCleanup = func(ctx context.Context, cutoff time.Time) error {
-		_, err := portableimport.CleanupDirectory(ctx, filepath.Join(dataDir, portableImportDir), cfg.Key, cutoff)
+		_, err := portableimport.CleanupDirectory(ctx, filepath.Join(dataDir, portableImportDir), cfg.Key, cutoff, app.portableApprovalIntentsClosed)
 		return err
 	}
 	fin, err := openFinance(ctx, pool, aud, reg, store, users, app.Practice.Policy.Matters, docs.Files, app.Practice, app.principal, app.scopes, now, sysMail)

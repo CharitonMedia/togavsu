@@ -764,7 +764,7 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	result, err := fx.repo.CleanupHistorical(ctx, time.Now().Add(time.Hour), []portableimport.Scope{scope}, func(_ context.Context, id string) (bool, error) {
 		checkedIntent = id == stored.IntentAuditID
 		return false, nil
-	})
+	}, nil)
 	if err != nil || result.RemovedJobs != 0 || !checkedIntent {
 		t.Fatalf("historical scope with an active intent: %+v %v", result, err)
 	}

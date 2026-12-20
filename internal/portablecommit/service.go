@@ -93,8 +93,9 @@ type Service struct {
 // EvidencePolicy supplies the installation's shared evidence exclusion and
 // checks its audit history while both repository locks are held.
 type EvidencePolicy struct {
-	Lock  func(context.Context, portableapproval.Selection) (peer *portableimport.Repository, unlock func(), err error)
-	Check func(context.Context, portableapproval.Selection) error
+	Lock    func(context.Context, portableapproval.Selection) (peer *portableimport.Repository, unlock func(), err error)
+	Check   func(context.Context, portableapproval.Selection) error
+	OwnsJob func(context.Context, domain.Principal, portableapproval.Selection) bool
 }
 
 // New requires the staging repository, the contacts approval service, the
@@ -104,7 +105,7 @@ func New(repo *portableimport.Repository, approval *portableapproval.Service, co
 	if repo == nil || approval == nil || contacts == nil || durable == nil || durable.Pool() == nil || recorder == nil {
 		return nil, errors.New("portable contact commit requires staging, approval, contacts, and audit")
 	}
-	if evidence != nil && (evidence.Lock == nil || evidence.Check == nil) {
+	if evidence != nil && (evidence.Lock == nil || evidence.Check == nil || evidence.OwnsJob == nil) {
 		return nil, errors.New("portable contact commit evidence policy is incomplete")
 	}
 	return &Service{repo: repo, approval: approval, contacts: contacts, durable: durable, recorder: recorder, clock: time.Now, evidence: evidence}, nil

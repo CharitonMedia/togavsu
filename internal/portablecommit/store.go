@@ -9,7 +9,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
-	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 const entityContacts = "contacts"
@@ -92,7 +91,14 @@ func (s *Service) assignContact(ctx context.Context, grant portableapproval.Gran
 
 // PriorImports summarizes the approved copies and binds confirmation to
 // their original destination reservations.
-func (s *Service) PriorImports(ctx context.Context, approval portableimport.ContactApproval) (int, time.Time, string, error) {
+func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, selection portableapproval.Selection) (int, time.Time, string, error) {
+	if s.evidence == nil || !s.evidence.OwnsJob(ctx, principal, selection) {
+		return 0, time.Time{}, "", ErrUnavailable
+	}
+	approval, err := s.approval.Revalidate(ctx, principal, selection)
+	if err != nil {
+		return 0, time.Time{}, "", err
+	}
 	var count int
 	var latest time.Time
 	var originals []string

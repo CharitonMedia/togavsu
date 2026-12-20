@@ -55,9 +55,15 @@ func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, jo
 		}
 	}
 	if a.app.Pool != nil && a.app.Store != nil && a.app.portableOverlapPrimary == nil {
-		var id string
-		err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&id)
-		if err == nil && id != a.repo().InstallationID() {
+		var primary, candidate string
+		err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id, legacy_candidate FROM core.portable_installation_identity WHERE singleton`).Scan(&primary, &candidate)
+		if err != nil {
+			return a
+		}
+		for _, id := range []string{primary, candidate} {
+			if id == "" || id == a.repo().InstallationID() {
+				continue
+			}
 			if current, err := a.forInstallation(id); err == nil {
 				if scope, ok := current.ownedScope(ctx, p, job); ok && current.installOwned(scope) {
 					return current
@@ -80,7 +86,11 @@ func (a *portableReviewAdmin) forInstallation(id string) (*portableReviewAdmin, 
 	if err != nil {
 		return nil, err
 	}
-	return openPortableReviewNamespace(a.app, a.app.Store, repo, a.repo())
+	namespace, err := openPortableReviewNamespace(a.app, a.app.Store, repo, a.repo())
+	if err == nil {
+		namespace.app.portableOverlap = a.app.portableOverlap
+	}
+	return namespace, err
 }
 
 func (a *portableReviewAdmin) overlapPeer() *portableimport.Repository {
@@ -101,13 +111,13 @@ func (a *portableReviewAdmin) lockOverlapEvidence(ctx context.Context) (func(), 
 }
 
 // The saved candidate can still have audit history after its volume is gone.
-func (a *portableReviewAdmin) evidenceAuditNamespaces(ctx context.Context) (local, peer, candidate string, err error) {
+func (a *portableReviewAdmin) evidenceAuditNamespaces(ctx context.Context) (local, peer, candidate, primary string, err error) {
 	local = a.repo().InstallationID()
 	if repo := a.overlapPeer(); repo != nil {
 		peer = repo.InstallationID()
 	}
-	err = a.app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate FROM core.portable_installation_identity WHERE singleton`).Scan(&candidate)
-	return local, peer, candidate, err
+	err = a.app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate, installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&candidate, &primary)
+	return local, peer, candidate, primary, err
 }
 
 // Evidence history is a graph of publication predecessors. Multiple heads
@@ -166,7 +176,7 @@ func (a *portableReviewAdmin) readEvidenceHistory(ctx context.Context, reference
 	if a.app.Pool == nil {
 		return history, nil
 	}
-	local, peer, candidate, err := a.evidenceAuditNamespaces(ctx)
+	local, peer, candidate, primary, err := a.evidenceAuditNamespaces(ctx)
 	if err != nil {
 		return evidenceHistory{}, err
 	}
@@ -174,8 +184,8 @@ func (a *portableReviewAdmin) readEvidenceHistory(ctx context.Context, reference
 	peerID := portablesource.EvidenceRegistrationAuditEntityID(peer, reference)
 	candidateID := portablesource.EvidenceRegistrationAuditEntityID(candidate, reference)
 	rows, err := a.app.Pool.QueryContext(ctx, `SELECT new_value, old_value, entity_id
-		`+activePortableAudit+`entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $2, $3)`,
-		localID, peerID, candidateID)
+		`+activePortableAudit+`entity = 'portable_import_evidence' AND field = 'registration_published' AND entity_id IN ($1, $2, $3, $4)`,
+		localID, peerID, candidateID, portablesource.EvidenceRegistrationAuditEntityID(primary, reference))
 	if err != nil {
 		return evidenceHistory{}, err
 	}
@@ -237,17 +247,18 @@ func (a *portableReviewAdmin) checkEvidencePublication(ctx context.Context, evid
 	if stale {
 		return sourceStale()
 	}
-	local, peer, candidate, err := a.evidenceAuditNamespaces(ctx)
+	local, peer, candidate, primary, err := a.evidenceAuditNamespaces(ctx)
 	if err != nil {
 		return sourceUnavailable()
 	}
 	localID := portablesource.EvidenceRegistrationAuditEntityID(local, evidence.Reference)
 	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, entity_id, old_value
 		`+activePortableAudit+`entity = 'portable_import_evidence' AND field = 'registration_published'
-		AND new_value = $1 AND entity_id IN ($2, $3, $4)`, evidence.Revision,
+		AND new_value = $1 AND entity_id IN ($2, $3, $4, $5)`, evidence.Revision,
 		localID,
 		portablesource.EvidenceRegistrationAuditEntityID(peer, evidence.Reference),
-		portablesource.EvidenceRegistrationAuditEntityID(candidate, evidence.Reference))
+		portablesource.EvidenceRegistrationAuditEntityID(candidate, evidence.Reference),
+		portablesource.EvidenceRegistrationAuditEntityID(primary, evidence.Reference))
 	if err != nil {
 		return sourceUnavailable()
 	}
@@ -468,8 +479,29 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 			return true, nil
 		}
 		return false, err
-	})
+	}, a.portableApprovalIntentsClosed)
 	return err
+}
+
+func (a *App) portableApprovalIntentsClosed(ctx context.Context) (bool, error) {
+	if a.Pool == nil || a.portableAudit().ready() != nil {
+		return false, nil
+	}
+	var closed bool
+	err := a.Pool.QueryRowContext(ctx, `SELECT NOT EXISTS (
+		SELECT 1 FROM core.audit_log intent
+		WHERE intent.entity IN ('portable_contact_approval', 'portable_document_approval')
+		AND intent.field = 'approval_intent'
+		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = intent.id)
+		AND NOT EXISTS (
+			SELECT 1 FROM core.audit_log outcome WHERE outcome.entity = intent.entity AND outcome.entity_id = intent.entity_id
+			AND outcome.actor_id = intent.actor_id AND outcome.new_value = intent.new_value
+			AND (outcome.created_at, outcome.id) > (intent.created_at, intent.id)
+			AND outcome.field IN ('approval_published', 'approval_abandoned')
+			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = outcome.id)
+		)
+	)`).Scan(&closed)
+	return closed, err
 }
 
 func (a *portableReviewAdmin) Reload(r *http.Request, p domain.Principal, job string) error {

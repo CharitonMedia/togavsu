@@ -20,6 +20,10 @@ import (
 func openPortableCommit(app *App, durable *practice.Durable) (*portablecommit.Service, error) {
 	review := &portableReviewAdmin{app: app}
 	evidence := &portablecommit.EvidencePolicy{
+		OwnsJob: func(ctx context.Context, principal domain.Principal, selection portableapproval.Selection) bool {
+			scope, ok := review.ownedScope(ctx, principal, selection.JobID)
+			return ok && scope.Owner == selection.FirmID && review.installOwned(scope)
+		},
 		Lock: func(ctx context.Context, selection portableapproval.Selection) (*portableimport.Repository, func(), error) {
 			if err := app.portableAudit().ready(); err != nil {
 				return nil, nil, err
