@@ -999,6 +999,11 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 		fail := func(format string, args ...any) error {
 			return fmt.Errorf("carry-over apply: %s item %s: "+format+": %w", append([]any{it.Table, it.Key}, append(args, ErrBadRequest)...)...)
 		}
+		if carryPortableAudit(it) {
+			if _, ok := rels["core.portable_recovered_audit"]; !ok {
+				return plan, fail("missing portable import audit classification table")
+			}
+		}
 		if portableImportReservation(it.Table) {
 			if _, override := forced[it.Key]; override || it.Op != CarryAdded {
 				return plan, fail("cannot replace an existing portable import reservation")
@@ -1734,7 +1739,17 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, rol
 			stmt += " DO UPDATE SET " + strings.Join(set, ", ")
 		}
 	}
-	s.add(stmt + ";\n")
+	if slices.ContainsFunc(g.items, carryPortableAudit) {
+		// Both tables are writable by the core role in this transaction.
+		// Mark only inserted rows. A matching audit already in the backup
+		// retains its original classification.
+		s.add("WITH imported_audit AS (" + stmt + " RETURNING id, entity) " +
+			"INSERT INTO core.portable_recovered_audit (audit_id) SELECT id FROM imported_audit " +
+			"WHERE entity LIKE 'portable!_import!_%' ESCAPE '!' " +
+			"OR entity IN ('portable_contact_approval', 'portable_document_approval') ON CONFLICT DO NOTHING;\n")
+	} else {
+		s.add(stmt + ";\n")
+	}
 	if r.appendOnly() {
 		// ON CONFLICT DO NOTHING keeps a row already there, but a row staff saved after
 		// the restore can hold the same unique values (a file's version number) and differ.

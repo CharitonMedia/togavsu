@@ -437,7 +437,7 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			it.History, it.Mirror = true, true
 		}
 		e := carryEval{item: it, base: CarryPending}
-		if m, ok := st.Marks[it.Key]; ok {
+		if m, ok := st.Marks[it.Key]; ok && !(portableImportReservation(it.Table) && m.State == CarryLeftOut) {
 			mark := m
 			e.mark = &mark
 		}
@@ -446,9 +446,9 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 		case CarrySkipped(it.Table):
 			e.base = CarryRefused
 			e.reason = "This table belongs to the restored database and is not carried over."
-		case carryPortableAudit(it):
-			e.base = CarryRefused
-			e.reason = "Portable import audit history is preserved by restore audit recovery."
+		case carryPortableAudit(it) && !carryHasPortableAuditClassification(schema):
+			e.base = CarryWaiting
+			e.reason = "Update Togavsu so this portable import audit can be recovered as history."
 		case !ok:
 			e.base = CarryWaiting
 			e.reason = "This version has no " + it.Table + " table yet. The record waits for an update that adds it."
@@ -2272,7 +2272,7 @@ func (c *Carryover) LeaveOut(ctx context.Context, id string, keys, skip []string
 			skipped[k] = true
 		}
 		for _, it := range set.Items {
-			if it.History || skipped[it.Key] || st.Marks[it.Key].State == CarryApplied {
+			if it.History || portableImportReservation(it.Table) || skipped[it.Key] || st.Marks[it.Key].State == CarryApplied {
 				continue
 			}
 			pick = append(pick, it.Key)
@@ -2281,7 +2281,7 @@ func (c *Carryover) LeaveOut(ctx context.Context, id string, keys, skip []string
 		var refused []string
 		for _, k := range keys {
 			it, ok := byKey[k]
-			if !ok || it.History {
+			if !ok || it.History || portableImportReservation(it.Table) {
 				return CarryDetail{}, fmt.Errorf("item %q is not in this carry-over: %w", k, ErrBadRequest)
 			}
 			if st.Marks[k].State == CarryApplied {

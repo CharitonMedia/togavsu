@@ -71,6 +71,27 @@ RESET ROLE;`)
 	}
 }
 
+func TestCarryPortableAuditAsHistory(t *testing.T) {
+	db, exec := carryGuardDB(t, "carry_test_portable_audit", "carry_test_audit_app")
+	exec(`CREATE ROLE carry_test_audit_app LOGIN NOSUPERUSER PASSWORD 'carry-test-audit';
+CREATE SCHEMA core AUTHORIZATION carry_test_audit_app;
+SET ROLE carry_test_audit_app;
+CREATE TABLE core.audit_log (id text PRIMARY KEY, entity text NOT NULL);
+CREATE TABLE core.portable_recovered_audit (audit_id text PRIMARY KEY);
+RESET ROLE;`)
+	db.App = "carry_test_audit_app"
+	db.AppURL = carryRoleURL(t, db.URL, db.App, "carry-test-audit")
+	item := CarryItem{Key: "portable-binding", Table: "core.audit_log", RecordID: "binding-1",
+		Op: CarryAdded, History: true, KeyColumns: []string{"id"},
+		SavedColumns: []string{"id", "entity"}, Saved: []string{"binding-1", "portable_import_binding"}}
+	if err := db.Apply(t.Context(), carryTestJobID(), []CarryItem{item}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := carryQuery(t, db, "SELECT id FROM core.audit_log JOIN core.portable_recovered_audit ON audit_id = id"); len(got) != 1 || got[0] != "binding-1" {
+		t.Fatalf("portable audit was not preserved as history: %v", got)
+	}
+}
+
 // A module owns its schema and can put a trigger on its tables. The bring-back writes
 // to a module table in a session signed in as the module's role, so the trigger runs
 // with the module's rights and never as the superuser the supervisor connects as.

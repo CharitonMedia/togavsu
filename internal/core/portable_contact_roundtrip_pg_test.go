@@ -390,6 +390,16 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if _, active := unrelatedReview.stagedActor(ctx, freshJob); !active {
 		t.Fatal("legacy classification invalidated a job outside the old journal")
 	}
+	if _, err := source.app.Pool.ExecContext(ctx, `DELETE FROM portable_recovered_audit WHERE audit_id = 'legacy-portable-audit-classified'`); err != nil {
+		t.Fatal(err)
+	}
+	withoutJournal := &backups{app: source.app, uploads: t.TempDir()}
+	if err := withoutJournal.classifyLegacyPortableAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, freshJob); active {
+		t.Fatal("an ambiguous legacy database with no journal retained staging authority")
+	}
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())
 	unchanged()
 	confirmCommitEvidence(t, dest.admin, job)

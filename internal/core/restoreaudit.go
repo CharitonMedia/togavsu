@@ -258,8 +258,8 @@ func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 // classifyLegacyPortableAudit handles an upgrade from cores that copied
 // outgoing audit rows without marking their origin. The old copy contains
 // both database histories, so it cannot prove which staged jobs belonged to
-// the backup. Require fresh staging for those jobs and keep registration
-// history for matching payloads and rejecting superseded evidence.
+// the backup. Preserve those audit rows as history and require a fresh
+// staging and approval before they can authorize an import.
 func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 	const marker = "legacy-portable-audit-classified"
 	var needed bool
@@ -293,33 +293,33 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		return err
 	}
 	file, err := os.Open(b.restoreAuditPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	missingJournal := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missingJournal {
 		return err
 	}
-	defer file.Close()
-	if err := restoreFileLock(ctx, file, syscall.LOCK_SH); err != nil {
-		return err
-	}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 1<<20)
-	var staged []domain.ID
-	for scanner.Scan() {
-		if err := ctx.Err(); err != nil {
+	var historical []domain.ID
+	if !missingJournal {
+		defer file.Close()
+		if err := restoreFileLock(ctx, file, syscall.LOCK_SH); err != nil {
 			return err
 		}
-		row, err := b.decodeAuditRow(bytes.TrimSpace(scanner.Bytes()))
-		if err != nil {
+		scanner := bufio.NewScanner(file)
+		scanner.Buffer(make([]byte, 64*1024), 1<<20)
+		for scanner.Scan() {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			row, err := b.decodeAuditRow(bytes.TrimSpace(scanner.Bytes()))
+			if err != nil {
+				return err
+			}
+			if portableAuthorityAudit(row.Entity) {
+				historical = append(historical, row.ID)
+			}
+		}
+		if err := scanner.Err(); err != nil {
 			return err
 		}
-		if row.Entity == "portable_import_stage" && row.Field == "state" && row.NewValue == "staged" {
-			staged = append(staged, row.ID)
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return err
 	}
 	return audit.WithTx(ctx, b.app.Pool, func(ctx context.Context) error {
 		tx := audit.Tx(ctx, b.app.Pool)
@@ -332,7 +332,16 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, id := range staged {
+		if missingJournal {
+			// A legacy restore with no journal cannot establish which
+			// import decisions were present in the backup.
+			_, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+				SELECT id FROM core.audit_log WHERE entity LIKE 'portable!_import!_%' ESCAPE '!'
+				OR entity IN ('portable_contact_approval', 'portable_document_approval')
+				ON CONFLICT DO NOTHING`)
+			return err
+		}
+		for _, id := range historical {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
 				SELECT id FROM core.audit_log WHERE id = $1 ON CONFLICT DO NOTHING`, id); err != nil {
 				return err
@@ -397,7 +406,7 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (int, error) {
 // Keep audit history imported from the outgoing database, but mark rows
 // absent from the backup so they cannot authenticate staged portable work.
 func (b *backups) recoverAuditRow(ctx context.Context, row domain.AuditEntry) (bool, error) {
-	if b.app.Pool == nil || (!strings.HasPrefix(row.Entity, "portable_import_") && row.Entity != "portable_contact_approval" && row.Entity != "portable_document_approval") {
+	if b.app.Pool == nil || !portableAuthorityAudit(row.Entity) {
 		return b.app.Audit.Recover(ctx, row)
 	}
 	var added bool
@@ -412,6 +421,10 @@ func (b *backups) recoverAuditRow(ctx context.Context, row domain.AuditEntry) (b
 		return err
 	})
 	return added && err == nil, err
+}
+
+func portableAuthorityAudit(entity string) bool {
+	return strings.HasPrefix(entity, "portable_import_") || entity == "portable_contact_approval" || entity == "portable_document_approval"
 }
 
 // restoreFileLock tries a nonblocking flock so a contended audit or request file
