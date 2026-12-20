@@ -172,27 +172,34 @@ func (a *portableReviewAdmin) recoverLegacyRegistration(ctx context.Context, pro
 	if err != nil {
 		return err
 	}
+	var verified string
 	for _, namespace := range namespaces {
 		matched, err := a.matchesLegacyRegistration(ctx, namespace, profile, evidence)
 		if err != nil {
 			return err
 		}
 		if matched {
-			// Uploads staged before proof still use the temporary namespace.
-			// Keep it routable while new uploads use the verified identity.
-			_, err = a.app.Pool.ExecContext(ctx, `WITH prior AS (
-				SELECT installation_id FROM core.portable_installation_identity
-				WHERE singleton AND registration_recovery AND legacy_candidate = $2 FOR UPDATE
-			), adopted AS (
-				UPDATE core.portable_installation_identity AS chosen
-				SET registration_recovery = FALSE, installation_id = $1, legacy_candidate = $1
-				FROM prior WHERE chosen.singleton RETURNING prior.installation_id
-			) INSERT INTO core.portable_installation_alias (installation_id)
-			SELECT installation_id FROM adopted WHERE installation_id <> $1 ON CONFLICT DO NOTHING`, namespace, candidate)
-			return err
+			if verified != "" && verified != namespace {
+				return portablesource.ErrConflict
+			}
+			verified = namespace
 		}
 	}
-	return errLegacyRegistrationProof
+	if verified == "" {
+		return errLegacyRegistrationProof
+	}
+	// Uploads staged before proof still use the temporary namespace.
+	// Keep it routable while new uploads use the verified identity.
+	_, err = a.app.Pool.ExecContext(ctx, `WITH prior AS (
+		SELECT installation_id FROM core.portable_installation_identity
+		WHERE singleton AND registration_recovery AND legacy_candidate = $2 FOR UPDATE
+	), adopted AS (
+		UPDATE core.portable_installation_identity AS chosen
+		SET registration_recovery = FALSE, installation_id = $1, legacy_candidate = $1
+		FROM prior WHERE chosen.singleton RETURNING prior.installation_id
+	) INSERT INTO core.portable_installation_alias (installation_id)
+	SELECT installation_id FROM adopted WHERE installation_id <> $1 ON CONFLICT DO NOTHING`, verified, candidate)
+	return err
 }
 
 func (a *portableReviewAdmin) matchesLegacyRegistration(ctx context.Context, namespace string, profile *portableimport.Profile, evidence *portableimport.Evidence) (bool, error) {

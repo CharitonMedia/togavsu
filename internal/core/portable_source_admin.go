@@ -379,7 +379,7 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 		if errors.Is(err, errLegacyRegistrationProof) {
 			return domain.Invalid("source", "Re-enter a previously registered source profile or its original evidence to reconnect this staging volume.")
 		}
-		return sourceUnavailable()
+		return sourceFailure(err)
 	}
 	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
 		return sourceFailure(err)
@@ -416,15 +416,31 @@ func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p 
 			return err
 		}
 	}
-	peer := a.overlapPeer()
-	if peer == nil || peer.InstallationID() == evidence.FirmID {
-		return nil
-	}
 	var current string
 	if err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&current); err != nil {
 		return portablesource.ErrUnavailable
 	}
 	if current != evidence.FirmID {
+		// A job staged before adoption still uses its temporary namespace.
+		// Restore the proven current namespace's copy if its audit already
+		// binds these bytes. Do not publish new revisions on its behalf.
+		evidence.FirmID = current
+		entity := portablesource.EvidenceRegistrationAuditEntityID(current, evidence.Reference)
+		if _, reconciled := pending[string(entity)]; reconciled {
+			return nil
+		}
+		matched, err := a.matchesLegacyEvidencePublication(ctx, evidence)
+		if err != nil || !matched {
+			return err
+		}
+		repo, err := a.repo().WithInstallationID(current)
+		if err != nil {
+			return err
+		}
+		return a.publishMirroredEvidence(ctx, p, repo, evidence, portablesource.EvidenceRegistrationHistory{})
+	}
+	peer := a.overlapPeer()
+	if peer == nil || peer.InstallationID() == evidence.FirmID {
 		return nil
 	}
 	owned, err := a.hasPeerEvidenceAudit(ctx, peer.InstallationID(), evidence.Reference)

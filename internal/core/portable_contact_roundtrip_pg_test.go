@@ -132,6 +132,13 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if err := f.app.PortableSource().RegisterProfile(ctx, actor, profile); err != nil {
 		t.Fatal(err)
 	}
+	evidence := portableimport.Evidence{
+		FirmID: legacy, Reference: reviewEvidenceRef, Revision: reviewRevision,
+		Namespace: profile.Namespace, SourceSystem: profile.SourceSystem, DatasetID: profile.DatasetID, Payload: []byte(reviewEvidenceSecret),
+	}
+	if err := f.app.PortableSource().RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatal(err)
+	}
 	root, err := portableStagingPath(f.cfg.DataDir, f.cfg.Key)
 	if err != nil {
 		t.Fatal(err)
@@ -175,6 +182,23 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 		VALUES ($1) ON CONFLICT DO NOTHING`, legacy); err != nil {
 		t.Fatal(err)
 	}
+	conflicting := profile
+	conflicting.FirmID = unrelatedVolume
+	conflictEntity, conflictID, err := portablesource.ProfileRegistrationAuditIDs(conflicting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: conflictID, Entity: "portable_import_profile", EntityID: conflictEntity, Field: "registration_published", New: profile.Namespace,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.RegisterProfile(ctx, actor, profile); !errors.Is(err, portablesource.ErrConflict) {
+		t.Fatalf("ambiguous legacy proof selected a namespace: %v", err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, conflictID); err != nil {
+		t.Fatal(err)
+	}
 	if err := source.RegisterProfile(ctx, actor, profile); err != nil {
 		t.Fatalf("original profile did not reconnect its namespace: %v", err)
 	}
@@ -184,6 +208,18 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	}
 	if err := source.RegisterProfile(ctx, actor, unrelated); err != nil {
 		t.Fatalf("verified installation cannot register a new profile: %v", err)
+	}
+	evidence.FirmID = reopened.InstallationID()
+	if err := source.RegisterEvidence(ctx, actor, evidence); err != nil {
+		t.Fatalf("resubmit evidence from an upload's temporary namespace: %v", err)
+	}
+	verifiedRepo, err := reopened.WithInstallationID(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, found, err := verifiedRepo.Evidence(ctx, legacy, evidence.Reference, evidence.Revision)
+	if err != nil || !found || !bytes.Equal(saved.Payload, evidence.Payload) {
+		t.Fatalf("the verified namespace is missing previously published evidence: %t, %v", found, err)
 	}
 }
 
