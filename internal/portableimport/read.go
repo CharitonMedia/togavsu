@@ -719,11 +719,14 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	if allocationCurrencyMismatch(ctx, row, open, openAllocs) {
 		return "reconciliation_mismatch", "allocation currency does not match the invoice"
 	}
-	if row.partial {
-		return "", ""
-	}
 	if len(heldAllocs) != 0 {
 		return "reconciliation_mismatch", "a payment allocation is not ready"
+	}
+	if allocs.held[""] != nil {
+		return "reconciliation_mismatch", "a held allocation could not be linked to a payment"
+	}
+	if row.partial {
+		return "", ""
 	}
 	total := new(big.Int)
 	currency := ""
@@ -948,12 +951,22 @@ func decodeInvoice(line []byte) (*decoded, error) {
 		Currency string `json:"currency"`
 	}
 	if field, err := decodeStrict(line, &row); err != nil {
-		return heldDecode("invoices", line, field, err)
-	}
-	if !validID(row.ID) || strings.TrimSpace(row.Number) == "" || !validText(row.Number, false) || !validDate(row.IssuedOn) || !currencyPattern.MatchString(row.Currency) {
-		return heldRow("invoices", row.ID, "malformed_record", "invoice fields are invalid"), nil
+		held, err := heldDecode("invoices", line, field, err)
+		if err != nil {
+			return nil, err
+		}
+		fields, err := portabledata.ReadJSONObject(line, "staged invoice")
+		if err == nil {
+			held.matterID = canonicalReferenceID(fields["matter"], "matters")
+		}
+		return held, nil
 	}
 	matter, deps, code, message, ok := requiredRef(row.Matter, "matters")
+	if !validID(row.ID) || strings.TrimSpace(row.Number) == "" || !validText(row.Number, false) || !validDate(row.IssuedOn) || !currencyPattern.MatchString(row.Currency) {
+		held := heldRow("invoices", row.ID, "malformed_record", "invoice fields are invalid")
+		held.matterID = matter.ID
+		return held, nil
+	}
 	if !ok && code == "malformed_record" {
 		return heldRow("invoices", row.ID, code, message), nil
 	}
@@ -1120,13 +1133,34 @@ func withHeldAllocationRefs(held *decoded, line []byte) *decoded {
 }
 
 func canonicalReferenceID(raw []byte, expected string) string {
-	fields, err := portabledata.ReadJSONObject(raw, "allocation reference")
-	if err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
 		return ""
 	}
+	// The enclosing record was already parsed. Only the exact identity
+	// fields matter here, and each must occur once.
+	identity := make(map[string]json.RawMessage)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return ""
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return ""
+		}
+		if token == "id" || token == "entity" {
+			name := token.(string)
+			if _, exists := identity[name]; exists {
+				return ""
+			}
+			identity[name] = value
+		}
+	}
 	var entity, id string
-	if json.Unmarshal(fields["entity"], &entity) != nil || entity != expected ||
-		json.Unmarshal(fields["id"], &id) != nil || !validID(id) {
+	if json.Unmarshal(identity["entity"], &entity) != nil || entity != expected ||
+		json.Unmarshal(identity["id"], &id) != nil || !validID(id) {
 		return ""
 	}
 	return id

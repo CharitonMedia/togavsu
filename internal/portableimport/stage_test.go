@@ -201,23 +201,25 @@ func TestStageReconciliationMismatch(t *testing.T) {
 }
 
 func TestStageCrossMatterPayment(t *testing.T) {
-	for _, tc := range []struct{ name, amount string }{
-		{"valid amount", `{"minor_units":"6000","currency":"USD"}`},
-		{"duplicate currency", `{"minor_units":"6000","currency":"EUR","currency":"USD"}`},
-		{"invalid amount", `{"minor_units":"invalid","currency":"USD"}`},
+	const validAmount = `{"minor_units":"6000","currency":"USD"}`
+	for _, tc := range []struct{ name, amount, invoiceExtra string }{
+		{"valid amount", validAmount, ""},
+		{"duplicate currency", `{"minor_units":"6000","currency":"EUR","currency":"USD"}`, ""},
+		{"invalid amount", `{"minor_units":"invalid","currency":"USD"}`, ""},
+		{"held invoice", validAmount, `,"Currency":"USD"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkStageCrossMatterPayment(t, tc.amount)
+			checkStageCrossMatterPayment(t, tc.amount, tc.invoiceExtra)
 		})
 	}
 }
 
-func checkStageCrossMatterPayment(t *testing.T, amount string) {
+func checkStageCrossMatterPayment(t *testing.T, amount, invoiceExtra string) {
 	t.Helper()
 	raw := buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":             jsonl(`{"id":"matter-1","title":"A","client":{"entity":"contacts","id":"c1"}}`, `{"id":"matter-2","title":"B","client":{"entity":"contacts","id":"c1"}}`),
-		"invoices":            jsonl(`{"id":"invoice-2","matter":{"entity":"matters","id":"matter-2"},"number":"2000","issued_on":"2024-03-01","currency":"USD"}`),
+		"invoices":            jsonl(`{"id":"invoice-2","matter":{"entity":"matters","id":"matter-2"},"number":"2000","issued_on":"2024-03-01","currency":"USD"` + invoiceExtra + `}`),
 		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":true}`),
 		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-2"},"amount":` + amount + `}`),
 	}})
@@ -846,15 +848,26 @@ func TestStageAllocationCurrencyMatchesInvoice(t *testing.T) {
 }
 
 func TestStagePartialCrossCurrencyStaysClosed(t *testing.T) {
-	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+	for _, tc := range []struct{ name, paymentExtra string }{{"canonical", ""}, {"held allocation", `,"Withheld":false`}} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkStagePartialCrossCurrency(t, tc.paymentExtra)
+		})
+	}
+}
+
+func checkStagePartialCrossCurrency(t *testing.T, paymentExtra string) {
+	t.Helper()
+	store := NewStore()
+	preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":             jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
 		"invoices":            jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"EUR"}`),
 		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":true}`),
-		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"6000","currency":"USD"}}`),
+		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"` + paymentExtra + `},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"6000","currency":"USD"}}`),
 	}}))
 	payment := findRecord(t, preview, "payments", "payment-1")
-	if preview.CommitAllowed || !preview.ReviewBlocked || payment.Disposition != "held" || payment.Reconciliation == "partial" {
+	if preview.CommitAllowed || !preview.ReviewBlocked || payment.Disposition != "held" || payment.Reconciliation == "partial" ||
+		jobProjection(store, "payments", "payment-1") != nil {
 		t.Fatalf("partial payment %+v blocked %v", payment, preview.ReviewBlocked)
 	}
 }
@@ -942,6 +955,8 @@ func TestStageMalformedAllocationBlocksOtherwiseBalancedPayment(t *testing.T) {
 	for _, tc := range []struct{ name, payment, amount, finding string }{
 		{"duplicate currency", `{"entity":"payments","id":"payment-1"}`, `{"minor_units":"200","currency":"EUR","currency":"USD"}`, "malformed_record"},
 		{"case alias in payment reference", `{"entity":"payments","id":"payment-1","Withheld":false}`, `{"minor_units":"200","currency":"USD"}`, "unsupported_field"},
+		{"duplicate nonidentity key", `{"entity":"payments","id":"payment-1","withheld":false,"withheld":false}`, `{"minor_units":"200","currency":"USD"}`, "malformed_record"},
+		{"ambiguous payment identity", `{"entity":"payments","id":"payment-1","id":"payment-2"}`, `{"minor_units":"200","currency":"USD"}`, "malformed_record"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkStageMalformedAllocation(t, tc.payment, tc.amount, tc.finding)
