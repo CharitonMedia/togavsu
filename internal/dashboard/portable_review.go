@@ -9,6 +9,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // PortableReviewPath is the administrator review screen for one staged portable archive.
@@ -198,13 +199,36 @@ type PortableReviewPage struct {
 	// into their mapped matters. The post is the only authorization; there is
 	// no per-file approval.
 	FilesImport bool
+	// MatterLinks lists each source matter the upload's documents name, such
+	// as a MyCase "matters:<MyCase ID>", with the Togavsu matter it is linked
+	// to, if any. The file-import post may link the unlinked ones.
+	MatterLinks []PortableMatterLink
+	// MatterChoices are the matters a source matter can be linked to.
+	MatterChoices practice.MatterList
 	// FilesResult is the outcome of the file import just run, if any.
 	FilesResult *PortableFilesResult
+}
+
+// PortableMatterLink is one source matter and its stored Togavsu matter.
+// MatterID is empty when it is not linked. Field is the form field that
+// links it.
+type PortableMatterLink struct {
+	SourceMatterID string
+	MatterID       string
+	Field          string
+}
+
+// PortableLinkProblem is one requested matter link that was not stored.
+type PortableLinkProblem struct {
+	SourceMatterID string
+	Reason         string
 }
 
 // PortableFilesResult reports one migration file-import run. It holds counts
 // and source ids with fixed reason codes. It does not hold file names.
 type PortableFilesResult struct {
+	MattersLinked    int
+	LinkProblems     []PortableLinkProblem
 	Placed           int
 	AlreadyPlaced    int
 	NotPlaced        []PortableUnplacedFile
@@ -214,8 +238,9 @@ type PortableFilesResult struct {
 
 // PortableUnplacedFile is one source file that was not placed and why.
 type PortableUnplacedFile struct {
-	SourceFileID string
-	Reason       string
+	SourceFileID   string
+	SourceMatterID string
+	Reason         string
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.

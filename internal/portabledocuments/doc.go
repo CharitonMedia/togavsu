@@ -74,12 +74,20 @@
 // commit on its own, or write a link or a rendition.
 //
 // PlaceMatterFiles is the migration's file step. An administrator authorizes
-// the migration once; there is no per-file review. Each matter document whose
-// archived matter id has a stored mapping goes through the same file-service
-// write as Import, in that mapped matter's root, under the archived file
-// name. A file with no mapped matter, a source folder, a contact, a withheld
-// or contradictory original, or no usable name is reported by source id and
-// fixed reason, and the other files continue. A repeated run replays files
-// already stored for the same source identity. Links and renditions are
-// counted and not written.
+// the migration once; there is no per-file review. The archive is read once.
+// Each matter document whose archived matter id has a stored mapping goes
+// through the same file-service write as Import, at the root of that mapped
+// matter's files, under the archived file name. A source folder is not
+// recreated and does not keep a file out. A file with no mapped matter, an
+// unknown source matter, a contact, a withheld or contradictory original, or
+// no usable name is reported by source id, source matter id, and fixed
+// reason, and the other files continue. A repeated run replays files already
+// stored for the same source identity. Links and renditions are counted and
+// not written; a link kind the file service cannot store does not block the
+// files.
+//
+// A matter, contact, or folder id never forms an archive path, so it follows
+// the stored source-mapping rule rather than the path-token rule. That keeps
+// canonical source ids such as a MyCase "matters:<MyCase ID>". File, version,
+// rendition, and link ids stay strict path tokens.
 package portabledocuments

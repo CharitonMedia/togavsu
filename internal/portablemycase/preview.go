@@ -113,6 +113,12 @@ func (r Report) UploadProblem() string {
 			return "MyCase contacts and companies must have a nonblank name."
 		case gapInvalidName:
 			return "A MyCase contact or company name contains unsupported text."
+		case gapBundleLayout:
+			return "Each file in a MyCase documents bundle must sit under a folder named for its MyCase case ID, as <MyCase case ID>/<file name>, with a usable case ID and file name."
+		case gapBundleDuplicate:
+			return "A MyCase documents bundle lists the same file path twice."
+		case gapBundleList:
+			return "The togavsu-case-folders.csv list in a MyCase documents bundle must have the header MyCase ID,Folder and one row per top folder, each with a usable MyCase ID."
 		}
 	}
 	if len(r.Records) == 0 {
@@ -596,6 +602,7 @@ func previewWarnings(report Report) []previewWarning {
 		kindMemberUnknown:  "A backup member was not a recognized MyCase area.",
 		kindLedgerUnposted: "A MyCase ledger was not posted.",
 		kindBytesAbsent:    "Document bytes were not included.",
+		gapBundleUnknown:   "A file in the MyCase documents bundle is not under a usable case folder. It is kept, and the file step reports it.",
 	}
 	for _, gap := range report.Gaps {
 		if detail, ok := details[gap.Code]; ok {
@@ -685,6 +692,11 @@ func previewManifest(meta PreviewMeta, contacts, matters []byte, warnings []prev
 			"name": "matters", "count": bytes.Count(matters, []byte("\n")), "schema": previewMatterSchema,
 		})
 	}
+	return manifestWith(meta, entities, warnings)
+}
+
+// manifestWith encodes a partial preview manifest for the given core entities.
+func manifestWith(meta PreviewMeta, entities []map[string]any, warnings []previewWarning) ([]byte, error) {
 	doc := struct {
 		Format             string           `json:"format"`
 		FormatVersion      int              `json:"format_version"`

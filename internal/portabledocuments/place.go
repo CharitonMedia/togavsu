@@ -20,12 +20,13 @@ const (
 	PlaceMappingConflict = "mapping_conflict"
 	// PlaceNoMatter means the file names no source matter.
 	PlaceNoMatter = "no_matter"
+	// PlaceUnknownMatter means the source could not say which matter the file
+	// belongs to: its matter reference is withheld as WithheldSourceUnknown,
+	// for example a MyCase documents bundle file outside any case folder.
+	PlaceUnknownMatter = "unknown_matter"
 	// PlaceContact means the file is filed on a contact. Contact files are not
 	// placed by a migration.
 	PlaceContact = "contact_file"
-	// PlaceFolder means the file names a source folder. Source folders have no
-	// mapping, so the file is not filed at a guessed folder or the matter root.
-	PlaceFolder = "folder_unmapped"
 	// PlaceHeld means the archive withholds or contradicts this file: an
 	// excluded or quarantined original, a gap in its history, a current version
 	// that is not last, or an access flag a plain matter file cannot keep.
@@ -42,6 +43,11 @@ const (
 	// of the same migration retries it.
 	PlaceFailed = "write_failed"
 )
+
+// WithheldSourceUnknown is the withheld-reference reason for a file whose
+// source matter is not known. PlaceMatterFiles reports it as
+// PlaceUnknownMatter.
+const WithheldSourceUnknown = "source_id_unknown"
 
 // MatterFilesRequest is one immutable migration archive, its verified source
 // identity, and the stored source-matter mappings for that identity.
@@ -65,9 +71,11 @@ type PlacedFile struct {
 }
 
 // UnplacedFile is one source file left out, with a fixed reason code.
+// SourceMatterID is the archived matter id the file names, if any.
 type UnplacedFile struct {
-	SourceFileID string
-	Reason       string
+	SourceFileID   string
+	SourceMatterID string
+	Reason         string
 }
 
 // MatterFiles is the outcome of one placement run. Links and renditions are
@@ -106,11 +114,7 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 	if svc == nil || req.Archive == nil || req.Size < none {
 		return MatterFiles{}, ErrRejected
 	}
-	handoff, err := Plan(ctx, req.Archive, req.Size, Mappings{Matters: req.Matters})
-	if err != nil {
-		return MatterFiles{}, err
-	}
-	prep, err := Prepare(ctx, req.Archive, req.Size)
+	prep, handoff, err := placementPlan(ctx, req.Archive, req.Size, req.Matters)
 	if err != nil {
 		return MatterFiles{}, err
 	}
@@ -133,13 +137,16 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 			return out, err
 		}
 		name := names[document.SourceID]
+		unplaced := UnplacedFile{SourceFileID: document.SourceID, SourceMatterID: document.Matter.SourceID}
 		if reason := placementBlock(document, name); reason != "" {
-			out.NotPlaced = append(out.NotPlaced, UnplacedFile{SourceFileID: document.SourceID, Reason: reason})
+			unplaced.Reason = reason
+			out.NotPlaced = append(out.NotPlaced, unplaced)
 			continue
 		}
 		versions := append([]VersionPlan(nil), document.Versions...)
 		if err := sameHistory(prep, document, versions); err != nil {
-			out.NotPlaced = append(out.NotPlaced, UnplacedFile{SourceFileID: document.SourceID, Reason: PlaceHeld})
+			unplaced.Reason = PlaceHeld
+			out.NotPlaced = append(out.NotPlaced, unplaced)
 			continue
 		}
 		imported, err := writeDocument(ctx, svc, p, prep, document, versions, name, req.Identity, sum)
@@ -147,7 +154,8 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return out, err
 			}
-			out.NotPlaced = append(out.NotPlaced, UnplacedFile{SourceFileID: document.SourceID, Reason: writeReason(err)})
+			unplaced.Reason = writeReason(err)
+			out.NotPlaced = append(out.NotPlaced, unplaced)
 			continue
 		}
 		out.Placed = append(out.Placed, PlacedFile{
@@ -158,11 +166,80 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 	return out, nil
 }
 
+// placementPlan reads the archive once and plans every file for its mapped
+// matter. It accepts what Plan accepts: an integrity failure returns nothing,
+// and a link kind the file service cannot store is counted, not fatal, since
+// this step writes no link.
+//
+// The destination is the mapped matter's own files. A source folder is not a
+// reason to leave a file out and is not recreated: the planned copy drops the
+// folder reference, so the file is filed at the matter root. The preparation
+// returned for reading bytes is unchanged.
+func placementPlan(ctx context.Context, input io.ReaderAt, size int64, matters []Mapping) (*Preparation, *Handoff, error) {
+	check, err := evaluate(ctx, input, size)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	result := check.result()
+	if err := blockFindings(result); err != nil {
+		return nil, nil, err
+	}
+	prep, err := check.preparation(result)
+	if err != nil {
+		return nil, nil, sanitize(err)
+	}
+	rooted := *prep
+	rooted.Files = make([]File, len(prep.Files))
+	for i, file := range prep.Files {
+		file.Folder = Reference{}
+		rooted.Files[i] = file
+	}
+	handoff, err := planPreparation(ctx, &rooted, Mappings{Matters: matters})
+	if err != nil {
+		return nil, nil, err
+	}
+	return prep, handoff, nil
+}
+
+// SourceMatters lists, once each and in archive order, the source matter ids
+// that the archive's matter documents name. These are the ids an
+// administrator links to Togavsu matters before the file step. The archive is
+// checked the same way PlaceMatterFiles checks it. Nothing is written.
+func SourceMatters(ctx context.Context, input io.ReaderAt, size int64) ([]string, error) {
+	if input == nil || size < none {
+		return nil, ErrRejected
+	}
+	_, handoff, err := placementPlan(ctx, input, size, nil)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]struct{}{}
+	out := []string{}
+	for _, document := range handoff.Documents {
+		id := document.Matter.SourceID
+		if id == "" || document.Matter.Withheld != "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
 // placementBlock returns the reason a planned document is not placed, or ""
-// when its matter is mapped and its originals are a verified history.
+// when its matter is mapped and its originals are a verified history. A
+// source folder is not a block; placementPlan files it at the matter root.
 func placementBlock(document DocumentPlan, name string) string {
 	matter := document.Matter
 	switch {
+	case matter.Withheld == WithheldSourceUnknown && matter.SourceID == "":
+		return PlaceUnknownMatter
 	case matter.Withheld != "":
 		return PlaceHeld
 	case matter.SourceID == "":
@@ -173,8 +250,6 @@ func placementBlock(document DocumentPlan, name string) string {
 		return PlaceMappingConflict
 	case document.Contact.SourceID != "" || document.Contact.Withheld != "":
 		return PlaceContact
-	case document.Folder.SourceID != "" || document.Folder.Withheld != "":
-		return PlaceFolder
 	case document.Disposition != DispositionInserted || document.Code != "" || !contiguousOriginals(document):
 		return PlaceHeld
 	case !displayName(name):

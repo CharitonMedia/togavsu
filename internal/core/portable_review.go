@@ -94,6 +94,9 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 	page = a.decorateSource(r.Context(), p, scope, page)
 	page = a.decorateApproval(r.Context(), p, scope, page)
 	page.FilesImport = a.files() != nil && page.EvidenceState == dashboard.PortableEvidenceConfirmed
+	if page.FilesImport && page.Staged && !page.Cancelled {
+		page = a.decorateMatterLinks(r.Context(), p, scope, page)
+	}
 	return page, nil
 }
 
@@ -486,6 +489,9 @@ func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byt
 		archive, report, err = portablemycase.PreviewCasesExport(ctx, input, meta)
 	case "mycase_backup":
 		archive, report, err = portablemycase.PreviewBackup(ctx, input, input.Size(), meta)
+	case "mycase_documents":
+		// Togavsu's bundle for MyCase document downloads: <case ID>/<file name>.
+		archive, report, err = portablemycase.PreviewDocumentsBundle(ctx, input, input.Size(), portableArchiveMax, meta)
 	default:
 		return nil, reviewRejected()
 	}

@@ -307,7 +307,9 @@ func resolveAnchor(ref Reference, index map[string]indexedDestination) Anchor {
 func indexMappings(rows []Mapping) map[string]indexedDestination {
 	index := make(map[string]indexedDestination, len(rows))
 	for _, row := range rows {
-		if !safeToken(row.SourceID) {
+		// Source ids follow the stored mapping rule, so a canonical
+		// "matters:<MyCase ID>" from the persistent mapping resolves here.
+		if !identityToken(row.SourceID) {
 			continue
 		}
 		destination, ok := canonicalDestination(row.DestinationID)

@@ -64,8 +64,8 @@ func TestPortableMatterFilesFollowStoredMapping(t *testing.T) {
 		t.Fatalf("placed %+v", got.Placed)
 	}
 	if !slices.Equal(got.NotPlaced, []portabledocuments.UnplacedFile{
-		{SourceFileID: "file-c", Reason: portabledocuments.PlaceUnmappedMatter},
-		{SourceFileID: "file-d", Reason: portabledocuments.PlaceName},
+		{SourceFileID: "file-c", SourceMatterID: "matter-9", Reason: portabledocuments.PlaceUnmappedMatter},
+		{SourceFileID: "file-d", SourceMatterID: "matter-1", Reason: portabledocuments.PlaceName},
 	}) {
 		t.Fatalf("not placed %+v", got.NotPlaced)
 	}
@@ -124,8 +124,8 @@ func TestPortableMatterFilesUnmappedAndWalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got.Placed) != 0 || !slices.Equal(got.NotPlaced, []portabledocuments.UnplacedFile{
-		{SourceFileID: "file-a", Reason: portabledocuments.PlaceUnmappedMatter},
-		{SourceFileID: "file-b", Reason: portabledocuments.PlaceUnmappedMatter},
+		{SourceFileID: "file-a", SourceMatterID: "matter-1", Reason: portabledocuments.PlaceUnmappedMatter},
+		{SourceFileID: "file-b", SourceMatterID: "matter-2", Reason: portabledocuments.PlaceUnmappedMatter},
 	}) {
 		t.Fatalf("unmapped run %+v", got)
 	}
@@ -155,7 +155,7 @@ func TestPortableMatterFilesUnmappedAndWalled(t *testing.T) {
 	if len(placed) != 1 || placed["file-a"].MatterID != e.OpenMatter() {
 		t.Fatalf("outsider placed %+v", got.Placed)
 	}
-	if !slices.Equal(got.NotPlaced, []portabledocuments.UnplacedFile{{SourceFileID: "file-b", Reason: portabledocuments.PlaceForbidden}}) {
+	if !slices.Equal(got.NotPlaced, []portabledocuments.UnplacedFile{{SourceFileID: "file-b", SourceMatterID: "matter-2", Reason: portabledocuments.PlaceForbidden}}) {
 		t.Fatalf("outsider not placed %+v", got.NotPlaced)
 	}
 	if countRows(t, e, `SELECT count(*) FROM files WHERE matter_id = $1`, string(e.WalledMatter())) != 0 {

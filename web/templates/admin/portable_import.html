@@ -86,12 +86,21 @@
 {{if or .FilesImport .FilesResult}}
 <section class="card" aria-labelledby="migration-files"><h2 id="migration-files">Migration files</h2>
 {{with .FilesResult}}
+{{if or .MattersLinked .LinkProblems}}<p>Matter links saved: <strong>{{.MattersLinked}}</strong>. Not saved: <strong>{{len .LinkProblems}}</strong>.</p>{{end}}
+{{if .LinkProblems}}
+<table>
+<thead><tr><th scope="col">Source matter</th><th scope="col">Reason</th></tr></thead>
+<tbody>
+{{range .LinkProblems}}<tr><td><code>{{.SourceMatterID}}</code></td><td>{{if eq .Reason "link_conflict"}}It is already linked to another matter, or that matter already has a source matter from this dataset.{{else}}You cannot add files to that matter.{{end}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
 <p role="status">Files placed: <strong>{{.Placed}}</strong>. Already placed by an earlier run: <strong>{{.AlreadyPlaced}}</strong>. Not placed: <strong>{{len .NotPlaced}}</strong>.</p>
 {{if .NotPlaced}}
 <table>
-<thead><tr><th scope="col">Source file</th><th scope="col">Reason</th></tr></thead>
+<thead><tr><th scope="col">Source file</th><th scope="col">Source matter</th><th scope="col">Reason</th></tr></thead>
 <tbody>
-{{range .NotPlaced}}<tr><td><code>{{.SourceFileID}}</code></td><td>{{if eq .Reason "unmapped_matter"}}Its source matter has no mapped matter in Togavsu.{{else if eq .Reason "mapping_conflict"}}Its source matter maps to more than one matter.{{else if eq .Reason "no_matter"}}It is not filed on a matter.{{else if eq .Reason "contact_file"}}It is filed on a contact.{{else if eq .Reason "folder_unmapped"}}Its source folder has no mapped folder.{{else if eq .Reason "held"}}The archive withholds or contradicts it.{{else if eq .Reason "name_unavailable"}}The archive has no usable file name.{{else if eq .Reason "conflict"}}A different file was already placed for it.{{else if eq .Reason "forbidden"}}You cannot add files to its matter.{{else}}It could not be stored. Run the import again to retry.{{end}}</td></tr>{{end}}
+{{range .NotPlaced}}<tr><td><code>{{.SourceFileID}}</code></td><td>{{if .SourceMatterID}}<code>{{.SourceMatterID}}</code>{{end}}</td><td>{{if eq .Reason "unmapped_matter"}}Its source matter has no mapped matter in Togavsu.{{else if eq .Reason "mapping_conflict"}}Its source matter maps to more than one matter.{{else if eq .Reason "no_matter"}}It is not filed on a matter.{{else if eq .Reason "unknown_matter"}}Its folder in the bundle is not a known MyCase case.{{else if eq .Reason "contact_file"}}It is filed on a contact.{{else if eq .Reason "held"}}The archive withholds or contradicts it.{{else if eq .Reason "name_unavailable"}}The archive has no usable file name.{{else if eq .Reason "conflict"}}A different file was already placed for it.{{else if eq .Reason "forbidden"}}You cannot add files to its matter.{{else}}It could not be stored. Run the import again to retry.{{end}}</td></tr>{{end}}
 </tbody>
 </table>
 {{end}}
@@ -103,6 +112,15 @@
 <form id="import-migration-files" method="post" action="/admin/portable-import/{{.Job}}/files">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="intent" value="import_files">
+{{if .MatterLinks}}{{$choices := .MatterChoices}}
+<p>Link each source matter to its Togavsu matter once. The link is kept for this source dataset, so later uploads from the same dataset file into the same matter. Leave a row blank to skip it for now.</p>
+<table>
+<thead><tr><th scope="col">Source matter</th><th scope="col">Togavsu matter</th></tr></thead>
+<tbody>
+{{range $i, $link := .MatterLinks}}<tr><td><label for="matter-link-{{$i}}"><code>{{$link.SourceMatterID}}</code></label></td><td>{{$choices.Field $link.Field (printf "matter-link-%d" $i) "Not linked" false $link.MatterID}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
 <div><button type="submit">Import files into their matters</button></div>
 </form>
 {{end}}
@@ -175,10 +193,11 @@
 <option value="mycase_contacts">MyCase Contacts CSV</option>
 <option value="mycase_cases">MyCase Cases CSV</option>
 <option value="mycase_backup">MyCase backup ZIP</option>
+<option value="mycase_documents">MyCase documents bundle ZIP</option>
 </select>
 <label for="source-dataset-id">MyCase source dataset ID</label>
 <input id="source-dataset-id" name="source_dataset_id" maxlength="256" aria-describedby="source-dataset-hint">
-<p id="source-dataset-hint" class="hint">Use the same dataset ID on exports from the same source. When confirming evidence, enter <code>mycase</code> as the source system and repeat that dataset ID. Leave it blank for a Togavsu ZIP.</p>
+<p id="source-dataset-hint" class="hint">Use the same dataset ID on exports from the same source. When confirming evidence, enter <code>mycase</code> as the source system and repeat that dataset ID. Leave it blank for a Togavsu ZIP. A MyCase backup lists documents without their files: put the downloaded files in a ZIP with one folder per case, named for the case's MyCase ID, and stage it as a MyCase documents bundle with the same dataset ID.</p>
 <label for="archive">Export file</label>
 <input id="archive" type="file" name="archive" accept=".zip,.csv,application/zip,text/csv" required>
 <div><button type="submit" class="primary">Stage for review</button></div>

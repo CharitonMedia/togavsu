@@ -116,6 +116,7 @@ payments
 portable_contact_provenance
 portable_document_provenance
 portable_document_version_provenance
+portable_matter_mapping
 practice_areas
 practice_records
 problem_reports

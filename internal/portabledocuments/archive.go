@@ -271,7 +271,7 @@ func (c *checker) ensure(entity string) error {
 	}
 	err := c.eachRecord(name, func(fields map[string]json.RawMessage) error {
 		id, ok := parseString(fields["id"])
-		if !ok || !safeToken(id) {
+		if !ok || !referenceToken(entity, id) {
 			return errors.New("invalid record")
 		}
 		set[id] = struct{}{}
@@ -309,7 +309,7 @@ func (c *checker) lookupRef(raw json.RawMessage, entity, owner, id string, requi
 		}
 		return relation{withheld: ref.withheld}, true
 	}
-	if ref.entity != entity || !safeToken(ref.id) {
+	if ref.entity != entity || !referenceToken(entity, ref.id) {
 		c.add(codeContradictory, owner, id)
 		return relation{}, false
 	}
@@ -608,6 +608,20 @@ func safeToken(value string) bool {
 		return false
 	}
 	return tokenPattern.MatchString(value)
+}
+
+// referenceToken reports whether id may name a record of entity. File,
+// version, rendition, and link ids form archive member paths and stay
+// safeToken. A matter, contact, or folder id never forms a path, so it follows
+// the stored source-mapping rule instead. That keeps canonical source ids such
+// as a MyCase "matters:<MyCase ID>", the same id the persistent matter
+// mapping stores and looks up.
+func referenceToken(entity, id string) bool {
+	switch entity {
+	case entityFiles, entityVersions, entityRenditions, entityLinks:
+		return safeToken(id)
+	}
+	return identityToken(id)
 }
 
 func reasonToken(value string) bool {
