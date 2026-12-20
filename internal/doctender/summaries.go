@@ -17,7 +17,7 @@ type FileSummary struct {
 
 // Summaries reads the newest Doc Tender summary of each file p may read, for the
 // popup on every file link and for agents. Each file goes through the files service
-// as p, so a matter wall, a role or attorney-only hides it exactly as it hides the
+// as p, so a role, client scope or attorney-only hides it exactly as it hides the
 // file: a file p can't read, and a file with no summary yet, is simply left out. Only
 // firm staff read summaries; anyone else gets none.
 func (s *Service) Summaries(ctx context.Context, p domain.Principal, ids []domain.ID) ([]FileSummary, error) {

@@ -10,8 +10,8 @@ import (
 )
 
 // TestPLNCoretestPlanFixtures runs the payment plan fixtures the client portal suite uses:
-// offer, the client's read, authorize, one installment recorded by the plan check, and the
-// walls that keep another client and staff outside a wall away from a plan.
+// offer, the client's read, authorize, one installment recorded by the plan check, another
+// client kept away from a plan, and staff reading every plan.
 func TestPLNCoretestPlanFixtures(t *testing.T) {
 	c := coretest.New(t)
 	c.EnablePaymentPlans()
@@ -54,8 +54,7 @@ func TestPLNCoretestPlanFixtures(t *testing.T) {
 	if r := c.Client.Do("GET", "/api/v1/payment-plans/"+other.ID, nil); r.Code != http.StatusNotFound {
 		t.Fatalf("client read another client's plan: %d", r.Code)
 	}
-	c.Wall(matter, c.Attorney)
-	if r := c.Staff.Do("GET", "/api/v1/payment-plans/"+other.ID, nil); r.Code != http.StatusNotFound {
-		t.Fatalf("staff outside the wall read the plan: %d", r.Code)
+	if r := c.Staff.Do("GET", "/api/v1/payment-plans/"+other.ID, nil); r.Code != http.StatusOK {
+		t.Fatalf("staff read the plan: %d %s", r.Code, r.Body)
 	}
 }

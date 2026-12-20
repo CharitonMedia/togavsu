@@ -40,7 +40,7 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 	id := portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1"}
 	body := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", "application/pdf", portableBody)
 	rejected := importRequest(body, string(e.OpenMatter()), string(folder.ID), id, "Letter.pdf")
-	rejected.Mappings.Matters = append(rejected.Mappings.Matters, portabledocuments.Mapping{SourceID: "matter-1", DestinationID: string(e.WalledMatter())})
+	rejected.Mappings.Matters = append(rejected.Mappings.Matters, portabledocuments.Mapping{SourceID: "matter-1", DestinationID: string(e.SecondMatter())})
 	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), rejected); !errors.Is(err, portabledocuments.ErrRejected) {
 		t.Fatalf("contradictory mapping: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestPortableOriginalAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := e.Service().CreateFolder(ctx, e.Staff(), e.WalledMatter(), "Elsewhere", 0)
+	missingMatter, err := domain.NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,13 +163,13 @@ func TestPortableOriginalAccess(t *testing.T) {
 		folder domain.ID
 		code   string
 	}{
-		{name: "outsider", caller: e.Outsider(), matter: e.WalledMatter(), folder: other.ID, code: "not_found"},
+		{name: "missing matter", caller: e.SecondStaff(), matter: missingMatter, folder: folder.ID, code: "not_found"},
 		{name: "client", caller: e.Client(), matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
 		{name: "accountant", caller: e.Accountant(), matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
 		{name: "module", caller: domain.Principal{UserID: e.Staff().UserID, Roles: e.Staff().Roles, Source: domain.SourceModule, ModuleID: "synthetic-module"}, matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
 		{name: "public", caller: domain.Principal{UserID: e.Staff().UserID, Roles: e.Staff().Roles, Source: domain.SourceUI, PublicWorkflowID: "public-step"}, matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
 		{name: "system", caller: domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceSystem}, matter: e.OpenMatter(), folder: folder.ID, code: "forbidden"},
-		{name: "wrong folder", caller: e.Staff(), matter: e.WalledMatter(), folder: folder.ID, code: "validation"},
+		{name: "wrong folder", caller: e.Staff(), matter: e.SecondMatter(), folder: folder.ID, code: "validation"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

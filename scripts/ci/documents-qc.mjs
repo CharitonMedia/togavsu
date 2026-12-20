@@ -91,8 +91,8 @@ try {
         const download = fs.readFileSync(file);
         if (downloadFormat === "csv") {
           const csv = download.toString("utf8");
-          if (!csv.startsWith("id,kind,full_name,") || !csv.includes("Visible CSV Fixture") || csv.includes("Walled CSV Fixture")) {
-            throw new Error("Contacts CSV is missing the visible fixture or includes the walled fixture");
+          if (!csv.startsWith("id,kind,full_name,") || !csv.includes("Visible CSV Fixture")) {
+            throw new Error("Contacts CSV is missing the exported contact fixture");
           }
         } else if (!download.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
           throw new Error("Contacts ZIP is missing the ZIP file header");

@@ -31,7 +31,7 @@ func (f *fx) clientUser(contact domain.ID) domain.Principal {
 func TestClientRefusedInvoiceHistory(t *testing.T) {
 	f := newFx(t)
 	a := newAPI(t, f)
-	m, contact := f.matter("History wall", "hourly", 0, 0)
+	m, contact := f.matter("History matter", "hourly", 0, 0)
 	cl := f.clientUser(contact)
 	a.who[cl.UserID] = cl
 	f.logTime(f.attorney, m.ID, "2026-06-01", 10, nil)

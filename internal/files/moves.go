@@ -69,8 +69,11 @@ func (s *Service) StartMove(ctx context.Context, p domain.Principal, in MoveRequ
 	case "all":
 		in.MatterID = ""
 	case "matter":
-		if _, err := s.dir.Matter(ctx, in.MatterID); err != nil {
+		if in.MatterID.IsZero() {
 			return MoveView{}, domain.Invalid("matter_id", "a matter move needs an existing matter")
+		}
+		if _, err := s.policy.Matters.View(ctx, p, in.MatterID); err != nil {
+			return MoveView{}, err
 		}
 	default:
 		return MoveView{}, domain.Invalid("scope", "scope is all or matter")
@@ -384,6 +387,11 @@ func (s *Service) ConfirmMove(ctx context.Context, p domain.Principal, id domain
 	}
 	if m.Status != "checked" {
 		return MoveView{}, domain.Conflict("a move is confirmed only after every file checks out on the new backend")
+	}
+	if m.Scope == "matter" {
+		if _, err := s.policy.Matters.View(ctx, p, m.MatterID); err != nil {
+			return MoveView{}, err
+		}
 	}
 	items, err := s.st.moveItems(ctx, id)
 	if err != nil {

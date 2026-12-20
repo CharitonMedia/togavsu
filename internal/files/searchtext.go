@@ -28,8 +28,8 @@ import (
 // files have no search text, or search text from a copy that is no longer their newest,
 // and reads the bytes and writes the row for those files only; a file whose search text
 // already matches is never read again. A purged file keeps no search text, as Purge
-// leaves none. Files under a matter wall are rebuilt like any other file, as
-// AddRendition writes their search text: the wall is applied when a search lists files.
+// leaves none. Access is applied when a search lists files, not when search text is
+// written.
 
 // SearchRebuild counts what RebuildSearchText changed.
 type SearchRebuild struct {

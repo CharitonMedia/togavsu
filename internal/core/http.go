@@ -513,7 +513,7 @@ func shared(err error) error {
 }
 
 // principal is the hook practice and every core route use. Services check roles,
-// walls and attorney-only redaction against it.
+// client scope and attorney-only redaction against it.
 // A module's call carrying a context token runs as the viewer (delegate). A module
 // token with no context token is the service principal (CORE-01), audited as source
 // service, and only reaches operations marked for it.
@@ -564,7 +564,7 @@ func (a *App) principal(r *http.Request) (domain.Principal, error) {
 			return p, err
 		}
 		// CORE-30: non-books service calls need a staff role so Decide allows them; UserID
-		// stays zero so the principal is on no wall (walled matters stay omitted / not_found).
+		// stays zero.
 		a.elevateServiceStaff(&p, r)
 		// CORE-01: every service call writes an audit row (module, operation, source service),
 		// including reads that would otherwise leave no write-side audit.
@@ -1206,8 +1206,8 @@ func settingErr(err error) error {
 }
 
 // auditJSON serves the shared ledger to an admin. Each row then keeps its record's
-// practice read scope: a row about a matter behind a wall the caller is not on is
-// dropped, and attorney-only values are redacted, exactly as matter history does.
+// practice read scope: attorney-only values are redacted, exactly as matter history
+// does.
 func (a *App) auditJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := a.admin(r)
 	if err != nil {

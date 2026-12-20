@@ -785,8 +785,8 @@ func carryRunning(st CarryState, keys map[string]bool) bool {
 // mirror rows no bring-back takes; a skipped item's history and mirror rows stay too,
 // named or all. The job runs on after this returns.
 //
-// Carry-over is admin-only, and an admin is never walled off from a matter, so no
-// matter wall limits what a bring-back writes.
+// Carry-over is admin-only, and an admin reaches every matter, so no matter limits
+// what a bring-back writes.
 func (c *Carryover) BringBack(ctx context.Context, id string, keys, skip []string, all, force bool, by string) (CarryJob, error) {
 	return c.bringBackKeyed(ctx, id, keys, skip, all, force, by, "")
 }

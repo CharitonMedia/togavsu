@@ -39,8 +39,7 @@ const (
 	qcJobB     = "job-20261204T090000Z-00000000000000b3"
 
 	// Items of qcSetA. qcKeyFile needs qcKeyVersion (a file and its new version);
-	// qcKeyWalled is on a matter walled from the admin, who still sees and acts on it:
-	// carry-over applies no matter walls.
+	// qcKeyThird is on a third matter, which the admin sees and acts on like the rest.
 	qcKeyTime    = "a0000000000000000000000000000001"
 	qcKeyNote    = "a0000000000000000000000000000002"
 	qcKeyFile    = "a0000000000000000000000000000003"
@@ -49,7 +48,7 @@ const (
 	qcKeySignoff = "a0000000000000000000000000000006"
 	qcKeySetting = "a0000000000000000000000000000007"
 	qcKeyModule  = "a0000000000000000000000000000008"
-	qcKeyWalled  = "a0000000000000000000000000000009"
+	qcKeyThird   = "a0000000000000000000000000000009"
 	// Items of qcSetB.
 	qcKeyDeadline = "b0000000000000000000000000000001"
 	qcKeyPhone    = "b0000000000000000000000000000002"
@@ -88,9 +87,8 @@ func newQCSupervisor() *qcSupervisor {
 	return &qcSupervisor{sets: []*qcCarrySet{a, b}}
 }
 
-// setMatters fills in the matters the items are on: open and other with no wall, and
-// walled with a wall the admin is outside.
-func (f *qcSupervisor) setMatters(open, other, walled string) {
+// setMatters fills in the three matters the items are on.
+func (f *qcSupervisor) setMatters(open, other, third string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sets[0].items = []*qcCarryItem{
@@ -104,7 +102,7 @@ func (f *qcSupervisor) setMatters(open, other, walled string) {
 		{Key: qcKeySetting, Table: "core.settings", Op: "changed", Status: "pending"},
 		{Key: qcKeyModule, Table: "intake.intake_forms", Op: "added", Status: "waiting",
 			Reason: "This version has no intake.intake_forms table yet. The record waits for an update that adds it."},
-		{Key: qcKeyWalled, Table: "core.billing_records", Kind: "expense", Matter: walled, Op: "added", Status: "pending"},
+		{Key: qcKeyThird, Table: "core.billing_records", Kind: "expense", Matter: third, Op: "added", Status: "pending"},
 	}
 	done := map[string]any{"state": "applied", "at": "2026-12-04T09:01:00Z", "job": qcJobB}
 	f.sets[1].items = []*qcCarryItem{
@@ -385,7 +383,7 @@ func (f *qcSupervisor) write(w http.ResponseWriter, r *http.Request) (qcCarryWri
 type carryQC struct {
 	e                   *env
 	sup                 *qcSupervisor
-	open, other, walled string
+	open, other, third  string
 	openName, otherName string
 }
 
@@ -405,10 +403,9 @@ func newCarryQC(t *testing.T) *carryQC {
 	var openNumber, otherNumber string
 	q.open, openNumber, _ = e.matter("Estate of Fenwick", nil)
 	q.other, otherNumber, _ = e.matter("Guardianship of Ostrow", nil)
-	q.walled, _, _ = e.matter("Walled Trust of Pell", nil)
-	e.wall(q.walled, e.atty.id)
+	q.third, _, _ = e.matter("Trust of Pell", nil)
 	q.openName, q.otherName = openNumber+" · Estate of Fenwick", otherNumber+" · Guardianship of Ostrow"
-	sup.setMatters(q.open, q.other, q.walled)
+	sup.setMatters(q.open, q.other, q.third)
 	return q
 }
 
@@ -438,9 +435,9 @@ func (q *carryQC) checkFlows(t *testing.T) {
 	if got := items(bodies[1]); !reflect.DeepEqual(got, []string{qcKeyFile, qcKeyVersion}) || bodies[1]["by"] != q.e.admin.id || bodies[1]["all"] != false || bodies[1]["force"] != false {
 		t.Fatalf("bring-back body: %v", bodies[1])
 	}
-	// Carry-over applies no matter walls, so no write carries a wall guard.
+	// No write carries a guard.
 	for _, b := range bodies {
-		for _, k := range []string{"expect", "expect_walls", "skip"} {
+		for _, k := range []string{"expect", "skip"} {
 			if _, ok := b[k]; ok {
 				t.Fatalf("a write carried %s: %v", k, b)
 			}
@@ -460,8 +457,8 @@ func qcCarryPages() []qcPage {
 	return []qcPage{
 		{Name: "admin-carryover-01-pending", Role: "admin", Path: "/admin?tab=backups", Full: true,
 			Texts: []string{"Work saved after a restore", "Bring back all (7)", "Leave out all", "Bring back with 1 more",
-				"Estate of Fenwick", "Guardianship of Ostrow", "Walled Trust of Pell", "Not part of a matter", "Changed again since the restore", "Waiting for an update"},
-			Absent: []string{"walled from you", "The supervisor didn't answer"}},
+				"Estate of Fenwick", "Guardianship of Ostrow", "Trust of Pell", "Not part of a matter", "Changed again since the restore", "Waiting for an update"},
+			Absent: []string{"The supervisor didn't answer"}},
 		{Name: "admin-carryover-02-leave-out-bring-back", Role: "admin", Path: "/admin?tab=backups", Full: true,
 			Steps: []qcStep{
 				{Name: "left-out", Click: row(qcKeyNote, "carry-leave-out"), Texts: []string{"Left out. Nothing was deleted", "Undo leave out"}},
@@ -527,7 +524,7 @@ func TestQCCarryover(t *testing.T) {
 	}
 	pending := qcCarryPages()[0]
 	body := page()
-	has(body, append(pending.Texts, q.openName, q.otherName, `id="carry-`+qcKeyNote+`"`, `id="carry-`+qcKeyFile+`"`, `id="carry-`+qcKeyWalled+`"`), pending.Absent)
+	has(body, append(pending.Texts, q.openName, q.otherName, `id="carry-`+qcKeyNote+`"`, `id="carry-`+qcKeyFile+`"`, `id="carry-`+qcKeyThird+`"`), pending.Absent)
 	// The file's Bring back form carries the version it needs.
 	row := body[strings.Index(body, `id="carry-`+qcKeyFile+`"`):]
 	row = row[:strings.Index(row, "</tr>")]

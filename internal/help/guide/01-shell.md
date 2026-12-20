@@ -2,7 +2,7 @@
 
 ## Home screen {#home}
 <!-- template: dashboard/home.html | path: /, /home | where: Sidebar > Home | keywords: widgets, layout, edit layout, save as, reset, default layout, page setups, named setups -->
-Home is a grid of widgets, 12 columns wide. A widget shows only what your role can read. A matter you're walled off from never shows up here.
+Home is a grid of widgets, 12 columns wide. A widget shows only what your role can read.
 
 Click a widget's title to open its full page with the same filters. Upcoming deadlines, for example, opens the deadlines page. Click a row to open that record. To get back to Home from anywhere, click **Home** in the sidebar or the firm's short name at the top of it.
 
@@ -28,7 +28,7 @@ Press Ctrl-K (Cmd-K on a Mac) on any screen to jump to the search box in the hea
 
 The menu next to the box sets the scope: All, Matters, People, Invoices, or Files. All shows up to five hits from each scope by default; a single scope shows up to eight. An admin changes these numbers on Administrative > Lists and search.
 
-Matters match by name, number, or case number. People match by name, email, or phone, and invoices by number. Use the arrow keys to move through the hits, Enter to open one, and Escape to close the list. You won't see a hit from a matter you're walled off from, in any scope.
+Matters match by name, number, or case number. People match by name, email, or phone, and invoices by number. Use the arrow keys to move through the hits, Enter to open one, and Escape to close the list.
 
 **Customize** above the search box moves or hides the Search and Results panels; see the [Matter screen](/help/topics/practice-matter) topic for setups.
 

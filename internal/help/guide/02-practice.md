@@ -2,7 +2,7 @@
 
 ## Matters {#practice-matters}
 <!-- template: practice/matters.html | path: /practice/matters | where: Sidebar > Matters | keywords: create matter, status, open matters, list -->
-Every matter you can see gets a row on Sidebar > Matters with its number, name, and status. A walled matter shows up only for people inside the wall. Click a matter's number to open it, or click **New matter** above the list to start one. **Next page** shows more. The **Matters missing a case number** link at the bottom opens that worklist. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
+Every matter you can see gets a row on Sidebar > Matters with its number, name, and status. Every staff member, attorney, and admin sees every matter. Click a matter's number to open it, or click **New matter** above the list to start one. **Next page** shows more. The **Matters missing a case number** link at the bottom opens that worklist. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## New matter {#practice-matter-new}
 <!-- template: practice/matter_new.html | path: /practice/matters/new | where: Sidebar > Matters > New matter, or New in the top bar | keywords: create matter, open a matter, matter number -->
@@ -79,7 +79,7 @@ The firm's contact custom fields show under Details in the Identity panel, each 
 
 The Contact info panel lists emails, phones, and addresses. Click **Add email**, **Add phone**, or **Add address** to add one, and tick Primary to make it the main one. **Edit** changes a row and **Remove** takes it off. A removed row ends today and stays in the edit history. Changing the number, email, or address itself ends the old row today and starts a new one; the edit history keeps both. A change to only the label or the Primary tick edits the row in place.
 
-The Matters panel lists the matters where the contact is the client, then the ones where the contact has another role. To add the contact to a matter, open **Link to matter**, search for the matter by name or number, pick a role, and click **Link**. The list suggests your newest open matters. For an older one, type its full number or name. You won't see a matter you're walled off from.
+The Matters panel lists the matters where the contact is the client, then the ones where the contact has another role. To add the contact to a matter, open **Link to matter**, search for the matter by name or number, pick a role, and click **Link**. The list suggests your newest open matters. For an older one, type its full number or name.
 
 The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees a line saying only attorneys and admins can see or set it.
 
@@ -93,7 +93,7 @@ Use Communications > Notes to find a note on any matter or contact you can see. 
 <!-- template: practice/activity.html | path: /practice/activity | where: Activity > Activities Feed | keywords: recent activity, clients, staff, agents -->
 By default, the Activities Feed shows the last 30 days of activity across the firm, newest first. It's grouped under Today, Yesterday, Earlier this week, Earlier this month, and Earlier.
 
-The tabs at the top filter to All, Clients, Staff, or Agents, with a count on each. Click a staff member's name to see only that person's activity. Activity on a matter you're walled off from is left out of the list and the counts. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
+The tabs at the top filter to All, Clients, Staff, or Agents, with a count on each. Click a staff member's name to see only that person's activity. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## Practice search page {#practice-search}
 <!-- template: practice/search.html | path: /practice/search | where: Header > Search > full results | keywords: search results -->

@@ -545,7 +545,7 @@ SCHEMAS = _register(
                 "matters": {"type": "array", "items": _ref("PhoneLookupMatter")},
             },
             ["contact_id", "name", "phone_id", "matters"],
-            "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out.",
+            "A contact whose current phone number is the looked-up number, with the open and on-hold matters it is on.",
         ),
         "MatterLookupHit": _obj(
             {
@@ -617,7 +617,7 @@ SCHEMAS = _register(
                 "included": _ref("Included"),
             },
             ["number", "name", "practice_area_id", "status", "billing_type", "opened_on", "pro_bono", "zero_fee", "unchecked_conflicts", "archived", "custom_fields", "glance"],
-            "A matter as firm users see it. A client gets MatterClient instead. A caller off the wall never sees a walled matter.",
+            "A matter as firm users see it. A client gets MatterClient instead. Every staff member, attorney and admin sees every matter.",
         ),
         "MatterClient": _obj(
             {
@@ -732,14 +732,6 @@ SCHEMAS = _register(
                 "notes": {"type": "string"},
             },
             ["matter_id", "contact_id", "role"],
-        ),
-        "MatterWall": _obj(
-            {
-                "matter_id": _uuid(),
-                "user_ids": _arr(_uuid(), "Users allowed through the wall. Empty removes the wall."),
-            },
-            ["matter_id", "user_ids"],
-            "The full set of users on the wall, replacing the old one. Anyone left off loses the matter from lists, search, widgets, reports, and the API.",
         ),
         "MatterMarker": _meta(
             {
@@ -1171,7 +1163,7 @@ SCHEMAS = _register(
             "description": (
                 "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. "
                 "A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. "
-                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall except an admin."
+                "A date range needs no matter id and drafts only matters the caller may bill."
             ),
             "oneOf": [
                 _obj({"matter_id": _uuid()}, ["matter_id"], "Draft the named matter."),
@@ -1550,7 +1542,7 @@ SCHEMAS = _register(
             ],
         },
         "TrustFlag": {
-            "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active lead attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
+            "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active lead attorney, and each address in trust.flag_email_extra get an email. The email names the matter and its balances. Admins and the attorney also get an in-app notice.",
             "oneOf": [
                 _trust_flag_schema("matter", ["client_id", "matter_id"]),
                 _trust_flag_schema("client", ["client_id"]),
@@ -1982,12 +1974,12 @@ SCHEMAS = _register(
         ),
         "CalendarOccupancyBlock": _obj(
             {"starts_at":_dt(), "ends_at":_dt(), "all_day":{"type":"boolean"}}, ["starts_at", "ends_at", "all_day"],
-            "Firm-wide occupancy for a service call under calendar:read. An event on a walled matter counts only when it has no assigned attendee user; an inactive user doesn't count as assigned. Each block is an event that overlaps the requested interval and carries only starts_at, ends_at, and all_day.",
+            "Firm-wide occupancy for a service call under calendar:read. Each block is an event that overlaps the requested interval and carries only starts_at, ends_at, and all_day.",
         ),
         "CalendarBusyBlock": _obj(
             {"starts_at": _dt(), "ends_at": _dt(), "all_day": {"type": "boolean"}},
             ["starts_at", "ends_at", "all_day"],
-            "Occupancy only, walled events included. It carries no event, matter, attendee, or author ids or details.",
+            "Occupancy only. It carries no event, matter, attendee, or author ids or details.",
         ),
         "ProcessorPaymentWrite": _obj(
             {"intent_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"},
@@ -3088,7 +3080,7 @@ SCHEMAS = _register(
                 "responsible_attorney_user_id": _null(_uuid()),
             },
             ["id", "number", "name", "status", "client_contact_id", "responsible_attorney_user_id"],
-            "Matter as a module with books read access sees it. A walled matter returns not_found.",
+            "Matter as a module with books read access sees it. A missing matter returns not_found.",
         ),
         "BooksBillingAddress": _obj(
             {
@@ -3313,7 +3305,7 @@ SCHEMAS = _register(
                 ),
             },
             ["id", "title", "target", "page_path", "rows"],
-            "Widget payload. The title target carries the same filters as the rows. A walled matter never appears.",
+            "Widget payload. The title target carries the same filters as the rows.",
         ),
         "Notification": _meta(
             {
@@ -3442,7 +3434,7 @@ SCHEMAS = _register(
         "MailFilingGrantRequest": _obj(
             {
                 "match_token": {"type": "string", "minLength": 1},
-                "matter_id": _uuid("Must be in the match token and unwalled."),
+                "matter_id": _uuid("Must be in the match token."),
                 "message_key": {"type": "string", "minLength": 1},
             },
             ["match_token", "matter_id", "message_key"],
@@ -3494,7 +3486,7 @@ SCHEMAS = _register(
                     "minLength": 1,
                     "description": "Site path. A module token's link must start with /modules/{module_id}/ or /portal/{module_id}/.",
                 },
-                "matter_id": _uuid("Optional matter. Required for audience except admins. Wall drops excluded recipients."),
+                "matter_id": _uuid("Optional matter. Required for audience except admins. Recipients who can't read the matter are dropped."),
                 "user_id": _uuid("One active user. With matter_id the user must read the matter."),
                 "audience": _enum(
                     ["responsible_attorney", "matter_team", "admins", "admins_and_responsible_attorney"],
@@ -3519,7 +3511,7 @@ SCHEMAS = _register(
                 "notification_ids": _arr(_uuid()),
             },
             ["created", "notification_ids"],
-            "One notification row per resolved recipient after wall drops.",
+            "One notification row per resolved recipient.",
         ),
         "SearchHit": _obj(
             {
@@ -3565,7 +3557,7 @@ SCHEMAS = _register(
                 "badges": {
                     "type": "object",
                     "additionalProperties": {"type": "integer", "minimum": 0},
-                    "description": "Counts of records the viewer can read. Walled matters and unreadable attorney-only rows are excluded before the count.",
+                    "description": "Counts of records the viewer can read. Unreadable attorney-only rows are excluded before the count.",
                 },
                 "entries": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
                 "modules": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
@@ -3725,7 +3717,7 @@ SCHEMAS = _register(
                 "amount_cents": _null({"type": "integer", "description": "invoices.*: the invoice's balance due when the event was queued. payments.*: the amount of the installment or charge. In cents."}),
             },
             ["id", "type", "occurred_at", "actor_kind", "record_type", "record_id", "summary"],
-            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\nCore update 3 (CORE-41) adds invoices.sent (sent beside invoice.sent), invoices.due_soon (once a day for each open invoice due today or in the next 14 days), calendar.event_created, calendar.event_updated, and calendar.event_deleted (sent beside calendar_event.*), and the payments.* plan and autopay events. They need the same read scope as the record they name (invoices:read, calendar:read, payments:read) and follow the same wall rules. invoices.* and payments.* add invoice_id, plan_id, occurrence_id, autopay_id, payment_id, and amount_cents where they apply. None carries card or bank details. An event sent under a second name has its own id, so a module that subscribes to both names gets both.\n\n" + MODULE_SENDER_DESCRIPTION,
+            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\nCore update 3 (CORE-41) adds invoices.sent (sent beside invoice.sent), invoices.due_soon (once a day for each open invoice due today or in the next 14 days), calendar.event_created, calendar.event_updated, and calendar.event_deleted (sent beside calendar_event.*), and the payments.* plan and autopay events. They need the same read scope as the record they name (invoices:read, calendar:read, payments:read) and follow the same access rules. invoices.* and payments.* add invoice_id, plan_id, occurrence_id, autopay_id, payment_id, and amount_cents where they apply. None carries card or bank details. An event sent under a second name has its own id, so a module that subscribes to both names gets both.\n\n" + MODULE_SENDER_DESCRIPTION,
         ),
         "Backup": _meta(
             {
@@ -3872,7 +3864,7 @@ SCHEMAS = _register(
                 "record_id": {"type": "string"},
                 "matter_id": {"type": "string", "description": "The matter the record belongs to: read from the record, or from the records it belongs to (a file version's file, an invoice line's invoice)."},
                 "matter_from": {"type": "string", "description": "A second matter the record touches: the matter it had before staff moved it, or the other matter a link joins."},
-                "matter_name": {"type": "string", "description": "That matter's name, when it is in the database now, walled or not. A matter added after the backup has none until it is brought back."},
+                "matter_name": {"type": "string", "description": "That matter's name, when it is in the database now. A matter added after the backup has none until it is brought back."},
                 "matter_number": {"type": "string", "description": "That matter's number, with matter_name."},
                 "label": {"type": "string", "description": "Plain noun for the record, such as time entry, trust sign-off or matter."},
                 "op": _enum(["added", "changed", "deleted"], "What staff did to the record after the backup."),
@@ -3906,7 +3898,7 @@ SCHEMAS = _register(
                 "problem": {"type": "string", "description": "Why an unreadable list couldn't be opened, in one sentence."},
             },
             ["id", "restore_id", "backup_id", "safety_backup_id", "created_at", "counts", "history"],
-            "Work saved after a restored backup. A restore collects every record that differs from the backup before Togavsu starts again. Nothing removes the list but deleteCarryover. Carry-over is admin-only and applies no matter walls: the list shows and brings back the work on every matter, walled ones included.",
+            "Work saved after a restored backup. A restore collects every record that differs from the backup before Togavsu starts again. Nothing removes the list but deleteCarryover. Carry-over is admin-only: the list shows and brings back the work on every matter.",
         ),
         "CarryoverBringBack": _obj(
             {
@@ -5007,7 +4999,7 @@ QUERY = {
         "description": "Up to 100 user ids. When set, only those users are returned.",
     },
     "origin": _query("origin", _enum(["togavsu", "external"]), "Event origin filter. external returns events that came in from an outside calendar."),
-    "view": _query("view", _enum(["day", "week", "month", "busy", "occupancy"]), "Calendar view. busy returns occupancy only, across matter walls. It requires user_id, from_time, and to_time and refuses the matter_id and kind filters."),
+    "view": _query("view", _enum(["day", "week", "month", "busy", "occupancy"]), "Calendar view. busy returns occupancy only. It requires user_id, from_time, and to_time and refuses the matter_id and kind filters."),
     "disposition": _query("disposition", _enum(["inline", "attachment"]), "Download disposition."),
     "confirm": _query("confirm", {"type": "boolean"}, "Must be true to download a quarantined version."),
     "confirm_quarantine": _query("confirm_quarantine", {"type": "boolean"}, "Must be true to download a quarantined file. Omitted or false returns quarantine_confirmation_required with no bytes."),
@@ -5167,7 +5159,7 @@ COMPONENTS["responses"] = {
     "Unauthorized": {"description": "Missing or invalid authentication.", "content": _PROBLEM_CONTENT},
     "Forbidden": {"description": "Signed in, but the role or scope doesn't allow this.", "content": _PROBLEM_CONTENT},
     "NotFound": {
-        "description": "The record is missing or a matter wall hides it. The body is the same either way.",
+        "description": "The record is missing, or the caller's role or client scope doesn't reach it. The body is the same either way.",
         "content": _PROBLEM_CONTENT,
     },
     "Conflict": {"description": "The write conflicts with the record's current state, or an Idempotency-Key was reused with a different body.", "content": _PROBLEM_CONTENT},

@@ -32,19 +32,19 @@ func get(t *testing.T, srv string, user domain.Principal, path string) (int, str
 }
 
 // AC-011 (calendar half): clicking the upcoming deadlines widget opens the deadlines
-// page with the same date range; clicking one deadline opens it; a staff user's click
-// never reaches a walled matter. The module-widget and manifest clauses belong to the
+// page with the same date range; clicking one deadline opens it; a staff user reaches
+// another attorney's matter deadline the same way. The module-widget and manifest clauses belong to the
 // modules task.
 func TestAC011UpcomingDeadlinesClickThrough(t *testing.T) {
 	f := newFixture(t)
 	open := f.matter("Rivera v. Acme")
-	secret := f.walled("Sealed guardianship")
+	second := f.matter("Guardianship")
 	// Today is 2026-11-10 in Chicago. The default window is today through +7 days.
 	inRange := f.deadline(f.staff, DeadlineInput{MatterID: open.ID, Title: "Answer due", DueOn: "2026-11-13", ResponsibleUserID: f.attorney.UserID})
 	overdue := f.deadline(f.staff, DeadlineInput{MatterID: open.ID, Title: "Disclosures late", DueOn: "2026-11-05", ResponsibleUserID: f.attorney.UserID})
 	later := f.deadline(f.staff, DeadlineInput{MatterID: open.ID, Title: "Pretrial brief", DueOn: "2026-12-20", ResponsibleUserID: f.attorney.UserID})
 	done := f.deadline(f.staff, DeadlineInput{MatterID: open.ID, Title: "Filed already", DueOn: "2026-11-12", ResponsibleUserID: f.attorney.UserID, Status: StatusDone})
-	hidden := f.deadline(f.attorney, DeadlineInput{MatterID: secret.ID, Title: "Sealed report", DueOn: "2026-11-12", ResponsibleUserID: f.attorney.UserID})
+	other := f.deadline(f.attorney, DeadlineInput{MatterID: second.ID, Title: "Guardianship report", DueOn: "2026-11-12", ResponsibleUserID: f.attorney.UserID})
 
 	srv := f.server()
 	status, body := get(t, srv.URL, f.staff, "/api/v1/widgets/upcoming-deadlines")
@@ -68,11 +68,8 @@ func TestAC011UpcomingDeadlinesClickThrough(t *testing.T) {
 			t.Fatalf("row target %q", row.TargetPath)
 		}
 	}
-	if !ids[string(inRange.ID)] || !ids[string(overdue.ID)] || ids[string(later.ID)] || ids[string(done.ID)] || ids[string(hidden.ID)] {
+	if !ids[string(inRange.ID)] || !ids[string(overdue.ID)] || ids[string(later.ID)] || ids[string(done.ID)] || !ids[string(other.ID)] {
 		t.Fatalf("widget rows wrong: %v", ids)
-	}
-	if strings.Contains(body, "Sealed") {
-		t.Fatal("widget leaked the walled deadline")
 	}
 
 	// The title click: the page with exactly the widget's query lists the same rows.
@@ -90,7 +87,7 @@ func TestAC011UpcomingDeadlinesClickThrough(t *testing.T) {
 			t.Fatalf("page lacks widget row %s", row.Title)
 		}
 	}
-	if strings.Contains(page, string(later.ID)) || strings.Contains(page, string(hidden.ID)) || strings.Contains(page, "Sealed") {
+	if strings.Contains(page, string(later.ID)) {
 		t.Fatal("page shows a row the widget did not")
 	}
 	if !strings.Contains(page, `value="2026-11-10"`) || !strings.Contains(page, `value="2026-11-17"`) {
@@ -121,19 +118,13 @@ func TestAC011UpcomingDeadlinesClickThrough(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(one, "<h1>") {
 		t.Fatalf("row click: %d", status)
 	}
-	// A staff user who follows a walled deadline's link gets not found, by page and API.
-	for _, path := range []string{"/calendar/deadlines/" + string(hidden.ID), "/api/v1/deadlines/" + string(hidden.ID)} {
-		status, body := get(t, srv.URL, f.staff, path)
-		if status != http.StatusNotFound || strings.Contains(body, "Sealed") {
-			t.Fatalf("%s for staff: %d", path, status)
+	// Staff, admin and attorney all open the attorney's deadline, by page and API.
+	for _, p := range []domain.Principal{f.staff, f.admin, f.attorney} {
+		for _, path := range []string{"/calendar/deadlines/" + string(other.ID), "/api/v1/deadlines/" + string(other.ID)} {
+			if status, _ := get(t, srv.URL, p, path); status != http.StatusOK {
+				t.Fatalf("%s for %v: %d", path, p.Roles, status)
+			}
 		}
-	}
-	// No wall keeps out a signed-in admin; the attorney on the wall sees it too.
-	if status, _ := get(t, srv.URL, f.admin, "/calendar/deadlines/"+string(hidden.ID)); status != http.StatusOK {
-		t.Fatalf("admin off the wall: %d", status)
-	}
-	if status, _ := get(t, srv.URL, f.attorney, "/calendar/deadlines/"+string(hidden.ID)); status != http.StatusOK {
-		t.Fatalf("attorney on the wall: %d", status)
 	}
 	// An explicit widget range is carried through to the target unchanged.
 	_, body = get(t, srv.URL, f.staff, "/api/v1/widgets/upcoming-deadlines?from_date=2026-12-01&to_date=2026-12-31")
@@ -185,9 +176,9 @@ func TestAC027AvailableDates(t *testing.T) {
 	f.event(f.staff, EventInput{Title: "Client lunch", Kind: KindClientMeeting, StartsAt: at(t, "2026-11-20 12:00"), EndsAt: at(t, "2026-11-20 13:00"), Attendees: []domain.ID{ada}})
 	f.event(f.staff, EventInput{Title: "Other lawyer's trial", Kind: KindCourtDate, StartsAt: at(t, "2026-11-16 09:00"), EndsAt: at(t, "2026-11-16 17:00"), Attendees: []domain.ID{f.other.UserID}})
 	f.event(f.staff, EventInput{Title: "Afternoon docket", Kind: KindCourtDate, StartsAt: at(t, "2026-11-23 13:30"), EndsAt: at(t, "2026-11-23 15:00"), Attendees: []domain.ID{ada}})
-	// A court date on a walled matter still makes the attorney busy for a staff caller.
-	secret := f.walled("Sealed adoption")
-	f.event(f.attorney, EventInput{Title: "Sealed hearing", Kind: KindCourtDate, MatterID: secret.ID, StartsAt: at(t, "2026-11-24 09:00"), EndsAt: at(t, "2026-11-24 16:00"), Attendees: []domain.ID{ada}})
+	// A court date on another matter makes the attorney busy for a staff caller.
+	adoption := f.matter("Adoption")
+	f.event(f.attorney, EventInput{Title: "Adoption hearing", Kind: KindCourtDate, MatterID: adoption.ID, StartsAt: at(t, "2026-11-24 09:00"), EndsAt: at(t, "2026-11-24 16:00"), Attendees: []domain.ID{ada}})
 
 	m := f.matter("Rivera dissolution")
 	court, caseNo, pos := "Circuit Court of Boone County, Missouri", "26BA-DR01234", "Petitioner"
@@ -229,7 +220,7 @@ func TestAC027AvailableDates(t *testing.T) {
 			t.Fatalf("pleading lacks %q:\n%s", s, res.Pleading)
 		}
 	}
-	for _, s := range []string{"Tuesday, November 17", "Saturday", "Sunday", "Sealed"} {
+	for _, s := range []string{"Tuesday, November 17", "Saturday", "Sunday", "Adoption hearing"} {
 		if strings.Contains(res.Pleading, s) || strings.Contains(res.Letter, s) {
 			t.Fatalf("output lists %q", s)
 		}
@@ -302,7 +293,7 @@ func TestAC027AvailableDates(t *testing.T) {
 func TestAvailableDatesFailures(t *testing.T) {
 	f := newFixture(t)
 	ada := f.attorney.UserID
-	secret := f.walled("Sealed adoption")
+	adoption := f.matter("Adoption")
 	cases := []struct {
 		name string
 		p    domain.Principal
@@ -316,7 +307,6 @@ func TestAvailableDatesFailures(t *testing.T) {
 		{"unknown user", f.staff, AvailableRequest{UserID: tid(999), StartDate: "2026-11-16"}, domain.CodeValidation},
 		{"not an attorney", f.staff, AvailableRequest{UserID: f.staff.UserID, StartDate: "2026-11-16"}, domain.CodeValidation},
 		{"bad side", f.staff, AvailableRequest{UserID: ada, StartDate: "2026-11-16", FirmSide: "middle"}, domain.CodeValidation},
-		{"walled matter for staff", f.staff, AvailableRequest{UserID: ada, StartDate: "2026-11-16", MatterID: secret.ID}, domain.CodeNotFound},
 		{"accountant", f.accountant, AvailableRequest{UserID: ada, StartDate: "2026-11-16"}, domain.CodeForbidden},
 		{"client", f.client, AvailableRequest{UserID: ada, StartDate: "2026-11-16"}, domain.CodeForbidden},
 		{"signed out", domain.Principal{}, AvailableRequest{UserID: ada, StartDate: "2026-11-16"}, domain.CodeUnauthenticated},
@@ -326,9 +316,11 @@ func TestAvailableDatesFailures(t *testing.T) {
 			t.Errorf("%s: got %v, want %s", c.name, err, c.code)
 		}
 	}
-	// The attorney on the wall can fill from that matter.
-	if _, err := f.svc.AvailableDates(f.ctx, f.attorney, AvailableRequest{UserID: ada, StartDate: "2026-11-16", MatterID: secret.ID}); err != nil {
-		t.Fatal(err)
+	// Staff and the attorney both fill from any matter.
+	for _, p := range []domain.Principal{f.staff, f.attorney} {
+		if _, err := f.svc.AvailableDates(f.ctx, p, AvailableRequest{UserID: ada, StartDate: "2026-11-16", MatterID: adoption.ID}); err != nil {
+			t.Fatalf("%v: %v", p.Roles, err)
+		}
 	}
 	// No events at all: every weekday is free, weekends never listed.
 	res, err := f.svc.AvailableDates(f.ctx, f.staff, AvailableRequest{UserID: ada, StartDate: "2026-11-20", EndDate: "2026-11-23"})

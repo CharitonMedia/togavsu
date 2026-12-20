@@ -820,7 +820,7 @@ const fieldErrorFallback = "That change wasn't saved. Check the value and try ag
 
 // fieldRefused answers a Details field save that failed. A refusal the person can fix goes
 // back to the matter page with the field open and its plain message beside it. A role
-// refusal gets the not-allowed page; a missing or walled matter, a post that names no
+// refusal gets the not-allowed page; a missing or unreadable matter, a post that names no
 // Details field and a server error keep their plain answers.
 func (h *Handler) fieldRefused(w http.ResponseWriter, r *http.Request, id domain.ID, key string, err error) {
 	var api *domain.APIError

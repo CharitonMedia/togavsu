@@ -8,10 +8,10 @@ import (
 )
 
 // PracticeMatters reads matters through the practice service, so the calendar gets
-// practice's wall and role answer for every matter it touches.
+// practice's role and client-scope answer for every matter it touches.
 type PracticeMatters struct{ Svc *practice.Service }
 
-// Matter returns the matter as p sees it; a walled or missing matter is not_found.
+// Matter returns the matter as p sees it; a missing or unreadable matter is not_found.
 func (m PracticeMatters) Matter(ctx context.Context, p domain.Principal, id domain.ID) (MatterInfo, error) {
 	view, err := m.Svc.GetMatter(ctx, p, id)
 	if err != nil {
@@ -33,7 +33,7 @@ func (m PracticeMatters) Matter(ctx context.Context, p domain.Principal, id doma
 	return info, nil
 }
 
-// Search runs practice matter search as p, so walls and the minimum query length
+// Search runs practice matter search as p, so access and the minimum query length
 // are practice's.
 func (m PracticeMatters) Search(ctx context.Context, p domain.Principal, query string) ([]MatterChoice, error) {
 	res, err := m.Svc.Search(ctx, p, query, practice.ScopeMatters)
@@ -51,7 +51,7 @@ func (m PracticeMatters) Search(ctx context.Context, p domain.Principal, query s
 	return out, nil
 }
 
-// MatterLists returns practice's matter picker lists for p, walls checked there.
+// MatterLists returns practice's matter picker lists for p, access checked there.
 func (m PracticeMatters) MatterLists(ctx context.Context, p domain.Principal) (practice.MatterLists, error) {
 	return m.Svc.PickerMatters(ctx, p)
 }

@@ -26,7 +26,7 @@ var notScreens = map[string]string{
 	"/payments/card/{module_id}":                      "standalone staff/public card popup; TestModuleCardAccessAndBrowser checks capability access and renders its form",
 	"/payments/card.js":                               "static core card capture script",
 	"/payments/module-card.js":                        "static modulekit card capture helper",
-	"/modules/{module_id}/contact-phone-items/{item}": "requires an installed module and phone; TestCoreUpdate2DReadsWallsMailSettingsAndPhone verifies the composed shell and sandbox",
+	"/modules/{module_id}/contact-phone-items/{item}": "requires an installed module and phone; TestCoreUpdate2DReadsRecordsMailSettingsAndPhone verifies the composed shell and sandbox",
 	"/{$}":            "the home screen, checked as /",
 	"/home":           "redirects to /",
 	"/trust":          "redirects to /trust/ledger",

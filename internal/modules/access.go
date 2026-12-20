@@ -50,9 +50,9 @@ type ContextToken struct {
 	AllowedOperations []string      `json:"allowed_operations"`
 }
 
-func (s *Service) policy() domain.Policy { return domain.Policy{Walls: s.d.Walls} }
+func (s *Service) policy() domain.Policy { return domain.Policy{Matters: s.d.Matters} }
 
-// canReadMatter is the service-layer matter check: walls, roles and client scope.
+// canReadMatter is the service-layer matter check: roles and client scope.
 func (s *Service) canReadMatter(ctx context.Context, p domain.Principal, matter domain.ID) (domain.Decision, error) {
 	return s.policy().Authorize(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead, ID: matter, MatterID: matter, SharedWithClient: true})
 }
@@ -176,7 +176,7 @@ func (s *Service) VerifyContext(ctx context.Context, token string) (ContextClaim
 
 // Delegate turns a module token's call that carries a context token into a call on
 // behalf of the viewer: the viewer's user and roles, source module, the module's id and
-// token. Walls, roles and attorney-only rules then apply exactly as for the viewer, and
+// token. Roles, client scope and attorney-only rules then apply exactly as for the viewer, and
 // the module's approved scopes still bound every route. A context token issued for
 // another module is refused.
 func (s *Service) Delegate(ctx context.Context, caller domain.Principal, contextToken string) (domain.Principal, error) {
@@ -287,7 +287,7 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 		if _, known := matters[id]; rr.matter != "" && !known {
 			continue
 		}
-		ref := domain.ResourceRef{Resource: rr.res, Action: domain.ActionRead, ID: id, MatterID: matters[id], SharedWithClient: true}
+		ref := domain.ResourceRef{Resource: rr.res, Action: domain.ActionRead, ID: id, MatterID: matters[id], SharedWithClient: record == "matter" || record == "invoice"}
 		if f, ok := flags[id]; ok {
 			// A file keeps its own attorney-only and client-sharing flags, as the files
 			// service reads them, so a view row keyed to a file the firm unshared or
@@ -300,11 +300,28 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 		if err != nil {
 			return nil, err
 		}
+		if dec.Allow && (record == "invoice" || record == "trust_entry") && p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) &&
+			!p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant) {
+			read := s.d.ReadInvoice
+			if record == "trust_entry" {
+				read = s.d.ReadClientTrustEntry
+			}
+			if read == nil {
+				continue
+			}
+			if err := read(ctx, p, id); err != nil {
+				var denied *domain.APIError
+				if errors.As(err, &denied) && (denied.Code == domain.CodeNotFound || denied.Code == domain.CodeForbidden) {
+					continue
+				}
+				return nil, err
+			}
+		}
 		if dec.Allow && record == "payment" && matters[id].IsZero() {
 			if s.d.PaymentRecordReadable == nil {
 				continue
 			}
-			// The billing service owns the contact-party wall rule. Never infer
+			// The billing service owns the contact-party rule. Never infer
 			// visibility from an empty matter on a contact-only receipt payment.
 			visible, err := s.d.PaymentRecordReadable(ctx, p, id)
 			if err != nil {
@@ -319,7 +336,7 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 		}
 	}
 	if record == "contact" {
-		return s.contactWalls(ctx, p, out)
+		return s.contactAccess(ctx, p, out)
 	}
 	return out, nil
 }
@@ -355,14 +372,14 @@ func (s *Service) fileFlags(ctx context.Context, record string, ids []domain.ID)
 }
 
 // ContactReader is the core contact service: GetContact fails for a contact p may not
-// see, such as one only on matters behind a wall p is outside.
+// see, such as a client user's contact outside their client scope.
 type ContactReader interface {
 	GetContact(ctx context.Context, p domain.Principal, id domain.ID) (domain.Contact, error)
 }
 
-// contactWalls applies the core contact rule to allowed contacts: a contact on matters is
+// contactAccess applies the core contact rule to allowed contacts: a contact on matters is
 // visible only through a matter p can read, as the core contact service decides.
-func (s *Service) contactWalls(ctx context.Context, p domain.Principal, out map[domain.ID]domain.Decision) (map[domain.ID]domain.Decision, error) {
+func (s *Service) contactAccess(ctx context.Context, p domain.Principal, out map[domain.ID]domain.Decision) (map[domain.ID]domain.Decision, error) {
 	for id := range out {
 		if s.d.Contacts == nil {
 			delete(out, id)
@@ -453,7 +470,7 @@ func plain(v any) any {
 }
 
 // Include answers include= on a core read or list endpoint (PRD 9.9): for each core
-// record id p can read, the named module rows. Walls, roles and attorney-only columns
+// record id p can read, the named module rows. Roles, client scope and attorney-only columns
 // apply through the core record the rows point to; rows of records p can't read are
 // never returned. A module caller may include its own extensions, and another module's
 // published views only with the views:{module}.{view}:read scope the admin approved.

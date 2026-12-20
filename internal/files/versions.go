@@ -402,7 +402,7 @@ func (s *Service) OpenRendition(ctx context.Context, p domain.Principal, fileID,
 }
 
 // MarkdownCopy returns the newest Markdown copy's text, for search, AI features and
-// modules reading through the API. It follows the file's walls like any read.
+// modules reading through the API. It follows the file's access rules like any read.
 func (s *Service) MarkdownCopy(ctx context.Context, p domain.Principal, fileID domain.ID) (RenditionView, []byte, error) {
 	f, err := s.loadFile(ctx, fileID)
 	if err != nil {
@@ -642,12 +642,12 @@ func (s *Service) resolveArchive(ctx context.Context, p domain.Principal, req Ar
 		if err != nil {
 			return nil, err
 		}
-		walls := map[domain.ID]domain.WallView{}
+		views := map[domain.ID]domain.MatterView{}
 		for _, f := range listed {
 			if f.PurgedAt != zero {
 				continue
 			}
-			d, err := s.decide(ctx, p, f, domain.ActionRead, walls)
+			d, err := s.decide(ctx, p, f, domain.ActionRead, views)
 			if err != nil {
 				return nil, err
 			}

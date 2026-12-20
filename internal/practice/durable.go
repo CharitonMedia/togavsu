@@ -103,7 +103,7 @@ func (m *Memory) adopt(f *Memory) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.contacts, m.addresses, m.emails, m.phones, m.tags = f.contacts, f.addresses, f.emails, f.phones, f.tags
-	m.matters, m.parties, m.walls, m.areas, m.counties = f.matters, f.parties, f.walls, f.areas, f.counties
+	m.matters, m.parties, m.areas, m.counties = f.matters, f.parties, f.areas, f.counties
 	m.referrals, m.notes, m.noteTags, m.conflicts, m.reviews = f.referrals, f.notes, f.noteTags, f.conflicts, f.reviews
 	m.invoices, m.trust, m.times, m.users = f.invoices, f.trust, f.times, f.users
 	m.audits, m.events = f.audits, f.events
@@ -158,8 +158,6 @@ func (m *Memory) restore(kind, id string, raw []byte) error {
 		return into(raw, m.matters)
 	case "party":
 		return into(raw, m.parties)
-	case "wall":
-		return into(raw, m.walls)
 	case "area":
 		return into(raw, m.areas)
 	case "county":
@@ -219,6 +217,10 @@ func (m *Memory) restore(kind, id string, raw []byte) error {
 		if !rec.Pending {
 			m.idem[id] = rec
 		}
+	case "wall":
+		// An old core can persist an obsolete wall row during the update.
+		// Ignore it on both initial load and reload.
+		return nil
 	default:
 		return fmt.Errorf("unknown kind")
 	}
@@ -355,8 +357,8 @@ func (d *Durable) Transact(ctx context.Context, service *Service, fn func(contex
 	private.seq = max(private.seq, d.seq)
 	local := *service
 	local.db = private
-	if _, ok := local.Policy.Walls.(wallSource); ok {
-		local.Policy.Walls = wallSource{&local}
+	if _, ok := local.Policy.Matters.(matterSource); ok {
+		local.Policy.Matters = matterSource{&local}
 	}
 	u := &unit{d: private}
 	if err := audit.WithTx(context.WithValue(ctx, unitKey{}, u), d.db, func(ctx context.Context) error {
@@ -555,21 +557,6 @@ func (d *Durable) InsertParty(ctx context.Context, row domain.MatterParty) error
 }
 func (d *Durable) UpdateParty(ctx context.Context, row domain.MatterParty) error {
 	return simple(ctx, d, func() error { return d.Memory.UpdateParty(ctx, row) }, put("party", row.ID, row))
-}
-
-func (d *Durable) ReplaceWalls(ctx context.Context, matter domain.ID, rows []domain.MatterWall) error {
-	var recs []record
-	return d.write(ctx, func() error {
-		for _, old := range d.Memory.Walls(matter) {
-			recs = append(recs, drop("wall", old.ID))
-		}
-		return d.Memory.ReplaceWalls(ctx, matter, rows)
-	}, func() []record {
-		for _, row := range rows {
-			recs = append(recs, put("wall", row.ID, row))
-		}
-		return recs
-	}, nil)
 }
 
 func (d *Durable) InsertArea(ctx context.Context, row domain.PracticeArea) error {

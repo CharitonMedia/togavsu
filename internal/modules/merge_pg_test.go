@@ -7,7 +7,6 @@ import (
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
 	"github.com/CharitonMedia/togavsu/internal/core"
-	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // AC-002 mergeMatter (PRD 9.9): the core's merge moves a module's rows onto the survivor
@@ -42,27 +41,21 @@ func TestPGMergeMatterRelinksModuleRows(t *testing.T) {
 		t.Fatal("a refused merge left an event or an archived row")
 	}
 
-	// Staff can't merge, and the attorney can't merge into a walled matter they are not on.
+	// Staff can't merge.
 	if _, err := e.app.Practice.MergeMatter(e.ctx, e.staff, e.open.ID, other.ID, relink); err == nil {
 		t.Fatal("staff merged matters")
 	}
-	// No wall keeps out a signed-in admin, so the refusal is shown with a second
-	// attorney who is off the wall.
-	outside := e.user("Otto Outside", "otto@example.test", domain.RoleAttorney)
-	if _, err := e.app.Practice.MergeMatter(e.ctx, outside, e.open.ID, e.walled.ID, relink); err == nil || !strings.Contains(err.Error(), "not") {
-		t.Fatalf("attorney off the wall merged into the walled matter: %v", err)
-	}
 
-	// The walled matter has no extension row, so merging open into it moves open's row.
-	res, err := e.app.Practice.MergeMatter(e.ctx, e.attorney, e.open.ID, e.walled.ID, relink)
+	// The other matter has no extension row, so merging open into it moves open's row.
+	res, err := e.app.Practice.MergeMatter(e.ctx, e.attorney, e.open.ID, e.other.ID, relink)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.ArchivedID != e.open.ID || res.SurvivorID != e.walled.ID || len(res.Relinked) != 1 ||
+	if res.ArchivedID != e.open.ID || res.SurvivorID != e.other.ID || len(res.Relinked) != 1 ||
 		res.Relinked[0].ModuleID != "matter-clock" || res.Relinked[0].Rows != 1 {
 		t.Fatalf("merge result: %+v", res)
 	}
-	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 1 {
+	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.other.ID)) != 1 {
 		t.Fatal("the module row did not move to the survivor")
 	}
 	if e.count(`SELECT COUNT(*) FROM core.matters WHERE id = $1 AND archived = 1`, string(e.open.ID)) != 1 {
@@ -90,7 +83,7 @@ func TestPGMergeSkipsDisabledModuleWithoutSourceRows(t *testing.T) {
 	}
 	relink := core.ModuleRelinker(e.svc.Schemas(), e.app.Pool)
 	source := e.matter("Unlinked source", e.open.PracticeAreaID)
-	if _, err := e.app.Practice.MergeMatter(e.ctx, e.attorney, e.open.ID, e.walled.ID, relink); err == nil || !strings.Contains(err.Error(), "matter-clock") {
+	if _, err := e.app.Practice.MergeMatter(e.ctx, e.attorney, e.open.ID, e.other.ID, relink); err == nil || !strings.Contains(err.Error(), "matter-clock") {
 		t.Fatalf("merge with a linked disabled module: %v", err)
 	}
 	got, err := e.app.Practice.MergeMatter(e.ctx, e.attorney, source.ID, e.open.ID, relink)

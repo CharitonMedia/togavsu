@@ -87,7 +87,7 @@ func TestPGRebuildFlagsCarriedOverBelowZero(t *testing.T) {
 	if !strings.Contains(m.reason, "matter balance") || !strings.Contains(m.reason, "after records were brought back from a backup") {
 		t.Fatalf("matter flag reason %q", m.reason)
 	}
-	if flags[1].reason != "client balance below zero after records were brought back from a backup" {
+	if flags[1].reason != "client balance -50.00 after records were brought back from a backup" {
 		t.Fatalf("client flag reason %q", flags[1].reason)
 	}
 	if names := strings.Join(e.events.names(), ","); names != "trust.flag_raised,trust.flag_raised,trust.flag_raised" {
@@ -233,6 +233,31 @@ func TestPGRebuildRetriesAFailedCheck(t *testing.T) {
 	e.rebuild()
 	if n := [2]int{e.count("trust_flags"), e.count("trust_balance_checks")}; n != [2]int{0, 1} {
 		t.Fatalf("flags, checks after a second failed raise %v", n)
+	}
+
+	// Firm ledger and account totals still include the entry while its practice
+	// record is missing.
+	for _, who := range []domain.Principal{e.admin, e.accountant} {
+		filter := EntryFilter{TrustAccountID: e.account}
+		if got, err := e.svc.Entry(e.ctx, who, carried); err != nil || got.ID != carried {
+			t.Fatalf("open carried-over row: %+v %v", got, err)
+		}
+		ledger, err := e.svc.Entries(e.ctx, who, filter)
+		if err != nil || len(ledger.Items) != 1 || ledger.Items[0].ID != carried {
+			t.Fatalf("carried-over ledger row missing: %+v %v", ledger, err)
+		}
+		balances, err := e.svc.Balances(e.ctx, who, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range balances {
+			if b.Scope == ScopeAccount && b.BalanceCents != -700 {
+				t.Fatalf("carried-over account total: %+v", b)
+			}
+		}
+		if len(balances) != 3 {
+			t.Fatalf("carried-over balance rows: %+v", balances)
+		}
 	}
 
 	// The cause is fixed; the ledger and the cache are unchanged.

@@ -46,7 +46,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{else if eq $id "users"}}
 {{if .Users}}<table class="users"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Roles</th><th>Active</th><th></th></tr></thead><tbody>
 {{range .Users}}<tr id="u-{{.User.ID}}"{{if not .User.Active}} class="inactive"{{end}}><td>{{.User.Name}}</td><td>{{.User.Email}}</td><td>{{.Phone}}</td><td>{{range $i, $r := .Roles}}{{if $i}}, {{end}}{{$r}}{{end}}</td><td>{{if .User.Active}}Yes{{else}}No{{end}}</td><td><a href="/admin/users/{{.User.ID}}">Edit</a></td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No users to show.</p>{{end}}
-<p class="muted">Click Edit on a row to change that user's roles, rate, bar number, linked contact, or matter walls, or to deactivate them.</p>
+<p class="muted">Click Edit on a row to change that user's roles, rate, bar number, or linked contact, or to deactivate them.</p>
 {{else if eq $id "add-user"}}
 <form method="post" action="/admin/users" class="form-grid" id="add-user"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="roles_sent" value="1">
   <label for="nu-name">Name</label><input id="nu-name" name="name" required maxlength="200" autocomplete="off">
@@ -100,7 +100,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{range .Calls}}<tr id="call-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{.Task}}</td><td>{{.Provider}}</td><td><code>{{.Model}}</code></td><td>{{.TokensIn}}</td><td>{{.TokensOut}}</td><td>{{if .FellBack}}Used the secondary provider{{else}}No{{end}}</td><td>{{.Requester}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="hint">No AI calls match.</p>{{end}}
 {{if .Older}}<p><a href="{{.Older}}">Older calls</a></p>{{end}}
-<p class="muted">No wall keeps an admin out, so calls on walled matters are listed too. The API has the same log at /api/v1/ai/calls.</p>
+<p class="muted">Calls on every matter are listed. The API has the same log at /api/v1/ai/calls.</p>
 {{end}}
 {{else if eq $id "help-sections"}}
 {{range .Help}}<div class="help-admin-section"><h3>{{.Title}} <span class="muted">order {{.SortOrder}}</span></h3>
@@ -254,7 +254,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{range .Tokens}}<tr id="t-{{.ID}}"><td>{{.Name}}</td><td>{{.Owner}}</td><td class="scopes">{{join .Scopes ", "}}</td><td>{{when .CreatedAt}}</td><td>{{if .Revoked}}Revoked{{else}}Active{{end}}</td>
 <td>{{if not .Revoked}}<form method="post" action="/admin/api-tokens/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Revoke</button></form>{{end}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="hint">No API tokens yet.</p>{{end}}
-<p class="muted">A token acts as its user, inside that user's role and walls, with only its scopes. A module gets its token when it's installed.</p>
+<p class="muted">A token acts as its user, inside that user's role, with only its scopes. A module gets its token when it's installed.</p>
 {{else if eq $id "issue-token"}}
 <form method="post" action="/admin/api-tokens" class="form-grid" id="issue-token"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <label for="tk-name">Name</label><input id="tk-name" name="name" required maxlength="200" placeholder="Research agent">
@@ -403,13 +403,6 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
   <label for="eu-contact">Linked contact id (client users)</label><input id="eu-contact" name="linked_contact_id" value="{{str $u.ContactID}}">
   <div><button type="submit">Save</button> <span class="muted">The audit log keeps each changed field with its old and new value.</span></div>
 </form>
-{{else if eq $id "user-walls"}}{{$u := .Row.User}}
-{{$id := $u.ID}}{{if .Walls}}<table><thead><tr><th>Matter</th><th>People on the wall</th><th>{{$u.Name}}</th><th></th></tr></thead><tbody>
-{{range .Walls}}<tr id="w-{{.MatterID}}"><td>{{.Number}} {{.Name}}</td><td>{{.Members}}</td><td>{{if .OnWall}}On the wall{{else}}Not on the wall{{end}}</td>
-<td>{{if .OnWall}}<form method="post" action="/admin/users/{{$id}}/walls/{{.MatterID}}/remove" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove from wall</button></form>
-{{else}}<form method="post" action="/admin/users/{{$id}}/walls" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="matter_id" value="{{.MatterID}}"><button type="submit">Add to wall</button></form>{{end}}</td></tr>{{end}}</tbody></table>
-{{else}}<p class="hint">No walled matters.</p>{{end}}
-<p class="muted">A wall limits a matter to the people on it. Start a wall from the matter itself. This page only adds this user to a wall or takes them off one. You can't take the last person off, because an empty wall opens the matter.</p>
 {{else if eq $id "user-deactivate"}}{{$u := .Row.User}}
 {{if not $u.Active}}<p>This user is deactivated. They can't sign in and their API tokens don't work.</p>
 {{else if .Self}}<p class="hint">You can't deactivate yourself.</p>

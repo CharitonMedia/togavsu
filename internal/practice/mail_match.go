@@ -99,7 +99,8 @@ func trimMailIDs(in []domain.ID) ([]domain.ID, error) {
 }
 
 // MatchMail finds contacts by address and matters by the CORE-26 match keys.
-// A service principal omits every walled matter. A viewer call applies that viewer's walls.
+// A service principal sees every matter. A viewer call applies that viewer's role and
+// client scope.
 func (s *Service) MatchMail(ctx context.Context, p domain.Principal, in MailMatchRequest) (MailMatchResult, error) {
 	addresses, err := trimMailList(in.Addresses)
 	if err != nil {
@@ -236,11 +237,7 @@ func (s *Service) MatchMail(ctx context.Context, p domain.Principal, in MailMatc
 	areas := map[domain.ID]string{}
 	for _, id := range ordered {
 		h := hits[id]
-		if serviceCall {
-			if len(s.db.Walls(id)) > 0 {
-				continue
-			}
-		} else if !s.visibleMatter(ctx, p, id) {
+		if !serviceCall && !s.visibleMatter(ctx, p, id) {
 			continue
 		}
 		areaName := areas[h.row.PracticeAreaID]

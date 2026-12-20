@@ -33,7 +33,7 @@ func openPortableDocumentApproval(app *App, documents *files.Service) (*portable
 	})
 }
 
-// portableDestinationGate checks matter walls and folder placement without
+// portableDestinationGate checks matter access and folder placement without
 // storing a file. The file service keeps that check under its own name.
 type portableDestinationGate struct {
 	files *files.Service

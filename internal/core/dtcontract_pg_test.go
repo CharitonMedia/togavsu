@@ -10,32 +10,23 @@ import (
 // TestDocumentsDocTenderTokensAndMCP checks the Doc Tender routes the contract adds
 // (getDocTenderStatus, reprocessDocTenderFile, getDocTenderModelChoices) and the
 // ai.model_prices setting on the running core: a bearer token reaches each route with
-// its scope and is refused without it, /mcp offers and runs each one, and a file behind
-// a matter wall is not_found over the token and /mcp alike, with nothing of it in the
-// answer. A price set in ai.model_prices is the cost the next model call logs.
+// its scope and is refused without it, /mcp offers and runs each one, and a missing file
+// is not_found over the token and /mcp alike. A price set in ai.model_prices is the cost the next model call logs.
 func TestDocumentsDocTenderTokensAndMCP(t *testing.T) {
 	prov := NewProvider()
 	defer prov.Close()
 	d := newDocs(t, func(c *Config) { c.ProviderURLs = map[string]string{"openai": prov.URL()} })
 	d.useProvider()
 	open, _ := d.matter("Example Dissolution", "", map[string]any{"case_number": "23AR-CV00825"})
-	walled, _ := d.matter("Sealed Adoption", "", nil)
-	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{d.adminID}})
 	openFile := str(t, d.upload(d.atty, open, "motion.txt", "text/plain", []byte(motionText), nil), "id")
-	sealedFile := str(t, d.upload(d.admin, walled, "sealed-WALLTEXT.txt", "text/plain", []byte(strings.Replace(motionText, "MOTION", "SEALED WALLTEXT", 1)), nil), "id")
-	// The core's own worker may hold a job's lease; wait for the open file to publish and
-	// the walled file's first run to settle (it ends in exception: no matter matches its
-	// text), so no model call from either first run lands after ai.model_prices is set
-	// below and is priced, which would fail the 0-cent check.
+	missingFile := string(mustID(t))
+	// The core's own worker may hold a job's lease; wait for the open file to publish, so
+	// no model call from its first run lands after ai.model_prices is set below and is
+	// priced, which would fail the 0-cent check.
 	published := func(c *client, file string) func() bool {
 		return func() bool { d.drain(); return d.dtStatus(c, file)["status"] == "published" }
 	}
 	waitFor(t, 2*time.Minute, "the open file's processing", published(d.atty, openFile))
-	waitFor(t, 2*time.Minute, "the walled file's processing", func() bool {
-		d.drain()
-		s := d.dtStatus(d.admin, sealedFile)["status"]
-		return s == "published" || s == "exception"
-	})
 
 	// The setting is registered, checked on write, and in the AI tab's catalog.
 	for _, bad := range []any{"not json", map[string]any{"m": map[string]any{"input": -1, "output": 0}}, map[string]any{"m": map[string]any{"input": 1}}, []any{1}} {
@@ -58,7 +49,6 @@ func TestDocumentsDocTenderTokensAndMCP(t *testing.T) {
 	attyWrite := tok(d.attyID, "doc_tender:write", "doc_tender:read")
 	attyRead := tok(d.attyID, "doc_tender:read")
 	adminRead := tok(d.adminID, "doc_tender:read")
-	leaks := func(body string) bool { return strings.Contains(body, "WALLTEXT") || strings.Contains(body, "Sealed") }
 
 	// --- getDocTenderStatus ---
 	if r := staffRead.must(http.StatusOK, "GET", "/api/v1/files/"+openFile+"/doc-tender-status", nil); r.json["status"] != "published" {
@@ -67,22 +57,25 @@ func TestDocumentsDocTenderTokensAndMCP(t *testing.T) {
 	if r := staffFiles.do("GET", "/api/v1/files/"+openFile+"/doc-tender-status", nil); r.code != http.StatusForbidden {
 		t.Fatalf("a token without doc_tender:read read the status: %d %s", r.code, r.body)
 	}
-	if r := staffRead.do("GET", "/api/v1/files/"+sealedFile+"/doc-tender-status", nil); r.code != http.StatusNotFound || leaks(r.body) {
-		t.Fatalf("staff token status of the walled file: %d %s", r.code, r.body)
+	if r := staffRead.do("GET", "/api/v1/files/"+missingFile+"/doc-tender-status", nil); r.code != http.StatusNotFound {
+		t.Fatalf("staff token status of a missing file: %d %s", r.code, r.body)
 	}
-	if r := attyRead.do("GET", "/api/v1/files/"+sealedFile+"/doc-tender-status", nil); r.code != http.StatusNotFound || leaks(r.body) {
-		t.Fatalf("attorney token status of the walled file: %d %s", r.code, r.body)
+	if r := attyRead.do("GET", "/api/v1/files/"+missingFile+"/doc-tender-status", nil); r.code != http.StatusNotFound {
+		t.Fatalf("attorney token status of a missing file: %d %s", r.code, r.body)
 	}
-	adminRead.must(http.StatusOK, "GET", "/api/v1/files/"+sealedFile+"/doc-tender-status", nil)
+	// Every firm user reads every matter's status.
+	for _, c := range []*client{attyRead, adminRead} {
+		c.must(http.StatusOK, "GET", "/api/v1/files/"+openFile+"/doc-tender-status", nil)
+	}
 	status := toolName(t, "GET", "/api/v1/files/{file_id}/doc-tender-status")
 	if call := mcpCall(d.staff, status, map[string]any{"path": map[string]any{"file_id": openFile}}); strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, "published") {
 		t.Fatalf("MCP status as staff: %s", call.body)
 	}
-	if call := mcpCall(d.staff, status, map[string]any{"path": map[string]any{"file_id": sealedFile}}); !strings.Contains(call.body, `"isError":true`) || leaks(call.body) {
-		t.Fatalf("MCP status of the walled file as staff: %s", call.body)
+	if call := mcpCall(d.staff, status, map[string]any{"path": map[string]any{"file_id": missingFile}}); !strings.Contains(call.body, `"isError":true`) {
+		t.Fatalf("MCP status of a missing file as staff: %s", call.body)
 	}
-	if call := mcpCall(staffRead, status, map[string]any{"path": map[string]any{"file_id": sealedFile}}); !strings.Contains(call.body, `"isError":true`) || leaks(call.body) {
-		t.Fatalf("MCP status of the walled file by token: %s", call.body)
+	if call := mcpCall(staffRead, status, map[string]any{"path": map[string]any{"file_id": missingFile}}); !strings.Contains(call.body, `"isError":true`) {
+		t.Fatalf("MCP status of a missing file by token: %s", call.body)
 	}
 
 	// --- reprocessDocTenderFile ---
@@ -101,12 +94,12 @@ func TestDocumentsDocTenderTokensAndMCP(t *testing.T) {
 	if r := d.staff.do("POST", "/api/v1/files/"+openFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusForbidden {
 		t.Fatalf("staff reprocessed: %d %s", r.code, r.body)
 	}
-	if r := attyWrite.do("POST", "/api/v1/files/"+sealedFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusNotFound || leaks(r.body) {
-		t.Fatalf("attorney token reprocess of the walled file: %d %s", r.code, r.body)
+	if r := attyWrite.do("POST", "/api/v1/files/"+missingFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusNotFound {
+		t.Fatalf("attorney token reprocess of a missing file: %d %s", r.code, r.body)
 	}
 	reprocess := toolName(t, "POST", "/api/v1/files/{file_id}/doc-tender-reprocess")
-	if call := mcpCall(d.atty, reprocess, map[string]any{"path": map[string]any{"file_id": sealedFile}}); !strings.Contains(call.body, `"isError":true`) || leaks(call.body) {
-		t.Fatalf("MCP reprocess of the walled file: %s", call.body)
+	if call := mcpCall(d.atty, reprocess, map[string]any{"path": map[string]any{"file_id": missingFile}}); !strings.Contains(call.body, `"isError":true`) {
+		t.Fatalf("MCP reprocess of a missing file: %s", call.body)
 	}
 	if n := events(); n != before {
 		t.Fatalf("a refused reprocess scheduled a job: %d events, want %d", n, before)

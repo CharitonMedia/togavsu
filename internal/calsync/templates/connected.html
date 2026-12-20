@@ -42,7 +42,7 @@
 {{else if eq $id "firm"}}
 <section class="card" id="firm">
   <h2>Firm calendar</h2>
-  <p>The firm calendar gets every Togavsu event. An event on a walled matter shows there as Busy.</p>
+  <p>The firm calendar gets every Togavsu event.</p>
   {{if .Firm}}{{template "link-row" (dict "CSRF" $csrf "Link" .Firm "CanChange" true)}}{{else}}<p>No firm calendar is linked.</p>{{end}}
   {{if .Accounts}}{{template "link-form" (dict "CSRF" $csrf "Owner" "" "Accounts" .Accounts "Calendar" "" "Placeholder" "Calendar id, such as an email address" "Aria" "Firm calendar id" "Button" "Link firm calendar")}}
   {{else}}<p>Connect a Google or Microsoft account first.</p>{{end}}

@@ -12,7 +12,7 @@ import (
 // for the core's own use where it knows a module record's id and not the core record
 // the view is keyed to (CORE-42 signature links read lawpay-docuseal's
 // signature_requests by signing_request_id). Rows follow the core record's access for p,
-// so walls and client access apply as in ReadView, and attorney-only columns are
+// so roles and client access apply as in ReadView, and attorney-only columns are
 // redacted the same way. A module that isn't installed and on, or has no such view or
 // column, answers not_found.
 func (s *Service) ViewRowsWhere(ctx context.Context, p domain.Principal, module, view, column, value string) ([]Row, error) {

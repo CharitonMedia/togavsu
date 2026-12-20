@@ -58,7 +58,7 @@ type ReportColumn struct {
 }
 
 // FileReports is ReportFiles on the one file store. Files are written and read as the
-// system: trust has already checked the caller's roles and walls, and the files screens
+// system: trust has already checked the caller's roles, and the files screens
 // never show a trust record (files.Service refuses its class to anyone else).
 type FileReports struct {
 	Svc *files.Service

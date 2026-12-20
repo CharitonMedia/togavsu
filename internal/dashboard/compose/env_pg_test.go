@@ -431,10 +431,6 @@ func (e *env) matter(name string, extra map[string]any) (string, string, string)
 	return str(t, m.json, "id"), str(t, m.json, "number"), contact
 }
 
-func (e *env) wall(matter string, users ...string) {
-	e.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": users})
-}
-
 func (e *env) invoice(matter string) (id, number string) {
 	t := e.t
 	t.Helper()

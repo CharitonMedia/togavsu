@@ -242,8 +242,8 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 	if !s.isClient(in.MatterID, in.ClientID) && !(in.SetAside && in.EntryType == TypeDeposit && s.isParty(in.MatterID, in.ClientID)) {
 		return p, domain.Invalid("client_id", "the client must be a client party on the matter")
 	}
-	// After the access check, so a caller without the right or outside the wall gets
-	// forbidden or not_found, not a hint about the entry.
+	// After the access check, so a caller without the right gets forbidden or not_found,
+	// not a hint about the entry.
 	if p.check, p.effective, err = checkDetails(in); err != nil {
 		return p, err
 	}
@@ -350,15 +350,7 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 		fmt.Sprintf("%s %s account=%s client=%s matter=%s", e.EntryType, e.Signed, e.TrustAccountID, e.ClientID, e.MatterID), e.Description); err != nil {
 		return PostResult{}, err
 	}
-	// The caller is authorized on the posting matter; the client and account totals they
-	// get count only the matters they may read, as Balances does (PRD 3: walls apply on
-	// every surface). The overall totals still decide the flags.
-	rd := &readable{s: s, who: who, seen: map[domain.ID]bool{e.MatterID: true}}
-	shown, err := bal.visible(ctx, rd.ok)
-	if err != nil {
-		return PostResult{}, err
-	}
-	res := PostResult{Entry: e, Balances: shown, Flags: []Flag{}, cached: []domain.TrustBalance{cached}}
+	res := PostResult{Entry: e, Balances: bal.Balances, Flags: []Flag{}, cached: []domain.TrustBalance{cached}}
 	res.Events = append(res.Events, stampActor(who, Event{
 		Name: "trust.entry_posted", RecordID: e.ID, MatterID: e.MatterID,
 		Summary: entryPostedSummary(e, matter),
@@ -368,7 +360,7 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 		},
 	}))
 	if isDebit(e.Signed) {
-		flags, events, err := s.raise(ctx, who, e, bal, matter, rd.ok, raiseCause{})
+		flags, events, err := s.raise(ctx, who, e, bal, matter, raiseCause{})
 		if err != nil {
 			return PostResult{}, err
 		}
@@ -441,23 +433,12 @@ func (s *Service) syncBalances(ctx context.Context, rows []domain.TrustBalance) 
 // raise adds the flags for a debit that left a negative balance: the matter balance in
 // the account, the client's balance overall, and the account balance. The admins and the
 // responsible attorney get an in-app notification and an email; the email cannot be
-// turned off (PRD 8.17).
-//
-// The overall client and account totals decide the flag and are stored on it, with the
-// per-matter parts behind them. Every reader is shown only the parts on matters they may
-// read: the caller through callerSees, each email address through addrSees, and the
-// commit event through unwalled. A walled matter's amount never shows through a client or
-// account total.
+// turned off (PRD 8.17). Each flag stores the overall balance it was raised for.
 //
 // cause says why: a posting, or a balance rebuild after records were brought back from a
 // backup (RebuildBalances), where e is the newest entry on the owner and a scope that
 // already has an open flag gets no second one.
-func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal snapshot, matter domain.Matter, callerSees func(context.Context, domain.ID) (bool, error), cause raiseCause) ([]Flag, []Event, error) {
-	type raised struct {
-		flag  Flag
-		parts scopeParts // nil for a matter flag
-	}
-	var all []raised
+func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal snapshot, matter domain.Matter, cause raiseCause) ([]Flag, []Event, error) {
 	var flags []Flag
 	var events []Event
 	add := func(scope string, cents int64, parts scopeParts) error {
@@ -466,13 +447,9 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 			return err
 		}
 		now := s.now()
-		reason := fmt.Sprintf("%s balance %s after %s", scope, domain.Cents(cents), cause.after(e))
-		if parts != nil {
-			// The audit row and the stored reason must not carry a walled-inclusive total.
-			reason = fmt.Sprintf("%s balance below zero after %s", scope, cause.after(e))
-		}
 		f := Flag{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: actorID(who), TrustEntryID: e.ID, Scope: scope, BalanceCents: cents, Status: "open",
-			entryMatter: e.MatterID, entryClient: e.ClientID, entryAccount: e.TrustAccountID, reason: reason}
+			entryMatter: e.MatterID, entryClient: e.ClientID, entryAccount: e.TrustAccountID,
+			reason: fmt.Sprintf("%s balance %s after %s", scope, domain.Cents(cents), cause.after(e))}
 		if err := s.insertFlag(ctx, f); err != nil {
 			return err
 		}
@@ -482,21 +459,11 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 		if err := s.record(ctx, who, "trust_flag", f.ID, "raised", "", f.reason, "below-zero trust balance"); err != nil {
 			return err
 		}
-		event := cents
-		if parts != nil {
-			if f.BalanceCents, err = parts.shown(ctx, callerSees); err != nil {
-				return err
-			}
-			if event, err = parts.shown(ctx, s.unwalled); err != nil {
-				return err
-			}
-		}
 		f.expose()
 		flags = append(flags, f)
-		all = append(all, raised{flag: f, parts: parts})
 		events = append(events, Event{Name: "trust.flag_raised", RecordID: f.ID, MatterID: e.MatterID, Data: map[string]string{
 			"matter_id": string(e.MatterID), "client_id": string(e.ClientID), "trust_account_id": string(e.TrustAccountID),
-			"balance_cents": domain.Cents(event).String(), "trust_entry_id": string(e.ID), "balance_scope": scope,
+			"balance_cents": domain.Cents(cents).String(), "trust_entry_id": string(e.ID), "balance_scope": scope,
 		}})
 		return nil
 	}
@@ -524,41 +491,23 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 	}
 	title := fmt.Sprintf("Trust below zero: %s %s", matter.Number, matter.Name)
 	link := "/trust/flags/" + string(flags[0].ID)
-	for _, r := range people {
-		if !r.sees {
-			continue
-		}
-		if err := s.notify(ctx, who, r.user.ID, NotifyTrustFlag, title, link, matter.ID); err != nil {
+	for _, u := range people {
+		if err := s.notify(ctx, who, u.ID, NotifyTrustFlag, title, link, matter.ID); err != nil {
 			return nil, nil, err
 		}
 	}
-	for _, t := range s.flagAddresses(ctx, people) {
-		sees := s.addrSees(t)
-		full, err := sees(ctx, matter.ID)
-		if err != nil {
-			return nil, nil, err
-		}
-		subject, text := walledFlagSubject, walledFlagBody
-		if full {
-			var lines []string
-			for _, r := range all {
-				cents := r.flag.BalanceCents
-				if r.parts != nil {
-					if cents, err = r.parts.shown(ctx, sees); err != nil {
-						return nil, nil, err
-					}
-				}
-				lines = append(lines, fmt.Sprintf("- %s balance: %s", r.flag.Scope, domain.Cents(cents)))
-			}
-			subject = title
-			text = fmt.Sprintf("A trust %s of %s on matter %s %s took a balance below zero. The entry was not blocked.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
-				e.EntryType, absCents(e.Signed), matter.Number, matter.Name, strings.Join(lines, "\n"), link)
-			if cause.restored {
-				text = fmt.Sprintf("Trust records brought back from a backup left a balance below zero on matter %s %s. Nothing was blocked; the flag points to the matter's newest entry.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
-					matter.Number, matter.Name, strings.Join(lines, "\n"), link)
-			}
-		}
-		if err := s.queueMail(ctx, who, MailKindTrustFlag, flags[0].ID, t.addr, subject, text); err != nil {
+	var lines []string
+	for _, f := range flags {
+		lines = append(lines, fmt.Sprintf("- %s balance: %s", f.Scope, domain.Cents(f.BalanceCents)))
+	}
+	text := fmt.Sprintf("A trust %s of %s on matter %s %s took a balance below zero. The entry was not blocked.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
+		e.EntryType, absCents(e.Signed), matter.Number, matter.Name, strings.Join(lines, "\n"), link)
+	if cause.restored {
+		text = fmt.Sprintf("Trust records brought back from a backup left a balance below zero on matter %s %s. Nothing was blocked; the flag points to the matter's newest entry.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
+			matter.Number, matter.Name, strings.Join(lines, "\n"), link)
+	}
+	for _, addr := range s.flagAddresses(ctx, people) {
+		if err := s.queueMail(ctx, who, MailKindTrustFlag, flags[0].ID, addr, title, text); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -581,13 +530,6 @@ func (c raiseCause) after(e Entry) string {
 	}
 	return e.EntryType
 }
-
-// The below-zero email cannot be turned off, but a recipient the matter's wall keeps out
-// (never an admin: domain.PassesWalls) gets this notice with no matter number, name, amount, balance or flag link.
-const (
-	walledFlagSubject = "Trust below zero on a walled matter"
-	walledFlagBody    = "A trust entry took a balance below zero on a matter you're walled off from. The entry was not blocked.\n\nAn admin, or an attorney on the matter's wall, has to clear the flag with a note.\n"
-)
 
 func absCents(c domain.Cents) domain.Cents {
 	if isDebit(c) {

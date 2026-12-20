@@ -122,23 +122,25 @@ func TestPGRebuildSearchTextWritesAMissingRow(t *testing.T) {
 	}
 }
 
-// TestPGRebuildSearchTextKeepsTheWall: a walled file's text is rebuilt as AddRendition
-// writes it, and search still shows the file only inside the wall.
-func TestPGRebuildSearchTextKeepsTheWall(t *testing.T) {
+// TestPGRebuildSearchTextKeepsAccess: a file's text is rebuilt as AddRendition writes
+// it, every staff user finds it, and a client who is not on the matter does not.
+func TestPGRebuildSearchTextKeepsAccess(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	f := e.create(e.attorney, NewFile{Name: "walled.txt", MatterID: e.walled}, "walled")
+	f := e.create(e.attorney, NewFile{Name: "second.txt", MatterID: e.second}, "second")
 	md := "privileged Pangolin notes\n"
 	addMarkdown(t, e, e.attorney, f, md)
 	asCarried(t, e, f.ID, "", "")
 	if n, err := e.svc.RebuildSearchText(ctx); err != nil || n.Written != 1 {
 		t.Fatalf("rebuild = %+v %v", n, err)
 	}
-	if !found(t, e, e.attorney, "pangolin", f.ID) {
-		t.Fatal("a user inside the wall does not find the rebuilt text")
+	for _, who := range []domain.Principal{e.attorney, e.staff2} {
+		if !found(t, e, who, "pangolin", f.ID) {
+			t.Fatal("a firm user does not find the rebuilt text")
+		}
 	}
-	if found(t, e, e.outsider, "pangolin", f.ID) {
-		t.Fatal("a user outside the wall finds the walled file")
+	if found(t, e, e.client, "pangolin", f.ID) {
+		t.Fatal("a client off the matter finds the file")
 	}
 }
 

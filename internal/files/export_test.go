@@ -18,18 +18,18 @@ func OpenTestEnv(t *testing.T) *TestEnv {
 	return &TestEnv{e: newEnv(t)}
 }
 
-func (x *TestEnv) Service() *Service          { return x.e.svc }
-func (x *TestEnv) Admin() domain.Principal    { return x.e.admin }
-func (x *TestEnv) Pool() *sql.DB              { return x.e.pool }
-func (x *TestEnv) Root() string               { return x.e.root }
-func (x *TestEnv) Staff() domain.Principal    { return x.e.staff }
-func (x *TestEnv) Outsider() domain.Principal { return x.e.outsider }
-func (x *TestEnv) Client() domain.Principal   { return x.e.client }
+func (x *TestEnv) Service() *Service             { return x.e.svc }
+func (x *TestEnv) Admin() domain.Principal       { return x.e.admin }
+func (x *TestEnv) Pool() *sql.DB                 { return x.e.pool }
+func (x *TestEnv) Root() string                  { return x.e.root }
+func (x *TestEnv) Staff() domain.Principal       { return x.e.staff }
+func (x *TestEnv) SecondStaff() domain.Principal { return x.e.staff2 }
+func (x *TestEnv) Client() domain.Principal      { return x.e.client }
 func (x *TestEnv) Accountant() domain.Principal {
 	return x.e.accountant
 }
 func (x *TestEnv) OpenMatter() domain.ID   { return x.e.open }
-func (x *TestEnv) WalledMatter() domain.ID { return x.e.walled }
+func (x *TestEnv) SecondMatter() domain.ID { return x.e.second }
 func (x *TestEnv) Notified() int           { return len(x.e.versions) }
 
 func (x *TestEnv) VersionNotifications() []VersionCreated {

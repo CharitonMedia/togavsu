@@ -22,7 +22,7 @@ func TestPGPumpDeliversLateCommittedEvent(t *testing.T) {
 	// A pump whose clock runs an hour ahead: without the open-transaction guard its
 	// lookback margin alone would put the horizon past the late event.
 	// Drain the setup's own events first (practice writes core.events too), on the
-	// wall clock so the horizon stays before the events below.
+	// real clock so the horizon stays before the events below.
 	if _, err := e.svc.Pump(e.ctx); err != nil {
 		t.Fatal(err)
 	}

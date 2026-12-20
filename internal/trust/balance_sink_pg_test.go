@@ -87,17 +87,6 @@ func TestPGBalanceSinkConcurrentPostsEndAtLedger(t *testing.T) {
 	}
 }
 
-func (e *env) wall(matter domain.ID, users ...domain.ID) {
-	e.t.Helper()
-	var rows []domain.MatterWall
-	for _, u := range users {
-		rows = append(rows, domain.MatterWall{Meta: domain.Meta{ID: mustID(e.t)}, MatterID: matter, UserID: u})
-	}
-	if err := e.practice.ReplaceWalls(e.ctx, matter, rows); err != nil {
-		e.t.Fatal(err)
-	}
-}
-
 func (e *env) notificationRows(user domain.ID, kind string) int {
 	e.t.Helper()
 	var n int
@@ -107,16 +96,15 @@ func (e *env) notificationRows(user domain.ID, kind string) int {
 	return n
 }
 
-// Codex checkpoint 2, P2 notify.go: a below-zero post on a walled matter still emails
-// everyone the flag goes to (PRD 8.4 and 8.17: the email cannot be turned off). No wall
-// keeps out a signed-in admin, so the admin off the wall gets the details and the in-app
-// notification. The extra address is not on any wall and gets the redacted notice.
-func TestPGWalledFlagEmailOmitsMatter(t *testing.T) {
+// Codex checkpoint 2, P2 notify.go: a below-zero post emails everyone the flag goes to
+// (PRD 8.4 and 8.17: the email cannot be turned off), the extra address included, each
+// with the matter's details; the admins and the responsible attorney get the in-app
+// notification.
+func TestPGFlagEmailGivesEveryRecipientTheDetails(t *testing.T) {
 	e := newEnv(t)
 	if _, err := e.reg.Set(e.ctx, "trust.flag_email_extra", "bookkeeper@example.test", e.admin); err != nil {
 		t.Fatal(err)
 	}
-	e.wall(e.matter.ID, e.attorney.UserID)
 	r := e.post(e.attorney, e.in(TypeWithdrawal, 2500))
 	if len(r.Flags) != 3 {
 		t.Fatalf("flags %+v", r.Flags)
@@ -132,64 +120,24 @@ func TestPGWalledFlagEmailOmitsMatter(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("mail %+v", mail)
 	}
-	for _, addr := range []string{"avery.attorney@example.test", "ada.admin@example.test"} {
-		full := got[addr]
-		if !strings.Contains(full.Body, "2026-0001") || !strings.Contains(full.Subject, "Client v. Synthetic") {
+	for _, addr := range []string{"avery.attorney@example.test", "ada.admin@example.test", "bookkeeper@example.test"} {
+		full, ok := got[addr]
+		if !ok || !strings.Contains(full.Body, "2026-0001") || !strings.Contains(full.Subject, "Client v. Synthetic") || !strings.Contains(full.Body, "/trust/flags/") {
 			t.Fatalf("%s lost the details: %+v", addr, full)
 		}
 	}
-	m, ok := got["bookkeeper@example.test"]
-	if !ok {
-		t.Fatal("the extra address got no below-zero email")
-	}
-	for _, leak := range []string{"2026-0001", "Client v. Synthetic", "25.00", "/trust/flags/", string(e.matter.ID)} {
-		if strings.Contains(m.Subject+m.Body, leak) {
-			t.Fatalf("extra address email leaks %q: %+v", leak, m)
-		}
-	}
-	if !strings.Contains(m.Body, "not blocked") {
-		t.Fatalf("redacted body %q", m.Body)
-	}
 	if n := e.notificationRows(e.admin.UserID, NotifyTrustFlag); n != 1 {
-		t.Fatalf("admin off the wall got %d notification rows", n)
+		t.Fatalf("admin got %d notification rows", n)
 	}
 	if n, _ := e.svc.UnreadCount(e.ctx, e.attorney); n != 1 {
 		t.Fatalf("attorney unread %d", n)
 	}
 }
 
-// A responsible attorney walled off their own matter gets the redacted email and no
-// notification; the admin off the wall gets the details; the attorney on the wall who
-// posted is not a flag recipient.
-func TestPGWalledOutResponsibleAttorneyRedacted(t *testing.T) {
-	e := newEnv(t)
-	e.wall(e.matter.ID, e.other.UserID)
-	r := e.post(e.other, e.in(TypeWithdrawal, 100))
-	mail, err := e.svc.Outbox(e.ctx, r.Flags[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sawAttorney bool
-	for _, m := range mail {
-		// No wall keeps out a signed-in admin; the walled-out attorney gets no details.
-		admin := strings.EqualFold(m.To, "ada.admin@example.test")
-		if strings.Contains(m.Body, "2026-0001") != admin {
-			t.Fatalf("recipient %s details: %v", m.To, !admin)
-		}
-		sawAttorney = sawAttorney || strings.EqualFold(m.To, "avery.attorney@example.test")
-	}
-	if !sawAttorney || len(mail) != 2 {
-		t.Fatalf("mail %+v", mail)
-	}
-	if n := e.notificationRows(e.attorney.UserID, NotifyTrustFlag); n != 0 {
-		t.Fatalf("walled-out attorney notification rows %d", n)
-	}
-}
-
 // Codex checkpoint 2, P2 replenish.go: a replenishment request (evergreen or manual) does
-// not notify a deactivated responsible attorney or one walled off the matter; the request
-// still opens.
-func TestPGReplenishmentSkipsInactiveOrWalledAttorney(t *testing.T) {
+// not notify a deactivated responsible attorney; the request still opens. Active again,
+// the attorney is told.
+func TestPGReplenishmentSkipsInactiveAttorney(t *testing.T) {
 	e := newEnv(t)
 	u, err := e.users.Get(e.ctx, e.attorney.UserID)
 	if err != nil {
@@ -214,24 +162,14 @@ func TestPGReplenishmentSkipsInactiveOrWalledAttorney(t *testing.T) {
 	if n := e.notificationRows(e.attorney.UserID, NotifyReplenish); n != 0 {
 		t.Fatalf("deactivated attorney got %d replenishment notifications", n)
 	}
-	// Active again but walled off the matter: still no notification row.
 	u.Active = true
 	if err := e.users.Update(e.ctx, u); err != nil {
 		t.Fatal(err)
 	}
-	e.wall(e.matter.ID, e.staff.UserID)
-	if _, err := e.svc.CreateReplenishment(e.ctx, e.staff, ReplenishmentInput{MatterID: e.matter.ID, ClientID: e.clientID, AmountCents: &amount}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if n := e.notificationRows(e.attorney.UserID, NotifyReplenish); n != 0 {
-		t.Fatalf("walled-out attorney got %d replenishment notifications", n)
-	}
-	// Positive path: on the wall and active, the attorney is told.
-	e.wall(e.matter.ID, e.staff.UserID, e.attorney.UserID)
 	if _, err := e.svc.CreateReplenishment(e.ctx, e.staff, ReplenishmentInput{MatterID: e.matter.ID, ClientID: e.clientID, AmountCents: &amount}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if n := e.notificationRows(e.attorney.UserID, NotifyReplenish); n != 1 {
-		t.Fatalf("visible attorney notifications %d", n)
+		t.Fatalf("active attorney notifications %d", n)
 	}
 }

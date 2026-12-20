@@ -27,8 +27,8 @@ type PhoneMatchMatter struct {
 
 // LookupPhone returns every contact whose current phone number, read as E.164, is e164,
 // so a texting module can match a number without listing every contact (CORE-43). Each
-// contact carries its open and on-hold matters that p may read; a walled matter p is
-// outside of is left out. A contact whose only matters are walled for p still comes
+// contact carries its open and on-hold matters that p may read; a matter p cannot
+// read is left out. A contact whose only matters p cannot read still comes
 // back, with its name and no matter, so a text from that number goes to triage rather
 // than to a new contact (PRD CU3-04). Nothing else about the contact is returned.
 // ponytail: ceiling: one pass over the cached phone rows per lookup. Upgrade path: an

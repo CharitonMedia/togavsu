@@ -76,7 +76,7 @@ func (s *Service) TimeEntry(ctx context.Context, p domain.Principal, id domain.I
 
 // TimeEntries lists entries on matters the caller can see.
 func (s *Service) TimeEntries(ctx context.Context, p domain.Principal, f TimeFilter) ([]TimeEntry, error) {
-	if err := s.readBilling(ctx, p, ""); err != nil {
+	if err := s.readBilling(ctx, p, f.MatterID); err != nil {
 		return nil, err
 	}
 	seen := map[domain.ID]bool{}
@@ -393,8 +393,7 @@ func (s *Service) StartTimerWith(ctx context.Context, p domain.Principal, matter
 			return err
 		}
 		now := s.now()
-		// The cap counts the timers the caller can see and act on, as Timers lists them: a
-		// timer on a matter later walled from the caller is hidden, so it does not count.
+		// The cap counts the timers the caller can see and act on, as Timers lists them.
 		var active int
 		for _, r := range rows {
 			if r.UserID == p.UserID && r.StoppedAt == nil && s.allow(t.ctx, p, domain.ResTime, domain.ActionRead, r.MatterID) == nil {

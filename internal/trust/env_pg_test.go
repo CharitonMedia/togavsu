@@ -134,18 +134,12 @@ var (
 	_ Users        = (&identity.PG{}).Users()
 )
 
-// memWalls reads matter walls from the practice memory store.
-type memWalls struct{ m *practice.Memory }
+// memMatters answers the matter reader for tests: no caller is a client party unless a
+// test swaps in clientMatters.
+type memMatters struct{}
 
-func (w memWalls) View(_ context.Context, p domain.Principal, matter domain.ID) (domain.WallView, error) {
-	v := domain.WallView{}
-	for _, row := range w.m.Walls(matter) {
-		v.Walled = true
-		if row.UserID == p.UserID {
-			v.Allows = true
-		}
-	}
-	return v, nil
+func (memMatters) View(context.Context, domain.Principal, domain.ID) (domain.MatterView, error) {
+	return domain.MatterView{}, nil
 }
 
 type recorder struct {
@@ -233,7 +227,7 @@ func newEnv(t *testing.T) *env {
 	e.staff = user("Sam Staff", "sam.staff@example.test", domain.RoleStaff)
 	e.accountant = user("Cal Accountant", "cal.accountant@example.test", domain.RoleAccountant)
 	e.client = user("Cli Ent", "client@example.test", domain.RoleClient)
-	svc, err := New(Deps{DB: app, Audit: aud, Settings: reg, Practice: mem, Users: ids.Users(), Walls: memWalls{mem}, Events: e.events,
+	svc, err := New(Deps{DB: app, Audit: aud, Settings: reg, Practice: mem, Users: ids.Users(), Matters: memMatters{}, Events: e.events,
 		BalanceSink: func(_ context.Context, row domain.TrustBalance) error {
 			e.sunkMu.Lock()
 			defer e.sunkMu.Unlock()

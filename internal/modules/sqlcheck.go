@@ -178,7 +178,7 @@ var duplicateNames = func() map[string]bool {
 		"contact", "contacts", "person", "people", "persons", "client", "clients", "matter", "matters",
 		"case", "cases", "user", "users", "invoice", "invoices", "payment", "payments", "file", "files",
 		"document", "documents", "event", "events", "contact_addresses", "contact_emails", "contact_phones",
-		"contact_tags", "matter_parties", "matter_walls", "practice_areas", "counties", "referral_sources",
+		"contact_tags", "matter_parties", "practice_areas", "counties", "referral_sources",
 		"sessions", "password_credentials", "totp_secrets", "recovery_codes", "api_tokens", "settings",
 		"fee_agreements", "time_entries", "timers", "expenses", "trust_accounts", "trust_ledger", "trust_flags",
 		"trust_replenishment_requests", "trust_reconciliations", "notes", "conflict_records", "conflict_reviews",

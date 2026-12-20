@@ -49,17 +49,14 @@ func feedIDs(t *testing.T, r resp) map[string]bool {
 }
 
 // TestEventsFeedAndAppend covers listEvents, createEvent and bulkEvent (PRD 5 events,
-// 8.13 Activities Feed; AC-002): the actor comes from the token, matter walls apply to
-// every role including admin, a batch with one inaccessible matter writes nothing,
-// Idempotency-Key replays, the feed omits walled rows, and /mcp runs the same operations.
+// 8.13 Activities Feed; AC-002): the actor comes from the token, every firm user writes
+// to and reads every matter, a batch with one missing matter writes nothing,
+// Idempotency-Key replays, and /mcp runs the same operations.
 func TestEventsFeedAndAppend(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
 	open, _ := x.matter("Estate of Orla Synth", "", nil)
-	walled, _ := x.matter("Estate of Wren Synth", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
+	second, _ := x.matter("Estate of Wren Synth", "", nil)
 	ev := func(matter, action, summary string) map[string]any {
 		out := map[string]any{"action": action, "record_type": "intake_answer", "record_id": "answer-1", "matter_id": nil, "summary": summary}
 		if matter != "" {
@@ -87,16 +84,14 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	if r := x.staff.do("POST", "/api/v1/events", ev(open, "intake.answer_saved", "")); r.code != http.StatusBadRequest {
 		t.Fatalf("an empty summary: %d %s", r.code, r.body)
 	}
-	if r := x.staff.do("POST", "/api/v1/events", ev(walled, "intake.answer_saved", "Behind the wall")); r.code != http.StatusNotFound {
-		t.Fatalf("staff wrote to a walled matter it is not on: %d %s", r.code, r.body)
-	}
-	// No wall keeps out a signed-in admin.
-	adminRow := x.admin.must(http.StatusCreated, "POST", "/api/v1/events", ev(walled, "intake.answer_saved", "Admin past the wall"))
+	// Every firm user writes to every matter.
+	staffRow := x.staff.must(http.StatusCreated, "POST", "/api/v1/events", ev(second, "intake.answer_saved", "Staff on the second matter"))
+	adminRow := x.admin.must(http.StatusCreated, "POST", "/api/v1/events", ev(second, "intake.answer_saved", "Admin on the second matter"))
 	missing, _ := domain.NewID()
 	if r := x.staff.do("POST", "/api/v1/events", ev(string(missing), "intake.answer_saved", "No such matter")); r.code != http.StatusNotFound {
 		t.Fatalf("a missing matter: %d %s", r.code, r.body)
 	}
-	hidden := x.atty.must(http.StatusCreated, "POST", "/api/v1/events", ev(walled, "intake.answer_saved", "On the wall"))
+	attyRow := x.atty.must(http.StatusCreated, "POST", "/api/v1/events", ev(second, "intake.answer_saved", "Attorney on the second matter"))
 	if r := x.acct.do("POST", "/api/v1/events", ev(open, "intake.answer_saved", "Accountant")); r.code != http.StatusForbidden {
 		t.Fatalf("accountant append: %d %s", r.code, r.body)
 	}
@@ -104,11 +99,11 @@ func TestEventsFeedAndAppend(t *testing.T) {
 		t.Fatalf("accountant feed: %d %s", r.code, r.body)
 	}
 
-	// A batch with one walled matter is not_found and writes none of it.
+	// A batch with one missing matter is not_found and writes none of it.
 	before := actionCount(t, x.app, "intake.batch")
 	appendedBefore := actionCount(t, x.app, "event.appended")
-	if r := x.staff.do("POST", "/api/v1/events:bulk", map[string]any{"items": []any{ev(open, "intake.batch", "one"), ev(walled, "intake.batch", "two")}}); r.code != http.StatusNotFound {
-		t.Fatalf("batch with a walled matter: %d %s", r.code, r.body)
+	if r := x.staff.do("POST", "/api/v1/events:bulk", map[string]any{"items": []any{ev(open, "intake.batch", "one"), ev(string(missing), "intake.batch", "two")}}); r.code != http.StatusNotFound {
+		t.Fatalf("batch with a missing matter: %d %s", r.code, r.body)
 	}
 	if r := x.staff.do("POST", "/api/v1/events:bulk", map[string]any{"items": []any{}}); r.code != http.StatusBadRequest {
 		t.Fatalf("empty batch: %d %s", r.code, r.body)
@@ -150,17 +145,21 @@ func TestEventsFeedAndAppend(t *testing.T) {
 		t.Fatalf("same key, different body: %d %s", r.code, r.body)
 	}
 
-	// The feed: staff do not see the walled row; the attorney on the wall does.
+	// The feed: every firm user sees every matter's rows.
 	staffFeed := feedIDs(t, x.staff.must(http.StatusOK, "GET", "/api/v1/events?limit=200", nil))
-	attyFeed := feedIDs(t, x.atty.must(http.StatusOK, "GET", "/api/v1/events?limit=200", nil))
-	if !staffFeed[str(t, made.json, "id")] || staffFeed[str(t, hidden.json, "id")] || !attyFeed[str(t, hidden.json, "id")] {
-		t.Fatalf("feed walls: staff %v atty %v", staffFeed, attyFeed)
+	for name, c := range map[string]*client{"staff": x.staff, "attorney": x.atty, "admin": x.admin} {
+		feed := feedIDs(t, c.must(http.StatusOK, "GET", "/api/v1/events?limit=200", nil))
+		for _, row := range []resp{made, staffRow, adminRow, attyRow} {
+			if !feed[str(t, row.json, "id")] {
+				t.Fatalf("%s feed misses %s: %v", name, str(t, row.json, "id"), feed)
+			}
+		}
 	}
-	if r := feedIDs(t, x.admin.must(http.StatusOK, "GET", "/api/v1/events?limit=200", nil)); !r[str(t, hidden.json, "id")] || !r[str(t, adminRow.json, "id")] || staffFeed[str(t, adminRow.json, "id")] {
-		t.Fatalf("admin feed should carry the walled matter's events, staff's none: admin %v", r)
+	if r := x.staff.must(http.StatusOK, "GET", "/api/v1/events?matter_id="+second, nil); !strings.Contains(r.body, str(t, attyRow.json, "id")) {
+		t.Fatalf("staff filtered to the second matter: %s", r.body)
 	}
-	if r := x.staff.do("GET", "/api/v1/events?matter_id="+walled, nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff filtered to a walled matter: %d %s", r.code, r.body)
+	if r := x.staff.do("GET", "/api/v1/events?matter_id="+string(missing), nil); r.code != http.StatusNotFound {
+		t.Fatalf("staff filtered to a missing matter: %d %s", r.code, r.body)
 	}
 	byMatter := x.staff.must(http.StatusOK, "GET", "/api/v1/events?matter_id="+open+"&actor_kind=staff&actor_id="+x.staffID, nil)
 	for _, row := range byMatter.json["data"].([]any) {
@@ -232,7 +231,7 @@ func TestEventsFeedAndAppend(t *testing.T) {
 		t.Fatalf("token without events:write: %d %s", r.code, r.body)
 	}
 
-	// A module's own token appends as the module on an unwalled matter only, and reads
+	// A module's own token appends as the module on an existing matter, and reads
 	// the feed only through a viewer.
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	pkg := x.build(func(f map[string][]byte) {
@@ -250,8 +249,8 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	if byModule.json["actor_kind"] != "module" || byModule.json["actor_id"] != "matter-clock" || byModule.json["module_id"] != "matter-clock" || byModule.json["actor_name"] != nil {
 		t.Fatalf("module event: %s", byModule.body)
 	}
-	if r := mod.do("POST", "/api/v1/events", ev(walled, "matter-clock.target_met", "Walled")); r.code != http.StatusNotFound {
-		t.Fatalf("module wrote to a walled matter: %d %s", r.code, r.body)
+	if r := mod.do("POST", "/api/v1/events", ev(string(missing), "matter-clock.target_met", "Missing")); r.code != http.StatusNotFound {
+		t.Fatalf("module wrote to a missing matter: %d %s", r.code, r.body)
 	}
 	if r := mod.do("GET", "/api/v1/events", nil); r.code != http.StatusForbidden {
 		t.Fatalf("module read the feed with no viewer: %d %s", r.code, r.body)

@@ -177,7 +177,7 @@ func (s *Service) ListParties(ctx context.Context, p domain.Principal, matter do
 		contact = contacts[0]
 	}
 	if !matter.IsZero() {
-		if err := s.gateMatter(ctx, p, matter, domain.ActionRead); err != nil {
+		if err := s.gateMatterShared(ctx, p, matter, domain.ActionRead, false); err != nil {
 			return nil, err
 		}
 		return s.db.Parties(matter, contact), nil
@@ -202,7 +202,7 @@ func (s *Service) GetParty(ctx context.Context, p domain.Principal, id domain.ID
 	if err != nil {
 		return domain.MatterParty{}, missing(err, "party")
 	}
-	if err := s.gateMatter(ctx, p, row.MatterID, domain.ActionRead); err != nil {
+	if err := s.gateMatterShared(ctx, p, row.MatterID, domain.ActionRead, false); err != nil {
 		return domain.MatterParty{}, err
 	}
 	if err := s.readableContact(ctx, p, row.ContactID); err != nil {
@@ -324,13 +324,6 @@ func (s *Service) ListConflictChecks(ctx context.Context, p domain.Principal, ma
 		out = append(out, s.redactRun(ctx, p, run))
 	}
 	return out, nil
-}
-
-func (s *Service) MatterWall(ctx context.Context, p domain.Principal, id domain.ID) ([]domain.MatterWall, error) {
-	if err := s.gateMatter(ctx, p, id, domain.ActionRead); err != nil {
-		return nil, err
-	}
-	return s.db.Walls(id), nil
 }
 
 func (s *Service) ListFields(ctx context.Context, p domain.Principal, recordType string, area domain.ID) ([]FieldDef, error) {

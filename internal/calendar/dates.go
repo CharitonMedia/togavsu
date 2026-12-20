@@ -18,7 +18,7 @@ func parseDate(s string) (time.Time, error) {
 }
 
 // dayStart is local midnight of the calendar date d in loc.
-// It is correct across daylight-saving changes because it builds the wall time.
+// It is correct across daylight-saving changes because it builds the local clock time.
 func dayStart(d time.Time, loc *time.Location) time.Time {
 	return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc)
 }

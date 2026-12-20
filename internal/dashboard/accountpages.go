@@ -46,8 +46,6 @@ func (h *Handler) accountRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /admin/users/{user_id}", h.screen(h.userPage))
 	m.HandleFunc("POST /admin/users/{user_id}", h.form(h.updateUserPost))
 	m.HandleFunc("POST /admin/users/{user_id}/deactivate", h.form(h.deactivateUserPost))
-	m.HandleFunc("POST /admin/users/{user_id}/walls", h.form(h.wallAddPost))
-	m.HandleFunc("POST /admin/users/{user_id}/walls/{matter_id}/remove", h.form(h.wallRemovePost))
 	m.HandleFunc("POST /admin/api-tokens", h.screen(h.adminIssueTokenPost))
 	m.HandleFunc("POST /admin/api-tokens/{token_id}/revoke", h.form(h.adminRevokeTokenPost))
 	m.HandleFunc("POST /me/profile", h.form(h.profilePost))
@@ -159,7 +157,6 @@ func (h *Handler) createUserPost(r *http.Request, p domain.Principal) (string, s
 type userPageView struct {
 	Row      UserRow
 	Roles    []domain.Role
-	Walls    []WallRow
 	Self     bool
 	RateText string
 	// Layout is the viewer's arrangement of the page's panels (admin_layout.go).
@@ -177,11 +174,7 @@ func (h *Handler) userPage(w http.ResponseWriter, r *http.Request, p domain.Prin
 	if err != nil {
 		return "", "", nil, err
 	}
-	walls, err := a.Walls(r.Context(), p, id)
-	if err != nil {
-		return "", "", nil, err
-	}
-	v := userPageView{Row: row, Roles: AllRoles, Walls: walls, Self: id == p.UserID, RateText: dollars(int64(row.User.DefaultHourlyRateCents))}
+	v := userPageView{Row: row, Roles: AllRoles, Self: id == p.UserID, RateText: dollars(int64(row.User.DefaultHourlyRateCents))}
 	if v.Layout, err = h.arrangeAdmin(r, p, pagelayout.AdminUserLayout(), "", "/admin/users/"+string(id), nil); err != nil {
 		return "", "", nil, err
 	}
@@ -223,32 +216,6 @@ func (h *Handler) deactivateUserPost(r *http.Request, p domain.Principal) (strin
 		return back, "", err
 	}
 	return back, "Deactivated. Their sessions and API tokens stop working now.", nil
-}
-
-func (h *Handler) wallAddPost(r *http.Request, p domain.Principal) (string, string, error) {
-	id := domain.ID(r.PathValue("user_id"))
-	back := "/admin/users/" + url.PathEscape(string(id))
-	a, err := h.accounts()
-	if err != nil {
-		return back, "", err
-	}
-	if err := a.SetOnWall(r.Context(), p, id, domain.ID(r.FormValue("matter_id")), true); err != nil {
-		return back, "", err
-	}
-	return back, "Added to the matter wall.", nil
-}
-
-func (h *Handler) wallRemovePost(r *http.Request, p domain.Principal) (string, string, error) {
-	id := domain.ID(r.PathValue("user_id"))
-	back := "/admin/users/" + url.PathEscape(string(id))
-	a, err := h.accounts()
-	if err != nil {
-		return back, "", err
-	}
-	if err := a.SetOnWall(r.Context(), p, id, domain.ID(r.PathValue("matter_id")), false); err != nil {
-		return back, "", err
-	}
-	return back, "Removed from the matter wall.", nil
 }
 
 // IssuedView is a token just issued: the secret is on this one response only.

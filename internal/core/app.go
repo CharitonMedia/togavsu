@@ -521,7 +521,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.portableCommit = contactCommit
-	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Walls, cfg.Key, dataDir, now, sysMail)
+	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Matters, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)
 	}
@@ -535,7 +535,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(err)
 	}
-	fin, err := openFinance(ctx, pool, aud, reg, store, users, app.Practice.Policy.Walls, docs.Files, app.Practice, app.principal, app.scopes, now, sysMail)
+	fin, err := openFinance(ctx, pool, aud, reg, store, users, app.Practice.Policy.Matters, docs.Files, app.Practice, app.principal, app.scopes, now, sysMail)
 	if err != nil {
 		return fail(err)
 	}
@@ -543,7 +543,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// The billing and trust screens draw practice's matter pickers.
 	fin.bill.Matters, fin.trustPages.Matters = app.Practice, app.Practice
 	app.Practice.SetPaymentReadable(app.moneyEventReadable)
-	// Autopay audit rows keep their matter's wall in the audit log.
+	// Autopay audit rows carry their matter, so the matter's audit log lists them.
 	app.Practice.SetAuditMatter(app.Billing.AutopayAuditMatter)
 	// CORE-05: absolute links and delivery through the system mail router.
 	app.Trust.FirmDomain = cfg.Domain
