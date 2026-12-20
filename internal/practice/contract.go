@@ -68,6 +68,69 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 			return
 		}
 	}
+	var keepArchived func(bool) bool
+	if (exportCSV || exportZIP) && q.Has("archived") {
+		var err error
+		keepArchived, err = archivedFilter(r)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	matches := func(service *Service, row domain.Contact) bool {
+		if keepArchived != nil && !keepArchived(row.Archived) {
+			return false
+		}
+		if kind != "" && row.Kind != kind {
+			return false
+		}
+		if query != "" && !strings.Contains(strings.ToLower(row.FullName), query) {
+			return false
+		}
+		if !service.matchesCustom(row.ID, custom) {
+			return false
+		}
+		if tag != "" {
+			found := false
+			for _, item := range service.db.Tags(row.ID) {
+				if strings.EqualFold(item.Tag, tag) {
+					found = true
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		if emailExact != "" {
+			found := false
+			for _, e := range service.db.Emails(row.ID) {
+				if e.Email == emailExact {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		if phoneExact != "" {
+			found := false
+			for _, ph := range service.db.Phones(row.ID) {
+				if ph.PhoneE164 == phoneExact {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	}
+	if exportZIP {
+		h.contactsArchive(w, r, p, matches)
+		return
+	}
 	rows, err := h.Svc.ListContacts(r.Context(), p)
 	if err != nil {
 		writeErr(w, err)
@@ -75,63 +138,11 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 	}
 	var out []map[string]any
 	var exportContacts []domain.Contact
-	var keepArchived func(bool) bool
-	if (exportCSV || exportZIP) && q.Has("archived") {
-		keepArchived, err = archivedFilter(r)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
 	for _, row := range rows {
-		if keepArchived != nil && !keepArchived(row.Archived) {
+		if !matches(h.Svc, row) {
 			continue
 		}
-		if kind != "" && row.Kind != kind {
-			continue
-		}
-		if query != "" && !strings.Contains(strings.ToLower(row.FullName), query) {
-			continue
-		}
-		if !h.Svc.matchesCustom(row.ID, custom) {
-			continue
-		}
-		if tag != "" {
-			found := false
-			for _, item := range h.Svc.db.Tags(row.ID) {
-				if strings.EqualFold(item.Tag, tag) {
-					found = true
-				}
-			}
-			if !found {
-				continue
-			}
-		}
-		if emailExact != "" {
-			found := false
-			for _, e := range h.Svc.db.Emails(row.ID) {
-				if e.Email == emailExact {
-					found = true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
-		}
-		if phoneExact != "" {
-			found := false
-			for _, ph := range h.Svc.db.Phones(row.ID) {
-				if ph.PhoneE164 == phoneExact {
-					found = true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
-		}
-		if exportCSV || exportZIP {
+		if exportCSV {
 			exportContacts = append(exportContacts, row)
 			continue
 		}
@@ -145,8 +156,6 @@ func (h *Handler) contactsJSON(w http.ResponseWriter, r *http.Request, p domain.
 	switch {
 	case exportCSV:
 		h.contactsCSV(w, r, p, exportContacts, rows)
-	case exportZIP:
-		h.contactsArchive(w, r, p, exportContacts)
 	default:
 		writeJSON(w, http.StatusOK, listEnvelope(out, len(out), ""))
 	}

@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
@@ -86,6 +88,70 @@ func TestContactsArchiveAuthorizationAndAudit(t *testing.T) {
 	}
 	if !auditHas(f.db.Audits(), "contact_export", "download_zip") {
 		t.Fatal("missing archive audit entry")
+	}
+}
+
+func TestContactsZIPDownloadsCommittedSnapshotAfterRollback(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenDurable(ctx, requirePG(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(9), domain.RoleAdmin)
+	putUser(t, store.Memory, admin, "Export Admin")
+	row, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Committed contact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := testHandler(t, svc).Routes()
+	pending, finish := store.Begin(ctx)
+	var rollbackOnce sync.Once
+	rollback := func() { rollbackOnce.Do(func() { _ = finish(errors.New("roll back test mutation")) }) }
+	defer rollback()
+	if _, err := svc.UpdateContact(pending, admin, row.ID, ContactInput{Kind: KindPerson, FullName: "Temporary contact"}); err != nil {
+		t.Fatal(err)
+	}
+	waiting := make(chan struct{})
+	var observed sync.Once
+	restore := SetMutationWaitObserver(func() { observed.Do(func() { close(waiting) }) })
+	defer restore()
+	result := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, authReq(http.MethodGet, "/api/v1/contacts?format=zip&q=committed", nil, admin))
+		result <- response
+	}()
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("download did not wait for the pending mutation")
+	}
+	rollback()
+	select {
+	case response := <-result:
+		if response.Code != http.StatusOK {
+			t.Fatalf("archive response %d: %s", response.Code, response.Body.String())
+		}
+		reader := bytes.NewReader(response.Body.Bytes())
+		archive, err := zip.NewReader(reader, reader.Size())
+		if err != nil {
+			t.Fatal(err)
+		}
+		records, err := archive.Open("data/contacts.jsonl")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer records.Close()
+		var got portabledata.ContactRecord
+		if err := json.NewDecoder(records).Decode(&got); err != nil || got != portableContact(row) {
+			t.Fatalf("exported record %+v: %v", got, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("download did not finish after rollback")
 	}
 }
 
