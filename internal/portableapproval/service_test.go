@@ -761,7 +761,7 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 		t.Fatalf("cleanup with missing outcome: %+v %v", result, err)
 	}
 	checkedIntent := false
-	result, err := fx.repo.CleanupHistorical(ctx, time.Now().Add(time.Hour), []portableimport.Scope{scope}, func(_ context.Context, id string) (bool, error) {
+	result, err := fx.repo.CleanupHistorical(ctx, time.Now().Add(time.Hour), []portableimport.Scope{scope}, func(_ context.Context, id, _ string) (bool, error) {
 		checkedIntent = id == stored.IntentAuditID
 		return false, nil
 	}, nil)

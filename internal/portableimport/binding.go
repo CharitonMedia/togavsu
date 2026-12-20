@@ -280,7 +280,7 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 		return err
 	}
 	installingThis := hasMarker && marker.Revision == evidence.Revision
-	if hasMarker && hasCurrent && marker.Revision == current && !installingThis {
+	if publicationRetryRequired(marker, hasMarker, pointer, hasCurrent, evidence.Revision) {
 		// The current revision still needs its publication audit. Preserve
 		// its recovery marker until an exact retry completes it.
 		return ErrAssociationConflict
@@ -371,6 +371,41 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 		return err
 	}
 	return r.publishEvidence(evidence, raw, pointer, record)
+}
+
+func publicationRetryRequired(marker installMarker, hasMarker bool, pointer evidencePointer, hasCurrent bool, revision string) bool {
+	return hasMarker && hasCurrent && marker.Revision == pointer.Revision && marker.Revision != revision
+}
+
+// CheckEvidenceReplacement refuses a successor while the current publication
+// still needs its exact retry. Check this before publishing to a peer.
+func (r *Repository) CheckEvidenceReplacement(ctx context.Context, evidence Evidence) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validEvidence(evidence) {
+		return ErrScope
+	}
+	unlock, err := r.lockEvidence(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	pointer, found, err := r.readCurrent(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	marker, pending, err := r.readInstalling(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	if publicationRetryRequired(marker, pending, pointer, found, evidence.Revision) {
+		return ErrAssociationConflict
+	}
+	return nil
 }
 
 func (r *Repository) publishEvidence(evidence Evidence, raw []byte, pointer evidencePointer, record func(published bool, previous string) error) error {

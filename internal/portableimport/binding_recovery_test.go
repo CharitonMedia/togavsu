@@ -123,13 +123,21 @@ func TestCancelRequiresInactiveUnauditedApproval(t *testing.T) {
 	if err := repo.publishContactPending(scope, seal); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string) (bool, error) {
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
 		return false, nil
 	}); !errors.Is(err, ErrApprovalAuditPending) {
 		t.Fatalf("cancellation with an active approval intent: %v", err)
 	}
-	if err := repo.CancelWithApprovalHistory(ctx, scope, func(_ context.Context, id string) (bool, error) {
-		return id == seal.IntentAuditID, nil
+	if err := writeStamp(repo.scopePath(scope), fileContactApprovalAudited, "audited", repo.clock()); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
+		return false, nil
+	}); !errors.Is(err, ErrApprovalAuditPending) {
+		t.Fatalf("cancellation trusted a stamp without an active outcome: %v", err)
+	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(_ context.Context, intent, outcome string) (bool, error) {
+		return intent == seal.IntentAuditID && outcome == seal.OutcomeAuditID, nil
 	}); err != nil {
 		t.Fatalf("cancellation with a historical approval intent: %v", err)
 	}

@@ -176,7 +176,8 @@ func (s *Service) RegisterEvidenceAfter(ctx context.Context, principal domain.Pr
 	if err := s.authorize(ctx, principal, evidence.FirmID); err != nil {
 		return err
 	}
-	if !acceptable(evidence.Reference) || !acceptable(evidence.Revision) || !acceptable(evidence.Namespace) || !acceptable(evidence.SourceSystem) || !acceptable(evidence.DatasetID) {
+	if !acceptable(evidence.Reference) || !acceptable(evidence.Revision) || strings.ContainsAny(evidence.Revision, "\r\n") ||
+		!acceptable(evidence.Namespace) || !acceptable(evidence.SourceSystem) || !acceptable(evidence.DatasetID) {
 		return ErrUnavailable
 	}
 	if authority, ok := s.recorder.(RegistrationAuthority); ok {
