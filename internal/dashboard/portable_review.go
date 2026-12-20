@@ -91,6 +91,8 @@ const PortableApprovalDenied = "This contact approval was denied."
 // PortableApprovalConflict means a different approval is already stored.
 const PortableApprovalConflict = "This contact approval conflicts with the stored approval."
 
+const PortableApprovalRequiredCustomFields = "Contacts cannot be approved because the destination requires custom fields this importer cannot fill."
+
 // PortableApprovalRejected means the form was refused before a seal was stored.
 const PortableApprovalRejected = "This contact approval could not be saved."
 
@@ -117,6 +119,9 @@ const PortableContactCommitRejected = "This contact commit was refused."
 // does not match the approved facts.
 const PortableContactCommitConflict = "This contact commit conflicts with a stored contact."
 
+// PortableContactCommitDuplicateDecision asks the operator to review a repeat import.
+const PortableContactCommitDuplicateDecision = "Some approved contacts were already imported. Review the warning before continuing."
+
 // PortableApprovalNone means this upload has no contact-approval seal.
 const PortableApprovalNone = "No contact approval is stored for this upload."
 
@@ -128,7 +133,8 @@ const PortableApprovalPublished = "A contact approval is stored."
 
 const (
 	// PortableApprovalStateUnavailable hides every contact id and revision.
-	PortableApprovalStateUnavailable = "unavailable"
+	PortableApprovalStateUnavailable          = "unavailable"
+	PortableApprovalStateRequiredCustomFields = "required_custom_fields"
 	// PortableApprovalStateStale means evidence or the preview moved.
 	PortableApprovalStateStale = "stale"
 	// PortableApprovalStateEmpty means the caller is authorized and nothing is eligible.
@@ -185,7 +191,11 @@ type PortableReviewPage struct {
 	// ContactCommit is true when a separate action may write the stored
 	// new-contact approval. CommitAllowed stays false: the preview itself
 	// still cannot commit.
-	ContactCommit bool
+	ContactCommit            bool
+	ContactDuplicateCount    int
+	ContactDuplicateSnapshot string
+	ContactHasNew            bool
+	ContactLastImportDate    string
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.

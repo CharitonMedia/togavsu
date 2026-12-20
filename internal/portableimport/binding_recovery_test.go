@@ -14,6 +14,189 @@ import (
 	"time"
 )
 
+func TestOverlapHoldBlocksPreviousCoreEvidenceWriter(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	scope := Scope{Owner: repo.InstallationID(), Job: "overlap-job"}
+	assoc := stagedAssociation(t, repo, scope)
+	peer, err := OpenRepositoryWithInstallationID(repo.root, repo.key, "previous-install")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := repo.HoldOverlapEvidenceAndScope(scope, assoc.EvidenceReference, peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := sync.OnceFunc(unlock)
+	defer release()
+
+	waiting := make(chan struct{}, 1)
+	restore := SetLockWaitObserver(func() {
+		select {
+		case waiting <- struct{}{}:
+		default:
+		}
+	})
+	defer restore()
+	written := make(chan error, 1)
+	go func() {
+		written <- peer.SaveEvidence(ctx, Evidence{
+			FirmID: peer.InstallationID(), Reference: assoc.EvidenceReference, Revision: "rev-2",
+			Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
+		})
+	}()
+	select {
+	case <-waiting:
+	case err := <-written:
+		t.Fatalf("previous core wrote without waiting for the commit: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("previous core did not reach the evidence lock")
+	}
+	release()
+	select {
+	case err := <-written:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("previous core could not publish after the commit released its locks")
+	}
+}
+
+func TestRegisterNewerAuditedEvidenceOnOlderVolume(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	evidence := Evidence{
+		FirmID: repo.InstallationID(), Reference: "restore-evidence", Revision: "rev-a",
+		Namespace: "legacy", SourceSystem: "export", DatasetID: "dataset",
+		Payload: []byte("original evidence"),
+	}
+	if err := repo.SaveEvidence(ctx, evidence); err != nil {
+		t.Fatal(err)
+	}
+	newer := evidence
+	newer.Revision = "rev-b"
+	newer.Payload = []byte("newer evidence")
+	if err := repo.RestoreEvidencePointer(ctx, newer, evidence.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveEvidenceWithAudit(ctx, newer, func(_ bool, previous string) error {
+		if previous != evidence.Revision {
+			t.Fatalf("previous revision = %q, want %q", previous, evidence.Revision)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if current, ok, err := repo.CurrentEvidenceRevision(ctx, newer.FirmID, newer.Reference); err != nil || !ok || current != newer.Revision {
+		t.Fatalf("current revision = %q, found %t: %v", current, ok, err)
+	}
+	replacement := newStagingRepo(t)
+	evidence.FirmID, newer.FirmID = replacement.InstallationID(), replacement.InstallationID()
+	if err := replacement.SaveEvidence(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.RestoreEvidencePointer(ctx, evidence, newer.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	if current, ok, err := replacement.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference); err != nil || !ok || current != evidence.Revision {
+		t.Fatalf("restored revision = %q, found %t: %v", current, ok, err)
+	}
+}
+
+func TestRestoreVerifiedEvidenceWithMatchingInstallMarker(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	current := Evidence{FirmID: testScope().Owner, Reference: "ref-1", Revision: "rev-1",
+		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset"}
+	if err := repo.SaveEvidence(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	next := current
+	next.Revision = "rev-2"
+	if err := repo.writeInstalling(next.FirmID, next.Reference, next.Revision, current.Revision); err != nil {
+		t.Fatal(err)
+	}
+	active := func(string) (bool, error) { return false, nil }
+	unrelated := next
+	unrelated.Revision = "rev-3"
+	if err := repo.RestoreEvidenceFromHistory(ctx, unrelated, current.Revision, true, active); !errors.Is(err, ErrAssociationConflict) {
+		t.Fatalf("restoring unrelated evidence with an active marker: %v", err)
+	}
+	if err := repo.RestoreEvidenceFromHistory(ctx, next, current.Revision, true, active); err != nil {
+		t.Fatalf("restoring the verified revision with its saved marker: %v", err)
+	}
+	if revision, ok, err := repo.CurrentEvidenceRevision(ctx, next.FirmID, next.Reference); err != nil || !ok || revision != next.Revision {
+		t.Fatalf("restored pointer = %q, found %t: %v", revision, ok, err)
+	}
+	if err := repo.writeInstalling(next.FirmID, next.Reference, next.Revision, current.Revision); err != nil {
+		t.Fatal(err)
+	}
+	// The retained snapshot predates marker removal, but the database has
+	// already published both the retained current revision and its successor.
+	if err := repo.RestoreEvidenceFromHistory(ctx, unrelated, next.Revision, true, active); err != nil {
+		t.Fatalf("advance past the marker for the already-published current revision: %v", err)
+	}
+	if revision, ok, err := repo.CurrentEvidenceRevision(ctx, next.FirmID, next.Reference); err != nil || !ok || revision != unrelated.Revision {
+		t.Fatalf("successor pointer = %q, found %t: %v", revision, ok, err)
+	}
+}
+
+func TestCancelRequiresInactiveUnauditedApproval(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	scope := testScope()
+	assoc := stagedAssociation(t, repo, scope)
+	seal := ContactApproval{
+		FirmID: scope.Owner, JobID: scope.Job, Revision: assoc.ArchiveDigest, ArchiveDigest: assoc.ArchiveDigest,
+		ProfileID: assoc.ProfileID, Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
+		EvidenceReference: assoc.EvidenceReference, EvidenceRevision: assoc.EvidenceRevision, AdministratorID: assoc.AdministratorID,
+		OperationID: "approval-operation", IntentAuditID: "approval-intent", OutcomeAuditID: "approval-outcome",
+		FormatVersion: "1", SchemaSHA256: assoc.ArchiveDigest, TableVersion: "1",
+		Contacts: []ApprovedContact{{SourceID: "c1", ProjectionSHA256: assoc.ArchiveDigest, Disposition: "inserted", ExportIDs: []string{"export-1"}}},
+	}
+	if err := repo.writeContactPending(scope, seal); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
+		return false, nil
+	}, nil); !errors.Is(err, ErrApprovalAuditPending) {
+		t.Fatalf("cancellation removed an active pending approval: %v", err)
+	}
+	if err := repo.publishContactPending(scope, seal); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
+		return false, nil
+	}, nil); !errors.Is(err, ErrApprovalAuditPending) {
+		t.Fatalf("cancellation with an active approval intent: %v", err)
+	}
+	if err := writeStamp(repo.scopePath(scope), fileContactApprovalAudited, "audited", repo.clock()); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
+		return false, nil
+	}, nil); !errors.Is(err, ErrApprovalAuditPending) {
+		t.Fatalf("cancellation trusted a stamp without an active outcome: %v", err)
+	}
+	dir := repo.scopePath(scope)
+	if err := writeStamp(dir, fileCancelled, stateCancelled, repo.clock()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, filePublished)); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CancelWithApprovalHistory(ctx, scope, func(context.Context, string, string) (bool, error) {
+		t.Fatal("attempted to verify a seal without its snapshot")
+		return false, nil
+	}, func(context.Context) (bool, error) { return true, nil }); err != nil {
+		t.Fatalf("cancellation retry with all approval intents closed: %v", err)
+	}
+	if _, err := repo.Resume(ctx, scope); !errors.Is(err, ErrCancelled) {
+		t.Fatalf("resume after cancellation: %v", err)
+	}
+}
+
 func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {
 	repo := newStagingRepo(t)
 	scope := testScope()

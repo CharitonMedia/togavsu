@@ -779,6 +779,14 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	if result, err := fx.repo.Cleanup(ctx, time.Now().Add(time.Hour)); err != nil || result.RemovedJobs != 0 {
 		t.Fatalf("cleanup with missing outcome: %+v %v", result, err)
 	}
+	checkedIntent := false
+	result, err := fx.repo.CleanupHistorical(ctx, time.Now().Add(time.Hour), []portableimport.Scope{scope}, func(_ context.Context, id, _ string) (bool, error) {
+		checkedIntent = id == stored.IntentAuditID
+		return false, nil
+	}, nil)
+	if err != nil || result.RemovedJobs != 0 || !checkedIntent {
+		t.Fatalf("historical scope with an active intent: %+v %v", result, err)
+	}
 	blocked.block = false
 	granted, err := svc.Revalidate(ctx, reviewer, sel)
 	if err != nil || granted.Revision != revision || granted.CommitAllowed || granted.DomainWrites != 0 {
@@ -800,6 +808,125 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	}
 	if _, err := fx.repo.Resume(ctx, scope); !errors.Is(err, portableimport.ErrCancelled) {
 		t.Fatalf("resume after cancellation: %v", err)
+	}
+}
+
+func TestReplacingPendingSelectionClosesItsIntent(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1",
+		contactLine("c-first", secretName, ""), contactLine("c-next", "Next contact", ""),
+	))
+	first := fx.selection("c-first")
+	var err error
+	first.Revision, err = fx.approval.Revision(ctx, fx.admin, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+	portableimport.SetContactApprovalBarrier(func() error { return errors.New("stopped before publication") })
+	_, err = fx.approval.Approve(ctx, fx.admin, first)
+	portableimport.SetContactApprovalBarrier(nil)
+	if err == nil {
+		t.Fatal("approval unexpectedly published")
+	}
+	next := fx.selection("c-next")
+	next.Revision, err = fx.approval.Revision(ctx, fx.admin, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.approval.Approve(ctx, fx.admin, next); err != nil {
+		t.Fatal(err)
+	}
+	if countField(t, fx, "approval_abandoned") != 1 || countField(t, fx, "approval_published") != 1 {
+		t.Fatal("the replacement did not close the previous intent")
+	}
+}
+
+func TestApprovalRetryDoesNotReuseAbandonedPendingSeal(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	sel := fx.selection("c-ready")
+	revision, err := fx.approval.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+	portableimport.SetContactApprovalBarrier(func() error { return errors.New("stopped before publication") })
+	_, err = fx.approval.Approve(ctx, fx.admin, sel)
+	portableimport.SetContactApprovalBarrier(nil)
+	if err == nil {
+		t.Fatal("approval unexpectedly published")
+	}
+	scope := portableimport.Scope{Owner: fx.install, Job: fx.job}
+	pending, state, err := fx.repo.ReadContactApprovalState(ctx, scope)
+	if err != nil || state != portableimport.ContactApprovalPending {
+		t.Fatalf("pending approval state %q: %v", state, err)
+	}
+	intent, err := fx.audit.Get(ctx, domain.ID(pending.IntentAuditID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cancellation recorded abandonment, then stopped before removing its seal.
+	if _, err := fx.audit.Record(ctx, fx.admin, audit.Change{
+		ID: domain.ID(pending.OutcomeAuditID), Entity: intent.Entity, EntityID: intent.EntityID,
+		Field: "approval_abandoned", Old: pending.IntentAuditID, New: intent.NewValue,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.approval.Approve(ctx, fx.admin, sel); err != nil {
+		t.Fatal(err)
+	}
+	published, found, err := fx.repo.ContactApproval(ctx, scope)
+	if err != nil || !found || published.OutcomeAuditID == pending.OutcomeAuditID || countField(t, fx, "approval_published") != 1 {
+		t.Fatalf("retry did not publish a new operation: %t, %v", found, err)
+	}
+}
+
+func TestAbandonPendingContactApprovalAfterEvidenceChanges(t *testing.T) {
+	for _, action := range []string{"cancel", "expire"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := context.Background()
+			fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+			sel := fx.selection("c-ready")
+			revision, err := fx.approval.Revision(ctx, fx.admin, sel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sel.Revision = revision
+			t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+			portableimport.SetContactApprovalBarrier(func() error { return errors.New("stopped before publication") })
+			_, err = fx.approval.Approve(ctx, fx.admin, sel)
+			portableimport.SetContactApprovalBarrier(nil)
+			if err == nil || countField(t, fx, "approval_intent") != 1 {
+				t.Fatalf("approval did not leave an active intent: %v", err)
+			}
+			scope := portableimport.Scope{Owner: fx.install, Job: fx.job}
+			assoc, ok, err := fx.repo.Association(ctx, scope)
+			if err != nil || !ok {
+				t.Fatalf("association unavailable: %t, %v", ok, err)
+			}
+			if err := fx.repo.SaveEvidence(ctx, portableimport.Evidence{
+				FirmID: assoc.FirmID, Reference: assoc.EvidenceReference, Revision: "superseding-revision",
+				Namespace: assoc.Namespace, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			unresolved := func(context.Context, string, string) (bool, error) { return false, nil }
+			if action == "cancel" {
+				if err := fx.repo.CancelWithApprovalHistory(ctx, scope, unresolved, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				result, err := fx.repo.CleanupHistorical(ctx, time.Now().Add(time.Hour), []portableimport.Scope{scope}, unresolved, nil)
+				if err != nil || result.RemovedJobs != 1 {
+					t.Fatalf("expired job was retained: %+v, %v", result, err)
+				}
+			}
+			if countField(t, fx, "approval_abandoned") != 1 || countField(t, fx, "approval_published") != 0 {
+				t.Fatal("cleanup did not close the pending approval as abandoned")
+			}
+		})
 	}
 }
 
@@ -856,6 +983,33 @@ func TestStaleRefreshRecoversPriorOutcome(t *testing.T) {
 		t.Fatal("prior outcome was stored while the recorder was blocked")
 	}
 	blocked.block = false
+	cancelled, err := NewWithEvidence(fx.repo, fx.users, fx.contracts, blocked, func(context.Context, Selection) (func(), error) {
+		return nil, ErrUnavailable
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cancelled.Revalidate(ctx, fx.admin, sel); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("cancelled approval revalidation: %v", err)
+	}
+	if countField(t, fx, "approval_published") != 0 {
+		t.Fatal("cancelled upload recovered an approval publication")
+	}
+	stale, err := NewWithEvidence(fx.repo, fx.users, fx.contracts, blocked, func(context.Context, Selection) (func(), error) {
+		return nil, ErrStale
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stale.RecoverPublishedOutcome(ctx, replacementAdmin, portableimport.Scope{Owner: fx.install, Job: fx.job}); err != nil {
+		t.Fatalf("record the sealed approval outcome without revalidation: %v", err)
+	}
+	if _, err := stale.Revalidate(ctx, fx.admin, sel); !errors.Is(err, ErrStale) {
+		t.Fatalf("stale approval revalidation: %v", err)
+	}
+	if countField(t, fx, "approval_published") != 1 {
+		t.Fatal("stale approval lost its interrupted publication audit")
+	}
 	granted, err := svc.Approve(ctx, replacementAdmin, replacement)
 	if err != nil || granted.Revision != fresh || granted.TableVersion != "2151" || granted.CommitAllowed || granted.DomainWrites != 0 {
 		t.Fatalf("refresh %+v %v", granted, err)

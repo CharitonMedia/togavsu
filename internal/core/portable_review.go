@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,9 +22,12 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablemycase"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
+	"github.com/CharitonMedia/togavsu/internal/repository"
 )
 
 // portableArchiveMax matches portableimport's default archive ceiling. The
@@ -36,6 +41,454 @@ const portableArchiveMax = 32 << 20
 // a separate action for a stored new-contact approval.
 type portableReviewAdmin struct {
 	app *App
+}
+
+func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, job string) *portableReviewAdmin {
+	if a == nil || a.app == nil || !validReviewJob(job) {
+		return a
+	}
+	a = &portableReviewAdmin{app: a.app.portableOwner()}
+	if a.repo() == nil {
+		return a
+	}
+	if legacy := a.app.portableOverlap; legacy != nil {
+		if scope, ok := legacy.ownedScope(ctx, p, job); ok && legacy.installOwned(scope) {
+			return legacy
+		}
+	}
+	if a.app.Pool != nil && a.app.Store != nil && a.app.portableOverlapPrimary == nil {
+		if scope, ok := a.ownedScope(ctx, p, job); ok && a.installOwned(scope) {
+			return a
+		}
+		namespaces, err := portableAuditNamespaces(ctx, a.app.Pool)
+		if err != nil {
+			return a
+		}
+		for _, id := range namespaces {
+			if id == "" || id == a.repo().InstallationID() {
+				continue
+			}
+			if current, err := a.forInstallation(id); err == nil {
+				if scope, ok := current.ownedScope(ctx, p, job); ok && current.installOwned(scope) {
+					return current
+				}
+			}
+		}
+	}
+	return a
+}
+
+func (a *portableReviewAdmin) forInstallation(id string) (*portableReviewAdmin, error) {
+	a = &portableReviewAdmin{app: a.app.portableOwner()}
+	if id == a.repo().InstallationID() {
+		return a, nil
+	}
+	if overlap := a.app.portableOverlap; overlap != nil && overlap.repo().InstallationID() == id {
+		return overlap, nil
+	}
+	repo, err := a.repo().WithInstallationID(id)
+	if err != nil {
+		return nil, err
+	}
+	namespace, err := openPortableReviewNamespace(a.app, a.app.Store, repo, a.repo())
+	if err == nil {
+		namespace.app.portableOverlap = a.app.portableOverlap
+	}
+	return namespace, err
+}
+
+func (a *portableReviewAdmin) overlapPeer() *portableimport.Repository {
+	owner := a.app.portableOwner()
+	if owner.portableOverlap != nil {
+		return owner.portableOverlap.repo()
+	}
+	return owner.portableOverlapPrimary
+}
+
+// Serialize database evidence history reads and publications on the staging volume.
+// Call after locking the upload and before taking either evidence lock.
+func (a *portableReviewAdmin) lockOverlapEvidence(ctx context.Context) (func(), error) {
+	if a.app.Pool == nil && a.overlapPeer() == nil {
+		return func() {}, nil
+	}
+	return a.lockUpload(ctx, portableimport.Scope{Owner: "portable-import-overlap", Job: "evidence"})
+}
+
+// A namespace can still have active audit history after its volume is gone.
+const portableNamespaceQuery = `SELECT installation_id FROM core.portable_installation_identity
+	UNION SELECT legacy_candidate FROM core.portable_installation_identity WHERE legacy_candidate <> ''
+	UNION SELECT installation_id FROM core.portable_installation_alias`
+
+func portableAuditNamespaces(ctx context.Context, pool *sql.DB) ([]string, error) {
+	rows, err := pool.QueryContext(ctx, portableNamespaceQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		names = append(names, id)
+	}
+	return names, rows.Err()
+}
+
+func (a *portableReviewAdmin) evidencePublicationRows(ctx context.Context, reference string) (*sql.Rows, error) {
+	return a.evidenceRegistrationRows(ctx, reference, `field = 'registration_published'`)
+}
+
+func (a *portableReviewAdmin) evidenceRegistrationRows(ctx context.Context, reference, filter string) (*sql.Rows, error) {
+	names, err := portableAuditNamespaces(ctx, a.app.Pool)
+	if err != nil {
+		return nil, err
+	}
+	local := a.repo().InstallationID()
+	if !slices.Contains(names, local) {
+		names = append(names, local)
+	}
+	args := make([]any, 0, len(names))
+	placeholders := make([]string, 0, len(names))
+	for _, id := range names {
+		args = append(args, portablesource.EvidenceRegistrationAuditEntityID(id, reference))
+		placeholders = append(placeholders, "?")
+	}
+	query := `WITH registrations AS (SELECT id, entity_id, field, old_value, new_value, created_at` + activePortableAudit +
+		`entity = 'portable_import_evidence' AND entity_id IN (` + strings.Join(placeholders, ", ") + `))
+		SELECT id, entity_id, old_value, new_value FROM registrations AS registration WHERE ` + filter
+	return a.app.Pool.QueryContext(ctx, db.Rebind(query, "postgres"), args...)
+}
+
+// The database can retain a publication intent even when its installation
+// marker was lost with the old staging volume. Retry the most recent
+// unfinished revision exactly, using its recorded predecessors. Older
+// attempts could be left behind before the repository advanced its pointer.
+func (a *portableReviewAdmin) pendingEvidencePredecessors(ctx context.Context, evidence portableimport.Evidence) (map[string]string, error) {
+	rows, err := a.evidenceRegistrationRows(ctx, evidence.Reference, `field = 'registration_intent' AND NOT EXISTS (
+		SELECT 1 FROM registrations outcome WHERE outcome.field = 'registration_published'
+		AND ((outcome.entity_id = registration.entity_id AND outcome.new_value = registration.new_value AND outcome.old_value = registration.old_value)
+		OR (outcome.new_value <> registration.new_value AND outcome.created_at > registration.created_at))
+	) ORDER BY registration.created_at DESC, registration.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	pending := make(map[string]string)
+	var latest string
+	for rows.Next() {
+		var id, entity, previous, revision string
+		if err := rows.Scan(&id, &entity, &previous, &revision); err != nil {
+			return nil, err
+		}
+		if latest == "" {
+			latest = revision
+		}
+		if revision != latest {
+			continue
+		}
+		expected, err := portablesource.EvidenceIntentAuditID(entity, previous, evidence)
+		if err != nil {
+			return nil, err
+		}
+		if revision != evidence.Revision || id != string(expected) {
+			return nil, portablesource.ErrConflict
+		}
+		if old, found := pending[entity]; found && old != previous {
+			return nil, portablesource.ErrConflict
+		}
+		pending[entity] = previous
+	}
+	return pending, rows.Err()
+}
+
+func (a *portableReviewAdmin) restorePendingEvidence(ctx context.Context, repo *portableimport.Repository, evidence portableimport.Evidence) error {
+	current, found, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference)
+	if err != nil || !found || current == evidence.Revision {
+		return err
+	}
+	outgoing := a.outgoingEvidenceRevision(ctx, evidence)
+	if verified, err := outgoing(current); err != nil || !verified {
+		return err
+	}
+	return repo.RestoreEvidenceFromHistory(ctx, evidence, current, false, outgoing)
+}
+
+func (a *portableReviewAdmin) outgoingEvidenceRevision(ctx context.Context, evidence portableimport.Evidence) func(string) (bool, error) {
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	return func(revision string) (bool, error) {
+		var historical bool
+		err := a.app.Pool.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE audit_id IS NOT NULL) > 0
+			AND COUNT(*) FILTER (WHERE audit_id IS NULL) = 0
+			FROM core.audit_log LEFT JOIN core.portable_recovered_audit ON audit_id = id
+			WHERE entity = 'portable_import_evidence' AND entity_id = $1 AND new_value = $2
+			AND field IN ('registration_intent', 'registration_published')`, entity, revision).Scan(&historical)
+		return historical, err
+	}
+}
+
+// Evidence history is a graph of publication predecessors. Multiple heads
+// indicate independent writers. A known revision is current only if it is the
+// unique head and reaches every publication in the database.
+type evidenceHistory struct {
+	previous map[string][]string
+	onPeer   map[string]bool
+}
+
+func (h evidenceHistory) heads() []string {
+	superseded := make(map[string]bool)
+	for _, predecessors := range h.previous {
+		for _, revision := range predecessors {
+			superseded[revision] = true
+		}
+	}
+	var heads []string
+	for revision := range h.previous {
+		if !superseded[revision] {
+			heads = append(heads, revision)
+		}
+	}
+	slices.Sort(heads)
+	return heads
+}
+
+func (h evidenceHistory) stale(revision string) bool {
+	if _, published := h.previous[revision]; !published {
+		for _, predecessors := range h.previous {
+			if slices.Contains(predecessors, revision) {
+				return true
+			}
+		}
+		return false
+	}
+	if !slices.Equal(h.heads(), []string{revision}) {
+		return true
+	}
+	reachable := make(map[string]bool)
+	queue := []string{revision}
+	for len(queue) != 0 {
+		next := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if _, published := h.previous[next]; reachable[next] || !published {
+			continue
+		}
+		reachable[next] = true
+		queue = append(queue, h.previous[next]...)
+	}
+	return len(reachable) != len(h.previous)
+}
+
+func (a *portableReviewAdmin) readEvidenceHistory(ctx context.Context, reference string) (evidenceHistory, error) {
+	history := evidenceHistory{previous: make(map[string][]string), onPeer: make(map[string]bool)}
+	if a.app.Pool == nil {
+		return history, nil
+	}
+	var peerID domain.ID
+	if peer := a.overlapPeer(); peer != nil {
+		peerID = portablesource.EvidenceRegistrationAuditEntityID(peer.InstallationID(), reference)
+	}
+	rows, err := a.evidencePublicationRows(ctx, reference)
+	if err != nil {
+		return evidenceHistory{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, entityID, previous, revision string
+		if err := rows.Scan(&id, &entityID, &previous, &revision); err != nil {
+			return evidenceHistory{}, err
+		}
+		predecessors := history.previous[revision]
+		if previous != "" {
+			predecessors = append(predecessors, strings.Split(previous, "\n")...)
+		}
+		history.previous[revision] = predecessors
+		if entityID == string(peerID) {
+			history.onPeer[revision] = true
+		}
+	}
+	return history, rows.Err()
+}
+
+func (a *portableReviewAdmin) overlapEvidenceHistory(ctx context.Context, reference, revision string) (stale, peerPublished bool, err error) {
+	history, err := a.readEvidenceHistory(ctx, reference)
+	if err != nil {
+		return false, false, err
+	}
+	return history.stale(revision), history.onPeer[revision], nil
+}
+
+// The target must already be the verified database head. Replace a historical
+// pointer or advance past a known publication. Preserve active intents.
+func (a *portableReviewAdmin) canRestoreEvidencePointer(ctx context.Context, install, reference, revision, current string) (recoverable, advance bool, err error) {
+	if a.app.Pool == nil {
+		return false, false, nil
+	}
+	var targetPublished, currentPublished, currentHistorical, currentActive bool
+	err = a.app.Pool.QueryRowContext(ctx, `SELECT
+		COUNT(*) FILTER (WHERE new_value = $2 AND field = 'registration_published' AND audit_id IS NULL) > 0,
+		COUNT(*) FILTER (WHERE new_value = $3 AND field = 'registration_published' AND audit_id IS NULL) > 0,
+		COUNT(*) FILTER (WHERE new_value = $3 AND audit_id IS NOT NULL) > 0,
+		COUNT(*) FILTER (WHERE new_value = $3 AND audit_id IS NULL) > 0
+		FROM core.audit_log LEFT JOIN core.portable_recovered_audit ON audit_id = id
+		WHERE entity = 'portable_import_evidence' AND entity_id = $1
+		AND field IN ('registration_intent', 'registration_published')`,
+		portablesource.EvidenceRegistrationAuditEntityID(install, reference), revision, current).
+		Scan(&targetPublished, &currentPublished, &currentHistorical, &currentActive)
+	return targetPublished && (currentPublished || currentHistorical && !currentActive), currentPublished, err
+}
+
+// The caller holds the shared registration lock and has checked the
+// publication against the submitted evidence bytes.
+func (a *portableReviewAdmin) restoreEvidencePointer(ctx context.Context, repo *portableimport.Repository, evidence portableimport.Evidence) error {
+	if a.app.Pool == nil {
+		return nil
+	}
+	current, found, err := repo.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference)
+	if err != nil || !found || current == evidence.Revision {
+		return err
+	}
+	recoverable, advance, err := a.canRestoreEvidencePointer(ctx, evidence.FirmID, evidence.Reference, evidence.Revision, current)
+	if err != nil || !recoverable {
+		return err
+	}
+	return repo.RestoreEvidenceFromHistory(ctx, evidence, current, advance, a.outgoingEvidenceRevision(ctx, evidence))
+}
+
+// Only an explicit registration can reattest a historical write. The
+// retained acknowledgment and the historical audit must both match its bytes.
+func (a *portableReviewAdmin) prepareEvidenceRegistration(ctx context.Context, repo *portableimport.Repository, evidence portableimport.Evidence) error {
+	if err := a.restoreEvidencePointer(ctx, repo, evidence); err != nil {
+		return err
+	}
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, field, old_value FROM core.audit_log
+		JOIN core.portable_recovered_audit ON audit_id = id WHERE entity = 'portable_import_evidence'
+		AND entity_id = $1 AND field IN ('registration_intent', 'registration_published') AND new_value = $2`, entity, evidence.Revision)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var historical bool
+	for rows.Next() {
+		historical = true
+		var id, field, previous string
+		if err := rows.Scan(&id, &field, &previous); err != nil {
+			return err
+		}
+		auditID := portablesource.EvidencePublicationAuditID
+		if field == "registration_intent" {
+			auditID = portablesource.EvidenceIntentAuditID
+		}
+		expected, err := auditID(string(entity), previous, evidence)
+		if err != nil {
+			return err
+		}
+		if id == string(expected) {
+			return repo.PrepareEvidenceReattestation(ctx, evidence)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if historical {
+		return portablesource.ErrConflict
+	}
+	return nil
+}
+
+func (a *portableReviewAdmin) checkSourceEvidence(ctx context.Context, profileID, reference, revision string) error {
+	_, err := a.sourceEvidence(ctx, profileID, reference, revision)
+	return err
+}
+
+// Called under the shared evidence lock before the approval services read
+// the repository pointer.
+func (a *portableReviewAdmin) reconcileSourceEvidence(ctx context.Context, profileID, reference, revision string) error {
+	if a.app.Pool == nil {
+		return nil
+	}
+	evidence, err := a.sourceEvidence(ctx, profileID, reference, revision)
+	if err != nil {
+		return err
+	}
+	return a.restoreEvidencePointer(ctx, a.repo(), evidence)
+}
+
+func (a *portableReviewAdmin) sourceEvidence(ctx context.Context, profileID, reference, revision string) (portableimport.Evidence, error) {
+	if a.app.Pool == nil {
+		return portableimport.Evidence{}, nil
+	}
+	evidence, ok, err := a.repo().Evidence(ctx, a.repo().InstallationID(), reference, revision)
+	if err != nil || !ok {
+		return portableimport.Evidence{}, sourceUnavailable()
+	}
+	if err := a.checkEvidencePublication(ctx, evidence, true); err != nil {
+		return portableimport.Evidence{}, err
+	}
+	return evidence, a.checkEvidenceProfile(ctx, profileID, evidence)
+}
+
+func (a *portableReviewAdmin) checkEvidenceProfile(ctx context.Context, profileID string, evidence portableimport.Evidence) error {
+	return a.checkRegisteredProfile(ctx, portableimport.Profile{
+		FirmID: evidence.FirmID, ID: profileID, Namespace: evidence.Namespace,
+		SourceSystem: evidence.SourceSystem, DatasetID: evidence.DatasetID,
+	}, true)
+}
+
+func (a *portableReviewAdmin) checkEvidencePublication(ctx context.Context, evidence portableimport.Evidence, requireLocal bool) error {
+	if a.app.Pool == nil {
+		return nil
+	}
+	stale, _, err := a.overlapEvidenceHistory(ctx, evidence.Reference, evidence.Revision)
+	if err != nil {
+		return sourceUnavailable()
+	}
+	if stale {
+		return sourceStale()
+	}
+	localID := portablesource.EvidenceRegistrationAuditEntityID(a.repo().InstallationID(), evidence.Reference)
+	rows, err := a.evidencePublicationRows(ctx, evidence.Reference)
+	if err != nil {
+		return sourceUnavailable()
+	}
+	defer rows.Close()
+	var publishedLocally bool
+	for rows.Next() {
+		var id, entityID, previous, revision string
+		if err := rows.Scan(&id, &entityID, &previous, &revision); err != nil {
+			return sourceUnavailable()
+		}
+		if revision != evidence.Revision {
+			continue
+		}
+		expected, err := portablesource.EvidencePublicationAuditID(entityID, previous, evidence)
+		if err != nil || id != string(expected) {
+			return sourceStale()
+		}
+		publishedLocally = publishedLocally || entityID == string(localID)
+	}
+	if rows.Err() != nil || requireLocal && !publishedLocally {
+		return sourceUnavailable()
+	}
+	return nil
+}
+
+// Legacy evidence is owned by this database only when a registration for the
+// reference was recorded here. An intent also covers a publisher interrupted
+// between advancing its staging pointer and recording the outcome.
+func (a *portableReviewAdmin) hasPeerEvidenceAudit(ctx context.Context, peer, reference string) (bool, error) {
+	var exists bool
+	err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1`+activePortableAudit+`entity = 'portable_import_evidence'
+		AND entity_id = $1 AND field IN ('registration_intent', 'registration_published')
+	)`, portablesource.EvidenceRegistrationAuditEntityID(peer, reference)).Scan(&exists)
+	return exists, err
+}
+
+func sameOverlapEvidence(evidence, other portableimport.Evidence) bool {
+	return evidence.Namespace == other.Namespace && evidence.SourceSystem == other.SourceSystem &&
+		evidence.DatasetID == other.DatasetID && bytes.Equal(evidence.Payload, other.Payload)
 }
 
 // lockUpload is the shared per-upload exclusion on the staging volume.
@@ -55,6 +508,7 @@ func (a *portableReviewAdmin) lockUpload(ctx context.Context, scope portableimpo
 }
 
 func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job string) (dashboard.PortableReviewPage, error) {
+	a = a.forJob(r.Context(), p, job)
 	if err := reviewAdmin(p); err != nil {
 		return dashboard.PortableReviewPage{}, err
 	}
@@ -111,13 +565,25 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if err != nil {
 		return "", reviewRejected()
 	}
-	scope, ok := a.installScope(job)
-	if !ok {
-		return "", reviewRejected()
-	}
 	archive, err := upload.canonicalArchive(r.Context(), job)
 	if err != nil {
 		return "", err
+	}
+	if a.app.Pool != nil {
+		var installationID string
+		if err := a.app.Pool.QueryRowContext(r.Context(), `SELECT installation_id FROM core.portable_installation_identity
+			WHERE singleton`).Scan(&installationID); err != nil {
+			return "", reviewUnavailable()
+		}
+		a, err = a.forInstallation(installationID)
+		if err != nil {
+			return "", reviewUnavailable()
+		}
+		repo = a.repo()
+	}
+	scope, ok := a.installScope(job)
+	if !ok {
+		return "", reviewRejected()
 	}
 	if err := a.recordTransition(r.Context(), p, job, "stage_requested"); err != nil {
 		return "", err
@@ -131,11 +597,25 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 		cancelFailedPortableUpload(r.Context(), repo, scope)
 		return "", reviewRejected()
 	}
-	if err := a.recordTransition(r.Context(), p, job, "staged"); err != nil {
+	if err := a.finishStage(r.Context(), p, scope); err != nil {
 		cancelFailedPortableUpload(r.Context(), repo, scope)
 		return "", err
 	}
 	return job, nil
+}
+
+func (a *portableReviewAdmin) finishStage(ctx context.Context, p domain.Principal, scope portableimport.Scope) error {
+	if a.app.Pool == nil {
+		return a.recordTransition(ctx, p, scope.Job, "staged")
+	}
+	return audit.WithTx(ctx, a.app.Pool, func(ctx context.Context) error {
+		var identity string
+		if err := audit.Tx(ctx, a.app.Pool).QueryRowContext(ctx, `UPDATE core.portable_installation_identity
+			SET provisional = FALSE WHERE singleton AND installation_id = $1 RETURNING installation_id`, scope.Owner).Scan(&identity); err != nil {
+			return reviewUnavailable()
+		}
+		return a.recordTransition(ctx, p, scope.Job, "staged")
+	})
 }
 
 func cancelFailedPortableUpload(ctx context.Context, repo *portableimport.Repository, scope portableimport.Scope) {
@@ -153,11 +633,98 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.portableStaging.Cleanup(ctx, now.Add(-keep))
+	staging := a.PortableStaging()
+	if staging == nil {
+		if a.portableCleanup == nil {
+			return nil
+		}
+		return a.portableCleanup(ctx, now.Add(-keep))
+	}
+	if a.Pool == nil || a.portableAudit().ready() != nil {
+		_, err = staging.Cleanup(ctx, now.Add(-keep))
+		return err
+	}
+	rows, err := a.Pool.QueryContext(ctx, `SELECT DISTINCT stage.entity_id, namespace.installation_id
+		FROM core.audit_log stage
+		CROSS JOIN (`+portableNamespaceQuery+`) namespace
+		WHERE stage.entity = 'portable_import_stage' AND stage.field = 'state' AND stage.new_value = 'staged'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var scopes []portableimport.Scope
+	for rows.Next() {
+		var job, owner string
+		if err := rows.Scan(&job, &owner); err != nil {
+			return err
+		}
+		scopes = append(scopes, portableimport.Scope{Owner: owner, Job: job})
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = staging.CleanupHistorical(ctx, now.Add(-keep), scopes, a.portableApprovalIntentResolved, a.portableApprovalIntentsClosed)
 	return err
 }
 
+func (a *App) portableApprovalIntentResolved(ctx context.Context, intentID, outcomeID string) (bool, error) {
+	audit := a.portableAudit()
+	intent, err := audit.Get(ctx, domain.ID(intentID))
+	if errors.Is(err, repository.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	outcome, err := audit.Get(ctx, domain.ID(outcomeID))
+	if errors.Is(err, repository.ErrNotFound) {
+		return audit.SettleHistoricalApproval(ctx, intent.ID, domain.ID(outcomeID))
+	}
+	return err == nil && matchesApprovalOutcome(intent, outcome), err
+}
+
+func (a *App) portableApprovalIntentsClosed(ctx context.Context) (bool, error) {
+	if a.Pool == nil || a.portableAudit().ready() != nil {
+		return false, nil
+	}
+	var closed bool
+	err := a.Pool.QueryRowContext(ctx, `SELECT NOT EXISTS (
+		SELECT 1 FROM core.audit_log intent
+		WHERE intent.entity IN ('portable_contact_approval', 'portable_document_approval')
+		AND intent.field = 'approval_intent'
+		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = intent.id)
+		AND NOT EXISTS (
+			SELECT 1 FROM core.audit_log closure
+			WHERE closure.entity = 'portable_import_audit' AND closure.entity_id = intent.id
+			AND closure.field = 'approval_restore_closed'
+			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = closure.id)
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM core.audit_log outcome WHERE outcome.entity = intent.entity AND outcome.entity_id = intent.entity_id
+			AND outcome.actor_id = intent.actor_id
+			AND (outcome.created_at, outcome.id) > (intent.created_at, intent.id)
+			AND outcome.field IN ('approval_published', 'approval_abandoned')
+			AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = outcome.id)
+			AND (outcome.old_value = intent.id OR (outcome.old_value = ''
+				AND (outcome.new_value = intent.new_value
+					OR substring(outcome.new_value from '^revision=([0-9a-f]{64})( |$)') =
+						COALESCE(substring(intent.new_value from '"preview_revision"[[:space:]]*:[[:space:]]*"([0-9a-f]{64})"'), intent.new_value))
+				AND NOT EXISTS (
+					SELECT 1 FROM core.audit_log later
+					WHERE later.entity = intent.entity AND later.entity_id = intent.entity_id
+					AND later.actor_id = intent.actor_id AND later.field = 'approval_intent'
+					AND (later.created_at, later.id) > (intent.created_at, intent.id)
+					AND (later.created_at, later.id) < (outcome.created_at, outcome.id)
+					AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = later.id)
+				)
+			))
+		)
+	)`).Scan(&closed)
+	return closed, err
+}
+
 func (a *portableReviewAdmin) Reload(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, ok := a.ownedScope(r.Context(), p, job)
 	if !ok {
 		return reviewUnavailable()
@@ -177,6 +744,7 @@ func (a *portableReviewAdmin) Reload(r *http.Request, p domain.Principal, job st
 }
 
 func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, ok := a.ownedScope(r.Context(), p, job)
 	if !ok {
 		return reviewUnavailable()
@@ -185,14 +753,28 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 	if repo == nil {
 		return reviewUnavailable()
 	}
-	_, err := repo.Resume(r.Context(), scope)
+	release, err := a.lockUpload(r.Context(), scope)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = repo.Resume(r.Context(), scope)
 	if err != nil && !errors.Is(err, portableimport.ErrCancelled) {
 		return reviewFailure(err)
+	}
+	if err == nil && a.installOwned(scope) {
+		// Cancellation still checks the seals against the audit after recovery.
+		if approval := a.approval(); approval != nil {
+			_ = approval.RecoverPublishedOutcome(r.Context(), p, scope)
+		}
+		if approval := a.app.PortableDocumentApproval(); approval != nil {
+			_ = approval.RecoverPublishedOutcome(r.Context(), p, scope)
+		}
 	}
 	if err := a.recordTransition(r.Context(), p, job, "cancel_requested"); err != nil {
 		return err
 	}
-	if err := repo.Cancel(r.Context(), scope); err != nil {
+	if err := repo.CancelWithApprovalHistory(r.Context(), scope, a.app.portableApprovalIntentResolved, a.app.portableApprovalIntentsClosed); err != nil {
 		return reviewUnavailable()
 	}
 	return a.recordTransition(r.Context(), p, job, "cancelled")
@@ -204,7 +786,7 @@ func (a *portableReviewAdmin) recordTransition(ctx context.Context, p domain.Pri
 	if a.app.Audit == nil {
 		return reviewUnavailable()
 	}
-	_, err := a.app.Audit.Record(ctx, p, audit.Change{
+	_, err := a.app.portableAudit().Record(ctx, p, audit.Change{
 		Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "state", New: state,
 	})
 	if err != nil {
@@ -263,7 +845,7 @@ func (a *portableReviewAdmin) legacyScope(p domain.Principal, job string) (porta
 
 func (a *portableReviewAdmin) installOwned(scope portableimport.Scope) bool {
 	repo := a.repo()
-	return repo != nil && validInstallID(scope.Owner) && scope.Owner == repo.InstallationID()
+	return repo != nil && portableimport.ValidInstallationID(scope.Owner) && scope.Owner == repo.InstallationID()
 }
 
 func (a *portableReviewAdmin) scopePresent(ctx context.Context, scope portableimport.Scope) (bool, error) {
@@ -272,13 +854,32 @@ func (a *portableReviewAdmin) scopePresent(ctx context.Context, scope portableim
 		return false, reviewUnavailable()
 	}
 	_, err := repo.Resume(ctx, scope)
-	if err == nil || errors.Is(err, portableimport.ErrCancelled) {
+	if errors.Is(err, portableimport.ErrCancelled) {
+		return true, nil
+	}
+	if err == nil {
+		// The retained volume can predate an active database cancellation.
+		// Its live preview then has no authority to resume the upload.
+		if cancelled, err := a.stagingCancelled(ctx, scope.Job); err != nil || cancelled {
+			return false, reviewUnavailable()
+		}
 		return true, nil
 	}
 	if errors.Is(err, portableimport.ErrNotPublished) {
 		return false, nil
 	}
 	return false, err
+}
+
+func (a *portableReviewAdmin) stagingCancelled(ctx context.Context, job string) (bool, error) {
+	if a.app.Pool == nil {
+		return false, nil
+	}
+	var cancelled bool
+	err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
+		entity = 'portable_import_stage' AND entity_id = $1
+		AND field = 'state' AND new_value = 'cancelled')`, job).Scan(&cancelled)
+	return cancelled, err
 }
 
 // installScope is the destination installation and the opaque job. The
@@ -289,13 +890,23 @@ func (a *portableReviewAdmin) installScope(job string) (portableimport.Scope, bo
 		return portableimport.Scope{}, false
 	}
 	install := repo.InstallationID()
-	if !validInstallID(install) {
+	if !portableimport.ValidInstallationID(install) {
 		return portableimport.Scope{}, false
 	}
 	return portableimport.Scope{Owner: install, Job: job}, true
 }
 
 func (a *portableReviewAdmin) stagedActor(ctx context.Context, job string) (domain.ID, bool) {
+	if a.app.portableAudit().ready() != nil {
+		return "", false
+	}
+	if a.app.Pool != nil {
+		var first, last string
+		err := a.app.Pool.QueryRowContext(ctx, `SELECT COALESCE(MIN(actor_id), ''), COALESCE(MAX(actor_id), '')
+			`+activePortableAudit+`entity = 'portable_import_stage' AND entity_id = $1
+			AND field = 'state' AND new_value = 'staged'`, job).Scan(&first, &last)
+		return domain.ID(first), err == nil && first != "" && first == last
+	}
 	rows, err := a.app.Audit.Rows(ctx, audit.RowQuery{
 		Entity: "portable_import_stage", EntityID: domain.ID(job), Field: "state",
 	})
@@ -331,11 +942,6 @@ func reviewAdmin(p domain.Principal) error {
 		return domain.Forbidden("admin role is required")
 	}
 	return nil
-}
-
-func validInstallID(id string) bool {
-	decoded, err := hex.DecodeString(id)
-	return err == nil && len(decoded) == sha256.Size>>1 && hex.EncodeToString(decoded) == id
 }
 
 func validReviewJob(id string) bool {

@@ -299,7 +299,11 @@ func TestReplayAndReopenKeepTheAssociation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := newService(t, reopened, firmName, newAudit(t).svc)
+	withoutAudit, _ := newService(t, reopened, firmName, newAudit(t).svc)
+	if _, err := withoutAudit.Recall(ctx, admin, firmName, jobOne); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("a retained seal without its audit intent was accepted: %v", err)
+	}
+	again, _ := newService(t, reopened, firmName, rec.svc)
 	recalled, err := again.Recall(ctx, admin, firmName, jobOne)
 	if err != nil {
 		t.Fatal(err)
@@ -406,6 +410,9 @@ func TestEvidenceOutcomeMustRecoverBeforeConfirmationOrSupersession(t *testing.T
 	recorder := &outcomeGate{inner: rec.svc, field: "registration_published"}
 	svc, _ := newService(t, repo, firmName, recorder)
 	admin := testAdmin(t)
+	if err := svc.RegisterEvidence(ctx, admin, evidence("revision\nsecond")); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("registration accepted a revision with a predecessor delimiter: %v", err)
+	}
 	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
@@ -421,8 +428,14 @@ func TestEvidenceOutcomeMustRecoverBeforeConfirmationOrSupersession(t *testing.T
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revNext)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("supersession without the evidence outcome: %v", err)
 	}
+	if err := repo.CheckEvidenceReplacement(ctx, evidence(revNext)); !errors.Is(err, portableimport.ErrAssociationConflict) {
+		t.Fatalf("peer publication preflight missed the pending primary outcome: %v", err)
+	}
 	recorder.fail = false
 	registerFixtureEvidence(t, svc, admin, evidence(revCurrent))
+	if err := repo.CheckEvidenceReplacement(ctx, evidence(revNext)); err != nil {
+		t.Fatalf("peer publication still blocked after the exact retry: %v", err)
+	}
 	reviewStagedEvidence(t, svc, admin, firmName, jobOne, evidence(revCurrent))
 	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err != nil {
 		t.Fatal(err)
@@ -1221,6 +1234,47 @@ func auditCount(t *testing.T, mem *audit.Memory, field string) int {
 	return len(rows)
 }
 
+func TestRetainedBindingWithActiveAbandonmentRequiresNewConfirmation(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	rec := newAudit(t)
+	admin := testAdmin(t)
+	recorder := &outcomeGate{inner: rec.svc, fail: true}
+	svc, err := New(repo, &allowFirm{firm: firmName}, recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare(t, svc, admin)
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
+	reviewStagedEvidence(t, svc, admin, firmName, jobOne, evidence(revCurrent))
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil {
+		t.Fatal("fixture recorded the outcome during the interrupted confirmation")
+	}
+	scope := portableimport.Scope{Owner: firmName, Job: jobOne}
+	retained, ok, err := repo.Association(ctx, scope)
+	if err != nil || !ok {
+		t.Fatalf("fixture did not retain the published seal: %v", err)
+	}
+	abandoned, err := AssociationAuditChange(portableimport.AssociationPhaseAbandoned, retained)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.svc.Record(ctx, admin, abandoned); err != nil {
+		t.Fatal(err)
+	}
+	recorder.fail = false
+	if _, err := svc.Recall(ctx, admin, firmName, jobOne); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("recall treated an abandoned seal as confirmed: %v", err)
+	}
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err != nil {
+		t.Fatalf("fresh confirmation could not replace the abandoned seal: %v", err)
+	}
+	fresh, ok, err := repo.Association(ctx, scope)
+	if err != nil || !ok || fresh.OutcomeAuditID == retained.OutcomeAuditID || auditCount(t, rec.mem, auditFieldPublished) != 1 {
+		t.Fatalf("fresh confirmation did not record a new publication: %v", err)
+	}
+}
+
 func TestOutcomeFailureIsNotAcknowledged(t *testing.T) {
 	ctx := context.Background()
 	repo, _, dir := newRepo(t)
@@ -1522,7 +1576,7 @@ func (s *touchStore) SaveEvidenceWithAudit(context.Context, portableimport.Evide
 func (s *touchStore) Association(context.Context, portableimport.Scope) (portableimport.Association, bool, error) {
 	return portableimport.Association{}, false, s.bump()
 }
-func (s *touchStore) ConfirmBinding(context.Context, portableimport.Scope, string, string, portableimport.Association, func(string, portableimport.Association) error, func(portableimport.Association) error, func() error) (portableimport.Association, error) {
+func (s *touchStore) ConfirmBinding(context.Context, portableimport.Scope, string, string, portableimport.Association, func(string, portableimport.Association) error, func(portableimport.Association) error, func() error, ...func(portableimport.Association) (bool, error)) (portableimport.Association, error) {
 	return portableimport.Association{}, s.bump()
 }
 

@@ -410,6 +410,11 @@ var carrySkip = map[string]bool{
 	"module_deliveries":           true,
 	"calendar_reminders_sent":     true,
 	"marketplace_checks":          true,
+
+	// Portable import identity and recovered audit classification belong to the backup.
+	"portable_installation_alias":    true,
+	"portable_installation_identity": true,
+	"portable_recovered_audit":       true,
 }
 
 // CarrySkipped reports whether a schema-qualified table is never carried over. Only core
@@ -438,16 +443,20 @@ func CarryHistory(table string) bool {
 // and bringing back one without the other would leave the copy behind (an added matter
 // with no core.matters row has nothing for its trust entries to point at).
 var carryMirrors = map[string]string{
-	"core.matters":          "id",
-	"core.contacts":         "id",
-	"core.notes":            "id",
-	"core.practice_areas":   "id",
-	"core.counties":         "id",
-	"core.referral_sources": "id",
-	"core.invoices":         "id",
-	"core.payments":         "id",
-	"core.expenses":         "id",
-	"core.invoice_lines":    "invoice_id",
+	"core.matters":                              "id",
+	"core.contacts":                             "id",
+	"core.notes":                                "id",
+	"core.practice_areas":                       "id",
+	"core.counties":                             "id",
+	"core.referral_sources":                     "id",
+	"core.invoices":                             "id",
+	"core.payments":                             "id",
+	"core.expenses":                             "id",
+	"core.invoice_lines":                        "invoice_id",
+	"core.portable_contact_duplicate":           "contact_id",
+	"core.portable_contact_provenance":          "contact_id",
+	"core.portable_document_provenance":         "file_id",
+	"core.portable_document_version_provenance": "version_id",
 }
 
 // CarryMirror reports whether a table copies practice or billing records, or is one of
@@ -458,4 +467,19 @@ var carryMirrors = map[string]string{
 func CarryMirror(table string) bool {
 	_, ok := carryMirrors[table]
 	return ok || carryReplayTables[table]
+}
+
+// Restore replay and selective carry-over preserve these rows as history
+// without giving them authority in the restored database.
+func carryPortableAudit(it CarryItem) bool {
+	if it.Table != "core.audit_log" {
+		return false
+	}
+	entity := carryRowVal(it.SavedColumns, it.Saved)("entity")
+	return strings.HasPrefix(entity, "portable_import_") || entity == "portable_contact_approval" || entity == "portable_document_approval"
+}
+
+func carryHasPortableAuditClassification(schema map[string]CarryLiveTable) bool {
+	_, ok := schema["core.portable_recovered_audit"]
+	return ok
 }

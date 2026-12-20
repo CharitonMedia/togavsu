@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -24,9 +25,8 @@ const (
 	sourceLabelMax    = 1 << 8
 )
 
-// sourceMarkerGate runs after the upload exclusion is held and before a new
-// intake marker is published. Tests use it to pause that gap. It must not
-// acquire the upload or scope locks.
+// sourceMarkerGate runs after reading the intake marker under the upload
+// lock. Tests use it to pause before any registration or reattestation.
 var sourceMarkerGate = func() {}
 
 // sourceConfirmGate runs after confirmation holds the upload exclusion and
@@ -43,6 +43,7 @@ type sourceIntake struct {
 // the authenticated installation and this upload. Client flags, digests, and
 // archive metadata are not read.
 func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, install, err := a.readySource(r, p, job)
 	if err != nil {
 		return err
@@ -55,13 +56,23 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		return err
 	}
 	defer release()
+	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
+	if err != nil {
+		return err
+	}
+	defer releaseEvidence()
+	r = r.WithContext(context.WithValue(r.Context(), portableRegistrationLockKey{}, a.app.Pool))
 	if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
+		return err
+	}
+	if err := a.reconcileObsoleteBinding(r.Context(), p, scope); err != nil {
 		return err
 	}
 	marker, hasMarker, err := a.readIntake(r.Context(), scope)
 	if err != nil {
 		return sourceAuditError()
 	}
+	sourceMarkerGate()
 	if !hasMarker {
 		in, fields, err := readInitialIntake(r)
 		if err != nil {
@@ -70,10 +81,6 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		if err := a.registerIntake(r.Context(), p, install, fields); err != nil {
 			return err
 		}
-		// The upload mutex is held and the scope lock is not. A competing
-		// review or confirmation can take the scope lock only after it
-		// acquires this mutex.
-		sourceMarkerGate()
 		return a.publishUnbound(r.Context(), scope, p, portableimport.SourceIntakeMarker, sourceIntakeField, in.profile+"\n"+in.reference+"\n"+in.revision)
 	}
 	if sourceFormHasIdentity(r) {
@@ -84,7 +91,7 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		if fields.profile != marker.profile || fields.reference != marker.reference || fields.revision != marker.revision {
 			return sourceConflict()
 		}
-		return a.sameIntake(r.Context(), install, marker, fields)
+		return a.sameIntake(r.Context(), p, install, marker, fields)
 	}
 	return a.saveNewerRevision(r, p, scope, install, marker)
 }
@@ -92,6 +99,7 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 // ReviewSourceEvidence records the explicit human review of the stored evidence.
 // The archive digest and payload digest come from the encrypted store.
 func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, install, err := a.readySource(r, p, job)
 	if err != nil {
 		return err
@@ -101,12 +109,21 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 		return err
 	}
 	defer release()
+	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
+	if err != nil {
+		return err
+	}
+	defer releaseEvidence()
+	r = r.WithContext(context.WithValue(r.Context(), portableRegistrationLockKey{}, a.app.Pool))
 	marker, evidence, profile, digest, err := a.currentEvidence(r.Context(), scope, install)
 	if err != nil {
 		return err
 	}
 	if r.PostFormValue("evidence_revision") != marker.revision {
 		return sourceStale()
+	}
+	if err := a.checkSourceEvidence(r.Context(), marker.profile, marker.reference, marker.revision); err != nil {
+		return err
 	}
 	sum := sha256.Sum256(evidence.Payload)
 	review := portablesource.EvidenceReview{
@@ -127,6 +144,7 @@ func (a *portableReviewAdmin) ReviewSourceEvidence(r *http.Request, p domain.Pri
 // ConfirmSourceEvidence binds the reviewed evidence to this exact upload.
 // A successful return is checked again before the notice is shown.
 func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Principal, job string) error {
+	a = a.forJob(r.Context(), p, job)
 	scope, install, err := a.readySource(r, p, job)
 	if err != nil {
 		return err
@@ -136,7 +154,16 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 		return err
 	}
 	defer release()
+	releaseEvidence, err := a.lockOverlapEvidence(r.Context())
+	if err != nil {
+		return err
+	}
+	defer releaseEvidence()
+	r = r.WithContext(context.WithValue(r.Context(), portableRegistrationLockKey{}, a.app.Pool))
 	sourceConfirmGate()
+	if err := a.reconcileObsoleteBinding(r.Context(), p, scope); err != nil {
+		return err
+	}
 	marker, hasMarker, err := a.readIntake(r.Context(), scope)
 	if err != nil {
 		return sourceAuditError()
@@ -147,6 +174,9 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 	if r.PostFormValue("evidence_revision") != marker.revision {
 		return sourceStale()
 	}
+	if err := a.checkSourceEvidence(r.Context(), marker.profile, marker.reference, marker.revision); err != nil {
+		return err
+	}
 	binding, err := a.source().Confirm(r.Context(), p, portablesource.Confirmation{
 		FirmID: install, ProfileID: marker.profile, JobID: job,
 		EvidenceReference: marker.reference, EvidenceRevision: marker.revision,
@@ -156,6 +186,29 @@ func (a *portableReviewAdmin) ConfirmSourceEvidence(r *http.Request, p domain.Pr
 	}
 	if !confirmedBinding(binding, install, job, marker) {
 		return sourceAuditError()
+	}
+	return nil
+}
+
+// The upload and shared evidence locks are held across reconciliation and
+// the remaining intake or confirmation work.
+func (a *portableReviewAdmin) reconcileObsoleteBinding(ctx context.Context, p domain.Principal, scope portableimport.Scope) error {
+	if a.app.Pool == nil {
+		return nil
+	}
+	err := a.repo().ReconcilePendingBinding(ctx, scope, func(pending portableimport.Association) (bool, error) {
+		history, err := a.readEvidenceHistory(ctx, pending.EvidenceReference)
+		if err != nil || !history.stale(pending.EvidenceRevision) {
+			return false, err
+		}
+		heads := history.heads()
+		if len(heads) == 0 || history.stale(heads[0]) {
+			return false, nil
+		}
+		return a.source().AbandonObsoleteBinding(ctx, p, pending)
+	})
+	if err != nil {
+		return sourceFailure(err)
 	}
 	return nil
 }
@@ -222,15 +275,22 @@ func (a *portableReviewAdmin) decorateSource(ctx context.Context, p domain.Princ
 		page.EvidenceState = dashboard.PortableEvidenceStale
 		return page
 	}
-	page.EvidencePayload = a.evidenceText(ctx, scope.Owner, marker)
-	if page.EvidencePayload == "" {
+	if err := a.checkSourceEvidence(ctx, marker.profile, marker.reference, marker.revision); err != nil {
+		page.EvidenceState = dashboard.PortableEvidenceMissing
 		return page
 	}
+	_, evidence, profile, digest, err := a.currentEvidence(ctx, scope, scope.Owner)
+	if err != nil {
+		return page
+	}
+	page.EvidencePayload = string(evidence.Payload)
 	page.EvidenceRevision = marker.revision
 	page.EvidenceState = dashboard.PortableEvidenceStored
-	if reviewed, ok := a.reviewRecorded(ctx, scope, marker.revision); ok && reviewed {
+	if reviewed, ok := a.reviewRecorded(ctx, scope, marker.revision); ok && reviewed &&
+		a.source().HasActiveEvidenceReview(ctx, p, evidence, profile.ID, scope.Job, digest) {
 		page.EvidenceState = dashboard.PortableEvidenceReviewed
 	}
+
 	return page
 }
 
@@ -290,6 +350,9 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 		Namespace: profile.Namespace, SourceSystem: profile.SourceSystem, DatasetID: profile.DatasetID,
 		Payload: payload,
 	}
+	if err := a.checkEvidencePublication(r.Context(), evidence, false); err != nil {
+		return err
+	}
 	if err := a.source().RegisterEvidence(r.Context(), p, evidence); err != nil {
 		return sourceFailure(err)
 	}
@@ -306,6 +369,8 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 func (a *portableReviewAdmin) publishUnbound(ctx context.Context, scope portableimport.Scope, p domain.Principal, marker portableimport.SourceMarker, field, value string) error {
 	err := a.repo().WriteSourceMarker(ctx, scope, marker, []byte(value), func() error {
 		return a.writeMarker(ctx, p, scope.Job, field)
+	}, func(assoc portableimport.Association) (bool, error) {
+		return a.source().BindingNeedsConfirmation(ctx, assoc)
 	})
 	if errors.Is(err, portableimport.ErrAssociationConflict) {
 		return sourceConflict()
@@ -324,13 +389,25 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 		FirmID: install, ID: in.profile, Namespace: in.namespace,
 		SourceSystem: in.system, DatasetID: in.dataset,
 	}
-	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
-		return sourceFailure(err)
-	}
 	evidence := portableimport.Evidence{
 		FirmID: install, Reference: in.reference, Revision: in.revision,
 		Namespace: in.namespace, SourceSystem: in.system, DatasetID: in.dataset,
 		Payload: in.payload,
+	}
+	if err := a.checkEvidencePublication(ctx, evidence, false); err != nil {
+		return err
+	}
+	if err := a.checkRegisteredProfile(ctx, profile, false); err != nil {
+		return err
+	}
+	if err := a.recoverLegacyRegistration(ctx, &profile, &evidence); err != nil {
+		if errors.Is(err, errLegacyRegistrationProof) {
+			return domain.Invalid("source", "Re-enter a previously registered source profile or its original evidence to reconnect this staging volume.")
+		}
+		return sourceFailure(err)
+	}
+	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
+		return sourceFailure(err)
 	}
 	if err := a.source().RegisterEvidence(ctx, p, evidence); err != nil {
 		return sourceFailure(err)
@@ -338,7 +415,131 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 	return nil
 }
 
-func (a *portableReviewAdmin) sameIntake(ctx context.Context, install string, marker sourceIntake, in intakeFields) error {
+// mirrorEvidenceRegistration advances the previous core's local pointer before
+// publishing on the primary repository. The caller holds the shared exclusion.
+func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, predecessors []string, pending map[string]string) error {
+	namespaces, err := portableAuditNamespaces(ctx, a.app.Pool)
+	if err != nil {
+		return err
+	}
+	for _, namespace := range namespaces {
+		entity := portablesource.EvidenceRegistrationAuditEntityID(namespace, evidence.Reference)
+		previous, retry := pending[string(entity)]
+		if namespace == evidence.FirmID || !retry {
+			continue
+		}
+		repo, err := a.repo().WithInstallationID(namespace)
+		if err != nil {
+			return err
+		}
+		mirrored := evidence
+		mirrored.FirmID = namespace
+		if err := a.restorePendingEvidence(ctx, repo, mirrored); err != nil {
+			return err
+		}
+		if err := a.publishMirroredEvidence(ctx, p, repo, mirrored, portablesource.EvidenceRegistrationHistory{RetryPrevious: &previous}); err != nil {
+			return err
+		}
+	}
+	var current string
+	if err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&current); err != nil {
+		return portablesource.ErrUnavailable
+	}
+	if current != evidence.FirmID {
+		// A job staged before adoption still uses its temporary namespace.
+		// Restore the proven current namespace's copy if its audit already
+		// binds these bytes. Do not publish new revisions on its behalf.
+		evidence.FirmID = current
+		entity := portablesource.EvidenceRegistrationAuditEntityID(current, evidence.Reference)
+		if _, reconciled := pending[string(entity)]; reconciled {
+			return nil
+		}
+		matched, err := a.matchesLegacyEvidencePublication(ctx, evidence)
+		if err != nil || !matched {
+			return err
+		}
+		repo, err := a.repo().WithInstallationID(current)
+		if err != nil {
+			return err
+		}
+		return a.publishMirroredEvidence(ctx, p, repo, evidence, portablesource.EvidenceRegistrationHistory{})
+	}
+	peer := a.overlapPeer()
+	if peer == nil || peer.InstallationID() == evidence.FirmID {
+		return nil
+	}
+	owned, err := a.hasPeerEvidenceAudit(ctx, peer.InstallationID(), evidence.Reference)
+	if err != nil {
+		return portablesource.ErrUnavailable
+	}
+	if !owned {
+		return nil
+	}
+	evidence.FirmID = peer.InstallationID()
+	peerEntity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	if _, reconciled := pending[string(peerEntity)]; reconciled {
+		return nil
+	}
+	return a.publishMirroredEvidence(ctx, p, peer, evidence, portablesource.EvidenceRegistrationHistory{Predecessors: predecessors})
+}
+
+func (a *portableReviewAdmin) publishMirroredEvidence(ctx context.Context, p domain.Principal, repo *portableimport.Repository, evidence portableimport.Evidence, history portablesource.EvidenceRegistrationHistory) error {
+	// The mirror uses the same ready, filtered audit recorder. The outer
+	// registration already holds the policy lock and checked both histories.
+	recorder := struct{ portablesource.Recorder }{a.app.portableAudit()}
+	source, err := openPortableSource(repo, recorder, a.app.Users)
+	if err != nil {
+		return portablesource.ErrUnavailable
+	}
+	if err := a.prepareEvidenceRegistration(ctx, repo, evidence); err != nil {
+		return portablesource.ErrUnavailable
+	}
+	return source.RegisterEvidenceWithHistory(ctx, p, evidence, history)
+}
+
+func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profile portableimport.Profile, requireLocal bool) error {
+	if a.app.Pool == nil {
+		return nil
+	}
+	namespaces, err := portableAuditNamespaces(ctx, a.app.Pool)
+	if err != nil {
+		return sourceUnavailable()
+	}
+	local := a.repo().InstallationID()
+	if !slices.Contains(namespaces, local) {
+		namespaces = append(namespaces, local)
+	}
+	for _, namespace := range namespaces {
+		profile.FirmID = namespace
+		entityID, expected, err := portablesource.ProfileRegistrationAuditIDs(profile)
+		if err != nil {
+			return sourceUnavailable()
+		}
+		intent, err := portablesource.ProfileRegistrationIntentAuditID(profile)
+		if err != nil {
+			return sourceUnavailable()
+		}
+		var published, conflict, intentConflict bool
+		err = a.app.Pool.QueryRowContext(ctx, `SELECT
+			COUNT(*) FILTER (WHERE field = 'registration_published' AND id = $2) > 0,
+			COUNT(*) FILTER (WHERE field = 'registration_published' AND id <> $2) > 0,
+			COUNT(*) FILTER (WHERE field = 'registration_intent' AND id <> $3) > 0
+			`+activePortableAudit+`entity = 'portable_import_profile'
+			AND field IN ('registration_intent', 'registration_published') AND entity_id = $1`, entityID, expected, intent).Scan(&published, &conflict, &intentConflict)
+		if err != nil {
+			return sourceUnavailable()
+		}
+		if conflict || (!published && intentConflict) {
+			return sourceConflict()
+		}
+		if requireLocal && namespace == local && !published {
+			return sourceUnavailable()
+		}
+	}
+	return nil
+}
+
+func (a *portableReviewAdmin) sameIntake(ctx context.Context, p domain.Principal, install string, marker sourceIntake, in intakeFields) error {
 	if in.namespace == "" || in.system == "" || in.dataset == "" {
 		return sourceConflict()
 	}
@@ -355,6 +556,11 @@ func (a *portableReviewAdmin) sameIntake(ctx context.Context, install string, ma
 	}
 	if profile.Namespace != in.namespace || profile.SourceSystem != in.system || profile.DatasetID != in.dataset {
 		return sourceConflict()
+	}
+	if a.checkSourceEvidence(ctx, marker.profile, marker.reference, marker.revision) != nil {
+		// The retained intake can outlive the database publication. An
+		// explicit retry may reattest to these exact bytes and coordinates.
+		return a.registerIntake(ctx, p, install, in)
 	}
 	return nil
 }
@@ -394,7 +600,15 @@ func (a *portableReviewAdmin) evidenceStale(ctx context.Context, install string,
 	if err != nil {
 		return false, err
 	}
-	return !ok || current != marker.revision, nil
+	if !ok {
+		return true, nil
+	}
+	stale, _, err := a.overlapEvidenceHistory(ctx, marker.reference, marker.revision)
+	if err != nil || stale || current == marker.revision {
+		return stale, err
+	}
+	recoverable, _, err := a.canRestoreEvidencePointer(ctx, install, marker.reference, marker.revision, current)
+	return !recoverable, err
 }
 
 func (a *portableReviewAdmin) evidenceText(ctx context.Context, install string, marker sourceIntake) string {

@@ -132,7 +132,7 @@ func (r *Repository) documentApproval(ctx context.Context, scope Scope, phase fu
 // seal is written and again after beforeDocumentApprovalPublish. A different
 // administrator may abandon an unpublished approval only when canAbandon
 // confirms the original actor lost authority.
-func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, approval DocumentApproval, phase func(string, DocumentApproval) error, authorize func() error, canAbandon func(DocumentApproval) (bool, error)) (DocumentApproval, error) {
+func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, approval DocumentApproval, phase func(string, DocumentApproval) error, authorize func() error, canAbandon func(DocumentApproval) (bool, error), historical ...func(DocumentApproval) (bool, error)) (DocumentApproval, error) {
 	if err := r.available(); err != nil {
 		return DocumentApproval{}, err
 	}
@@ -173,6 +173,29 @@ func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, a
 		// An unreadable or invalid pending seal may still hold a recorded
 		// intent. Leave the file in place and do not invent an outcome.
 		return DocumentApproval{}, err
+	}
+	isHistorical := func(DocumentApproval) (bool, error) { return false, nil }
+	for _, check := range historical {
+		isHistorical = check
+	}
+	if pendingOK {
+		ignore, err := isHistorical(pending)
+		if err != nil {
+			return DocumentApproval{}, err
+		}
+		if ignore {
+			if err := r.discardDocumentPending(scope); err != nil {
+				return DocumentApproval{}, err
+			}
+			pendingOK = false
+		}
+	}
+	if publishedOK {
+		ignore, err := isHistorical(published)
+		if err != nil {
+			return DocumentApproval{}, err
+		}
+		publishedOK = !ignore
 	}
 	if pendingOK && currentOK && pending.EvidenceRevision != current {
 		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
@@ -276,6 +299,13 @@ func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, a
 	if err != nil {
 		return DocumentApproval{}, err
 	}
+	if publishedNowOK {
+		ignore, err := isHistorical(publishedNow)
+		if err != nil {
+			return DocumentApproval{}, err
+		}
+		publishedNowOK = !ignore
+	}
 	if publishedNowOK && !sameDocumentApproval(publishedNow, staged) {
 		lost, err := authorityLost(canAbandon, publishedNow)
 		if err != nil {
@@ -331,7 +361,7 @@ func (r *Repository) abandonPendingSeal(ctx context.Context, scope Scope, pendin
 	return r.discardDocumentPending(scope)
 }
 
-func (r *Repository) abandonDocumentPendingLocked(ctx context.Context, scope Scope) error {
+func (r *Repository) abandonDocumentPendingLocked(ctx context.Context, scope Scope, resolved func(context.Context, string, string) (bool, error)) error {
 	body, ok, err := r.publishedBody(scope)
 	if err != nil || !ok {
 		return err
@@ -340,14 +370,23 @@ func (r *Repository) abandonDocumentPendingLocked(ctx context.Context, scope Sco
 	if err != nil || !pendingOK {
 		return err
 	}
+	if resolved != nil {
+		closed, err := resolved(ctx, pending.IntentAuditID, pending.OutcomeAuditID)
+		if err != nil || closed {
+			return err
+		}
+	}
 	return r.abandonPendingSeal(ctx, scope, pending)
 }
 
-func (r *Repository) releaseExpiredDocumentPending(ctx context.Context, dir string) error {
+func (r *Repository) releaseExpiredDocumentPending(ctx context.Context, dir string, resolved func(context.Context, string, string) (bool, error)) error {
 	if _, err := os.Stat(filepath.Join(dir, fileDocumentApprovalPending)); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
+	}
+	if r.abandonDocument == nil && resolved == nil {
+		return ErrDocumentApprovalIntentPending
 	}
 	scope, ok, err := readDocumentScope(dir)
 	if err != nil {
@@ -356,7 +395,13 @@ func (r *Repository) releaseExpiredDocumentPending(ctx context.Context, dir stri
 	if !ok {
 		return ErrDocumentApprovalIntentPending
 	}
-	return r.abandonDocumentPendingLocked(ctx, scope)
+	err = r.abandonDocumentPendingLocked(ctx, scope, resolved)
+	if errors.Is(err, ErrKeyUnavailable) || errors.Is(err, ErrCorrupt) || errors.Is(err, ErrScope) {
+		// The restored field key may no longer open this scope. Retain its
+		// pending intent and let the sweep reach other scopes.
+		return ErrDocumentApprovalIntentPending
+	}
+	return err
 }
 
 func (r *Repository) discardDocumentPending(scope Scope) error {

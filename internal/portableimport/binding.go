@@ -280,7 +280,7 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 		return err
 	}
 	installingThis := hasMarker && marker.Revision == evidence.Revision
-	if hasMarker && hasCurrent && marker.Revision == current && !installingThis {
+	if publicationRetryRequired(marker, hasMarker, pointer, hasCurrent, evidence.Revision) {
 		// The current revision still needs its publication audit. Preserve
 		// its recovery marker until an exact retry completes it.
 		return ErrAssociationConflict
@@ -292,6 +292,9 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 		return ErrCorrupt
 	}
 	if acked && (!hasCurrent || current != evidence.Revision) {
+		if installingThis {
+			return r.publishEvidence(evidence, raw, pointer, record)
+		}
 		// The acknowledgment is durable and the pointer has not caught up.
 		// Finish that pointer only when the stored bytes are the acknowledged ones.
 		have, ok, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), filepath.Join(dir, idHash(evidence.Revision)))
@@ -311,9 +314,6 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 			if err := record(true, pointer.Revision); err != nil {
 				return err
 			}
-		}
-		if hasMarker && marker.Revision == evidence.Revision {
-			return r.clearInstalling(evidence.FirmID, evidence.Reference)
 		}
 		return nil
 	}
@@ -373,6 +373,41 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 	return r.publishEvidence(evidence, raw, pointer, record)
 }
 
+func publicationRetryRequired(marker installMarker, hasMarker bool, pointer evidencePointer, hasCurrent bool, revision string) bool {
+	return hasMarker && hasCurrent && marker.Revision == pointer.Revision && marker.Revision != revision
+}
+
+// CheckEvidenceReplacement refuses a successor while the current publication
+// still needs its exact retry. Check this before publishing to a peer.
+func (r *Repository) CheckEvidenceReplacement(ctx context.Context, evidence Evidence) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validEvidence(evidence) {
+		return ErrScope
+	}
+	unlock, err := r.lockEvidence(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	pointer, found, err := r.readCurrent(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	marker, pending, err := r.readInstalling(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	if publicationRetryRequired(marker, pending, pointer, found, evidence.Revision) {
+		return ErrAssociationConflict
+	}
+	return nil
+}
+
 func (r *Repository) publishEvidence(evidence Evidence, raw []byte, pointer evidencePointer, record func(published bool, previous string) error) error {
 	if record != nil {
 		if err := record(false, pointer.Revision); err != nil {
@@ -415,6 +450,10 @@ func (r *Repository) Evidence(ctx context.Context, firmID, reference, revision s
 		return Evidence{}, false, err
 	}
 	defer unlock()
+	return r.readEvidence(firmID, reference, revision)
+}
+
+func (r *Repository) readEvidence(firmID, reference, revision string) (Evidence, bool, error) {
 	raw, ok, err := readSealed(r.key, evidenceAAD(firmID, reference, revision), filepath.Join(r.evidenceDir(firmID, reference), idHash(revision)))
 	if err != nil || !ok {
 		return Evidence{}, false, err
@@ -443,6 +482,132 @@ func (r *Repository) CurrentEvidenceRevision(ctx context.Context, firmID, refere
 	}
 	defer unlock()
 	return r.currentRevision(firmID, reference)
+}
+
+// RestoreEvidencePointer reinstates the audited head if the current pointer
+// still names the expected revision. The caller validates the database history.
+func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Evidence, expected string, advance bool) error {
+	return r.restoreEvidencePointer(ctx, evidence, expected, advance, nil)
+}
+
+// RestoreEvidenceFromHistory reinstates the exact bytes verified by the
+// caller and can reconcile a matching marker or discard one verified as
+// outgoing history.
+func (r *Repository) RestoreEvidenceFromHistory(ctx context.Context, evidence Evidence, expected string, advance bool, outgoing func(string) (bool, error)) error {
+	return r.restoreEvidencePointer(ctx, evidence, expected, advance, outgoing)
+}
+
+func (r *Repository) restoreEvidencePointer(ctx context.Context, evidence Evidence, expected string, advance bool, outgoing func(string) (bool, error)) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validEvidence(evidence) || !validLabel(expected) {
+		return ErrScope
+	}
+	unlock, err := r.lockEvidence(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	pointer, ok, err := r.readCurrent(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	if ok && pointer.Revision == evidence.Revision {
+		return nil
+	}
+	if !ok || pointer.Revision != expected {
+		return ErrEvidenceNotCurrent
+	}
+	marker, installing, err := r.readInstalling(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	if installing {
+		if outgoing == nil {
+			return ErrAssociationConflict
+		}
+		// When advancing, the caller has verified publication of the
+		// current pointer. Its leftover marker no longer guards a write.
+		completedCurrent := advance && marker.Revision == expected
+		if marker.Revision != evidence.Revision && !completedCurrent {
+			discard, err := outgoing(marker.Revision)
+			if err != nil {
+				return err
+			}
+			if !discard {
+				return ErrAssociationConflict
+			}
+		}
+	}
+	raw, err := json.Marshal(evidence)
+	if err != nil {
+		return err
+	}
+	// The audited publication already establishes the immutable bytes. An
+	// older volume may need the file and its receipt installed again.
+	if err := r.ensureRevision(evidence, raw); err != nil {
+		return err
+	}
+	if err := r.acknowledge(evidence, raw); err != nil {
+		return err
+	}
+	if installing {
+		if err := r.clearInstalling(evidence.FirmID, evidence.Reference); err != nil {
+			return err
+		}
+	}
+	for i, revision := range pointer.Superseded {
+		if revision == evidence.Revision {
+			return r.advanceCurrent(evidence, evidencePointer{Superseded: pointer.Superseded[:i]})
+		}
+	}
+	if advance {
+		return r.advanceCurrent(evidence, pointer)
+	}
+	return r.advanceCurrent(evidence, evidencePointer{})
+}
+
+// PrepareEvidenceReattestation allows audited registration to republish the
+// exact bytes of a historical revision. It leaves the current pointer alone.
+func (r *Repository) PrepareEvidenceReattestation(ctx context.Context, evidence Evidence) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validEvidence(evidence) {
+		return ErrScope
+	}
+	unlock, err := r.lockEvidence(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ptr, found, err := r.readCurrent(evidence.FirmID, evidence.Reference)
+	if err != nil || !found || ptr.Revision == evidence.Revision || slices.Contains(ptr.Superseded, evidence.Revision) {
+		return err
+	}
+	_, pending, err := r.readInstalling(evidence.FirmID, evidence.Reference)
+	if err != nil || pending {
+		return err
+	}
+	digest, acked, err := r.readAcknowledgment(evidence.FirmID, evidence.Reference, evidence.Revision)
+	if err != nil || !acked {
+		return err
+	}
+	raw, err := json.Marshal(evidence)
+	if err != nil {
+		return err
+	}
+	if digest != evidenceDigest(raw) {
+		return ErrAssociationConflict
+	}
+	return r.writeInstalling(evidence.FirmID, evidence.Reference, evidence.Revision, ptr.Revision)
 }
 
 // SourceMarker identifies encrypted, upload-scoped source review state.
@@ -486,7 +651,7 @@ func (r *Repository) ReadSourceMarker(ctx context.Context, scope Scope, marker S
 }
 
 // WriteSourceMarker publishes private review state while the upload is unbound.
-func (r *Repository) WriteSourceMarker(ctx context.Context, scope Scope, marker SourceMarker, value []byte, record func() error) error {
+func (r *Repository) WriteSourceMarker(ctx context.Context, scope Scope, marker SourceMarker, value []byte, record func() error, historical ...func(Association) (bool, error)) error {
 	if !marker.valid() || record == nil {
 		return ErrScope
 	}
@@ -499,14 +664,58 @@ func (r *Repository) WriteSourceMarker(ctx context.Context, scope Scope, marker 
 			return err
 		}
 		return replaceSealed(r.scopePath(scope), r.root, string(marker), sealed)
-	})
+	}, historical...)
+}
+
+// ReconcilePendingBinding removes a pending seal only after the caller
+// verifies and closes the operation. It never changes a published seal.
+func (r *Repository) ReconcilePendingBinding(ctx context.Context, scope Scope, closePending func(Association) (bool, error)) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if checkScope(scope) != nil || closePending == nil {
+		return ErrScope
+	}
+	release, err := r.lockScope(scope, false)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if r.cancelled(scope) {
+		return ErrCancelled
+	}
+	body, ok, err := r.publishedBody(scope)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNotPublished
+	}
+	pending, found, err := r.readAssociation(scope, body.SnapshotDigest, fileBindingPending)
+	if errors.Is(err, ErrCorrupt) {
+		return nil
+	}
+	if err != nil || !found {
+		return err
+	}
+	if !associationMatches(scope, body.SnapshotDigest, pending) {
+		return ErrCorrupt
+	}
+	closed, err := closePending(pending)
+	if err != nil || !closed {
+		return err
+	}
+	return r.discardPending(scope)
 }
 
 // MutateUnbound runs record while this scope lock is held and no association
 // is published or pending. ConfirmBinding takes that same scope lock, so a
 // confirmation cannot land between the check and record. record must not
 // acquire this scope lock again.
-func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func() error) error {
+func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func() error, historical ...func(Association) (bool, error)) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -534,6 +743,10 @@ func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func
 	if !ok {
 		return ErrNotPublished
 	}
+	isHistorical := func(Association) (bool, error) { return false, nil }
+	for _, check := range historical {
+		isHistorical = check
+	}
 	for _, name := range []string{fileBinding, fileBindingPending} {
 		assoc, bound, err := r.readAssociation(scope, body.SnapshotDigest, name)
 		if err != nil {
@@ -545,7 +758,13 @@ func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func
 		if !associationMatches(scope, body.SnapshotDigest, assoc) {
 			return ErrCorrupt
 		}
-		return ErrAssociationConflict
+		ignore, err := isHistorical(assoc)
+		if err != nil {
+			return err
+		}
+		if !ignore {
+			return ErrAssociationConflict
+		}
 	}
 	return record()
 }
@@ -620,7 +839,7 @@ func (r *Repository) Association(ctx context.Context, scope Scope) (Association,
 // binding is not replaced when a later revision becomes current; only its
 // outcome phase runs. Pending bytes are left in place when publication does
 // not finish.
-func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference, revision string, assoc Association, phase func(string, Association) error, takeover func(Association) error, authorizePublication func() error) (Association, error) {
+func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference, revision string, assoc Association, phase func(string, Association) error, takeover func(Association) error, authorizePublication func() error, historical ...func(Association) (bool, error)) (Association, error) {
 	if err := r.available(); err != nil {
 		return Association{}, err
 	}
@@ -664,6 +883,17 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 	if err != nil {
 		return Association{}, err
 	}
+	isHistorical := func(Association) (bool, error) { return false, nil }
+	for _, check := range historical {
+		isHistorical = check
+	}
+	if publishedOK {
+		ignore, err := isHistorical(published)
+		if err != nil {
+			return Association{}, err
+		}
+		publishedOK = !ignore
+	}
 	if publishedOK {
 		if !sameBinding(published, assoc) || !validLabel(published.OperationID) || !validLabel(published.IntentAuditID) || !validLabel(published.OutcomeAuditID) {
 			return Association{}, ErrAssociationConflict
@@ -696,6 +926,18 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 			return Association{}, err
 		}
 		pendingOK = false
+	}
+	if pendingOK {
+		ignore, err := isHistorical(pending)
+		if err != nil {
+			return Association{}, err
+		}
+		if ignore {
+			if err := r.discardPending(scope); err != nil {
+				return Association{}, err
+			}
+			pendingOK = false
+		}
 	}
 	// This reference's pending operation is for a revision that is no longer
 	// current. Record a terminal outcome, then drop the file. The intent row
@@ -1051,6 +1293,30 @@ func (r *Repository) HoldEvidenceAndScope(scope Scope, reference string) (func()
 	return r.lockEvidenceAndScope(scope, reference)
 }
 
+// HoldOverlapEvidenceAndScope additionally excludes the previous core's evidence
+// writer on the same volume. The root stays locked through commit to exclude
+// profile registration by the previous core.
+func (r *Repository) HoldOverlapEvidenceAndScope(scope Scope, reference string, peer *Repository) (func(), error) {
+	if err := r.available(); err != nil {
+		return nil, err
+	}
+	if !validLabel(reference) || peer == nil || peer.root != r.root || peer.installID == scope.Owner {
+		return nil, ErrScope
+	}
+	return r.lockEvidenceAndScopePair(scope, reference, peer.installID)
+}
+
+// HeldEvidence reads a revision and its pointer without acquiring the root.
+// The caller must already hold this repository's evidence exclusion.
+func (r *Repository) HeldEvidence(reference, revision string) (Evidence, bool, string, error) {
+	current, _, err := r.currentRevision(r.installID, reference)
+	if err != nil {
+		return Evidence{}, false, "", err
+	}
+	evidence, ok, err := r.readEvidence(r.installID, reference, revision)
+	return evidence, ok, current, err
+}
+
 // HeldSource is the evidence pointer and staged approval visible to a caller
 // that already holds HoldEvidenceAndScope. Projections are keyed by contact
 // source id.
@@ -1108,8 +1374,12 @@ func (r *Repository) ReadHeld(scope Scope, evidenceReference string) (HeldSource
 }
 
 func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func(), error) {
-	// Root, then the evidence reference, then the scope. Drop root once both
-	// later locks are held so cleanup can take root and wait on the scope.
+	return r.lockEvidenceAndScopePair(scope, reference, "")
+}
+
+func (r *Repository) lockEvidenceAndScopePair(scope Scope, reference, peerID string) (func(), error) {
+	// Root precedes the evidence and scope locks. An overlap commit keeps
+	// root held to exclude profile registrations by older processes.
 	releaseRoot, err := lockDir(r.root)
 	if err != nil {
 		return nil, err
@@ -1130,6 +1400,18 @@ func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func()
 			releaseEvidence()
 		}
 	}()
+	releasePeer := func() {}
+	if peerID != "" {
+		releasePeer, err = r.lockEvidenceFile(peerID, reference)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if heldEvidence {
+				releasePeer()
+			}
+		}()
+	}
 	locks := filepath.Join(r.root, scopeLockDir)
 	if err := mkdirDurable(locks, r.root); err != nil {
 		return nil, err
@@ -1150,11 +1432,16 @@ func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func()
 		return nil, err
 	}
 	rootHeld = false
-	releaseRoot()
+	if peerID == "" {
+		releaseRoot()
+		releaseRoot = func() {}
+	}
 	heldEvidence = false
 	return func() {
 		releaseScope()
+		releasePeer()
 		releaseEvidence()
+		releaseRoot()
 	}, nil
 }
 
