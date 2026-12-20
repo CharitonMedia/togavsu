@@ -13,7 +13,8 @@ test_jobs=$(printf '%s\n' "$NEEDS" | jq --arg scope "${SKIP_SUITES:-}" '
       ((.key == "supervisor-suite" and omitted("supervisor"))
       or (.key == "supervisor-checks" and omitted("supervisor") and omitted("ui"))
       or (.key == "core-race" and omitted("race"))
-      or ((.key == "supervisor-update-load" or .key == "core-image-cases" or .key == "core-first-run")
+      or (.key == "core-image-cases" and omitted("image"))
+      or ((.key == "supervisor-update-load" or .key == "core-first-run")
           and omitted("extended")))) | not))')
 if ! printf '%s\n' "$NEEDS" | jq -e '.scope.result == "success"' >/dev/null; then
   echo "Product test routing did not complete" >&2
