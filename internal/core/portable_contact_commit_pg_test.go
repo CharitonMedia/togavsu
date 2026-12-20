@@ -7,6 +7,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -52,9 +54,31 @@ func TestSupersededPendingSourceConfirmationCanRefresh(t *testing.T) {
 	if err := f.app.PortableSource().RegisterEvidence(ctx, roundTripAdmin(f.adminID), evidence); err != nil {
 		t.Fatal(err)
 	}
+	retainedVolume := t.TempDir()
+	if err := os.CopyFS(retainedVolume, os.DirFS(filepath.Join(f.cfg.DataDir, portableImportDir))); err != nil {
+		t.Fatal(err)
+	}
 	requireNotice(post(confirmPath(job), old), dashboard.PortableSourceStale)
 	if got := f.count(`SELECT count(*) FROM audit_log WHERE entity = 'portable_import_binding' AND field = 'source_association_abandoned'`); got != 1 {
 		t.Fatalf("stale confirmation recorded %d abandonment outcomes", got)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		SELECT id FROM audit_log WHERE entity = 'portable_import_binding' AND field = 'source_association_abandoned'`); err != nil {
+		t.Fatal(err)
+	}
+	retainedRepo, err := portableimport.OpenRepositoryWithInstallationID(retainedVolume, f.cfg.Key, evidence.FirmID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredReview, err := openPortableReviewNamespace(f.app, f.app.Store, retainedRepo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.portableRuntime.Store(restoredReview.app)
+	requireNotice(post(confirmPath(job), old), dashboard.PortableSourceStale)
+	if got := f.count(`SELECT count(*) FROM audit_log JOIN portable_recovered_audit ON id = audit_id
+		WHERE entity = 'portable_import_binding' AND field = 'source_association_abandoned'`); got != 1 {
+		t.Fatalf("restored confirmation retained %d historical abandonment outcomes", got)
 	}
 	next := sourceRevisionForm(f.admin.csrf, reviewRevisionNext)
 	next.Set("evidence_payload", reviewNewerEvidence)

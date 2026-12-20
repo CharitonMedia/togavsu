@@ -270,6 +270,18 @@ func (a portableAuditRecorder) Get(ctx context.Context, id domain.ID) (domain.Au
 	return row, nil
 }
 
+// MatchesHistoricalBindingOutcome verifies a terminal row for cleanup while
+// leaving it excluded from the active audit used to authorize imports.
+func (a portableAuditRecorder) MatchesHistoricalBindingOutcome(ctx context.Context, expected audit.Change) (bool, error) {
+	historical, err := a.Historical(ctx, expected.ID)
+	if err != nil || !historical {
+		return false, err
+	}
+	row, err := a.Service.Get(ctx, expected.ID)
+	return err == nil && row.Entity == expected.Entity && row.EntityID == expected.EntityID &&
+		row.Field == expected.Field && row.NewValue == expected.New, err
+}
+
 func (a portableAuditRecorder) Rows(ctx context.Context, query audit.RowQuery) ([]domain.AuditEntry, error) {
 	if err := a.ready(); err != nil {
 		return nil, err

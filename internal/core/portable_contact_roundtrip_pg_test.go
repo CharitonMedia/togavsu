@@ -216,6 +216,15 @@ func TestRestoredProfileIntentRequiresExactRetry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openDatabasePortableStaging(ctx, f.app.Pool, t.TempDir(), f.cfg.Key); err == nil || !strings.Contains(err.Error(), "no recoverable installation identity") {
+		t.Fatalf("fresh-volume restore ignored the unresolved profile registration: %v", err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_installation_identity (installation_id) VALUES ($1)`, profile.FirmID); err != nil {
+		t.Fatal(err)
+	}
 	changed := profile
 	changed.DatasetID = "different-dataset"
 	if err := f.app.PortableSource().RegisterProfile(ctx, actor, changed); !errors.Is(err, portablesource.ErrConflict) {

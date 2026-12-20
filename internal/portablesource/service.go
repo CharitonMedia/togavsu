@@ -520,6 +520,20 @@ func (s *Service) AbandonObsoleteBinding(ctx context.Context, principal domain.P
 	if row.Entity != intent.Entity || row.EntityID != intent.EntityID || row.Field != intent.Field || row.NewValue != intent.New {
 		return false, ErrUnavailable
 	}
+	if history, ok := s.recorder.(interface {
+		MatchesHistoricalBindingOutcome(context.Context, audit.Change) (bool, error)
+	}); ok {
+		settled, err := history.MatchesHistoricalBindingOutcome(ctx, abandoned)
+		if err != nil || settled {
+			return settled, err
+		}
+		// A different historical outcome still occupies this ID. Leave its
+		// classification alone so the upload can take a fresh confirmation.
+		historical, err := s.HistoricalBinding(ctx, assoc)
+		if err != nil || historical {
+			return false, err
+		}
+	}
 	_, err = s.recorder.Record(ctx, principal, abandoned)
 	return err == nil, err
 }
