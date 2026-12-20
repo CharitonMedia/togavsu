@@ -7,6 +7,7 @@ on:
         value: ${{ jobs.classify.outputs.skip }}
 permissions:
   contents: read
+  pull-requests: read
 jobs:
   classify:
     runs-on: ubuntu-latest
@@ -32,12 +33,25 @@ jobs:
         if: steps.merge.outcome == 'success'
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           TASK_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
           if [[ "$(git rev-parse HEAD^1)" != "$BASE_SHA" || "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ]]; then
             echo "The checkout does not match the event's base and head. Run full tests."
+            exit 0
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq . > "$RUNNER_TEMP/ci-pr.json" ||
+             ! jq -e --arg base "$BASE_SHA" --arg ref "$BASE_REF" --arg head "$HEAD_SHA" \
+               --argjson labels "$TASK_LABELS" '
+                 def tasks: map(select(startswith("togavsu-task:"))) | sort;
+                 .base.sha == $base and .base.ref == $ref and .head.sha == $head
+                 and ([.labels[].name] | tasks) == ($labels | tasks)
+               ' "$RUNNER_TEMP/ci-pr.json" >/dev/null; then
+            echo "The event's base, head or assignment is no longer current or could not be verified. Run full tests."
             exit 0
           fi
           if ! git show "$BASE_SHA:docs/build/tasks.json" > "$RUNNER_TEMP/ci-tasks.json" ||
