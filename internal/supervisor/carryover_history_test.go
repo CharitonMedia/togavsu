@@ -165,6 +165,45 @@ func TestCarryPortableReservationsWithTheirContacts(t *testing.T) {
 	}
 }
 
+func TestCarryModuleExtensionDoesNotBringBackAnUnselectedContact(t *testing.T) {
+	const contactID = "shared-id"
+	const extensionTable = "mod_notes.contact_details"
+	saved := CarryData{
+		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, carryPR,
+			`contact	shared-id	{"ID":"shared-id"}	\N`),
+		extensionTable:  carryTable(extensionTable, []string{"id"}, []string{"id"}, contactID),
+		"core.contacts": carryTable("core.contacts", []string{"id"}, []string{"id"}, contactID),
+		"core.portable_contact_provenance": carryTable("core.portable_contact_provenance",
+			[]string{"source_id"}, []string{"source_id", "contact_id"}, "source-1\t"+contactID),
+	}
+	items := CarryDiff(saved, CarryData{})
+	evals := make([]carryEval, len(items))
+	var extension, contact *carryEval
+	for i, item := range items {
+		e := &evals[i]
+		*e = carryEval{item: item, base: CarryPending, status: CarryPending}
+		switch item.Table {
+		case extensionTable:
+			extension = e
+		case "core.practice_records":
+			contact = e
+		}
+	}
+	if extension == nil || contact == nil {
+		t.Fatal("fixture did not list the extension and its contact")
+	}
+	for _, all := range []bool{false, true} {
+		seen := map[string]bool{extension.item.Key: true}
+		if history := carryHistoryWith(evals, []*carryEval{extension}, nil, seen, nil, nil, all, false); len(history) != 0 {
+			t.Fatalf("extension selected the contact mirror or receipt: %+v", history)
+		}
+	}
+	seen := map[string]bool{contact.item.Key: true}
+	if history := carryHistoryWith(evals, []*carryEval{contact}, nil, seen, nil, nil, false, false); len(history) != 2 {
+		t.Fatalf("selecting the actual contact did not include its mirror and receipt: %+v", history)
+	}
+}
+
 func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
 	for _, table := range []string{"core.portable_contact_provenance", "core.portable_contact_duplicate"} {
 		items := []carryEval{
