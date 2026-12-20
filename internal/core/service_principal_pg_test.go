@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"net/http"
+	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
@@ -91,26 +93,36 @@ func TestCORE01ServiceCallReadAudits(t *testing.T) {
 	bot := newClient(t, x.srv.URL)
 	bot.bearer = x.rt.Last("matter-clock").Secrets["togavsu_api_token"]
 
-	countOp := func(op string) int {
+	countOp := func(op string, source domain.ActorSource) int {
 		t.Helper()
 		var n int
 		if err := x.app.Pool.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM core.audit_log WHERE entity = 'service_call' AND field = 'operation' AND new_value = $1 AND source = 'service' AND reason LIKE '%module=matter-clock%'`,
-			op).Scan(&n); err != nil {
+			`SELECT COUNT(*) FROM core.audit_log WHERE entity = 'service_call' AND field = 'operation' AND new_value = $1 AND source = $2 AND reason LIKE '%module=matter-clock%'`,
+			op, source).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
 
-	beforeBooks := countOp("getBooksProfile")
+	beforeBooks := countOp("getBooksProfile", domain.SourceService)
 	bot.must(http.StatusOK, "GET", "/api/v1/books/profile", nil)
-	if got := countOp("getBooksProfile"); got != beforeBooks+1 {
+	if got := countOp("getBooksProfile", domain.SourceService); got != beforeBooks+1 {
 		t.Fatalf("getBooksProfile audits: got %d want %d", got, beforeBooks+1)
 	}
 
-	beforeMatch := countOp("matchMail")
+	beforeMatch := countOp("matchMail", domain.SourceService)
 	bot.must(http.StatusOK, "POST", "/api/v1/mail/matches", map[string]any{"addresses": []string{"nobody@example.com"}})
-	if got := countOp("matchMail"); got != beforeMatch+1 {
+	if got := countOp("matchMail", domain.SourceService); got != beforeMatch+1 {
 		t.Fatalf("matchMail audits: got %d want %d", got, beforeMatch+1)
+	}
+
+	ct := x.staff.must(http.StatusCreated, "POST", "/api/v1/modules/matter-clock/context-tokens", map[string]any{})
+	beforeContacts := countOp("listContact", domain.SourceModule)
+	download := bot.raw(http.MethodGet, "/api/v1/contacts?format=csv", nil, modules.ContextHeader, str(t, ct.json, "token"))
+	if download.code != http.StatusOK || !strings.HasPrefix(download.body, "id,kind,full_name,") {
+		t.Fatalf("delegated CSV download failed: %d %s", download.code, download.body)
+	}
+	if got := countOp("listContact", domain.SourceModule); got != beforeContacts+1 {
+		t.Fatalf("delegated CSV module audits: got %d want %d", got, beforeContacts+1)
 	}
 }

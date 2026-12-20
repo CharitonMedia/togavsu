@@ -90,7 +90,15 @@ func (h *Handler) buildContactsArchive(r *http.Request, p domain.Principal, snap
 	if version == "" {
 		version = "dev"
 	}
-	if err := portabledata.WriteContactsArchive(ctx, archive, string(exportID), version, snap.clock(), records); err != nil {
+	var source portabledata.ContactsArchiveSource
+	if h.ContactsDatasetID != nil {
+		dataset, err := h.ContactsDatasetID(ctx)
+		if err != nil {
+			return domain.Principal{}, 0, err
+		}
+		source = portabledata.ContactsArchiveSource{System: "togavsu", DatasetID: dataset}
+	}
+	if err := portabledata.WriteContactsArchive(ctx, archive, string(exportID), version, snap.clock(), source, records); err != nil {
 		return domain.Principal{}, 0, err
 	}
 	reader := bytes.NewReader(archive.data.Bytes())

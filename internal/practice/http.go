@@ -30,6 +30,8 @@ type Handler struct {
 	Principal func(*http.Request) (domain.Principal, error)
 	// ApplicationVersion identifies the core build in portable archives.
 	ApplicationVersion string
+	// ContactsDatasetID reads the database-backed identity for portable contacts.
+	ContactsDatasetID func(context.Context) (string, error)
 	// RefreshPrincipal reauthenticates a caller before publishing a portable archive.
 	RefreshPrincipal func(*http.Request) (domain.Principal, error)
 	// Panels adds the matter screen's module items (PRD 9.4, 9.9): enabled modules' matter

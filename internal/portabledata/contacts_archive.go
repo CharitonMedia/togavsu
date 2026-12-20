@@ -50,9 +50,15 @@ type ContactRecord struct {
 	Archived bool   `json:"archived"`
 }
 
+// ContactsArchiveSource identifies the dataset across repeated downloads.
+type ContactsArchiveSource struct {
+	System    string `json:"source_system,omitempty"`
+	DatasetID string `json:"source_dataset_id,omitempty"`
+}
+
 // WriteContactsArchive writes a partial archive of basic contact records.
 // On error, the caller must discard the output and preserve any previous archive.
-func WriteContactsArchive(ctx context.Context, output io.Writer, exportID, appVersion string, created time.Time, contacts []ContactRecord) error {
+func WriteContactsArchive(ctx context.Context, output io.Writer, exportID, appVersion string, created time.Time, source ContactsArchiveSource, contacts []ContactRecord) error {
 	header := ManifestHeader{
 		Format: formatIdentifier, FormatVersion: versionV1, ExportID: exportID,
 		ApplicationVersion: appVersion, CreatedAt: created.UTC(), Completeness: "partial",
@@ -67,14 +73,16 @@ func WriteContactsArchive(ctx context.Context, output io.Writer, exportID, appVe
 	}
 	manifest, err := json.Marshal(struct {
 		ManifestHeader
+		ContactsArchiveSource
 		Scope    string   `json:"scope"`
 		Warnings []string `json:"warnings"`
 		Entities []entity `json:"entities"`
 	}{
-		ManifestHeader: header,
-		Scope:          "contacts",
-		Warnings:       []string{"Only basic contact records are included. Related records and document bytes are omitted."},
-		Entities:       []entity{{Name: "contacts", Count: len(contacts), Schema: contactsSchemaPath}},
+		ManifestHeader:        header,
+		ContactsArchiveSource: source,
+		Scope:                 "contacts",
+		Warnings:              []string{"Only basic contact records are included. Related records and document bytes are omitted."},
+		Entities:              []entity{{Name: "contacts", Count: len(contacts), Schema: contactsSchemaPath}},
 	})
 	if err != nil {
 		return err

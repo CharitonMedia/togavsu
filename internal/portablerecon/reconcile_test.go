@@ -101,6 +101,42 @@ func TestMissingSourceLink(t *testing.T) {
 	}
 }
 
+func TestAdjacentPeriodOpeningMatchesPriorClosing(t *testing.T) {
+	req := load(t, "match.json")
+	next := req.Statements[0]
+	next.SourceID = "stmt-2"
+	next.PeriodStart = "2026-02-01"
+	next.PeriodEnd = "2026-02-28"
+	next.StatementOn = next.PeriodEnd
+	next.OpeningMinor = next.BalanceMinor
+	req.Statements = append(req.Statements, next)
+	if res := run(t, req); res.Status != StatusReconciled {
+		t.Fatalf("matching balance should reconcile: %#v", res.Blockers)
+	}
+	req.Statements[1].OpeningMinor = "120000"
+	req.Statements[1].BalanceMinor = "120000"
+	res := run(t, req)
+	expectBlocked(t, res, CodeBalanceMismatch)
+	for _, bucket := range res.Buckets {
+		if bucket.Reconciled {
+			t.Fatalf("period adjacent to disputed balance reconciled: %#v", bucket)
+		}
+	}
+	req.Statements = req.Statements[:1]
+	movement := req.Controls[0]
+	movement.SourceID, movement.PeriodStart, movement.PeriodEnd = "movement-2", next.PeriodStart, next.PeriodEnd
+	movement.AmountMinor = "0"
+	closing := movement
+	closing.SourceID, closing.Kind = "closing-2", ControlClosing
+	closing.OpeningMinor, closing.AmountMinor = "120000", "120000"
+	req.Controls = append(req.Controls, movement, closing)
+	res = run(t, req)
+	want := []Blocker{{Code: CodeBalanceMismatch, SourceIDs: []string{closing.SourceID, req.Statements[0].SourceID}}}
+	if res.Status != StatusBlocked || !reflect.DeepEqual(res.Blockers, want) {
+		t.Fatalf("mixed controls: status %s, blockers %#v, want %#v", res.Status, res.Blockers, want)
+	}
+}
+
 func TestVerifiedLinkRequiresCompatibleKinds(t *testing.T) {
 	for _, kind := range []string{"flat_fee_credit", "unknown"} {
 		t.Run(kind, func(t *testing.T) {

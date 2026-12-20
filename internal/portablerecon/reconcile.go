@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -29,6 +30,7 @@ type target struct {
 	opening      domain.Cents
 	openingOK    bool
 	openingSet   bool
+	openingIDs   []string
 	movementID   string
 	movement     domain.Cents
 	movementOK   bool
@@ -456,6 +458,7 @@ func applyOpening(raw, sourceID string, item *target, rep *report, required bool
 	item.opening = amount
 	item.openingOK = true
 	item.openingSet = true
+	item.openingIDs = append(item.openingIDs, sourceID)
 }
 
 func placeRows(rows []*row, targets []*target, rep *report) {
@@ -1003,6 +1006,7 @@ func applyGlobals(req Request, rep *report) bool {
 }
 
 func compare(rows []*row, targets []*target, rep *report, global bool) []Bucket {
+	checkBalanceContinuity(targets, rep)
 	out := make([]Bucket, 0)
 	for _, item := range targets {
 		for _, effect := range rows {
@@ -1095,6 +1099,47 @@ func compare(rows []*row, targets []*target, rep *report, global bool) []Bucket 
 	}
 	sort.Slice(out, func(i, j int) bool { return bucketLess(out[i], out[j]) })
 	return out
+}
+
+func checkBalanceContinuity(targets []*target, rep *report) {
+	byEnd := make(map[bucketKey][]*target)
+	for _, item := range targets {
+		key := item.key
+		key.start = ""
+		byEnd[key] = append(byEnd[key], item)
+	}
+	for _, next := range targets {
+		if !next.openingSet || !next.openingOK {
+			continue
+		}
+		// Periods include their start and end dates. Only compare adjacent
+		// periods for the same account, client, matter, and currency.
+		start, err := time.Parse(time.DateOnly, next.key.start)
+		if err != nil {
+			continue
+		}
+		key := next.key
+		key.start = ""
+		year, month, day := start.Date()
+		key.end = time.Date(year, month, day-1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+		for _, previous := range byEnd[key] {
+			statementMismatch := previous.statementUse && previous.statementOK && previous.statement != next.opening
+			closingMismatch := previous.closingID != "" && previous.closingOK && previous.closing != next.opening
+			if statementMismatch || closingMismatch {
+				previous.local = true
+				next.local = true
+				for _, id := range next.openingIDs {
+					rep.add(CodeBalanceMismatch, id)
+				}
+				if statementMismatch {
+					rep.add(CodeBalanceMismatch, previous.statementID)
+				}
+				if closingMismatch {
+					rep.add(CodeBalanceMismatch, previous.closingID)
+				}
+			}
+		}
+	}
 }
 
 func balanceDiff(opening, counted, target domain.Cents, sourceID string, rep *report) (domain.Cents, bool) {
