@@ -63,6 +63,10 @@ var ErrConflict = errors.New("portable contact approval conflicts with the store
 // not approve. The error text does not include the contact.
 var ErrDenied = errors.New("portable contact approval was denied")
 
+// ErrRequiredCustomFields means the destination needs custom values that
+// the portable contact writer cannot yet supply.
+var ErrRequiredCustomFields = errors.New("portable contacts require destination custom fields")
+
 // Denial is a refused selection. SourceID is the caller's own id. Reason is
 // one of the Reason constants. Error does not include either field.
 type Denial struct {
@@ -215,6 +219,9 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 		return Offer{}, err
 	}
 	defer release()
+	if s.destinationNeedsCustomFields() {
+		return Offer{}, ErrRequiredCustomFields
+	}
 	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
 		if len(sel.SourceIDs) != 0 || (!errors.Is(err, ErrStale) && !errors.Is(err, ErrDenied)) {
@@ -360,6 +367,9 @@ func (s *Service) Revision(ctx context.Context, principal domain.Principal, sel 
 		return "", err
 	}
 	defer release()
+	if s.destinationNeedsCustomFields() {
+		return "", ErrRequiredCustomFields
+	}
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return "", err
@@ -387,6 +397,9 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 		return Grant{}, err
 	}
 	defer release()
+	if s.destinationNeedsCustomFields() {
+		return Grant{}, ErrRequiredCustomFields
+	}
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return Grant{}, err
@@ -398,6 +411,11 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, sel S
 		return Grant{}, err
 	}
 	return s.publish(ctx, principal, derived)
+}
+
+func (s *Service) destinationNeedsCustomFields() bool {
+	destination, ok := s.recorder.(interface{ ContactDestinationNeedsCustomFields() bool })
+	return ok && destination.ContactDestinationNeedsCustomFields()
 }
 
 // Revalidate checks the stored approval against a freshly derived revision

@@ -2,6 +2,8 @@ package core
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -10,6 +12,8 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableapproval"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 const commitContactName = "Synthetic Commit Person"
@@ -41,6 +45,36 @@ func TestPortableContactCommitProductionPost(t *testing.T) {
 	if strings.Contains(page.body, `id="commit-approved-contacts"`) {
 		t.Fatal("commit action was offered before a contact approval was stored")
 	}
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	def, err := f.app.Practice.CreateField(ctx, actor, practice.FieldDef{
+		RecordType: practice.RecordContact, Key: "required_intake_code", Label: "Intake code", FieldType: practice.FieldText, Required: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := f.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+job, nil)
+	if !strings.Contains(blocked.body, dashboard.PortableApprovalRequiredCustomFields) || strings.Contains(blocked.body, `id="approve-all-contacts"`) {
+		t.Fatal("review offered contact approval without the required destination field")
+	}
+	review := &portableReviewAdmin{app: f.app}
+	scope, ok := review.ownedScope(ctx, actor, job)
+	if !ok {
+		t.Fatal("opening the staged upload failed")
+	}
+	selection, err := review.approvalSelection(ctx, actor, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection.SourceIDs = []string{commitContactID}
+	selection.Revision = hiddenInput(t, page.body, "revision")
+	if _, err := f.app.PortableApproval().Approve(ctx, actor, selection); !errors.Is(err, portableapproval.ErrRequiredCustomFields) {
+		t.Fatalf("direct approval without the required destination field: %v", err)
+	}
+	if _, err := f.app.Practice.RetireField(ctx, actor, def.ID); err != nil {
+		t.Fatal(err)
+	}
+	page = f.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+job, nil)
 	revision := approveAllContacts(t, f.admin, job, page.body)
 	unchanged()
 

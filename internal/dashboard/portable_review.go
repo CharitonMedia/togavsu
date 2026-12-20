@@ -91,6 +91,8 @@ const PortableApprovalDenied = "This contact approval was denied."
 // PortableApprovalConflict means a different approval is already stored.
 const PortableApprovalConflict = "This contact approval conflicts with the stored approval."
 
+const PortableApprovalRequiredCustomFields = "Contacts cannot be approved because the destination requires custom fields this importer cannot fill."
+
 // PortableApprovalRejected means the form was refused before a seal was stored.
 const PortableApprovalRejected = "This contact approval could not be saved."
 
@@ -131,7 +133,8 @@ const PortableApprovalPublished = "A contact approval is stored."
 
 const (
 	// PortableApprovalStateUnavailable hides every contact id and revision.
-	PortableApprovalStateUnavailable = "unavailable"
+	PortableApprovalStateUnavailable          = "unavailable"
+	PortableApprovalStateRequiredCustomFields = "required_custom_fields"
 	// PortableApprovalStateStale means evidence or the preview moved.
 	PortableApprovalStateStale = "stale"
 	// PortableApprovalStateEmpty means the caller is authorized and nothing is eligible.
