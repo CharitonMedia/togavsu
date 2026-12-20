@@ -3,6 +3,7 @@ package practice
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -11,10 +12,41 @@ import (
 
 func (h *Handler) contactsCSV(w http.ResponseWriter, r *http.Request, p domain.Principal, matches func(*Service, domain.Contact) bool) {
 	var contents string
+	refresh := h.RefreshPrincipal
+	if refresh == nil {
+		refresh = h.principal
+	}
 	build := func(ctx context.Context, snap *Service) error {
-		var err error
-		contents, err = snap.buildContactsCSV(ctx, p, matches)
-		return err
+		recheck := func() error {
+			current, err := refresh(r.WithContext(ctx))
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(current, p) {
+				return domain.Forbidden("Contact export access changed. Request a new export.")
+			}
+			_, err = snap.gate(ctx, current, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionRead})
+			return err
+		}
+		if err := recheck(); err != nil {
+			return err
+		}
+		csv, count, err := snap.buildContactsCSV(ctx, p, matches)
+		if err != nil {
+			return err
+		}
+		if err := recheck(); err != nil {
+			return err
+		}
+		exportID, err := domain.NewID()
+		if err != nil {
+			return err
+		}
+		contents = csv
+		return snap.record(ctx, p, []change{{
+			Entity: "contact_export", EntityID: exportID, Field: "download",
+			New: strconv.Itoa(count), SkipEvent: true,
+		}})
 	}
 	var err error
 	if durable, ok := h.Svc.db.(*Durable); ok {
@@ -32,14 +64,14 @@ func (h *Handler) contactsCSV(w http.ResponseWriter, r *http.Request, p domain.P
 	_, _ = w.Write([]byte(contents))
 }
 
-func (s *Service) buildContactsCSV(ctx context.Context, p domain.Principal, matches func(*Service, domain.Contact) bool) (string, error) {
+func (s *Service) buildContactsCSV(ctx context.Context, p domain.Principal, matches func(*Service, domain.Contact) bool) (string, int, error) {
 	allVisible, err := s.ListContacts(ctx, p)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	definitions, err := s.shownFields(ctx, p, RecordContact, "", "")
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	columns := []string{"id", "kind", "full_name", "given_name", "middle_name", "family_name",
 		"preferred_name", "primary_email", "primary_phone", "archived"}
@@ -60,11 +92,11 @@ func (s *Service) buildContactsCSV(ctx context.Context, p domain.Principal, matc
 		}
 		emails, err := s.CurrentEmails(ctx, p, contact.ID)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		phones, err := s.CurrentPhones(ctx, p, contact.ID)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		var primaryEmail, primaryPhone string
 		if len(emails) > 0 && emails[0].Primary {
@@ -75,7 +107,7 @@ func (s *Service) buildContactsCSV(ctx context.Context, p domain.Principal, matc
 		}
 		fields, err := s.CustomFields(ctx, p, RecordContact, contact.ID, "")
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		values := make(map[domain.ID]string, len(fields))
 		for _, field := range fields {
@@ -94,12 +126,5 @@ func (s *Service) buildContactsCSV(ctx context.Context, p domain.Principal, matc
 		csv.WriteString("\r\n")
 		count++
 	}
-	exportID, err := domain.NewID()
-	if err == nil {
-		err = s.record(ctx, p, []change{{
-			Entity: "contact_export", EntityID: exportID, Field: "download",
-			New: strconv.Itoa(count), SkipEvent: true,
-		}})
-	}
-	return csv.String(), err
+	return csv.String(), count, nil
 }

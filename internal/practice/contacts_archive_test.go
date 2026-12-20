@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,12 +98,15 @@ func TestContactsArchiveAuthorizationAndAudit(t *testing.T) {
 func TestContactsDownloadsCommittedSnapshotAfterRollback(t *testing.T) {
 	for _, format := range []string{"zip", "csv"} {
 		t.Run(format, func(t *testing.T) {
-			testContactsDownloadSnapshot(t, format)
+			testContactsDownloadSnapshot(t, format, false)
 		})
 	}
+	t.Run("csv access revoked while waiting", func(t *testing.T) {
+		testContactsDownloadSnapshot(t, "csv", true)
+	})
 }
 
-func testContactsDownloadSnapshot(t *testing.T, format string) {
+func testContactsDownloadSnapshot(t *testing.T, format string, revoke bool) {
 	t.Helper()
 	ctx := context.Background()
 	store, err := OpenDurable(ctx, requirePG(t), nil)
@@ -118,7 +123,15 @@ func testContactsDownloadSnapshot(t *testing.T, format string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := testHandler(t, svc).Routes()
+	h := testHandler(t, svc)
+	var revoked atomic.Bool
+	h.RefreshPrincipal = func(r *http.Request) (domain.Principal, error) {
+		if revoked.Load() {
+			return domain.Principal{}, domain.Forbidden("Access revoked.")
+		}
+		return h.principal(r)
+	}
+	handler := h.Routes()
 	pending, finish := store.Begin(ctx)
 	var rollbackOnce sync.Once
 	rollback := func() { rollbackOnce.Do(func() { _ = finish(errors.New("roll back test mutation")) }) }
@@ -141,9 +154,17 @@ func testContactsDownloadSnapshot(t *testing.T, format string) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("download did not wait for the pending mutation")
 	}
+	revoked.Store(revoke)
 	rollback()
 	select {
 	case response := <-result:
+		if revoke {
+			if response.Code != http.StatusForbidden || response.Header().Get("Content-Disposition") != "" ||
+				strings.Contains(response.Body.String(), row.FullName) || auditHas(store.Memory.Audits(), "contact_export", "download") {
+				t.Fatalf("revoked request received a download or a success audit, status %d", response.Code)
+			}
+			return
+		}
 		if response.Code != http.StatusOK {
 			t.Fatalf("download response %d: %s", response.Code, response.Body.String())
 		}
