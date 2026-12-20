@@ -299,7 +299,11 @@ func TestReplayAndReopenKeepTheAssociation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := newService(t, reopened, firmName, newAudit(t).svc)
+	withoutAudit, _ := newService(t, reopened, firmName, newAudit(t).svc)
+	if _, err := withoutAudit.Recall(ctx, admin, firmName, jobOne); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("a retained seal without its audit intent was accepted: %v", err)
+	}
+	again, _ := newService(t, reopened, firmName, rec.svc)
 	recalled, err := again.Recall(ctx, admin, firmName, jobOne)
 	if err != nil {
 		t.Fatal(err)
