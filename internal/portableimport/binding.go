@@ -491,7 +491,8 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 }
 
 // RestoreEvidenceFromHistory reinstates the exact bytes verified by the
-// caller and can discard a marker verified as outgoing history.
+// caller and can reconcile a matching marker or discard one verified as
+// outgoing history.
 func (r *Repository) RestoreEvidenceFromHistory(ctx context.Context, evidence Evidence, expected string, advance bool, outgoing func(string) (bool, error)) error {
 	return r.restoreEvidencePointer(ctx, evidence, expected, advance, outgoing)
 }
@@ -529,12 +530,14 @@ func (r *Repository) restoreEvidencePointer(ctx context.Context, evidence Eviden
 		if outgoing == nil {
 			return ErrAssociationConflict
 		}
-		discard, err := outgoing(marker.Revision)
-		if err != nil {
-			return err
-		}
-		if !discard {
-			return ErrAssociationConflict
+		if marker.Revision != evidence.Revision {
+			discard, err := outgoing(marker.Revision)
+			if err != nil {
+				return err
+			}
+			if !discard {
+				return ErrAssociationConflict
+			}
 		}
 	}
 	raw, err := json.Marshal(evidence)

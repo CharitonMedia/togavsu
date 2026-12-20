@@ -3,11 +3,13 @@ package portablecommit
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
 )
@@ -111,49 +113,62 @@ func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, 
 	for _, contact := range approval.Contacts {
 		ids = append(ids, contact.SourceID)
 	}
-	encoded, err := json.Marshal(ids)
-	if err != nil {
-		return ImportStatus{}, err
-	}
-	rows, err := s.durable.Pool().QueryContext(ctx, `SELECT wanted.source_id, p.contact_id, p.created_at,
-		COALESCE(p.job_id <> $4 AND p.contact_id <> '' AND d.contact_id IS NULL, FALSE)
-		FROM jsonb_array_elements_text($5::jsonb) AS wanted(source_id)
-		LEFT JOIN portable_contact_provenance p ON p.source_system = $1 AND p.dataset_id = $2
-		  AND p.entity = $3 AND p.source_id = wanted.source_id
-		LEFT JOIN portable_contact_duplicate d ON d.job_id = $4 AND d.source_system = $1
-		  AND d.dataset_id = $2 AND d.source_id = wanted.source_id`,
-		approval.SourceSystem, approval.DatasetID, entityContacts, approval.JobID, string(encoded))
-	if err != nil {
-		return ImportStatus{}, err
-	}
-	defer rows.Close()
+	const lookupBatchSize = 256
 	var status ImportStatus
 	var originals []string
-	for rows.Next() {
-		var sourceID string
-		var contactID sql.NullString
-		var createdAt sql.NullInt64
-		var outstanding bool
-		if err := rows.Scan(&sourceID, &contactID, &createdAt, &outstanding); err != nil {
+	for batch := range slices.Chunk(ids, lookupBatchSize) {
+		imports, err := s.lookupPriorImports(ctx, approval, batch)
+		if err != nil {
 			return ImportStatus{}, err
 		}
-		if !contactID.Valid {
-			status.HasNew = true
+		status.HasNew = status.HasNew || len(imports) < len(batch)
+		for _, entry := range imports {
+			if !entry.outstanding {
+				continue
+			}
+			originals = append(originals, duplicateIdentity(entry.sourceID, entry.reservation))
+			status.Duplicates++
+			if imported := domain.FromUnixMicro(entry.CreatedAt); imported.After(status.LastImport) {
+				status.LastImport = imported
+			}
 		}
-		if !outstanding {
-			continue
-		}
-		originals = append(originals, duplicateIdentity(sourceID, reservation{ContactID: contactID.String, CreatedAt: createdAt.Int64}))
-		status.Duplicates++
-		if imported := domain.FromUnixMicro(createdAt.Int64); imported.After(status.LastImport) {
-			status.LastImport = imported
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return ImportStatus{}, err
 	}
 	status.Snapshot = duplicateFingerprint(originals)
 	return status, nil
+}
+
+type priorImport struct {
+	reservation
+	sourceID    string
+	outstanding bool
+}
+
+func (s *Service) lookupPriorImports(ctx context.Context, approval portableapproval.Grant, ids []string) ([]priorImport, error) {
+	args := []any{approval.JobID, approval.JobID, approval.SourceSystem, approval.DatasetID, entityContacts}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	query := `SELECT p.source_id, p.contact_id, p.created_at,
+		p.job_id <> ? AND p.contact_id <> '' AND d.contact_id IS NULL
+		FROM portable_contact_provenance p
+		LEFT JOIN portable_contact_duplicate d ON d.job_id = ? AND d.source_system = p.source_system
+		  AND d.dataset_id = p.dataset_id AND d.source_id = p.source_id
+		WHERE p.source_system = ? AND p.dataset_id = ? AND p.entity = ?
+		  AND p.source_id IN (?` + strings.Repeat(", ?", len(ids)-1) + `)`
+	rows, err := s.durable.Pool().QueryContext(ctx, db.Rebind(query, "postgres"), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var imports []priorImport
+	for rows.Next() {
+		var entry priorImport
+		if err := rows.Scan(&entry.sourceID, &entry.ContactID, &entry.CreatedAt, &entry.outstanding); err != nil {
+			return nil, err
+		}
+		imports = append(imports, entry)
+	}
+	return imports, rows.Err()
 }
 
 func (s *Service) loadDuplicate(ctx context.Context, grant portableapproval.Grant, sourceID string) (reservation, bool, error) {

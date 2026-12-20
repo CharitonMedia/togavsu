@@ -104,6 +104,33 @@ func TestRegisterNewerAuditedEvidenceOnOlderVolume(t *testing.T) {
 	}
 }
 
+func TestRestoreVerifiedEvidenceWithMatchingInstallMarker(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	current := Evidence{FirmID: testScope().Owner, Reference: "ref-1", Revision: "rev-1",
+		Namespace: "synthetic.namespace", SourceSystem: "verified-system", DatasetID: "verified-dataset"}
+	if err := repo.SaveEvidence(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	next := current
+	next.Revision = "rev-2"
+	if err := repo.writeInstalling(next.FirmID, next.Reference, next.Revision, current.Revision); err != nil {
+		t.Fatal(err)
+	}
+	active := func(string) (bool, error) { return false, nil }
+	unrelated := next
+	unrelated.Revision = "rev-3"
+	if err := repo.RestoreEvidenceFromHistory(ctx, unrelated, current.Revision, true, active); !errors.Is(err, ErrAssociationConflict) {
+		t.Fatalf("restoring unrelated evidence with an active marker: %v", err)
+	}
+	if err := repo.RestoreEvidenceFromHistory(ctx, next, current.Revision, true, active); err != nil {
+		t.Fatalf("restoring the verified revision with its saved marker: %v", err)
+	}
+	if revision, ok, err := repo.CurrentEvidenceRevision(ctx, next.FirmID, next.Reference); err != nil || !ok || revision != next.Revision {
+		t.Fatalf("restored pointer = %q, found %t: %v", revision, ok, err)
+	}
+}
+
 func TestCancelRequiresInactiveUnauditedApproval(t *testing.T) {
 	ctx := context.Background()
 	repo := newStagingRepo(t)

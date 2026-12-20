@@ -512,7 +512,7 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resol
 		}
 		return ErrApprovalAuditPending
 	}
-	if err := r.abandonDocumentPendingLocked(ctx, scope); err != nil {
+	if err := r.abandonDocumentPendingLocked(ctx, scope, resolved); err != nil {
 		return err
 	}
 	if err := writeStamp(dir, fileCancelled, stateCancelled, r.clock()); err != nil {
@@ -1258,7 +1258,7 @@ func (r *Repository) cleanupDir(ctx context.Context, dir string, cutoff time.Tim
 	}
 	if published {
 		if at.Before(cutoff) {
-			if err := r.releaseExpiredDocumentPending(ctx, dir); err != nil {
+			if err := r.releaseExpiredDocumentPending(ctx, dir, resolved); err != nil {
 				if !errors.Is(err, ErrDocumentApprovalIntentPending) {
 					return false, false, err
 				}

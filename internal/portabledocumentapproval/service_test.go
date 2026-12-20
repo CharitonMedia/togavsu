@@ -133,6 +133,10 @@ func TestReplayAfterReopenDoesNotDuplicateAudit(t *testing.T) {
 	if _, ok, err := fx.repo.DocumentApproval(ctx, portableimport.Scope{Owner: fx.install, Job: fx.job}); err != nil || ok {
 		t.Fatalf("published during barrier ok=%v err=%v", ok, err)
 	}
+	pendingVolume := t.TempDir()
+	if err := os.CopyFS(pendingVolume, os.DirFS(fx.dir)); err != nil {
+		t.Fatal(err)
+	}
 	portableimport.SetDocumentApprovalBarrier(nil)
 	reopened, err := portableimport.OpenRepository(fx.dir, fx.key)
 	if err != nil {
@@ -146,6 +150,28 @@ func TestReplayAfterReopenDoesNotDuplicateAudit(t *testing.T) {
 	}
 	if countField(t, fx, "approval_intent") != 1 || countField(t, fx, "approval_published") != 1 {
 		t.Fatalf("intent %d published %d", countField(t, fx, "approval_intent"), countField(t, fx, "approval_published"))
+	}
+	retained, err := portableimport.OpenRepository(pendingVolume, fx.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained.SetDocumentApprovalAbandon(func(context.Context, portableimport.Scope, portableimport.DocumentApproval) error {
+		return errors.New("a published approval cannot be abandoned")
+	})
+	resolved := func(ctx context.Context, intentID, outcomeID string) (bool, error) {
+		intent, err := fx.audit.Get(ctx, domain.ID(intentID))
+		if err != nil {
+			return false, err
+		}
+		outcome, err := fx.audit.Get(ctx, domain.ID(outcomeID))
+		return err == nil && intent.Field == "approval_intent" && outcome.Field == "approval_published" && intent.EntityID == outcome.EntityID, err
+	}
+	scope := portableimport.Scope{Owner: fx.install, Job: fx.job}
+	if err := retained.CancelWithApprovalHistory(ctx, scope, resolved, nil); err != nil {
+		t.Fatalf("cancel with a pending seal and a published audit outcome: %v", err)
+	}
+	if _, err := retained.Resume(ctx, scope); !errors.Is(err, portableimport.ErrCancelled) {
+		t.Fatalf("retained upload remained active: %v", err)
 	}
 }
 
