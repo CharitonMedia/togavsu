@@ -333,9 +333,7 @@ func TestDirectMyCaseImportKeepsCaseConflictAcrossUploads(t *testing.T) {
 
 // A nonempty Open Date outside YYYY-MM-DD is reported per case and creates no
 // matter from that row: the import never stands the import date in for the
-// source's date. A mapped case whose new row carries the rejected date
-// withholds its documents on that upload, and a valid or absent date behaves
-// as before.
+// source's date. A mapped case still files its documents and keeps its date.
 func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	const dataset = "synthetic-rejected-opendate"
@@ -370,17 +368,13 @@ func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 		t.Fatalf("opened_on %q: the dated matter lost its source date", opened)
 	}
 
-	// An existing case whose new row carries a rejected date withholds its
-	// documents on that upload: the matter is not reused and the file stays
-	// out, with the issue reported for the case and the matter's date
-	// untouched. The row contradicts no frozen fact, so it does not set the
-	// persisted conflict either.
+	// The rejected date is reported without withholding files from the linked matter.
 	second := postMyCaseBundle(t, d, dataset, [][2]string{
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n7002,Synthetic Trust,Probate,02/01/2026\n"},
-		{"7002/Second.txt", "must not be filed while the row's date is unverifiable"},
+		{"7002/Second.txt", "filed despite the rejected opening date"},
 	})
-	if second.code != http.StatusOK || !strings.Contains(second.body, "Existing matters reused: 0.") ||
-		!strings.Contains(second.body, "Documents filed: 0.") || !strings.Contains(second.body, "Skipped: 1.") ||
+	if second.code != http.StatusOK || !strings.Contains(second.body, "Existing matters reused: 1.") ||
+		!strings.Contains(second.body, "Documents filed: 1.") || !strings.Contains(second.body, "Skipped: 0.") ||
 		!strings.Contains(second.body, "not a YYYY-MM-DD date") {
 		t.Fatalf("re-import with a rejected date: %d %s %s", second.code, second.loc, second.body)
 	}
@@ -401,7 +395,7 @@ func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
 		t.Fatal("the re-import must not create another matter")
 	}
 
-	// The withheld upload leaves no persisted conflict behind: a later row
+	// The date warning leaves no persisted conflict behind: a later row
 	// with a verifiable date still reuses the matter and files its documents.
 	third := postMyCaseBundle(t, d, dataset, [][2]string{
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n7002,Synthetic Trust,Probate,2026-01-02\n"},
@@ -598,6 +592,16 @@ func TestDirectMyCaseImportFreezesSourceClosure(t *testing.T) {
 	}
 	if keptOn != "2026-01-02" {
 		t.Fatalf("frozen closed date %q: the differing row was adopted", keptOn)
+	}
+
+	badDate := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Closed Date,Open Date\n" +
+			"7001,Synthetic Estate,Probate,TRUE,02/01/2026,2025-01-02\n"},
+		{"7001/DateWarning.txt", "filed into the matched closed matter"},
+	})
+	if badDate.code != http.StatusOK || !strings.Contains(badDate.body, "Documents filed: 1.") ||
+		!strings.Contains(badDate.body, "Closed Date is not a YYYY-MM-DD date") {
+		t.Fatalf("closing-date warning: %d %s %s", badDate.code, badDate.loc, badDate.body)
 	}
 }
 

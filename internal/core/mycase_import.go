@@ -276,7 +276,15 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 				result.MattersCreated++
 				continue
 			}
-			conflictReason := closedReason
+			var conflictReason string
+			if closedReason != "" {
+				if c.ClosedRejected != "" {
+					conflictReason = closedReason
+				} else {
+					// A date warning does not change a matched matter or prevent filing.
+					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: closedReason})
+				}
+			}
 			if c.Closed && conflictReason == "" {
 				view, err := service.GetMatter(ctx, p, linkedMatters[c.ID])
 				if err != nil {
@@ -288,10 +296,6 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			}
 			if conflictReason == "" && myCaseFactsDiffer(c, linked) {
 				conflictReason = "The case details differ from the linked matter. Check the dataset and case ID before importing its documents."
-			}
-			if conflictReason == "" && c.OpenDateRejected != "" {
-				delete(mappings, c.ID)
-				continue
 			}
 			if conflictReason != "" {
 				// The conflict persists for this exact dataset and case: later
