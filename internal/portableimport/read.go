@@ -295,13 +295,22 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		if version == nil {
 			version = p.held[recordKey("file_versions", versionID)]
 		}
-		if version == nil || !pathSegment(version.fileID) || !pathSegment(versionID) || !pathSegment(row.sourceID) {
+		if version == nil {
+			row.brokenRef = true
+			continue
+		}
+		_, parentExcluded := p.excludedVersions[versionID]
+		wantBytes := !p.excludeDocuments && !excluded && !parentExcluded && !version.quarantined
+		if version.fileID == "" && version.holdCode == "withheld_required_reference" && !wantBytes {
+			// The parent version exists and the bytes are explicitly
+			// excluded. Without a file ID no member can be claimed.
+			continue
+		}
+		if !pathSegment(version.fileID) || !pathSegment(versionID) || !pathSegment(row.sourceID) {
 			row.brokenRef = true
 			continue
 		}
 		path := "documents/" + version.fileID + "/" + versionID + "/renditions/" + row.sourceID
-		_, parentExcluded := p.excludedVersions[versionID]
-		wantBytes := !p.excludeDocuments && !excluded && !parentExcluded && !version.quarantined
 		member := members[path]
 		meta := row.rendition
 		if meta == nil || (meta.Path != "" && meta.Path != path) || (member != nil) != wantBytes {

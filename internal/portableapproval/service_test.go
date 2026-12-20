@@ -352,6 +352,7 @@ func TestContactLinkRequiresExistingTargetOrWithholding(t *testing.T) {
 		eligible   bool
 	}{
 		{"absent contact", `"value":"contact-missing"`, false},
+		{"absent contact with duplicate metadata", `"value":"contact-missing","label":"Duplicate"`, false},
 		{"omitted target", `"withheld":null`, false},
 		{"null target", `"value":null`, false},
 		{"empty target", `"value":""`, false},

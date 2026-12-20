@@ -180,6 +180,9 @@ func contactLinkDependencies(line []byte) ([]depRef, bool) {
 	for _, raw := range rows {
 		field, err := portabledata.ReadJSONObject(raw, "contact custom field")
 		if err != nil {
+			// With duplicate or unreadable fields we cannot establish
+			// whether a required contact reference was supplied.
+			valid = false
 			continue
 		}
 		var kind string

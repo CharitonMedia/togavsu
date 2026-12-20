@@ -573,6 +573,16 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
 			t.Fatalf("explicit original exclusion was not honored: %+v", preview.Findings)
 		}
+		heldStreams["file_renditions"] = jsonl(fmt.Sprintf(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"ver-1"},"size_bytes":%d,"sha256":"%x"}`, len(documentBody), sum))
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+			t.Fatalf("rendition did not inherit the excluded version: %+v", preview.Findings)
+		}
+		options.extra = map[string]string{"documents/file-1/ver-1/renditions/rend-1": documentBody}
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "unreferenced_document", "", "") {
+			t.Fatalf("rendition claimed bytes without a verified file reference: %+v", preview.Findings)
+		}
 	})
 	for _, tc := range []struct {
 		name, finding string
