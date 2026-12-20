@@ -12,10 +12,10 @@ import (
 	"io"
 	"math/big"
 	"mime"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -1647,42 +1647,76 @@ func requiredRef(value ref, expected string) (refProjection, []depRef, string, s
 }
 
 func decodeStrict(line []byte, dest any) (string, error) {
-	decoder := json.NewDecoder(bytes.NewReader(line))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dest); err != nil {
-		if field, ok := unknownField(err); ok {
-			return field, err
-		}
-		return "", err
+	if field, err := validateWireFields(line, reflect.TypeOf(dest)); err != nil {
+		return field, err
 	}
-	var extra struct{}
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return "", errors.New("trailing JSON")
+	return "", json.Unmarshal(line, dest)
+}
+
+// Staged records use exact JSON tags recursively. Check the wire names before
+// decoding the values, since encoding/json accepts case aliases and repeated
+// object keys by default.
+func validateWireFields(raw []byte, shape reflect.Type) (string, error) {
+	for shape.Kind() == reflect.Pointer {
+		shape = shape.Elem()
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return "", nil
+	}
+	switch shape.Kind() {
+	case reflect.Struct:
+		fields, err := portabledata.ReadJSONObject(raw, "staged record")
+		if err != nil {
+			return "", err
+		}
+		for i := range shape.NumField() {
+			field := shape.Field(i)
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if value, present := fields[name]; present {
+				if unknown, err := validateWireFields(value, field.Type); err != nil {
+					return unknown, err
+				}
+				delete(fields, name)
+			}
+		}
+		var unknown string
+		var hasUnknown bool
+		for name := range fields {
+			if !hasUnknown || name < unknown {
+				unknown = name
+				hasUnknown = true
+			}
+		}
+		if hasUnknown {
+			return unknown, errors.New("unknown field in staged record")
+		}
+	case reflect.Slice:
+		if shape == reflect.TypeFor[json.RawMessage]() {
+			return "", nil
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return "", err
+		}
+		for _, item := range items {
+			if unknown, err := validateWireFields(item, shape.Elem()); err != nil {
+				return unknown, err
+			}
+		}
 	}
 	return "", nil
 }
 
-func unknownField(err error) (string, bool) {
-	const prefix = "json: unknown field "
-	message := err.Error()
-	if !strings.HasPrefix(message, prefix) {
-		return "", false
-	}
-	field, err := strconv.Unquote(message[len(prefix):])
-	if err != nil {
-		return "", false
-	}
-	return field, true
-}
-
 func probeID(line []byte) string {
-	var probe struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(line, &probe); err != nil {
+	fields, err := portabledata.ReadJSONObject(line, "staged record")
+	if err != nil {
 		return ""
 	}
-	return probe.ID
+	var id string
+	if err := json.Unmarshal(fields["id"], &id); err != nil {
+		return ""
+	}
+	return id
 }
 
 // decimalBase is the fixed radix of a portable minor-unit string.

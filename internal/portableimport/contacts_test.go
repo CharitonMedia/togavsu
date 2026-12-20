@@ -88,6 +88,18 @@ func TestContactShapeCompatibility(t *testing.T) {
 			disposition: "held", code: "unsupported_field", absent: []string{"Ace", "Ada"},
 		},
 		{
+			name: "case alias cannot replace verified ID", line: `{"id":"c1","ID":"c2","kind":"person","full_name":"Ada"}`,
+			disposition: "held", code: "unsupported_field", absent: []string{"c2", "Ada"},
+		},
+		{
+			name: "duplicate nested channel key", line: `{"id":"c1","kind":"person","full_name":"Ada","emails":[{"id":"e1","email":"first@example.test","email":"second@example.test"}]}`,
+			disposition: "held", code: "malformed_record", absent: []string{"first@example.test", "second@example.test"},
+		},
+		{
+			name: "case alias in nested channel", line: `{"id":"c1","kind":"person","full_name":"Ada","emails":[{"id":"e1","Email":"ada@example.test"}]}`,
+			disposition: "held", code: "unsupported_field", absent: []string{"ada@example.test"},
+		},
+		{
 			name: "history and emails", line: `{"id":"c1","kind":"person","full_name":"Ada","history":{"reason":"unavailable_source"},"emails":[]}`,
 			disposition: "held", code: "malformed_record", absent: []string{"unavailable_source"},
 		},
