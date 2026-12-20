@@ -753,7 +753,12 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 	if repo == nil {
 		return reviewUnavailable()
 	}
-	_, err := repo.Resume(r.Context(), scope)
+	release, err := a.lockUpload(r.Context(), scope)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = repo.Resume(r.Context(), scope)
 	if err != nil && !errors.Is(err, portableimport.ErrCancelled) {
 		return reviewFailure(err)
 	}

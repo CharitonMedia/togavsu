@@ -25,9 +25,8 @@ const (
 	sourceLabelMax    = 1 << 8
 )
 
-// sourceMarkerGate runs after the upload exclusion is held and before a new
-// intake marker is published. Tests use it to pause that gap. It must not
-// acquire the upload or scope locks.
+// sourceMarkerGate runs after reading the intake marker under the upload
+// lock. Tests use it to pause before any registration or reattestation.
 var sourceMarkerGate = func() {}
 
 // sourceConfirmGate runs after confirmation holds the upload exclusion and
@@ -73,6 +72,7 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 	if err != nil {
 		return sourceAuditError()
 	}
+	sourceMarkerGate()
 	if !hasMarker {
 		in, fields, err := readInitialIntake(r)
 		if err != nil {
@@ -81,10 +81,6 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		if err := a.registerIntake(r.Context(), p, install, fields); err != nil {
 			return err
 		}
-		// The upload mutex is held and the scope lock is not. A competing
-		// review or confirmation can take the scope lock only after it
-		// acquires this mutex.
-		sourceMarkerGate()
 		return a.publishUnbound(r.Context(), scope, p, portableimport.SourceIntakeMarker, sourceIntakeField, in.profile+"\n"+in.reference+"\n"+in.revision)
 	}
 	if sourceFormHasIdentity(r) {
