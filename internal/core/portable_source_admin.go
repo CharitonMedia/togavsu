@@ -327,7 +327,7 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 	if err := a.checkEvidencePublication(r.Context(), evidence, false); err != nil {
 		return err
 	}
-	if err := a.registerEvidence(r.Context(), p, evidence); err != nil {
+	if err := a.source().RegisterEvidence(r.Context(), p, evidence); err != nil {
 		return sourceFailure(err)
 	}
 	if scope.Job != r.PathValue("job") {
@@ -377,52 +377,42 @@ func (a *portableReviewAdmin) registerIntake(ctx context.Context, p domain.Princ
 	if err := a.source().RegisterProfile(ctx, p, profile); err != nil {
 		return sourceFailure(err)
 	}
-	if err := a.registerEvidence(ctx, p, evidence); err != nil {
+	if err := a.source().RegisterEvidence(ctx, p, evidence); err != nil {
 		return sourceFailure(err)
 	}
 	return nil
 }
 
-func (a *portableReviewAdmin) registerEvidence(ctx context.Context, p domain.Principal, evidence portableimport.Evidence) error {
-	history, err := a.readEvidenceHistory(ctx, evidence.Reference)
+// mirrorEvidenceRegistration advances the previous core's local pointer before
+// publishing on the primary repository. The caller holds the shared exclusion.
+func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, predecessors []string) error {
+	peer := a.overlapPeer()
+	if peer == nil || peer.InstallationID() == evidence.FirmID {
+		return nil
+	}
+	var current string
+	if err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&current); err != nil {
+		return portablesource.ErrUnavailable
+	}
+	if current != evidence.FirmID {
+		return nil
+	}
+	owned, err := a.hasPeerEvidenceAudit(ctx, peer.InstallationID(), evidence.Reference)
 	if err != nil {
 		return portablesource.ErrUnavailable
 	}
-	if history.stale(evidence.Revision) {
-		return portablesource.ErrSuperseded
+	if !owned {
+		return nil
 	}
-	var predecessors []string
-	if _, published := history.previous[evidence.Revision]; !published {
-		predecessors = history.heads()
+	// The mirror uses the same ready, filtered audit recorder. The outer
+	// registration already holds the policy lock and checked both histories.
+	recorder := struct{ portablesource.Recorder }{a.app.portableAudit()}
+	source, err := openPortableSource(peer, recorder, a.app.Users)
+	if err != nil {
+		return portablesource.ErrUnavailable
 	}
-	if peer := a.overlapPeer(); peer != nil {
-		var current string
-		err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&current)
-		if err != nil {
-			return portablesource.ErrUnavailable
-		}
-		if current == evidence.FirmID {
-			owned, err := a.hasPeerEvidenceAudit(ctx, peer.InstallationID(), evidence.Reference)
-			if err != nil {
-				return portablesource.ErrUnavailable
-			}
-			if owned {
-				// The previous core reads its own pointer under its existing
-				// commit lock. Advance it before publishing here so a commit
-				// there either finishes first or observes the supersession.
-				source, err := openPortableSource(peer, a.app.portableAudit(), a.app.Users)
-				if err != nil {
-					return portablesource.ErrUnavailable
-				}
-				mirrored := evidence
-				mirrored.FirmID = peer.InstallationID()
-				if err := source.RegisterEvidenceAfter(ctx, p, mirrored, predecessors); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return a.source().RegisterEvidenceAfter(ctx, p, evidence, predecessors)
+	evidence.FirmID = peer.InstallationID()
+	return source.RegisterEvidenceAfter(ctx, p, evidence, predecessors)
 }
 
 func (a *portableReviewAdmin) checkRegisteredProfile(ctx context.Context, profile portableimport.Profile, requireLocal bool) error {

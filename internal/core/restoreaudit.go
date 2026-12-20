@@ -387,6 +387,9 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 // can't be put back now is retried by the background worker.
 func (b *backups) recoverRestoreAudit(ctx context.Context) (_ int, resultErr error) {
 	defer func() {
+		if resultErr == nil && b.initPortable != nil && !b.portableAuditReady.Load() {
+			resultErr = b.initPortable(ctx)
+		}
 		if resultErr == nil {
 			b.portableAuditReady.Store(true)
 		}

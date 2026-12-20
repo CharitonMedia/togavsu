@@ -116,7 +116,7 @@ type Service struct {
 // history and holds the shared exclusion through publication.
 type RegistrationAuthority interface {
 	HoldProfileRegistration(context.Context, portableimport.Profile) (func(), error)
-	HoldEvidenceRegistration(context.Context, portableimport.Evidence, []string) ([]string, func(), error)
+	HoldEvidenceRegistration(context.Context, domain.Principal, portableimport.Evidence, []string) ([]string, func(), error)
 }
 
 type evidenceReviewAuthority interface {
@@ -180,7 +180,7 @@ func (s *Service) RegisterEvidenceAfter(ctx context.Context, principal domain.Pr
 		return ErrUnavailable
 	}
 	if authority, ok := s.recorder.(RegistrationAuthority); ok {
-		known, release, err := authority.HoldEvidenceRegistration(ctx, evidence, predecessors)
+		known, release, err := authority.HoldEvidenceRegistration(ctx, principal, evidence, predecessors)
 		if err != nil {
 			return err
 		}

@@ -62,6 +62,7 @@ type backups struct {
 	// Portable approvals may recover a missing outcome from staging, so they
 	// must wait until the journal has classified outgoing audit rows.
 	portableAuditReady atomic.Bool
+	initPortable       func(context.Context) error
 
 	copyOnDrain atomic.Bool
 	app         *App

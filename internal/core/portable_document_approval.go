@@ -49,5 +49,5 @@ func (a *App) PortableDocumentApproval() *portabledocumentapproval.Service {
 	if a == nil {
 		return nil
 	}
-	return a.portableDocumentApproval
+	return a.portableOwner().portableDocumentApproval
 }

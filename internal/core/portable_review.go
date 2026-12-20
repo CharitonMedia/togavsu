@@ -45,6 +45,10 @@ func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, jo
 	if a == nil || a.app == nil || !validReviewJob(job) {
 		return a
 	}
+	a = &portableReviewAdmin{app: a.app.portableOwner()}
+	if a.repo() == nil {
+		return a
+	}
 	if legacy := a.app.portableOverlap; legacy != nil {
 		if scope, ok := legacy.ownedScope(ctx, p, job); ok && legacy.installOwned(scope) {
 			return legacy
@@ -65,6 +69,7 @@ func (a *portableReviewAdmin) forJob(ctx context.Context, p domain.Principal, jo
 }
 
 func (a *portableReviewAdmin) forInstallation(id string) (*portableReviewAdmin, error) {
+	a = &portableReviewAdmin{app: a.app.portableOwner()}
 	if id == a.repo().InstallationID() {
 		return a, nil
 	}
@@ -79,10 +84,11 @@ func (a *portableReviewAdmin) forInstallation(id string) (*portableReviewAdmin, 
 }
 
 func (a *portableReviewAdmin) overlapPeer() *portableimport.Repository {
-	if a.app.portableOverlap != nil {
-		return a.app.portableOverlap.repo()
+	owner := a.app.portableOwner()
+	if owner.portableOverlap != nil {
+		return owner.portableOverlap.repo()
 	}
-	return a.app.portableOverlapPrimary
+	return owner.portableOverlapPrimary
 }
 
 // Serialize database evidence history reads and publications on the staging volume.
@@ -415,6 +421,10 @@ func cancelFailedPortableUpload(ctx context.Context, repo *portableimport.Reposi
 }
 
 func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
+	staging := a.PortableStaging()
+	if staging == nil {
+		return nil
+	}
 	hours, err := a.intSetting(ctx, "migration.portable_staging_retention_hours")
 	if err != nil {
 		return err
@@ -424,7 +434,7 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if a.Pool == nil || a.portableAudit().ready() != nil {
-		_, err = a.portableStaging.Cleanup(ctx, now.Add(-keep))
+		_, err = staging.Cleanup(ctx, now.Add(-keep))
 		return err
 	}
 	rows, err := a.Pool.QueryContext(ctx, `SELECT DISTINCT stage.entity_id, identity.installation_id, identity.legacy_candidate
@@ -449,7 +459,7 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	_, err = a.portableStaging.CleanupHistorical(ctx, now.Add(-keep), scopes, func(ctx context.Context, id string) (bool, error) {
+	_, err = staging.CleanupHistorical(ctx, now.Add(-keep), scopes, func(ctx context.Context, id string) (bool, error) {
 		_, err := a.portableAudit().Get(ctx, domain.ID(id))
 		if errors.Is(err, repository.ErrNotFound) {
 			return true, nil

@@ -742,6 +742,19 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if changedRevision.code != http.StatusSeeOther || !strings.Contains(changedRevision.loc, url.QueryEscape(dashboard.PortableSourceStale)) {
 		t.Fatalf("restore accepted modified bytes for a current revision: %d %s", changedRevision.code, changedRevision.loc)
 	}
+	directEvidence := legacyEvidence
+	directEvidence.FirmID = restored.PortableStaging().InstallationID()
+	directEvidence.Reference = oldOnlyRef
+	if err := restored.PortableSource().RegisterEvidence(ctx, actor, directEvidence); err != nil {
+		t.Fatalf("register the original evidence through the restored service: %v", err)
+	}
+	peer := (&portableReviewAdmin{app: restored}).overlapPeer()
+	if peer == nil {
+		t.Fatal("restored service lost the recorded evidence namespace")
+	}
+	if mirrored, ok, err := peer.Evidence(ctx, peer.InstallationID(), oldOnlyRef, directEvidence.Revision); err != nil || !ok || !bytes.Equal(mirrored.Payload, directEvidence.Payload) {
+		t.Fatalf("direct registration did not restore peer evidence: %v", err)
+	}
 	lateEvidence.Set("evidence_payload", reviewEvidenceSecret)
 	sameRevision := dest.admin.do("POST", sourcePath(restoredJob), lateEvidence, "X-CSRF-Token", "")
 	if sameRevision.code != http.StatusSeeOther || !strings.Contains(sameRevision.loc, url.QueryEscape("Independent evidence saved.")) {

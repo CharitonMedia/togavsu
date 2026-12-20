@@ -45,7 +45,7 @@ func (a *portableReviewAdmin) commit() *portablecommit.Service {
 	if a == nil || a.app == nil {
 		return nil
 	}
-	return a.app.portableCommit
+	return a.app.portableOwner().portableCommit
 }
 
 // withContactCommit offers the separate commit action only when this process

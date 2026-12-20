@@ -266,6 +266,7 @@ func rememberLegacyStaging(ctx context.Context, pool *sql.DB, id string) error {
 // openPortableOverlap supports uploads published by the previous core after
 // the replacement opened its repository. Only the recorded volume is eligible.
 func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durable, dataDir string, key []byte) (*portableReviewAdmin, error) {
+	app = app.portableOwner()
 	var candidate string
 	if err := app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate FROM core.portable_installation_identity WHERE singleton`).Scan(&candidate); err != nil {
 		return nil, err
@@ -305,7 +306,7 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 
 func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer *portableimport.Repository) (*portableReviewAdmin, error) {
 	namespace := &App{
-		Pool: app.Pool, Audit: app.Audit, Users: app.Users, Practice: app.Practice, backups: app.backups,
+		Pool: app.Pool, Store: app.Store, Audit: app.Audit, Users: app.Users, Practice: app.Practice, backups: app.backups,
 		docs:            app.docs,
 		portableStaging: repo, portableOverlapPrimary: peer,
 	}
@@ -332,11 +333,38 @@ func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer
 	return &portableReviewAdmin{app: namespace}, nil
 }
 
+// Publish a complete portable service only after recovery identifies which
+// staging and association records belong to the current database.
+func (a *App) openPortableRuntime(ctx context.Context, durable *practice.Durable, dataDir string, key []byte) error {
+	staging, err := openDatabasePortableStaging(ctx, a.Pool, dataDir, key)
+	if err != nil {
+		return err
+	}
+	review, err := openPortableReviewNamespace(a, durable, staging, nil)
+	if err != nil {
+		return err
+	}
+	owner := review.app
+	owner.portableOverlap, err = openPortableOverlap(ctx, owner, durable, dataDir, key)
+	if err != nil {
+		return err
+	}
+	a.portableRuntime.Store(owner)
+	return nil
+}
+
+func (a *App) portableOwner() *App {
+	if owner := a.portableRuntime.Load(); owner != nil {
+		return owner
+	}
+	return a
+}
+
 // PortableStaging returns the encrypted preview repository opened with the
 // field key. It has no HTTP route.
 func (a *App) PortableStaging() *portableimport.Repository {
 	if a == nil {
 		return nil
 	}
-	return a.portableStaging
+	return a.portableOwner().portableStaging
 }

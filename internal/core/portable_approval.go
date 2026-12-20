@@ -44,7 +44,7 @@ func (a *App) PortableApproval() *portableapproval.Service {
 	if a == nil {
 		return nil
 	}
-	return a.portableApproval
+	return a.portableOwner().portableApproval
 }
 
 func (a *portableReviewAdmin) approval() *portableapproval.Service {

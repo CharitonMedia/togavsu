@@ -198,6 +198,7 @@ type App struct {
 	portableCommit         *portablecommit.Service
 	portableOverlap        *portableReviewAdmin
 	portableOverlapPrimary *portableimport.Repository
+	portableRuntime        atomic.Pointer[App]
 	stopAuditRecovery      context.CancelFunc
 	auditRecoveryDone      chan struct{}
 	stopDocs               context.CancelFunc
@@ -497,43 +498,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// Commit is a separate action for that stored approval. The database stores
 	// the destination identity so restores keep the same provenance namespace.
 	app.backups = newBackups(app, cfg, dataDir, now)
-	if err := app.backups.classifyLegacyPortableAudit(ctx); err != nil {
-		return fail(err)
-	}
-	staging, err := openDatabasePortableStaging(ctx, pool, dataDir, cfg.Key)
-	if err != nil {
-		return fail(err)
-	}
-	app.portableStaging = staging
-	portableAudit := app.portableAudit()
-	source, err := openPortableSource(staging, portableAudit, users)
-	if err != nil {
-		return fail(err)
-	}
-	app.portableSource = source
-	contactApproval, err := openPortableApproval(app)
-	if err != nil {
-		return fail(err)
-	}
-	app.portableApproval = contactApproval
-	contactCommit, err := openPortableCommit(app, store)
-	if err != nil {
-		return fail(err)
-	}
-	app.portableCommit = contactCommit
 	docs, err := openFiles(ctx, pool, aud, reg, store, app.Practice.Policy.Matters, cfg.Key, dataDir, now, sysMail)
 	if err != nil {
 		return fail(err)
 	}
 	app.docs = docs
-	documentApproval, err := openPortableDocumentApproval(app, docs.Files)
-	if err != nil {
-		return fail(err)
-	}
-	app.portableDocumentApproval = documentApproval
-	app.portableOverlap, err = openPortableOverlap(ctx, app, store, dataDir, cfg.Key)
-	if err != nil {
-		return fail(err)
+	app.backups.initPortable = func(ctx context.Context) error {
+		return app.openPortableRuntime(ctx, store, dataDir, cfg.Key)
 	}
 	fin, err := openFinance(ctx, pool, aud, reg, store, users, app.Practice.Policy.Matters, docs.Files, app.Practice, app.principal, app.scopes, now, sysMail)
 	if err != nil {

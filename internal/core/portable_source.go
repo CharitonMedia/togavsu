@@ -93,7 +93,7 @@ func (a portableAuditRecorder) HoldReviewedSource(ctx context.Context, profile p
 	return release, nil
 }
 
-func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, evidence portableimport.Evidence, predecessors []string) ([]string, func(), error) {
+func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, p domain.Principal, evidence portableimport.Evidence, predecessors []string) ([]string, func(), error) {
 	release, err := a.registrationLock(ctx)
 	if err != nil {
 		return nil, nil, portablesource.ErrUnavailable
@@ -107,7 +107,7 @@ func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, evi
 		}
 		return nil, nil, portablesource.ErrUnavailable
 	}
-	if a.pool == nil || ctx.Value(portableRegistrationLockKey{}) == a.pool {
+	if a.pool == nil {
 		return predecessors, release, nil
 	}
 	history, err := review.readEvidenceHistory(ctx, evidence.Reference)
@@ -115,10 +115,15 @@ func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, evi
 		release()
 		return nil, nil, portablesource.ErrUnavailable
 	}
+	var known []string
 	if _, published := history.previous[evidence.Revision]; !published {
-		return history.heads(), release, nil
+		known = history.heads()
 	}
-	return nil, release, nil
+	if err := review.mirrorEvidenceRegistration(ctx, p, evidence, known); err != nil {
+		release()
+		return nil, nil, err
+	}
+	return known, release, nil
 }
 
 func (a portableAuditRecorder) ready() error {
@@ -229,5 +234,5 @@ func (a *App) PortableSource() *portablesource.Service {
 	if a == nil {
 		return nil
 	}
-	return a.portableSource
+	return a.portableOwner().portableSource
 }
