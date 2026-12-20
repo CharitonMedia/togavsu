@@ -792,6 +792,47 @@ func TestRevalidateRecoversMissingOutcome(t *testing.T) {
 	}
 }
 
+func TestApprovalRetryDoesNotReuseAbandonedPendingSeal(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
+	sel := fx.selection("c-ready")
+	revision, err := fx.approval.Revision(ctx, fx.admin, sel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Revision = revision
+	t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+	portableimport.SetContactApprovalBarrier(func() error { return errors.New("stopped before publication") })
+	_, err = fx.approval.Approve(ctx, fx.admin, sel)
+	portableimport.SetContactApprovalBarrier(nil)
+	if err == nil {
+		t.Fatal("approval unexpectedly published")
+	}
+	scope := portableimport.Scope{Owner: fx.install, Job: fx.job}
+	pending, state, err := fx.repo.ReadContactApprovalState(ctx, scope)
+	if err != nil || state != portableimport.ContactApprovalPending {
+		t.Fatalf("pending approval state %q: %v", state, err)
+	}
+	intent, err := fx.audit.Get(ctx, domain.ID(pending.IntentAuditID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cancellation recorded abandonment, then stopped before removing its seal.
+	if _, err := fx.audit.Record(ctx, fx.admin, audit.Change{
+		ID: domain.ID(pending.OutcomeAuditID), Entity: intent.Entity, EntityID: intent.EntityID,
+		Field: "approval_abandoned", Old: pending.IntentAuditID, New: intent.NewValue,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.approval.Approve(ctx, fx.admin, sel); err != nil {
+		t.Fatal(err)
+	}
+	published, found, err := fx.repo.ContactApproval(ctx, scope)
+	if err != nil || !found || published.OutcomeAuditID == pending.OutcomeAuditID || countField(t, fx, "approval_published") != 1 {
+		t.Fatalf("retry did not publish a new operation: %t, %v", found, err)
+	}
+}
+
 func TestAbandonPendingContactApprovalAfterEvidenceChanges(t *testing.T) {
 	for _, action := range []string{"cancel", "expire"} {
 		t.Run(action, func(t *testing.T) {

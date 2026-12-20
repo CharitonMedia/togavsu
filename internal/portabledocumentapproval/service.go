@@ -322,6 +322,13 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 }
 
 func (s *Service) historicalApproval(ctx context.Context, previous portableimport.DocumentApproval) (bool, error) {
+	outcome, err := s.recorder.Get(ctx, domain.ID(previous.OutcomeAuditID))
+	if err == nil && outcome.Field == "approval_abandoned" {
+		return true, nil
+	}
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return false, err
+	}
 	recorder, ok := s.recorder.(interface {
 		Historical(context.Context, domain.ID) (bool, error)
 	})
@@ -337,7 +344,6 @@ func (s *Service) historicalApproval(ctx context.Context, previous portableimpor
 	if _, err := s.recorder.Get(ctx, domain.ID(previous.IntentAuditID)); !errors.Is(err, repository.ErrNotFound) {
 		return false, err
 	}
-	_, err := s.recorder.Get(ctx, domain.ID(previous.OutcomeAuditID))
 	if errors.Is(err, repository.ErrNotFound) {
 		return true, nil
 	}
@@ -689,14 +695,20 @@ func (s *Service) ensureBindingPublished(ctx context.Context, assoc portableimpo
 }
 
 func (s *Service) record(ctx context.Context, principal domain.Principal, change audit.Change) error {
-	if _, err := s.recorder.Get(ctx, change.ID); err == nil {
+	check := func(row domain.AuditEntry) error {
+		if row.Entity != change.Entity || row.EntityID != change.EntityID || row.Field != change.Field {
+			return ErrConflict
+		}
 		return nil
+	}
+	if row, err := s.recorder.Get(ctx, change.ID); err == nil {
+		return check(row)
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return fmt.Errorf("portable document approval audit failed: %w", err)
 	}
 	if _, err := s.recorder.Record(ctx, principal, change); err != nil {
-		if _, getErr := s.recorder.Get(ctx, change.ID); getErr == nil {
-			return nil
+		if row, getErr := s.recorder.Get(ctx, change.ID); getErr == nil {
+			return check(row)
 		}
 		return fmt.Errorf("portable document approval audit failed: %w", err)
 	}

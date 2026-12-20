@@ -168,34 +168,46 @@ func (a *portableReviewAdmin) recoverLegacyRegistration(ctx context.Context, pro
 	if err != nil || !recovery {
 		return err
 	}
-	var matched bool
+	namespaces, err := portableAuditNamespaces(ctx, a.app.Pool)
+	if err != nil {
+		return err
+	}
+	for _, namespace := range namespaces {
+		matched, err := a.matchesLegacyRegistration(ctx, namespace, profile, evidence)
+		if err != nil {
+			return err
+		}
+		if matched {
+			_, err = a.app.Pool.ExecContext(ctx, `UPDATE core.portable_installation_identity
+				SET registration_recovery = FALSE, legacy_candidate = $1
+				WHERE singleton AND registration_recovery AND legacy_candidate = $2`, namespace, candidate)
+			return err
+		}
+	}
+	return errLegacyRegistrationProof
+}
+
+func (a *portableReviewAdmin) matchesLegacyRegistration(ctx context.Context, namespace string, profile *portableimport.Profile, evidence *portableimport.Evidence) (bool, error) {
 	if profile != nil {
 		proof := *profile
-		proof.FirmID = candidate
+		proof.FirmID = namespace
 		entity, publication, err := portablesource.ProfileRegistrationAuditIDs(proof)
 		if err != nil {
-			return err
+			return false, err
 		}
+		var matched bool
 		if err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
 			entity = 'portable_import_profile' AND field = 'registration_published'
-			AND entity_id = $1 AND id = $2)`, entity, publication).Scan(&matched); err != nil {
-			return err
+			AND entity_id = $1 AND id = $2)`, entity, publication).Scan(&matched); err != nil || matched {
+			return matched, err
 		}
 	}
-	if !matched && evidence != nil {
+	if evidence != nil {
 		proof := *evidence
-		proof.FirmID = candidate
-		matched, err = a.matchesLegacyEvidencePublication(ctx, proof)
-		if err != nil {
-			return err
-		}
+		proof.FirmID = namespace
+		return a.matchesLegacyEvidencePublication(ctx, proof)
 	}
-	if !matched {
-		return errLegacyRegistrationProof
-	}
-	_, err = a.app.Pool.ExecContext(ctx, `UPDATE core.portable_installation_identity
-		SET registration_recovery = FALSE WHERE singleton AND legacy_candidate = $1`, candidate)
-	return err
+	return false, nil
 }
 
 func (a *portableReviewAdmin) matchesLegacyEvidencePublication(ctx context.Context, proof portableimport.Evidence) (bool, error) {

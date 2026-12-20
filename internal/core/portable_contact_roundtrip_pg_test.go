@@ -55,7 +55,11 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "install-id"), []byte(legacy+"\n"), 0o600); err != nil {
+	unrelatedVolume, err := portableimport.NewInstallationID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "install-id"), []byte(unrelatedVolume+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
@@ -81,6 +85,14 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	unrelated.ID = "unrelated-profile"
 	if err := source.RegisterProfile(ctx, actor, unrelated); !errors.Is(err, errLegacyRegistrationProof) {
 		t.Fatalf("unverified registration was accepted: %v", err)
+	}
+	if err := source.RegisterProfile(ctx, actor, profile); !errors.Is(err, errLegacyRegistrationProof) {
+		t.Fatalf("an unrelated volume authorized the original registration: %v", err)
+	}
+	// Opening the correct legacy volume records this alias at startup.
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_installation_alias (installation_id)
+		VALUES ($1) ON CONFLICT DO NOTHING`, legacy); err != nil {
+		t.Fatal(err)
 	}
 	if err := source.RegisterProfile(ctx, actor, profile); err != nil {
 		t.Fatalf("original profile did not reconnect its namespace: %v", err)
