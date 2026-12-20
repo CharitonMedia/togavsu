@@ -462,22 +462,22 @@ func (r *Repository) Projection(ctx context.Context, scope Scope, entity, source
 // A repeated call succeeds. Later Stage and Resume fail closed until Cleanup
 // removes the marker.
 func (r *Repository) Cancel(ctx context.Context, scope Scope) error {
-	return r.cancel(ctx, scope, true, nil)
+	return r.cancel(ctx, scope, true, nil, nil)
 }
 
 // CancelWithApprovalHistory verifies stored approval intents against the
 // active audit history before removing their seals.
-func (r *Repository) CancelWithApprovalHistory(ctx context.Context, scope Scope, resolved func(context.Context, string, string) (bool, error)) error {
-	return r.cancel(ctx, scope, true, resolved)
+func (r *Repository) CancelWithApprovalHistory(ctx context.Context, scope Scope, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) error {
+	return r.cancel(ctx, scope, true, resolved, noOutstanding)
 }
 
 // CancelIfPresent removes a failed upload's staged data without creating a
 // cancellation marker for an upload that never reached the repository.
 func (r *Repository) CancelIfPresent(ctx context.Context, scope Scope) error {
-	return r.cancel(ctx, scope, false, nil)
+	return r.cancel(ctx, scope, false, nil, nil)
 }
 
-func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resolved func(context.Context, string, string) (bool, error)) error {
+func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resolved func(context.Context, string, string) (bool, error), noOutstanding func(context.Context) (bool, error)) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -499,7 +499,7 @@ func (r *Repository) cancel(ctx context.Context, scope Scope, create bool, resol
 		return err
 	}
 	dir := r.scopePath(scope)
-	blocked, err := r.keepUnauditedApproval(ctx, dir, scope, resolved, nil)
+	blocked, err := r.keepUnauditedApproval(ctx, dir, scope, resolved, noOutstanding)
 	if err != nil {
 		return err
 	}
@@ -1303,7 +1303,7 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 		return false, document
 	}
 	hasContact, hasDocument := contact != nil, document != nil
-	var hasPendingContact bool
+	var hasPendingContact, hasPendingDocument bool
 	if resolved != nil || noOutstanding != nil {
 		var err error
 		hasContact, err = publishedApprovalExists(dir, fileContactApproval)
@@ -1319,6 +1319,13 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 			return false, err
 		}
 	}
+	if noOutstanding != nil {
+		var err error
+		hasPendingDocument, err = publishedApprovalExists(dir, fileDocumentApprovalPending)
+		if err != nil {
+			return false, err
+		}
+	}
 	if r.abandonContact != nil && resolved == nil && noOutstanding == nil {
 		var err error
 		hasPendingContact, err = publishedApprovalExists(dir, fileContactApprovalPending)
@@ -1326,7 +1333,7 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 			return false, err
 		}
 	}
-	if !hasContact && !hasDocument && !hasPendingContact {
+	if !hasContact && !hasDocument && !hasPendingContact && !hasPendingDocument {
 		return false, nil
 	}
 	if scope.Owner == "" || resolved == nil && (hasContact || hasDocument || r.abandonContact == nil) {
@@ -1336,8 +1343,11 @@ func (r *Repository) keepUnauditedApproval(ctx context.Context, dir string, scop
 	if errors.Is(err, ErrCorrupt) || errors.Is(err, ErrKeyUnavailable) || errors.Is(err, ErrScope) {
 		return preserveUnknownApproval(ctx, noOutstanding)
 	}
-	if err != nil || !ok {
+	if err != nil {
 		return true, err
+	}
+	if !ok {
+		return preserveUnknownApproval(ctx, noOutstanding)
 	}
 	for _, file := range []struct {
 		name  string

@@ -96,6 +96,9 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 			candidate = confirmed
 		}
 	}
+	if id != "" && !provisional && candidate == "" && pending != id {
+		candidate = pending
+	}
 	var registered bool
 	if id == "" || provisional {
 		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
@@ -153,8 +156,9 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 		WHERE stored.provisional AND stored.installation_id = $4 AND NOT EXCLUDED.provisional
 		RETURNING installation_id
 	) INSERT INTO core.portable_installation_alias (installation_id)
-	SELECT $4 FROM installed WHERE $4 <> '' AND installation_id <> $4 ON CONFLICT DO NOTHING`,
-		id, candidate, provisional, previousID, registrationRecovery); err != nil {
+	SELECT $4 FROM installed WHERE $4 <> '' AND installation_id <> $4
+	UNION SELECT $6 WHERE $6 <> '' AND $6 <> $1 ON CONFLICT DO NOTHING`,
+		id, candidate, provisional, previousID, registrationRecovery, pending); err != nil {
 		return nil, err
 	}
 	if err := pool.QueryRowContext(ctx, readIdentity).Scan(&id, &candidate, &provisional); err != nil {

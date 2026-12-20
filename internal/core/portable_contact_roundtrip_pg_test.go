@@ -51,6 +51,17 @@ func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
 		Namespace: reviewNamespace, SourceSystem: reviewSystem, DatasetID: reviewDataset, Payload: []byte(reviewEvidenceSecret),
 	}
 	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	successor := evidence
+	successor.Revision = reviewRevisionNext
+	olderIntent, err := portablesource.EvidenceIntentAuditID(string(entity), "", successor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Audit.Record(ctx, actor, audit.Change{
+		ID: olderIntent, Entity: "portable_import_evidence", EntityID: entity, Field: "registration_intent", New: successor.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	intent, err := portablesource.EvidenceIntentAuditID(string(entity), "", evidence)
 	if err != nil {
 		t.Fatal(err)
@@ -62,8 +73,6 @@ func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	successor := evidence
-	successor.Revision = reviewRevisionNext
 	alias, err := portableimport.NewInstallationID()
 	if err != nil {
 		t.Fatal(err)

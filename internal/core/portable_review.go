@@ -155,31 +155,38 @@ func (a *portableReviewAdmin) evidenceRegistrationRows(ctx context.Context, refe
 		args = append(args, portablesource.EvidenceRegistrationAuditEntityID(id, reference))
 		placeholders = append(placeholders, "?")
 	}
-	query := `SELECT id, entity_id, old_value, new_value` + activePortableAudit +
-		`entity = 'portable_import_evidence' AND entity_id IN (` + strings.Join(placeholders, ", ") + `) AND ` + filter
+	query := `WITH registrations AS (SELECT id, entity_id, field, old_value, new_value, created_at` + activePortableAudit +
+		`entity = 'portable_import_evidence' AND entity_id IN (` + strings.Join(placeholders, ", ") + `))
+		SELECT id, entity_id, old_value, new_value FROM registrations AS registration WHERE ` + filter
 	return a.app.Pool.QueryContext(ctx, db.Rebind(query, "postgres"), args...)
 }
 
 // The database can retain a publication intent even when its installation
-// marker was lost with the old staging volume. Only its exact retry may
-// proceed, using the predecessor list recorded for the local namespace.
+// marker was lost with the old staging volume. Retry the most recent
+// unfinished revision exactly, using its recorded predecessors. Older
+// attempts could be left behind before the repository advanced its pointer.
 func (a *portableReviewAdmin) pendingEvidencePredecessors(ctx context.Context, evidence portableimport.Evidence) (map[string]string, error) {
 	rows, err := a.evidenceRegistrationRows(ctx, evidence.Reference, `field = 'registration_intent' AND NOT EXISTS (
-		SELECT 1 FROM core.audit_log outcome
-		WHERE outcome.entity = audit_log.entity AND outcome.entity_id = audit_log.entity_id
-		AND outcome.field = 'registration_published' AND outcome.new_value = audit_log.new_value
-		AND outcome.old_value = audit_log.old_value
-		AND NOT EXISTS (SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = outcome.id)
-	)`)
+		SELECT 1 FROM registrations outcome WHERE outcome.field = 'registration_published'
+		AND ((outcome.entity_id = registration.entity_id AND outcome.new_value = registration.new_value AND outcome.old_value = registration.old_value)
+		OR (outcome.new_value <> registration.new_value AND outcome.created_at > registration.created_at))
+	) ORDER BY registration.created_at DESC, registration.id DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	pending := make(map[string]string)
+	var latest string
 	for rows.Next() {
 		var id, entity, previous, revision string
 		if err := rows.Scan(&id, &entity, &previous, &revision); err != nil {
 			return nil, err
+		}
+		if latest == "" {
+			latest = revision
+		}
+		if revision != latest {
+			continue
 		}
 		expected, err := portablesource.EvidenceIntentAuditID(entity, previous, evidence)
 		if err != nil {
@@ -750,7 +757,7 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 	if err := a.recordTransition(r.Context(), p, job, "cancel_requested"); err != nil {
 		return err
 	}
-	if err := repo.CancelWithApprovalHistory(r.Context(), scope, a.app.portableApprovalIntentResolved); err != nil {
+	if err := repo.CancelWithApprovalHistory(r.Context(), scope, a.app.portableApprovalIntentResolved, a.app.portableApprovalIntentsClosed); err != nil {
 		return reviewUnavailable()
 	}
 	return a.recordTransition(r.Context(), p, job, "cancelled")
