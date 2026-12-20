@@ -13,6 +13,7 @@ import (
 func TestContactShapeCompatibility(t *testing.T) {
 	cases := []struct {
 		name, line, disposition, code string
+		id                            string
 		want, absent                  []string
 	}{
 		{
@@ -88,6 +89,22 @@ func TestContactShapeCompatibility(t *testing.T) {
 			disposition: "held", code: "unsupported_field", absent: []string{"Ace", "Ada"},
 		},
 		{
+			name: "case alias cannot replace verified ID", line: `{"id":"c1","ID":"c2","kind":"person","full_name":"Ada"}`,
+			disposition: "held", code: "unsupported_field", absent: []string{"c2", "Ada"},
+		},
+		{
+			name: "duplicate nested channel key", line: `{"id":"c1","kind":"person","full_name":"Ada","emails":[{"id":"e1","email":"first@example.test","email":"second@example.test"}]}`,
+			disposition: "held", code: "malformed_record", absent: []string{"first@example.test", "second@example.test"},
+		},
+		{
+			name: "duplicate nested channel key with tabbed ID", line: `{"id":"cnt\tshape","kind":"person","full_name":"Ada","emails":[{"id":"e1","email":"first@example.test","email":"second@example.test"}]}`,
+			id: "cnt\tshape", disposition: "held", code: "malformed_record", absent: []string{"first@example.test", "second@example.test"},
+		},
+		{
+			name: "case alias in nested channel", line: `{"id":"c1","kind":"person","full_name":"Ada","emails":[{"id":"e1","Email":"ada@example.test"}]}`,
+			disposition: "held", code: "unsupported_field", absent: []string{"ada@example.test"},
+		},
+		{
 			name: "history and emails", line: `{"id":"c1","kind":"person","full_name":"Ada","history":{"reason":"unavailable_source"},"emails":[]}`,
 			disposition: "held", code: "malformed_record", absent: []string{"unavailable_source"},
 		},
@@ -112,14 +129,18 @@ func TestContactShapeCompatibility(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := NewStore()
 			preview := mustStage(t, store, contactArchive(t, "export-1", tc.line))
-			record := findRecord(t, preview, "contacts", "c1")
+			id := tc.id
+			if id == "" {
+				id = "c1"
+			}
+			record := findRecord(t, preview, "contacts", id)
 			if record.Disposition != tc.disposition || preview.DomainWrites != 0 || preview.CommitAllowed {
 				t.Fatalf("record %+v writes %d", record, preview.DomainWrites)
 			}
-			if tc.code != "" && !hasFinding(preview, tc.code, "contacts", "c1") {
+			if tc.code != "" && !hasFinding(preview, tc.code, "contacts", id) {
 				t.Fatalf("findings %#v", preview.Findings)
 			}
-			projection := string(jobProjection(store, "contacts", "c1"))
+			projection := string(jobProjection(store, "contacts", id))
 			if tc.disposition == "held" && projection != "" {
 				t.Fatalf("held contact stored %s", projection)
 			}
