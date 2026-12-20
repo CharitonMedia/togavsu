@@ -203,7 +203,7 @@ func (r *Repository) contactApproval(ctx context.Context, scope Scope, phase fun
 // beforeContactApprovalPublish. A different administrator may abandon an
 // unpublished approval only when canAbandon confirms the original actor lost
 // authority. The replacement gets its own operation and audit identity.
-func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, approval ContactApproval, phase func(string, ContactApproval) error, authorize func() error, canAbandon func(ContactApproval) (bool, error)) (ContactApproval, error) {
+func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, approval ContactApproval, phase func(string, ContactApproval) error, authorize func() error, canAbandon func(ContactApproval) (bool, error), historical ...func(ContactApproval) (bool, error)) (ContactApproval, error) {
 	if err := r.available(); err != nil {
 		return ContactApproval{}, err
 	}
@@ -248,6 +248,29 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 			return ContactApproval{}, err
 		}
 		pendingOK = false
+	}
+	isHistorical := func(ContactApproval) (bool, error) { return false, nil }
+	for _, check := range historical {
+		isHistorical = check
+	}
+	if pendingOK {
+		discard, err := isHistorical(pending)
+		if err != nil {
+			return ContactApproval{}, err
+		}
+		if discard {
+			if err := r.discardContactPending(scope); err != nil {
+				return ContactApproval{}, err
+			}
+			pendingOK = false
+		}
+	}
+	if publishedOK {
+		ignore, err := isHistorical(published)
+		if err != nil {
+			return ContactApproval{}, err
+		}
+		publishedOK = !ignore
 	}
 	if pendingOK && currentOK && pending.EvidenceRevision != current {
 		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
@@ -340,6 +363,13 @@ func (r *Repository) PublishContactApproval(ctx context.Context, scope Scope, ap
 	publishedNow, publishedNowOK, err := r.readContactApproval(scope, staged.ArchiveDigest, fileContactApproval)
 	if err != nil {
 		return ContactApproval{}, err
+	}
+	if publishedNowOK {
+		ignore, err := isHistorical(publishedNow)
+		if err != nil {
+			return ContactApproval{}, err
+		}
+		publishedNowOK = !ignore
 	}
 	if publishedNowOK && !sameContactApproval(publishedNow, staged) {
 		if approvalStillLive(publishedNow, staged, current, currentOK) {

@@ -140,7 +140,11 @@ func stageCommitArchive(t *testing.T, admin *client) string {
 
 func confirmCommitEvidence(t *testing.T, admin *client, job string) {
 	t.Helper()
-	intake := sourceIntakeForm()
+	confirmCommitEvidenceWithIntake(t, admin, job, sourceIntakeForm())
+}
+
+func confirmCommitEvidenceWithIntake(t *testing.T, admin *client, job string, intake url.Values) {
+	t.Helper()
 	intake.Set("csrf", admin.csrf)
 	steps := []struct {
 		path, notice string

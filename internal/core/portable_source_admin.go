@@ -390,6 +390,33 @@ func (a *portableReviewAdmin) registerEvidence(ctx context.Context, p domain.Pri
 	if _, published := history.previous[evidence.Revision]; !published {
 		predecessors = history.heads()
 	}
+	if peer := a.overlapPeer(); peer != nil {
+		var current string
+		err := a.app.Pool.QueryRowContext(ctx, `SELECT installation_id FROM core.portable_installation_identity WHERE singleton`).Scan(&current)
+		if err != nil {
+			return portablesource.ErrUnavailable
+		}
+		if current == evidence.FirmID {
+			owned, err := a.hasPeerEvidenceAudit(ctx, peer.InstallationID(), evidence.Reference)
+			if err != nil {
+				return portablesource.ErrUnavailable
+			}
+			if owned {
+				// The previous core reads its own pointer under its existing
+				// commit lock. Advance it before publishing here so a commit
+				// there either finishes first or observes the supersession.
+				source, err := openPortableSource(peer, portableAuditRecorder{Service: a.app.Audit, pool: a.app.Pool}, a.app.Users)
+				if err != nil {
+					return portablesource.ErrUnavailable
+				}
+				mirrored := evidence
+				mirrored.FirmID = peer.InstallationID()
+				if err := source.RegisterEvidenceAfter(ctx, p, mirrored, predecessors); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	return a.source().RegisterEvidenceAfter(ctx, p, evidence, predecessors)
 }
 

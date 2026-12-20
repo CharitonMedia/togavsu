@@ -38,7 +38,7 @@ type portableAuditRecorder struct {
 	pool *sql.DB
 }
 
-func (a portableAuditRecorder) recovered(ctx context.Context, id domain.ID) (bool, error) {
+func (a portableAuditRecorder) Historical(ctx context.Context, id domain.ID) (bool, error) {
 	var recovered bool
 	err := audit.Conn(ctx, a.pool).QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM core.portable_recovered_audit WHERE audit_id = $1
@@ -51,7 +51,7 @@ func (a portableAuditRecorder) Get(ctx context.Context, id domain.ID) (domain.Au
 	if err != nil {
 		return domain.AuditEntry{}, err
 	}
-	recovered, err := a.recovered(ctx, id)
+	recovered, err := a.Historical(ctx, id)
 	if err != nil {
 		return domain.AuditEntry{}, err
 	}
@@ -68,7 +68,7 @@ func (a portableAuditRecorder) Rows(ctx context.Context, query audit.RowQuery) (
 	}
 	active := rows[:0]
 	for _, row := range rows {
-		recovered, err := a.recovered(ctx, row.ID)
+		recovered, err := a.Historical(ctx, row.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +85,7 @@ func (a portableAuditRecorder) Record(ctx context.Context, p domain.Principal, c
 	default:
 		return a.Service.Record(ctx, p, change)
 	}
-	recovered, err := a.recovered(ctx, change.ID)
+	recovered, err := a.Historical(ctx, change.ID)
 	if err != nil {
 		return domain.AuditEntry{}, err
 	}

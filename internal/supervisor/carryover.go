@@ -464,3 +464,13 @@ func CarryMirror(table string) bool {
 	_, ok := carryMirrors[table]
 	return ok || carryReplayTables[table]
 }
+
+// Restore audit replay preserves these rows with their historical classification.
+// The independent carry-over writer must not insert them as active authority.
+func carryPortableAudit(it CarryItem) bool {
+	if it.Table != "core.audit_log" {
+		return false
+	}
+	entity := carryRowVal(it.SavedColumns, it.Saved)("entity")
+	return strings.HasPrefix(entity, "portable_import_") || entity == "portable_contact_approval" || entity == "portable_document_approval"
+}

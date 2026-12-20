@@ -425,6 +425,9 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 		}
 		live, ok := schema[it.Table]
 		switch {
+		case carryPortableAudit(it):
+			e.base = CarryRefused
+			e.reason = "Portable import audit history is preserved by restore audit recovery."
 		case !ok:
 			e.base = CarryWaiting
 			e.reason = "This version has no " + it.Table + " table yet. The record waits for an update that adds it."

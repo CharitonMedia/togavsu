@@ -265,7 +265,7 @@ func (s *Service) storedOffer(ctx context.Context, sel Selection) (Offer, error)
 	if err != nil {
 		return Offer{}, lookupErr(err)
 	}
-	return offerFromStored(stored, state), nil
+	return s.activeStoredOffer(ctx, stored, state)
 }
 
 func (s *Service) storedForDigest(ctx context.Context, sel Selection, digest string) (Offer, error) {
@@ -273,7 +273,36 @@ func (s *Service) storedForDigest(ctx context.Context, sel Selection, digest str
 	if err != nil {
 		return Offer{}, lookupErr(err)
 	}
+	return s.activeStoredOffer(ctx, stored, state)
+}
+
+func (s *Service) activeStoredOffer(ctx context.Context, stored portableimport.ContactApproval, state string) (Offer, error) {
+	if state != portableimport.ContactApprovalNone {
+		historical, err := s.historicalApproval(ctx, stored)
+		if err != nil {
+			return Offer{}, err
+		}
+		if historical {
+			state = portableimport.ContactApprovalNone
+		}
+	}
 	return offerFromStored(stored, state), nil
+}
+
+func (s *Service) historicalApproval(ctx context.Context, stored portableimport.ContactApproval) (bool, error) {
+	recorder, ok := s.recorder.(interface {
+		Historical(context.Context, domain.ID) (bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	for _, id := range []string{stored.IntentAuditID, stored.OutcomeAuditID} {
+		historical, err := recorder.Historical(ctx, domain.ID(id))
+		if historical || err != nil {
+			return historical, err
+		}
+	}
+	return false, nil
 }
 
 func offerFromStored(stored portableimport.ContactApproval, state string) Offer {
@@ -428,6 +457,8 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 		return s.auditPhase(ctx, principal, phase, got)
 	}, authorize, func(pending portableimport.ContactApproval) (bool, error) {
 		return s.canAbandonPending(ctx, pending)
+	}, func(stored portableimport.ContactApproval) (bool, error) {
+		return s.historicalApproval(ctx, stored)
 	})
 	if err != nil {
 		return Grant{}, storeErr(err)

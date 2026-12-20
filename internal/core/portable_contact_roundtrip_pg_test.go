@@ -185,7 +185,10 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	originalHandler := dest.handler.Load()
 	replacementHandler := replacement.Handler()
 	dest.handler.Store(&replacementHandler)
-	confirmCommitEvidence(t, dest.admin, overlapJob)
+	const overlapReference = "cutover-overlap-evidence"
+	overlapIntake := sourceIntakeForm()
+	overlapIntake.Set("evidence_reference", overlapReference)
+	confirmCommitEvidenceWithIntake(t, dest.admin, overlapJob, overlapIntake)
 	overlapPage := dest.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+overlapJob, nil)
 	overlapApproval := approveAllContacts(t, dest.admin, overlapJob, overlapPage.body)
 	newJob := stageRoundTrip(t, dest.admin, archive.Bytes())
@@ -199,15 +202,20 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	}
 	newEvidence := sourceIntakeForm()
 	newEvidence.Set("csrf", dest.admin.csrf)
+	newEvidence.Set("evidence_reference", overlapReference)
 	newEvidence.Set("evidence_revision", reviewRevisionNext)
 	newEvidence.Set("evidence_payload", reviewNewerEvidence)
 	registeredNew := dest.admin.do("POST", sourcePath(newJob), newEvidence, "X-CSRF-Token", "")
 	if registeredNew.code != http.StatusSeeOther || !strings.Contains(registeredNew.loc, url.QueryEscape("Independent evidence saved.")) {
 		t.Fatalf("replacement evidence registration: %d %s", registeredNew.code, registeredNew.loc)
 	}
+	if current, ok, err := repo.CurrentEvidenceRevision(ctx, wantInstallID, overlapReference); err != nil || !ok || current != reviewRevisionNext {
+		t.Fatalf("previous core still sees superseded evidence: %q %v", current, err)
+	}
 	replayJob := stageRoundTrip(t, dest.admin, raw)
 	replayEvidence := sourceIntakeForm()
 	replayEvidence.Set("csrf", dest.admin.csrf)
+	replayEvidence.Set("evidence_reference", overlapReference)
 	replayed := dest.admin.do("POST", sourcePath(replayJob), replayEvidence, "X-CSRF-Token", "")
 	if replayed.code != http.StatusSeeOther || !strings.Contains(replayed.loc, url.QueryEscape(dashboard.PortableSourceStale)) {
 		t.Fatalf("superseded revision was accepted in the replacement namespace: %d %s", replayed.code, replayed.loc)
@@ -661,7 +669,27 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	postRetry(confirmPath(retryJob), revisionForm, dashboard.PortableSourceUnavailable)
 	postRetry(reviewPath(retryJob), revisionForm, "Evidence review recorded.")
 	postRetry(confirmPath(retryJob), revisionForm, "Source evidence confirmed.")
-	binding, found, err := restored.PortableStaging().Association(ctx, portableimport.Scope{Owner: legacyID, Job: retryJob})
+	retryScope := portableimport.Scope{Owner: legacyID, Job: retryJob}
+	approvedPage := dest.admin.must(http.StatusOK, "GET", retryPath, nil)
+	approveAllContacts(t, dest.admin, retryJob, approvedPage.body)
+	previousApproval, found, err := restored.PortableStaging().ContactApproval(ctx, retryScope)
+	if err != nil || !found {
+		t.Fatalf("the approval fixture is unavailable: %v", err)
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		VALUES ($1), ($2)`, previousApproval.IntentAuditID, previousApproval.OutcomeAuditID); err != nil {
+		t.Fatal(err)
+	}
+	restoredApproval := dest.admin.must(http.StatusOK, "GET", retryPath, nil)
+	if strings.Contains(restoredApproval.body, `id="commit-approved-contacts"`) {
+		t.Fatal("a historical approval offered contact commit")
+	}
+	approveAllContacts(t, dest.admin, retryJob, restoredApproval.body)
+	freshApproval, found, err := restored.PortableStaging().ContactApproval(ctx, retryScope)
+	if err != nil || !found || freshApproval.OperationID == previousApproval.OperationID {
+		t.Fatalf("explicit approval did not replace the historical seal: %v", err)
+	}
+	binding, found, err := restored.PortableStaging().Association(ctx, retryScope)
 	if err != nil || !found {
 		t.Fatalf("restored test binding unavailable: %v", err)
 	}

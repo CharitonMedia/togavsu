@@ -250,7 +250,7 @@ func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer
 		return nil, err
 	}
 	return &portableReviewAdmin{app: &App{
-		Pool: app.Pool, Audit: app.Audit, portableStaging: repo, portableSource: source, portableApproval: approval, portableCommit: commit,
+		Pool: app.Pool, Audit: app.Audit, Users: app.Users, portableStaging: repo, portableSource: source, portableApproval: approval, portableCommit: commit,
 		portableOverlapPrimary: peer,
 	}}, nil
 }
