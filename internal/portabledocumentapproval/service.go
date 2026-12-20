@@ -192,15 +192,11 @@ func (s *Service) Approve(ctx context.Context, principal domain.Principal, req R
 	if req.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
-	release, evidenceErr := s.lockEvidence(ctx, req)
-	if evidenceErr != nil && !errors.Is(evidenceErr, ErrStale) {
-		return Grant{}, evidenceErr
+	release, err := s.lockEvidence(ctx, req)
+	if err != nil {
+		return Grant{}, err
 	}
-	if release != nil {
-		defer release()
-	}
-	// Close any owed audit on stale selections, while leaving cancelled
-	// uploads unavailable before recovery.
+	defer release()
 	derived, err := s.derive(ctx, principal, req)
 	if err != nil {
 		return Grant{}, err
@@ -226,11 +222,15 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 	if req.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
-	release, err := s.lockEvidence(ctx, req)
-	if err != nil {
-		return Grant{}, err
+	release, evidenceErr := s.lockEvidence(ctx, req)
+	if evidenceErr != nil && !errors.Is(evidenceErr, ErrStale) {
+		return Grant{}, evidenceErr
 	}
-	defer release()
+	if release != nil {
+		defer release()
+	}
+	// A stale selection can finish recording an earlier publication. A
+	// cancelled upload stops before recovery.
 	stored, ok, err := s.repo.RecoverDocumentApprovalOutcome(ctx, portableimport.Scope{Owner: req.FirmID, Job: req.JobID}, func(phase string, approval portableimport.DocumentApproval) error {
 		return s.auditPhase(ctx, principal, phase, approval)
 	})
