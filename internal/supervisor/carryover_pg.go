@@ -1052,8 +1052,8 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 				return plan, fail("changed row of a table with no primary key")
 			}
 			sig := "u\x00" + it.Op + "\x00" + strings.Join(cols, "\x00")
-			if r.appendOnly() || len(r.Key) > 0 {
-				// Added and changed rows share one upsert.
+			if (r.appendOnly() || len(r.Key) > 0) && it.Table != "core.mycase_matter_mapping" {
+				// MyCase mapping inserts and conflict updates use different statements.
 				sig = "u\x00\x00" + strings.Join(cols, "\x00")
 			}
 			g := tw.index[sig]

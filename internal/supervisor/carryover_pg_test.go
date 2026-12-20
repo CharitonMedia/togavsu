@@ -155,6 +155,21 @@ func TestCarryMyCaseMappingApplyUpdatesOnlyConflict(t *testing.T) {
 			t.Fatalf("script can replace an immutable mapping field: %s\n%s", banned, script)
 		}
 	}
+	added := CarryItem{Key: "added-map", Table: changed.Table, Op: CarryAdded,
+		KeyColumns: changed.KeyColumns, SavedColumns: cols,
+		Saved: []string{"dataset", "case-2", "m2", "Title", "Area", "2026-01-02", "f"}}
+	for _, items := range [][]CarryItem{{added, changed}, {changed, added}} {
+		mixed, err := buildCarryApply(rels, items, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mixedSQL := mixed.script.b.String()
+		if strings.Count(mixedSQL, `INSERT INTO "core"."mycase_matter_mapping"`) != 2 ||
+			strings.Count(mixedSQL, `ON CONFLICT ("dataset_id", "case_id") DO UPDATE SET "case_conflict" = TRUE`) != 1 {
+			t.Fatalf("mixed mapping writes must have one insert and one conflict update:\n%s", mixedSQL)
+		}
+	}
+
 	// An older saved mapping is inserted without an upsert.
 	addedOld := CarryItem{Key: "old-map", Table: "core.mycase_matter_mapping", Op: CarryAdded,
 		KeyColumns:   []string{"dataset_id", "case_id"},
