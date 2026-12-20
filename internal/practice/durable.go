@@ -232,6 +232,9 @@ type unit struct {
 	audits []domain.AuditEntry
 	// pre runs inside the unit's commit transaction before its rows are written (InTx).
 	pre []func(context.Context) error
+	// post runs inside the same transaction after its rows and projections are
+	// written (AfterRows), so it may reference a row the unit created.
+	post []func(context.Context) error
 }
 
 type unitKey struct{}
@@ -265,7 +268,7 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 			}
 			return err
 		}
-		return d.commitWith(ctx, u.recs, u.audits, u.pre)
+		return d.commitWith(ctx, u.recs, u.audits, u.pre, u.post...)
 	}
 }
 
@@ -289,6 +292,24 @@ func (d *Durable) InTx(ctx context.Context, fn func(context.Context) error) erro
 		return nil
 	}
 	return audit.WithTx(ctx, d.db, fn)
+}
+
+// ErrNoUnit means AfterRows was called outside a practice unit.
+var ErrNoUnit = errors.New("practice: no unit is open")
+
+// AfterRows runs fn inside the transaction that commits the practice unit open
+// on ctx, after that unit's rows and projections are written, so fn may insert
+// a row that references a matter or contact the unit created. fn finds the
+// transaction with audit.Tx(ctx, pool). An error from fn rolls the whole unit
+// back. Outside a unit, such as a Transact callback, AfterRows returns
+// ErrNoUnit and runs nothing.
+func AfterRows(ctx context.Context, fn func(context.Context) error) error {
+	u, _ := ctx.Value(unitKey{}).(*unit)
+	if u == nil || fn == nil {
+		return ErrNoUnit
+	}
+	u.post = append(u.post, fn)
+	return nil
 }
 
 // reload discards a failed unit's Memory changes by loading Memory from Postgres again.
@@ -363,7 +384,7 @@ func (d *Durable) Transact(ctx context.Context, service *Service, fn func(contex
 		if err := fn(ctx, &local); err != nil {
 			return err
 		}
-		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
+		return private.persistUnit(ctx, u.recs, u.audits, u.pre, u.post...)
 	}); err != nil {
 		return err
 	}
@@ -414,17 +435,18 @@ func (d *Durable) commit(ctx context.Context, list []record, audits []domain.Aud
 	return d.commitWith(ctx, list, audits, nil)
 }
 
-// commitWith is commit that first runs pre in the same transaction (InTx).
-func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error) error {
-	if err := d.persistUnit(ctx, list, audits, pre); err != nil {
+// commitWith is commit that first runs pre and last runs post in the same
+// transaction (InTx, AfterRows).
+func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error, post ...func(context.Context) error) error {
+	if err := d.persistUnit(ctx, list, audits, pre, post...); err != nil {
 		d.reload(ctx)
 		return err
 	}
 	return nil
 }
 
-func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error) error {
-	if len(list) == 0 && len(audits) == 0 && len(pre) == 0 {
+func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error, post ...func(context.Context) error) error {
+	if len(list) == 0 && len(audits) == 0 && len(pre) == 0 && len(post) == 0 {
 		return nil
 	}
 	return audit.WithTx(ctx, d.db, func(ctx context.Context) error {
@@ -458,6 +480,11 @@ func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domai
 		}
 		for _, row := range audits {
 			if err := d.ledger.Append(ctx, row); err != nil {
+				return err
+			}
+		}
+		for _, fn := range post {
+			if err := fn(ctx); err != nil {
 				return err
 			}
 		}

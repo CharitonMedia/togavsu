@@ -828,9 +828,10 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 
 func decodeMatter(line []byte) (*decoded, error) {
 	var row struct {
-		ID     string `json:"id"`
-		Title  string `json:"title"`
-		Client ref    `json:"client"`
+		ID           string  `json:"id"`
+		Title        string  `json:"title"`
+		Client       ref     `json:"client"`
+		PracticeArea *string `json:"practice_area"`
 	}
 	if field, err := decodeStrict(line, &row); err != nil {
 		return heldDecode("matters", line, field, err)
@@ -838,11 +839,20 @@ func decodeMatter(line []byte) (*decoded, error) {
 	if !validID(row.ID) || strings.TrimSpace(row.Title) == "" || !validText(row.Title, false) {
 		return heldRow("matters", row.ID, "malformed_record", "matter fields are invalid"), nil
 	}
+	// practice_area is an optional source label, not a destination id. When
+	// present it is one nonblank line.
+	var area string
+	if row.PracticeArea != nil {
+		area = *row.PracticeArea
+		if strings.TrimSpace(area) == "" || !validText(area, false) {
+			return heldRow("matters", row.ID, "malformed_record", "matter fields are invalid"), nil
+		}
+	}
 	client, deps, code, message, ok := requiredRef(row.Client, "contacts")
 	if !ok && code == "malformed_record" {
 		return heldRow("matters", row.ID, code, message), nil
 	}
-	body, err := accepted("matters", row.ID, matterBody{ID: row.ID, Title: row.Title, Client: client}, deps, false)
+	body, err := accepted("matters", row.ID, matterBody{ID: row.ID, Title: row.Title, Client: client, PracticeArea: area}, deps, false)
 	if err != nil || body == nil {
 		return body, err
 	}
@@ -1481,9 +1491,10 @@ func heldDocumentDecode(entity string, fields map[string]json.RawMessage, field 
 }
 
 type matterBody struct {
-	ID     string        `json:"id"`
-	Title  string        `json:"title"`
-	Client refProjection `json:"client"`
+	ID           string        `json:"id"`
+	Title        string        `json:"title"`
+	Client       refProjection `json:"client"`
+	PracticeArea string        `json:"practice_area,omitempty"`
 }
 
 type partyBody struct {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -20,6 +21,12 @@ type PortableSource struct {
 type PortableMatterMapping struct {
 	SourceMatterID string
 	MatterID       domain.ID
+}
+
+// ValidPortableSourceMatterID reports whether id can key a stored
+// source-matter mapping.
+func ValidPortableSourceMatterID(id string) bool {
+	return portableToken(id)
 }
 
 func validPortableSource(src PortableSource) bool {
@@ -108,4 +115,48 @@ func (s *Service) RecordPortableMatterMapping(ctx context.Context, p domain.Prin
 		return ErrPortableConflict
 	}
 	return nil
+}
+
+// ErrPortableNoTransaction means LinkNewPortableMatter was called outside a
+// transaction on this service's database.
+var ErrPortableNoTransaction = errors.New("files: portable matter link needs the creating transaction")
+
+// LinkNewPortableMatter stores the mapping from sourceMatterID to a matter the
+// caller created in the transaction open on ctx. It runs only inside that
+// transaction, on this service's database, after the matter row is written
+// (practice.AfterRows), so the matter and its mapping commit or roll back
+// together. It never replaces a stored row: a source matter that is already
+// mapped, or a matter that already receives another source matter of the
+// dataset, returns ErrPortableConflict and the caller's transaction rolls back.
+//
+// The matter is new and the acting administrator created it, so this does not
+// repeat the file-write wall check RecordPortableMatterMapping makes for an
+// existing matter. It grants no access and writes no file.
+func (s *Service) LinkNewPortableMatter(ctx context.Context, p domain.Principal, src PortableSource, sourceMatterID string, matter domain.ID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s == nil {
+		return domain.Forbidden("a portable import keeps the acting user and grants no client, module, or public access")
+	}
+	if err := portableActor(p); err != nil {
+		return err
+	}
+	if !validPortableSource(src) || !portableToken(sourceMatterID) {
+		return domain.Invalid("source", "a portable source matter needs a stable source id")
+	}
+	if _, err := domain.ParseID(string(matter)); err != nil {
+		return domain.Invalid("matter_id", "a portable source matter maps to one matter")
+	}
+	if audit.Tx(ctx, s.st.pool) == nil {
+		return ErrPortableNoTransaction
+	}
+	err := s.st.exec(ctx, `INSERT INTO portable_matter_mapping (
+		installation_id, source_system, dataset_id, source_matter_id, matter_id, created_at, created_by
+	) VALUES (?,?,?,?,?,?,?)`,
+		src.InstallationID, src.SourceSystem, src.DatasetID, sourceMatterID, string(matter), us(s.now()), string(p.UserID))
+	if err != nil && portableUnique(err) {
+		return ErrPortableConflict
+	}
+	return err
 }

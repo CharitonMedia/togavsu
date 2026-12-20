@@ -64,6 +64,8 @@ const (
 	fieldMobile     = "mobile_phone"
 	fieldArchived   = "archived"
 	fieldName       = "name"
+	fieldTitle      = "title"
+	fieldPractice   = "practice_area"
 )
 
 // Safety ceilings for one read. The shifts and the product are fixed
@@ -135,10 +137,15 @@ type Company struct {
 	phonesUnmapped   bool
 }
 
-// Matter is a case row with a unique MyCase ID. No other case column is mapped.
+// Matter is a case row with a unique MyCase ID. Title is the Case/Matter Name
+// cell and PracticeArea the Practice Area cell, each as source text; nil means
+// the export had no single mapped column for it. No other case column is
+// mapped.
 type Matter struct {
-	SourceID string `json:"source_id"`
-	Row      int    `json:"row"`
+	SourceID     string  `json:"source_id"`
+	Title        *string `json:"title,omitempty"`
+	PracticeArea *string `json:"practice_area,omitempty"`
+	Row          int     `json:"row"`
 }
 
 // Result is a partial reading. It is not a domain write.
@@ -246,8 +253,9 @@ var companyFields = map[string]headerField{
 
 var caseFields = map[string]headerField{
 	"MyCase ID":            {field: fieldSourceID, mode: modeMap},
+	"Case/Matter Name":     {field: fieldTitle, mode: modeMap},
 	"Open Date":            {field: "open_date", mode: modeUnresolved},
-	"Practice Area":        {field: "practice_area", mode: modeUnresolved},
+	"Practice Area":        {field: fieldPractice, mode: modeMap},
 	"Lead Attorney":        {field: "lead_attorney", mode: modeRelationship},
 	"Originating Attorney": {field: "originating_attorney", mode: modeRelationship},
 }
@@ -745,9 +753,10 @@ func planColumns(ctx context.Context, result *Result, spec memberSpec, header []
 			field, ok = unresolvedContactHeader(key)
 		}
 		if ok && !repeated[key] && canonical != column {
-			// Keep variant status and phone headers as unresolved evidence.
+			// Keep variant status, phone, case title, and practice area headers
+			// as unresolved evidence. Only the verified header text maps.
 			switch field.field {
-			case fieldArchived, fieldWorkPhone, fieldHomePhone, fieldMobile:
+			case fieldArchived, fieldWorkPhone, fieldHomePhone, fieldMobile, fieldTitle, fieldPractice:
 				field.mode = modeUnresolved
 			}
 		}
@@ -827,9 +836,14 @@ func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, col
 				assignCompany(&company, column.field.field, value)
 				sawCompany = true
 			case areaMatters:
-				if column.field.field == fieldSourceID {
+				switch column.field.field {
+				case fieldSourceID:
 					matter.SourceID = value
 					sawMatter = true
+				case fieldTitle:
+					matter.Title = textPtr(value)
+				case fieldPractice:
+					matter.PracticeArea = textPtr(value)
 				}
 			}
 			continue

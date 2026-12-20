@@ -86,6 +86,18 @@
 {{if or .FilesImport .FilesResult}}
 <section class="card" aria-labelledby="migration-files"><h2 id="migration-files">Migration files</h2>
 {{with .FilesResult}}
+{{if or .MattersCreated .MattersAlreadyLinked .MattersNotCreated}}<p>Matters created: <strong>{{.MattersCreated}}</strong>. Already linked by an earlier run or upload: <strong>{{.MattersAlreadyLinked}}</strong>. Not created: <strong>{{len .MattersNotCreated}}</strong>.</p>{{end}}
+{{if .MattersNotCreated}}
+<table>
+<thead><tr><th scope="col">Source matter</th><th scope="col">Reason</th></tr></thead>
+<tbody>
+{{range .MattersNotCreated}}<tr><td><code>{{.SourceMatterID}}</code></td><td>{{if eq .Reason "title_unavailable"}}The source has no matter name for it.{{else if eq .Reason "practice_area_unavailable"}}The source has no practice area for it.{{else if eq .Reason "practice_area_unmapped"}}No Togavsu practice area has exactly its source practice area's name.{{else if eq .Reason "practice_area_ambiguous"}}More than one Togavsu practice area has its source practice area's name.{{else if eq .Reason "practice_area_inactive"}}The Togavsu practice area with its source practice area's name is inactive.{{else if eq .Reason "source_id_unusable"}}Its source ID cannot be kept as a migration link.{{else}}Togavsu refused the matter, for example a required field the source does not supply.{{end}}</td></tr>{{end}}
+</tbody>
+</table>
+{{end}}
+{{if .UnmappedPracticeAreas}}<p>Source practice areas with no Togavsu practice area of exactly the same name:</p>
+<ul>{{range .UnmappedPracticeAreas}}<li>{{.}}</li>{{end}}</ul>
+<p>Add or rename a practice area in Settings so its name matches exactly, then run the import again. Matters already created are kept.</p>{{end}}
 {{if or .MattersLinked .LinkProblems}}<p>Matter links saved: <strong>{{.MattersLinked}}</strong>. Not saved: <strong>{{len .LinkProblems}}</strong>.</p>{{end}}
 {{if .LinkProblems}}
 <table>
@@ -108,12 +120,12 @@
 {{if .RenditionsClosed}}<p>Renditions left closed: {{.RenditionsClosed}}.</p>{{end}}
 {{end}}
 {{if .FilesImport}}
-<p>Each file goes to the matter its source matter maps to. A file whose source matter has no mapped matter is listed and left out. Running the import again keeps files already placed and retries the rest.</p>
+<p>Each source matter the upload stages with a name and a practice area is created as a Togavsu matter and linked to its source ID, unless it is already linked. Then each file goes to the matter its source matter maps to. A matter or file that cannot be placed is listed and left out. Running the import again keeps matters and files already placed and retries the rest.</p>
 <form id="import-migration-files" method="post" action="/admin/portable-import/{{.Job}}/files">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="intent" value="import_files">
 {{if .MatterLinks}}{{$choices := .MatterChoices}}
-<p>Link each source matter to its Togavsu matter once. The link is kept for this source dataset, so later uploads from the same dataset file into the same matter. Leave a row blank to skip it for now.</p>
+<p>To use an existing Togavsu matter instead of a new one, pick it here. The link is kept for this source dataset, so later uploads from the same dataset file into the same matter. Leave a row blank to create the matter or keep its stored link.</p>
 <table>
 <thead><tr><th scope="col">Source matter</th><th scope="col">Togavsu matter</th></tr></thead>
 <tbody>
@@ -121,7 +133,7 @@
 </tbody>
 </table>
 {{end}}
-<div><button type="submit">Import files into their matters</button></div>
+<div><button type="submit">Create matters and import files</button></div>
 </form>
 {{end}}
 </section>

@@ -132,10 +132,10 @@ func TestPreviewBackupKeepsSameIDAcrossEntityTypes(t *testing.T) {
 	assertAcceptedContact(t, preview, "companies:MC-7105", "organization", "North Pier Press", nil)
 	assertArchiveHides(t, preview,
 		"Harbor Link", "555-0142", "555-0143", "+15555501942", "555-0199",
-		"Synthetic Area", "2024-02-02", "synthetic-retainer.pdf", "not-a-real-token",
+		"2024-02-02", "synthetic-retainer.pdf", "not-a-real-token",
 		"credentials.csv", "12.50",
 	)
-	assertMatterIDOnly(t, preview, "matters:MC-8801")
+	assertStagedMatter(t, preview, "matters:MC-8801", map[string]string{"practice_area": "Synthetic Area"})
 	assertNoArchiveMember(t, preview, "data/matter_parties.jsonl")
 	if !hasGap(report, gapParty, "MC-8801") || hasGap(report, gapUnsupported, "MC-8801") {
 		t.Fatalf("matter gaps %+v", report.Gaps)
@@ -376,22 +376,32 @@ func TestPreviewCasesAndContactsHoldMissingAndAmbiguousLinks(t *testing.T) {
 	assertAcceptedContact(t, preview, "contacts:MC-7101", "person", "Ida Kept", map[string]string{
 		"given_name": "Ida", "family_name": "Kept",
 	})
-	assertMatterIDOnly(t, preview, "matters:MC-7101")
-	assertMatterIDOnly(t, preview, "matters:MC-8802")
-	assertMatterIDOnly(t, preview, "matters:  MC-8805")
+	assertStagedMatter(t, preview, "matters:MC-7101", map[string]string{"practice_area": "Synthetic Area"})
+	assertStagedMatter(t, preview, "matters:MC-8802", nil)
+	assertStagedMatter(t, preview, "matters:  MC-8805", nil)
 	assertNoArchiveMember(t, preview, "data/matter_parties.jsonl")
 	assertArchiveHides(t, preview,
-		"Unverified Shop", "Synthetic Area", "Missing Case", "Dup Area", "Padded Area",
+		"Unverified Shop", "Missing Case", "Dup Area", "Padded Area",
 		"2024-02-02", "2024-01-01", "2024-04-04", "2024-04-05", "2024-05-05",
 		"MC-7102", "MC-8803", "Nobody", "Left", "Right", "West",
-		"lead_attorney", "originating_attorney", "opened_on", "practice_area", "matter_parties",
+		"lead_attorney", "originating_attorney", "opened_on", "matter_parties",
 	)
 	for _, id := range []string{"MC-7101", "MC-8802", "  MC-8805"} {
-		for _, code := range []string{gapTitle, gapClient, gapParty} {
+		for _, code := range []string{gapClient, gapParty} {
 			if gapCount(report, code, id) != 1 {
 				t.Fatalf("gap %s for %s count %d in %+v", code, id, gapCount(report, code, id), report.Gaps)
 			}
 		}
+	}
+	// The export has no Case/Matter Name column, so each usable case reports
+	// its missing title; MC-8802's blank Practice Area is reported too.
+	for _, id := range []string{"MC-7101", "MC-8802"} {
+		if gapCount(report, gapTitle, id) != 1 {
+			t.Fatalf("title gap for %s in %+v", id, report.Gaps)
+		}
+	}
+	if gapCount(report, gapPracticeArea, "MC-8802") != 1 || hasGap(report, gapPracticeArea, "MC-7101") {
+		t.Fatalf("practice area gaps %+v", report.Gaps)
 	}
 	if hasGap(report, gapParty, "MC-8803") || hasGap(report, gapTitle, "MC-8803") || hasGap(report, gapClient, "MC-8803") || hasGap(report, gapUnsupported, "MC-7101") {
 		t.Fatalf("gaps %+v", report.Gaps)
@@ -467,7 +477,7 @@ func TestPreviewCasesExportHoldsAmbiguousAttorneyHeaders(t *testing.T) {
 	if !bytes.Equal(archive, again) {
 		t.Fatal("cases preview changed between builds")
 	}
-	assertMatterIDOnly(t, archive, "matters:MC-9004")
+	assertStagedMatter(t, archive, "matters:MC-9004", nil)
 	assertNoArchiveMember(t, archive, "data/matter_parties.jsonl")
 	assertArchiveHides(t, archive, "North", "South", "Nobody", "Else", "Left", "Right", "MC-9005")
 	if !hasGap(report, gapParty, "MC-9004") || hasGap(report, gapParty, "MC-9005") {
@@ -629,11 +639,22 @@ func contactLine(t *testing.T, archive []byte, id string) map[string]any {
 	return jsonLine(t, archive, previewContacts, id)
 }
 
-func assertMatterIDOnly(t *testing.T, archive []byte, id string) {
+// assertStagedMatter checks a staged matter carries its id, the withheld
+// client reference, and exactly the given title and practice_area text.
+func assertStagedMatter(t *testing.T, archive []byte, id string, text map[string]string) {
 	t.Helper()
 	line := jsonLine(t, archive, previewMatters, id)
-	if len(line) != 1 || line["id"] != id {
+	client, ok := line["client"].(map[string]any)
+	if !ok || len(client) != 3 || client["entity"] != "contacts" || client["withheld"] != true || client["reason"] != matterClientWithheld {
+		t.Fatalf("matter %s client %+v", id, line)
+	}
+	if line["id"] != id || len(line) != 2+len(text) {
 		t.Fatalf("matter %s %+v", id, line)
+	}
+	for key, want := range text {
+		if line[key] != want {
+			t.Fatalf("matter %s %s %+v", id, key, line)
+		}
 	}
 }
 

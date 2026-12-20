@@ -1,6 +1,7 @@
 package core
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -14,12 +15,14 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/portabledocuments"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/portablematters"
 )
 
-// ImportMatterFiles runs the migration's file step for one confirmed upload.
+// ImportMatterFiles runs the migration's matter and file step for one
+// confirmed upload.
 //
-// The administrator's post is the authorization for the whole step; no file
-// is approved one at a time. The upload must belong to this administrator and
+// The administrator's post is the authorization for the whole step; no matter
+// or file is approved one at a time. The upload must belong to this administrator and
 // installation, and its source evidence must be confirmed for the exact
 // staged digest. Each document is then filed in the Togavsu matter its source
 // matter id maps to in portable_matter_mapping, through the same file-service
@@ -36,6 +39,15 @@ import (
 // link that conflicts with a stored one, or to a matter this administrator
 // cannot add files to, is reported and that source matter's files stay
 // unplaced. No matter is matched by name or title.
+//
+// Then each matter the upload stages, such as a MyCase case with its
+// Case/Matter Name and Practice Area, is created through the practice service
+// and linked to its source matter id in one transaction, unless that source
+// matter already has a stored link, which is kept unchanged. A staged matter
+// with no title, or a practice area no Togavsu practice area is named exactly,
+// is reported and not created. Files are placed after that, so a matter this
+// step creates receives its files in the same run, and a later upload of the
+// same dataset files into it.
 func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Principal, job string) (dashboard.PortableFilesResult, error) {
 	if err := reviewAdmin(p); err != nil {
 		return dashboard.PortableFilesResult{}, err
@@ -84,6 +96,18 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
+	created, err := a.createStagedMatters(r.Context(), p, source, snapshot)
+	if err != nil {
+		return dashboard.PortableFilesResult{}, err
+	}
+	if !archiveHasFiles(snapshot) {
+		if err := a.recordTransition(r.Context(), p, job, "files_imported"); err != nil {
+			return dashboard.PortableFilesResult{}, err
+		}
+		out := withMatters(dashboard.PortableFilesResult{}, created)
+		out.MattersLinked, out.LinkProblems = linked, linkProblems
+		return out, nil
+	}
 	stored, err := documents.PortableMatterMappings(r.Context(), source)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, filesRejected()
@@ -107,9 +131,65 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	if err := a.recordTransition(r.Context(), p, job, "files_imported"); err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
-	out := filesResult(placed)
+	out := withMatters(filesResult(placed), created)
 	out.MattersLinked, out.LinkProblems = linked, linkProblems
 	return out, nil
+}
+
+// createStagedMatters creates and links the matters the upload stages. An
+// upload with no matters stream creates none.
+func (a *portableReviewAdmin) createStagedMatters(ctx context.Context, p domain.Principal, source files.PortableSource, snapshot []byte) (portablematters.Outcome, error) {
+	staged, err := portabledocuments.StagedMatters(ctx, bytes.NewReader(snapshot), int64(len(snapshot)))
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return portablematters.Outcome{}, err
+		}
+		return portablematters.Outcome{}, filesRejected()
+	}
+	if len(staged) == 0 {
+		return portablematters.Outcome{}, nil
+	}
+	if a.app == nil || a.app.Store == nil || a.app.Practice == nil {
+		return portablematters.Outcome{}, reviewUnavailable()
+	}
+	writer, err := portablematters.New(a.app.Store, a.app.Practice, a.files())
+	if err != nil {
+		return portablematters.Outcome{}, reviewUnavailable()
+	}
+	out, err := writer.Create(ctx, p, portablematters.Request{Source: source, Matters: staged})
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return portablematters.Outcome{}, err
+		}
+		return portablematters.Outcome{}, filesRejected()
+	}
+	return out, nil
+}
+
+// archiveHasFiles reports whether the staged archive carries a files stream.
+// A cases or contacts upload has none, and its step only creates matters.
+func archiveHasFiles(snapshot []byte) bool {
+	reader, err := zip.NewReader(bytes.NewReader(snapshot), int64(len(snapshot)))
+	if err != nil {
+		return true
+	}
+	for _, member := range reader.File {
+		if member.Name == "data/files.jsonl" {
+			return true
+		}
+	}
+	return false
+}
+
+// withMatters adds the matter step's counts and fixed reasons to out.
+func withMatters(out dashboard.PortableFilesResult, created portablematters.Outcome) dashboard.PortableFilesResult {
+	out.MattersCreated = len(created.Created)
+	out.MattersAlreadyLinked = created.AlreadyLinked
+	for _, problem := range created.NotCreated {
+		out.MattersNotCreated = append(out.MattersNotCreated, dashboard.PortableMatterProblem{SourceMatterID: problem.SourceMatterID, Reason: problem.Reason})
+	}
+	out.UnmappedPracticeAreas = append([]string(nil), created.UnmappedAreas...)
+	return out
 }
 
 // matterLinkField prefixes the form field that links one source matter.

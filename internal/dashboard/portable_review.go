@@ -224,11 +224,24 @@ type PortableLinkProblem struct {
 	Reason         string
 }
 
+// PortableMatterProblem is one staged source matter that was not created.
+type PortableMatterProblem struct {
+	SourceMatterID string
+	Reason         string
+}
+
 // PortableFilesResult reports one migration file-import run. It holds counts
 // and source ids with fixed reason codes. It does not hold file names.
+// UnmappedPracticeAreas are the source practice area labels no Togavsu
+// practice area is named exactly; they are shown to the administrator who ran
+// the step and are not stored.
 type PortableFilesResult struct {
-	MattersLinked    int
-	LinkProblems     []PortableLinkProblem
+	MattersCreated        int
+	MattersAlreadyLinked  int
+	MattersNotCreated     []PortableMatterProblem
+	UnmappedPracticeAreas []string
+	MattersLinked         int
+	LinkProblems          []PortableLinkProblem
 	Placed           int
 	AlreadyPlaced    int
 	NotPlaced        []PortableUnplacedFile

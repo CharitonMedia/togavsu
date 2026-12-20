@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
@@ -26,10 +28,13 @@ const (
 	gapUnusable          = "identity_unusable"
 	gapUnsupported       = "unsupported_entity"
 	gapTitle             = "matter_title_unavailable"
+	gapTitleInvalid      = "matter_title_invalid"
+	gapPracticeArea      = "matter_practice_area_unavailable"
 	gapClient            = "matter_client_unavailable"
 	gapParty             = "party_link_unestablished"
 	maxPreviewLine       = 1 << 20
 	maxPreviewID         = 1 << 10
+	maxMatterText        = 1 << 10
 	previewFormatVersion = 1 << 0
 	// previewMode is rw-------, a regular file mode the archive verifier accepts.
 	previewMode         = 1<<8 | 1<<7
@@ -137,8 +142,30 @@ type canonicalContact struct {
 	UnresolvedSourceFields []string `json:"unresolved_source_fields,omitempty"`
 }
 
+// canonicalMatter is one staged case. Title is the Case/Matter Name and
+// PracticeArea the source Practice Area label, both trimmed source text and
+// omitted when unavailable. The MyCase cases export has no verified client
+// column, so Client is always the withheld reference: the staged matter
+// rules require one, and no client is invented or linked.
 type canonicalMatter struct {
-	ID string `json:"id"`
+	ID           string           `json:"id"`
+	Title        *string          `json:"title,omitempty"`
+	Client       *withheldContact `json:"client,omitempty"`
+	PracticeArea *string          `json:"practice_area,omitempty"`
+}
+
+type withheldContact struct {
+	Entity   string `json:"entity"`
+	Withheld bool   `json:"withheld"`
+	Reason   string `json:"reason"`
+}
+
+// matterClientWithheld is the withheld-client reason on every staged MyCase
+// matter.
+const matterClientWithheld = "source_client_unavailable"
+
+func withheldClient() *withheldContact {
+	return &withheldContact{Entity: areaContacts, Withheld: true, Reason: matterClientWithheld}
 }
 
 type previewDraft struct {
@@ -148,9 +175,11 @@ type previewDraft struct {
 }
 
 type matterDraft struct {
-	id   string
-	ref  RecordRef
-	gaps []Gap
+	id           string
+	title        *string
+	practiceArea *string
+	ref          RecordRef
+	gaps         []Gap
 }
 
 // PreviewContactsExport reads a MyCase contacts CSV and builds a partial
@@ -164,8 +193,9 @@ func PreviewContactsExport(ctx context.Context, input io.Reader, meta PreviewMet
 }
 
 // PreviewCasesExport reads a MyCase cases CSV and builds a partial canonical
-// archive. A case is staged by MyCase ID only. The confirmed cases export does
-// not establish a party link.
+// archive. A case is staged by MyCase ID with its Case/Matter Name and
+// Practice Area text. The confirmed cases export does not establish a client
+// or party link.
 func PreviewCasesExport(ctx context.Context, input io.Reader, meta PreviewMeta) ([]byte, Report, error) {
 	result, err := ReadCasesExport(ctx, input)
 	if err != nil {
@@ -277,10 +307,38 @@ func draftMatters(rows []Matter) []matterDraft {
 		}}
 		if !stageableSourceID(areaMatters, row.SourceID) {
 			draft.gaps = append(draft.gaps, Gap{Code: identityCode(row.SourceID), Area: areaMatters, Row: row.Row, SourceID: row.SourceID})
+			drafts = append(drafts, draft)
+			continue
 		}
+		draft.title, draft.gaps = matterText(row.Title, gapTitle, gapTitleInvalid, "title", draft)
+		draft.practiceArea, draft.gaps = matterText(row.PracticeArea, gapPracticeArea, gapPracticeArea, "practice_area", draft)
 		drafts = append(drafts, draft)
 	}
 	return drafts
+}
+
+// matterText trims a mapped case cell. A nil, blank, or unsupported cell is
+// not staged and is reported with the missing or invalid code.
+func matterText(value *string, missing, invalid, field string, draft matterDraft) (*string, []Gap) {
+	gaps := draft.gaps
+	if value == nil || strings.TrimSpace(*value) == "" {
+		return nil, append(gaps, Gap{Code: missing, Area: areaMatters, Row: draft.ref.Row, Field: field, SourceID: draft.ref.SourceID})
+	}
+	text := strings.TrimSpace(*value)
+	if !validMatterText(text) {
+		return nil, append(gaps, Gap{Code: invalid, Area: areaMatters, Row: draft.ref.Row, Field: field, SourceID: draft.ref.SourceID})
+	}
+	return &text, gaps
+}
+
+// validMatterText accepts one line of printable text the staged matter rules
+// and the practice service keep as is: no control character, no stored
+// ciphertext marker, at most maxMatterText bytes.
+func validMatterText(text string) bool {
+	if len(text) > maxMatterText || !utf8.ValidString(text) || strings.Contains(text, "enc:v1:") {
+		return false
+	}
+	return !strings.ContainsFunc(text, unicode.IsControl)
 }
 
 func draftPerson(row Contact) previewDraft {
@@ -505,7 +563,7 @@ func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 	lines := make([][]byte, 0, len(kept))
 	refs := make([]RecordRef, 0, len(kept))
 	for _, draft := range kept {
-		line, err := encodeJSONLine(canonicalMatter{ID: draft.id})
+		line, err := encodeJSONLine(canonicalMatter{ID: draft.id, Title: draft.title, Client: withheldClient(), PracticeArea: draft.practiceArea})
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -518,13 +576,13 @@ func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 	return lines, refs, gaps, nil
 }
 
-// matterHoldGaps reports the three reasons a kept case is not a ready matter.
-// The codes stay separate: a missing title, a missing client, and no party
-// link. Archive warnings repeat each code once, so the per-case rows do not
-// multiply source text into the manifest.
+// matterHoldGaps reports why a kept case has no client: the export has no
+// verified client column, and no party link. A missing or invalid title or
+// practice area is reported where the case is drafted. Archive warnings
+// repeat each code once, so the per-case rows do not multiply source text
+// into the manifest.
 func matterHoldGaps(ref RecordRef) []Gap {
 	return []Gap{
-		{Code: gapTitle, Area: ref.Area, Row: ref.Row, Field: "title", SourceID: ref.SourceID},
 		{Code: gapClient, Area: ref.Area, Row: ref.Row, Field: "client", SourceID: ref.SourceID},
 		{Code: gapParty, Area: ref.Area, Row: ref.Row, SourceID: ref.SourceID},
 	}
@@ -582,7 +640,7 @@ type previewWarning struct {
 func previewWarnings(report Report) []previewWarning {
 	partial := "Only mapped MyCase contact and company fields are in the contacts stream."
 	if matterRecords(report) {
-		partial = "Mapped MyCase contact and company fields are in the contacts stream. Matters are staged by MyCase ID only."
+		partial = "Mapped MyCase contact and company fields are in the contacts stream. Matters are staged by MyCase ID with the Case/Matter Name and Practice Area text."
 	}
 	seen := map[string]string{"mycase_partial": partial}
 	details := map[string]string{
@@ -594,9 +652,11 @@ func previewWarnings(report Report) []previewWarning {
 		gapMalformed:       "A MyCase ID was not a usable canonical identity.",
 		gapUnusable:        "A MyCase row had no usable ID.",
 		gapUnsupported:     "A MyCase area other than contacts, companies, or matters was not staged.",
-		gapTitle:           "No confirmed MyCase case column provides the required matter title, so the title is not staged.",
-		gapClient:          "No confirmed MyCase case column provides the required client reference, so the client is not staged.",
-		gapParty:           "The confirmed MyCase cases export does not establish a party link, so no matter party is staged. Party role, opened date, practice area, destination status, access grant, and matter wall membership are not mapped.",
+		gapTitle:           "A MyCase case has no Case/Matter Name, so no title is staged and no matter is created for it.",
+		gapTitleInvalid:    "A MyCase Case/Matter Name contains unsupported text, so no title is staged and no matter is created for it.",
+		gapPracticeArea:    "A MyCase case has no usable Practice Area, so no practice area is staged and no matter is created for it.",
+		gapClient:          "No verified MyCase case column provides a client, so each matter's client reference is withheld and no client is linked.",
+		gapParty:           "The confirmed MyCase cases export does not establish a party link, so no matter party is staged. Party role, opened date, destination status, access grant, and matter wall membership are not mapped.",
 		kindRelationship:   "A MyCase relationship column is not a verified contact link and was not staged.",
 		kindHeaderRepeated: "A repeated MyCase header is ambiguous and was not mapped.",
 		kindMemberUnknown:  "A backup member was not a recognized MyCase area.",
@@ -743,12 +803,12 @@ The archive format identifier is togavsu-portable-data. That identifier names th
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 A canonical contact id is the MyCase area, a colon, and the MyCase ID, so a person and a company can share a MyCase ID.
 A person's full name joins the nonempty mapped given, middle, and family parts with one space. A company full name comes from the mapped company cell. Full names have surrounding whitespace removed. A missing or blank full name is omitted. Phone text and archived text are not copied.
-A canonical matter id is matters, a colon, and the MyCase ID. The confirmed cases export maps that id only. Open date, practice area, and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
-A kept matter names a missing title, a missing client, and an unestablished party link as separate warnings. Each warning is one fixed reason and does not repeat a source cell.
+A canonical matter id is matters, a colon, and the MyCase ID. A matter's title is the Case/Matter Name cell and its practice_area is the Practice Area cell, each with surrounding whitespace removed and left out when blank. practice_area is the source label, not a Togavsu practice area. The client reference is withheld with reason source_client_unavailable: the export has no verified client column. Open date and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
+A kept matter names a missing client and an unestablished party link as separate warnings, and a missing or unsupported title or practice area as its own warning. Each warning is one fixed reason and does not repeat a source cell.
 Records outside contacts, companies, and matters are not canonical records.
 Completeness is partial. This archive does not post or approve domain records.
 `
 
 const contactsPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string"},"full_name":{"type":"string"},"given_name":{"type":"string"},"middle_name":{"type":"string"},"family_name":{"type":"string"},"unresolved_source_fields":{"type":"array","items":{"enum":["archived","phones"]},"minItems":1,"uniqueItems":true}},"additionalProperties":false}`
 
-const mattersPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1}},"additionalProperties":false}`
+const mattersPreviewSchema = `{"type":"object","required":["id","client"],"properties":{"id":{"type":"string","minLength":1},"title":{"type":"string","minLength":1},"client":{"type":"object","required":["entity","withheld","reason"],"properties":{"entity":{"const":"contacts"},"withheld":{"const":true},"reason":{"type":"string","minLength":1}},"additionalProperties":false},"practice_area":{"type":"string","minLength":1}},"additionalProperties":false}`

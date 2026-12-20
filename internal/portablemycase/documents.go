@@ -41,6 +41,12 @@ import (
 //   - a case's files belong to the canonical matter matters:<MyCase ID>, the
 //     id a cases upload stages and the stored matter mapping keys on. No
 //     matter is matched by title;
+//   - the bundle may also carry MyCase's own cases export, unchanged, at its
+//     root as cases.csv. Its rows are read exactly as a cases upload reads
+//     them, so each case is staged with its Case/Matter Name and Practice Area
+//     and its files join it by MyCase ID in the same upload. A case with files
+//     but no row is staged by MyCase ID only. Without cases.csv, a case gets
+//     its name and practice area from a cases upload of the same dataset;
 //   - the last path segment is the file name and becomes the display name.
 //     Folders below the case folder are not recreated: the file is filed at
 //     the root of the matter its case maps to;
@@ -64,6 +70,7 @@ const (
 	gapBundleList      = "bundle_case_folders_invalid"
 	gapBundleUnknown   = "bundle_case_unknown"
 	bundleFolderList   = "togavsu-case-folders.csv"
+	bundleCasesExport  = "cases.csv"
 	bundleFilePrefix   = "doc-"
 	bundleVersionPref  = "ver-"
 	maxBundleMembers   = 1 << 16
@@ -142,6 +149,12 @@ func PreviewDocumentsBundle(ctx context.Context, input io.ReaderAt, size, limit 
 		report.Gaps = append(report.Gaps, Gap{Code: gapBundleList, Area: areaDocuments})
 		return nil, report, nil
 	}
+	caseRows, joined, err := readBundleCases(ctx, reader, &remaining)
+	if err != nil {
+		return nil, Report{}, err
+	}
+	report.Findings = append(report.Findings, caseRows.Findings...)
+	report.Unresolved = append(report.Unresolved, caseRows.Unresolved...)
 	entries := make([]bundleEntry, 0, len(reader.File))
 	seen := make(map[string]struct{}, len(reader.File))
 	cases := map[string]int{}
@@ -154,6 +167,9 @@ func PreviewDocumentsBundle(ctx context.Context, input io.ReaderAt, size, limit 
 			continue
 		}
 		if listed && member.Name == bundleFolderList {
+			continue
+		}
+		if joined && member.Name == bundleCasesExport {
 			continue
 		}
 		segments, ok := bundleSegments(member.Name)
@@ -196,23 +212,31 @@ func PreviewDocumentsBundle(ctx context.Context, input io.ReaderAt, size, limit 
 		return nil, report, nil
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].fileID < entries[j].fileID })
+	rows := append([]Matter(nil), caseRows.Matters...)
+	listedCase := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		listedCase[row.SourceID] = struct{}{}
+	}
 	caseIDs := make([]string, 0, len(cases))
 	for id := range cases {
-		caseIDs = append(caseIDs, id)
+		if _, ok := listedCase[id]; !ok {
+			caseIDs = append(caseIDs, id)
+		}
 	}
 	sort.Strings(caseIDs)
-	var matters, filesBody, versions bytes.Buffer
 	for _, id := range caseIDs {
-		canonical := canonicalID(areaMatters, id)
-		line, err := encodeJSONLine(canonicalMatter{ID: canonical})
-		if err != nil {
-			return nil, Report{}, err
-		}
-		matters.Write(line)
-		ref := RecordRef{CanonicalID: canonical, Area: areaMatters, SourceID: id, Kind: "matter", Row: cases[id]}
-		report.Records = append(report.Records, ref)
-		report.Gaps = append(report.Gaps, matterHoldGaps(ref)...)
+		rows = append(rows, Matter{SourceID: id, Row: cases[id]})
 	}
+	matterLines, matterRefs, matterGaps, err := selectMatters(draftMatters(rows))
+	if err != nil {
+		return nil, Report{}, err
+	}
+	var matters, filesBody, versions bytes.Buffer
+	for _, line := range matterLines {
+		matters.Write(line)
+	}
+	report.Records = append(report.Records, matterRefs...)
+	report.Gaps = append(report.Gaps, matterGaps...)
 	savedAt := meta.CreatedAt.UTC().Format(time.RFC3339Nano)
 	blobs := make(map[string][]byte, len(entries))
 	for _, entry := range entries {
@@ -253,6 +277,36 @@ func PreviewDocumentsBundle(ctx context.Context, input io.ReaderAt, size, limit 
 		return nil, Report{}, err
 	}
 	return archive, report, nil
+}
+
+// readBundleCases reads cases.csv at the bundle root, MyCase's own cases
+// export, with the cases upload's reader. joined is false when the bundle has
+// none. A second root cases.csv refuses the bundle.
+func readBundleCases(ctx context.Context, reader *zip.Reader, remaining *int64) (Result, bool, error) {
+	var export *zip.File
+	for _, member := range reader.File {
+		if member.Name == bundleCasesExport {
+			if export != nil {
+				return Result{}, false, errors.New("mycase documents bundle repeats cases.csv")
+			}
+			export = member
+		}
+	}
+	if export == nil {
+		return newResult(), false, nil
+	}
+	body, err := readBundleMember(export, *remaining)
+	if err != nil {
+		return Result{}, false, err
+	}
+	*remaining -= int64(len(body))
+	result := newResult()
+	var decoded int64
+	if err := readArea(ctx, &result, memberSpec{area: areaMatters, kind: kindCase}, bytes.NewReader(body), &decoded); err != nil {
+		return Result{}, false, err
+	}
+	sortResult(&result)
+	return result, true, nil
 }
 
 // refusedBundle reports a gap that refuses the whole bundle. An unknown case
@@ -391,7 +445,7 @@ func bundleWarnings(report Report) []previewWarning {
 	warnings := previewWarnings(report)
 	for i := range warnings {
 		if warnings[i].Code == "mycase_partial" {
-			warnings[i].Detail = "Togavsu MyCase documents bundle. Each original is filed under its MyCase case ID. Matters are staged by MyCase ID only. Folders, document IDs, version history, and save times are not in the bundle."
+			warnings[i].Detail = "Togavsu MyCase documents bundle. Each original is filed under its MyCase case ID. A case in the bundle's cases.csv is staged with its Case/Matter Name and Practice Area; any other case is staged by MyCase ID only. Folders, document IDs, version history, and save times are not in the bundle."
 		}
 	}
 	return warnings
@@ -455,7 +509,7 @@ func writeBundleArchive(meta PreviewMeta, matters, filesBody, versions []byte, b
 const bundleReadme = `Partial archive from a Togavsu MyCase documents bundle.
 The archive format identifier is togavsu-portable-data. It is not a claim that the source system is Togavsu.
 The bundle is Togavsu's layout for MyCase document downloads, not a native MyCase format: each file is <MyCase case ID>/<file name>, and folders between them are not kept.
-A canonical matter id is matters, a colon, and the MyCase ID. Matters carry only that id: no title, client, or party.
+A canonical matter id is matters, a colon, and the MyCase ID. When the bundle carries MyCase's cases export as cases.csv at its root, a case's title is its Case/Matter Name and its practice_area is its Practice Area text, a source label. Other cases carry only the id. The client reference is withheld with reason source_client_unavailable, and no party is staged.
 Each file has one version with the bundle member's exact bytes. The file id is doc- and the SHA-256 of the member path. No MyCase document id, version history, or save time is in the bundle; saved_at is when this archive was made. media_type follows the file extension.
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 Completeness is partial. This archive does not post or approve domain records.
