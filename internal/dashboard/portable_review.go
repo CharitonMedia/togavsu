@@ -117,6 +117,9 @@ const PortableContactCommitRejected = "This contact commit was refused."
 // does not match the approved facts.
 const PortableContactCommitConflict = "This contact commit conflicts with a stored contact."
 
+// PortableContactCommitDuplicateDecision asks the operator to review a repeat import.
+const PortableContactCommitDuplicateDecision = "Some approved contacts were already imported. Review the warning before continuing."
+
 // PortableApprovalNone means this upload has no contact-approval seal.
 const PortableApprovalNone = "No contact approval is stored for this upload."
 
@@ -185,7 +188,11 @@ type PortableReviewPage struct {
 	// ContactCommit is true when a separate action may write the stored
 	// new-contact approval. CommitAllowed stays false: the preview itself
 	// still cannot commit.
-	ContactCommit bool
+	ContactCommit            bool
+	ContactDuplicateCount    int
+	ContactDuplicateSnapshot string
+	ContactHasNew            bool
+	ContactLastImportDate    string
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.

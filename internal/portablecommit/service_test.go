@@ -11,7 +11,7 @@ import (
 )
 
 func TestNewRequiresTransactionDependencies(t *testing.T) {
-	if _, err := New(nil, nil, nil, nil, nil); err == nil {
+	if _, err := New(nil, nil, nil, nil, nil, nil); err == nil {
 		t.Fatal("missing dependencies were accepted")
 	}
 }

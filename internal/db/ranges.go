@@ -65,6 +65,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "open-matter-access", Min: 2440, Max: 2440},
 		{Task: "portable-contacts-commit", Min: 2441, Max: 2449},
 		{Task: "portable-document-write", Min: 2450, Max: 2459},
+		{Task: "portable-installation-identity", Min: 2460, Max: 2469},
 	}
 }
 

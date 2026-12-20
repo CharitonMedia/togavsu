@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
@@ -18,13 +17,29 @@ import (
 // openPortableApproval wires the contacts approval service to the encrypted
 // staging repository. A nil contract reader uses the installed contacts
 // contract. This does not add a schema migration or a domain write.
-func openPortableApproval(repo *portableimport.Repository, aud *audit.Service, users interface {
-	Get(context.Context, domain.ID) (domain.User, error)
-}) (*portableapproval.Service, error) {
-	if repo == nil || aud == nil || users == nil {
+func openPortableApproval(app *App) (*portableapproval.Service, error) {
+	if app.portableStaging == nil || app.Audit == nil || app.Users == nil {
 		return nil, errors.New("portable contact approval requires staging, audit, and user access")
 	}
-	return portableapproval.New(repo, users, nil, aud)
+	review := &portableReviewAdmin{app: app}
+	return portableapproval.NewWithEvidence(app.portableStaging, app.Users, nil, app.portableAudit(), func(ctx context.Context, sel portableapproval.Selection) (func(), error) {
+		if err := app.portableAudit().ready(); err != nil {
+			return nil, portableapproval.ErrUnavailable
+		}
+		release, err := review.lockOverlapEvidence(ctx)
+		if err != nil {
+			return nil, portableapproval.ErrUnavailable
+		}
+		if cancelled, err := review.stagingCancelled(ctx, sel.JobID); err != nil || cancelled {
+			release()
+			return nil, portableapproval.ErrUnavailable
+		}
+		if err := review.reconcileSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+			release()
+			return nil, portableapproval.ErrStale
+		}
+		return release, nil
+	})
 }
 
 // PortableApproval returns the contacts approval service. The review screen
@@ -33,7 +48,7 @@ func (a *App) PortableApproval() *portableapproval.Service {
 	if a == nil {
 		return nil
 	}
-	return a.portableApproval
+	return a.portableOwner().portableApproval
 }
 
 func (a *portableReviewAdmin) approval() *portableapproval.Service {
@@ -68,6 +83,7 @@ func (a *portableReviewAdmin) ApproveContacts(r *http.Request, p domain.Principa
 }
 
 func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Principal, job, intent string) (dashboard.PortableReviewPage, func(), error) {
+	a = a.forJob(r.Context(), p, job)
 	if err := reviewAdmin(p); err != nil {
 		return dashboard.PortableReviewPage{}, nil, err
 	}
@@ -101,6 +117,10 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 	if err != nil {
 		release()
 		return dashboard.PortableReviewPage{}, nil, approvalFailure(err)
+	}
+	if err := a.checkSourceEvidence(r.Context(), sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+		release()
+		return dashboard.PortableReviewPage{}, nil, err
 	}
 	all := r.PostFormValue("selection") == "all"
 	if all {
@@ -150,7 +170,15 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 }
 
 func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
-	if page.EvidenceState != dashboard.PortableEvidenceConfirmed || !a.installOwned(scope) || a.approval() == nil {
+	approval := a.approval()
+	if !a.installOwned(scope) || approval == nil {
+		return page
+	}
+	if page.EvidenceState == dashboard.PortableEvidenceStale {
+		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
+		return page
+	}
+	if page.EvidenceState != dashboard.PortableEvidenceConfirmed {
 		return page
 	}
 	sel, err := a.approvalSelection(ctx, p, scope)
@@ -158,12 +186,41 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
 		return page
 	}
-	offer, err := a.approval().Offer(ctx, p, sel)
+	if err := a.checkSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
+		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
+		page.ApprovalState = dashboard.PortableApprovalStateStale
+		return page
+	}
+	offer, err := approval.Offer(ctx, p, sel)
 	if err != nil {
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
 		return page
 	}
-	return a.withContactCommit(applyOffer(page, offer))
+	page = a.withContactCommit(applyOffer(page, offer))
+	if !page.ContactCommit {
+		return page
+	}
+	stored, found, err := a.repo().ContactApproval(ctx, scope)
+	if err != nil || !found || stored.Revision != page.ApprovalStoredRevision {
+		page.ContactCommit = false
+		return page
+	}
+	sel.Revision = stored.Revision
+	for _, row := range stored.Contacts {
+		sel.SourceIDs = append(sel.SourceIDs, row.SourceID)
+	}
+	status, err := a.commit().PriorImports(ctx, p, sel)
+	if err != nil {
+		page.ContactCommit = false
+		return page
+	}
+	page.ContactHasNew = status.HasNew
+	if !status.LastImport.IsZero() {
+		page.ContactDuplicateCount = status.Duplicates
+		page.ContactDuplicateSnapshot = status.Snapshot
+		page.ContactLastImportDate = status.LastImport.UTC().Format("2006-01-02")
+	}
+	return page
 }
 
 func (a *portableReviewAdmin) approvalSelection(ctx context.Context, p domain.Principal, scope portableimport.Scope) (portableapproval.Selection, error) {

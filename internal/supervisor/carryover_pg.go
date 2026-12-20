@@ -999,6 +999,20 @@ func buildCarryPart(rels map[string]carryRel, sess carryPart, forced map[string]
 		fail := func(format string, args ...any) error {
 			return fmt.Errorf("carry-over apply: %s item %s: "+format+": %w", append([]any{it.Table, it.Key}, append(args, ErrBadRequest)...)...)
 		}
+		if carryPortableAudit(it) {
+			if _, ok := rels["core.portable_recovered_audit"]; !ok {
+				return plan, fail("missing portable import audit classification table")
+			}
+		}
+		if portableImportReservation(it.Table) {
+			if _, override := forced[it.Key]; override || it.Op != CarryAdded {
+				return plan, fail("cannot replace an existing portable import reservation")
+			}
+			identity, ok := rels["core.portable_installation_identity"]
+			if !ok || !carryHasAll(identity.columnNames(), []string{"singleton", "provisional", "registration_recovery"}) {
+				return plan, fail(carryPortableIdentityPending)
+			}
+		}
 		if r.appendOnly() && it.Op != CarryAdded {
 			return plan, fail("%s row of an append-only table", it.Op)
 		}
@@ -1685,6 +1699,17 @@ func carryLiteral(v string) string {
 func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, role carryRole) error {
 	list := carryColumnList(g.cols, "")
 	s.add(role.as(r))
+	if portableImportReservation(r.full()) {
+		// A generated provisional identity can be finalized by carry-over
+		// just as it can by staging an upload. Keep its legacy candidate and
+		// finalize before any carried receipt becomes visible to Core.
+		s.add(`UPDATE core.portable_installation_identity SET provisional = FALSE
+			WHERE singleton AND provisional AND NOT registration_recovery;
+`)
+		// A missing identity or pending registration proof still needs Core.
+		s.add(carryRaise(`NOT EXISTS (SELECT 1 FROM core.portable_installation_identity
+			WHERE singleton AND NOT provisional AND NOT registration_recovery FOR SHARE)`, carryPortableIdentityPending))
+	}
 	s.add(fmt.Sprintf("%s AS SELECT %s FROM %s WITH NO DATA;\n", s.createAs(tmp), list, r.quoted()))
 	s.add(fmt.Sprintf("COPY %s (%s) FROM STDIN;\n", s.tmp(tmp), list))
 	for _, it := range g.items {
@@ -1729,7 +1754,17 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, rol
 			stmt += " DO UPDATE SET " + strings.Join(set, ", ")
 		}
 	}
-	s.add(stmt + ";\n")
+	if slices.ContainsFunc(g.items, carryPortableAudit) {
+		// Both tables are writable by the core role in this transaction.
+		// Mark only inserted rows. A matching audit already in the backup
+		// retains its original classification.
+		s.add("WITH imported_audit AS (" + stmt + " RETURNING id, entity) " +
+			"INSERT INTO core.portable_recovered_audit (audit_id) SELECT id FROM imported_audit " +
+			"WHERE entity LIKE 'portable!_import!_%' ESCAPE '!' " +
+			"OR entity IN ('portable_contact_approval', 'portable_document_approval') ON CONFLICT DO NOTHING;\n")
+	} else {
+		s.add(stmt + ";\n")
+	}
 	if r.appendOnly() {
 		// ON CONFLICT DO NOTHING keeps a row already there, but a row staff saved after
 		// the restore can hold the same unique values (a file's version number) and differ.
@@ -2038,6 +2073,9 @@ func carryPsqlError(stderr string) string {
 		return "the database refused the change"
 	}
 	msg := m[2]
+	if strings.Contains(msg, carryPortableIdentityPending) {
+		return carryPortableIdentityPending
+	}
 	if strings.Contains(msg, carryTakenMessage) {
 		return "a record saved after the restore already holds the same unique values, such as a file's version number, so a record couldn't be written"
 	}
@@ -2076,6 +2114,8 @@ func carryPsqlError(stderr string) string {
 	}
 	return "the database refused the change"
 }
+
+const carryPortableIdentityPending = "portable imports can be brought back once the restored database has established its import identity"
 
 // where names the table and item psql's error report points at.
 func (plan carryApplyPlan) where(stderr string) string {
