@@ -68,6 +68,10 @@ var ErrUnavailable = errors.New("portable matter creation is unavailable")
 type Request struct {
 	Source  files.PortableSource
 	Matters []portabledocuments.StagedMatter
+	// Excluded lists source matters this run must neither create nor count,
+	// such as those whose requested link to an existing matter was refused.
+	// They are reported by the caller, and a later run creates or links them.
+	Excluded []string
 }
 
 // Created is a source matter and the new Togavsu matter it is linked to.
@@ -142,6 +146,20 @@ func (s *Service) Create(ctx context.Context, p domain.Principal, req Request) (
 		return Outcome{Created: []Created{}, NotCreated: []Problem{}, UnmappedAreas: []string{}}, nil
 	}
 	refused := map[string]struct{}{}
+	excluded := make(map[string]struct{}, len(req.Excluded))
+	for _, id := range req.Excluded {
+		excluded[id] = struct{}{}
+	}
+	kept := make([]portabledocuments.StagedMatter, 0, len(req.Matters))
+	for _, staged := range req.Matters {
+		if _, skip := excluded[staged.SourceID]; !skip {
+			kept = append(kept, staged)
+		}
+	}
+	req.Matters = kept
+	if len(req.Matters) == 0 {
+		return Outcome{Created: []Created{}, NotCreated: []Problem{}, UnmappedAreas: []string{}}, nil
+	}
 	for {
 		out, err := s.attempt(ctx, p, req, refused)
 		var r rejected

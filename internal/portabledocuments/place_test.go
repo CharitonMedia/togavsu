@@ -79,7 +79,7 @@ func TestPlaceMatterFilesRefusesUnsafeCallers(t *testing.T) {
 	if _, err := PlaceMatterFiles(ctx, nil, system, MatterFilesRequest{Identity: id}); !isForbidden(err) {
 		t.Fatalf("system caller: %v", err)
 	}
-	if _, err := PlaceMatterFiles(ctx, nil, staff, MatterFilesRequest{Identity: Identity{InstallationID: "install-1", SourceSystem: "my case", DatasetID: "dataset-1"}}); !errors.Is(err, ErrRejected) {
+	if _, err := PlaceMatterFiles(ctx, nil, staff, MatterFilesRequest{Identity: Identity{InstallationID: "install-1", SourceSystem: "my\tcase", DatasetID: "dataset-1"}}); !errors.Is(err, ErrRejected) {
 		t.Fatalf("unsafe identity: %v", err)
 	}
 	if _, err := PlaceMatterFiles(ctx, nil, staff, MatterFilesRequest{Identity: id}); !errors.Is(err, ErrRejected) {
@@ -165,5 +165,72 @@ func TestPlacementKeepsFileIDsStrict(t *testing.T) {
 	}, blobs: map[string]string{}}.build(t)
 	if _, err := SourceMatters(context.Background(), bytes.NewReader(body), int64(len(body))); err == nil {
 		t.Fatal("a file id with a colon was accepted as a path segment")
+	}
+}
+
+// Placement takes the dataset rule staging and evidence intake use
+// (domain.PortableSourceLabel): a dataset ID with inner spaces, such as
+// "Firm Export", is the ID the administrator confirmed and is accepted. The
+// installation stays a token, and a label with outer space or a control
+// character is refused.
+func TestPlacementIdentityFollowsTheSourceLabelRule(t *testing.T) {
+	for _, tc := range []struct {
+		identity Identity
+		ok       bool
+	}{
+		{Identity{InstallationID: "install-1", SourceSystem: "mycase", DatasetID: "Firm Export"}, true},
+		{Identity{InstallationID: "install-1", SourceSystem: "Legacy DMS", DatasetID: "Smith/2019"}, true},
+		{Identity{InstallationID: "install-1", SourceSystem: "mycase", DatasetID: strings.Repeat("d", 1<<8)}, true},
+		{Identity{InstallationID: "install-1", SourceSystem: "mycase", DatasetID: strings.Repeat("d", 1<<8+1)}, false},
+		{Identity{InstallationID: "install-1", SourceSystem: "mycase", DatasetID: " Firm Export"}, false},
+		{Identity{InstallationID: "install-1", SourceSystem: "mycase", DatasetID: "Firm\tExport"}, false},
+		{Identity{InstallationID: "install 1", SourceSystem: "mycase", DatasetID: "Firm Export"}, false},
+	} {
+		if got := validIdentity(tc.identity); got != tc.ok {
+			t.Errorf("%+v: %t, want %t", tc.identity, got, tc.ok)
+		}
+		if got := readyReview(Review{Confirmed: true, DisplayName: "Letter.pdf", MatterID: destID(t, 1)}, tc.identity) == nil; got != tc.ok {
+			t.Errorf("single-document import %+v: %t, want %t", tc.identity, got, tc.ok)
+		}
+	}
+}
+
+// The matter and file step runs CheckMatterFiles before it writes a matter
+// or a mapping. It refuses what PlaceMatterFiles would refuse before placing
+// anything: a checksum inventory that does not match a member, and a file
+// version whose declared digest does not match its original while every
+// checksum is consistent, which staging keeps as a held finding. A sound
+// archive passes. Synthetic bytes only.
+func TestCheckMatterFilesRefusesAnIntegrityFailureBeforeWrites(t *testing.T) {
+	ctx := context.Background()
+	sound := readyPair(t)
+	if err := CheckMatterFiles(ctx, bytes.NewReader(sound), int64(len(sound))); err != nil {
+		t.Fatalf("a sound archive was refused: %v", err)
+	}
+	inventory := mutate(positiveCase(), func(c *archiveCase) {
+		c.badDigest = map[string]string{"documents/file-1/ver-1/original": strings.Repeat("ab", 32)}
+	}).build(t)
+	declared := planCase(t, planFile("file-1", "ver-1", "matter-1", "", ""),
+		versionLine("ver-1", "file-1", 1, originalBody, false, false),
+		"", map[string]string{"documents/file-1/ver-1/original": secondBody})
+	for name, body := range map[string][]byte{"checksum inventory": inventory, "declared digest": declared} {
+		err := CheckMatterFiles(ctx, bytes.NewReader(body), int64(len(body)))
+		if err == nil {
+			t.Fatalf("%s: an integrity failure passed the preflight", name)
+		}
+		if _, placeErr := SourceMatters(ctx, bytes.NewReader(body), int64(len(body))); placeErr == nil {
+			t.Fatalf("%s: the preflight refused what placement accepts", name)
+		}
+		if strings.Contains(err.Error(), "documents/") {
+			t.Fatalf("%s: the refusal leaked an archive path: %v", name, err)
+		}
+	}
+	if err := CheckMatterFiles(ctx, nil, 0); !errors.Is(err, ErrRejected) {
+		t.Fatalf("no archive: %v", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := CheckMatterFiles(cancelled, bytes.NewReader(sound), int64(len(sound))); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled: %v", err)
 	}
 }

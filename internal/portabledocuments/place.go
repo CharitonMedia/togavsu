@@ -42,6 +42,11 @@ const (
 	// PlaceFailed means the file service could not store the file. A later run
 	// of the same migration retries it.
 	PlaceFailed = "write_failed"
+	// PlaceLinkRefused means the administrator asked in this run to link the
+	// file's source matter and that link was refused. The file is not placed,
+	// not even in a matter an earlier link names, and a later run with an
+	// accepted link places it.
+	PlaceLinkRefused = "link_refused"
 )
 
 // WithheldSourceUnknown is the withheld-reference reason for a file whose
@@ -59,6 +64,10 @@ type MatterFilesRequest struct {
 	// it. Only these ids are used. A file whose matter is absent here is
 	// reported, never matched by name or title.
 	Matters []Mapping
+	// Refused lists source matters whose link the administrator asked for in
+	// this run and that was refused. Their files are reported with
+	// PlaceLinkRefused and never written, whatever Matters says for them.
+	Refused []string
 }
 
 // PlacedFile is one source file stored in its mapped matter, or found already
@@ -92,13 +101,18 @@ type MatterFiles struct {
 //
 // The administrator authorized the migration before this call; there is no
 // per-file approval. The whole archive is validated first, and an integrity
-// failure places nothing. Each eligible file then goes through the same write
-// Import uses: the file service authorizes the destination with the caller's
-// matter walls, stores and encrypts the bytes, rehashes every original, runs
-// the normal save path, and records provenance under the source identity. A
-// repeated run replays files already stored and stores the rest. A file that
-// cannot be placed is reported with its reason, and the run continues.
-// Cancellation stops the run and returns what was placed so far.
+// failure places nothing; the caller runs CheckMatterFiles before any matter
+// write, so that failure also leaves no matter or mapping. Each eligible file
+// then goes through the same write Import uses: the file service authorizes
+// the destination with the caller's matter walls, stores and encrypts the
+// bytes, rehashes every original, runs the normal save path, and records
+// provenance under the source identity. A repeated run, or a later verified
+// upload of the same source, replays files already stored and stores the
+// rest; a replay must match the source identity, the original, the name, and
+// the destination, and the first upload's archive digest stays the stored
+// provenance. A file that cannot be placed is reported with its reason, and
+// the run continues. Cancellation stops the run and returns what was placed
+// so far.
 func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principal, req MatterFilesRequest) (MatterFiles, error) {
 	if err := ctx.Err(); err != nil {
 		return MatterFiles{}, err
@@ -106,15 +120,23 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 	if err := actingUser(p); err != nil {
 		return MatterFiles{}, err
 	}
-	for _, part := range []string{req.Identity.InstallationID, req.Identity.SourceSystem, req.Identity.DatasetID} {
-		if !identityToken(part) {
-			return MatterFiles{}, ErrRejected
-		}
+	if !validIdentity(req.Identity) {
+		return MatterFiles{}, ErrRejected
 	}
 	if svc == nil || req.Archive == nil || req.Size < none {
 		return MatterFiles{}, ErrRejected
 	}
-	prep, handoff, err := placementPlan(ctx, req.Archive, req.Size, req.Matters)
+	refused := make(map[string]struct{}, len(req.Refused))
+	for _, id := range req.Refused {
+		refused[id] = struct{}{}
+	}
+	matters := make([]Mapping, 0, len(req.Matters))
+	for _, mapping := range req.Matters {
+		if _, skip := refused[mapping.SourceID]; !skip {
+			matters = append(matters, mapping)
+		}
+	}
+	prep, handoff, err := placementPlan(ctx, req.Archive, req.Size, matters)
 	if err != nil {
 		return MatterFiles{}, err
 	}
@@ -138,6 +160,11 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 		}
 		name := names[document.SourceID]
 		unplaced := UnplacedFile{SourceFileID: document.SourceID, SourceMatterID: document.Matter.SourceID}
+		if _, skip := refused[document.Matter.SourceID]; skip && document.Matter.SourceID != "" {
+			unplaced.Reason = PlaceLinkRefused
+			out.NotPlaced = append(out.NotPlaced, unplaced)
+			continue
+		}
 		if reason := placementBlock(document, name); reason != "" {
 			unplaced.Reason = reason
 			out.NotPlaced = append(out.NotPlaced, unplaced)
@@ -149,7 +176,7 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 			out.NotPlaced = append(out.NotPlaced, unplaced)
 			continue
 		}
-		imported, err := writeDocument(ctx, svc, p, prep, document, versions, name, req.Identity, sum)
+		imported, err := writeDocument(ctx, svc, p, prep, document, versions, name, req.Identity, sum, true)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return out, err
@@ -164,6 +191,21 @@ func PlaceMatterFiles(ctx context.Context, svc *files.Service, p domain.Principa
 		})
 	}
 	return out, nil
+}
+
+// CheckMatterFiles is the integrity preflight of the matter and file step.
+// It reads and checks the archive exactly as PlaceMatterFiles does, with no
+// mapping, and returns the error PlaceMatterFiles would return before it
+// places anything: a checksum, schema, or document integrity failure, such as
+// an original whose bytes do not match the digest its file version declares.
+// The step runs it before it writes any matter or matter mapping, so a
+// refused archive leaves no record behind. Nothing is written.
+func CheckMatterFiles(ctx context.Context, input io.ReaderAt, size int64) error {
+	if input == nil || size < none {
+		return ErrRejected
+	}
+	_, _, err := placementPlan(ctx, input, size, nil)
+	return err
 }
 
 // placementPlan reads the archive once and plans every file for its mapped

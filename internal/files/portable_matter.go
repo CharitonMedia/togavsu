@@ -30,7 +30,7 @@ func ValidPortableSourceMatterID(id string) bool {
 }
 
 func validPortableSource(src PortableSource) bool {
-	return portableToken(src.InstallationID) && portableToken(src.SourceSystem) && portableToken(src.DatasetID)
+	return portableToken(src.InstallationID) && domain.PortableSourceLabel(src.SourceSystem) && domain.PortableSourceLabel(src.DatasetID)
 }
 
 // PortableMatterMappings returns every stored source-matter mapping for one

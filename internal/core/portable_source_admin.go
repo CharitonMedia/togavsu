@@ -461,7 +461,7 @@ func readInitialIntake(r *http.Request) (sourceIntake, intakeFields, error) {
 		payload:   []byte(r.PostFormValue("evidence_payload")),
 	}
 	marker := sourceIntake{profile: fields.profile, reference: fields.reference, revision: fields.revision}
-	if !sourceLabel(fields.profile) || !sourceLabel(fields.namespace) || !sourceLabel(fields.system) || !sourceLabel(fields.dataset) || !sourceLabel(fields.reference) || !sourceLabel(fields.revision) {
+	if !sourceLabel(fields.profile) || !sourceLabel(fields.namespace) || !domain.PortableSourceLabel(fields.system) || !domain.PortableSourceLabel(fields.dataset) || !sourceLabel(fields.reference) || !sourceLabel(fields.revision) {
 		return sourceIntake{}, intakeFields{}, sourceRejected()
 	}
 	if !displayableEvidence(fields.payload) {

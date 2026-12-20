@@ -126,15 +126,18 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 	if err != nil {
 		return Imported{}, err
 	}
-	return writeDocument(ctx, svc, p, prep, document, versions, req.Review.DisplayName, req.Identity, sum)
+	return writeDocument(ctx, svc, p, prep, document, versions, req.Review.DisplayName, req.Identity, sum, false)
 }
 
 // writeDocument stores one checked document through the file service. A
 // one-version document uses the single-original write; a longer contiguous
 // history is stored and published together. The file service rechecks each
 // digest, authorizes the destination, and replays a source file it already
-// stored for the same identity.
-func writeDocument(ctx context.Context, svc *files.Service, p domain.Principal, prep *Preparation, document DocumentPlan, versions []VersionPlan, name string, identity Identity, sum string) (Imported, error) {
+// stored for the same identity. anyUpload lets that replay match a file an
+// earlier verified upload of the same source stored, whose archive digest
+// differs (files.PortableOriginal.AnyUpload); the single-document import
+// passes false.
+func writeDocument(ctx context.Context, svc *files.Service, p domain.Principal, prep *Preparation, document DocumentPlan, versions []VersionPlan, name string, identity Identity, sum string, anyUpload bool) (Imported, error) {
 	if len(versions) == one {
 		version := versions[0]
 		size, ok := fitSize(version.SizeBytes)
@@ -145,7 +148,7 @@ func writeDocument(ctx context.Context, svc *files.Service, p domain.Principal, 
 			Name: name, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
 			MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
 			InstallationID: identity.InstallationID, SourceSystem: identity.SourceSystem, DatasetID: identity.DatasetID,
-			SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum,
+			SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum, AnyUpload: anyUpload,
 		}, &originalStream{open: func() (io.ReadCloser, error) {
 			return prep.OpenOriginal(ctx, version.SourceID)
 		}})
@@ -165,6 +168,7 @@ func writeDocument(ctx context.Context, svc *files.Service, p domain.Principal, 
 	if err != nil {
 		return Imported{}, err
 	}
+	history.AnyUpload = anyUpload
 	stored, err := svc.ImportPortableHistory(ctx, p, history, func(id string) (io.ReadCloser, error) {
 		return prep.OpenOriginal(ctx, id)
 	})
@@ -203,12 +207,18 @@ func readyReview(review Review, identity Identity) error {
 	if _, err := destinationID(review.FolderID, false); err != nil {
 		return ErrRejected
 	}
-	for _, part := range []string{identity.InstallationID, identity.SourceSystem, identity.DatasetID} {
-		if !identityToken(part) {
-			return ErrRejected
-		}
+	if !validIdentity(identity) {
+		return ErrRejected
 	}
 	return nil
+}
+
+// validIdentity is the file writer's rule for a source identity: the
+// installation is a token, and the source system and dataset follow
+// domain.PortableSourceLabel, the rule staging and evidence intake use.
+func validIdentity(identity Identity) bool {
+	return identityToken(identity.InstallationID) &&
+		domain.PortableSourceLabel(identity.SourceSystem) && domain.PortableSourceLabel(identity.DatasetID)
 }
 
 func displayName(name string) bool {

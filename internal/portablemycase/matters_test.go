@@ -124,7 +124,7 @@ func TestDocumentsBundleJoinsNativeCasesExport(t *testing.T) {
 		t.Fatalf("cases.csv became a document or a file was dropped: %+v", handoff.Documents)
 	}
 	for _, document := range handoff.Documents {
-		if document.SourceID == bundleFileID("cases.csv") {
+		if document.SourceID == bundleFileID("", "cases.csv") {
 			t.Fatal("cases.csv was filed")
 		}
 	}

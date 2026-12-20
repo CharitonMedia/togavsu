@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
@@ -468,7 +466,10 @@ func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byt
 	if u.format == "" || u.format == "portable_zip" {
 		return u.body, nil
 	}
-	if !sourceLabel(u.datasetID) || !utf8.ValidString(u.datasetID) || strings.ContainsFunc(u.datasetID, unicode.IsControl) {
+	// The same dataset rule holds from this upload through the evidence
+	// intake, the matter mapping, and file placement, so an ID that stages can
+	// always be imported under that ID.
+	if !domain.PortableSourceLabel(u.datasetID) {
 		return nil, domain.Invalid("source_dataset_id", "Enter a valid source dataset ID for this MyCase upload.")
 	}
 	// These source claims do not establish provenance. Evidence review and

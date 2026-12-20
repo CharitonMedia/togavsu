@@ -41,6 +41,14 @@ type PortableOriginal struct {
 	SourceFileID    string
 	SourceVersionID string
 	ArchiveSHA256   string
+	// AnyUpload lets a replay match a file stored from another verified
+	// upload of the same source: the source identity, the original's size,
+	// digest and media type, the name, and the destination must still match,
+	// and only the archive digest may differ. The stored archive digest stays
+	// the first upload's provenance and is not rewritten. The migration's
+	// matter-file step sets it, because each upload of an unchanged bundle is
+	// a new archive. The single-document import leaves it false.
+	AnyUpload bool
 }
 
 // PortableImported is the destination file for one source original.
@@ -194,10 +202,13 @@ func validPortableOriginal(in PortableOriginal) error {
 	if in.Size < zero || !validSHA(in.SHA256) || !validSHA(in.ArchiveSHA256) || !validMediaType(in.MediaType) {
 		return domain.Invalid("sha256", "the original size and digest are required")
 	}
-	for _, part := range []string{in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID, in.SourceVersionID} {
+	for _, part := range []string{in.InstallationID, in.SourceFileID, in.SourceVersionID} {
 		if !portableToken(part) {
 			return domain.Invalid("source", "the source identity is required")
 		}
+	}
+	if !domain.PortableSourceLabel(in.SourceSystem) || !domain.PortableSourceLabel(in.DatasetID) {
+		return domain.Invalid("source", "the source identity is required")
 	}
 	return nil
 }
@@ -272,7 +283,7 @@ type storedOriginal struct {
 func samePortableOriginal(row storedOriginal, in PortableOriginal) bool {
 	return row.SHA == in.SHA256 && row.Size == in.Size && row.Media == in.MediaType &&
 		row.Matter == string(in.MatterID) && row.Folder == string(in.FolderID) && row.Name == in.Name &&
-		row.Archive == in.ArchiveSHA256 && row.SourceVersion == in.SourceVersionID && row.FileID != "" && row.VersionID != ""
+		(row.Archive == in.ArchiveSHA256 || in.AnyUpload) && row.SourceVersion == in.SourceVersionID && row.FileID != "" && row.VersionID != ""
 }
 
 func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal) (storedOriginal, bool, error) {

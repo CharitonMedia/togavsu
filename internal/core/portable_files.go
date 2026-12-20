@@ -16,6 +16,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/portabledocuments"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablematters"
+	"github.com/CharitonMedia/togavsu/internal/portablesource"
 )
 
 // ImportMatterFiles runs the migration's matter and file step for one
@@ -27,8 +28,22 @@ import (
 // staged digest. Each document is then filed in the Togavsu matter its source
 // matter id maps to in portable_matter_mapping, through the same file-service
 // write the single-document import uses. A file with no mapped matter is
-// reported and the rest continue. Running the step again replays files
-// already placed and retries the others.
+// reported and the rest continue. Running the step again, or uploading the
+// same source again, replays files already placed and retries the others.
+//
+// The step follows the contact commit's discipline. After the review page and
+// the confirmed binding are read, it holds the repository's evidence and scope
+// exclusion until its last write, so evidence supersession, cancellation, and
+// cleanup wait for it. Under that hold it reads the staged archive again and
+// requires the scope to be uncancelled, the association to name the evidence
+// reference's current revision, and that evidence record to authenticate,
+// match its acknowledgment, and name the association's source. The archive
+// it writes from is the one read under the hold.
+//
+// Nothing is written until the whole upload passes the same integrity checks
+// file placement makes (portabledocuments.CheckMatterFiles), its matters
+// stream parses, and every requested link names a source matter the upload's
+// documents name. An archive that fails leaves no matter, link, or file.
 //
 // The same post may link source matters to Togavsu matters first. Each
 // link.<source matter id> field names the Togavsu matter the administrator
@@ -37,8 +52,10 @@ import (
 // upload's source dataset before any file is placed, so a later upload of the
 // same dataset files into the same matter. A blank field links nothing. A
 // link that conflicts with a stored one, or to a matter this administrator
-// cannot add files to, is reported and that source matter's files stay
-// unplaced. No matter is matched by name or title.
+// cannot add files to, is reported, and in this run that source matter is
+// neither created nor filed into: not into a stored link the administrator
+// asked to change, and not into a new matter. The other source matters
+// continue. No matter is matched by name or title.
 //
 // Then each matter the upload stages, such as a MyCase case with its
 // Case/Matter Name and Practice Area, is created through the practice service
@@ -63,6 +80,10 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	if err := r.ParseForm(); err != nil || !acceptedFilesForm(r) {
 		return dashboard.PortableFilesResult{}, filesRejected()
 	}
+	requested, err := requestedMatterLinks(r.PostForm)
+	if err != nil {
+		return dashboard.PortableFilesResult{}, err
+	}
 	release, err := a.lockUpload(r.Context(), scope)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
@@ -79,28 +100,50 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	if err != nil || !bound {
 		return dashboard.PortableFilesResult{}, filesUnconfirmed()
 	}
-	snapshot, digest, err := a.repo().OpenSnapshot(r.Context(), scope)
+	// Review and Recall take the repository's locks, so they run before the
+	// hold. Nothing after this point takes those locks again until unhold.
+	unhold, err := a.repo().HoldEvidenceAndScope(scope, binding.EvidenceReference)
 	if err != nil {
-		return dashboard.PortableFilesResult{}, reviewFailure(err)
-	}
-	assoc, found, err := a.repo().AssociationForDigest(r.Context(), scope, digest)
-	if err != nil || !found || assoc.ArchiveDigest != digest || binding.ArchiveDigest != digest ||
-		assoc.SourceSystem != binding.SourceSystem || assoc.DatasetID != binding.DatasetID || assoc.FirmID != scope.Owner {
+		if errors.Is(err, portableimport.ErrNotPublished) {
+			return dashboard.PortableFilesResult{}, reviewUnavailable()
+		}
 		return dashboard.PortableFilesResult{}, filesUnconfirmed()
 	}
+	defer unhold()
+	held, err := a.repo().ReadHeldImport(scope, binding.EvidenceReference)
+	if err != nil {
+		return dashboard.PortableFilesResult{}, filesUnconfirmed()
+	}
+	if held.Cancelled {
+		return dashboard.PortableFilesResult{}, reviewFailure(portableimport.ErrCancelled)
+	}
+	if !heldImportCurrent(held, binding, scope) {
+		return dashboard.PortableFilesResult{}, filesUnconfirmed()
+	}
+	snapshot := held.Snapshot
+	assoc := held.Association
 	source := files.PortableSource{InstallationID: scope.Owner, SourceSystem: assoc.SourceSystem, DatasetID: assoc.DatasetID}
 	if err := a.recordTransition(r.Context(), p, job, "files_import_requested"); err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
-	linked, linkProblems, err := recordMatterLinks(r.Context(), documents, p, source, snapshot, r.PostForm)
+	hasFiles := archiveHasFiles(snapshot)
+	staged, err := preflightMatterFiles(r.Context(), snapshot, hasFiles, requested)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
-	created, err := a.createStagedMatters(r.Context(), p, source, snapshot)
+	linked, linkProblems, err := recordMatterLinks(r.Context(), documents, p, source, requested)
 	if err != nil {
 		return dashboard.PortableFilesResult{}, err
 	}
-	if !archiveHasFiles(snapshot) {
+	refused := make([]string, len(linkProblems))
+	for i, problem := range linkProblems {
+		refused[i] = problem.SourceMatterID
+	}
+	created, err := a.createStagedMatters(r.Context(), p, source, staged, refused)
+	if err != nil {
+		return dashboard.PortableFilesResult{}, err
+	}
+	if !hasFiles {
 		if err := a.recordTransition(r.Context(), p, job, "files_imported"); err != nil {
 			return dashboard.PortableFilesResult{}, err
 		}
@@ -121,6 +164,7 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 		Size:     int64(len(snapshot)),
 		Identity: portabledocuments.Identity{InstallationID: source.InstallationID, SourceSystem: source.SourceSystem, DatasetID: source.DatasetID},
 		Matters:  mappings,
+		Refused:  refused,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -136,16 +180,80 @@ func (a *portableReviewAdmin) ImportMatterFiles(r *http.Request, p domain.Princi
 	return out, nil
 }
 
-// createStagedMatters creates and links the matters the upload stages. An
-// upload with no matters stream creates none.
-func (a *portableReviewAdmin) createStagedMatters(ctx context.Context, p domain.Principal, source files.PortableSource, snapshot []byte) (portablematters.Outcome, error) {
-	staged, err := portabledocuments.StagedMatters(ctx, bytes.NewReader(snapshot), int64(len(snapshot)))
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return portablematters.Outcome{}, err
-		}
-		return portablematters.Outcome{}, filesRejected()
+// heldImportCurrent reports whether the view read under the hold is the
+// confirmed binding's, still current: the association is published with its
+// outcome audit for the staged digest, its evidence revision is the
+// reference's current revision, and the evidence record at that revision is
+// intact and names the association's namespace, source system, and dataset.
+func heldImportCurrent(held portableimport.HeldImport, binding portablesource.Binding, scope portableimport.Scope) bool {
+	assoc := held.Association
+	if !held.AssociationOK || !held.CurrentOK || !held.EvidenceOK || len(held.Snapshot) == 0 {
+		return false
 	}
+	if assoc.ArchiveDigest != held.SnapshotDigest || binding.ArchiveDigest != held.SnapshotDigest || assoc.OutcomeAuditID == "" ||
+		assoc.FirmID != scope.Owner || assoc.JobID != scope.Job || binding.FirmID != scope.Owner || binding.JobID != scope.Job {
+		return false
+	}
+	if held.CurrentRevision != assoc.EvidenceRevision || binding.EvidenceRevision != assoc.EvidenceRevision ||
+		binding.EvidenceReference != assoc.EvidenceReference || binding.ProfileID != assoc.ProfileID {
+		return false
+	}
+	if binding.SourceSystem != assoc.SourceSystem || binding.DatasetID != assoc.DatasetID || binding.Namespace != assoc.Namespace {
+		return false
+	}
+	evidence := held.Evidence
+	return evidence.FirmID == scope.Owner && evidence.Reference == assoc.EvidenceReference && evidence.Revision == assoc.EvidenceRevision &&
+		evidence.Namespace == assoc.Namespace && evidence.SourceSystem == assoc.SourceSystem && evidence.DatasetID == assoc.DatasetID &&
+		domain.PortableSourceLabel(assoc.SourceSystem) && domain.PortableSourceLabel(assoc.DatasetID)
+}
+
+// preflightMatterFiles checks everything the step needs from the archive
+// before it writes. With a files stream, the archive must pass placement's
+// integrity checks. The matters stream must parse. A requested link must name
+// a source matter this upload's documents name. It returns the staged matters.
+func preflightMatterFiles(ctx context.Context, snapshot []byte, hasFiles bool, requested []requestedLink) ([]portabledocuments.StagedMatter, error) {
+	input, size := bytes.NewReader(snapshot), int64(len(snapshot))
+	if hasFiles {
+		if err := portabledocuments.CheckMatterFiles(ctx, input, size); err != nil {
+			return nil, stepError(err)
+		}
+	}
+	staged, err := portabledocuments.StagedMatters(ctx, input, size)
+	if err != nil {
+		return nil, stepError(err)
+	}
+	if len(requested) == 0 {
+		return staged, nil
+	}
+	sources, err := portabledocuments.SourceMatters(ctx, input, size)
+	if err != nil {
+		return nil, stepError(err)
+	}
+	named := make(map[string]struct{}, len(sources))
+	for _, id := range sources {
+		named[id] = struct{}{}
+	}
+	for _, link := range requested {
+		if _, ok := named[link.sourceID]; !ok {
+			return nil, filesRejected()
+		}
+	}
+	return staged, nil
+}
+
+// stepError keeps cancellation and turns any other archive failure into the
+// step's fixed refusal.
+func stepError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return filesRejected()
+}
+
+// createStagedMatters creates and links the matters the upload stages,
+// leaving out excluded source matters. An upload with no matters stream
+// creates none.
+func (a *portableReviewAdmin) createStagedMatters(ctx context.Context, p domain.Principal, source files.PortableSource, staged []portabledocuments.StagedMatter, excluded []string) (portablematters.Outcome, error) {
 	if len(staged) == 0 {
 		return portablematters.Outcome{}, nil
 	}
@@ -156,12 +264,9 @@ func (a *portableReviewAdmin) createStagedMatters(ctx context.Context, p domain.
 	if err != nil {
 		return portablematters.Outcome{}, reviewUnavailable()
 	}
-	out, err := writer.Create(ctx, p, portablematters.Request{Source: source, Matters: staged})
+	out, err := writer.Create(ctx, p, portablematters.Request{Source: source, Matters: staged, Excluded: excluded})
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return portablematters.Outcome{}, err
-		}
-		return portablematters.Outcome{}, filesRejected()
+		return portablematters.Outcome{}, stepError(err)
 	}
 	return out, nil
 }
@@ -205,46 +310,44 @@ const (
 	linkForbidden = "link_forbidden"
 )
 
-// recordMatterLinks stores the source-matter links posted with the file step.
-// Only source matters this upload's documents name may be linked. Linking the
-// same pair again is a no-op.
-func recordMatterLinks(ctx context.Context, documents *files.Service, p domain.Principal, source files.PortableSource, snapshot []byte, form url.Values) (int, []dashboard.PortableLinkProblem, error) {
-	requested := make([]string, 0, len(form))
+// requestedLink is one non-blank link.<source matter id> field.
+type requestedLink struct {
+	sourceID string
+	matter   domain.ID
+}
+
+// requestedMatterLinks reads the posted links, ordered by source matter id.
+// Each link field carries exactly one value; a blank one links nothing.
+func requestedMatterLinks(form url.Values) ([]requestedLink, error) {
+	out := []requestedLink{}
 	for key, values := range form {
 		if !strings.HasPrefix(key, matterLinkField) {
 			continue
 		}
 		if len(values) != linkValues {
-			return 0, nil, filesRejected()
+			return nil, filesRejected()
 		}
-		if strings.TrimSpace(values[0]) != "" {
-			requested = append(requested, key)
+		if value := strings.TrimSpace(values[0]); value != "" {
+			out = append(out, requestedLink{sourceID: strings.TrimPrefix(key, matterLinkField), matter: domain.ID(value)})
 		}
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].sourceID < out[j].sourceID })
+	return out, nil
+}
+
+// recordMatterLinks stores the source-matter links posted with the file step.
+// preflightMatterFiles has already checked that each names a source matter
+// this upload's documents name. Linking the same pair again is a no-op. A
+// refused link is reported, and the caller leaves that source matter out of
+// matter creation and file placement for this run.
+func recordMatterLinks(ctx context.Context, documents *files.Service, p domain.Principal, source files.PortableSource, requested []requestedLink) (int, []dashboard.PortableLinkProblem, error) {
 	if len(requested) == 0 {
 		return 0, nil, nil
 	}
-	sort.Strings(requested)
-	sources, err := portabledocuments.SourceMatters(ctx, bytes.NewReader(snapshot), int64(len(snapshot)))
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return 0, nil, err
-		}
-		return 0, nil, filesRejected()
-	}
-	named := make(map[string]struct{}, len(sources))
-	for _, id := range sources {
-		named[id] = struct{}{}
-	}
 	var linked int
 	problems := []dashboard.PortableLinkProblem{}
-	for _, key := range requested {
-		sourceID := strings.TrimPrefix(key, matterLinkField)
-		if _, ok := named[sourceID]; !ok {
-			return 0, nil, filesRejected()
-		}
-		matter := domain.ID(strings.TrimSpace(form.Get(key)))
-		err := documents.RecordPortableMatterMapping(ctx, p, source, sourceID, matter)
+	for _, link := range requested {
+		err := documents.RecordPortableMatterMapping(ctx, p, source, link.sourceID, link.matter)
 		var api *domain.APIError
 		switch {
 		case err == nil:
@@ -252,9 +355,9 @@ func recordMatterLinks(ctx context.Context, documents *files.Service, p domain.P
 		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 			return 0, nil, err
 		case errors.Is(err, files.ErrPortableConflict):
-			problems = append(problems, dashboard.PortableLinkProblem{SourceMatterID: sourceID, Reason: linkConflict})
+			problems = append(problems, dashboard.PortableLinkProblem{SourceMatterID: link.sourceID, Reason: linkConflict})
 		case errors.As(err, &api) && (api.Code == domain.CodeForbidden || api.Code == domain.CodeNotFound):
-			problems = append(problems, dashboard.PortableLinkProblem{SourceMatterID: sourceID, Reason: linkForbidden})
+			problems = append(problems, dashboard.PortableLinkProblem{SourceMatterID: link.sourceID, Reason: linkForbidden})
 		default:
 			return 0, nil, filesRejected()
 		}

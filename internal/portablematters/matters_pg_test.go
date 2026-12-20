@@ -182,6 +182,53 @@ func TestAfterRowsFailureRollsTheMatterBack(t *testing.T) {
 	}
 }
 
+// A source matter whose requested link was refused is excluded from the run:
+// it is not created, not counted as linked, and not reported again here,
+// whether it has no link yet or a stored link the administrator asked to
+// change. The other staged matters are created as usual, and a later run
+// without the exclusion creates the excluded one. Synthetic matters only.
+func TestCreateLeavesExcludedSourceMattersAlone(t *testing.T) {
+	w := openWorld(t)
+	ctx := context.Background()
+	probate, err := w.practice.CreateArea(ctx, w.admin, "Synthetic Probate", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	existing, err := w.practice.CreateMatter(ctx, w.admin, practice.MatterInput{Name: "Synthetic Existing", PracticeAreaID: probate.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.ExecContext(ctx, `INSERT INTO portable_matter_mapping (installation_id, source_system, dataset_id, source_matter_id, matter_id, created_at, created_by)
+		VALUES ($1,$2,$3,'matters:6003',$4,0,$5)`, source.InstallationID, source.SourceSystem, source.DatasetID, string(existing.ID), string(w.admin.UserID)); err != nil {
+		t.Fatal(err)
+	}
+	staged := []portabledocuments.StagedMatter{
+		{SourceID: "matters:6001", Title: "Synthetic Kept", PracticeArea: "Synthetic Probate"},
+		{SourceID: "matters:6002", Title: "Synthetic Refused New", PracticeArea: "Synthetic Probate"},
+		{SourceID: "matters:6003", Title: "Synthetic Refused Linked", PracticeArea: "Synthetic Probate"},
+	}
+	before := countRows(t, w.pool, `SELECT count(*) FROM matters`)
+	out, err := w.writer.Create(ctx, w.admin, Request{Source: source, Matters: staged, Excluded: []string{"matters:6002", "matters:6003"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Created) != 1 || out.Created[0].SourceMatterID != "matters:6001" || out.AlreadyLinked != 0 || len(out.NotCreated) != 0 {
+		t.Fatalf("excluded run %+v", out)
+	}
+	if countRows(t, w.pool, `SELECT count(*) FROM matters`) != before+1 ||
+		countRows(t, w.pool, `SELECT count(*) FROM portable_matter_mapping WHERE source_matter_id = 'matters:6002'`) != 0 {
+		t.Fatal("an excluded source matter was created or linked")
+	}
+	all, err := w.writer.Create(ctx, w.admin, Request{Source: source, Matters: staged[1:2], Excluded: []string{"matters:6002"}})
+	if err != nil || len(all.Created) != 0 || len(all.NotCreated) != 0 || all.AlreadyLinked != 0 {
+		t.Fatalf("a run that excludes every staged matter %+v %v", all, err)
+	}
+	later, err := w.writer.Create(ctx, w.admin, Request{Source: source, Matters: staged})
+	if err != nil || len(later.Created) != 1 || later.Created[0].SourceMatterID != "matters:6002" || later.AlreadyLinked != 2 {
+		t.Fatalf("a later run without the exclusion %+v %v", later, err)
+	}
+}
+
 func openWorld(t *testing.T) *world {
 	t.Helper()
 	ctx := context.Background()

@@ -6,8 +6,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -45,8 +47,16 @@ func previewBundle(t *testing.T, raw []byte) ([]byte, Report) {
 	return archive, report
 }
 
-func bundleFileID(path string) string {
-	sum := sha256.Sum256([]byte(path))
+// bundleFileID is the documented source file id: for a file in a case, the
+// SHA-256 of the MyCase case ID and the path below the case folder; for a
+// file with no case, of its whole path. It is computed here from the
+// contract, not with the code under test.
+func bundleFileID(caseID, path string) string {
+	identity := "unfiled\x00" + path
+	if caseID != "" {
+		identity = "case\x00" + caseID + "\x00" + path[strings.Index(path, "/")+1:]
+	}
+	sum := sha256.Sum256([]byte(identity))
 	return bundleFilePrefix + hex.EncodeToString(sum[:])
 }
 
@@ -94,16 +104,16 @@ func TestDocumentsBundleGroupsByCaseID(t *testing.T) {
 		plans[document.SourceID] = document
 	}
 	for _, path := range []string{"1001/Letter.pdf", "1001/Pleadings/2026/Answer.pdf"} {
-		document := plans[bundleFileID(path)]
+		document := plans[bundleFileID("1001", path)]
 		if document.Disposition != portabledocuments.DispositionInserted || document.Matter.DestinationID != matter || document.Folder != (portabledocuments.Anchor{}) {
 			t.Fatalf("%s: %+v", path, document)
 		}
 	}
-	if plans[bundleFileID("1002/Notes.txt")].Matter.SourceID != "matters:1002" {
-		t.Fatalf("1002: %+v", plans[bundleFileID("1002/Notes.txt")])
+	if plans[bundleFileID("1002", "1002/Notes.txt")].Matter.SourceID != "matters:1002" {
+		t.Fatalf("1002: %+v", plans[bundleFileID("1002", "1002/Notes.txt")])
 	}
 	for _, path := range []string{"Loose.pdf", "Smith v Jones/Memo.pdf"} {
-		document, ok := plans[bundleFileID(path)]
+		document, ok := plans[bundleFileID("", path)]
 		if !ok || document.Matter.Withheld != portabledocuments.WithheldSourceUnknown || document.Matter.SourceID != "" {
 			t.Fatalf("%s should be kept with an unknown matter: %+v", path, document)
 		}
@@ -112,7 +122,7 @@ func TestDocumentsBundleGroupsByCaseID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader, err := prep.OpenOriginal(ctx, bundleVersionPref+bundleFileID("1001/Letter.pdf")[len(bundleFilePrefix):])
+	reader, err := prep.OpenOriginal(ctx, bundleVersionPref+bundleFileID("1001", "1001/Letter.pdf")[len(bundleFilePrefix):])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +169,7 @@ func TestDocumentsBundleFolderList(t *testing.T) {
 	if len(matters) != 3 {
 		t.Fatalf("the folder list became a document or a file was dropped: %v", matters)
 	}
-	if matters[bundleFileID("Smith v Jones/Letter.pdf")] != "matters:1001" || matters[bundleFileID("Doe Estate/Inventory/List.pdf")] != "matters:1002" || matters[bundleFileID("Unlisted Matter/Other.pdf")] != "" {
+	if matters[bundleFileID("1001", "Smith v Jones/Letter.pdf")] != "matters:1001" || matters[bundleFileID("1002", "Doe Estate/Inventory/List.pdf")] != "matters:1002" || matters[bundleFileID("", "Unlisted Matter/Other.pdf")] != "" {
 		t.Fatalf("matters %v", matters)
 	}
 }
@@ -185,4 +195,113 @@ func TestDocumentsBundleRefusesUnsafeLayouts(t *testing.T) {
 	if _, _, err := PreviewDocumentsBundle(context.Background(), bytes.NewReader(raw), int64(len(raw)), 4, previewMeta()); err == nil {
 		t.Fatal("decoded limit ignored")
 	}
+}
+
+// A file's source id is its resolved MyCase case ID and its path below the
+// case folder, in Unicode NFC. The case folder's own name is not part of it:
+// the same case downloaded into a folder named by MyCase ID and into one named
+// by title, in another bundle, names the same file, so a later upload
+// replays it. The same title folder mapped to two different cases in two
+// split bundles names two files. Synthetic paths and IDs only.
+func TestDocumentsBundleIdentityFollowsResolvedCase(t *testing.T) {
+	byID := bundleDocuments(t, bundleZip(t, []bundleMember{
+		{"7001/Docs/Letter.pdf", "synthetic letter"},
+		{"7003/Lettr\u00e9.pdf", "synthetic accent"},
+	}))
+	byTitle := bundleDocuments(t, bundleZip(t, []bundleMember{
+		{bundleFolderList, "MyCase ID,Folder\n7001,Estate of Doe\n7003,Caf\u00e9 Matter\n"},
+		{"Estate of Doe/Docs/Letter.pdf", "synthetic letter"},
+		// A ZIP tool that stores decomposed names: the folder and the file
+		// name are NFD here and NFC in the list and in the ID-folder bundle.
+		{"Cafe\u0301 Matter/Lettre\u0301.pdf", "synthetic accent"},
+	}))
+	letter := bundleFileID("7001", "7001/Docs/Letter.pdf")
+	accent := bundleFileID("7003", "7003/Lettr\u00e9.pdf")
+	for _, docs := range []map[string]bundleDocument{byID, byTitle} {
+		if docs[letter].matter != "matters:7001" || docs[accent].matter != "matters:7003" || len(docs) != 2 {
+			t.Fatalf("the case folder's name changed the source id: %+v", docs)
+		}
+		if docs[accent].name != "Lettr\u00e9.pdf" {
+			t.Fatalf("display name %q is not NFC", docs[accent].name)
+		}
+	}
+
+	// Split bundles: each folder list maps the same title folder to a
+	// different case, so the same relative path names two source files.
+	first := bundleDocuments(t, bundleZip(t, []bundleMember{
+		{bundleFolderList, "MyCase ID,Folder\n7001,Estate\n"},
+		{"Estate/Letter.pdf", "synthetic first estate"},
+	}))
+	second := bundleDocuments(t, bundleZip(t, []bundleMember{
+		{bundleFolderList, "MyCase ID,Folder\n7002,Estate\n"},
+		{"Estate/Letter.pdf", "synthetic second estate"},
+	}))
+	firstID, secondID := bundleFileID("7001", "Estate/Letter.pdf"), bundleFileID("7002", "Estate/Letter.pdf")
+	if firstID == secondID || first[firstID].matter != "matters:7001" || second[secondID].matter != "matters:7002" || len(first) != 1 || len(second) != 1 {
+		t.Fatalf("split bundles: first %+v second %+v", first, second)
+	}
+	// A file with no case keeps a separate namespace: the same path at the
+	// root of a bundle is not the case file.
+	loose := bundleDocuments(t, bundleZip(t, []bundleMember{{"Letter.pdf", "synthetic loose"}}))
+	if _, ok := loose[bundleFileID("", "Letter.pdf")]; !ok || len(loose) != 1 {
+		t.Fatalf("loose file %+v", loose)
+	}
+}
+
+// Two members of one bundle that name the same source file refuse the
+// bundle, whether they differ only in Unicode normalization or reach the same
+// case through two spellings of its listed folder.
+func TestDocumentsBundleRefusesOneSourceFileTwice(t *testing.T) {
+	for name, members := range map[string][]bundleMember{
+		"name in NFC and NFD":   {{"1001/Lettr\u00e9.pdf", "x"}, {"1001/Lettre\u0301.pdf", "y"}},
+		"folder in NFC and NFD": {{bundleFolderList, "MyCase ID,Folder\n1001,Caf\u00e9\n"}, {"Caf\u00e9/Letter.pdf", "x"}, {"Cafe\u0301/Letter.pdf", "y"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := bundleZip(t, members)
+			archive, report, err := PreviewDocumentsBundle(context.Background(), bytes.NewReader(raw), int64(len(raw)), 1<<20, previewMeta())
+			if err != nil || archive != nil || !slices.ContainsFunc(report.Gaps, func(gap Gap) bool { return gap.Code == gapBundleDuplicate }) {
+				t.Fatalf("one source file twice: archive=%t err=%v gaps=%+v", archive != nil, err, report.Gaps)
+			}
+		})
+	}
+}
+
+type bundleDocument struct{ matter, name string }
+
+// bundleDocuments converts raw and returns each document's source matter and
+// display name by source file id.
+func bundleDocuments(t *testing.T, raw []byte) map[string]bundleDocument {
+	t.Helper()
+	archive, report := previewBundle(t, raw)
+	if archive == nil {
+		t.Fatalf("bundle refused: %+v", report.Gaps)
+	}
+	handoff, err := portabledocuments.Plan(context.Background(), bytes.NewReader(archive), int64(len(archive)), portabledocuments.Mappings{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bundleDocument{}
+	for _, document := range handoff.Documents {
+		out[document.SourceID] = bundleDocument{matter: document.Matter.SourceID}
+	}
+	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := reader.Open(bundleFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	decoder := json.NewDecoder(opened)
+	for decoder.More() {
+		var row struct{ ID, Name string }
+		if err := decoder.Decode(&row); err != nil {
+			t.Fatal(err)
+		}
+		document := out[row.ID]
+		document.name = row.Name
+		out[row.ID] = document
+	}
+	return out
 }

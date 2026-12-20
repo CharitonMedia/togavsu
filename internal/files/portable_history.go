@@ -37,6 +37,10 @@ type PortableHistory struct {
 	SourceFileID   string
 	ArchiveSHA256  string
 	Versions       []PortableHistoryVersion
+	// AnyUpload is PortableOriginal.AnyUpload for a history: a replay may come
+	// from another verified upload of the same source when everything but the
+	// archive digest matches. The stored archive digest is kept.
+	AnyUpload bool
 }
 
 // ImportedHistoryVersion is one stored original, in source order.
@@ -149,7 +153,10 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		LockedFields: "[]", CurrentVersionID: last.meta.ID,
 	}, FinancialClass: string(domain.FileGeneral)}
 	rows := make([]domain.FileVersion, len(staged))
-	err = s.tx(ctx, func(ctx context.Context) error {
+	// As in create, only a certain rollback deletes the staged originals. A
+	// COMMIT whose reply was lost is reconciled against every version first.
+	var sent bool
+	sent, err = s.txCommit(ctx, func(ctx context.Context) error {
 		if err := s.st.insertFile(ctx, f); err != nil {
 			return err
 		}
@@ -195,6 +202,21 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		}
 		return nil
 	})
+	if sent && commitReplyFault != nil {
+		err = commitReplyFault(err)
+	}
+	if err != nil && sent {
+		switch s.settleHistory(ctx, err, rows, staged) {
+		case outcomeCommitted:
+			// Durable; only the reply was lost. Keep the originals and finish
+			// as a stored history.
+			err = nil
+		case outcomeUnknown:
+			// The history may be stored: keep every original.
+			success = true
+			return PortableHistoryImported{}, fmt.Errorf("%w: %w", ErrCommitUnknown, err)
+		}
+	}
 	if err != nil {
 		if portableUnique(err) {
 			again, found, loadErr := s.loadPortableHistory(ctx, in)
@@ -225,6 +247,26 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		s.versionCreated(ctx, f, current)
 	}
 	return PortableHistoryImported{File: view(f, warnings), Versions: historyViews(rows, in.Versions)}, nil
+}
+
+// settleHistory is settle for a history whose own COMMIT was sent and
+// returned err. A rollback PostgreSQL answered is certain. Otherwise the
+// history is committed only when every version and its location are stored,
+// and any other answer leaves the outcome unknown.
+func (s *Service) settleHistory(ctx context.Context, err error, rows []domain.FileVersion, staged []stagedOriginal) commitOutcome {
+	if commitRolledBack(err) {
+		return outcomeRolledBack
+	}
+	if len(rows) != len(staged) {
+		return outcomeUnknown
+	}
+	for i, row := range rows {
+		stored, lookupErr := s.versionStored(ctx, row, staged[i].loc)
+		if lookupErr != nil || !stored {
+			return outcomeUnknown
+		}
+	}
+	return outcomeCommitted
 }
 
 type stagedOriginal struct {
@@ -265,10 +307,13 @@ func validPortableHistory(in PortableHistory) error {
 	if !validSHA(in.ArchiveSHA256) {
 		return domain.Invalid("sha256", "the original size and digest are required")
 	}
-	for _, part := range []string{in.InstallationID, in.SourceSystem, in.DatasetID, in.SourceFileID} {
+	for _, part := range []string{in.InstallationID, in.SourceFileID} {
 		if !portableToken(part) {
 			return domain.Invalid("source", "the source identity is required")
 		}
+	}
+	if !domain.PortableSourceLabel(in.SourceSystem) || !domain.PortableSourceLabel(in.DatasetID) {
+		return domain.Invalid("source", "the source identity is required")
 	}
 	if len(in.Versions) < int(zero)+2 {
 		return domain.Invalid("version", "a portable history needs each original")
@@ -306,7 +351,7 @@ func samePortableHistory(row storedHistory, in PortableHistory) bool {
 	last := in.Versions[len(in.Versions)-1]
 	if row.sha != last.SHA256 || row.size != last.Size || row.media != last.MediaType || row.number != last.SourceVersionNumber ||
 		row.matter != string(in.MatterID) || row.folder != string(in.FolderID) || row.name != in.Name ||
-		row.archive != in.ArchiveSHA256 || row.sourceVersion != last.SourceVersionID || row.fileID == "" || row.versionID == "" {
+		(row.archive != in.ArchiveSHA256 && !in.AnyUpload) || row.sourceVersion != last.SourceVersionID || row.fileID == "" || row.versionID == "" {
 		return false
 	}
 	if len(row.versions) != len(in.Versions) {

@@ -1107,6 +1107,106 @@ func (r *Repository) ReadHeld(scope Scope, evidenceReference string) (HeldSource
 	return out, nil
 }
 
+// HeldImport is what a writer holding HoldEvidenceAndScope reads before it
+// writes firm records from a staged upload: whether the scope is cancelled,
+// the evidence reference's current revision, the published association, the
+// evidence record that association names, and the staged archive.
+//
+// EvidenceOK is true only when the record at the association's revision
+// decrypts and authenticates, names that firm, reference, and revision, and
+// hashes to the digest acknowledged when the revision became immutable.
+// Snapshot is a copy whose SHA-256 is SnapshotDigest.
+type HeldImport struct {
+	Cancelled       bool
+	CurrentRevision string
+	CurrentOK       bool
+	Association     Association
+	AssociationOK   bool
+	Evidence        Evidence
+	EvidenceOK      bool
+	Snapshot        []byte
+	SnapshotDigest  string
+}
+
+// ReadHeldImport reads that view without taking a lock. The caller holds
+// HoldEvidenceAndScope for scope and evidenceReference until its writes end,
+// so cancellation, cleanup, and evidence supersession wait for them.
+func (r *Repository) ReadHeldImport(scope Scope, evidenceReference string) (HeldImport, error) {
+	var out HeldImport
+	if err := r.available(); err != nil {
+		return HeldImport{}, err
+	}
+	if checkScope(scope) != nil || !validLabel(evidenceReference) {
+		return HeldImport{}, ErrScope
+	}
+	if r.cancelled(scope) {
+		out.Cancelled = true
+		return out, nil
+	}
+	revision, ok, err := r.currentRevision(scope.Owner, evidenceReference)
+	if err != nil {
+		return HeldImport{}, err
+	}
+	out.CurrentRevision, out.CurrentOK = revision, ok
+	body, published, err := r.publishedBody(scope)
+	if err != nil {
+		return HeldImport{}, err
+	}
+	if !published {
+		return out, nil
+	}
+	if len(body.Snapshot) == 0 || body.SnapshotDigest == "" {
+		return HeldImport{}, ErrCorrupt
+	}
+	sum := sha256.Sum256(body.Snapshot)
+	if hex.EncodeToString(sum[:]) != body.SnapshotDigest {
+		return HeldImport{}, ErrCorrupt
+	}
+	out.Snapshot, out.SnapshotDigest = append([]byte(nil), body.Snapshot...), body.SnapshotDigest
+	assoc, assocOK, err := r.readAssociation(scope, body.SnapshotDigest, fileBinding)
+	if err != nil {
+		return HeldImport{}, err
+	}
+	if !assocOK {
+		return out, nil
+	}
+	if !associationMatches(scope, body.SnapshotDigest, assoc) || assoc.EvidenceReference != evidenceReference {
+		return HeldImport{}, ErrCorrupt
+	}
+	out.Association, out.AssociationOK = assoc, true
+	evidence, evidenceOK, err := r.heldEvidence(scope.Owner, evidenceReference, assoc.EvidenceRevision)
+	if err != nil {
+		return HeldImport{}, err
+	}
+	out.Evidence, out.EvidenceOK = evidence, evidenceOK
+	return out, nil
+}
+
+// heldEvidence reads one evidence revision and checks it against its
+// acknowledgment. A missing record or acknowledgment is not evidence; a record
+// that does not match is corrupt.
+func (r *Repository) heldEvidence(firmID, reference, revision string) (Evidence, bool, error) {
+	if !validLabel(revision) {
+		return Evidence{}, false, ErrCorrupt
+	}
+	raw, ok, err := readSealed(r.key, evidenceAAD(firmID, reference, revision), filepath.Join(r.evidenceDir(firmID, reference), idHash(revision)))
+	if err != nil || !ok {
+		return Evidence{}, false, err
+	}
+	digest, acked, err := r.readAcknowledgment(firmID, reference, revision)
+	if err != nil || !acked {
+		return Evidence{}, false, err
+	}
+	if digest != evidenceDigest(raw) {
+		return Evidence{}, false, ErrCorrupt
+	}
+	var evidence Evidence
+	if json.Unmarshal(raw, &evidence) != nil || evidence.FirmID != firmID || evidence.Reference != reference || evidence.Revision != revision {
+		return Evidence{}, false, ErrCorrupt
+	}
+	return evidence, true, nil
+}
+
 func (r *Repository) lockEvidenceAndScope(scope Scope, reference string) (func(), error) {
 	// Root, then the evidence reference, then the scope. Drop root once both
 	// later locks are held so cleanup can take root and wait on the scope.

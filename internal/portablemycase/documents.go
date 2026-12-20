@@ -20,6 +20,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/portabledata"
 	"github.com/CharitonMedia/togavsu/internal/portabledocuments"
+	"golang.org/x/text/unicode/norm"
 )
 
 // The MyCase documents bundle.
@@ -37,7 +38,9 @@ import (
 //   - when the downloaded folders are named by case title instead, the bundle
 //     adds one list at its root, togavsu-case-folders.csv, prepared once, with
 //     the header "MyCase ID,Folder" and one row per top folder. Then only the
-//     listed folders have a case, and the folder name is matched exactly;
+//     listed folders have a case, and the folder name is matched exactly
+//     after Unicode NFC normalization, so a ZIP tool that stores names
+//     decomposed still matches the list;
 //   - a case's files belong to the canonical matter matters:<MyCase ID>, the
 //     id a cases upload stages and the stored matter mapping keys on. No
 //     matter is matched by title;
@@ -47,20 +50,28 @@ import (
 //     and its files join it by MyCase ID in the same upload. A case with files
 //     but no row is staged by MyCase ID only. Without cases.csv, a case gets
 //     its name and practice area from a cases upload of the same dataset;
-//   - the last path segment is the file name and becomes the display name.
+//   - the last path segment is the file name and becomes the display name, in
+//     Unicode NFC.
 //     Folders below the case folder are not recreated: the file is filed at
 //     the root of the matter its case maps to;
 //   - a file outside any usable case folder stays in the archive with its
 //     matter marked unknown, so the file step reports it and files the rest.
 //     A path that is absolute, climbs with "..", uses a backslash, has an
-//     empty or control-character segment, or repeats another path, an invalid
-//     folder list, or an unreadable member refuses the whole bundle.
+//     empty or control-character segment, or names the same source file as
+//     another member, an invalid folder list, or an unreadable member refuses
+//     the whole bundle.
 //
 // Bytes are copied unchanged, stored uncompressed, and hashed. The bundle has
 // no MyCase document id, version history, media type, or save time, and none
-// is invented. A file's canonical id is "doc-" and the SHA-256 of its member
-// path, so the same path in a later bundle names the same source file and a
-// retry replays it; its one version is "ver-" and the same digest. media_type
+// is invented. A file's canonical id is "doc-" and the SHA-256 of its source
+// identity: the resolved MyCase case ID and the file's path below that case's
+// folder, in Unicode NFC. The case folder's own name is not part of it, so a
+// case downloaded once into a folder named by MyCase ID and once into a
+// folder named by title, or split across bundles, names each file the same
+// way and a later upload replays it; the same relative path under two
+// different cases names two files. A file with no usable case is keyed by its
+// whole path in a separate namespace. Two members of one bundle with the same
+// identity refuse the bundle. Its one version is "ver-" and the same digest. media_type
 // follows the extension rule the file service uses for an ordinary upload.
 // saved_at is the archive's created_at, the conversion time, not a MyCase
 // save time.
@@ -177,13 +188,14 @@ func PreviewDocumentsBundle(ctx context.Context, input io.ReaderAt, size, limit 
 			report.Gaps = append(report.Gaps, Gap{Code: gapBundleLayout, Area: areaDocuments, Row: row})
 			continue
 		}
-		if _, dup := seen[member.Name]; dup {
+		caseID := bundleCase(segments, folders, listed)
+		key := bundleDocumentKey(caseID, segments)
+		if _, dup := seen[key]; dup {
 			report.Gaps = append(report.Gaps, Gap{Code: gapBundleDuplicate, Area: areaDocuments, Row: row})
 			continue
 		}
-		seen[member.Name] = struct{}{}
-		caseID := bundleCase(segments, folders, listed)
-		name := segments[len(segments)-one]
+		seen[key] = struct{}{}
+		name := norm.NFC.String(segments[len(segments)-one])
 		if strings.TrimSpace(name) == "" || len(name) > maxBundleName {
 			name = ""
 		}
@@ -192,9 +204,7 @@ func PreviewDocumentsBundle(ctx context.Context, input io.ReaderAt, size, limit 
 			return nil, Report{}, err
 		}
 		remaining -= int64(len(body))
-		pathSum := sha256.Sum256([]byte(member.Name))
 		bodySum := sha256.Sum256(body)
-		key := hex.EncodeToString(pathSum[:])
 		entries = append(entries, bundleEntry{
 			fileID: bundleFilePrefix + key, versionID: bundleVersionPref + key, caseID: caseID, name: name,
 			media: bundleMedia(name), sum: hex.EncodeToString(bodySum[:]), body: body,
@@ -337,15 +347,32 @@ func bundleSegments(name string) ([]string, bool) {
 	return segments, true
 }
 
+// bundleDocumentKey is the hex SHA-256 of one file's source identity. A file
+// in a case is keyed by its MyCase case ID and its path below the case
+// folder; the case folder's name is not part of the key, so a folder named by
+// title and one named by ID give the same key for the same case. A file with
+// no case is keyed by its whole path. The path is in Unicode NFC, and the
+// parts are joined with NUL, which no member path or case ID carries, under
+// different prefixes so the two kinds of key never meet.
+func bundleDocumentKey(caseID string, segments []string) string {
+	identity := "unfiled\x00" + norm.NFC.String(strings.Join(segments, "/"))
+	if caseID != "" {
+		identity = "case\x00" + caseID + "\x00" + norm.NFC.String(strings.Join(segments[one:], "/"))
+	}
+	sum := sha256.Sum256([]byte(identity))
+	return hex.EncodeToString(sum[:])
+}
+
 // bundleCase returns the MyCase ID for a file's top folder, or "" when the
 // file has no usable case: it sits at the bundle root, its folder is not on
 // the folder list, or, without a list, the folder name is not a usable ID.
+// A listed folder is matched in Unicode NFC.
 func bundleCase(segments []string, folders map[string]string, listed bool) string {
 	if len(segments) < one+one {
 		return ""
 	}
 	if listed {
-		return folders[segments[0]]
+		return folders[norm.NFC.String(segments[0])]
 	}
 	if bundleCaseID(segments[0]) {
 		return segments[0]
@@ -397,7 +424,7 @@ func readFolderList(reader *zip.Reader, remaining *int64) (map[string]string, bo
 		if len(row) != one+one {
 			return nil, true, nil
 		}
-		id, folder := row[0], row[one]
+		id, folder := row[0], norm.NFC.String(row[one])
 		if _, dup := folders[folder]; dup || !bundleCaseID(id) {
 			return nil, true, nil
 		}
@@ -510,7 +537,7 @@ const bundleReadme = `Partial archive from a Togavsu MyCase documents bundle.
 The archive format identifier is togavsu-portable-data. It is not a claim that the source system is Togavsu.
 The bundle is Togavsu's layout for MyCase document downloads, not a native MyCase format: each file is <MyCase case ID>/<file name>, and folders between them are not kept.
 A canonical matter id is matters, a colon, and the MyCase ID. When the bundle carries MyCase's cases export as cases.csv at its root, a case's title is its Case/Matter Name and its practice_area is its Practice Area text, a source label. Other cases carry only the id. The client reference is withheld with reason source_client_unavailable, and no party is staged.
-Each file has one version with the bundle member's exact bytes. The file id is doc- and the SHA-256 of the member path. No MyCase document id, version history, or save time is in the bundle; saved_at is when this archive was made. media_type follows the file extension.
+Each file has one version with the bundle member's exact bytes. The file id is doc- and the SHA-256 of its MyCase case ID and its path below the case folder, so the folder's own name does not change it; a file with no case is keyed by its whole path. No MyCase document id, version history, or save time is in the bundle; saved_at is when this archive was made. media_type follows the file extension.
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 Completeness is partial. This archive does not post or approve domain records.
 `

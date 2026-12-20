@@ -1,6 +1,6 @@
 {{define "portable_import.html"}}{{template "shell-top" .}}{{with .Page}}
 <p class="hint"><a href="/admin?tab=migration">Migration import</a></p>
-<p class="muted">Stage one portable archive and review its status. For a staged upload you can save independent source evidence, record your review, and confirm it. Eligible new contacts can be approved explicitly. Approval does not write firm records. Commit is a separate action for a stored contact approval.</p>
+<p class="muted">Stage one portable archive and review its status. For a staged upload you can save independent source evidence, record your review, and confirm it. Eligible new contacts can be approved explicitly. Approval does not write firm records. Commit is a separate action for a stored contact approval. Once source evidence is confirmed, Create matters and import files writes the upload's matters and files in one step.</p>
 
 {{if .Unavailable}}
 <section class="card" aria-labelledby="review-missing"><h2 id="review-missing">Review</h2>
@@ -30,7 +30,7 @@
 {{if .UnsupportedTypes}}<p>The manifest declares a data type this review does not support. Check that the source exporter targets Togavsu’s core portable archive format.</p>{{end}}
 </div>{{end}}
 <p>If you need to correct an export, ask the source export administrator to validate the export, correct any errors in the source system, and generate a fresh archive to stage here.</p>
-{{if .ContactCommit}}<p>Reload and cancel do not write firm records.</p>{{else}}<p>Commit is not available. This screen does not write firm records.</p>{{end}}
+{{if .ContactCommit}}<p>Reload and cancel do not write firm records.</p>{{else if .FilesImport}}<p>Commit is not available for contacts. Reload or cancel does not write firm records. Create matters and import files, under Migration files, writes matters and files.</p>{{else}}<p>Commit is not available. This screen does not write firm records.</p>{{end}}
 <form method="post" action="/admin/portable-import/{{.Job}}/reload" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Reload</button></form>
 <form method="post" action="/admin/portable-import/{{.Job}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Cancel review</button></form>
 </section>
@@ -112,7 +112,7 @@
 <table>
 <thead><tr><th scope="col">Source file</th><th scope="col">Source matter</th><th scope="col">Reason</th></tr></thead>
 <tbody>
-{{range .NotPlaced}}<tr><td><code>{{.SourceFileID}}</code></td><td>{{if .SourceMatterID}}<code>{{.SourceMatterID}}</code>{{end}}</td><td>{{if eq .Reason "unmapped_matter"}}Its source matter has no mapped matter in Togavsu.{{else if eq .Reason "mapping_conflict"}}Its source matter maps to more than one matter.{{else if eq .Reason "no_matter"}}It is not filed on a matter.{{else if eq .Reason "unknown_matter"}}Its folder in the bundle is not a known MyCase case.{{else if eq .Reason "contact_file"}}It is filed on a contact.{{else if eq .Reason "held"}}The archive withholds or contradicts it.{{else if eq .Reason "name_unavailable"}}The archive has no usable file name.{{else if eq .Reason "conflict"}}A different file was already placed for it.{{else if eq .Reason "forbidden"}}You cannot add files to its matter.{{else}}It could not be stored. Run the import again to retry.{{end}}</td></tr>{{end}}
+{{range .NotPlaced}}<tr><td><code>{{.SourceFileID}}</code></td><td>{{if .SourceMatterID}}<code>{{.SourceMatterID}}</code>{{end}}</td><td>{{if eq .Reason "unmapped_matter"}}Its source matter has no mapped matter in Togavsu.{{else if eq .Reason "mapping_conflict"}}Its source matter maps to more than one matter.{{else if eq .Reason "no_matter"}}It is not filed on a matter.{{else if eq .Reason "unknown_matter"}}Its folder in the bundle is not a known MyCase case.{{else if eq .Reason "contact_file"}}It is filed on a contact.{{else if eq .Reason "held"}}The archive withholds or contradicts it.{{else if eq .Reason "name_unavailable"}}The archive has no usable file name.{{else if eq .Reason "conflict"}}A different file was already placed for it.{{else if eq .Reason "forbidden"}}You cannot add files to its matter.{{else if eq .Reason "link_refused"}}The matter link you asked for in this run was not saved, so the file was not placed.{{else}}It could not be stored. Run the import again to retry.{{end}}</td></tr>{{end}}
 </tbody>
 </table>
 {{end}}
