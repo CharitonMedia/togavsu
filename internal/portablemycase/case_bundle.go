@@ -2,6 +2,7 @@ package portablemycase
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/csv"
 	"errors"
@@ -19,6 +20,11 @@ const (
 	caseFoldersMember   = "togavsu-case-folders.csv"
 	myCaseBundleMembers = 1 << 16
 	maxNativeCaseID     = 1<<8 - 1 // Maximum case ID length in bytes.
+	// maxCaseCSVRecord bounds one logical CSV record, including embedded
+	// newlines inside a quoted field, before encoding/csv allocates fields.
+	// It matches the repository's fixed 1 MiB record ceiling.
+	maxCaseCSVRecord = 1 << 20
+	maxCaseCSVFields = 1 << 8
 )
 
 // CaseDocument is an original from one exported case folder. RelativePath is
@@ -49,6 +55,9 @@ type CaseBundle struct {
 // for folders exported under case titles; a folder the list does not mention
 // stands for its own exact case ID. Nothing is extracted to disk.
 func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int64) (CaseBundle, error) {
+	if err := ctx.Err(); err != nil {
+		return CaseBundle{}, err
+	}
 	reader, err := zip.NewReader(input, size)
 	if err != nil || len(reader.File) > myCaseBundleMembers {
 		return CaseBundle{}, errors.New("invalid MyCase ZIP")
@@ -100,7 +109,7 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 			return CaseBundle{}, err
 		}
 	}
-	folders, err := caseFolderIDs(list)
+	folders, err := caseFolderIDs(ctx, list)
 	if err != nil {
 		return CaseBundle{}, err
 	}
@@ -147,23 +156,32 @@ func readCaseMember(member *zip.File, limit int64) ([]byte, error) {
 	return body, nil
 }
 
-func caseFolderIDs(body []byte) (map[string]string, error) {
+func caseFolderIDs(ctx context.Context, body []byte) (map[string]string, error) {
 	if body == nil {
 		return nil, nil
 	}
-	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(body), "\ufeff")))
+	if err := checkCaseCSVRecords(ctx, body); err != nil {
+		return nil, err
+	}
+	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte("\ufeff"))))
 	header, err := reader.Read()
 	if err != nil || !slices.Equal(header, []string{"MyCase ID", "Folder"}) {
 		return nil, errors.New("invalid MyCase case folder list")
 	}
 	out := make(map[string]string)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		row, err := reader.Read()
 		if err == io.EOF {
 			return out, nil
 		}
 		if err != nil {
 			return nil, errors.New("invalid MyCase case folder list")
+		}
+		if len(out) >= myCaseBundleMembers {
+			return nil, errors.New("MyCase case folder list exceeds row limit")
 		}
 		// The header is fixed at two columns, so Folder is the row's last field.
 		id, folder := row[0], row[len(row)-1]
@@ -179,11 +197,68 @@ func validNativeCaseID(id string) bool {
 		utf8.ValidString(id) && !strings.ContainsFunc(id, unicode.IsControl)
 }
 
+// checkCaseCSVRecords bounds each logical CSV record before encoding/csv can
+// allocate a field or field slice from an unbounded record. It tracks quoted
+// fields so a valid embedded newline remains part of the same record.
+func checkCaseCSVRecords(ctx context.Context, body []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	body = bytes.TrimPrefix(body, []byte("\ufeff"))
+	var recordBytes, separators int
+	var quoted, closingQuote bool
+	atFieldStart := true
+	for i, c := range body {
+		const cancellationInterval = 1 << 12
+		if i&(cancellationInterval-1) == int(0) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		recordBytes++
+		if recordBytes > maxCaseCSVRecord {
+			return errors.New("MyCase CSV record exceeds size limit")
+		}
+		if quoted {
+			if c == '"' {
+				closingQuote = !closingQuote
+			} else if closingQuote {
+				quoted = false
+				closingQuote = false
+			} else {
+				continue
+			}
+		}
+		switch c {
+		case '"':
+			if atFieldStart {
+				quoted = true
+				atFieldStart = false
+			}
+		case ',':
+			separators++
+			if separators >= maxCaseCSVFields {
+				return errors.New("MyCase CSV record exceeds column limit")
+			}
+			atFieldStart = true
+		case '\n':
+			recordBytes, separators = 0, 0
+			atFieldStart = true
+		default:
+			atFieldStart = false
+		}
+	}
+	return ctx.Err()
+}
+
 func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
+	if err := checkCaseCSVRecords(ctx, body); err != nil {
+		return nil, err
+	}
 	if !utf8.Valid(body) {
 		return nil, errors.New("MyCase cases.csv must use UTF-8")
 	}
-	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(body), "\ufeff")))
+	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte("\ufeff"))))
 	headers, err := reader.Read()
 	if err != nil {
 		return nil, errors.New("invalid MyCase cases.csv")

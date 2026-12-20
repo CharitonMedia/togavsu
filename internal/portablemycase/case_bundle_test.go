@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -160,6 +162,70 @@ func TestReadCaseBundleRejectsRepeatedOpenDateColumn(t *testing.T) {
 	})
 	_, err := ReadCaseBundle(context.Background(), archive, archive.Size(), 1<<20)
 	if err == nil || !strings.Contains(err.Error(), "repeats a matter column") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// A quoted field may contain a newline. The record bound must measure the
+// whole logical record, not split it at that embedded newline.
+func TestReadCaseBundleKeepsQuotedEmbeddedNewline(t *testing.T) {
+	archive := caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n" +
+			"7001,\"Synthetic\nEstate\",Probate\n" +
+			"7002,Synthetic Trust,Trusts\n"},
+	})
+	bundle := readBundle(t, archive)
+	if len(bundle.Cases) != 2 || bundle.Cases[0].Title != "Synthetic\nEstate" || bundle.Cases[1].ID != "7002" {
+		t.Fatalf("cases %+v", bundle.Cases)
+	}
+}
+
+// The record bound rejects one oversized quoted record even when its extra
+// bytes are spread across several physical lines.
+func TestReadCaseBundleRejectsOversizedQuotedRecord(t *testing.T) {
+	half := maxCaseCSVRecord/2 + 16
+	body := "MyCase ID,Case/Matter Name\n7001,\"" +
+		strings.Repeat("x", half) + "\n" + strings.Repeat("y", half) + "\",Probate\n"
+	archive := caseZip(t, [][2]string{{"cases.csv", body}})
+	_, err := ReadCaseBundle(context.Background(), archive, archive.Size(), 2<<20)
+	if err == nil || !strings.Contains(err.Error(), "record exceeds size limit") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestReadCaseBundleRejectsTooManyColumns(t *testing.T) {
+	body := "MyCase ID,Case/Matter Name" + strings.Repeat(",", maxCaseCSVFields) + "\n"
+	archive := caseZip(t, [][2]string{{"cases.csv", body}})
+	_, err := ReadCaseBundle(context.Background(), archive, archive.Size(), 1<<20)
+	if err == nil || !strings.Contains(err.Error(), "record exceeds column limit") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// The folder mapping retains no more rows than the bundle's member ceiling.
+func TestReadCaseBundleCapsFolderRows(t *testing.T) {
+	var rows strings.Builder
+	rows.WriteString("MyCase ID,Folder\n")
+	for i := range myCaseBundleMembers + 1 {
+		rows.WriteString("7001,F")
+		rows.WriteString(strconv.Itoa(i))
+		rows.WriteString("\n")
+	}
+	archive := caseZip(t, [][2]string{{"togavsu-case-folders.csv", rows.String()}})
+	_, err := ReadCaseBundle(context.Background(), archive, archive.Size(), 1<<20)
+	if err == nil || !strings.Contains(err.Error(), "folder list exceeds row limit") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestReadCaseBundleHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	archive := caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name\n7001,Synthetic Estate\n"},
+	})
+	_, err := ReadCaseBundle(ctx, archive, archive.Size(), 1<<20)
+	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
 	}
 }

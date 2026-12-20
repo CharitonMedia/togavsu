@@ -123,6 +123,102 @@ func TestDirectMyCaseImportRefusesUnsettledIdentity(t *testing.T) {
 	}
 }
 
+// The matter's live attributes are mutable; the comparison uses the source
+// facts frozen with the mapping at creation. A matter renamed in Togavsu
+// still matches the case that created it.
+func TestDirectMyCaseImportComparesFrozenSourceFacts(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-frozen-facts"
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 1.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+	var title, area, opened string
+	if err := d.app.Pool.QueryRow(`SELECT source_title, source_practice_area, source_opened_on FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&title, &area, &opened); err != nil {
+		t.Fatal(err)
+	}
+	if title != "Synthetic Estate" || area != "Probate" || opened != "" {
+		t.Fatalf("frozen facts %q %q %q: the mapping did not freeze the source facts", title, area, opened)
+	}
+	if _, err := d.app.Pool.Exec(`UPDATE core.matters SET name = 'Renamed locally' WHERE id = $1`, matter); err != nil {
+		t.Fatal(err)
+	}
+	again := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+	})
+	if again.code != http.StatusOK || !strings.Contains(again.body, "Existing matters reused: 1.") ||
+		strings.Contains(again.body, "case details differ") {
+		t.Fatalf("renamed matter re-import: %d %s %s", again.code, again.loc, again.body)
+	}
+}
+
+// A mapping created before the source-fact freeze, or carried over without
+// the frozen columns, has empty frozen facts: the comparison skips them and
+// the row reuses its matter instead of falsely conflicting.
+func TestDirectMyCaseImportOldRowsSkipUnfrozenFacts(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-unfrozen"
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 1.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	if _, err := d.app.Pool.Exec(`UPDATE core.mycase_matter_mapping
+		SET source_title = '', source_practice_area = '', source_opened_on = ''
+		WHERE dataset_id = $1 AND case_id = '7001'`, dataset); err != nil {
+		t.Fatal(err)
+	}
+	again := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Different Name,Family\n"},
+	})
+	if again.code != http.StatusOK || !strings.Contains(again.body, "Existing matters reused: 1.") ||
+		strings.Contains(again.body, "case details differ") {
+		t.Fatalf("unfrozen row re-import: %d %s %s", again.code, again.loc, again.body)
+	}
+}
+
+// Two originals with the same content: both are filed, and the duplicate-
+// content warning is an issue on the result, not a skip or an error. A
+// warning does not change the counts.
+func TestDirectMyCaseImportSurfacesDuplicateContentWarnings(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-duplicate-content"
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+		{"7001/Letter.txt", "shared synthetic content"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Documents filed: 1.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+	var firstFile string
+	if err := d.app.Pool.QueryRow(`SELECT file_id FROM core.portable_document_provenance
+		WHERE matter_id = $1 AND display_name = 'Letter.txt'`, matter).Scan(&firstFile); err != nil {
+		t.Fatal(err)
+	}
+	again := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"7001/Copy.txt", "shared synthetic content"},
+	})
+	if again.code != http.StatusOK || !strings.Contains(again.body, "Documents filed: 1.") ||
+		strings.Contains(again.body, "Skipped: 1.") || !strings.Contains(again.body, "Copy.txt") ||
+		!strings.Contains(again.body, firstFile) {
+		t.Fatalf("duplicate import: %d %s %s", again.code, again.loc, again.body)
+	}
+	if d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 2 {
+		t.Fatal("the duplicate-content copy must be filed, not skipped")
+	}
+}
+
 func postMyCaseBundle(t *testing.T, d *docs, dataset string, members [][2]string) resp {
 	t.Helper()
 	var archive bytes.Buffer

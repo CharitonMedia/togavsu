@@ -34,8 +34,14 @@ func (h *Handler) myCasePage(w http.ResponseWriter, r *http.Request, p domain.Pr
 	if h.MyCaseImport == nil {
 		return "", "", nil, domain.NotFound("MyCase import is unavailable")
 	}
-	if r.Method == http.MethodGet {
+	// ServeMux's GET pattern also matches HEAD. Both render the form.
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return templateName, title, (*MyCaseResult)(nil), nil
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, HEAD, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return "", "", nil, nil
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, PortableReviewUploadBytes)
 	result, err := h.MyCaseImport(r, p)

@@ -98,6 +98,12 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			result.FilesAlreadyFiled++
 		default:
 			result.FilesFiled++
+			// A filed original can still carry a warning: identical content
+			// already filed on this matter. The file counts as filed; the
+			// warning is an issue for the operator, not a failure.
+			for _, warning := range saved.File.Warnings {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: myCaseWarningReason(warning)})
+			}
 		}
 	}
 	return result, nil
@@ -107,10 +113,13 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 	mappings := make(map[string]domain.ID)
 	err := app.Store.Transact(ctx, app.Practice, func(ctx context.Context, service *practice.Service) error {
 		db := audit.Conn(ctx, app.Pool)
-		rows, err := db.QueryContext(ctx, `SELECT link.case_id, link.matter_id, matter.name, area.name, matter.opened_on
+		// The comparison uses the source facts frozen with the mapping when it
+		// was created, not the matter's mutable attributes: a matter renamed in
+		// Togavsu still matches the case that created it. An empty frozen fact
+		// (a mapping created before the freeze, or a carry-over row that does
+		// not carry the columns) is not compared.
+		rows, err := db.QueryContext(ctx, `SELECT link.case_id, link.matter_id, link.source_title, link.source_practice_area, link.source_opened_on
 			FROM core.mycase_matter_mapping link
-			JOIN core.matters matter ON matter.id = link.matter_id
-			JOIN core.practice_areas area ON area.id = matter.practice_area_id
 			WHERE link.dataset_id = $1`, dataset)
 		if err != nil {
 			return err
@@ -147,8 +156,11 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 		}
 		for _, c := range cases {
 			if linked, exists := linkedCases[c.ID]; exists {
-				if (c.Title != "" && c.Title != linked.Title) || (c.PracticeArea != "" && c.PracticeArea != linked.PracticeArea) ||
-					(c.OpenDate != "" && c.OpenDate != linked.OpenDate) {
+				// A fact only conflicts when the bundle supplies one and the
+				// mapping froze one; an empty side is not a comparison.
+				if (c.Title != "" && linked.Title != "" && c.Title != linked.Title) ||
+					(c.PracticeArea != "" && linked.PracticeArea != "" && c.PracticeArea != linked.PracticeArea) ||
+					(c.OpenDate != "" && linked.OpenDate != "" && c.OpenDate != linked.OpenDate) {
 					delete(mappings, c.ID)
 					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case details differ from the linked matter. Check the dataset and case ID before importing its documents."})
 					continue
@@ -168,8 +180,8 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			if err != nil {
 				return err
 			}
-			if _, err := db.ExecContext(ctx, `INSERT INTO core.mycase_matter_mapping (dataset_id, case_id, matter_id)
-				VALUES ($1, $2, $3)`, dataset, c.ID, matter.ID); err != nil {
+			if _, err := db.ExecContext(ctx, `INSERT INTO core.mycase_matter_mapping (dataset_id, case_id, matter_id, source_title, source_practice_area, source_opened_on)
+				VALUES ($1, $2, $3, $4, $5, $6)`, dataset, c.ID, matter.ID, c.Title, c.PracticeArea, c.OpenDate); err != nil {
 				return err
 			}
 			if _, err := app.Audit.Record(ctx, p, audit.Change{
@@ -189,4 +201,14 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 func myCaseDigest(body []byte) string {
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
+}
+
+// myCaseWarningReason turns one file-service warning into the issue text the
+// import screen shows. The duplicate-content warning names the file that
+// already holds the same bytes; any other warning is shown as it arrives.
+func myCaseWarningReason(warning string) string {
+	if rest, ok := strings.CutPrefix(warning, "duplicate_sha256:"); ok {
+		return "The same content is already filed on this matter as file " + rest + "."
+	}
+	return warning
 }
