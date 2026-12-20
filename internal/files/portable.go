@@ -41,6 +41,9 @@ type PortableOriginal struct {
 	SourceFileID    string
 	SourceVersionID string
 	ArchiveSHA256   string
+	// MyCaseBundle reuses an original from the same case folder across
+	// split uploads and seals it before it reaches the storage backend.
+	MyCaseBundle bool
 }
 
 // PortableImported is the destination file for one source original.
@@ -128,7 +131,7 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	}()
 	view, err := s.create(ctx, p, NewFile{
 		Name: in.Name, MatterID: in.MatterID, FolderID: in.FolderID,
-		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm",
+		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm", seal: in.MyCaseBundle,
 	}, r, in.Size, in.SHA256, func(ctx context.Context, f fileRow, v domain.FileVersion) error {
 		if v.Number != int(zero)+1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
 			return ErrPortableConflict
@@ -180,6 +183,9 @@ func portableActor(p domain.Principal) error {
 }
 
 func validPortableOriginal(in PortableOriginal) error {
+	if in.MyCaseBundle && in.SourceSystem != "mycase" {
+		return domain.Invalid("source", "the bundle must be a MyCase export")
+	}
 	if in.MatterID == "" {
 		return domain.Invalid("matter_id", "a portable original needs a matter")
 	}
@@ -272,7 +278,7 @@ type storedOriginal struct {
 func samePortableOriginal(row storedOriginal, in PortableOriginal) bool {
 	return row.SHA == in.SHA256 && row.Size == in.Size && row.Media == in.MediaType &&
 		row.Matter == string(in.MatterID) && row.Folder == string(in.FolderID) && row.Name == in.Name &&
-		row.Archive == in.ArchiveSHA256 && row.SourceVersion == in.SourceVersionID && row.FileID != "" && row.VersionID != ""
+		(row.Archive == in.ArchiveSHA256 || in.MyCaseBundle) && row.SourceVersion == in.SourceVersionID && row.FileID != "" && row.VersionID != ""
 }
 
 func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal) (storedOriginal, bool, error) {

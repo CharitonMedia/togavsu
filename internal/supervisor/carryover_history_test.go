@@ -1,6 +1,8 @@
 package supervisor
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"testing"
 )
@@ -223,6 +225,86 @@ func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
 				t.Fatalf("force could carry %s across a conflicting %s reservation", items[i].item.Table, table)
 			}
 		}
+	}
+}
+
+func TestCarryImportedMatterIncludesItsMappingAndRefusesAConflictingReservation(t *testing.T) {
+	const table = "core.mycase_matter_mapping"
+	saved := CarryData{
+		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, carryPR,
+			"matter\tm1\t{\"ID\":\"m1\"}\t\\N", "matter\tm2\t{\"ID\":\"m2\"}\t\\N"),
+		"core.matters": carryTable("core.matters", []string{"id"}, []string{"id"}, "m1", "m2"),
+		table: carryTable(table, []string{"dataset_id", "case_id"},
+			[]string{"dataset_id", "case_id", "matter_id"},
+			"dataset\tcase-1\tm1", "dataset\tcase-2\tm2"),
+	}
+	items := CarryDiff(saved, CarryData{})
+	evals := make([]carryEval, len(items))
+	var matter, mapping *carryEval
+	for i, item := range items {
+		e := &evals[i]
+		*e = carryEval{item: item, base: CarryPending, status: CarryPending}
+		if item.Table == "core.practice_records" && item.RecordID == "m1" {
+			matter = e
+		}
+		if item.Table == table && carryHistoryOf(item) == "m1" {
+			mapping = e
+		}
+	}
+	if matter == nil || mapping == nil || !mapping.item.History || !mapping.item.Mirror {
+		t.Fatal("fixture did not pair the matter with a mapping mirror")
+	}
+	seen := map[string]bool{matter.item.Key: true}
+	with := carryHistoryWith(evals, []*carryEval{matter}, nil, seen, nil, nil, false, false)
+	if len(with) != 2 || !seen[mapping.item.Key] {
+		t.Fatalf("selecting the matter must include its projection and mapping only: %+v", with)
+	}
+	mapping.base, mapping.status = CarryConflict, CarryConflict
+	protectPortableImportReservations(evals)
+	if carryReady(mapping, true) || carryReady(matter, true) {
+		t.Fatal("force could bring back a matter with a conflicting source reservation")
+	}
+}
+
+func TestCarryImportedMyCaseFileIncludesItsDatasetMapping(t *testing.T) {
+	const dataset = "synthetic mycase dataset"
+	sum := sha256.Sum256([]byte(dataset))
+	digest := hex.EncodeToString(sum[:])
+	mapping := func(key, datasetLabel, caseID, matterID string) carryEval {
+		return carryEval{item: CarryItem{Key: key, Table: "core.mycase_matter_mapping", History: true, Mirror: true,
+			Op: CarryAdded, KeyColumns: []string{"dataset_id", "case_id"},
+			SavedColumns: []string{"dataset_id", "case_id", "matter_id"},
+			Saved:        []string{datasetLabel, caseID, matterID}}, base: CarryPending, status: CarryPending}
+	}
+	for _, tc := range []struct {
+		name, system string
+		wantMapping  bool
+	}{
+		{"mycase", "mycase", true},
+		{"other system", "other", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			evals := []carryEval{
+				{item: CarryItem{Key: "file", Table: "core.files", RecordID: "file-1", Op: CarryAdded}, base: CarryPending, status: CarryPending},
+				{item: CarryItem{Key: "file-receipt", Table: "core.portable_document_provenance", History: true, Mirror: true,
+					Op: CarryAdded, SavedColumns: []string{"file_id", "source_system", "dataset_id", "matter_id"},
+					Saved: []string{"file-1", tc.system, digest, "m1"}}, base: CarryPending, status: CarryPending},
+				mapping("matter-link", dataset, "case-1", "m1"),
+				mapping("other-dataset", "unrelated mycase dataset", "case-2", "m1"),
+			}
+			seen := map[string]bool{"file": true}
+			with := carryHistoryWith(evals, []*carryEval{&evals[0]}, nil, seen, nil, nil, false, false)
+			if !seen["file-receipt"] || seen["other-dataset"] {
+				t.Fatalf("the file must carry only its own dataset's matter link: %+v", with)
+			}
+			if tc.wantMapping {
+				if len(with) != 2 || !seen["matter-link"] {
+					t.Fatalf("the file must carry its original dataset's matter link: %+v", with)
+				}
+			} else if seen["matter-link"] || len(with) != 1 {
+				t.Fatalf("another source system must not select a MyCase matter mapping: %+v", with)
+			}
+		})
 	}
 }
 

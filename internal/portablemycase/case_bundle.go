@@ -1,0 +1,364 @@
+package portablemycase
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/csv"
+	"errors"
+	"io"
+	"path"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	caseExportMember    = "cases.csv"
+	caseFoldersMember   = "togavsu-case-folders.csv"
+	myCaseBundleMembers = 1 << 16
+	maxNativeCaseID     = 1<<8 - 1 // Maximum case ID length in bytes.
+	// maxCaseCSVRecord bounds one logical CSV record, including embedded
+	// newlines inside a quoted field, before encoding/csv allocates fields.
+	// It matches the repository's fixed 1 MiB record ceiling.
+	maxCaseCSVRecord = 1 << 20
+	maxCaseCSVFields = 1 << 8
+)
+
+// CaseDocument is an original from one exported case folder. RelativePath is
+// the path below that folder and remains stable when the top folder is renamed.
+type CaseDocument struct {
+	CaseID       string
+	RelativePath string
+	Body         []byte
+}
+
+type CaseRow struct {
+	ID           string
+	Title        string
+	PracticeArea string
+	// OpenDate is the native Open Date cell, kept only when the cell already
+	// is the YYYY-MM-DD date the normal matter input accepts.
+	OpenDate string
+	// OpenDateRejected keeps a nonempty Open Date cell that is not that
+	// date, so the import reports the cell per case instead of silently
+	// dropping it and creating a matter with the import date. An absent
+	// cell leaves both fields empty.
+	OpenDateRejected string
+	// Closed is set only when the Case Closed cell verifies as TRUE in any
+	// letter case. An empty or FALSE cell leaves it false, and so does a
+	// cell the reader could not verify.
+	Closed bool
+	// ClosedRejected keeps a nonempty Case Closed cell that is neither TRUE
+	// nor FALSE, so the import reports the cell per case instead of guessing
+	// the case's lifecycle. An absent or verified cell leaves it empty.
+	ClosedRejected string
+	// ClosedDate keeps a nonempty Closed Date cell only when the cell
+	// already is the YYYY-MM-DD date the reader verifies.
+	ClosedDate string
+	// ClosedDateRejected keeps a nonempty Closed Date cell that is not that
+	// date, so the import reports the cell per case instead of silently
+	// dropping it. An absent cell leaves both fields empty.
+	ClosedDateRejected string
+}
+
+type CaseBundle struct {
+	Cases     []CaseRow
+	Documents []CaseDocument
+	Unmatched int
+}
+
+// ReadCaseBundle reads an export ZIP with optional cases.csv and document
+// folders named by MyCase case ID. A case-folder CSV can explicitly name IDs
+// for folders exported under case titles; a folder the list does not mention
+// stands for its own exact case ID. Nothing is extracted to disk.
+func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int64) (CaseBundle, error) {
+	if err := ctx.Err(); err != nil {
+		return CaseBundle{}, err
+	}
+	reader, err := zip.NewReader(input, size)
+	if err != nil || len(reader.File) > myCaseBundleMembers {
+		return CaseBundle{}, errors.New("invalid MyCase ZIP")
+	}
+	seen := make(map[string]bool, len(reader.File))
+	var cases, list []byte
+	type original struct {
+		name string
+		body []byte
+	}
+	var originals []original
+	remaining := maxDecoded
+	for _, member := range reader.File {
+		if err := ctx.Err(); err != nil {
+			return CaseBundle{}, err
+		}
+		name, directory := strings.CutSuffix(member.Name, "/")
+		if !safeCasePath(name) || seen[name] || directory != member.Mode().IsDir() {
+			return CaseBundle{}, errors.New("invalid or repeated MyCase ZIP path")
+		}
+		seen[name] = true
+		if directory {
+			if member.UncompressedSize64 != uint64(0) {
+				return CaseBundle{}, errors.New("MyCase ZIP directory contains data")
+			}
+			continue
+		}
+		if !member.Mode().IsRegular() || remaining < int64(0) || member.UncompressedSize64 > uint64(remaining) {
+			return CaseBundle{}, errors.New("invalid MyCase ZIP member or decoded size")
+		}
+		body, err := readCaseMember(member, remaining)
+		if err != nil {
+			return CaseBundle{}, err
+		}
+		remaining -= int64(len(body))
+		switch name {
+		case caseExportMember:
+			cases = body
+		case caseFoldersMember:
+			list = body
+		default:
+			originals = append(originals, original{name, body})
+		}
+	}
+	var bundle CaseBundle
+	if cases != nil {
+		bundle.Cases, err = readCaseRows(ctx, cases)
+		if err != nil {
+			return CaseBundle{}, err
+		}
+	}
+	folders, err := caseFolderIDs(ctx, list)
+	if err != nil {
+		return CaseBundle{}, err
+	}
+	casesWithPath := make(map[[2]string]bool)
+	for _, file := range originals {
+		folder, relative, ok := strings.Cut(file.name, "/")
+		caseID := folder
+		if mapped, listed := folders[folder]; listed {
+			caseID = mapped
+		}
+		if !ok || !validNativeCaseID(caseID) {
+			bundle.Unmatched++
+			continue
+		}
+		key := [2]string{caseID, relative}
+		if casesWithPath[key] {
+			return CaseBundle{}, errors.New("repeated MyCase document path")
+		}
+		casesWithPath[key] = true
+		bundle.Documents = append(bundle.Documents, CaseDocument{caseID, relative, file.body})
+	}
+	return bundle, nil
+}
+
+func safeCasePath(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.HasPrefix(name, "../") &&
+		!strings.HasPrefix(name, "/") && !strings.ContainsAny(name, "\\:") && path.Clean(name) == name &&
+		utf8.ValidString(name) && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+func readCaseMember(member *zip.File, limit int64) ([]byte, error) {
+	input, err := member.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer input.Close()
+	body, err := io.ReadAll(io.LimitReader(input, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if uint64(len(body)) != member.UncompressedSize64 {
+		return nil, errors.New("incorrect MyCase ZIP member size")
+	}
+	return body, nil
+}
+
+func caseFolderIDs(ctx context.Context, body []byte) (map[string]string, error) {
+	if body == nil {
+		return nil, nil
+	}
+	if err := checkCaseCSVRecords(ctx, body); err != nil {
+		return nil, err
+	}
+	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte("\ufeff"))))
+	header, err := reader.Read()
+	if err != nil || !slices.Equal(header, []string{"MyCase ID", "Folder"}) {
+		return nil, errors.New("invalid MyCase case folder list")
+	}
+	out := make(map[string]string)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		row, err := reader.Read()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, errors.New("invalid MyCase case folder list")
+		}
+		if len(out) >= myCaseBundleMembers {
+			return nil, errors.New("MyCase case folder list exceeds row limit")
+		}
+		// The header is fixed at two columns, so Folder is the row's last field.
+		id, folder := row[0], row[len(row)-1]
+		if !validNativeCaseID(id) || !safeCasePath(folder) || strings.Contains(folder, "/") || out[folder] != "" {
+			return nil, errors.New("invalid MyCase case folder list")
+		}
+		out[folder] = id
+	}
+}
+
+func validNativeCaseID(id string) bool {
+	return id != "" && len(id) <= maxNativeCaseID && id == strings.TrimSpace(id) &&
+		utf8.ValidString(id) && !strings.ContainsFunc(id, unicode.IsControl)
+}
+
+// checkCaseCSVRecords bounds each logical CSV record before encoding/csv can
+// allocate a field or field slice from an unbounded record. It tracks quoted
+// fields so a valid embedded newline remains part of the same record.
+func checkCaseCSVRecords(ctx context.Context, body []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	body = bytes.TrimPrefix(body, []byte("\ufeff"))
+	var recordBytes, separators int
+	var quoted, closingQuote bool
+	atFieldStart := true
+	for i, c := range body {
+		const cancellationInterval = 1 << 12
+		if i&(cancellationInterval-1) == int(0) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		recordBytes++
+		if recordBytes > maxCaseCSVRecord {
+			return errors.New("MyCase CSV record exceeds size limit")
+		}
+		if quoted {
+			if c == '"' {
+				closingQuote = !closingQuote
+			} else if closingQuote {
+				quoted = false
+				closingQuote = false
+			} else {
+				continue
+			}
+		}
+		switch c {
+		case '"':
+			if atFieldStart {
+				quoted = true
+				atFieldStart = false
+			}
+		case ',':
+			separators++
+			if separators >= maxCaseCSVFields {
+				return errors.New("MyCase CSV record exceeds column limit")
+			}
+			atFieldStart = true
+		case '\n':
+			recordBytes, separators = int(0), int(0)
+			atFieldStart = true
+		default:
+			atFieldStart = false
+		}
+	}
+	return ctx.Err()
+}
+
+func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
+	if err := checkCaseCSVRecords(ctx, body); err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(body) {
+		return nil, errors.New("MyCase cases.csv must use UTF-8")
+	}
+	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte("\ufeff"))))
+	headers, err := reader.Read()
+	if err != nil {
+		return nil, errors.New("invalid MyCase cases.csv")
+	}
+	idCol := slices.Index(headers, "MyCase ID")
+	if idCol < int(0) || slices.Contains(headers[idCol+1:], "MyCase ID") {
+		return nil, errors.New("cases.csv must have one MyCase ID column")
+	}
+	titleCol := slices.Index(headers, "Case/Matter Name")
+	areaCol := slices.Index(headers, "Practice Area")
+	openDateCol := slices.Index(headers, "Open Date")
+	closedCol := slices.Index(headers, "Case Closed")
+	closedDateCol := slices.Index(headers, "Closed Date")
+	if (titleCol >= int(0) && slices.Contains(headers[titleCol+1:], "Case/Matter Name")) ||
+		(areaCol >= int(0) && slices.Contains(headers[areaCol+1:], "Practice Area")) ||
+		(openDateCol >= int(0) && slices.Contains(headers[openDateCol+1:], "Open Date")) ||
+		(closedCol >= int(0) && slices.Contains(headers[closedCol+1:], "Case Closed")) ||
+		(closedDateCol >= int(0) && slices.Contains(headers[closedDateCol+1:], "Closed Date")) {
+		return nil, errors.New("cases.csv repeats a matter column")
+	}
+	var out []CaseRow
+	seen := make(map[string]bool)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		row, err := reader.Read()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, errors.New("invalid MyCase cases.csv row")
+		}
+		// The ID is used exactly as written; a padded or spaced ID fails
+		// validation instead of being silently repaired.
+		id := row[idCol]
+		if !validNativeCaseID(id) || seen[id] || len(out) >= myCaseBundleMembers {
+			return nil, errors.New("cases.csv contains a missing or repeated MyCase ID")
+		}
+		seen[id] = true
+		c := CaseRow{ID: id}
+		if titleCol >= int(0) {
+			c.Title = strings.TrimSpace(row[titleCol])
+		}
+		if areaCol >= int(0) {
+			c.PracticeArea = strings.TrimSpace(row[areaCol])
+		}
+		if openDateCol >= int(0) {
+			// The Open Date header is verified but the value encoding is not.
+			// Keep the cell only when it already is the YYYY-MM-DD date the
+			// normal matter input accepts; keep a rejected nonempty cell
+			// separately so the import can report it. Never reformat or guess
+			// another form.
+			if opened := strings.TrimSpace(row[openDateCol]); opened != "" {
+				if _, err := time.Parse("2006-01-02", opened); err == nil {
+					c.OpenDate = opened
+				} else {
+					c.OpenDateRejected = opened
+				}
+			}
+		}
+		if closedCol >= int(0) {
+			cell := strings.TrimSpace(row[closedCol])
+			c.Closed = strings.EqualFold(cell, "true")
+			if cell != "" && !c.Closed && !strings.EqualFold(cell, "false") {
+				c.ClosedRejected = cell
+			}
+		}
+		if closedDateCol >= int(0) {
+			// The Closed Date cell follows the Open Date rule: keep a plain
+			// YYYY-MM-DD date, keep a rejected nonempty cell separately, and
+			// never reformat or guess another form.
+			if closed := strings.TrimSpace(row[closedDateCol]); closed != "" {
+				if _, err := time.Parse("2006-01-02", closed); err == nil {
+					c.ClosedDate = closed
+				} else {
+					c.ClosedDateRejected = closed
+				}
+			}
+		}
+		out = append(out, c)
+	}
+}

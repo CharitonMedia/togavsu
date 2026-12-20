@@ -13,7 +13,19 @@ import (
 )
 
 // CreateMatter assigns the next matter number and writes the audit log.
-func (s *Service) CreateMatter(ctx context.Context, p domain.Principal, in MatterInput) (_ domain.Matter, err error) {
+func (s *Service) CreateMatter(ctx context.Context, p domain.Principal, in MatterInput) (domain.Matter, error) {
+	return s.createMatter(ctx, p, in, false)
+}
+
+// CreateImportedMatter keeps an unknown source opening date blank.
+func (s *Service) CreateImportedMatter(ctx context.Context, p domain.Principal, in MatterInput) (domain.Matter, error) {
+	if !p.HasRole(domain.RoleAdmin) {
+		return domain.Matter{}, domain.Forbidden("Only an administrator can import a matter.")
+	}
+	return s.createMatter(ctx, p, in, true)
+}
+
+func (s *Service) createMatter(ctx context.Context, p domain.Principal, in MatterInput, imported bool) (_ domain.Matter, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionWrite}); err != nil {
@@ -31,6 +43,9 @@ func (s *Service) CreateMatter(ctx context.Context, p domain.Principal, in Matte
 	row, err := s.prepareMatter(ctx, p, domain.Matter{}, in, true)
 	if err != nil {
 		return domain.Matter{}, err
+	}
+	if imported {
+		row.OpenedOn = in.OpenedOn
 	}
 	format := s.setting(ctx, "firm.matter_number_format", domain.MatterNumberFormat)
 	year := s.clock().Year()
@@ -246,7 +261,22 @@ func (s *Service) PreviewClose(ctx context.Context, p domain.Principal, id domai
 }
 
 // CloseMatter closes a matter. Unpaid invoices and leftover trust warn and do not block.
-func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain.ID, in CloseInput) (_ domain.Matter, _ CloseRecord, err error) {
+func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain.ID, in CloseInput) (domain.Matter, CloseRecord, error) {
+	return s.closeMatter(ctx, p, id, in, nil)
+}
+
+// CloseImportedMatter records a source closure, with an optional closing date.
+func (s *Service) CloseImportedMatter(ctx context.Context, p domain.Principal, id domain.ID, closedOn string) (domain.Matter, CloseRecord, error) {
+	if !p.HasRole(domain.RoleAdmin) {
+		return domain.Matter{}, CloseRecord{}, domain.Forbidden("Only an administrator can import a historical matter close.")
+	}
+	if !validDate(closedOn) {
+		return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "Use a source closing date in YYYY-MM-DD form.")
+	}
+	return s.closeMatter(ctx, p, id, CloseInput{Reason: "Imported MyCase closure"}, &closedOn)
+}
+
+func (s *Service) closeMatter(ctx context.Context, p domain.Principal, id domain.ID, in CloseInput, importedCloseOn *string) (_ domain.Matter, _ CloseRecord, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	if err := s.gateMatter(ctx, p, id, domain.ActionWrite); err != nil {
@@ -273,6 +303,12 @@ func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain
 		return domain.Matter{}, CloseRecord{}, err
 	}
 	closedOn := s.clock().Format("2006-01-02")
+	if importedCloseOn != nil {
+		closedOn = *importedCloseOn
+		if closedOn != "" && prev.OpenedOn != "" && closedOn < prev.OpenedOn {
+			return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "The closing date precedes the matter's opening date.")
+		}
+	}
 	next := prev
 	next.Status = StatusClosed
 	next.ClosedOn = closedOn

@@ -1,6 +1,7 @@
 package google_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -30,7 +31,15 @@ func TestWatchChannelNotificationsAndStop(t *testing.T) {
 	if !open.Expiration.After(start) {
 		t.Fatalf("expiration = %v", open.Expiration)
 	}
-	if strings.Contains(string(lastRequest(t, e.fake, "events.watch").Body), "ttl") {
+	var request struct {
+		TTL        json.RawMessage            `json:"ttl"`
+		Expiration json.RawMessage            `json:"expiration"`
+		Params     map[string]json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(lastRequest(t, e.fake, "events.watch").Body, &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.TTL != nil || request.Expiration != nil || request.Params["ttl"] != nil {
 		t.Fatal("client set a channel lifetime")
 	}
 	if _, err := e.c.Watch(ctx, firmCal, publicAt, ch); kindOf(t, err) != google.KindInvalid {

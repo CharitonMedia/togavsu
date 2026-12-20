@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -433,6 +434,12 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			if it.Op == CarryAdded && carryHasAll(it.SavedColumns, sourceKey) {
 				it.KeyColumns = sourceKey
 			}
+		case "core.mycase_matter_mapping":
+			it.History, it.Mirror = true, true
+			sourceKey := []string{"dataset_id", "case_id"}
+			if it.Op == CarryAdded && carryHasAll(it.SavedColumns, sourceKey) {
+				it.KeyColumns = sourceKey
+			}
 		case "core.portable_contact_duplicate", "core.portable_document_version_provenance":
 			it.History, it.Mirror = true, true
 		}
@@ -528,7 +535,8 @@ func portableContactReceipt(table string) bool {
 }
 
 func portableImportReservation(table string) bool {
-	return portableContactReceipt(table) || table == "core.portable_document_provenance" || table == "core.portable_document_version_provenance"
+	return portableContactReceipt(table) || table == "core.portable_document_provenance" ||
+		table == "core.portable_document_version_provenance" || table == "core.mycase_matter_mapping"
 }
 
 type carryRecordRef struct{ table, kind, id string }
@@ -538,6 +546,8 @@ func carryImportOwner(it CarryItem) (carryRecordRef, bool) {
 	switch it.Table {
 	case "core.contacts", "core.portable_contact_provenance", "core.portable_contact_duplicate":
 		ref.table, ref.kind = "core.practice_records", "contact"
+	case "core.mycase_matter_mapping":
+		ref.table, ref.kind = "core.practice_records", "matter"
 	case "core.portable_document_provenance":
 		ref.table = "core.files"
 	case "core.portable_document_version_provenance":
@@ -559,11 +569,11 @@ func carryRecordOf(it CarryItem) carryRecordRef {
 
 func portableImportRecord(it CarryItem) bool {
 	return it.Table == "core.files" || it.Table == "core.file_versions" ||
-		(it.Table == "core.practice_records" && it.Kind == "contact")
+		(it.Table == "core.practice_records" && (it.Kind == "contact" || it.Kind == "matter"))
 }
 
-// A saved source reservation is immutable. Force may replace a contact
-// edit, but it cannot redirect replay to another imported contact.
+// A saved source reservation is immutable. Force cannot redirect replay
+// to another imported record.
 func protectPortableImportReservations(evals []carryEval) {
 	blocked := make(map[string]bool)
 	for i := range evals {
@@ -965,16 +975,20 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	chosen = append(chosen, carryHistoryWith(evals, chosen, need, seen, skipped, skippedRecords, all, force)...)
 	records := make(map[carryRecordRef]bool)
 	for _, item := range chosen {
-		if portableImportRecord(item.item) && item.item.Op == CarryAdded {
-			records[carryRecordOf(item.item)] = true
+		ref := carryRecordOf(item.item)
+		changedMatter := ref.table == "core.practice_records" && ref.kind == "matter" && item.item.Op == CarryChanged
+		if portableImportRecord(item.item) && (item.item.Op == CarryAdded || changedMatter) {
+			records[ref] = true
 		}
 	}
+	fileMatterSources := carryFileMatterSources(evals, records)
 	for _, item := range evals {
 		if !portableImportReservation(item.item.Table) {
 			continue
 		}
 		owner, _ := carryImportOwner(item.item)
-		if records[owner] && item.status != CarryApplied && !seen[item.item.Key] {
+		needed := records[owner] || (item.item.Table == "core.mycase_matter_mapping" && fileMatterSources[carryMappingDestination(item.item)])
+		if needed && item.status != CarryApplied && !seen[item.item.Key] {
 			return CarryJob{}, &CarryRefusal{
 				Message: "An imported record and its import receipt must be brought back together.",
 				Items:   []string{item.item.Key},
@@ -1048,6 +1062,7 @@ func carryHistoryWith(evals []carryEval, chosen []*carryEval, need map[*carryEva
 			selectedOwners[carryRecordOf(e.item)] = true
 		}
 	}
+	fileMatterSources := carryFileMatterSources(evals, selectedOwners)
 	// held are the listed records that stay out of this job and were never brought
 	// back: skipped, left out, waiting, refused, in conflict without force, or held back
 	// for what they need. Their history and mirror rows stay out with them, so Bring
@@ -1085,7 +1100,8 @@ func carryHistoryWith(evals []carryEval, chosen []*carryEval, need map[*carryEva
 			continue
 		}
 		if owner, typed := carryImportOwner(e.item); typed {
-			if owner.id != "" && (selectedOwners[owner] || (all && !heldOwners[owner])) {
+			fileRequiresMapping := e.item.Table == "core.mycase_matter_mapping" && fileMatterSources[carryMappingDestination(e.item)]
+			if owner.id != "" && (selectedOwners[owner] || (all && !heldOwners[owner]) || (fileRequiresMapping && !heldOwners[owner])) {
 				out = append(out, e)
 				seen[e.item.Key] = true
 			}
@@ -1242,6 +1258,50 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 		}
 	}
 	return out
+}
+
+// The provenance records the original matter even if the file has moved.
+// MyCase file provenance uses the digest of the mapping table's dataset label.
+type carryMappingTarget struct{ dataset, matter string }
+
+const carryMyCaseSourceSystem = "mycase"
+
+func carryMyCaseDatasetDigest(dataset string) string {
+	sum := sha256.Sum256([]byte(dataset))
+	return hex.EncodeToString(sum[:])
+}
+
+func carryMappingDestination(it CarryItem) carryMappingTarget {
+	columns, row := it.SavedColumns, it.Saved
+	if it.Op == CarryDeleted {
+		columns, row = it.RestoredColumns, it.Restored
+	}
+	values := carryRowVal(columns, row)
+	return carryMappingTarget{dataset: carryMyCaseDatasetDigest(values("dataset_id")), matter: values("matter_id")}
+}
+
+func carryFileMatterSources(evals []carryEval, selected map[carryRecordRef]bool) map[carryMappingTarget]bool {
+	targets := make(map[carryMappingTarget]bool)
+	for _, e := range evals {
+		it := e.item
+		if it.Table != "core.portable_document_provenance" || it.Op == CarryDeleted {
+			continue
+		}
+		owner, _ := carryImportOwner(it)
+		if !selected[owner] {
+			continue
+		}
+		values := carryRowVal(it.SavedColumns, it.Saved)
+		if values("source_system") != carryMyCaseSourceSystem {
+			continue
+		}
+		dataset, matter := values("dataset_id"), values("matter_id")
+		if dataset == "" || matter == "" {
+			continue
+		}
+		targets[carryMappingTarget{dataset: dataset, matter: matter}] = true
+	}
+	return targets
 }
 
 func carryContactDetailOf(it CarryItem) string {

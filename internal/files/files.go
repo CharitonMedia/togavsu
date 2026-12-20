@@ -20,6 +20,7 @@ import (
 // NewFile describes a file an in-core producer (upload publish, the editor, Doc
 // Tender, the drop folder, a module through the API) adds with its first version.
 type NewFile struct {
+	seal bool
 	// author and status are validated publication metadata; they never change access or the audit caller.
 	author           domain.ID
 	status           string
@@ -187,7 +188,7 @@ func receivedSource(src string) bool {
 
 // storeBytes streams r to the default backend under key and returns the backend and
 // the SHA-256 it hashed on the way. A size or declared hash mismatch removes the bytes.
-func (s *Service) storeBytes(ctx context.Context, key domain.ID, r io.Reader, size int64, wantSHA string) (location, string, error) {
+func (s *Service) storeBytes(ctx context.Context, key domain.ID, r io.Reader, size int64, wantSHA string, seal bool) (location, string, error) {
 	if size < zero {
 		return location{}, "", domain.Invalid("size_bytes", "size must be known")
 	}
@@ -202,7 +203,7 @@ func (s *Service) storeBytes(ctx context.Context, key domain.ID, r io.Reader, si
 		return location{}, "", domain.Invalid("size_bytes", fmt.Sprintf("the largest file is %d bytes", max))
 	}
 	h := storage.NewHashingReader(io.LimitReader(r, size))
-	loc, err := s.putObject(ctx, string(key), h, size)
+	loc, err := s.putObject(ctx, string(key), h, size, seal)
 	if err != nil {
 		return location{}, "", err
 	}
@@ -301,7 +302,7 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	if err != nil {
 		return FileView{}, err
 	}
-	loc, sha, err := s.storeBytes(ctx, vm.ID, r, size, wantSHA)
+	loc, sha, err := s.storeBytes(ctx, vm.ID, r, size, wantSHA, nf.seal)
 	if err != nil {
 		return FileView{}, err
 	}
@@ -423,7 +424,7 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 	if err != nil {
 		return VersionView{}, err
 	}
-	loc, sha, err := s.storeBytes(ctx, vm.ID, r, size, wantSHA)
+	loc, sha, err := s.storeBytes(ctx, vm.ID, r, size, wantSHA, false)
 	if err != nil {
 		return VersionView{}, err
 	}
