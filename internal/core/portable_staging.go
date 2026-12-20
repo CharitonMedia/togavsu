@@ -271,16 +271,23 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 	if err := app.Pool.QueryRowContext(ctx, `SELECT legacy_candidate FROM core.portable_installation_identity WHERE singleton`).Scan(&candidate); err != nil {
 		return nil, err
 	}
+	if candidate != "" {
+		if candidate == app.portableStaging.InstallationID() {
+			return nil, nil
+		}
+		repo, err := app.portableStaging.WithInstallationID(candidate)
+		if err != nil {
+			return nil, err
+		}
+		return openPortableReviewNamespace(app, durable, repo, app.portableStaging)
+	}
 	root, err := portableStagingPath(dataDir, key)
 	if err != nil {
 		return nil, err
 	}
 	repo, err := portableimport.OpenLegacyRepository(root, key)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, portableimport.ErrInvalidLegacyInstallationID) {
-		if candidate == "" || candidate == app.portableStaging.InstallationID() {
-			return nil, nil
-		}
-		repo, err = app.portableStaging.WithInstallationID(candidate)
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
@@ -288,18 +295,11 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 	if repo.InstallationID() == app.portableStaging.InstallationID() {
 		return nil, nil
 	}
-	// The old core can publish its first upload after this process opens.
-	// forJob checks database audit ownership before using this repository.
-	if candidate != "" && repo.InstallationID() != candidate {
-		return nil, nil
-	}
 	// Retain the namespace before old writers can publish during cutover.
 	// The candidate only locates audit rows. Routing still requires an audited
 	// upload owned by the requesting administrator.
-	if candidate == "" {
-		if err := rememberLegacyStaging(ctx, app.Pool, repo.InstallationID()); err != nil {
-			return nil, err
-		}
+	if err := rememberLegacyStaging(ctx, app.Pool, repo.InstallationID()); err != nil {
+		return nil, err
 	}
 	return openPortableReviewNamespace(app, durable, repo, app.portableStaging)
 }

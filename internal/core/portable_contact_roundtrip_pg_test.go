@@ -206,12 +206,12 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		replacement.PortableStaging().InstallationID(), wantInstallID); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(legacyPath); err != nil {
+	if err := os.WriteFile(legacyPath, []byte(replacement.PortableStaging().InstallationID()+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	recoveredOverlap, err := openPortableOverlap(ctx, replacement, replacement.Store, dest.cfg.DataDir, dest.cfg.Key)
 	if err != nil || recoveredOverlap == nil {
-		t.Fatalf("open recorded overlap without install-id: %v", err)
+		t.Fatalf("open recorded overlap after install-id changed: %v", err)
 	}
 	actor := roundTripAdmin(dest.adminID)
 	overlapScope, ok := recoveredOverlap.ownedScope(ctx, actor, overlapJob)
@@ -394,12 +394,9 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if restarted.InstallationID() != unrelated.InstallationID() {
 		t.Fatal("audit recovery allowed an unrelated database to adopt the outgoing volume")
 	}
-	// A pre-upgrade journal can contain staged audit rows already present in
-	// the database. Classification reads that journal without Supervisor.
+	// A recreated legacy journal can contain restore events alone even
+	// though outgoing portable decisions are already in the database.
 	legacyRestore := &backups{app: source.app, uploads: t.TempDir()}
-	if err := legacyRestore.reconcileRestoreAudit(ctx, true); err != nil {
-		t.Fatal(err)
-	}
 	// An earlier upgrade may have persisted the former global marker before
 	// the previous Core restored this database.
 	if _, err := source.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
@@ -420,6 +417,12 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "older-backup", "did_not_start", "countdown authorization revoked"); err != nil {
 		t.Fatal(err)
 	}
+	if err := legacyRestore.classifyLegacyPortableAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, unrelatedJob); active {
+		t.Fatal("legacy copied staging still authorized an upload")
+	}
 	freshJob, err := newOpaqueJob()
 	if err != nil {
 		t.Fatal(err)
@@ -430,11 +433,8 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err := legacyRestore.classifyLegacyPortableAudit(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, active := unrelatedReview.stagedActor(ctx, unrelatedJob); active {
-		t.Fatal("legacy copied staging still authorized an upload")
-	}
 	if _, active := unrelatedReview.stagedActor(ctx, freshJob); !active {
-		t.Fatal("legacy classification invalidated a job outside the old journal")
+		t.Fatal("rechecking the already classified start invalidated fresh staging")
 	}
 	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "unavailable-journal", "started", "backup unavailable-journal"); err != nil {
 		t.Fatal(err)

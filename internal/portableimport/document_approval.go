@@ -389,7 +389,13 @@ func (r *Repository) releaseExpiredDocumentPending(ctx context.Context, dir stri
 	if !ok {
 		return ErrDocumentApprovalIntentPending
 	}
-	return r.abandonDocumentPendingLocked(ctx, scope)
+	err = r.abandonDocumentPendingLocked(ctx, scope)
+	if errors.Is(err, ErrKeyUnavailable) || errors.Is(err, ErrCorrupt) || errors.Is(err, ErrScope) {
+		// The restored field key may no longer open this scope. Retain its
+		// pending intent and let the sweep reach other scopes.
+		return ErrDocumentApprovalIntentPending
+	}
+	return err
 }
 
 func (r *Repository) discardDocumentPending(scope Scope) error {

@@ -18,7 +18,7 @@ CREATE TABLE portable_recovered_audit (
 -- namespaces when the legacy data permits it. Core keeps imports unavailable
 -- if either index is absent; conflicting prior imports remain in the ledger.
 -- +goose StatementBegin
-DO $$
+DO '
 BEGIN
   BEGIN
     CREATE UNIQUE INDEX portable_contact_provenance_dataset_source
@@ -33,7 +33,7 @@ BEGIN
     NULL;
   END;
 END;
-$$;
+';
 -- +goose StatementEnd
 
 -- Core reconciles committed provenance and confirmed associations together
