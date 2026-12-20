@@ -132,7 +132,14 @@ type canonicalContact struct {
 }
 
 type canonicalMatter struct {
-	ID string `json:"id"`
+	ID     string             `json:"id"`
+	Client withheldMatterLink `json:"client"`
+}
+
+type withheldMatterLink struct {
+	Entity   string `json:"entity"`
+	Withheld bool   `json:"withheld"`
+	Reason   string `json:"reason"`
 }
 
 type previewDraft struct {
@@ -499,7 +506,9 @@ func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 	lines := make([][]byte, 0, len(kept))
 	refs := make([]RecordRef, 0, len(kept))
 	for _, draft := range kept {
-		line, err := encodeJSONLine(canonicalMatter{ID: draft.id})
+		line, err := encodeJSONLine(canonicalMatter{
+			ID: draft.id, Client: withheldMatterLink{Entity: "contacts", Withheld: true, Reason: gapClient},
+		})
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -739,4 +748,4 @@ Completeness is partial. This archive does not post or approve domain records.
 
 const contactsPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string"},"full_name":{"type":"string"},"given_name":{"type":"string"},"middle_name":{"type":"string"},"family_name":{"type":"string"},"unresolved_source_fields":{"type":"array","items":{"enum":["archived","phones"]},"minItems":1,"uniqueItems":true}},"additionalProperties":false}`
 
-const mattersPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1}},"additionalProperties":false}`
+const mattersPreviewSchema = `{"type":"object","required":["id","client"],"properties":{"id":{"type":"string","minLength":1},"client":{"type":"object","required":["entity","withheld","reason"],"properties":{"entity":{"const":"contacts"},"withheld":{"const":true},"reason":{"type":"string"}},"additionalProperties":false}},"additionalProperties":false}`

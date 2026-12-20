@@ -416,7 +416,8 @@ func TestPreviewCasesAndContactsHoldMissingAndAmbiguousLinks(t *testing.T) {
 	}
 	for _, id := range []string{"matters:MC-7101", "matters:MC-8802", "matters:  MC-8805"} {
 		matter := findStagedEntity(t, first, "matters", id)
-		if matter.Disposition != "held" || matter.Posting != "not_applicable" || !hasStagedFinding(first, "malformed_record", "matters", id) {
+		if matter.Disposition != "held" || matter.Posting != "not_applicable" || !hasStagedFinding(first, "malformed_record", "matters", id) ||
+			hasStagedFinding(first, "missing_dependency", "matters", id) {
 			t.Fatalf("matter %s %+v findings %+v", id, matter, first.Findings)
 		}
 	}
@@ -632,7 +633,9 @@ func contactLine(t *testing.T, archive []byte, id string) map[string]any {
 func assertMatterIDOnly(t *testing.T, archive []byte, id string) {
 	t.Helper()
 	line := jsonLine(t, archive, previewMatters, id)
-	if len(line) != 1 || line["id"] != id {
+	client, ok := line["client"].(map[string]any)
+	if len(line) != 2 || line["id"] != id || !ok || len(client) != 3 ||
+		client["entity"] != "contacts" || client["withheld"] != true || client["reason"] != gapClient {
 		t.Fatalf("matter %s %+v", id, line)
 	}
 }

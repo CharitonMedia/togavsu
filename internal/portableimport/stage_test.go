@@ -406,6 +406,22 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("unanchored file did not report a missing dependency: %+v", preview.Findings)
 		}
 	})
+	t.Run("unattached library file", func(t *testing.T) {
+		libraryStreams := mapsClone(streams)
+		libraryStreams["files"] = jsonl(`{"id":"file-1","library":true,"current_version":{"entity":"file_versions","id":"ver-1"}}`)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: libraryStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "unsupported_field", "files", "file-1") || hasFinding(preview, "missing_dependency", "files", "file-1") {
+			t.Fatalf("library file was treated as a broken relationship: %+v", preview.Findings)
+		}
+	})
+	t.Run("canonical version requires current version on legacy file", func(t *testing.T) {
+		legacyStreams := mapsClone(streams)
+		legacyStreams["files"] = jsonl(`{"id":"file-1","name":"scan.txt","matter":{"entity":"matters","id":"matter-1"}}`)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: legacyStreams, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "missing_dependency", "files", "file-1") {
+			t.Fatalf("missing required current version was not reported: %+v", preview.Findings)
+		}
+	})
 	t.Run("excluded version with bytes", func(t *testing.T) {
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
 			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",

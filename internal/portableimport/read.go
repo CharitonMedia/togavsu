@@ -67,28 +67,29 @@ type parsedArchive struct {
 }
 
 type decoded struct {
-	entity         string
-	sourceID       string
-	projection     []byte
-	deps           []depRef
-	brokenRef      bool
-	posting        string
-	postingReason  string
-	reconciliation string
-	matterID       string
-	fileID         string
-	currentVersion string
-	versionNumber  *uint64
-	canonicalDoc   bool
-	paymentID      string
-	invoiceID      string
-	accountID      string
-	currency       string
-	amount         string
-	partial        bool
-	member         string
-	holdCode       string
-	holdMessage    string
+	entity             string
+	sourceID           string
+	projection         []byte
+	deps               []depRef
+	brokenRef          bool
+	posting            string
+	postingReason      string
+	reconciliation     string
+	matterID           string
+	fileID             string
+	currentVersion     string
+	currentRefProvided bool
+	versionNumber      *uint64
+	canonicalDoc       bool
+	paymentID          string
+	invoiceID          string
+	accountID          string
+	currency           string
+	amount             string
+	partial            bool
+	member             string
+	holdCode           string
+	holdMessage        string
 }
 
 type depRef struct {
@@ -293,9 +294,14 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 			if row.fileID == "" {
 				continue
 			}
-			file := p.open[recordKey("files", row.fileID)]
+			fileKey := recordKey("files", row.fileID)
+			file := p.open[fileKey]
+			if file == nil {
+				file = p.held[fileKey]
+			}
 			if file != nil {
-				if row.canonicalDoc && file.currentVersion == "" {
+				if row.canonicalDoc && file.currentVersion == "" && !file.currentRefProvided {
+					file.brokenRef = true
 					invalid[file] = "canonical file requires a current version"
 				}
 				if !row.canonicalDoc && file.currentVersion != "" {
@@ -529,7 +535,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		canonical = canonicalVersionFields(fields)
 	case "files":
 		canonical = canonicalFileFields(fields)
-		valid = presentDocumentRef(fields["matter"]) || presentDocumentRef(fields["contact"])
+		valid = presentDocumentRef(fields["matter"]) || presentDocumentRef(fields["contact"]) || string(bytes.TrimSpace(fields["library"])) == "true"
 		optional := map[string]string{"matter": "matters", "contact": "contacts", "folder": "folders", "current_version": "file_versions"}
 		for name, entity := range optional {
 			if presentDocumentRef(fields[name]) {
@@ -545,6 +551,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		var code string
 		if row.entity == "files" || row.entity == "file_versions" {
 			_, deps, code, _, _ = documentRef(fields[name], entity, canonical)
+			if name == "current_version" && code != "malformed_record" {
+				row.currentRefProvided = true
+			}
 		} else {
 			var value ref
 			if _, err := decodeStrict(fields[name], &value); err != nil {
