@@ -1120,8 +1120,9 @@ func checkBalanceContinuity(targets []*target, rep *report) {
 		}
 		key := next.key
 		key.start = ""
-		const sameYear, sameMonth, previousDay = 0, 0, -1
-		key.end = start.AddDate(sameYear, sameMonth, previousDay).Format(time.DateOnly)
+		// Parsing a date without a timezone gives midnight UTC.
+		const utcDay = 24 * time.Hour
+		key.end = start.Add(-utcDay).Format(time.DateOnly)
 		for _, previous := range byEnd[key] {
 			statementMismatch := previous.statementUse && previous.statementOK && previous.statement != next.opening
 			closingMismatch := previous.closingID != "" && previous.closingOK && previous.closing != next.opening
