@@ -923,26 +923,36 @@ func classifyProjection(raw []byte) (sensitive, unmapped bool, err error) {
 		}
 		unmapped = len(fields) != 0
 	}
-	if unmapped || endedChannel(body["emails"]) || endedChannel(body["phones"]) {
-		// An ended email or phone cannot be stored by the contact commit.
+	if unmapped || unsupportedChannels(body["emails"], false) || unsupportedChannels(body["phones"], false) ||
+		unsupportedChannels(body["addresses"], true) {
 		return sensitive, true, nil
 	}
 	return sensitive, unmapped, nil
 }
 
-func endedChannel(raw json.RawMessage) bool {
+// The contact writer can retain one primary row per channel. Only addresses
+// can also retain an end date.
+func unsupportedChannels(raw json.RawMessage, supportsEndDate bool) bool {
 	if len(raw) == 0 {
 		return false
 	}
 	var rows []struct {
+		Primary     bool    `json:"primary"`
 		EffectiveTo *string `json:"effective_to"`
 	}
 	if json.Unmarshal(raw, &rows) != nil {
 		return true
 	}
+	var primarySeen bool
 	for _, row := range rows {
-		if row.EffectiveTo != nil && *row.EffectiveTo != "" {
+		if !supportsEndDate && row.EffectiveTo != nil && *row.EffectiveTo != "" {
 			return true
+		}
+		if row.Primary {
+			if primarySeen {
+				return true
+			}
+			primarySeen = true
 		}
 	}
 	return false
