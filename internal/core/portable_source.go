@@ -46,6 +46,13 @@ func (a *App) portableAudit() portableAuditRecorder {
 	return portableAuditRecorder{Service: a.Audit, pool: a.Pool, restore: a.backups, app: a}
 }
 
+func (a portableAuditRecorder) ContactDestinationNeedsCustomFields(ctx context.Context) (bool, error) {
+	if a.app.Practice == nil {
+		return false, nil
+	}
+	return a.app.Practice.PortableContactNeedsCustomFields(ctx)
+}
+
 // The database owns the job's lifecycle even when a restore retains the
 // staging files. Repository existence is checked by the source service.
 func (a portableAuditRecorder) CheckSourceUpload(ctx context.Context, job string) error {

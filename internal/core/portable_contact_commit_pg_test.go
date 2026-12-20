@@ -15,11 +15,61 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portableapproval"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 const commitContactName = "Synthetic Commit Person"
 const commitContactID = "cnt-commit-1"
+
+func TestRequiredContactFieldsStillRecoverPublishedApprovalAudit(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	job := stageCommitArchive(t, f.admin)
+	confirmCommitEvidence(t, f.admin, job)
+	path := dashboard.PortableReviewPath + "/" + job
+	page := f.admin.must(http.StatusOK, "GET", path, nil)
+	super := f.superuser()
+	exec := func(query string) {
+		t.Helper()
+		if _, err := super.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE FUNCTION core.test_refuse_contact_approval() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'interrupted contact approval outcome'; END $$`)
+	exec(`CREATE TRIGGER test_refuse_contact_approval BEFORE INSERT ON core.audit_log FOR EACH ROW
+		WHEN (NEW.entity = 'portable_contact_approval' AND NEW.field = 'approval_published')
+		EXECUTE FUNCTION core.test_refuse_contact_approval()`)
+	f.admin.do("POST", path+"/contacts", url.Values{
+		"csrf": {f.admin.csrf}, "revision": {hiddenInput(t, page.body, "revision")}, "selection": {"all"}, "intent": {"approve"},
+	}, "X-CSRF-Token", "")
+	exec(`DROP TRIGGER test_refuse_contact_approval ON core.audit_log`)
+	repo := f.app.PortableStaging()
+	scope := portableimport.Scope{Owner: repo.InstallationID(), Job: job}
+	sealed, found, err := repo.ContactApproval(ctx, scope)
+	if err != nil || !found || sealed.OutcomeAuditID == "" {
+		t.Fatalf("fixture did not retain a published approval seal: %v", err)
+	}
+	const outcomes = `SELECT count(*) FROM audit_log WHERE entity = 'portable_contact_approval' AND field = 'approval_published'`
+	if f.count(outcomes) != 0 {
+		t.Fatal("fixture recorded the outcome before recovery")
+	}
+	if _, err := f.app.Practice.CreateField(ctx, actor, practice.FieldDef{
+		RecordType: practice.RecordContact, Key: "required_after_approval", Label: "Required after approval", FieldType: practice.FieldText, Required: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	blocked := f.admin.must(http.StatusOK, "GET", path, nil)
+	if !strings.Contains(blocked.body, dashboard.PortableApprovalRequiredCustomFields) || strings.Contains(blocked.body, `id="commit-approved-contacts"`) {
+		t.Fatal("review did not preserve the required-field block")
+	}
+	if _, err := f.app.Audit.Get(ctx, domain.ID(sealed.OutcomeAuditID)); err != nil {
+		t.Fatalf("review did not recover the published outcome: %v", err)
+	}
+}
 
 func TestSupersededPendingSourceConfirmationCanRefresh(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.NoBackground = true })
@@ -149,6 +199,70 @@ func TestPortableContactCommitProductionPost(t *testing.T) {
 	if strings.Contains(page.body, `id="commit-approved-contacts"`) {
 		t.Fatal("commit action was offered before a contact approval was stored")
 	}
+	ctx := context.Background()
+	actor := roundTripAdmin(f.adminID)
+	def, err := f.app.Practice.CreateField(ctx, actor, practice.FieldDef{
+		RecordType: practice.RecordContact, Key: "required_intake_code", Label: "Intake code", FieldType: practice.FieldText, Required: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := f.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+job, nil)
+	if !strings.Contains(blocked.body, dashboard.PortableApprovalRequiredCustomFields) || strings.Contains(blocked.body, `id="approve-all-contacts"`) {
+		t.Fatal("review offered contact approval without the required destination field")
+	}
+	review := &portableReviewAdmin{app: f.app}
+	scope, ok := review.ownedScope(ctx, actor, job)
+	if !ok {
+		t.Fatal("opening the staged upload failed")
+	}
+	selection, err := review.approvalSelection(ctx, actor, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection.SourceIDs = []string{commitContactID}
+	selection.Revision = hiddenInput(t, page.body, "revision")
+	if _, err := f.app.PortableApproval().Approve(ctx, actor, selection); !errors.Is(err, portableapproval.ErrRequiredCustomFields) {
+		t.Fatalf("direct approval without the required destination field: %v", err)
+	}
+	pending, finish := f.app.Store.Begin(ctx)
+	_, retireErr := f.app.Practice.RetireField(pending, actor, def.ID)
+	if retireErr != nil {
+		_ = finish(retireErr)
+		t.Fatal(retireErr)
+	}
+	_, approvalErr := f.app.PortableApproval().Approve(ctx, actor, selection)
+	_ = finish(errors.New("roll back required field retirement"))
+	if !errors.Is(approvalErr, portableapproval.ErrRequiredCustomFields) {
+		t.Fatalf("approval during an uncommitted field retirement: %v", approvalErr)
+	}
+	if _, err := f.app.Practice.RetireField(ctx, actor, def.ID); err != nil {
+		t.Fatal(err)
+	}
+	selection.Revision, err = f.app.PortableApproval().Revision(ctx, actor, selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { portableimport.SetContactApprovalBarrier(nil) })
+	portableimport.SetContactApprovalBarrier(func() error {
+		var createErr error
+		def, createErr = f.app.Practice.CreateField(ctx, actor, practice.FieldDef{
+			RecordType: practice.RecordContact, Key: "new_required_code", Label: "New intake code", FieldType: practice.FieldText, Required: true,
+		})
+		return createErr
+	})
+	_, err = f.app.PortableApproval().Approve(ctx, actor, selection)
+	portableimport.SetContactApprovalBarrier(nil)
+	if !errors.Is(err, portableapproval.ErrRequiredCustomFields) {
+		t.Fatalf("approval with a field required during publication: %v", err)
+	}
+	if _, published, err := f.app.PortableStaging().ContactApproval(ctx, scope); err != nil || published {
+		t.Fatalf("approval published after the destination changed: %t, %v", published, err)
+	}
+	if _, err := f.app.Practice.RetireField(ctx, actor, def.ID); err != nil {
+		t.Fatal(err)
+	}
+	page = f.admin.must(http.StatusOK, "GET", dashboard.PortableReviewPath+"/"+job, nil)
 	revision := approveAllContacts(t, f.admin, job, page.body)
 	unchanged()
 
