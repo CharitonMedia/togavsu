@@ -224,9 +224,7 @@ func (a portableAuditRecorder) SettleHistoricalApproval(ctx context.Context, int
 	if err != nil {
 		return false, err
 	}
-	if intent.Field != "approval_intent" || (outcome.Field != "approval_published" && outcome.Field != "approval_abandoned") ||
-		outcome.Entity != intent.Entity || outcome.EntityID != intent.EntityID || outcome.ActorID != intent.ActorID ||
-		(outcome.OldValue != string(intentID) && (outcome.OldValue != "" || approvalAuditRevision(intent.NewValue) != approvalAuditRevision(outcome.NewValue))) {
+	if !matchesApprovalOutcome(intent, outcome) {
 		return false, errors.New("historical approval outcome does not match the active intent")
 	}
 	const closureEntity, closureField = "portable_import_audit", "approval_restore_closed"
@@ -243,6 +241,12 @@ func (a portableAuditRecorder) SettleHistoricalApproval(ctx context.Context, int
 		Entity: closureEntity, EntityID: intentID, Field: closureField, New: string(outcomeID),
 	})
 	return err == nil, err
+}
+
+func matchesApprovalOutcome(intent, outcome domain.AuditEntry) bool {
+	return intent.Field == "approval_intent" && (outcome.Field == "approval_published" || outcome.Field == "approval_abandoned") &&
+		outcome.Entity == intent.Entity && outcome.EntityID == intent.EntityID && outcome.ActorID == intent.ActorID &&
+		(outcome.OldValue == string(intent.ID) || (outcome.OldValue == "" && approvalAuditRevision(intent.NewValue) == approvalAuditRevision(outcome.NewValue)))
 }
 
 func approvalAuditRevision(value string) string {
@@ -275,6 +279,18 @@ func (a portableAuditRecorder) Get(ctx context.Context, id domain.ID) (domain.Au
 		return domain.AuditEntry{}, repository.ErrNotFound
 	}
 	return row, nil
+}
+
+// MatchesHistoricalBindingOutcome verifies a terminal row for cleanup while
+// leaving it excluded from the active audit used to authorize imports.
+func (a portableAuditRecorder) MatchesHistoricalBindingOutcome(ctx context.Context, expected audit.Change) (bool, error) {
+	historical, err := a.Historical(ctx, expected.ID)
+	if err != nil || !historical {
+		return false, err
+	}
+	row, err := a.Service.Get(ctx, expected.ID)
+	return err == nil && row.Entity == expected.Entity && row.EntityID == expected.EntityID &&
+		row.Field == expected.Field && row.NewValue == expected.New, err
 }
 
 func (a portableAuditRecorder) Rows(ctx context.Context, query audit.RowQuery) ([]domain.AuditEntry, error) {

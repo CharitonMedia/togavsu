@@ -234,19 +234,7 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 	}
 	// A stale selection can finish recording an earlier publication. A
 	// cancelled upload stops before recovery.
-	stored, ok, err := s.repo.RecoverDocumentApprovalOutcome(ctx, portableimport.Scope{Owner: req.FirmID, Job: req.JobID}, func(phase string, approval portableimport.DocumentApproval) error {
-		historical, err := s.historicalApproval(ctx, approval)
-		if err != nil {
-			return err
-		}
-		if historical {
-			if err := portablesource.SettleHistoricalApproval(ctx, s.recorder, approval.IntentAuditID, approval.OutcomeAuditID); err != nil {
-				return err
-			}
-			return ErrStale
-		}
-		return s.auditPhase(ctx, principal, phase, approval)
-	})
+	stored, ok, err := s.recoverPublishedOutcome(ctx, principal, portableimport.Scope{Owner: req.FirmID, Job: req.JobID})
 	if errors.Is(err, ErrStale) {
 		return Grant{}, ErrStale
 	}
@@ -277,6 +265,35 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, re
 		return Grant{}, ErrStale
 	}
 	return grantFrom(derived), nil
+}
+
+// RecoverPublishedOutcome records the audit for a document approval already
+// published to staging. The caller verifies upload ownership.
+func (s *Service) RecoverPublishedOutcome(ctx context.Context, principal domain.Principal, scope portableimport.Scope) error {
+	if err := s.authorizeActor(ctx, principal); err != nil {
+		return err
+	}
+	if scope.Owner != s.installID {
+		return ErrUnavailable
+	}
+	_, _, err := s.recoverPublishedOutcome(ctx, principal, scope)
+	return err
+}
+
+func (s *Service) recoverPublishedOutcome(ctx context.Context, principal domain.Principal, scope portableimport.Scope) (portableimport.DocumentApproval, bool, error) {
+	return s.repo.RecoverDocumentApprovalOutcome(ctx, scope, func(phase string, approval portableimport.DocumentApproval) error {
+		historical, err := s.historicalApproval(ctx, approval)
+		if err != nil {
+			return err
+		}
+		if historical {
+			if err := portablesource.SettleHistoricalApproval(ctx, s.recorder, approval.IntentAuditID, approval.OutcomeAuditID); err != nil {
+				return err
+			}
+			return ErrStale
+		}
+		return s.auditPhase(ctx, principal, phase, approval)
+	})
 }
 
 func (s *Service) lockEvidence(ctx context.Context, req Request) (func(), error) {

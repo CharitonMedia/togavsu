@@ -531,6 +531,32 @@ func portableImportReservation(table string) bool {
 	return portableContactReceipt(table) || table == "core.portable_document_provenance" || table == "core.portable_document_version_provenance"
 }
 
+type carryRecordRef struct{ table, kind, id string }
+
+func carryImportOwner(it CarryItem) (carryRecordRef, bool) {
+	var ref carryRecordRef
+	switch it.Table {
+	case "core.contacts", "core.portable_contact_provenance", "core.portable_contact_duplicate":
+		ref.table, ref.kind = "core.practice_records", "contact"
+	case "core.portable_document_provenance":
+		ref.table = "core.files"
+	case "core.portable_document_version_provenance":
+		ref.table = "core.file_versions"
+	default:
+		return carryRecordRef{}, false
+	}
+	ref.id = carryHistoryOf(it)
+	return ref, true
+}
+
+func carryRecordOf(it CarryItem) carryRecordRef {
+	ref := carryRecordRef{table: it.Table, id: it.RecordID}
+	if it.Table == "core.practice_records" {
+		ref.kind = it.Kind
+	}
+	return ref
+}
+
 func portableImportRecord(it CarryItem) bool {
 	return it.Table == "core.files" || it.Table == "core.file_versions" ||
 		(it.Table == "core.practice_records" && it.Kind == "contact")
@@ -568,7 +594,7 @@ func protectPortableImportReservations(evals []carryEval) {
 	for i := range evals {
 		e := &evals[i]
 		blockedRecord := portableImportRecord(e.item) && blocked[e.item.RecordID]
-		blockedDetail := e.item.Op == CarryDeleted && blocked[carryContactDetailOf(e.item)]
+		blockedDetail := blocked[carryContactDetailOf(e.item)]
 		if e.status != CarryApplied && (blockedRecord || blockedDetail) {
 			e.base, e.status = CarryRefused, CarryRefused
 			e.reason = "This record cannot be brought back without replacing or losing its portable import reservation."
@@ -937,17 +963,18 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 		return CarryJob{}, &CarryRefusal{Message: "These items need other saved work brought back with them, such as a file's new version or the record of where a version's contents are stored. Choose the items listed here too; one changed after the restore needs force, and one left out has to be taken back into the list first.", Items: missing}
 	}
 	chosen = append(chosen, carryHistoryWith(evals, chosen, need, seen, skipped, skippedRecords, all, force)...)
-	records := make(map[string]bool)
+	records := make(map[carryRecordRef]bool)
 	for _, item := range chosen {
 		if portableImportRecord(item.item) && item.item.Op == CarryAdded {
-			records[item.item.RecordID] = true
+			records[carryRecordOf(item.item)] = true
 		}
 	}
 	for _, item := range evals {
 		if !portableImportReservation(item.item.Table) {
 			continue
 		}
-		if records[carryHistoryOf(item.item)] && item.status != CarryApplied && !seen[item.item.Key] {
+		owner, _ := carryImportOwner(item.item)
+		if records[owner] && item.status != CarryApplied && !seen[item.item.Key] {
 			return CarryJob{}, &CarryRefusal{
 				Message: "An imported record and its import receipt must be brought back together.",
 				Items:   []string{item.item.Key},
@@ -1014,18 +1041,26 @@ func carryAllItems(evals []carryEval, skipped map[string]bool, force bool, seen 
 // it goes with. With all and no listed item ready, these rows are the whole job.
 func carryHistoryWith(evals []carryEval, chosen []*carryEval, need map[*carryEval][]*carryEval, seen, skipped, skippedRecords map[string]bool, all, force bool) []*carryEval {
 	records := map[string]bool{}
+	selectedOwners := map[carryRecordRef]bool{}
 	for _, e := range chosen {
 		records[e.item.RecordID] = true
+		if !e.item.History && portableImportRecord(e.item) {
+			selectedOwners[carryRecordOf(e.item)] = true
+		}
 	}
 	// held are the listed records that stay out of this job and were never brought
 	// back: skipped, left out, waiting, refused, in conflict without force, or held back
 	// for what they need. Their history and mirror rows stay out with them, so Bring
 	// back all never writes the core.matters copy of a matter that was left out.
 	held := map[string]bool{}
+	heldOwners := map[carryRecordRef]bool{}
 	for i := range evals {
 		e := &evals[i]
 		if !e.item.History && !seen[e.item.Key] && e.status != CarryApplied {
 			held[e.item.RecordID] = true
+		}
+		if !e.item.History && portableImportRecord(e.item) && (skipped[e.item.Key] || (!seen[e.item.Key] && e.status != CarryApplied)) {
+			heldOwners[carryRecordOf(e.item)] = true
 		}
 	}
 	// A trust write's replay record goes with every row that write created
@@ -1046,10 +1081,20 @@ func carryHistoryWith(evals []carryEval, chosen []*carryEval, need map[*carryEva
 		if e.status != CarryPending && !(e.item.Mirror && force && e.status == CarryConflict) {
 			continue
 		}
+		if skipped[e.item.Key] {
+			continue
+		}
+		if owner, typed := carryImportOwner(e.item); typed {
+			if owner.id != "" && (selectedOwners[owner] || (all && !heldOwners[owner])) {
+				out = append(out, e)
+				seen[e.item.Key] = true
+			}
+			continue
+		}
 		// A row skip names stays out, and so does every row of a skipped item's record,
 		// whether that record is listed or not.
 		of := carryHistoryRecords(e, covers)
-		if skipped[e.item.Key] || slices.ContainsFunc(of, func(r string) bool { return skippedRecords[r] }) {
+		if slices.ContainsFunc(of, func(r string) bool { return skippedRecords[r] }) {
 			continue
 		}
 		if carryHistoryComes(of, records, held, all) {
@@ -1136,11 +1181,16 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 				}
 			}
 		}
-		if contactID := carryContactDetailOf(e.item); importedContacts[contactID] {
-			for _, contact := range added[contactID] {
-				if contact.item.Table == "core.practice_records" && contact.item.Kind == "contact" {
-					out[contact] = append(out[contact], e)
-				}
+		contactID := carryContactDetailOf(e.item)
+		for _, contact := range added[contactID] {
+			if contact.item.Table != "core.practice_records" || contact.item.Kind != "contact" {
+				continue
+			}
+			if !slices.Contains(out[e], contact) {
+				out[e] = append(out[e], contact)
+			}
+			if importedContacts[contactID] {
+				out[contact] = append(out[contact], e)
 			}
 		}
 	}
@@ -1151,26 +1201,42 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 		}
 		original := carryRowVal(it.SavedColumns, it.Saved)("original_contact_id")
 		for _, copyContact := range added[carryHistoryOf(it)] {
+			if copyContact.item.Table != "core.practice_records" || copyContact.item.Kind != "contact" {
+				continue
+			}
 			for _, originalContact := range added[original] {
-				if copyContact != originalContact && !slices.Contains(out[copyContact], originalContact) {
+				if originalContact.item.Table == "core.practice_records" && originalContact.item.Kind == "contact" &&
+					copyContact != originalContact && !slices.Contains(out[copyContact], originalContact) {
 					out[copyContact] = append(out[copyContact], originalContact)
 				}
 			}
 		}
 	}
-	// An imported file's source receipt describes its full version history.
-	// Selecting the file must include every version represented by a saved
-	// provenance row, not only the version currently displayed.
+	// A receipt can refer to earlier versions and to the matter where the
+	// file was originally imported, even if the file has since moved.
+	files := make(map[string]*carryEval)
+	for i := range evals {
+		e := &evals[i]
+		if !e.item.History && e.item.Table == "core.files" && e.item.Op != CarryDeleted {
+			files[e.item.RecordID] = e
+		}
+	}
 	for i := range evals {
 		it := evals[i].item
-		if it.Table != "core.portable_document_provenance" && it.Table != "core.portable_document_version_provenance" {
+		if it.Op == CarryDeleted || (it.Table != "core.portable_document_provenance" && it.Table != "core.portable_document_version_provenance") {
 			continue
 		}
 		values := carryRowVal(it.SavedColumns, it.Saved)
-		for _, file := range added[values("file_id")] {
-			for _, version := range added[values("version_id")] {
-				if version.item.Table == "core.file_versions" && !slices.Contains(out[file], version) {
-					out[file] = append(out[file], version)
+		file := files[values("file_id")]
+		if file == nil {
+			continue
+		}
+		for _, key := range []struct{ column, table, kind string }{
+			{"version_id", "core.file_versions", ""}, {"matter_id", "core.practice_records", "matter"}, {"created_by", "core.users", ""},
+		} {
+			for _, parent := range added[values(key.column)] {
+				if parent.item.Table == key.table && (key.kind == "" || parent.item.Kind == key.kind) && !slices.Contains(out[file], parent) {
+					out[file] = append(out[file], parent)
 				}
 			}
 		}

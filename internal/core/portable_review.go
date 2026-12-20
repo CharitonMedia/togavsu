@@ -680,8 +680,7 @@ func (a *App) portableApprovalIntentResolved(ctx context.Context, intentID, outc
 	if errors.Is(err, repository.ErrNotFound) {
 		return audit.SettleHistoricalApproval(ctx, intent.ID, domain.ID(outcomeID))
 	}
-	return err == nil && intent.Field == "approval_intent" && outcome.Field == "approval_published" &&
-		intent.Entity == outcome.Entity && intent.EntityID == outcome.EntityID && intent.ActorID == outcome.ActorID, err
+	return err == nil && matchesApprovalOutcome(intent, outcome), err
 }
 
 func (a *App) portableApprovalIntentsClosed(ctx context.Context) (bool, error) {
@@ -754,13 +753,23 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 	if repo == nil {
 		return reviewUnavailable()
 	}
-	_, err := repo.Resume(r.Context(), scope)
+	release, err := a.lockUpload(r.Context(), scope)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = repo.Resume(r.Context(), scope)
 	if err != nil && !errors.Is(err, portableimport.ErrCancelled) {
 		return reviewFailure(err)
 	}
-	if approval := a.approval(); err == nil && approval != nil && a.installOwned(scope) {
+	if err == nil && a.installOwned(scope) {
 		// Cancellation still checks the seals against the audit after recovery.
-		_ = approval.RecoverPublishedOutcome(r.Context(), p, scope)
+		if approval := a.approval(); approval != nil {
+			_ = approval.RecoverPublishedOutcome(r.Context(), p, scope)
+		}
+		if approval := a.app.PortableDocumentApproval(); approval != nil {
+			_ = approval.RecoverPublishedOutcome(r.Context(), p, scope)
+		}
 	}
 	if err := a.recordTransition(r.Context(), p, job, "cancel_requested"); err != nil {
 		return err

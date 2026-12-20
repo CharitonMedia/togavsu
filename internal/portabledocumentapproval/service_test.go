@@ -382,6 +382,52 @@ func TestRecoverPublishedSealDoesNotAbandonIt(t *testing.T) {
 	}
 }
 
+func TestCancelAfterRecoveringInterruptedDocumentApproval(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 1), destID(t, 2))
+	recorder := &blockingRecorder{base: fx.audit, blockPublished: true}
+	svc, err := New(fx.repo, fx.users, fx.gate, recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := fx.request()
+	req.Revision, err = svc.Revision(ctx, fx.admin, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Approve(ctx, fx.admin, req); err == nil {
+		t.Fatal("fixture recorded the approval outcome despite the interrupted write")
+	}
+	scope := portableimport.Scope{Owner: fx.install, Job: fx.job}
+	if _, found, err := fx.repo.DocumentApproval(ctx, scope); err != nil || !found {
+		t.Fatalf("interruption did not retain a published seal: %v", err)
+	}
+	resolved := func(ctx context.Context, intentID, outcomeID string) (bool, error) {
+		intent, err := fx.audit.Get(ctx, domain.ID(intentID))
+		if err != nil {
+			return false, err
+		}
+		outcome, err := fx.audit.Get(ctx, domain.ID(outcomeID))
+		if errors.Is(err, repository.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && intent.Field == "approval_intent" && outcome.Field == "approval_published" && intent.EntityID == outcome.EntityID, err
+	}
+	if err := fx.repo.CancelWithApprovalHistory(ctx, scope, resolved, nil); !errors.Is(err, portableimport.ErrDocumentApprovalAuditPending) {
+		t.Fatalf("cancel before recovering the outcome: %v", err)
+	}
+	recorder.blockPublished = false
+	if err := svc.RecoverPublishedOutcome(ctx, fx.admin, scope); err != nil {
+		t.Fatalf("recover the document audit outcome: %v", err)
+	}
+	if err := fx.repo.CancelWithApprovalHistory(ctx, scope, resolved, nil); err != nil {
+		t.Fatalf("cancel after recovering the outcome: %v", err)
+	}
+	if _, err := fx.repo.Resume(ctx, scope); !errors.Is(err, portableimport.ErrCancelled) {
+		t.Fatalf("cancelled archive remained available: %v", err)
+	}
+}
+
 func TestUnreadablePendingSealKeepsItsIntent(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, originalArchive(t, secretBody, "folder-1"), destID(t, 1), destID(t, 2))
@@ -1061,6 +1107,7 @@ func auditActor(t *testing.T, fx *fixture, field string, actor domain.ID) bool {
 type blockingRecorder struct {
 	base           Recorder
 	blockAbandoned bool
+	blockPublished bool
 }
 
 func (b *blockingRecorder) Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error) {
@@ -1070,6 +1117,9 @@ func (b *blockingRecorder) Get(ctx context.Context, id domain.ID) (domain.AuditE
 func (b *blockingRecorder) Record(ctx context.Context, principal domain.Principal, change audit.Change) (domain.AuditEntry, error) {
 	if b.blockAbandoned && change.Field == "approval_abandoned" {
 		return domain.AuditEntry{}, errors.New("abandoned stopped")
+	}
+	if b.blockPublished && change.Field == "approval_published" {
+		return domain.AuditEntry{}, errors.New("publication stopped after sealing")
 	}
 	return b.base.Record(ctx, principal, change)
 }

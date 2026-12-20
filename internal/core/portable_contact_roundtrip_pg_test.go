@@ -42,6 +42,45 @@ const (
 	roundTripOldStreet    = "1 Old Road"
 )
 
+func TestCancelRetainedApprovalWithActiveAbandonment(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	job := stageCommitArchive(t, f.admin)
+	confirmCommitEvidence(t, f.admin, job)
+	path := dashboard.PortableReviewPath + "/" + job
+	page := f.admin.must(http.StatusOK, "GET", path, nil)
+	// Model a retained published seal alongside the restored database's
+	// abandonment of the same operation.
+	super := f.superuser()
+	if _, err := super.ExecContext(ctx, `CREATE FUNCTION core.test_restore_abandoned_approval() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN NEW.field := 'approval_abandoned'; RETURN NEW; END $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := super.ExecContext(ctx, `CREATE TRIGGER test_restore_abandoned_approval BEFORE INSERT ON core.audit_log FOR EACH ROW
+		WHEN (NEW.entity = 'portable_contact_approval' AND NEW.field = 'approval_published')
+		EXECUTE FUNCTION core.test_restore_abandoned_approval()`); err != nil {
+		t.Fatal(err)
+	}
+	approveAllContacts(t, f.admin, job, page.body)
+	repo := f.app.PortableStaging()
+	scope := portableimport.Scope{Owner: repo.InstallationID(), Job: job}
+	seal, found, err := repo.ContactApproval(ctx, scope)
+	if err != nil || !found {
+		t.Fatalf("fixture did not retain an approval seal: %v", err)
+	}
+	outcome, err := f.app.Audit.Get(ctx, domain.ID(seal.OutcomeAuditID))
+	if err != nil || outcome.Field != "approval_abandoned" {
+		t.Fatalf("fixture did not record an active abandonment: %v", err)
+	}
+	cancel := f.admin.do("POST", path+"/cancel", url.Values{"csrf": {f.admin.csrf}}, "X-CSRF-Token", "")
+	if cancel.code != http.StatusSeeOther || !strings.Contains(cancel.loc, url.QueryEscape("Review cancelled.")) {
+		t.Fatalf("cancel with an active abandonment outcome: %d %s", cancel.code, cancel.loc)
+	}
+	if _, err := repo.Resume(ctx, scope); !errors.Is(err, portableimport.ErrCancelled) {
+		t.Fatalf("abandoned upload remained available: %v", err)
+	}
+}
+
 func TestRestoredEvidenceIntentRequiresExactRetry(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.NoBackground = true })
 	ctx := context.Background()
@@ -216,6 +255,15 @@ func TestRestoredProfileIntentRequiresExactRetry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM portable_installation_identity`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openDatabasePortableStaging(ctx, f.app.Pool, t.TempDir(), f.cfg.Key); err == nil || !strings.Contains(err.Error(), "no recoverable installation identity") {
+		t.Fatalf("fresh-volume restore ignored the unresolved profile registration: %v", err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_installation_identity (installation_id) VALUES ($1)`, profile.FirmID); err != nil {
+		t.Fatal(err)
+	}
 	changed := profile
 	changed.DatasetID = "different-dataset"
 	if err := f.app.PortableSource().RegisterProfile(ctx, actor, changed); !errors.Is(err, portablesource.ErrConflict) {
@@ -299,6 +347,30 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if _, err := f.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, conflictID); err != nil {
 		t.Fatal(err)
 	}
+	retained := f.app.portableOwner().portableOverlap
+	if retained == nil || retained.repo().InstallationID() != unrelatedVolume || reopened.InstallationID() == unrelatedVolume || reopened.InstallationID() == legacy {
+		t.Fatal("fixture did not open three distinct namespaces")
+	}
+	retainedJob, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	retainedScope := portableimport.Scope{Owner: unrelatedVolume, Job: retainedJob}
+	archive := syntheticArchive(t)
+	if _, err := retained.repo().Stage(ctx, retainedScope, bytes.NewReader(archive), int64(len(archive))); err != nil {
+		t.Fatal(err)
+	}
+	if err := retained.recordTransition(ctx, actor, retainedJob, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	assertRetainedJobReachable := func() {
+		t.Helper()
+		routed := (&portableReviewAdmin{app: f.app}).forJob(ctx, actor, retainedJob)
+		if scope, ok := routed.ownedScope(ctx, actor, retainedJob); !ok || scope != retainedScope || !routed.installOwned(scope) {
+			t.Fatalf("retained upload did not route to its namespace: %+v, found %t", scope, ok)
+		}
+	}
+	assertRetainedJobReachable()
 	if err := source.RegisterProfile(ctx, actor, profile); err != nil {
 		t.Fatalf("original profile did not reconnect its namespace: %v", err)
 	}
@@ -309,6 +381,7 @@ func TestPortableLegacyRegistrationBeforeFirstUpload(t *testing.T) {
 	if got := f.app.PortableStaging().InstallationID(); got != legacy {
 		t.Fatalf("running staging still uses %q after adopting %q", got, legacy)
 	}
+	assertRetainedJobReachable()
 	if f.app.PortableSource() == source || f.app.PortableApproval() == approval || f.app.PortableDocumentApproval() == documentApproval {
 		t.Fatal("running portable services still use the temporary namespace")
 	}

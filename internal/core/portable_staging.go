@@ -103,7 +103,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if id == "" || provisional {
 		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
 			entity IN ('portable_import_profile', 'portable_import_evidence')
-			AND field = 'registration_published')`).Scan(&registered); err != nil {
+			AND field IN ('registration_intent', 'registration_published'))`).Scan(&registered); err != nil {
 			return nil, err
 		}
 		if registered && pending != "" {
@@ -132,7 +132,7 @@ func openDatabasePortableStaging(ctx context.Context, pool *sql.DB, dataDir stri
 	if id != "" && id == candidate {
 		provisional = false
 		candidate = ""
-	} else if id == "" || (provisional && registered && candidate != "") {
+	} else if id == "" || (provisional && registered) {
 		if registered && candidate == "" {
 			return nil, errors.New("portable import registrations have no recoverable installation identity")
 		}
@@ -210,7 +210,9 @@ func (a *portableReviewAdmin) recoverLegacyRegistration(ctx context.Context, pro
 		if err != nil {
 			return err
 		}
-		next, err := openPortableReviewNamespace(parent, parent.Store, repo, previous.portableStaging)
+		// This runtime is the primary. Its direct overlap names the temporary
+		// namespace, while job routing still searches the other audited aliases.
+		next, err := openPortableReviewNamespace(parent, parent.Store, repo, nil)
 		if err != nil {
 			return err
 		}
@@ -248,36 +250,49 @@ func (a *portableReviewAdmin) matchesLegacyRegistration(ctx context.Context, nam
 		if err != nil {
 			return false, err
 		}
+		intent, err := portablesource.ProfileRegistrationIntentAuditID(proof)
+		if err != nil {
+			return false, err
+		}
 		var matched bool
 		if err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
-			entity = 'portable_import_profile' AND field = 'registration_published'
-			AND entity_id = $1 AND id = $2)`, entity, publication).Scan(&matched); err != nil || matched {
+			entity = 'portable_import_profile' AND entity_id = $1
+			AND ((field = 'registration_published' AND id = $2) OR (field = 'registration_intent' AND id = $3)))`,
+			entity, publication, intent).Scan(&matched); err != nil || matched {
 			return matched, err
 		}
 	}
 	if evidence != nil {
 		proof := *evidence
 		proof.FirmID = namespace
-		return a.matchesLegacyEvidencePublication(ctx, proof)
+		return a.matchesLegacyEvidenceRegistration(ctx, proof, true)
 	}
 	return false, nil
 }
 
 func (a *portableReviewAdmin) matchesLegacyEvidencePublication(ctx context.Context, proof portableimport.Evidence) (bool, error) {
+	return a.matchesLegacyEvidenceRegistration(ctx, proof, false)
+}
+
+func (a *portableReviewAdmin) matchesLegacyEvidenceRegistration(ctx context.Context, proof portableimport.Evidence, includeIntent bool) (bool, error) {
 	entity := portablesource.EvidenceRegistrationAuditEntityID(proof.FirmID, proof.Reference)
-	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, old_value`+activePortableAudit+`
-		entity = 'portable_import_evidence' AND field = 'registration_published'
-		AND entity_id = $1 AND new_value = $2`, entity, proof.Revision)
+	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, field, old_value`+activePortableAudit+`
+		entity = 'portable_import_evidence' AND (field = 'registration_published' OR ($3 AND field = 'registration_intent'))
+		AND entity_id = $1 AND new_value = $2`, entity, proof.Revision, includeIntent)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, previous string
-		if err := rows.Scan(&id, &previous); err != nil {
+		var id, field, previous string
+		if err := rows.Scan(&id, &field, &previous); err != nil {
 			return false, err
 		}
-		expected, err := portablesource.EvidencePublicationAuditID(string(entity), previous, proof)
+		auditID := portablesource.EvidencePublicationAuditID
+		if field == "registration_intent" {
+			auditID = portablesource.EvidenceIntentAuditID
+		}
+		expected, err := auditID(string(entity), previous, proof)
 		if err != nil {
 			return false, err
 		}
@@ -298,7 +313,7 @@ const activePortableAudit = ` FROM core.audit_log
 func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary string) (confirmed, pending string, err error) {
 	rows, err := pool.QueryContext(ctx, `SELECT entity, entity_id, field, new_value`+activePortableAudit+`
 		((entity = 'portable_import_binding' AND field IN ('source_association_intent', 'source_association_published', 'source_association_abandoned'))
-		 OR (entity = 'portable_import_stage' AND field = 'state' AND new_value = 'staged'))`)
+		 OR (entity = 'portable_import_stage' AND field = 'state' AND new_value IN ('staged', 'cancelled')))`)
 	if err != nil {
 		return "", "", err
 	}
@@ -311,14 +326,18 @@ func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary 
 	}
 	var bindings []binding
 	terminal := make(map[operation]bool)
-	staged := make(map[string]bool)
+	staged, cancelled := make(map[string]bool), make(map[string]bool)
 	for rows.Next() {
 		var entity, id, field, value string
 		if err := rows.Scan(&entity, &id, &field, &value); err != nil {
 			return "", "", err
 		}
 		if entity == "portable_import_stage" {
-			staged[id] = true
+			if value == "cancelled" {
+				cancelled[id] = true
+			} else {
+				staged[id] = true
+			}
 			continue
 		}
 		_, tail, ok := strings.Cut(value, " firm=")
@@ -338,6 +357,7 @@ func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary 
 	if err := rows.Err(); err != nil {
 		return "", "", err
 	}
+	unresolved := make(map[string]bool)
 	for _, bound := range bindings {
 		if !staged[bound.job] || bound.installation == primary {
 			continue
@@ -349,13 +369,18 @@ func recoverablePortableInstallation(ctx context.Context, pool *sql.DB, primary 
 			confirmed = bound.installation
 			continue
 		}
-		if bound.field != "source_association_intent" || terminal[bound.operation] {
-			continue
+		if bound.field == "source_association_intent" && !cancelled[bound.job] && !terminal[bound.operation] {
+			unresolved[bound.installation] = true
 		}
-		if pending != "" && pending != bound.installation {
+	}
+	// An unresolved intent in the confirmed namespace is already reachable
+	// through that namespace. Only alternate namespaces need recovery here.
+	delete(unresolved, confirmed)
+	for installation := range unresolved {
+		if pending != "" {
 			return "", "", errors.New("portable import has unresolved associations in multiple legacy installation identities")
 		}
-		pending = bound.installation
+		pending = installation
 	}
 	return confirmed, pending, nil
 }
