@@ -349,4 +349,3 @@ func filesRejected() error {
 func filesUnconfirmed() error {
 	return &domain.APIError{Code: domain.CodeConflict, Message: dashboard.PortableFilesUnconfirmed}
 }
-
