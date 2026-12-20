@@ -228,6 +228,82 @@ func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
 	}
 }
 
+func TestCarryMyCaseMappingConflictChangeStaysPendingAndKeepsOwner(t *testing.T) {
+	const table = "core.mycase_matter_mapping"
+	cols := []string{"dataset_id", "case_id", "matter_id", "source_title", "source_practice_area", "source_opened_on", "case_conflict"}
+	mapping := func(savedConflict, restoredConflict string) carryEval {
+		return carryEval{item: CarryItem{Key: "map", Table: table, RecordID: "m1", Op: CarryChanged,
+			KeyColumns: []string{"dataset_id", "case_id"}, Fields: []string{"case_conflict"},
+			SavedColumns: cols, Saved: []string{"dataset", "case-1", "m1", "Title", "Area", "2026-01-02", savedConflict},
+			RestoredColumns: cols, Restored: []string{"dataset", "case-1", "m1", "Title", "Area", "2026-01-02", restoredConflict}},
+			base: CarryPending, status: CarryPending}
+	}
+	matter := carryEval{item: CarryItem{Key: "matter", Table: "core.practice_records", Kind: "matter", RecordID: "m1"},
+		base: CarryPending, status: CarryPending}
+	evals := []carryEval{mapping("t", "f"), matter}
+	protectPortableImportReservations(evals)
+	if evals[0].status != CarryPending || evals[1].status != CarryPending || !carryReady(&evals[0], true) {
+		t.Fatalf("a conflict-only mapping change was refused or blocked its matter: %+v", evals)
+	}
+}
+
+func TestCarryMyCaseMappingConflictChangeWaitingOrLeftOutIsNotBlocked(t *testing.T) {
+	const table = "core.mycase_matter_mapping"
+	cols := []string{"dataset_id", "case_id", "matter_id", "source_title", "source_practice_area", "source_opened_on", "case_conflict"}
+	for _, tc := range []struct{ name, status string }{{"waiting", CarryWaiting}, {"left_out", CarryLeftOut}} {
+		t.Run(tc.name, func(t *testing.T) {
+			evals := []carryEval{
+				{item: CarryItem{Key: "map", Table: table, RecordID: "m1", Op: CarryChanged,
+					KeyColumns: []string{"dataset_id", "case_id"}, Fields: []string{"case_conflict"},
+					SavedColumns: cols, Saved: []string{"dataset", "case-1", "m1", "Title", "Area", "2026-01-02", "t"},
+					RestoredColumns: cols[:6], Restored: []string{"dataset", "case-1", "m1", "Title", "Area", "2026-01-02"}},
+					base: tc.status, status: tc.status, reason: "waiting"},
+				{item: CarryItem{Key: "matter", Table: "core.practice_records", Kind: "matter", RecordID: "m1"},
+					base: CarryPending, status: CarryPending},
+			}
+			protectPortableImportReservations(evals)
+			if evals[0].status != tc.status || evals[1].status != CarryPending {
+				t.Fatalf("a %s conflict-only change was refused or blocked its matter: %+v", tc.name, evals)
+			}
+		})
+	}
+}
+
+func TestCarryMyCaseMappingImmutableChangeAndPostRestoreConflictAreRefused(t *testing.T) {
+	const table = "core.mycase_matter_mapping"
+	cols := []string{"dataset_id", "case_id", "matter_id", "source_title", "source_practice_area", "source_opened_on", "case_conflict"}
+	row := func(title, conflict string) []string {
+		return []string{"dataset", "case-1", "m1", title, "Area", "2026-01-02", conflict}
+	}
+	for _, tc := range []struct {
+		name   string
+		item   CarryItem
+		base   string
+		fields []string
+	}{
+		{"immutable fact", CarryItem{Table: table, Op: CarryChanged, KeyColumns: []string{"dataset_id", "case_id"},
+			SavedColumns: cols, Saved: row("New", "t"), RestoredColumns: cols, Restored: row("Old", "f")}, CarryPending, []string{"source_title", "case_conflict"}},
+		{"post-restore conflict", CarryItem{Table: table, Op: CarryChanged, KeyColumns: []string{"dataset_id", "case_id"},
+			SavedColumns: cols, Saved: row("Title", "t"), RestoredColumns: cols, Restored: row("Title", "f")}, CarryConflict, []string{"case_conflict"}},
+		{"delete", CarryItem{Table: table, Op: CarryDeleted, KeyColumns: []string{"dataset_id", "case_id"},
+			RestoredColumns: cols, Restored: row("Title", "f")}, CarryPending, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			it := tc.item
+			it.Key, it.RecordID, it.Fields = "map", "m1", tc.fields
+			evals := []carryEval{
+				{item: it, base: tc.base, status: tc.base},
+				{item: CarryItem{Key: "matter", Table: "core.practice_records", Kind: "matter", RecordID: "m1"},
+					base: CarryPending, status: CarryPending},
+			}
+			protectPortableImportReservations(evals)
+			if evals[0].status != CarryRefused || carryReady(&evals[0], true) || evals[1].status != CarryRefused {
+				t.Fatalf("%s was not refused with its matter: %+v", tc.name, evals)
+			}
+		})
+	}
+}
+
 func TestCarryImportedMatterIncludesItsMappingAndRefusesAConflictingReservation(t *testing.T) {
 	const table = "core.mycase_matter_mapping"
 	saved := CarryData{

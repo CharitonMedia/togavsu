@@ -539,6 +539,40 @@ func portableImportReservation(table string) bool {
 		table == "core.portable_document_version_provenance" || table == "core.mycase_matter_mapping"
 }
 
+// carryMyCaseConflictChange allows selective recovery to restore a block
+// without changing its reservation or clearing a conflict.
+func carryMyCaseConflictChange(it CarryItem) bool {
+	if it.Table != "core.mycase_matter_mapping" || it.Op != CarryChanged ||
+		len(it.Saved) != len(it.SavedColumns) || len(it.Restored) != len(it.RestoredColumns) {
+		return false
+	}
+	for _, field := range it.Fields {
+		if field != "case_conflict" {
+			return false
+		}
+	}
+	saved := carryRowVal(it.SavedColumns, it.Saved)
+	restored := carryRowVal(it.RestoredColumns, it.Restored)
+	for _, col := range []string{"dataset_id", "case_id", "matter_id"} {
+		if saved(col) == "" || saved(col) != restored(col) {
+			return false
+		}
+	}
+	for _, cols := range [][]string{it.SavedColumns, it.RestoredColumns} {
+		for _, col := range cols {
+			if col != "case_conflict" && saved(col) != restored(col) {
+				return false
+			}
+		}
+	}
+	switch restored("case_conflict") {
+	case "", "f", "false":
+		return saved("case_conflict") == "t" || saved("case_conflict") == "true"
+	default:
+		return false
+	}
+}
+
 type carryRecordRef struct{ table, kind, id string }
 
 func carryImportOwner(it CarryItem) (carryRecordRef, bool) {
@@ -573,7 +607,8 @@ func portableImportRecord(it CarryItem) bool {
 }
 
 // A saved source reservation is immutable. Force cannot redirect replay
-// to another imported record.
+// to another imported record. A MyCase matter mapping may still bring back a
+// saved case_conflict change, but never over a post-restore conflict.
 func protectPortableImportReservations(evals []carryEval) {
 	blocked := make(map[string]bool)
 	for i := range evals {
@@ -581,11 +616,25 @@ func protectPortableImportReservations(evals []carryEval) {
 		if !portableImportReservation(e.item.Table) {
 			continue
 		}
-		if e.status == CarryConflict || (e.item.Op != CarryAdded && e.status != CarryApplied) {
+		conflictChange := carryMyCaseConflictChange(e.item)
+		allowed := false
+		switch {
+		case e.status == CarryApplied:
+			allowed = true
+		case e.item.Op == CarryAdded:
+			allowed = e.status != CarryConflict
+		case conflictChange:
+			allowed = e.status != CarryConflict && e.status != CarryRefused
+		}
+		if !allowed {
 			e.base, e.status = CarryRefused, CarryRefused
 			e.reason = "The restored database already has a different portable import reservation."
 		}
-		if e.status != CarryApplied && e.status != CarryPending {
+		// A changed conflict flag leaves the reservation's identity and frozen
+		// facts in place, so it does not block the matter or file that owns the
+		// mapping. Waiting or left-out conflict changes are safe too.
+		conflictBlocked := !(allowed && conflictChange)
+		if e.status != CarryApplied && e.status != CarryPending && conflictBlocked {
 			col := carryMirrors[e.item.Table]
 			saved := carryRowVal(e.item.SavedColumns, e.item.Saved)
 			restored := carryRowVal(e.item.RestoredColumns, e.item.Restored)
