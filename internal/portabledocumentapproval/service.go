@@ -142,6 +142,10 @@ func New(repo *portableimport.Repository, users UserDirectory, destinations Dest
 	}
 	svc := &Service{repo: repo, users: users, destinations: destinations, gate: gate, recorder: recorder, installID: repo.InstallationID()}
 	repo.SetDocumentApprovalAbandon(func(ctx context.Context, scope portableimport.Scope, approval portableimport.DocumentApproval) error {
+		historical, err := svc.historicalApproval(ctx, approval)
+		if historical || err != nil {
+			return err
+		}
 		return svc.auditPhase(ctx, domain.Principal{}, portableimport.ApprovalPhaseAbandoned, approval)
 	})
 	return svc, nil
@@ -251,19 +255,7 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 	}, authorize, func(pending portableimport.DocumentApproval) (bool, error) {
 		return s.canAbandonPending(ctx, pending)
 	}, func(previous portableimport.DocumentApproval) (bool, error) {
-		recorder, ok := s.recorder.(interface {
-			Historical(context.Context, domain.ID) (bool, error)
-		})
-		if !ok {
-			return false, nil
-		}
-		for _, id := range []string{previous.IntentAuditID, previous.OutcomeAuditID} {
-			historical, err := recorder.Historical(ctx, domain.ID(id))
-			if historical || err != nil {
-				return historical, err
-			}
-		}
-		return false, nil
+		return s.historicalApproval(ctx, previous)
 	})
 	if err != nil {
 		return Grant{}, storeErr(err)
@@ -271,6 +263,22 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 	derived.approval = stored
 	derived.revision = stored.Revision
 	return grantFrom(derived), nil
+}
+
+func (s *Service) historicalApproval(ctx context.Context, previous portableimport.DocumentApproval) (bool, error) {
+	recorder, ok := s.recorder.(interface {
+		Historical(context.Context, domain.ID) (bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	for _, id := range []string{previous.IntentAuditID, previous.OutcomeAuditID} {
+		historical, err := recorder.Historical(ctx, domain.ID(id))
+		if historical || err != nil {
+			return historical, err
+		}
+	}
+	return false, nil
 }
 
 func (s *Service) canAbandonPending(ctx context.Context, pending portableimport.DocumentApproval) (bool, error) {

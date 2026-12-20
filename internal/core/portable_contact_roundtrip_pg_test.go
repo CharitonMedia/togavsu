@@ -742,6 +742,37 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("a changed duplicate confirmation wrote contacts: %d %s", staleDuplicates.code, staleDuplicates.loc)
 	}
 	dupForm.Set("duplicate_snapshot", hiddenInput(t, warning.body, "duplicate_snapshot"))
+	var originalID, originalHash string
+	if err := dest.app.Pool.QueryRowContext(ctx, `SELECT p.contact_id, p.projection_sha256
+		FROM portable_contact_provenance p JOIN contacts c ON c.id = p.contact_id WHERE c.full_name = $1`,
+		roundTripPerson).Scan(&originalID, &originalHash); err != nil {
+		t.Fatal(err)
+	}
+	expectConflict := func() {
+		t.Helper()
+		response := dest.admin.do("POST", dupPath+"/contacts/commit", dupForm, "X-CSRF-Token", "")
+		if response.code != http.StatusSeeOther || !strings.Contains(response.loc, url.QueryEscape(dashboard.PortableContactCommitConflict)) || contacts() != beforeDuplicate {
+			t.Fatalf("the duplicate override accepted conflicting contact facts: %d %s", response.code, response.loc)
+		}
+	}
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance
+		SET projection_sha256 = $1 WHERE contact_id = $2`, strings.Repeat("0", 64), originalID); err != nil {
+		t.Fatal(err)
+	}
+	expectConflict()
+	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_contact_provenance
+		SET projection_sha256 = $1 WHERE contact_id = $2`, originalHash, originalID); err != nil {
+		t.Fatal(err)
+	}
+	editedName := "Edited after import"
+	if _, err := restored.Practice.PatchContact(ctx, roundTripAdmin(dest.adminID), domain.ID(originalID), practice.ContactPatch{FullName: &editedName}); err != nil {
+		t.Fatal(err)
+	}
+	expectConflict()
+	originalName := roundTripPerson
+	if _, err := restored.Practice.PatchContact(ctx, roundTripAdmin(dest.adminID), domain.ID(originalID), practice.ContactPatch{FullName: &originalName}); err != nil {
+		t.Fatal(err)
+	}
 	copied := dest.admin.do("POST", dupPath+"/contacts/commit", dupForm, "X-CSRF-Token", "")
 	if copied.code != http.StatusSeeOther || !strings.Contains(copied.loc, url.QueryEscape(dashboard.PortableContactCommitNotice)) || contacts() != beforeDuplicate*2 {
 		t.Fatalf("the explicit duplicate commit did not create copies: %d %s", copied.code, copied.loc)

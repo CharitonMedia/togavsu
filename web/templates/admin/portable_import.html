@@ -27,7 +27,7 @@
 {{if or .ModuleDataExcluded .UnsupportedTypes}}<div role="status">
 <p>Archive format notices</p>
 {{if .ModuleDataExcluded}}<p>This review excludes module data. Generate a core-only portable export for this review and keep the module export for separate handling.</p>{{end}}
-{{if .UnsupportedTypes}}<p>The manifest declares a data type this review does not support. Check that the source exporter targets TogavsuÃ¢â‚¬â„¢s core portable archive format.</p>{{end}}
+{{if .UnsupportedTypes}}<p>The manifest declares a data type this review does not support. Check that the source exporter targets the Togavsu core portable archive format.</p>{{end}}
 </div>{{end}}
 <p>If you need to correct an export, ask the source export administrator to validate the export, correct any errors in the source system, and generate a fresh archive to stage here.</p>
 {{if .ContactCommit}}<p>Reload and cancel do not write firm records.</p>{{else}}<p>Commit is not available. This screen does not write firm records.</p>{{end}}
@@ -108,6 +108,14 @@
 {{if .ContactDuplicateCount}}<input type="hidden" name="duplicate_snapshot" value="{{.ContactDuplicateSnapshot}}">{{end}}
 <div><button type="submit"{{if .ContactDuplicateCount}} class="danger"{{end}}>{{if .ContactDuplicateCount}}Import duplicates anyway{{else}}Commit approved contacts{{end}}</button></div>
 </form>
+{{if and .ContactDuplicateCount .ContactHasNew}}
+<form method="post" action="/admin/portable-import/{{.Job}}/contacts/commit">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="intent" value="commit_new_only">
+<input type="hidden" name="revision" value="{{.ApprovalStoredRevision}}">
+<button type="submit">Import new contacts only</button>
+</form>
+{{end}}
 <p>Commit writes only the stored approval. It does not approve a different selection.</p>
 {{end}}
 {{if .ApprovalUnmappedCount}}<p>Contacts with source fields this importer cannot map: <strong>{{.ApprovalUnmappedCount}}</strong>. Those contacts are excluded from approval.</p>{{end}}

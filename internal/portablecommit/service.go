@@ -209,6 +209,14 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		if err != nil {
 			return Result{}, err
 		}
+		if !inserted {
+			if row.ProjectionSHA256 != item.hash {
+				return Result{}, ErrConflict
+			}
+			if err := s.matches(ctx, principal, domain.ID(row.ContactID), item.body, domain.ID(row.CreatedBy)); err != nil {
+				return Result{}, err
+			}
+		}
 		var original string
 		if !inserted && row.JobID != grant.JobID && duplicates != ReplayExisting {
 			originals = append(originals, duplicateIdentity(item.sourceID, row))
@@ -217,6 +225,12 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 				return Result{}, err
 			}
 			if found {
+				if previous.ProjectionSHA256 != item.hash {
+					return Result{}, ErrConflict
+				}
+				if err := s.matches(ctx, principal, domain.ID(previous.ContactID), item.body, domain.ID(previous.CreatedBy)); err != nil {
+					return Result{}, err
+				}
 				row = previous
 			} else if duplicates == CreateDuplicates {
 				original = row.ContactID
@@ -225,12 +239,6 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 			}
 		}
 		if !inserted && original == "" {
-			if row.ProjectionSHA256 != item.hash {
-				return Result{}, ErrConflict
-			}
-			if err := s.matches(ctx, principal, domain.ID(row.ContactID), item.body, domain.ID(row.CreatedBy)); err != nil {
-				return Result{}, err
-			}
 			result.Contacts = append(result.Contacts, Committed{SourceID: item.sourceID, ContactID: domain.ID(row.ContactID), Repeated: true})
 			continue
 		}

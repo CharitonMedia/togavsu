@@ -191,6 +191,7 @@ type PortableReviewPage struct {
 	ContactCommit            bool
 	ContactDuplicateCount    int
 	ContactDuplicateSnapshot string
+	ContactHasNew            bool
 	ContactLastImportDate    string
 }
 

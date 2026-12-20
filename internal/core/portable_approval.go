@@ -194,6 +194,7 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 	if !lastImport.IsZero() {
 		page.ContactDuplicateCount = count
 		page.ContactDuplicateSnapshot = snapshot
+		page.ContactHasNew = count < len(stored.Contacts)
 		page.ContactLastImportDate = lastImport.UTC().Format("2006-01-02")
 	}
 	return page

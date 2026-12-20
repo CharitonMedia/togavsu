@@ -84,10 +84,10 @@ func (a *portableReviewAdmin) overlapPeer() *portableimport.Repository {
 	return a.app.portableOverlapPrimary
 }
 
-// Serialize evidence registrations and their consumers across both namespaces.
+// Serialize database evidence history reads and publications on the staging volume.
 // Call after locking the upload and before taking either evidence lock.
 func (a *portableReviewAdmin) lockOverlapEvidence(ctx context.Context) (func(), error) {
-	if a.overlapPeer() == nil {
+	if a.app.Pool == nil && a.overlapPeer() == nil {
 		return func() {}, nil
 	}
 	return a.lockUpload(ctx, portableimport.Scope{Owner: "portable-import-overlap", Job: "evidence"})
