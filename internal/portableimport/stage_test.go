@@ -384,10 +384,26 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		badStreams["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
 		badStreams["folders"] = jsonl(`{"id":"folder-1","matter":{"entity":"matters","id":"matter-missing"},"ID":"unrecognized-source-text"}`)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
-		if !hasFinding(preview, "unsupported_field", "folders", "folder-1") || !hasFinding(preview, "dependency_held", "files", "file-1") {
+		if !hasFinding(preview, "unsupported_field", "folders", "folder-1") ||
+			!hasFinding(preview, "missing_dependency", "folders", "folder-1") ||
+			!hasFinding(preview, "dependency_held", "files", "file-1") {
 			t.Fatalf("unsupported folder and dependent file were not held: %+v", preview.Findings)
 		}
 		assertHidden(t, preview, "unrecognized-source-text")
+	})
+	t.Run("missing rendition bytes require an exclusion", func(t *testing.T) {
+		renditionStreams := mapsClone(streams)
+		renditionStreams["file_renditions"] = jsonl(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"ver-1"}}`)
+		options := archiveOptions{streams: renditionStreams, extra: map[string]string{path: documentBody}, completeness: "partial"}
+		preview := mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+			t.Fatalf("missing rendition bytes were ignored: %+v", preview.Findings)
+		}
+		options.exclusions = json.RawMessage(`[{"entity":"file_renditions","id":"rend-1","reason":"unavailable"}]`)
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+			t.Fatalf("excluded rendition bytes were treated as missing: %+v", preview.Findings)
+		}
 	})
 	t.Run("missing original on unsupported version", func(t *testing.T) {
 		badStreams := mapsClone(streams)

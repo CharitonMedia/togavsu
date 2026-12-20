@@ -49,21 +49,22 @@ var (
 )
 
 type parsedArchive struct {
-	system           string
-	dataset          string
-	exportID         string
-	exportIDBytes    int
-	completeness     string
-	excludeDocuments bool
-	excludedVersions map[string]struct{}
-	snapshotDigest   string
-	coverage         []EntityCoverage
-	open             map[string]*decoded
-	held             map[string]*decoded
-	findings         []Finding
-	moduleCount      int
-	tableCount       int
-	projectionBytes  int
+	system             string
+	dataset            string
+	exportID           string
+	exportIDBytes      int
+	completeness       string
+	excludeDocuments   bool
+	excludedVersions   map[string]struct{}
+	excludedRenditions map[string]struct{}
+	snapshotDigest     string
+	coverage           []EntityCoverage
+	open               map[string]*decoded
+	held               map[string]*decoded
+	findings           []Finding
+	moduleCount        int
+	tableCount         int
+	projectionBytes    int
 }
 
 type decoded struct {
@@ -228,6 +229,9 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	if err := parsed.holdExcludedDocumentVersions(members); err != nil {
 		return parsedArchive{}, err
 	}
+	if err := parsed.checkHeldRenditionMembers(members); err != nil {
+		return parsedArchive{}, err
+	}
 	parsed.holdInconsistentDocumentVersions()
 	// A withheld field or another hold reason can mask a separate reference
 	// to a record that was never included in the archive.
@@ -258,6 +262,36 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	sort.Slice(parsed.coverage, func(i, j int) bool { return coverageLess(parsed.coverage[i], parsed.coverage[j]) })
 	return parsed, nil
+}
+
+func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File) error {
+	for id := range p.excludedRenditions {
+		if p.held[recordKey("file_renditions", id)] == nil {
+			return errors.New("document exclusion references a missing rendition")
+		}
+	}
+	for _, row := range p.held {
+		if row.entity != "file_renditions" || len(row.deps) == 0 {
+			continue
+		}
+		versionID := row.deps[0].id
+		version := p.open[recordKey("file_versions", versionID)]
+		if version == nil {
+			version = p.held[recordKey("file_versions", versionID)]
+		}
+		if version == nil || !pathSegment(version.fileID) || !pathSegment(versionID) || !pathSegment(row.sourceID) {
+			row.brokenRef = true
+			continue
+		}
+		path := "documents/" + version.fileID + "/" + versionID + "/renditions/" + row.sourceID
+		_, excluded := p.excludedRenditions[row.sourceID]
+		wantBytes := !p.excludeDocuments && !excluded
+		if (row.member != "" && row.member != path) || (members[path] != nil) != wantBytes {
+			row.brokenRef = true
+		}
+		row.member = path
+	}
+	return nil
 }
 
 func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.File) error {
@@ -422,7 +456,7 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 		if strings.TrimSpace(entity) == "" && strings.TrimSpace(source) == "" {
 			return errors.New("manifest exclusion requires an entity or source")
 		}
-		if entity != "documents" && entity != "file_versions" && source != "documents" {
+		if entity != "documents" && entity != "file_versions" && entity != "file_renditions" && source != "documents" {
 			continue
 		}
 		if entity != "" && source != "" {
@@ -457,6 +491,18 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 				return errors.New("duplicate file version exclusion")
 			}
 			p.excludedVersions[id] = struct{}{}
+		case entity == "file_renditions":
+			var id string
+			if err := json.Unmarshal(fields["id"], &id); err != nil || !validID(id) || !pathSegment(id) {
+				return errors.New("invalid file rendition exclusion")
+			}
+			if p.excludedRenditions == nil {
+				p.excludedRenditions = make(map[string]struct{})
+			}
+			if _, exists := p.excludedRenditions[id]; exists {
+				return errors.New("duplicate file rendition exclusion")
+			}
+			p.excludedRenditions[id] = struct{}{}
 		}
 	}
 	return nil
@@ -553,6 +599,13 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["from_file"], required["to_file"] = "files", "files"
 	case "file_renditions":
 		required["file_version"] = "file_versions"
+		if member, supplied := fields["member"]; supplied && json.Unmarshal(member, &row.member) != nil {
+			valid = false
+		}
+	case "folders":
+		if presentDocumentRef(fields["matter"]) {
+			required["matter"] = "matters"
+		}
 	case "files":
 		canonical = canonicalFileFields(fields)
 		valid = presentDocumentRef(fields["matter"]) || presentDocumentRef(fields["contact"]) || string(bytes.TrimSpace(fields["library"])) == "true"
