@@ -1,8 +1,7 @@
 name: QA bootstrap
 on:
-  pull_request:
   push:
-    branches: [main, batch2]
+    branches: [main]
 permissions:
   contents: read
 # Same-repo pushes and pull requests run on the LawLab runners; pull requests from forks stay on GitHub's runners.
