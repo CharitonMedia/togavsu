@@ -30,7 +30,8 @@ class ProductCICadence(unittest.TestCase):
 
     def test_main_smoke_remains_and_product_ci_has_no_certification_job(self):
         self.assertNotIn("  full-acceptance:", self.workflow)
-        for name in ('setup-checks', 'core-settings', 'qa-bootstrap', 'release-checks'):
+        self.assertIn("  push:\n    branches: [main]\n", (ROOT / ".github/workflows/qa-bootstrap.yml").read_text())
+        for name in ('setup-checks', 'core-settings', 'release-checks'):
             trigger = (ROOT / ('.github/workflows/'+name+'.yml')).read_text().split('on:\n',1)[1].split('\npermissions:',1)[0]
             self.assertRegex(trigger, r'(?m)^  push:\n    branches: \[(?:main, batch2|batch2, main)\]$')
 
