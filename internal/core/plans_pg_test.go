@@ -19,7 +19,6 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/fake"
-	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // Payment plan acceptance (batch 3 PRD 5.1 to 5.6, 5.8 to 5.10) on the running core with the
@@ -730,7 +729,8 @@ func TestPLN09DeclinedAuthorization(t *testing.T) {
 }
 
 // TestPLN14AgentOffersButCannotAuthorize: an agent's API token and MCP tools can list,
-// offer and read plans, and are refused authorize; walls and roles hold.
+// offer and read plans, and are refused authorize; roles hold, and every firm user reads
+// the plan.
 func TestPLN14AgentOffersButCannotAuthorize(t *testing.T) {
 	f, g := pmsCore(t)
 	matter, _ := f.matter("Sample v. Placeholder", "avery@example.test", nil)
@@ -776,23 +776,12 @@ func TestPLN14AgentOffersButCannotAuthorize(t *testing.T) {
 	if r := f.acct.do("POST", "/api/v1/payment-plans", body); r.code != 403 {
 		t.Fatalf("accountant offered: %d", r.code)
 	}
-	// Walls: a staff member outside the wall sees nothing of the plan.
-	adminP := domain.Principal{UserID: domain.ID(f.adminID), Roles: []domain.Role{domain.RoleAdmin}}
-	if err := f.app.Practice.SetWall(context.Background(), adminP, domain.ID(matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
-		t.Fatal(err)
+	// Every firm user reads the plan: staff and the attorney alike.
+	f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil)
+	if list := items(t, f.staff.must(200, "GET", "/api/v1/payment-plans", nil)); len(list) != 1 {
+		t.Fatalf("staff listed %d plans, want 1", len(list))
 	}
-	if r := f.staff.do("GET", "/api/v1/payment-plans/"+id, nil); r.code != 404 && r.code != 403 {
-		t.Fatalf("walled plan read %d", r.code)
-	}
-	if list := items(t, f.staff.must(200, "GET", "/api/v1/payment-plans", nil)); len(list) != 0 {
-		t.Fatal("walled plan listed")
-	}
-	if r := f.staff.do("GET", "/billing/plans/"+id, nil); r.code != 404 && r.code != 403 {
-		t.Fatalf("walled plan page %d", r.code)
-	}
-	if r := f.staff.do("POST", "/api/v1/payment-plans", body); r.code != 404 && r.code != 403 {
-		t.Fatalf("walled offer %d", r.code)
-	}
+	f.staff.must(200, "GET", "/billing/plans/"+id, nil)
 	f.atty.must(200, "GET", "/api/v1/payment-plans/"+id, nil)
 }
 
@@ -1068,125 +1057,6 @@ func TestPLN06MethodChangeOutcomeUnknown(t *testing.T) {
 	}
 	if g.RecurringCalls["UpdateRecurringMethod"] != 1 {
 		t.Fatal("the change was tried again")
-	}
-}
-
-// TestPLNWalledPlanLinks: a plan on a walled matter gives no portal link or email that
-// names the matter to anyone outside the wall, and CORE-42's plan link applies the same
-// checks (PRD 5.10, walls apply).
-func TestPLNWalledPlanLinks(t *testing.T) {
-	f, g := pmsCore(t)
-	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
-	c, clientUser := testkit.EnrollUser(t, f.app.Identity, f.srv.URL, f.admin.kit(), "Avery Sample", "avery@example.test", domain.ID(contact), domain.RoleClient)
-	cl := wrapClient(c)
-	body := map[string]any{"matter_id": matter, "total_cents": 60000, "installment_count": 2, "interval": "month", "first_on": planDay(2), "destination": "trust"}
-	id := str(t, f.atty.must(201, "POST", "/api/v1/payment-plans", body).json, "id")
-	sent := len(f.smtp.to("avery@example.test"))
-
-	wall := func(users ...domain.ID) {
-		t.Helper()
-		if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(matter), users); err != nil {
-			t.Fatal(err)
-		}
-	}
-	wall(domain.ID(f.attyID))
-
-	// Outside the wall: staff get no plan link, of either kind.
-	for _, kind := range []string{"plan", "payment_method"} {
-		if r := f.staff.do("GET", "/api/v1/portal/links?kind="+kind+"&id="+id, nil); r.code != 404 || strings.Contains(r.body, "/portal/plans/") {
-			t.Fatalf("link outside the wall %s %d %s", kind, r.code, r.body)
-		}
-	}
-	// Inside the wall, and for an admin, whom no wall keeps out, the link is refused
-	// while the payer is outside it, and the plan can't be changed or offered again, so
-	// no email names the matter.
-	for _, who := range []*client{f.atty, f.admin} {
-		if r := who.do("GET", "/api/v1/portal/links?kind=plan&id="+id, nil); r.code != 409 || strings.Contains(r.body, "/portal/plans/") {
-			t.Fatalf("link with the payer outside the wall %d %s", r.code, r.body)
-		}
-	}
-	changed := map[string]any{"total_cents": 70000}
-	for k, v := range body {
-		if k != "total_cents" {
-			changed[k] = v
-		}
-	}
-	if r := f.atty.do("PATCH", "/api/v1/payment-plans/"+id, changed); r.code != 409 {
-		t.Fatalf("change with the payer outside the wall %d %s", r.code, r.body)
-	}
-	if r := f.atty.do("POST", "/api/v1/payment-plans", body); r.code != 409 || !strings.Contains(r.body, "isn't on the wall") {
-		t.Fatalf("offer with the payer outside the wall %d %s", r.code, r.body)
-	}
-	if got := len(f.smtp.to("avery@example.test")); got != sent {
-		t.Fatalf("%d emails to a payer outside the wall", got-sent)
-	}
-	if r := cl.do("GET", "/portal/plans/"+id, nil); r.code != 404 {
-		t.Fatalf("payer outside the wall opened the plan %d", r.code)
-	}
-
-	// With the payer's portal user on the wall, the link, the email and the page work.
-	wall(domain.ID(f.attyID), clientUser)
-	if r := f.atty.must(200, "GET", "/api/v1/portal/links?kind=plan&id="+id, nil); !strings.Contains(r.body, "/portal/plans/"+id) {
-		t.Fatalf("link inside the wall %s", r.body)
-	}
-	if r := f.staff.do("GET", "/api/v1/portal/links?kind=plan&id="+id, nil); r.code != 404 {
-		t.Fatalf("staff outside the wall %d", r.code)
-	}
-	f.admin.must(200, "PATCH", "/api/v1/settings/lawpay.missed_charge_email_extra", map[string]any{"value": "extra@example.test"})
-	adminMail := len(f.smtp.to(adminEmail))
-	id2 := str(t, f.atty.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 40000, "down_payment_cents": 10000,
-		"installment_count": 3, "interval": "two_weeks", "first_on": planDay(2), "destination": "trust"}).json, "id")
-	mails := f.smtp.to("avery@example.test")
-	if len(mails) != sent+1 || !strings.Contains(mailText(t, mails[len(mails)-1]), "/portal/plans/"+id2) {
-		t.Fatal("no offer email to the payer on the wall")
-	}
-	cl.must(200, "GET", "/portal/plans/"+id2, nil)
-
-	// Setup fails: the attorney on the wall and the admin, whom no wall keeps out, get the
-	// full email; the extra address gets one that names no client or matter.
-	g.Script("no_recurring_id")
-	cl.must(200, "POST", "/api/v1/payment-plans/"+id2+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
-	if got := f.staff.do("GET", "/api/v1/payment-plans/"+id2, nil); got.code != 404 {
-		t.Fatalf("staff read a walled plan %d", got.code)
-	}
-	atty := f.smtp.to(attyEmail)
-	if len(atty) == 0 || !strings.Contains(mailText(t, atty[len(atty)-1]), "Sample v. Placeholder") {
-		t.Fatal("attorney on the wall got no setup email")
-	}
-	if admin := f.smtp.to(adminEmail); len(admin) != adminMail+1 || !strings.Contains(mailText(t, admin[len(admin)-1]), "Sample v. Placeholder") {
-		t.Fatalf("admin got %d setup emails, want one naming the matter", len(admin)-adminMail)
-	}
-	extra := f.smtp.to("extra@example.test")
-	if len(extra) != 1 {
-		t.Fatalf("extra address got %d emails", len(extra))
-	}
-	if text := mailText(t, extra[0]); strings.Contains(text, "Sample v. Placeholder") || strings.Contains(text, "Avery") || !strings.Contains(text, "walled") {
-		t.Fatalf("extra address email names the matter: %s", text)
-	}
-
-	// A failed installment: notices and staff email reach the wall and the admin only.
-	id3 := str(t, f.atty.must(201, "POST", "/api/v1/payment-plans", body).json, "id")
-	cl.must(200, "POST", "/api/v1/payment-plans/"+id3+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
-	rec := str(t, f.atty.must(200, "GET", "/api/v1/payment-plans/"+id3, nil).json, "recurring_id")
-	g.OccurrenceOutcomes(rec, fake.Decline)
-	g.AdvanceDays(3)
-	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if f.atty.must(200, "GET", "/api/v1/payment-plans/"+id3, nil).json["status"] != "past_due" {
-		t.Fatal("plan not past due")
-	}
-	if f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.attyID) != 1 ||
-		f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.adminID) != 1 ||
-		f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, str(t, f.staff.must(200, "GET", "/api/v1/me", nil).json, "id")) != 0 {
-		t.Fatal("failure notices crossed the wall")
-	}
-	if n := len(f.smtp.to(adminEmail)) - adminMail; n != 2 {
-		t.Fatalf("admin got %d emails, want the setup email and the failure email", n)
-	}
-	client := f.smtp.to("avery@example.test")
-	if !strings.Contains(mailText(t, client[len(client)-1]), "/portal/plans/"+id3+"/method") {
-		t.Fatal("payer on the wall got no method link")
 	}
 }
 

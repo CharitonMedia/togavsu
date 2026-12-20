@@ -91,18 +91,12 @@ func (a *App) openPlans() {
 	a.Practice.SetPlanWarnings(a.Billing.RunningPlanNames)
 }
 
-// planNotify raises one in-app notice for each user who may see the matter.
+// planNotify raises one in-app notice for each user named.
 func (a *App) planNotify(ctx context.Context, users []domain.ID, kind, title, link string, matter domain.ID) error {
 	at := domain.UnixMicroUTC(time.Now())
 	for _, user := range users {
-		who := domain.Principal{UserID: user}
-		var raw string
-		if err := a.Pool.QueryRowContext(ctx, `SELECT roles FROM users WHERE id = $1`, string(user)).Scan(&raw); err != nil {
-			continue
-		}
-		who.Roles, _ = domain.ParseRoles(raw)
-		v, err := a.Practice.Policy.Walls.View(ctx, who, matter)
-		if err != nil || v.Blocks(who) {
+		var one int
+		if err := a.Pool.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = $1`, string(user)).Scan(&one); err != nil {
 			continue
 		}
 		id, err := domain.NewID()

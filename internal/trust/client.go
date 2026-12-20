@@ -132,6 +132,25 @@ func (s *Service) ClientTrustLedger(ctx context.Context, who domain.Principal, m
 	return out, nil
 }
 
+// CheckClientTrustEntry checks access to the client's own ledger row without exposing it.
+func (s *Service) CheckClientTrustEntry(ctx context.Context, who domain.Principal, id domain.ID) error {
+	if !clientOnly(who) {
+		return domain.NotFound("trust")
+	}
+	contact, err := s.linkedContact(ctx, who)
+	if err != nil {
+		return err
+	}
+	e, err := s.entry(ctx, id)
+	if err != nil {
+		return err
+	}
+	if contact.IsZero() || e.ClientID != contact || e.MatterID.IsZero() {
+		return domain.NotFound("trust")
+	}
+	return s.allow(ctx, who, domain.ResTrust, domain.ActionRead, e.MatterID)
+}
+
 // replenishmentForClient returns r when the client may see it, else not_found.
 func (s *Service) replenishmentForClient(ctx context.Context, who domain.Principal, r Replenishment) (Replenishment, error) {
 	contact, err := s.linkedContact(ctx, who)

@@ -13,7 +13,7 @@
 // staged title as its name and the Togavsu practice area whose configured
 // name is exactly the staged source label. Nothing else is set: the status is
 // the service default, and no client, party, date, attorney, custom value,
-// access grant, or matter wall is added. A staged matter with no title, no
+// or access grant is added. A staged matter with no title, no
 // practice area, a label no active practice area carries exactly, a label two
 // practice areas carry, or a field the practice service requires that the
 // source does not supply, is reported with a fixed reason and not created.

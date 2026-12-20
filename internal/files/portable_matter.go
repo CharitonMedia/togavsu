@@ -69,7 +69,7 @@ func (s *Service) PortableMatterMappings(ctx context.Context, src PortableSource
 // matter, returns ErrPortableConflict and leaves the stored row unchanged.
 //
 // The caller must be allowed to add files to matter, under the same matter
-// walls ImportPortableOriginal uses. The matter import that creates or
+// checks ImportPortableOriginal uses. The matter import that creates or
 // confirms the destination matter is the expected caller.
 func (s *Service) RecordPortableMatterMapping(ctx context.Context, p domain.Principal, src PortableSource, sourceMatterID string, matter domain.ID) error {
 	if err := ctx.Err(); err != nil {
@@ -130,7 +130,7 @@ var ErrPortableNoTransaction = errors.New("files: portable matter link needs the
 // dataset, returns ErrPortableConflict and the caller's transaction rolls back.
 //
 // The matter is new and the acting administrator created it, so this does not
-// repeat the file-write wall check RecordPortableMatterMapping makes for an
+// repeat the file-write check RecordPortableMatterMapping makes for an
 // existing matter. It grants no access and writes no file.
 func (s *Service) LinkNewPortableMatter(ctx context.Context, p domain.Principal, src PortableSource, sourceMatterID string, matter domain.ID) error {
 	if err := ctx.Err(); err != nil {

@@ -619,19 +619,24 @@ type ListQuery struct {
 }
 
 // List returns the files the caller may see, in id order, with the next cursor.
-// Every row passes the same wall, role and attorney-only check as a direct read.
+// Every row passes the same role, client-scope and attorney-only check as a direct read.
 func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]FileView, domain.ID, error) {
-	if q.MatterID != "" {
-		if err := s.matterVisible(ctx, p, q.MatterID); err != nil {
-			return nil, "", err
-		}
-	}
 	fq := fileQuery{MatterID: q.MatterID, ContactID: q.ContactID, Trashed: q.Trashed, Library: q.Library, Text: q.Text, After: q.Cursor}
 	if q.FolderID != nil {
 		folder := string(*q.FolderID)
 		fq.Folder = &folder
 	}
-	walls := map[domain.ID]domain.WallView{}
+	views := map[domain.ID]domain.MatterView{}
+	if q.MatterID != "" {
+		view, err := s.policy.Matters.View(ctx, p, q.MatterID)
+		if err != nil {
+			return nil, "", err
+		}
+		if clientOnly(p) && !p.HasRole(domain.RoleAccountant) && !view.ClientMatter {
+			return nil, "", domain.NotFound("matter")
+		}
+		views[q.MatterID] = view
+	}
 	var out []FileView
 	for {
 		if q.Limit > int(zero) {
@@ -643,7 +648,7 @@ func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]
 		}
 		for _, f := range rows {
 			fq.After = f.ID
-			d, err := s.decide(ctx, p, f, domain.ActionRead, walls)
+			d, err := s.decide(ctx, p, f, domain.ActionRead, views)
 			if err != nil {
 				return nil, "", err
 			}
@@ -796,36 +801,24 @@ func excerptOf(text, query string, n int) (string, bool) {
 	return strings.TrimSpace(string(body[start:end])), settled
 }
 
-// matterVisible hides a walled matter from everyone outside its wall.
-func (s *Service) matterVisible(ctx context.Context, p domain.Principal, matter domain.ID) error {
-	view, err := s.policy.Walls.View(ctx, p, matter)
-	if err != nil {
-		return err
-	}
-	if view.Walled && !view.Allows && p.Source != domain.SourceSystem {
-		return domain.NotFound("matter")
-	}
-	return nil
-}
-
 // matterReadable is the full matter read check for what describes a matter itself:
-// its folders and its Files tab (matter number and status). On top of the wall it
-// applies the role and client rules practice uses for the matter record: a client
+// its folders and its Files tab (matter number and status). It applies the role
+// and client rules practice uses for the matter record: a client
 // reads only a matter they are a party to, and an accountant, who cannot read
 // matters, sees none. Every refusal is not found, so a matter's existence leaks to no
-// one who couldn't open it. (List keeps matterVisible: an accountant may still list a
+// one who couldn't open it. (List does not use it: an accountant may still list a
 // matter's receipts, and each row there passes the file decision anyway.)
 func (s *Service) matterReadable(ctx context.Context, p domain.Principal, matter domain.ID) error {
 	if _, err := domain.ParseID(string(matter)); err != nil {
 		return domain.NotFound("matter")
 	}
-	view, err := s.policy.Walls.View(ctx, p, matter)
+	view, err := s.policy.Matters.View(ctx, p, matter)
 	if err != nil {
 		return err
 	}
 	d := domain.Decide(p, domain.AccessInput{
 		Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter,
-		Walled: view.Walled, WallAllows: view.Allows, ClientMatter: view.ClientMatter, SharedWithClient: view.ClientMatter,
+		ClientMatter: view.ClientMatter, SharedWithClient: view.ClientMatter,
 	})
 	if !d.Allow {
 		return domain.NotFound("matter")
@@ -975,18 +968,8 @@ func (s *Service) signatureMarkExecuted(ctx context.Context, p domain.Principal,
 		if f.PurgedAt != zero {
 			return domain.NotFound("file")
 		}
-		// Service principals sit outside every wall (PRD 4.1), same as signatureUpdate:
-		// refuse before any status write or FileView return. Attorney-only matches
-		// moduleDecision for service tokens.
-		if f.MatterID != "" {
-			wall, err := s.policy.Walls.View(ctx, p, f.MatterID)
-			if err != nil {
-				return err
-			}
-			if wall.Walled {
-				return domain.NotFound("matter")
-			}
-		}
+		// Refuse an attorney-only file before any status write or FileView return,
+		// matching moduleDecision for service tokens.
 		if f.AttorneyOnly {
 			return domain.NotFound("file")
 		}

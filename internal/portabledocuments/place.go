@@ -37,7 +37,8 @@ const (
 	// bytes, placement, or name. The existing file is unchanged.
 	PlaceConflict = "conflict"
 	// PlaceForbidden means the acting administrator may not add a file to the
-	// mapped matter, for example because of a matter wall.
+	// mapped matter, for example because the matter does not exist or the
+	// caller's role cannot add files there.
 	PlaceForbidden = "forbidden"
 	// PlaceFailed means the file service could not store the file. A later run
 	// of the same migration retries it.
@@ -104,7 +105,7 @@ type MatterFiles struct {
 // failure places nothing; the caller runs CheckMatterFiles before any matter
 // write, so that failure also leaves no matter or mapping. Each eligible file
 // then goes through the same write Import uses: the file service authorizes
-// the destination with the caller's matter walls, stores and encrypts the
+// the destination with the caller's role and matter checks, stores and encrypts the
 // bytes, rehashes every original, runs the normal save path, and records
 // provenance under the source identity. A repeated run, or a later verified
 // upload of the same source, replays files already stored and stores the

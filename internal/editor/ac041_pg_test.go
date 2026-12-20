@@ -239,11 +239,11 @@ func TestPGOnlyTheHolderOrAnAdminReleasesAndAdminReleasesAreAudited(t *testing.T
 	}
 }
 
-// Editing needs write access to the file; walls and roles apply as they do to the file,
-// and client users get no editor.
+// Editing needs write access to the file; roles and attorney-only apply as they do to
+// the file, any staff user edits on any matter, and client users get no editor.
 func TestPGEditorAccessFollowsTheFile(t *testing.T) {
 	e := newEnv(t)
-	walled := e.create(e.attorney, "Walled.docx", e.walled, e.doc(), false)
+	other := e.create(e.attorney, "Other matter.docx", e.second, e.doc(), false)
 	secret := e.create(e.attorney, "Attorney only.docx", e.matter, e.doc(), true)
 	open := e.create(e.staff, "Open.docx", e.matter, e.doc(), false)
 	pdf, err := e.cli.Convert(e.ctx, []byte("x"), "txt", "pdf")
@@ -256,7 +256,6 @@ func TestPGEditorAccessFollowsTheFile(t *testing.T) {
 		file domain.ID
 		want string
 	}{
-		{e.outsider, walled.ID, domain.CodeNotFound},
 		{e.staff, secret.ID, domain.CodeNotFound},
 		{e.client, open.ID, domain.CodeForbidden},
 		{e.accountant, open.ID, domain.CodeForbidden},
@@ -273,8 +272,8 @@ func TestPGEditorAccessFollowsTheFile(t *testing.T) {
 			t.Errorf("conversion for %v on %s succeeded", c.who.Roles, c.file)
 		}
 	}
-	if _, err := e.svc.AcquireLock(e.ctx, e.attorney, walled.ID); err != nil {
-		t.Fatalf("a user on the wall: %v", err)
+	if _, err := e.svc.AcquireLock(e.ctx, e.staff2, other.ID); err != nil {
+		t.Fatalf("a staff user on another matter: %v", err)
 	}
 	if _, err := e.svc.AcquireLock(e.ctx, e.attorney, secret.ID); err != nil {
 		t.Fatalf("an attorney on an attorney-only file: %v", err)
@@ -345,8 +344,8 @@ func TestPGNewPleadingFollowsTheMatter(t *testing.T) {
 	if second["role"] != "Respondent" || params["firstSide"].(map[string]any)["role"] != "Petitioner" {
 		t.Fatalf("sides = %v / %v", params["firstSide"], second)
 	}
-	if _, err := e.svc.NewPleading(e.ctx, e.outsider, e.walled, PleadingRequest{Type: "motion", Title: "X"}); code(err) != domain.CodeNotFound {
-		t.Fatalf("a pleading on a walled matter by an outsider = %v", err)
+	if _, err := e.svc.NewPleading(e.ctx, e.staff, tid(t), PleadingRequest{Type: "motion", Title: "X"}); code(err) != domain.CodeNotFound {
+		t.Fatalf("a pleading on a missing matter = %v", err)
 	}
 	if _, err := e.svc.NewPleading(e.ctx, e.client, e.matter, PleadingRequest{Type: "motion", Title: "X"}); code(err) != domain.CodeForbidden {
 		t.Fatalf("a client's pleading = %v", err)

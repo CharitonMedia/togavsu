@@ -51,8 +51,8 @@ type MatterLists struct {
 }
 
 // PickerMatters lists the matters p can read for matter pickers, in list order, each
-// list capped at api.max_page_size. Walls are read once for every matter, the way
-// CountMatters reads them. A matter past the cap is found by LookupMatters, which the
+// list capped at api.max_page_size. Client scope is read once for every matter, the way
+// CountMatters reads it. A matter past the cap is found by LookupMatters, which the
 // picker's search box calls as the user types.
 func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (MatterLists, error) {
 	ctx = withSettingsMemo(ctx)
@@ -81,8 +81,8 @@ func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (Matter
 // eachPickerMatter calls yield with each matter p can read that keep passes (nil keeps
 // every one), in PickerMatters' list order, until yield returns false. The matters lead
 // passes (nil leads none) come ahead of the rest, each group in list order, so a caller
-// that stops early keeps them. keep runs before the wall check, so a cheap text test
-// spares the walls of matters that don't match.
+// that stops early keeps them. keep runs before the access check, so a cheap text test
+// spares the check on matters that don't match.
 func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep, lead func(*domain.Matter) bool, yield func(*domain.Matter) bool) {
 	all := s.db.Matters()
 	idx := make([]int, 0, len(all))
@@ -105,7 +105,7 @@ func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep
 		return order(a, b)
 	})
 	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
-	if b, ok := s.batchWallsFor(ctx, p); ok {
+	if b, ok := s.batchViewFor(ctx, p); ok {
 		visible = func(id domain.ID) bool { return s.visibleIn(ctx, b, p, id) }
 	}
 	for _, i := range idx {
@@ -138,8 +138,8 @@ type MatterLookup struct {
 
 // LookupMatters finds the matters p can read whose number, name or client's name holds
 // text, or whose number or id is text, case aside, for the matter pickers' search box.
-// It runs the same checks as PickerMatters: the matter list gate, each matter's walls and
-// role, and, when pickable is set, the pickable filter that leaves out closed, archived
+// It runs the same checks as PickerMatters: the matter list gate, each matter's role and
+// client scope check, and, when pickable is set, the pickable filter that leaves out closed, archived
 // and no-go matters. A matter whose number or id is the whole text comes first, then the
 // rest in PickerMatters' list order, and hits stop at api.max_page_size; so a newer
 // matter that names an older one's number never pushes the older one past the cap, and

@@ -7,11 +7,10 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// TestSearchIndexFollowsWritesAndWalls: the memory store's search-text index is built on
-// the first search, so a later matter, contact, phone, email or invoice write must show in
-// the next search, and a wall set after the index exists must still hide the matter, its
-// invoice and a person who is only on it (AC-017 performance, AC-020 search, AC-003 walls).
-func TestSearchIndexFollowsWritesAndWalls(t *testing.T) {
+// TestSearchIndexFollowsWrites: the memory store's search-text index is built on the
+// first search, so a later matter, contact, phone, email or invoice write must show in
+// the next search, for staff and attorneys alike (AC-017 performance, AC-020 search).
+func TestSearchIndexFollowsWrites(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
@@ -79,11 +78,9 @@ func TestSearchIndexFollowsWritesAndWalls(t *testing.T) {
 		t.Fatal("new invoice not searched")
 	}
 
-	// A wall set after the index was built still hides every hit on the walled matter.
+	// A party added after the index was built: staff and the attorney both find the
+	// matter, its invoice and its person.
 	if _, err := svc.AddParty(ctx, staff, matter.ID, PartyInput{ContactID: contact.ID, Role: "client", Primary: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.SetWall(ctx, admin, matter.ID, []domain.ID{attorney.UserID}); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []struct {
@@ -91,15 +88,15 @@ func TestSearchIndexFollowsWritesAndWalls(t *testing.T) {
 		id    domain.ID
 		scope string
 	}{{"renamed", matter.ID, ScopeMatters}, {"inv-late", tid(50), ScopeInvoices}, {"granite", contact.ID, ScopePeople}, {"renamed", matter.ID, ScopeAll}} {
-		if searchHas(search(q.q, q.scope), q.id) {
-			t.Fatalf("staff found %s on a walled matter", q.q)
+		if !searchHas(search(q.q, q.scope), q.id) {
+			t.Fatalf("staff missed %s", q.q)
 		}
 		r, err := svc.Search(ctx, attorney, q.q, q.scope)
 		if err != nil || !searchHas(r, q.id) {
-			t.Fatalf("wall member missed %s: %v", q.q, err)
+			t.Fatalf("attorney missed %s: %v", q.q, err)
 		}
 	}
 	if !searchHas(search("second probate", ScopeMatters), second.ID) {
-		t.Fatal("unwalled matter hidden")
+		t.Fatal("second matter hidden")
 	}
 }

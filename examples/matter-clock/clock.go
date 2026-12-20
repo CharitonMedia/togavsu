@@ -342,7 +342,7 @@ func (s *Server) widget(w http.ResponseWriter, r *http.Request) {
 }
 
 // matter is the matter-screen tab: this matter's hours and its target, read through the
-// core's include= so walls and attorney-only columns apply.
+// core's include= so roles, client scope and attorney-only columns apply.
 func (s *Server) matter(w http.ResponseWriter, r *http.Request) {
 	v, tok, err := s.viewer(r)
 	if err != nil || v.MatterID == nil {

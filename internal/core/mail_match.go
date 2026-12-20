@@ -129,13 +129,6 @@ func (a *App) issueMailFilingGrant(ctx context.Context, p domain.Principal, in f
 	if !allowed {
 		return MailFilingAuthorization{}, domain.NotFound("matter")
 	}
-	view, err := a.Practice.Policy.Walls.View(ctx, domain.Principal{}, in.MatterID)
-	if err != nil {
-		return MailFilingAuthorization{}, err
-	}
-	if view.Walled {
-		return MailFilingAuthorization{}, domain.NotFound("matter")
-	}
 	if _, err := a.Practice.GetMatter(ctx, domain.Principal{
 		UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceSystem,
 	}, in.MatterID); err != nil {

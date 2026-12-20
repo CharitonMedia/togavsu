@@ -7,7 +7,7 @@
 // Money is integer cents throughout; every product of a rate or percent rounds once, half away
 // from zero, with overflow-checked integer arithmetic (money.go). Access is checked in Service
 // on every read and write through access.Gate, so the HTTP API, the screens, MCP and modules
-// get the same answers; a matter wall answers not_found. Edit history is staff-only, and a
+// get the same answers. Edit history is staff-only, and a
 // client sees only the InvoiceClient fields of its own sent invoices.
 //
 // Integration: internal/core applies Migrations() (version 300, billing_records) with the

@@ -13,7 +13,7 @@ import (
 )
 
 // listedMatters answers MatterLister with fixed lists, standing in for practice, which
-// checks walls and drops closed matters from the pickable list.
+// checks access and drops closed matters from the pickable list.
 type listedMatters struct {
 	Matters
 	lists practice.MatterLists

@@ -25,13 +25,13 @@ func TestPortableMatterFilesFollowStoredMapping(t *testing.T) {
 	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-1", e.OpenMatter()); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-2", e.WalledMatter()); err != nil {
+	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-2", e.SecondMatter()); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-1", e.OpenMatter()); err != nil {
 		t.Fatalf("recording the same mapping again: %v", err)
 	}
-	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-1", e.WalledMatter()); !errors.Is(err, files.ErrPortableConflict) {
+	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-1", e.SecondMatter()); !errors.Is(err, files.ErrPortableConflict) {
 		t.Fatalf("reassigned source matter: %v", err)
 	}
 	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-3", e.OpenMatter()); !errors.Is(err, files.ErrPortableConflict) {
@@ -41,7 +41,7 @@ func TestPortableMatterFilesFollowStoredMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(stored) != 2 || stored[0].SourceMatterID != "matter-1" || stored[0].MatterID != e.OpenMatter() || stored[1].SourceMatterID != "matter-2" || stored[1].MatterID != e.WalledMatter() {
+	if len(stored) != 2 || stored[0].SourceMatterID != "matter-1" || stored[0].MatterID != e.OpenMatter() || stored[1].SourceMatterID != "matter-2" || stored[1].MatterID != e.SecondMatter() {
 		t.Fatalf("stored mappings %+v", stored)
 	}
 
@@ -60,7 +60,7 @@ func TestPortableMatterFilesFollowStoredMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	placed := placedBySource(got)
-	if len(placed) != 2 || placed["file-a"].MatterID != e.OpenMatter() || placed["file-b"].MatterID != e.WalledMatter() || placed["file-a"].Repeated || placed["file-b"].Repeated {
+	if len(placed) != 2 || placed["file-a"].MatterID != e.OpenMatter() || placed["file-b"].MatterID != e.SecondMatter() || placed["file-a"].Repeated || placed["file-b"].Repeated {
 		t.Fatalf("placed %+v", got.Placed)
 	}
 	if !slices.Equal(got.NotPlaced, []portabledocuments.UnplacedFile{
@@ -85,7 +85,7 @@ func TestPortableMatterFilesFollowStoredMapping(t *testing.T) {
 	if err := e.Pool().QueryRowContext(ctx, `SELECT matter_id, display_name, folder_id FROM portable_document_provenance WHERE source_file_id = 'file-b'`).Scan(&matter, &name, &folder); err != nil {
 		t.Fatal(err)
 	}
-	if matter != string(e.WalledMatter()) || name != "Memo.pdf" || folder != "" {
+	if matter != string(e.SecondMatter()) || name != "Memo.pdf" || folder != "" {
 		t.Fatalf("file-b filed at %s %q %q", matter, name, folder)
 	}
 
@@ -106,7 +106,7 @@ func TestPortableMatterFilesFollowStoredMapping(t *testing.T) {
 	}
 }
 
-func TestPortableMatterFilesUnmappedAndWalled(t *testing.T) {
+func TestPortableMatterFilesUnmappedAndRefused(t *testing.T) {
 	e := files.OpenTestEnv(t)
 	ctx := context.Background()
 	archive := matterFilesArchive(t, []matterFile{
@@ -133,33 +133,49 @@ func TestPortableMatterFilesUnmappedAndWalled(t *testing.T) {
 		t.Fatal("an unmapped file was written")
 	}
 
-	walled := files.PortableSource{InstallationID: "install-1", SourceSystem: "mycase", DatasetID: "dataset-walled"}
-	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), walled, "matter-1", e.OpenMatter()); err != nil {
+	second := files.PortableSource{InstallationID: "install-1", SourceSystem: "mycase", DatasetID: "dataset-second"}
+	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), second, "matter-1", e.OpenMatter()); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), walled, "matter-2", e.WalledMatter()); err != nil {
-		t.Fatal(err)
+	// Togavsu has no matter walls: any staff member may map to an existing matter.
+	if err := e.Service().RecordPortableMatterMapping(ctx, e.SecondStaff(), second, "matter-2", e.SecondMatter()); err != nil {
+		t.Fatalf("second staff on an existing matter: %v", err)
 	}
-	if err := e.Service().RecordPortableMatterMapping(ctx, e.Outsider(), walled, "matter-x", e.WalledMatter()); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider recorded a walled mapping: %v", err)
+	if err := e.Service().RecordPortableMatterMapping(ctx, e.Client(), second, "matter-x", e.SecondMatter()); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("client recorded a mapping: %v", err)
 	}
-	stored, err = e.Service().PortableMatterMappings(ctx, walled)
+	missingMatter, err := domain.NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = portabledocuments.PlaceMatterFiles(ctx, e.Service(), e.Outsider(), matterFilesRequest(archive, walled, stored))
+	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), second, "matter-x", missingMatter); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("mapping to a missing matter: %v", err)
+	}
+	stored, err = e.Service().PortableMatterMappings(ctx, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 2 {
+		t.Fatalf("stored mappings %+v", stored)
+	}
+	// A request naming a matter that does not exist places nothing there.
+	missing := []files.PortableMatterMapping{stored[0], {SourceMatterID: "matter-2", MatterID: missingMatter}}
+	got, err = portabledocuments.PlaceMatterFiles(ctx, e.Service(), e.SecondStaff(), matterFilesRequest(archive, second, missing))
 	if err != nil {
 		t.Fatal(err)
 	}
 	placed := placedBySource(got)
 	if len(placed) != 1 || placed["file-a"].MatterID != e.OpenMatter() {
-		t.Fatalf("outsider placed %+v", got.Placed)
+		t.Fatalf("second staff placed %+v", got.Placed)
 	}
 	if !slices.Equal(got.NotPlaced, []portabledocuments.UnplacedFile{{SourceFileID: "file-b", SourceMatterID: "matter-2", Reason: portabledocuments.PlaceForbidden}}) {
-		t.Fatalf("outsider not placed %+v", got.NotPlaced)
+		t.Fatalf("second staff not placed %+v", got.NotPlaced)
 	}
-	if countRows(t, e, `SELECT count(*) FROM files WHERE matter_id = $1`, string(e.WalledMatter())) != 0 {
-		t.Fatal("a file crossed the matter wall")
+	if countRows(t, e, `SELECT count(*) FROM files WHERE matter_id = $1`, string(missingMatter)) != 0 {
+		t.Fatal("a file was filed on a missing matter")
+	}
+	if _, err := portabledocuments.PlaceMatterFiles(ctx, e.Service(), e.Client(), matterFilesRequest(archive, second, stored)); err == nil {
+		t.Fatal("a client placed migrated files")
 	}
 }
 

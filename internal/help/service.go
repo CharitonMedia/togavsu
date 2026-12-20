@@ -87,7 +87,7 @@ type Settings interface {
 }
 
 // Files resolves an uploaded file's current version as the viewer, through the files
-// service, so walls, roles and attorney-only checks apply to help media too. The core
+// service, so roles, client scope and attorney-only checks apply to help media too. The core
 // adapts *files.Service to it (compose.FileVersions).
 type Files interface {
 	CurrentVersion(ctx context.Context, p domain.Principal, file domain.ID) (domain.ID, error)
@@ -832,7 +832,7 @@ func (s *Service) LLMsTxt(ctx context.Context, baseURL string) string {
 	b.WriteString("- Every call needs a bearer token (Authorization: Bearer <token>). The firm's admin issues scoped, revocable tokens on Administrative > Agents and API.\n")
 	fmt.Fprintf(&b, "- API docs: the OpenAPI spec above describes every endpoint, scope and error code; REST JSON lives under %s/api/v1.\n", baseURL)
 	b.WriteString("- Writes accept an Idempotency-Key header. Lists use cursor pagination.\n\n")
-	b.WriteString("This file holds no client, matter or firm records. Access to them is decided per call by the token's user, roles, scopes and matter walls.\n")
+	b.WriteString("This file holds no client, matter or firm records. Access to them is decided per call by the token's user, roles and scopes.\n")
 	return b.String()
 }
 

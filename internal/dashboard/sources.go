@@ -17,7 +17,7 @@ import (
 )
 
 // CoreServices adapts the domain services to the dashboard. Every adapter calls the
-// owning service as the viewer, so the service's own role, wall and attorney-only
+// owning service as the viewer, so the service's own role, client and attorney-only
 // checks decide what the widget, badge, search box or bell shows. Calendar is optional
 // until the core composes it; so is DocTender, the review queue behind the sidebar's
 // Documents > Doc Tender count (PRD 8.21).
@@ -491,7 +491,7 @@ func quietExcerpts(read func(context.Context, domain.Principal, domain.ID, strin
 	}
 }
 
-// fileSearch keeps files.Service's wall, role and attorney-only checks. Hits open
+// fileSearch keeps files.Service's role, client and attorney-only checks. Hits open
 // the matter's Files page or the current version inline, without taking an edit lock.
 func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q string, limit int) ([]practice.SearchHit, error) {
 	hits := make([]practice.SearchHit, 0, limit)

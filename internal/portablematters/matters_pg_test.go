@@ -267,7 +267,7 @@ ON CONFLICT (id) DO NOTHING`, string(row.id), at, string(domain.SystemUserID), s
 	}
 	documents, err := files.New(files.Config{
 		Pool: pool, Audit: aud, Settings: reg, Directory: files.PracticeDirectory{Store: store},
-		Walls: svc.Policy.Walls, Key: key, StagingDir: t.TempDir(),
+		Matters: svc.Policy.Matters, Key: key, StagingDir: t.TempDir(),
 	})
 	if err != nil {
 		t.Fatal(err)

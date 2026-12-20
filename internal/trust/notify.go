@@ -17,15 +17,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/smtpsend"
 )
 
-// recipient is one person a trust event tells. sees is false when the matter's wall (or
-// the person's role) keeps them from reading the matter's trust records.
-type recipient struct {
-	user domain.User
-	sees bool
-}
-
-// canSee applies the service's own trust read rule, walls included, to u as if u made
-// the request. A user whose roles do not parse sees nothing.
+// canSee applies the service's trust read rule to u as if u made the request. A user
+// whose roles do not parse sees nothing.
 func (s *Service) canSee(ctx context.Context, u domain.User, matter domain.ID) (bool, error) {
 	roles, err := domain.ParseRoles(u.Roles)
 	if err != nil {
@@ -50,27 +43,28 @@ func (s *Service) activeUser(ctx context.Context, id domain.ID) (domain.User, bo
 	return u, u.Active, nil
 }
 
-// flagRecipients is every active admin and the matter's active responsible attorney,
-// each marked with whether the matter's wall lets them read it (it always lets an
-// admin in). PRD 8.4 and 8.17: the
-// below-zero email to the admins and the responsible attorney always goes out, so a
-// walled-out recipient is kept, but raise sends them a notice without the matter's
-// identifiers or balances and no in-app notification (PRD 3: walls apply on every
-// surface).
-func (s *Service) flagRecipients(ctx context.Context, matter domain.Matter) ([]recipient, error) {
+// flagRecipients is every active admin and the matter's active responsible attorney who
+// may read the matter's trust records. PRD 8.4 and 8.17: they get the below-zero
+// notification and email.
+func (s *Service) flagRecipients(ctx context.Context, matter domain.Matter) ([]domain.User, error) {
 	page, err := s.users.List(ctx, repository.Filter{})
 	if err != nil {
 		return nil, err
 	}
 	seen := map[domain.ID]bool{}
-	var out []recipient
+	var out []domain.User
 	add := func(u domain.User) error {
+		seen[u.ID] = true
+		roles, err := domain.ParseRoles(u.Roles)
+		p := domain.Principal{Roles: roles}
+		if err != nil || !(p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff)) {
+			return nil
+		}
 		ok, err := s.canSee(ctx, u, matter.ID)
-		if err != nil {
+		if err != nil || !ok {
 			return err
 		}
-		seen[u.ID] = true
-		out = append(out, recipient{user: u, sees: ok})
+		out = append(out, u)
 		return nil
 	}
 	for _, u := range page.Items {
@@ -106,86 +100,27 @@ func isNotFound(err error) bool {
 	return notFound(err, "") != err
 }
 
-// mailTo is one below-zero email address and the people behind it.
-type mailTo struct {
-	addr  string
-	users []domain.User
-	// extra is a trust.flag_email_extra address: not a user the wall can name.
-	extra bool
-}
-
-// addrSees reports whether the address may get matter m's trust amounts. An address
-// shared by several users gets a matter's amounts when any of them reads it; an extra
-// address gets them only for a matter with no wall.
-func (s *Service) addrSees(t *mailTo) func(context.Context, domain.ID) (bool, error) {
-	seen := map[domain.ID]bool{}
-	return func(ctx context.Context, m domain.ID) (bool, error) {
-		if v, hit := seen[m]; hit {
-			return v, nil
-		}
-		v := false
-		if t.extra {
-			ok, err := s.unwalled(ctx, m)
-			if err != nil {
-				return false, err
-			}
-			v = ok
-		}
-		for _, u := range t.users {
-			if v {
-				break
-			}
-			ok, err := s.canSee(ctx, u, m)
-			if err != nil {
-				return false, err
-			}
-			v = ok
-		}
-		seen[m] = v
-		return v, nil
-	}
-}
-
-// unwalled reports whether matter m has no wall: the rule for a reader no wall names
-// (an extra email address, a commit event built before delivery).
-func (s *Service) unwalled(ctx context.Context, m domain.ID) (bool, error) {
-	view, err := s.policy.Walls.View(ctx, domain.Principal{}, m)
-	if err != nil {
-		return false, err
-	}
-	return !view.Walled, nil
-}
-
 // flagAddresses is the recipients' email plus trust.flag_email_extra, once each, in
-// order. addrSees decides per address and per matter what the email may show.
-func (s *Service) flagAddresses(ctx context.Context, people []recipient) []*mailTo {
-	by := map[string]*mailTo{}
-	var order []*mailTo
-	add := func(a string) *mailTo {
+// order.
+func (s *Service) flagAddresses(ctx context.Context, people []domain.User) []string {
+	seen := map[string]bool{}
+	var order []string
+	add := func(a string) {
 		a = trimmed(a)
 		k := strings.ToLower(a)
-		if a == "" || !strings.Contains(a, "@") {
-			return nil
+		if a == "" || !strings.Contains(a, "@") || seen[k] {
+			return
 		}
-		t, dup := by[k]
-		if !dup {
-			t = &mailTo{addr: a}
-			by[k] = t
-			order = append(order, t)
-		}
-		return t
+		seen[k] = true
+		order = append(order, a)
 	}
-	for _, r := range people {
-		if t := add(r.user.Email); t != nil {
-			t.users = append(t.users, r.user)
-		}
+	for _, u := range people {
+		add(u.Email)
 	}
 	for _, a := range strings.FieldsFunc(s.setting(ctx, "trust.flag_email_extra"), func(r rune) bool {
 		return r == ',' || r == ';' || r == ' ' || r == '\n'
 	}) {
-		if t := add(a); t != nil {
-			t.extra = true
-		}
+		add(a)
 	}
 	return order
 }
@@ -309,8 +244,8 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal) ([
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	// A notification about a walled matter is absent. Trust kinds use the trust read rule,
-	// so an accountant keeps a trust flag notification it was sent.
+	// A notification about a matter the caller may not read is absent. Trust kinds use the
+	// trust read rule, so an accountant keeps a trust flag notification it was sent.
 	r := &readable{s: s, who: who, seen: map[domain.ID]bool{}}
 	var out []Notification
 	for _, n := range all {

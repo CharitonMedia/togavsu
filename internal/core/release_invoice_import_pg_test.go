@@ -31,14 +31,13 @@ func importItem(matter, number, status string, cents, paid, writeOff int64) map[
 }
 
 // TestReleaseBulkInvoices is bulkInvoice (AC-002) on the running core: per-item
-// privileges, exact-cents reconciliation, matter walls (the admin does not bypass), one
+// privileges, exact-cents reconciliation, a missing matter, every firm user on every matter, one
 // transaction, Idempotency-Key replay and conflict, invoice.created per item, token
 // scopes per item, and the same operation through /mcp.
 func TestReleaseBulkInvoices(t *testing.T) {
 	f := newFin(t)
 	matter, _ := f.matter("Estate of Quill", "", nil)
-	walled, _ := f.matter("Estate of Fenn", "", nil)
-	f.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{f.attyID}})
+	second, _ := f.matter("Estate of Fenn", "", nil)
 	invoices := func() int { return f.count(`SELECT COUNT(*) FROM core.billing_records WHERE kind = 'invoice'`) }
 	created := func() int { return f.count(`SELECT COUNT(*) FROM core.events WHERE action = 'invoice.created'`) }
 	bulk := func(c *client, items ...map[string]any) resp {
@@ -99,25 +98,25 @@ func TestReleaseBulkInvoices(t *testing.T) {
 	if r := bulk(f.atty); r.code != http.StatusBadRequest || r.json["code"] != "validation" {
 		t.Fatalf("an empty batch: %d %s", r.code, r.body)
 	}
-	// The wall: staff outside it get not_found for the batch, and it writes nothing.
-	if r := bulk(f.staff, importItem(matter, "OLD-8", "draft", 100_00, 0, 0), importItem(walled, "OLD-9", "draft", 100_00, 0, 0)); r.code != http.StatusNotFound {
-		t.Fatalf("walled matter in the batch: %d %s", r.code, r.body)
+	// A missing matter: the batch is not_found, and it writes nothing.
+	if r := bulk(f.staff, importItem(matter, "OLD-8", "draft", 100_00, 0, 0), importItem(string(mustID(t)), "OLD-9", "draft", 100_00, 0, 0)); r.code != http.StatusNotFound {
+		t.Fatalf("missing matter in the batch: %d %s", r.code, r.body)
 	}
 	if invoices() != 1 || created() != 1 {
 		t.Fatalf("refused batches wrote: %d invoices, %d invoice.created", invoices(), created())
 	}
-	// No wall keeps out a signed-in admin, so the admin off the wall imports the batch.
-	if r := bulk(f.admin, importItem(matter, "OLD-8", "draft", 100_00, 0, 0), importItem(walled, "OLD-9", "draft", 100_00, 0, 0)); r.code != http.StatusCreated {
-		t.Fatalf("admin batch with a walled matter: %d %s", r.code, r.body)
+	// Every firm user reaches every matter: staff import across both matters.
+	if r := bulk(f.staff, importItem(matter, "OLD-8", "draft", 100_00, 0, 0), importItem(second, "OLD-9", "draft", 100_00, 0, 0)); r.code != http.StatusCreated {
+		t.Fatalf("staff batch across two matters: %d %s", r.code, r.body)
 	}
 	if invoices() != 3 || created() != 3 {
-		t.Fatalf("admin batch: %d invoices, %d invoice.created", invoices(), created())
+		t.Fatalf("staff batch: %d invoices, %d invoice.created", invoices(), created())
 	}
 
-	// The attorney on the wall imports sent, viewed, paid with a write-off, and void in one batch.
+	// The attorney imports sent, viewed, paid with a write-off, and void in one batch.
 	batch := []map[string]any{
-		importItem(walled, "OLD-10", "sent", 800_00, 300_00, 0), importItem(walled, "OLD-11", "viewed", 400_00, 0, 0),
-		importItem(walled, "OLD-12", "paid", 600_00, 500_00, 100_00), importItem(walled, "OLD-13", "void", 250_00, 0, 0),
+		importItem(second, "OLD-10", "sent", 800_00, 300_00, 0), importItem(second, "OLD-11", "viewed", 400_00, 0, 0),
+		importItem(second, "OLD-12", "paid", 600_00, 500_00, 100_00), importItem(second, "OLD-13", "void", 250_00, 0, 0),
 	}
 	body := map[string]any{"items": batch}
 	r = f.atty.do("POST", "/api/v1/invoices:bulk", body, "Idempotency-Key", "import-1")
@@ -150,9 +149,9 @@ func TestReleaseBulkInvoices(t *testing.T) {
 	if r := f.atty.do("POST", "/api/v1/invoices:bulk", map[string]any{"items": batch[:1]}, "Idempotency-Key", "import-1"); r.code != http.StatusConflict || !strings.Contains(r.body, "idempotency_conflict") {
 		t.Fatalf("same key, different body: %d %s", r.code, r.body)
 	}
-	// Staff outside the wall still cannot read the walled imports.
-	if r := f.staff.do("GET", "/api/v1/invoices?matter_id="+walled, nil); strings.Contains(r.body, "OLD-10") {
-		t.Fatal("staff outside the wall listed a walled import")
+	// Staff read the attorney's imports.
+	if r := f.staff.must(http.StatusOK, "GET", "/api/v1/invoices?matter_id="+second, nil); !strings.Contains(r.body, "OLD-10") {
+		t.Fatal("staff did not list the attorney's import")
 	}
 
 	// A token needs each item's own scopes: invoices:write imports a draft, not a sent invoice.

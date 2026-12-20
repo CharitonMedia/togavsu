@@ -426,7 +426,7 @@ type MatterMarkerPatch struct {
 }
 
 // UpdateMatterMarker patches a pinned marker. The caller must be able to write the
-// matter it is on and the matter it moves to; walls answer not_found.
+// matter it is on and the matter it moves to; client scope answers not_found.
 func (s *Service) UpdateMatterMarker(ctx context.Context, p domain.Principal, id domain.ID, in MatterMarkerPatch) (_ MatterMarker, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()

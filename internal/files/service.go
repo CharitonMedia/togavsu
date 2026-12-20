@@ -43,7 +43,7 @@ type AreaFolders interface {
 }
 
 // Directory reads matters and client contacts. It does no access checks; the files
-// service applies walls and roles itself. Practice implements it (PracticeDirectory).
+// service applies roles and client scope itself. Practice implements it (PracticeDirectory).
 type Directory interface {
 	Matter(ctx context.Context, id domain.ID) (Matter, error)
 	OpenMatters(ctx context.Context) ([]Matter, error)
@@ -82,9 +82,10 @@ type Config struct {
 	Audit     *audit.Service
 	Settings  Settings
 	Directory Directory
-	// Walls resolves matter walls. practice.Service.Policy.Walls in the running core.
-	Walls domain.WallReader
-	Mail  Mailer
+	// Matters resolves client scope on a matter. practice.Service.Policy.Matters in
+	// the running core.
+	Matters domain.MatterReader
+	Mail    Mailer
 	// Key is the installer's 32-byte encryption key. Byte sealing and backend settings
 	// use keys derived from it, never the key itself.
 	Key []byte
@@ -147,8 +148,8 @@ type cached struct {
 
 // New validates cfg.
 func New(cfg Config) (*Service, error) {
-	if cfg.Pool == nil || cfg.Audit == nil || cfg.Settings == nil || cfg.Directory == nil || cfg.Walls == nil {
-		return nil, errors.New("files: pool, audit, settings, directory and walls are required")
+	if cfg.Pool == nil || cfg.Audit == nil || cfg.Settings == nil || cfg.Directory == nil || cfg.Matters == nil {
+		return nil, errors.New("files: pool, audit, settings, directory and matters are required")
 	}
 	if len(cfg.Key) != sha256.Size {
 		return nil, errors.New("files: the encryption key must be 32 bytes")
@@ -167,7 +168,7 @@ func New(cfg Config) (*Service, error) {
 	}
 	return &Service{
 		st: &store{pool: cfg.Pool, dialect: cfg.Dialect}, audit: cfg.Audit, settings: cfg.Settings, dir: cfg.Directory,
-		policy: domain.Policy{Walls: cfg.Walls}, mail: cfg.Mail,
+		policy: domain.Policy{Matters: cfg.Matters}, mail: cfg.Mail,
 		blobKey: derive(cfg.Key, "togavsu/storage/bytes"), configKey: derive(cfg.Key, "togavsu/storage/settings"),
 		staging: cfg.StagingDir, http: cfg.HTTP, now: cfg.Now, newID: domain.NewID, onVersion: cfg.OnVersion,
 		adapters: map[domain.ID]cached{}, running: map[domain.ID]bool{}, drops: map[string]dropSeen{},
@@ -263,8 +264,8 @@ func clientSees(p domain.Principal, f fileRow) bool {
 	return clientOnly(p) || (f.SharedWithClient && !f.AttorneyOnly)
 }
 
-// decide applies walls and roles to one file. A file with a matter follows the
-// matter's wall; a file with only a contact follows that contact (a client sees it
+// decide applies roles and client scope to one file. A file with a matter follows
+// the matter's client scope; a file with only a contact follows that contact (a client sees it
 // only when it is their own contact and shared); a file with neither is firm-only.
 // SetModuleCheck gives the service the module runtime's installed-and-enabled check.
 // The core sets it once at start, before serving; until then a module principal is
@@ -303,10 +304,10 @@ func clientViaModule(p domain.Principal) bool {
 }
 
 // moduleDecision applies the file rule for a module's own token and for a client's
-// upload through a module, after the matter wall view is known; ok false leaves the
+// upload through a module, after the matter view is known; ok false leaves the
 // decision to domain.Decide. A module that is not installed and enabled is refused.
-// A module's own token reads and writes general files on a matter, never one behind a
-// wall or an attorney-only file. A client through a module writes only onto a matter
+// A module's own token reads and writes general files on a matter, never an
+// attorney-only file. A client through a module writes only onto a matter
 // they are a client on; reads keep the ordinary client rule.
 func (s *Service) moduleDecision(ctx context.Context, p domain.Principal, in domain.AccessInput) (domain.Decision, bool, error) {
 	only, client := moduleOnly(p), clientViaModule(p)
@@ -325,8 +326,6 @@ func (s *Service) moduleDecision(ctx context.Context, p domain.Principal, in dom
 		return domain.Decision{Allow: false, Reason: domain.ReasonRole}, true, nil
 	case in.MatterID == "":
 		return domain.Decision{Allow: false, Reason: domain.ReasonRole}, true, nil
-	case in.Walled && !in.WallAllows:
-		return domain.Decision{Allow: false, Reason: domain.ReasonMatterWall}, true, nil
 	case in.AttorneyOnly:
 		return domain.Decision{Allow: false, Reason: domain.ReasonAttorneyOnly}, true, nil
 	case in.FileClass != domain.FileGeneral:
@@ -339,7 +338,7 @@ func (s *Service) moduleDecision(ctx context.Context, p domain.Principal, in dom
 	return domain.Decision{Allow: true}, true, nil
 }
 
-func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, action domain.Action, walls map[domain.ID]domain.WallView) (domain.Decision, error) {
+func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, action domain.Action, views map[domain.ID]domain.MatterView) (domain.Decision, error) {
 	in := domain.AccessInput{
 		Resource: domain.ResFile, Action: action, MatterID: f.MatterID, AttorneyOnly: f.AttorneyOnly,
 		FileClass: domain.FileGeneral, SharedWithClient: f.SharedWithClient,
@@ -348,24 +347,24 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, act
 		in.FileClass = domain.FileClass(f.FinancialClass)
 	}
 	// A trust record holds totals across every matter in a trust account, so the files
-	// screens and API never show it; trust serves it with its own roles and walls.
+	// screens and API never show it; trust serves it with its own roles.
 	if f.FinancialClass == string(domain.FileTrustRecord) && p.Source != domain.SourceSystem {
 		return domain.Decision{Allow: false, Reason: domain.ReasonRole}, nil
 	}
 	switch {
 	case f.MatterID != "":
-		view, ok := walls[f.MatterID]
+		view, ok := views[f.MatterID]
 		if !ok {
 			var err error
-			view, err = s.policy.Walls.View(ctx, p, f.MatterID)
+			view, err = s.policy.Matters.View(ctx, p, f.MatterID)
 			if err != nil {
 				return domain.Decision{}, err
 			}
-			if walls != nil {
-				walls[f.MatterID] = view
+			if views != nil {
+				views[f.MatterID] = view
 			}
 		}
-		in.Walled, in.WallAllows, in.ClientMatter = view.Walled, view.Allows, view.ClientMatter
+		in.ClientMatter = view.ClientMatter
 	case f.ContactID != "" && p.HasRole(domain.RoleClient) && !p.UserID.IsZero():
 		own, err := s.dir.UserContact(ctx, p.UserID)
 		if err != nil && !errors.Is(err, repository.ErrNotFound) {
@@ -434,7 +433,7 @@ func (s *Service) canWriteTo(ctx context.Context, p domain.Principal, matter, co
 		return err
 	}
 	if !d.Allow {
-		if d.Reason == domain.ReasonMatterWall || d.Reason == domain.ReasonClientScope {
+		if d.Reason == domain.ReasonClientScope {
 			return domain.NotFound("matter")
 		}
 		return domain.Forbidden("this role cannot add files here")

@@ -113,9 +113,9 @@ type Core struct {
 
 	// PracticeArea and Activity are a practice area and a time activity type.
 	PracticeArea, Activity string
-	// Open is a matter everyone on staff can see; its client party is ClientContact,
-	// whom the client user signs in as. Walled is a matter walled to the attorney.
-	Open, Walled, ClientContact string
+	// Open is a matter every firm user can see; its client party is ClientContact,
+	// whom the client user signs in as.
+	Open, ClientContact string
 
 	app *core.App
 }
@@ -183,10 +183,6 @@ func New(t *testing.T) *Core {
 	c.PracticeArea = testkit.Str(t, admin.Must(http.StatusCreated, "POST", "/api/v1/practice-areas", map[string]any{"name": "Probate", "stages": []string{"Intake"}}).JSON, "id")
 	c.Activity = testkit.Str(t, admin.Must(http.StatusCreated, "POST", "/api/v1/activity-types", map[string]any{"name": "Drafting"}).JSON, "id")
 	c.Open, c.ClientContact = c.Matter("Estate of Harlow", "cleo@client.example", nil)
-	c.Walled, _ = c.Matter("Estate of Quist", "", nil)
-	if err := app.Practice.SetWall(context.Background(), c.principal(c.Admin), domain.ID(c.Walled), []domain.ID{domain.ID(c.Attorney.ID)}); err != nil {
-		t.Fatal(err)
-	}
 	c.Client = c.enroll(ClientRole, "Cleo Client", "cleo@client.example", domain.ID(c.ClientContact))
 	return c
 }
@@ -226,44 +222,6 @@ func (c *Core) NewClient() *Client { return testkit.NewClient(c.T, c.URL) }
 func (c *Core) Matter(name, clientEmail string, extra map[string]any) (matter, clientContact string) {
 	c.T.Helper()
 	return testkit.Matter(c.T, c.Admin.Client, c.PracticeArea, c.Attorney.ID, name, clientEmail, extra)
-}
-
-// Wall replaces matter's wall with the named users; no users lifts the wall. It edits
-// through the wall API as a harness user allowed through the current wall, temporarily
-// granting admin through the users API if needed and restoring that user's exact roles
-// afterwards. It fails the test if no user in Users can act through the current wall.
-// The admin is not added to the wall: everyone outside it still receives 404.
-func (c *Core) Wall(matter string, allowed ...*User) {
-	c.T.Helper()
-	ids := make([]domain.ID, len(allowed))
-	for i, u := range allowed {
-		ids[i] = domain.ID(u.ID)
-	}
-	// Prefer the admin for an open matter or a wall that already includes them.
-	users := []*User{c.Admin}
-	for _, u := range c.Users {
-		if u != c.Admin {
-			users = append(users, u)
-		}
-	}
-	for _, u := range users {
-		wall, err := c.app.Practice.Policy.Walls.View(context.Background(), domain.Principal{UserID: domain.ID(u.ID)}, domain.ID(matter))
-		if err != nil {
-			c.T.Fatal(err)
-		}
-		if wall.Walled && !wall.Allows {
-			continue
-		}
-		p := c.principal(u)
-		if !p.HasRole(domain.RoleAdmin) {
-			path := "/api/v1/users/" + u.ID
-			c.Admin.Must(http.StatusOK, "PATCH", path, map[string]any{"roles": append([]domain.Role{domain.RoleAdmin}, p.Roles...)})
-			defer c.Admin.Must(http.StatusOK, "PATCH", path, map[string]any{"roles": p.Roles})
-		}
-		u.Must(http.StatusOK, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": ids})
-		return
-	}
-	c.T.Fatalf("coretest: cannot change wall for matter %s: no current wall member the harness can act as", matter)
 }
 
 // LogTime records increments of time on matter as who, today, and returns the entry id.

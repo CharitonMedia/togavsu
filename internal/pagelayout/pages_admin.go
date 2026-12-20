@@ -61,7 +61,6 @@ const (
 // Admin user page panels.
 const (
 	AdminPanelUserDetails    = "user-details"
-	AdminPanelUserWalls      = "user-walls"
 	AdminPanelUserDeactivate = "user-deactivate"
 )
 
@@ -116,7 +115,6 @@ func AdminUserLayout() Page {
 		ID: AdminUserPageID, Title: "Administrative user", Admin: true,
 		Panels: []Panel{
 			{ID: AdminPanelUserDetails, Title: "Account"},
-			{ID: AdminPanelUserWalls, Title: "Matter walls"},
 			{ID: AdminPanelUserDeactivate, Title: "Deactivate"},
 		},
 	}

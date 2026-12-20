@@ -44,8 +44,9 @@ func TestNoGoMarkBeforeRefundAndReversalFailure(t *testing.T) {
 		t.Fatalf("%+v %v", selected, err)
 	}
 	adminRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	attorneyRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAttorney})
 	f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
-		return []domain.User{{Meta: domain.Meta{ID: f.admin.UserID}, Roles: adminRoles, Email: "admin@example.test"}, {Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test"}}, nil
+		return []domain.User{{Active: true, Meta: domain.Meta{ID: f.admin.UserID}, Roles: adminRoles, Email: "admin@example.test"}, {Active: true, Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test", Roles: attorneyRoles}}, nil
 	}
 	if _, err := f.svc.d.Settings.Set(f.ctx, "lawpay.missed_charge_email_extra", "extra@example.test", f.admin); err != nil {
 		t.Fatal(err)
@@ -67,12 +68,12 @@ func TestNoGoMarkBeforeRefundAndReversalFailure(t *testing.T) {
 	if !strings.Contains(diagnostic.String(), id) || !strings.Contains(diagnostic.String(), "No-Go refund") {
 		t.Fatal("process log omitted refund receipt", diagnostic.String())
 	}
-	if countKind(t, f, "payment_error_log") != 1 || len(f.mail.sent) != 1 {
+	if countKind(t, f, "payment_error_log") != 1 || len(f.mail.sent) != 2 || !reflect.DeepEqual(f.mail.sent[1].To, []string{"extra@example.test"}) {
 		t.Fatal("missing diagnostic or missed-charge email")
 	}
 	msg := f.mail.sent[0]
 	sort.Strings(msg.To)
-	if !reflect.DeepEqual(msg.To, []string{"admin@example.test", "attorney@example.test", "extra@example.test"}) {
+	if !reflect.DeepEqual(msg.To, []string{"admin@example.test", "attorney@example.test"}) {
 		t.Fatalf("recipients %v", msg.To)
 	}
 	for _, value := range []string{"No-Go refund", id, string(matter), string(contact), "17500", "operating"} {

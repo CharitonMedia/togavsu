@@ -366,19 +366,23 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 		if err != nil {
 			return err
 		}
+		var before map[int]bool
+		if !spec.OneTransaction {
+			before, err = ledgerVersions(ctx, private, store, spec.Schema)
+			if err != nil {
+				return err
+			}
+		}
 		provider, err := goose.NewProvider("", private, files,
 			goose.WithStore(store),
 			goose.WithSessionLocker(schemaSession{schema: spec.Schema}),
+			goose.WithAllowOutofOrder(pendingReusedVersion(spec, before)),
 			goose.WithDisableGlobalRegistry(true),
 		)
 		if err != nil {
 			return err
 		}
 		if !spec.OneTransaction {
-			before, err := ledgerVersions(ctx, private, store, spec.Schema)
-			if err != nil {
-				return err
-			}
 			var runErr error
 			versions, runErr = run(ctx, provider)
 			if runErr == nil {
@@ -414,6 +418,32 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 		return nil
 	})
 	return versions, err
+}
+
+// A migration may reuse the vacated version even if the database already ran
+// newer SQL. Permit out-of-order application only for that single gap.
+func pendingReusedVersion(spec ApplySpec, applied map[int]bool) bool {
+	var latest int
+	for version := range applied {
+		latest = max(latest, version)
+	}
+	for _, moved := range movedMigrations {
+		old := int(moved.from)
+		if !moved.reusedFromVersion || moved.owner != spec.Owner || applied[old] || !applied[int(moved.to)] {
+			continue
+		}
+		return onlyMigrationGap(spec.Migrations, applied, old, latest)
+	}
+	return false
+}
+
+func onlyMigrationGap(migrations []Migration, applied map[int]bool, old, latest int) bool {
+	for _, migration := range migrations {
+		if migration.Version < latest && migration.Version != old && !applied[migration.Version] {
+			return false
+		}
+	}
+	return true
 }
 
 // ledgerVersions reads which of the owner's versions schema_migrations holds. Goose's

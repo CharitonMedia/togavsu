@@ -83,17 +83,3 @@ func TestDayBoundsWhenMidnightIsSkipped(t *testing.T) {
 		t.Fatalf("chicago start %v", fromMicro(got))
 	}
 }
-
-// Reading a reconciliation checks matters up to the latest end of its date in any zone.
-func TestLatestDayEndCoversEveryZone(t *testing.T) {
-	end := latestDayEnd("2026-03-03")
-	for _, name := range []string{"UTC", "America/Chicago", "Pacific/Honolulu", "Pacific/Pago_Pago", "Etc/GMT+12", "Pacific/Kiritimati"} {
-		loc, err := time.LoadLocation(name)
-		if err != nil {
-			continue
-		}
-		if dayEnd("2026-03-03", loc) > end {
-			t.Fatalf("%s ends the day after the latest end", name)
-		}
-	}
-}

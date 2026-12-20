@@ -19,43 +19,14 @@ func (s *Service) sendMissedChargeEmail(ctx context.Context, contact, matter dom
 	}
 }
 
-// sendWalledMissedChargeEmail is sendMissedChargeEmail within the matter's wall. On a
-// walled matter an admin or responsible attorney on the wall gets the client, matter,
-// amount and transaction; everyone else, the extra addresses included, gets
-// walledMissedText. A charge with no matter has no wall.
-func (s *Service) sendWalledMissedChargeEmail(ctx context.Context, contact, matter domain.ID, amount domain.Cents, account, transaction string) {
-	var inside func(domain.Principal) bool
-	if !matter.IsZero() {
-		walled := true
-		if v, err := s.d.Walls.View(ctx, domain.Principal{}, matter); err == nil {
-			walled = v.Walled
-		}
-		// Extra addresses have no authenticated user or roles.
-		inside = func(user domain.Principal) bool {
-			return !walled || domain.PassesWalls(user) || !user.UserID.IsZero() && s.autopayWallOK(ctx, user.UserID, matter)
-		}
-	}
-	if err := s.missedChargeEmailTo(ctx, contact, matter, "", amount, account, transaction, inside); err != nil {
-		log.Printf("LawPay missed-charge email for transaction %s failed: %v", transaction, err)
-	}
-}
-
-// walledMissedText is the missed-charge email for a recipient outside a walled matter's
-// wall: no matter, client, amount or transaction.
-const walledMissedText = "LawPay approved a charge at %s that Togavsu could not record. The matter is walled, so this email doesn't name it. Ask someone on the matter's wall to compare the LawPay console with Togavsu before anything is recorded by hand."
-
 func (s *Service) missedChargeEmail(ctx context.Context, contact, matter domain.ID, amount domain.Cents, account, transaction string) error {
 	return s.missedChargeEmailReference(ctx, contact, matter, "", amount, account, transaction)
 }
 
+// missedChargeEmailReference sends the missed-charge email to the admins, the matter's
+// responsible attorney and the extra addresses, each with the client, matter, amount and
+// transaction.
 func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matter domain.ID, reference string, amount domain.Cents, account, transaction string) error {
-	return s.missedChargeEmailTo(ctx, contact, matter, reference, amount, account, transaction, nil)
-}
-
-// missedChargeEmailTo sends the missed-charge email. With inside set, an admin or
-// responsible attorney gets the details only when inside(user) says so, and the extra
-// addresses only when inside(domain.Principal{}) does; the rest get walledMissedText instead, which names no matter, client or transaction.
-func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domain.ID, reference string, amount domain.Cents, account, transaction string, inside func(domain.Principal) bool) error {
 	if s.d.Mail == nil || s.lawpay.Users == nil {
 		return domain.Conflict("system mail or recipients unavailable")
 	}
@@ -79,38 +50,28 @@ func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domai
 	if err != nil {
 		return err
 	}
-	var to, outside []string
+	var to []string
 	seen := map[string]bool{}
-	add := func(addr string, in bool) {
+	add := func(addr string) {
 		addr = strings.TrimSpace(addr)
 		key := strings.ToLower(addr)
 		if addr != "" && !seen[key] {
 			seen[key] = true
-			if in {
-				to = append(to, addr)
-			} else {
-				outside = append(outside, addr)
-			}
+			to = append(to, addr)
 		}
 	}
 	for _, u := range users {
-		roles, _ := domain.ParseRoles(u.Roles)
+		roles, err := domain.ParseRoles(u.Roles)
+		if err != nil || !activeBillingStaff(u, roles) {
+			continue
+		}
 		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID {
-			add(u.Email, inside == nil || inside(domain.Principal{UserID: u.ID, Roles: roles}))
+			add(u.Email)
 		}
 	}
-	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
-		add(addr, inside == nil || inside(domain.Principal{}))
-	}
-	if len(to) == 0 && len(outside) == 0 {
+	extra := s.missedChargeExtraRecipients(ctx, to)
+	if len(to) == 0 && len(extra) == 0 {
 		return domain.Conflict("missed-charge recipients unavailable")
-	}
-	var outsideErr error
-	if len(outside) > 0 {
-		outsideErr = s.d.Mail.Send(ctx, Message{To: outside, Subject: "A LawPay charge needs attention", Text: fmt.Sprintf(walledMissedText, s.setting(ctx, "firm.name"))})
-	}
-	if len(to) == 0 {
-		return outsideErr
 	}
 	subject, description := "LawPay charge could not be recorded", "LawPay approved this charge, but Togavsu or a module could not record it, and nothing retries it. Before you record anything by hand, compare the transaction in the LawPay console with this client's payments in Togavsu, so the money isn't entered twice."
 	if strings.Contains(account, "No-Go refund") {
@@ -123,5 +84,43 @@ func (s *Service) missedChargeEmailTo(ctx context.Context, contact, matter domai
 	} else if reference != "" {
 		matterLine = "Intake reference: " + reference + "\n"
 	}
-	return errors.Join(outsideErr, s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))}))
+	return s.sendChargeAlert(ctx, to, extra, Message{Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
+}
+
+func (s *Service) missedChargeExtraRecipients(ctx context.Context, required []string) []string {
+	seen := make(map[string]bool, len(required))
+	for _, addr := range required {
+		seen[strings.ToLower(addr)] = true
+	}
+	var extra []string
+	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
+		key := strings.ToLower(addr)
+		if !seen[key] {
+			seen[key] = true
+			extra = append(extra, addr)
+		}
+	}
+	return extra
+}
+
+// sendChargeAlert isolates required recipients from an SMTP rejection of an extra address.
+func (s *Service) sendChargeAlert(ctx context.Context, required, extra []string, msg Message) error {
+	if s.d.Mail == nil || len(required) == 0 && len(extra) == 0 {
+		return domain.Conflict("system mail or recipients unavailable")
+	}
+	var err error
+	if len(required) > 0 {
+		msg.To = required
+		err = s.d.Mail.Send(ctx, msg)
+	}
+	if len(extra) > 0 {
+		msg.To = extra
+		err = errors.Join(err, s.d.Mail.Send(ctx, msg))
+	}
+	return err
+}
+
+func activeBillingStaff(u domain.User, roles []domain.Role) bool {
+	p := domain.Principal{Roles: roles}
+	return u.Active && (p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff))
 }

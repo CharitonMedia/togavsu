@@ -9,12 +9,12 @@ import (
 
 // migrationsWithoutDown are the core migrations that shipped before a failed update
 // could undo a migration in place. Undoing one of them needs the pre-update backup.
-// Every migration added since must have a down section, so an update that adds it can
-// be undone without dropping rows written after the backup.
+// Later migrations need a down section unless rollback explicitly requires a snapshot.
 var migrationsWithoutDown = map[int]bool{
 	1: true, 1000: true, 1300: true, 1301: true, 1302: true, 1303: true, 1304: true, 1305: true,
 	1400: true, 1450: true, 1500: true, 1501: true, 1502: true, 1550: true, 1600: true,
 	1900: true, 1901: true, 1905: true, 2101: true, 2150: true, 2260: true, 2261: true,
+	2440: true, // Removing matter walls permanently deletes their membership data.
 }
 
 func TestNewCoreMigrationsHaveDownSections(t *testing.T) {

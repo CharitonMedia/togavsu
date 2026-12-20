@@ -48,7 +48,7 @@ import (
 // Even that one load needs the same session, still signed in, for the same user
 // with the same roles, at the address the save was made to: owner checks it. It also
 // needs every matter that session could read when the page was made to be readable
-// still, by the same domain.Decide every matter read applies. A wall that shuts the
+// still, by the same domain.Decide every matter read applies. A change that shuts the
 // user out of any of them, after the page was made, keeps the page from them. This is
 // the one place a kept page is shown, so every page a save keeps is checked here.
 const (
@@ -107,7 +107,7 @@ type saveAnswers struct {
 	byTok    map[string]*savedAnswer
 	order    []string // oldest first
 	bytes    int      // body storage
-	metadata int      // conservative allowance for entries, strings, headers and wall maps
+	metadata int      // conservative allowance for entries, strings, headers and readable maps
 }
 
 func newSaveAnswers() *saveAnswers {
@@ -433,8 +433,8 @@ func (s *saveWriter) finish() {
 		s.release()
 		return
 	}
-	// Include matters visible before the handler rendered the response. A wall
-	// revoked during rendering must not disappear from the held page's checks.
+	// Include matters visible before the handler rendered the response. A matter
+	// that becomes unreadable during rendering must not disappear from the held page's checks.
 	readable := make(map[domain.ID]bool, len(s.beforeReadable)+len(viewer.readable))
 	for id := range s.beforeReadable {
 		readable[id] = true

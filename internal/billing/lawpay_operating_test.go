@@ -62,7 +62,7 @@ func TestPreMatterMissedChargeEmailHasNoMatterLine(t *testing.T) {
 	f, _, _, _, contact, _ := pmsFixture(t)
 	adminRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
 	f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
-		return []domain.User{{Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles}}, nil
+		return []domain.User{{Active: true, Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles}}, nil
 	}
 	for _, c := range []struct {
 		contact   domain.ID

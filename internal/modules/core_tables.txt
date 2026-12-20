@@ -85,7 +85,6 @@ mail_outbox
 marketplace_checks
 marketplace_signing_keys
 matter_parties
-matter_walls
 matters
 module_alerts
 module_contract_links

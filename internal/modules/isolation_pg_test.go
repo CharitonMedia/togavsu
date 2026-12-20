@@ -370,7 +370,7 @@ func TestPGRelinkRunsAsModule(t *testing.T) {
 	}
 	relink := func() error {
 		return audit.WithTx(e.ctx, e.app.Pool, func(ctx context.Context) error {
-			_, err := e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.walled.ID)
+			_, err := e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.other.ID)
 			return err
 		})
 	}
@@ -420,7 +420,7 @@ CREATE TRIGGER peek_core BEFORE UPDATE ON matter_targets FOR EACH ROW EXECUTE FU
 	if who != role || n != -1 {
 		t.Fatalf("the module's trigger ran as %s and read %d core users", who, n)
 	}
-	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 1 {
+	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.other.ID)) != 1 {
 		t.Fatal("relink didn't move the row")
 	}
 	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 || e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 {
