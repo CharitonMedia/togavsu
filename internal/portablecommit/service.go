@@ -228,6 +228,24 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		if err != nil {
 			return Result{}, err
 		}
+		var original string
+		var needsDecision bool
+		if !inserted && row.JobID != grant.JobID {
+			if duplicates == CreateDuplicates {
+				originals = append(originals, duplicateIdentity(item.sourceID, row))
+			}
+			previous, found, err := s.loadDuplicate(ctx, grant, item.sourceID)
+			if err != nil {
+				return Result{}, err
+			}
+			if found {
+				row = previous
+			} else if duplicates == CreateDuplicates {
+				original = row.ContactID
+			} else if duplicates == RequireDuplicateDecision {
+				needsDecision = true
+			}
+		}
 		if !inserted {
 			if row.ProjectionSHA256 != item.hash {
 				return Result{}, ErrConflict
@@ -236,26 +254,8 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 				return Result{}, err
 			}
 		}
-		var original string
-		if !inserted && row.JobID != grant.JobID && duplicates != ReplayExisting {
-			originals = append(originals, duplicateIdentity(item.sourceID, row))
-			previous, found, err := s.loadDuplicate(ctx, grant, item.sourceID)
-			if err != nil {
-				return Result{}, err
-			}
-			if found {
-				if previous.ProjectionSHA256 != item.hash {
-					return Result{}, ErrConflict
-				}
-				if err := s.matches(ctx, principal, domain.ID(previous.ContactID), item.body, domain.ID(previous.CreatedBy)); err != nil {
-					return Result{}, err
-				}
-				row = previous
-			} else if duplicates == CreateDuplicates {
-				original = row.ContactID
-			} else {
-				return Result{}, ErrDuplicateDecision
-			}
+		if needsDecision {
+			return Result{}, ErrDuplicateDecision
 		}
 		if !inserted && original == "" {
 			result.Contacts = append(result.Contacts, Committed{SourceID: item.sourceID, ContactID: domain.ID(row.ContactID), Repeated: true})

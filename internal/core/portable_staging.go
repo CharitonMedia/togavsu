@@ -304,15 +304,15 @@ func openPortableOverlap(ctx context.Context, app *App, durable *practice.Durabl
 }
 
 func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer *portableimport.Repository) (*portableReviewAdmin, error) {
-	portableAudit := app.portableAudit()
-	source, err := openPortableSource(repo, portableAudit, app.Users)
+	namespace := &App{
+		Pool: app.Pool, Audit: app.Audit, Users: app.Users, Practice: app.Practice, backups: app.backups,
+		portableStaging: repo, portableOverlapPrimary: peer,
+	}
+	source, err := openPortableSource(repo, namespace.portableAudit(), app.Users)
 	if err != nil {
 		return nil, err
 	}
-	namespace := &App{
-		Pool: app.Pool, Audit: app.Audit, Users: app.Users, Practice: app.Practice, backups: app.backups,
-		portableStaging: repo, portableSource: source, portableOverlapPrimary: peer,
-	}
+	namespace.portableSource = source
 	namespace.portableApproval, err = openPortableApproval(namespace)
 	if err != nil {
 		return nil, err

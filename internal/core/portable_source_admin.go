@@ -61,6 +61,7 @@ func (a *portableReviewAdmin) SaveSourceEvidence(r *http.Request, p domain.Princ
 		return err
 	}
 	defer releaseEvidence()
+	r = r.WithContext(context.WithValue(r.Context(), portableRegistrationLockKey{}, a.app.Pool))
 	if err := a.refuseBoundIntake(r.Context(), p, install, job); err != nil {
 		return err
 	}

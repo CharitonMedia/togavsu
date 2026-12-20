@@ -706,6 +706,12 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = restored.Close() })
+	if err := restored.PortableSource().RegisterProfile(ctx, actor, portableimport.Profile{
+		FirmID: restored.PortableStaging().InstallationID(), ID: reviewProfileID, Namespace: reviewNamespace,
+		SourceSystem: reviewSystem, DatasetID: "different-dataset",
+	}); !errors.Is(err, portablesource.ErrConflict) {
+		t.Fatalf("direct registration replaced the restored profile: %v", err)
+	}
 	restoredHandler := restored.Handler()
 	dest.handler.Store(&restoredHandler)
 	restoredJob := stageRoundTrip(t, dest.admin, raw)
@@ -900,6 +906,34 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	retried := dest.admin.do("POST", dupPath+"/contacts/commit", dupForm, "X-CSRF-Token", "")
 	if retried.code != http.StatusSeeOther || !strings.Contains(retried.loc, url.QueryEscape(dashboard.PortableContactCommitRepeatedNotice)) || contacts() != beforeDuplicate*2 {
 		t.Fatalf("retrying a confirmed duplicate commit was not idempotent: %d %s", retried.code, retried.loc)
+	}
+	review := (&portableReviewAdmin{app: restored}).forJob(ctx, actor, dupJob)
+	dupScope, ok := review.ownedScope(ctx, actor, dupJob)
+	if !ok {
+		t.Fatal("duplicate upload is unavailable to its owner")
+	}
+	dupSelection, err := review.approvalSelection(ctx, actor, dupScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dupSeal, found, err := review.repo().ContactApproval(ctx, dupScope)
+	if err != nil || !found {
+		t.Fatalf("read the duplicate approval: %v", err)
+	}
+	dupSelection.Revision = dupSeal.Revision
+	for _, row := range dupSeal.Contacts {
+		dupSelection.SourceIDs = append(dupSelection.SourceIDs, row.SourceID)
+	}
+	direct, err := review.commit().Commit(ctx, actor, dupSelection)
+	if err != nil || !direct.Repeated || len(direct.Contacts) != len(dupSelection.SourceIDs) {
+		t.Fatalf("direct replay of the duplicate upload: %+v %v", direct, err)
+	}
+	for _, row := range direct.Contacts {
+		var copyID domain.ID
+		if err := dest.app.Pool.QueryRowContext(ctx, `SELECT contact_id FROM portable_contact_duplicate
+			WHERE job_id = $1 AND source_id = $2`, dupJob, row.SourceID).Scan(&copyID); err != nil || row.ContactID != copyID {
+			t.Fatalf("direct replay did not return its duplicate receipt: %v", err)
+		}
 	}
 
 	// Use a separate established namespace after the legacy adoption fixture.

@@ -112,6 +112,13 @@ type Service struct {
 	recorder Recorder
 }
 
+// RegistrationAuthority checks registration against the installation's audit
+// history and holds the shared exclusion through publication.
+type RegistrationAuthority interface {
+	HoldProfileRegistration(context.Context, portableimport.Profile) (func(), error)
+	HoldEvidenceRegistration(context.Context, portableimport.Evidence, []string) ([]string, func(), error)
+}
+
 // New requires staging storage, firm access, and audit. A missing dependency
 // is an error. The service does not confirm without those checks.
 func New(store Store, gate FirmGate, recorder Recorder) (*Service, error) {
@@ -128,6 +135,13 @@ func (s *Service) RegisterProfile(ctx context.Context, principal domain.Principa
 	}
 	if !acceptable(profile.ID) || !acceptable(profile.Namespace) || !acceptable(profile.SourceSystem) || !acceptable(profile.DatasetID) {
 		return ErrUnavailable
+	}
+	if authority, ok := s.recorder.(RegistrationAuthority); ok {
+		release, err := authority.HoldProfileRegistration(ctx, profile)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	err := s.store.SaveProfileWithAudit(ctx, profile, func(published bool) error {
 		return s.auditRegistration(ctx, principal, published, "portable_import_profile", profile.FirmID, profile.ID, "", profile.Namespace, profile.SourceSystem+"\x00"+profile.DatasetID)
@@ -153,6 +167,14 @@ func (s *Service) RegisterEvidenceAfter(ctx context.Context, principal domain.Pr
 	}
 	if !acceptable(evidence.Reference) || !acceptable(evidence.Revision) || !acceptable(evidence.Namespace) || !acceptable(evidence.SourceSystem) || !acceptable(evidence.DatasetID) {
 		return ErrUnavailable
+	}
+	if authority, ok := s.recorder.(RegistrationAuthority); ok {
+		known, release, err := authority.HoldEvidenceRegistration(ctx, evidence, predecessors)
+		if err != nil {
+			return err
+		}
+		defer release()
+		predecessors = known
 	}
 	fingerprint := evidenceFingerprint(evidence)
 	err := s.store.SaveEvidenceWithAudit(ctx, evidence, func(published bool, previous string) error {

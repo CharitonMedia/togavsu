@@ -37,10 +37,67 @@ type portableAuditRecorder struct {
 	*audit.Service
 	pool    *sql.DB
 	restore *backups
+	app     *App
 }
 
 func (a *App) portableAudit() portableAuditRecorder {
-	return portableAuditRecorder{Service: a.Audit, pool: a.Pool, restore: a.backups}
+	return portableAuditRecorder{Service: a.Audit, pool: a.Pool, restore: a.backups, app: a}
+}
+
+type portableRegistrationLockKey struct{}
+
+func (a portableAuditRecorder) registrationLock(ctx context.Context) (func(), error) {
+	if err := a.ready(); err != nil {
+		return nil, portablesource.ErrUnavailable
+	}
+	if a.pool == nil || ctx.Value(portableRegistrationLockKey{}) == a.pool {
+		return func() {}, nil
+	}
+	return (&portableReviewAdmin{app: a.app}).lockOverlapEvidence(ctx)
+}
+
+func (a portableAuditRecorder) HoldProfileRegistration(ctx context.Context, profile portableimport.Profile) (func(), error) {
+	release, err := a.registrationLock(ctx)
+	if err != nil {
+		return nil, portablesource.ErrUnavailable
+	}
+	if err := (&portableReviewAdmin{app: a.app}).checkRegisteredProfile(ctx, profile, false); err != nil {
+		release()
+		var api *domain.APIError
+		if errors.As(err, &api) && api.Code == domain.CodeConflict {
+			return nil, portablesource.ErrConflict
+		}
+		return nil, portablesource.ErrUnavailable
+	}
+	return release, nil
+}
+
+func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, evidence portableimport.Evidence, predecessors []string) ([]string, func(), error) {
+	release, err := a.registrationLock(ctx)
+	if err != nil {
+		return nil, nil, portablesource.ErrUnavailable
+	}
+	review := &portableReviewAdmin{app: a.app}
+	if err := review.checkEvidencePublication(ctx, evidence, false); err != nil {
+		release()
+		var api *domain.APIError
+		if errors.As(err, &api) && api.Code == domain.CodeConflict {
+			return nil, nil, portablesource.ErrSuperseded
+		}
+		return nil, nil, portablesource.ErrUnavailable
+	}
+	if a.pool == nil || ctx.Value(portableRegistrationLockKey{}) == a.pool {
+		return predecessors, release, nil
+	}
+	history, err := review.readEvidenceHistory(ctx, evidence.Reference)
+	if err != nil {
+		release()
+		return nil, nil, portablesource.ErrUnavailable
+	}
+	if _, published := history.previous[evidence.Revision]; !published {
+		return history.heads(), release, nil
+	}
+	return nil, release, nil
 }
 
 func (a portableAuditRecorder) ready() error {
