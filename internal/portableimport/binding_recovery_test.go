@@ -91,6 +91,17 @@ func TestRegisterNewerAuditedEvidenceOnOlderVolume(t *testing.T) {
 	if current, ok, err := repo.CurrentEvidenceRevision(ctx, newer.FirmID, newer.Reference); err != nil || !ok || current != newer.Revision {
 		t.Fatalf("current revision = %q, found %t: %v", current, ok, err)
 	}
+	replacement := newStagingRepo(t)
+	evidence.FirmID, newer.FirmID = replacement.InstallationID(), replacement.InstallationID()
+	if err := replacement.SaveEvidence(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.RestoreEvidencePointer(ctx, evidence, newer.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	if current, ok, err := replacement.CurrentEvidenceRevision(ctx, evidence.FirmID, evidence.Reference); err != nil || !ok || current != evidence.Revision {
+		t.Fatalf("restored revision = %q, found %t: %v", current, ok, err)
+	}
 }
 
 func TestRecoveredPublicationSyncsBeforeOutcome(t *testing.T) {

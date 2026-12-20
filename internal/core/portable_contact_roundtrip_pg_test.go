@@ -968,12 +968,20 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if current, ok, err := restored.PortableStaging().CurrentEvidenceRevision(ctx, retainedEvidence.FirmID, retainedEvidence.Reference); err != nil || !ok || current != retainedEvidence.Revision {
 		t.Fatalf("restored evidence pointer = %q: %v", current, err)
 	}
-	if _, err := dest.app.Pool.ExecContext(ctx, `DELETE FROM portable_recovered_audit WHERE audit_id IN (
-		SELECT id FROM audit_log WHERE entity_id = $1 AND new_value = $2)`, retainedEvidenceEntity, outgoingEvidence.Revision); err != nil {
+	retainedScope := portableimport.Scope{Owner: retainedEvidence.FirmID, Job: retainedJob}
+	retainedSelection, err := restoredReview.approvalSelection(ctx, actor, retainedScope)
+	if err != nil {
 		t.Fatal(err)
 	}
+	retainedSelection.Revision = retainedApproval
+	if err := restoredReview.recordTransition(ctx, actor, retainedJob, "cancelled"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restored.PortableApproval().Revalidate(ctx, actor, retainedSelection); !errors.Is(err, portableapproval.ErrUnavailable) {
+		t.Fatalf("direct approval revalidated a cancelled upload: %v", err)
+	}
 	if err := restored.PortableSource().RegisterEvidence(ctx, actor, outgoingEvidence); err != nil {
-		t.Fatalf("retry the newer backup evidence on the retained volume: %v", err)
+		t.Fatalf("reattest the historical evidence on the retained volume: %v", err)
 	}
 	if current, ok, err := restored.PortableStaging().CurrentEvidenceRevision(ctx, retainedEvidence.FirmID, retainedEvidence.Reference); err != nil || !ok || current != outgoingEvidence.Revision {
 		t.Fatalf("newer backup evidence pointer = %q: %v", current, err)

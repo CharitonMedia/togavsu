@@ -292,6 +292,9 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 		return ErrCorrupt
 	}
 	if acked && (!hasCurrent || current != evidence.Revision) {
+		if installingThis {
+			return r.publishEvidence(evidence, raw, pointer, record)
+		}
 		// The acknowledgment is durable and the pointer has not caught up.
 		// Finish that pointer only when the stored bytes are the acknowledged ones.
 		have, ok, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision), filepath.Join(dir, idHash(evidence.Revision)))
@@ -311,9 +314,6 @@ func (r *Repository) saveEvidence(evidence Evidence, raw []byte, record func(pub
 			if err := record(true, pointer.Revision); err != nil {
 				return err
 			}
-		}
-		if hasMarker && marker.Revision == evidence.Revision {
-			return r.clearInstalling(evidence.FirmID, evidence.Reference)
 		}
 		return nil
 	}
@@ -487,22 +487,13 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 	if err != nil {
 		return err
 	}
-	have, found, err := readSealed(r.key, evidenceAAD(evidence.FirmID, evidence.Reference, evidence.Revision),
-		filepath.Join(r.evidenceDir(evidence.FirmID, evidence.Reference), idHash(evidence.Revision)))
-	if err != nil {
+	// The audited publication already establishes the immutable bytes. An
+	// older volume may need the file and its receipt installed again.
+	if err := r.ensureRevision(evidence, raw); err != nil {
 		return err
 	}
-	digest, acknowledged, err := r.readAcknowledgment(evidence.FirmID, evidence.Reference, evidence.Revision)
-	if err != nil {
+	if err := r.acknowledge(evidence, raw); err != nil {
 		return err
-	}
-	if advance && !found && !acknowledged && !slices.Contains(pointer.Superseded, evidence.Revision) {
-		// This volume predates the verified database publication. Leave the
-		// pointer for the regular audited registration to install the bytes.
-		return nil
-	}
-	if !found || !bytes.Equal(raw, have) || !acknowledged || digest != evidenceDigest(have) {
-		return ErrCorrupt
 	}
 	for i, revision := range pointer.Superseded {
 		if revision == evidence.Revision {
@@ -512,7 +503,46 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 	if advance {
 		return r.advanceCurrent(evidence, pointer)
 	}
-	return ErrCorrupt
+	return r.advanceCurrent(evidence, evidencePointer{})
+}
+
+// PrepareEvidenceReattestation allows audited registration to republish the
+// exact bytes of a historical revision. It leaves the current pointer alone.
+func (r *Repository) PrepareEvidenceReattestation(ctx context.Context, evidence Evidence) error {
+	if err := r.available(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !validEvidence(evidence) {
+		return ErrScope
+	}
+	unlock, err := r.lockEvidence(evidence.FirmID, evidence.Reference)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ptr, found, err := r.readCurrent(evidence.FirmID, evidence.Reference)
+	if err != nil || !found || ptr.Revision == evidence.Revision || slices.Contains(ptr.Superseded, evidence.Revision) {
+		return err
+	}
+	_, pending, err := r.readInstalling(evidence.FirmID, evidence.Reference)
+	if err != nil || pending {
+		return err
+	}
+	digest, acked, err := r.readAcknowledgment(evidence.FirmID, evidence.Reference, evidence.Revision)
+	if err != nil || !acked {
+		return err
+	}
+	raw, err := json.Marshal(evidence)
+	if err != nil {
+		return err
+	}
+	if digest != evidenceDigest(raw) {
+		return ErrAssociationConflict
+	}
+	return r.writeInstalling(evidence.FirmID, evidence.Reference, evidence.Revision, ptr.Revision)
 }
 
 // SourceMarker identifies encrypted, upload-scoped source review state.

@@ -283,6 +283,44 @@ func (a *portableReviewAdmin) restoreEvidencePointer(ctx context.Context, repo *
 	return repo.RestoreEvidencePointer(ctx, evidence, current, advance)
 }
 
+// Only an explicit registration can reattest a historical publication. The
+// retained acknowledgment and the historical audit must both match its bytes.
+func (a *portableReviewAdmin) prepareEvidenceRegistration(ctx context.Context, repo *portableimport.Repository, evidence portableimport.Evidence) error {
+	if err := a.restoreEvidencePointer(ctx, repo, evidence); err != nil {
+		return err
+	}
+	entity := portablesource.EvidenceRegistrationAuditEntityID(evidence.FirmID, evidence.Reference)
+	rows, err := a.app.Pool.QueryContext(ctx, `SELECT id, old_value FROM core.audit_log
+		JOIN core.portable_recovered_audit ON audit_id = id WHERE entity = 'portable_import_evidence'
+		AND entity_id = $1 AND field = 'registration_published' AND new_value = $2`, entity, evidence.Revision)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var historical bool
+	for rows.Next() {
+		historical = true
+		var id, previous string
+		if err := rows.Scan(&id, &previous); err != nil {
+			return err
+		}
+		expected, err := portablesource.EvidencePublicationAuditID(string(entity), previous, evidence)
+		if err != nil {
+			return err
+		}
+		if id == string(expected) {
+			return repo.PrepareEvidenceReattestation(ctx, evidence)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if historical {
+		return portablesource.ErrConflict
+	}
+	return nil
+}
+
 func (a *portableReviewAdmin) checkSourceEvidence(ctx context.Context, profileID, reference, revision string) error {
 	_, err := a.sourceEvidence(ctx, profileID, reference, revision)
 	return err
@@ -703,14 +741,8 @@ func (a *portableReviewAdmin) scopePresent(ctx context.Context, scope portableim
 	if err == nil {
 		// The retained volume can predate an active database cancellation.
 		// Its live preview then has no authority to resume the upload.
-		if a.app.Pool != nil {
-			var cancelled bool
-			err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
-				entity = 'portable_import_stage' AND entity_id = $1
-				AND field = 'state' AND new_value = 'cancelled')`, scope.Job).Scan(&cancelled)
-			if err != nil || cancelled {
-				return false, reviewUnavailable()
-			}
+		if cancelled, err := a.stagingCancelled(ctx, scope.Job); err != nil || cancelled {
+			return false, reviewUnavailable()
 		}
 		return true, nil
 	}
@@ -718,6 +750,17 @@ func (a *portableReviewAdmin) scopePresent(ctx context.Context, scope portableim
 		return false, nil
 	}
 	return false, err
+}
+
+func (a *portableReviewAdmin) stagingCancelled(ctx context.Context, job string) (bool, error) {
+	if a.app.Pool == nil {
+		return false, nil
+	}
+	var cancelled bool
+	err := a.app.Pool.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1`+activePortableAudit+`
+		entity = 'portable_import_stage' AND entity_id = $1
+		AND field = 'state' AND new_value = 'cancelled')`, job).Scan(&cancelled)
+	return cancelled, err
 }
 
 // installScope is the destination installation and the opaque job. The

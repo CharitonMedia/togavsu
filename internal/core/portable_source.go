@@ -123,7 +123,7 @@ func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, p d
 	if _, published := history.previous[evidence.Revision]; !published {
 		known = history.heads()
 	}
-	if err := review.restoreEvidencePointer(ctx, review.repo(), evidence); err != nil {
+	if err := review.prepareEvidenceRegistration(ctx, review.repo(), evidence); err != nil {
 		release()
 		return nil, nil, portablesource.ErrUnavailable
 	}

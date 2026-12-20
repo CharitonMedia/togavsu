@@ -416,6 +416,11 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 	if sel.Revision == "" {
 		return Grant{}, ErrRevisionRequired
 	}
+	release, err := s.lockEvidence(ctx, sel)
+	if err != nil {
+		return Grant{}, err
+	}
+	defer release()
 	stored, ok, err := s.repo.RecoverContactApprovalOutcome(ctx, portableimport.Scope{Owner: sel.FirmID, Job: sel.JobID}, func(phase string, approval portableimport.ContactApproval) error {
 		return s.auditPhase(ctx, principal, phase, approval)
 	})
@@ -425,11 +430,6 @@ func (s *Service) Revalidate(ctx context.Context, principal domain.Principal, se
 	if !ok {
 		return Grant{}, Denial{Reason: ReasonUnverified}
 	}
-	release, err := s.lockEvidence(ctx, sel)
-	if err != nil {
-		return Grant{}, err
-	}
-	defer release()
 	derived, err := s.derive(ctx, sel)
 	if err != nil {
 		return Grant{}, err

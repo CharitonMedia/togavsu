@@ -25,6 +25,10 @@ func openPortableDocumentApproval(app *App, documents *files.Service) (*portable
 		if err != nil {
 			return nil, portabledocumentapproval.ErrUnavailable
 		}
+		if cancelled, err := review.stagingCancelled(ctx, req.JobID); err != nil || cancelled {
+			release()
+			return nil, portabledocumentapproval.ErrUnavailable
+		}
 		if err := review.reconcileSourceEvidence(ctx, req.ProfileID, req.EvidenceReference, req.EvidenceRevision); err != nil {
 			release()
 			return nil, portabledocumentapproval.ErrStale

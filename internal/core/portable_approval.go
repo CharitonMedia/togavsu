@@ -30,6 +30,10 @@ func openPortableApproval(app *App) (*portableapproval.Service, error) {
 		if err != nil {
 			return nil, portableapproval.ErrUnavailable
 		}
+		if cancelled, err := review.stagingCancelled(ctx, sel.JobID); err != nil || cancelled {
+			release()
+			return nil, portableapproval.ErrUnavailable
+		}
 		if err := review.reconcileSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
 			release()
 			return nil, portableapproval.ErrStale

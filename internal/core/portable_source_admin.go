@@ -413,7 +413,7 @@ func (a *portableReviewAdmin) mirrorEvidenceRegistration(ctx context.Context, p 
 		return portablesource.ErrUnavailable
 	}
 	evidence.FirmID = peer.InstallationID()
-	if err := a.restoreEvidencePointer(ctx, peer, evidence); err != nil {
+	if err := a.prepareEvidenceRegistration(ctx, peer, evidence); err != nil {
 		return portablesource.ErrUnavailable
 	}
 	return source.RegisterEvidenceAfter(ctx, p, evidence, predecessors)
