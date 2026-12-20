@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/portabledocumentapproval"
@@ -14,7 +13,7 @@ import (
 // openPortableDocumentApproval wires the single-original approval service to
 // the encrypted staging repository and the file service's destination check.
 // It does not add a route, a schema migration, or a destination file write.
-func openPortableDocumentApproval(repo *portableimport.Repository, aud *audit.Service, users interface {
+func openPortableDocumentApproval(repo *portableimport.Repository, aud portabledocumentapproval.Recorder, users interface {
 	Get(context.Context, domain.ID) (domain.User, error)
 }, documents *files.Service) (*portabledocumentapproval.Service, error) {
 	if repo == nil || aud == nil || users == nil || documents == nil {

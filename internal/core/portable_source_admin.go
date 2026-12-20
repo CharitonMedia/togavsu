@@ -246,15 +246,22 @@ func (a *portableReviewAdmin) decorateSource(ctx context.Context, p domain.Princ
 		page.EvidenceState = dashboard.PortableEvidenceStale
 		return page
 	}
-	page.EvidencePayload = a.evidenceText(ctx, scope.Owner, marker)
-	if page.EvidencePayload == "" {
+	if err := a.checkSourceEvidence(ctx, marker.profile, marker.reference, marker.revision); err != nil {
+		page.EvidenceState = dashboard.PortableEvidenceMissing
 		return page
 	}
+	_, evidence, profile, digest, err := a.currentEvidence(ctx, scope, scope.Owner)
+	if err != nil {
+		return page
+	}
+	page.EvidencePayload = string(evidence.Payload)
 	page.EvidenceRevision = marker.revision
 	page.EvidenceState = dashboard.PortableEvidenceStored
-	if reviewed, ok := a.reviewRecorded(ctx, scope, marker.revision); ok && reviewed {
+	if reviewed, ok := a.reviewRecorded(ctx, scope, marker.revision); ok && reviewed &&
+		a.source().HasActiveEvidenceReview(ctx, p, evidence, profile.ID, scope.Job, digest) {
 		page.EvidenceState = dashboard.PortableEvidenceReviewed
 	}
+
 	return page
 }
 

@@ -627,6 +627,11 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		SELECT id FROM audit_log WHERE entity_id IN ($1, $2)`, retryProfileEntity, retryEvidenceEntity); err != nil {
 		t.Fatal(err)
 	}
+	retryPath := dashboard.PortableReviewPath + "/" + retryJob
+	beforeRetry := dest.admin.must(http.StatusOK, "GET", retryPath, nil)
+	if !strings.Contains(beforeRetry.body, "Save independent evidence") || strings.Contains(beforeRetry.body, "Record evidence review") {
+		t.Fatal("restored registration did not offer a fresh intake")
+	}
 	postRetry(sourcePath(retryJob), retryForm, "Independent evidence saved.")
 	revisionForm := sourceRevisionForm(dest.admin.csrf, reviewRevision)
 	reviewsBefore, err := dest.app.Audit.Rows(ctx, audit.RowQuery{Entity: "portable_import_evidence_review"})
@@ -649,6 +654,10 @@ func TestPortableContactRoundTrip(t *testing.T) {
 			}
 		}
 	}
+	beforeReview := dest.admin.must(http.StatusOK, "GET", retryPath, nil)
+	if !strings.Contains(beforeReview.body, "Record evidence review") || strings.Contains(beforeReview.body, "Confirm source evidence") {
+		t.Fatal("a historical review hid the action to review the evidence again")
+	}
 	postRetry(confirmPath(retryJob), revisionForm, dashboard.PortableSourceUnavailable)
 	postRetry(reviewPath(retryJob), revisionForm, "Evidence review recorded.")
 	postRetry(confirmPath(retryJob), revisionForm, "Source evidence confirmed.")
@@ -656,8 +665,12 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("restored test binding unavailable: %v", err)
 	}
-	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id) VALUES ($1)`, binding.OutcomeAuditID); err != nil {
+	if _, err := dest.app.Pool.ExecContext(ctx, `INSERT INTO portable_recovered_audit (audit_id)
+		VALUES ($1), ($2)`, binding.IntentAuditID, binding.OutcomeAuditID); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := restored.PortableSource().Recall(ctx, roundTripAdmin(dest.adminID), legacyID, retryJob); err == nil {
+		t.Fatal("a retained binding with no active intent was recovered by a passive lookup")
 	}
 	offer, err := restored.PortableApproval().Offer(ctx, roundTripAdmin(dest.adminID), portableapproval.Selection{
 		FirmID: legacyID, JobID: retryJob, ProfileID: retryProfile, EvidenceReference: retryReference, EvidenceRevision: reviewRevision,

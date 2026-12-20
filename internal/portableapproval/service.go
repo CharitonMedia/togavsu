@@ -205,6 +205,9 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 		}
 		return offer, nil
 	}
+	if err := s.ensureBindingPublished(ctx, bound.assoc); err != nil {
+		return Offer{}, err
+	}
 	offer, err := s.storedForDigest(ctx, sel, bound.digest)
 	if err != nil {
 		return Offer{}, err

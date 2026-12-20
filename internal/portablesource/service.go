@@ -372,6 +372,15 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	return bindingFrom(stored), nil
 }
 
+// HasActiveEvidenceReview reports whether a current administrator reviewed
+// these exact sealed bytes for this staged upload.
+func (s *Service) HasActiveEvidenceReview(ctx context.Context, principal domain.Principal, evidence portableimport.Evidence, profileID, jobID, digest string) bool {
+	if err := s.authorize(ctx, principal, evidence.FirmID); err != nil {
+		return false
+	}
+	return s.authorizeReviewedSource(ctx, evidence.FirmID, evidenceReviewChange(evidence, profileID, jobID, digest)) == nil
+}
+
 func (s *Service) authorizeReviewedSource(ctx context.Context, firmID string, review audit.Change) error {
 	rows, err := s.recorder.Rows(ctx, audit.RowQuery{Entity: review.Entity, EntityID: review.EntityID, Field: review.Field})
 	if err != nil {
@@ -498,6 +507,20 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 		return nil
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return fmt.Errorf("portable source association audit failed: %w", err)
+	}
+	if phase == portableimport.AssociationPhaseOutcome {
+		// A retained seal can recover an interrupted publication only if its
+		// binding intent is active in this database. A seal from newer staging
+		// files cannot create an outcome while restored history is replaying.
+		intent, err := AssociationAuditChange(portableimport.AssociationPhaseIntent, assoc)
+		if err != nil {
+			return err
+		}
+		row, err := s.recorder.Get(ctx, intent.ID)
+		if err != nil || row.Entity != intent.Entity || row.EntityID != intent.EntityID ||
+			row.Field != intent.Field || row.NewValue != intent.New {
+			return ErrUnavailable
+		}
 	}
 	if _, err := s.recorder.Record(ctx, principal, change); err == nil {
 		return nil
