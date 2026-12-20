@@ -224,12 +224,10 @@ func longerThan(r io.Reader) bool {
 
 // dropObject deletes stored bytes; used to undo a put whose record did not commit.
 func (s *Service) dropObject(ctx context.Context, loc location) {
-	if ctx.Err() != nil {
-		// The canceled transaction cannot look up the storage backend.
-		ctx = audit.Detach(context.WithoutCancel(ctx))
-	}
-	if raw, _, err := s.adapter(ctx, loc.Backend); err == nil {
-		_ = raw.Delete(context.WithoutCancel(ctx), loc.Key)
+	// Cleanup can outlive the request and the transaction that wrote the file.
+	cleanup := audit.Detach(context.WithoutCancel(ctx))
+	if raw, _, err := s.adapter(cleanup, loc.Backend); err == nil {
+		_ = raw.Delete(cleanup, loc.Key)
 	}
 }
 
