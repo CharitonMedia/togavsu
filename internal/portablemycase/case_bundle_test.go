@@ -129,3 +129,37 @@ func TestReadCaseBundleRejectsPaddedFolderListID(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// The native Open Date header is verified but the value encoding is not, so
+// the reader keeps the cell only when it already is the YYYY-MM-DD date the
+// normal matter input accepts. Another form is left out, never reformatted.
+func TestReadCaseBundleKeepsPlainOpenDateOnly(t *testing.T) {
+	archive := caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n" +
+			"7001,Synthetic Estate,Probate,2026-01-02\n" +
+			"7002,Synthetic Trust,Trusts,01/02/2026\n" +
+			"7003,Synthetic Appeal,Appellate,\n"},
+	})
+	bundle := readBundle(t, archive)
+	if len(bundle.Cases) != 3 {
+		t.Fatalf("cases %+v", bundle.Cases)
+	}
+	if bundle.Cases[0].OpenDate != "2026-01-02" {
+		t.Fatalf("the plain open date was not kept: %+v", bundle.Cases[0])
+	}
+	if bundle.Cases[1].OpenDate != "" || bundle.Cases[2].OpenDate != "" {
+		t.Fatalf("an unverified or empty open date was kept: %+v", bundle.Cases)
+	}
+}
+
+// A repeated Open Date header is ambiguous, like the other mapped matter
+// columns, and fails the read instead of picking one.
+func TestReadCaseBundleRejectsRepeatedOpenDateColumn(t *testing.T) {
+	archive := caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date,Open Date\n7001,Synthetic Estate,Probate,2026-01-02,2026-01-03\n"},
+	})
+	_, err := ReadCaseBundle(context.Background(), archive, archive.Size(), 1<<20)
+	if err == nil || !strings.Contains(err.Error(), "repeats a matter column") {
+		t.Fatalf("err %v", err)
+	}
+}

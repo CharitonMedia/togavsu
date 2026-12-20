@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -32,6 +33,9 @@ type CaseRow struct {
 	ID           string
 	Title        string
 	PracticeArea string
+	// OpenDate is the native Open Date cell, kept only when the cell already
+	// is the YYYY-MM-DD date the normal matter input accepts.
+	OpenDate string
 }
 
 type CaseBundle struct {
@@ -190,8 +194,10 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 	}
 	titleCol := slices.Index(headers, "Case/Matter Name")
 	areaCol := slices.Index(headers, "Practice Area")
+	openDateCol := slices.Index(headers, "Open Date")
 	if (titleCol >= int(0) && slices.Contains(headers[titleCol+1:], "Case/Matter Name")) ||
-		(areaCol >= int(0) && slices.Contains(headers[areaCol+1:], "Practice Area")) {
+		(areaCol >= int(0) && slices.Contains(headers[areaCol+1:], "Practice Area")) ||
+		(openDateCol >= int(0) && slices.Contains(headers[openDateCol+1:], "Open Date")) {
 		return nil, errors.New("cases.csv repeats a matter column")
 	}
 	var out []CaseRow
@@ -220,6 +226,16 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 		}
 		if areaCol >= int(0) {
 			c.PracticeArea = strings.TrimSpace(row[areaCol])
+		}
+		if openDateCol >= int(0) {
+			// The Open Date header is verified but the value encoding is not.
+			// Keep the cell only when it already is the YYYY-MM-DD date the
+			// normal matter input accepts; never reformat or guess another form.
+			if opened := strings.TrimSpace(row[openDateCol]); opened != "" {
+				if _, err := time.Parse("2006-01-02", opened); err == nil {
+					c.OpenDate = opened
+				}
+			}
 		}
 		out = append(out, c)
 	}
