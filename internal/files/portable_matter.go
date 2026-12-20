@@ -36,8 +36,8 @@ func validPortableSource(src PortableSource) bool {
 }
 
 // PortableMatterMappings returns every stored source-matter mapping for one
-// source dataset, ordered by source matter id. It reads only the mapping
-// table. It does not match a matter by number, name, or title.
+// source dataset in the firm database, across its installation namespaces.
+// It reads only the mapping table and orders by source matter ID.
 func (s *Service) PortableMatterMappings(ctx context.Context, src PortableSource) ([]PortableMatterMapping, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -46,8 +46,8 @@ func (s *Service) PortableMatterMappings(ctx context.Context, src PortableSource
 		return nil, domain.Invalid("source", "a portable source needs an installation, a source system, and a dataset")
 	}
 	rows, err := s.st.query(ctx, `SELECT source_matter_id, matter_id FROM portable_matter_mapping
-		WHERE installation_id = ? AND source_system = ? AND dataset_id = ?
-		ORDER BY source_matter_id`, src.InstallationID, src.SourceSystem, src.DatasetID)
+		WHERE source_system = ? AND dataset_id = ?
+		ORDER BY source_matter_id`, src.SourceSystem, src.DatasetID)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +99,8 @@ func (s *Service) RecordPortableMatterMapping(ctx context.Context, p domain.Prin
 		}
 		var stored string
 		err = s.st.row(ctx, `SELECT matter_id FROM portable_matter_mapping
-			WHERE installation_id = ? AND source_system = ? AND dataset_id = ? AND source_matter_id = ?`,
-			src.InstallationID, src.SourceSystem, src.DatasetID, sourceMatterID).Scan(&stored)
+			WHERE source_system = ? AND dataset_id = ? AND source_matter_id = ?`,
+			src.SourceSystem, src.DatasetID, sourceMatterID).Scan(&stored)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && stored != string(matter)) {
 			return ErrPortableConflict
 		}
@@ -166,7 +166,7 @@ func (s *Service) insertPortableMatterMapping(ctx context.Context, p domain.Prin
 	}
 	// NUL separates the validated components. The audit ledger contains no
 	// source-system labels or case IDs in clear text.
-	key := src.InstallationID + "\x00" + src.SourceSystem + "\x00" + src.DatasetID + "\x00" + sourceMatterID
+	key := src.SourceSystem + "\x00" + src.DatasetID + "\x00" + sourceMatterID
 	sum := sha256.Sum256([]byte(key))
 	return true, s.record(ctx, p, "portable_matter_mapping", domain.ID(inserted), "source_mapping", "", hex.EncodeToString(sum[:]))
 }

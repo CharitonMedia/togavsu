@@ -73,7 +73,7 @@ func TestPortableMyCaseBundleFilesIntoCreatedMatter(t *testing.T) {
 	first := d.admin.do("POST", filesPath, post, "X-CSRF-Token", "")
 	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: <strong>1</strong>") ||
 		!strings.Contains(first.body, "Files placed: <strong>1</strong>. Already placed by an earlier run: <strong>0</strong>. Not placed: <strong>0</strong>.") {
-		t.Fatalf("files post %d %s", first.code, first.body)
+		t.Fatalf("files post %d %s %s", first.code, first.loc, first.body)
 	}
 	if matters() != beforeMatters+1 || allFiles() != beforeFiles+1 ||
 		!strings.Contains(first.body, "matters:case with spaces") {

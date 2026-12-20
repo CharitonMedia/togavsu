@@ -433,6 +433,12 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			if it.Op == CarryAdded && carryHasAll(it.SavedColumns, sourceKey) {
 				it.KeyColumns = sourceKey
 			}
+		case "core.portable_matter_mapping":
+			it.History, it.Mirror = true, true
+			sourceKey := []string{"source_system", "dataset_id", "source_matter_id"}
+			if it.Op == CarryAdded && carryHasAll(it.SavedColumns, sourceKey) {
+				it.KeyColumns = sourceKey
+			}
 		case "core.portable_contact_duplicate", "core.portable_document_version_provenance":
 			it.History, it.Mirror = true, true
 		}
@@ -528,7 +534,8 @@ func portableContactReceipt(table string) bool {
 }
 
 func portableImportReservation(table string) bool {
-	return portableContactReceipt(table) || table == "core.portable_document_provenance" || table == "core.portable_document_version_provenance"
+	return portableContactReceipt(table) || table == "core.portable_document_provenance" ||
+		table == "core.portable_document_version_provenance" || table == "core.portable_matter_mapping"
 }
 
 type carryRecordRef struct{ table, kind, id string }
@@ -538,6 +545,8 @@ func carryImportOwner(it CarryItem) (carryRecordRef, bool) {
 	switch it.Table {
 	case "core.contacts", "core.portable_contact_provenance", "core.portable_contact_duplicate":
 		ref.table, ref.kind = "core.practice_records", "contact"
+	case "core.matters", "core.portable_matter_mapping":
+		ref.table, ref.kind = "core.practice_records", "matter"
 	case "core.portable_document_provenance":
 		ref.table = "core.files"
 	case "core.portable_document_version_provenance":
@@ -559,11 +568,11 @@ func carryRecordOf(it CarryItem) carryRecordRef {
 
 func portableImportRecord(it CarryItem) bool {
 	return it.Table == "core.files" || it.Table == "core.file_versions" ||
-		(it.Table == "core.practice_records" && it.Kind == "contact")
+		(it.Table == "core.practice_records" && (it.Kind == "contact" || it.Kind == "matter"))
 }
 
-// A saved source reservation is immutable. Force may replace a contact
-// edit, but it cannot redirect replay to another imported contact.
+// A saved source reservation is immutable. Force cannot redirect replay
+// to another imported record.
 func protectPortableImportReservations(evals []carryEval) {
 	blocked := make(map[string]bool)
 	for i := range evals {
@@ -965,8 +974,10 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	chosen = append(chosen, carryHistoryWith(evals, chosen, need, seen, skipped, skippedRecords, all, force)...)
 	records := make(map[carryRecordRef]bool)
 	for _, item := range chosen {
-		if portableImportRecord(item.item) && item.item.Op == CarryAdded {
-			records[carryRecordOf(item.item)] = true
+		ref := carryRecordOf(item.item)
+		changedMatter := ref.table == "core.practice_records" && ref.kind == "matter" && item.item.Op == CarryChanged
+		if portableImportRecord(item.item) && (item.item.Op == CarryAdded || changedMatter) {
+			records[ref] = true
 		}
 	}
 	for _, item := range evals {
@@ -1208,6 +1219,25 @@ func carryNeeds(evals []carryEval) map[*carryEval][]*carryEval {
 				if originalContact.item.Table == "core.practice_records" && originalContact.item.Kind == "contact" &&
 					copyContact != originalContact && !slices.Contains(out[copyContact], originalContact) {
 					out[copyContact] = append(out[copyContact], originalContact)
+				}
+			}
+		}
+	}
+	// An imported matter's mapping also refers to its creator. If the
+	// creator was added after the backup, recover them with the matter.
+	for _, e := range evals {
+		it := e.item
+		if it.Table != "core.portable_matter_mapping" || it.Op != CarryAdded {
+			continue
+		}
+		values := carryRowVal(it.SavedColumns, it.Saved)
+		for _, matter := range added[values("matter_id")] {
+			if matter.item.Table != "core.practice_records" || matter.item.Kind != "matter" {
+				continue
+			}
+			for _, actor := range added[values("created_by")] {
+				if actor.item.Table == "core.users" && !slices.Contains(out[matter], actor) {
+					out[matter] = append(out[matter], actor)
 				}
 			}
 		}

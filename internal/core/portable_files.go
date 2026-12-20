@@ -499,6 +499,9 @@ func (a *portableReviewAdmin) files() *files.Service {
 	if a == nil || a.app == nil {
 		return nil
 	}
+	if a.app.docs != nil {
+		return a.app.docs.Files
+	}
 	return a.app.Files
 }
 

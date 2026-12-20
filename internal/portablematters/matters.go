@@ -6,7 +6,8 @@
 // (installation, source system, dataset), such as a MyCase
 // "matters:<MyCase ID>". That key is the idempotency and provenance key: a
 // source matter with a stored link in portable_matter_mapping is left
-// unchanged and is not created again, and a new matter and its link commit
+// unchanged across installation namespaces in the same database. A new
+// matter and its link commit
 // together or not at all. No matter is matched or linked by name or title.
 //
 // A matter is created through the practice service's CreateMatter with the

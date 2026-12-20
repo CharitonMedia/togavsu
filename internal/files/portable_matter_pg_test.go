@@ -28,10 +28,12 @@ func TestPortableMatterFilesFollowStoredMapping(t *testing.T) {
 	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-2", e.SecondMatter()); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-1", e.OpenMatter()); err != nil {
+	retained := src
+	retained.InstallationID = "retained-synthetic-install"
+	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), retained, "matter-1", e.OpenMatter()); err != nil {
 		t.Fatalf("recording the same mapping again: %v", err)
 	}
-	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-1", e.SecondMatter()); !errors.Is(err, files.ErrPortableConflict) {
+	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), retained, "matter-1", e.SecondMatter()); !errors.Is(err, files.ErrPortableConflict) {
 		t.Fatalf("reassigned source matter: %v", err)
 	}
 	if err := e.Service().RecordPortableMatterMapping(ctx, e.Staff(), src, "matter-3", e.OpenMatter()); !errors.Is(err, files.ErrPortableConflict) {

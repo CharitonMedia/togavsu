@@ -226,6 +226,44 @@ func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
 	}
 }
 
+func TestCarryImportedMatterIncludesItsMappingAndRefusesAConflictingReservation(t *testing.T) {
+	const table = "core.portable_matter_mapping"
+	saved := CarryData{
+		"core.practice_records": carryTable("core.practice_records", []string{"kind", "id"}, carryPR,
+			"matter\tm1\t{\"ID\":\"m1\"}\t\\N", "matter\tm2\t{\"ID\":\"m2\"}\t\\N"),
+		"core.matters": carryTable("core.matters", []string{"id"}, []string{"id"}, "m1", "m2"),
+		table: carryTable(table, []string{"source_system", "dataset_id", "source_matter_id"},
+			[]string{"source_system", "dataset_id", "source_matter_id", "matter_id", "created_by"},
+			"mycase\tdataset\tcase-1\tm1\tu1", "mycase\tdataset\tcase-2\tm2\tu1"),
+	}
+	items := CarryDiff(saved, CarryData{})
+	evals := make([]carryEval, len(items))
+	var matter, mapping *carryEval
+	for i, item := range items {
+		e := &evals[i]
+		*e = carryEval{item: item, base: CarryPending, status: CarryPending}
+		if item.Table == "core.practice_records" && item.RecordID == "m1" {
+			matter = e
+		}
+		if item.Table == table && carryHistoryOf(item) == "m1" {
+			mapping = e
+		}
+	}
+	if matter == nil || mapping == nil || !mapping.item.History || !mapping.item.Mirror {
+		t.Fatal("fixture did not pair the matter with a mapping mirror")
+	}
+	seen := map[string]bool{matter.item.Key: true}
+	with := carryHistoryWith(evals, []*carryEval{matter}, nil, seen, nil, nil, false, false)
+	if len(with) != 2 || !seen[mapping.item.Key] {
+		t.Fatalf("selecting the matter must include its projection and mapping only: %+v", with)
+	}
+	mapping.base, mapping.status = CarryConflict, CarryConflict
+	protectPortableImportReservations(evals)
+	if carryReady(mapping, true) || carryReady(matter, true) {
+		t.Fatal("force could bring back a matter with a conflicting source reservation")
+	}
+}
+
 func TestCarryDocumentReservationConflictBlocksItsFileAndVersion(t *testing.T) {
 	evals := []carryEval{
 		{item: CarryItem{Table: "core.files", RecordID: "file-1"}, base: CarryPending, status: CarryPending},

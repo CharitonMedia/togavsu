@@ -75,7 +75,7 @@ func TestPortableFilesRefusedLinksExcludeOnlyTheirCases(t *testing.T) {
 		{"7001/First.txt", "synthetic first letter"},
 	}))
 	if rec := postMatterFiles(d, first, nil); rec.code != http.StatusOK || !strings.Contains(rec.body, "Files placed: <strong>1</strong>") {
-		t.Fatalf("first upload %d %s", rec.code, rec.body)
+		t.Fatalf("first upload %d %s %s", rec.code, rec.loc, rec.body)
 	}
 	var stored string
 	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM portable_matter_mapping WHERE dataset_id = $1 AND source_matter_id = 'matters:7001'`, dataset).Scan(&stored); err != nil {
@@ -226,7 +226,7 @@ func TestPortableMyCaseReuploadReplaysUnderASpacedDataset(t *testing.T) {
 		{"7201/Correspondence/Letter.txt", "synthetic spaced letter"},
 	}))
 	if rec := postMatterFiles(d, first, nil); rec.code != http.StatusOK || !strings.Contains(rec.body, "Files placed: <strong>1</strong>. Already placed by an earlier run: <strong>0</strong>. Not placed: <strong>0</strong>.") {
-		t.Fatalf("first upload %d %s", rec.code, rec.body)
+		t.Fatalf("first upload %d %s %s", rec.code, rec.loc, rec.body)
 	}
 	var archive string
 	if err := d.app.Pool.QueryRow(`SELECT archive_sha256 FROM portable_document_provenance WHERE dataset_id = $1`, dataset).Scan(&archive); err != nil {

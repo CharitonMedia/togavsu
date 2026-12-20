@@ -121,7 +121,11 @@ func TestCreateLinksNewMattersAndHonorsStoredLinks(t *testing.T) {
 		t.Fatalf("the linked matter changed: %+v %v", view.Matter, err)
 	}
 
-	again, err := w.writer.Create(ctx, w.admin, Request{Source: source, Matters: staged})
+	// A verified upload in another retained namespace must replay these
+	// mappings in the same firm database.
+	retained := source
+	retained.InstallationID = "retained-synthetic-install"
+	again, err := w.writer.Create(ctx, w.admin, Request{Source: retained, Matters: staged})
 	if err != nil {
 		t.Fatal(err)
 	}
