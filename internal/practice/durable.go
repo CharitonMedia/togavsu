@@ -342,6 +342,17 @@ func noteMutationWait() {
 // while the transaction is open. The mutation lock excludes competing writes
 // through commit and publication of the private state.
 func (d *Durable) Transact(ctx context.Context, service *Service, fn func(context.Context, *Service) error) error {
+	return d.transact(ctx, service, fn, false)
+}
+
+// transactAuditSnapshot gives an export a committed view and records its
+// audit before releasing the mutation lock. Only the new audit rows are
+// added to the live store.
+func (d *Durable) transactAuditSnapshot(ctx context.Context, service *Service, fn func(context.Context, *Service) error) error {
+	return d.transact(ctx, service, fn, true)
+}
+
+func (d *Durable) transact(ctx context.Context, service *Service, fn func(context.Context, *Service) error, auditOnly bool) error {
 	if fn == nil || service == nil || service.db != d || audit.Tx(ctx, d.db) != nil || d.unitOf(ctx) != nil {
 		return ErrTransactionOpen
 	}
@@ -361,16 +372,35 @@ func (d *Durable) Transact(ctx context.Context, service *Service, fn func(contex
 		local.Policy.Matters = matterSource{&local}
 	}
 	u := &unit{d: private}
+	var snapshotAudits []storedAudit
 	if err := audit.WithTx(context.WithValue(ctx, unitKey{}, u), d.db, func(ctx context.Context) error {
 		if err := fn(ctx, &local); err != nil {
 			return err
+		}
+		if auditOnly {
+			if len(u.pre) != 0 {
+				return errors.New("practice: export snapshot cannot run write hooks")
+			}
+			for _, record := range u.recs {
+				row, ok := record.body.(storedAudit)
+				if !ok || record.kind != "audit" || record.del {
+					return errors.New("practice: export snapshot accepts audit records only")
+				}
+				snapshotAudits = append(snapshotAudits, row)
+			}
 		}
 		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
 	}); err != nil {
 		return err
 	}
 	if len(u.recs) > 0 || len(u.audits) > 0 {
-		d.Memory.adopt(private.Memory)
+		if auditOnly {
+			d.Memory.mu.Lock()
+			d.Memory.audits = append(d.Memory.audits, snapshotAudits...)
+			d.Memory.mu.Unlock()
+		} else {
+			d.Memory.adopt(private.Memory)
+		}
 		d.seq = private.seq
 	}
 	return nil

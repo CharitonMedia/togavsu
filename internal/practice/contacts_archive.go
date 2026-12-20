@@ -47,28 +47,22 @@ func (h *Handler) contactsArchive(w http.ResponseWriter, r *http.Request, p doma
 		return
 	}
 	archive := contactsZIPBuffer{limit: maxContactsZIPBytes}
-	var current domain.Principal
-	var count int
 	build := func(ctx context.Context, snap *Service) error {
-		var err error
-		current, count, err = h.buildContactsArchive(r.WithContext(ctx), p, snap, matches, &archive, exportID)
-		return err
+		current, count, err := h.buildContactsArchive(r.WithContext(ctx), p, snap, matches, &archive, exportID)
+		if err != nil {
+			return err
+		}
+		return snap.record(ctx, current, []change{{
+			Entity: "contact_export", EntityID: exportID, Field: "download_zip",
+			New: strconv.Itoa(count), SkipEvent: true,
+		}})
 	}
 	if durable, ok := h.Svc.db.(*Durable); ok {
-		err = durable.Transact(r.Context(), h.Svc, build)
+		err = durable.transactAuditSnapshot(r.Context(), h.Svc, build)
 	} else {
 		err = build(r.Context(), h.Svc)
 	}
 	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	// Keep the committed snapshot read-only. Recording the audit on the
-	// live store avoids replacing unrelated in-memory practice state.
-	if err := h.Svc.record(r.Context(), current, []change{{
-		Entity: "contact_export", EntityID: exportID, Field: "download_zip",
-		New: strconv.Itoa(count), SkipEvent: true,
-	}}); err != nil {
 		writeErr(w, err)
 		return
 	}
