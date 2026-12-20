@@ -42,6 +42,11 @@ type CaseRow struct {
 	// OpenDate is the native Open Date cell, kept only when the cell already
 	// is the YYYY-MM-DD date the normal matter input accepts.
 	OpenDate string
+	// OpenDateRejected keeps a nonempty Open Date cell that is not that
+	// date, so the import reports the cell per case instead of silently
+	// dropping it and creating a matter with the import date. An absent
+	// cell leaves both fields empty.
+	OpenDateRejected string
 }
 
 type CaseBundle struct {
@@ -305,10 +310,14 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 		if openDateCol >= int(0) {
 			// The Open Date header is verified but the value encoding is not.
 			// Keep the cell only when it already is the YYYY-MM-DD date the
-			// normal matter input accepts; never reformat or guess another form.
+			// normal matter input accepts; keep a rejected nonempty cell
+			// separately so the import can report it. Never reformat or guess
+			// another form.
 			if opened := strings.TrimSpace(row[openDateCol]); opened != "" {
 				if _, err := time.Parse("2006-01-02", opened); err == nil {
 					c.OpenDate = opened
+				} else {
+					c.OpenDateRejected = opened
 				}
 			}
 		}

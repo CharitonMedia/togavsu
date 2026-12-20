@@ -62,9 +62,6 @@ func blocker(object string) (block, clear string) {
 	switch kind {
 	case "table":
 		return `CREATE TABLE core.` + name + ` (blocker int)`, `DROP TABLE core.` + name
-	case "column":
-		tbl, col, _ := strings.Cut(name, ".")
-		return `ALTER TABLE core.` + tbl + ` ADD COLUMN ` + col + ` int`, `ALTER TABLE core.` + tbl + ` DROP COLUMN ` + col
 	default:
 		return `CREATE FUNCTION core.` + name + `() RETURNS int LANGUAGE sql AS 'SELECT 1'`, `DROP FUNCTION core.` + name + `()`
 	}
@@ -146,9 +143,9 @@ func TestMigrateDownCommand(t *testing.T) {
 	}
 	all = slices.DeleteFunc(all, func(version int) bool { return version == dropMatterWalls })
 
-	// Undo the newest migrations until one removes a schema object. Data-only
-	// migrations (such as SMTP setting preservation) are reversible too, but
-	// cannot be made to fail by creating a conflicting schema object.
+	// Undo the newest migrations until one removes a table or function we can
+	// recreate as a blocker. A column alone is unsuitable because undoing
+	// the preceding migration may drop its table.
 	const smtpUpgrade = 2350
 	var created []string
 	blockedIndex := len(all) - 1
@@ -161,7 +158,7 @@ func TestMigrateDownCommand(t *testing.T) {
 		sealed("migrate-down tail")
 		after := coreObjects(t, admin)
 		for _, object := range before {
-			if !slices.Contains(after, object) {
+			if !strings.HasPrefix(object, "column:") && !slices.Contains(after, object) {
 				created = append(created, object)
 			}
 		}
@@ -190,7 +187,7 @@ func TestMigrateDownCommand(t *testing.T) {
 		clear = `DELETE FROM core.settings WHERE id = 'mail.smtp_security.2350' AND key = 'synthetic.blocker'`
 	} else {
 		if len(created) == 0 {
-			t.Fatalf("migration %d created no table, column or function to put in the way", all[blockedIndex])
+			t.Fatalf("migration %d created no table or function to put in the way", all[blockedIndex])
 		}
 		object = created[0]
 		for _, candidate := range created {

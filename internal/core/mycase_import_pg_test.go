@@ -219,6 +219,210 @@ func TestDirectMyCaseImportSurfacesDuplicateContentWarnings(t *testing.T) {
 	}
 }
 
+// A case conflict persists for the exact dataset and case: a later
+// documents-only ZIP cannot import the case's documents into the unresolved
+// case, and another differing row keeps the case unresolved. A subsequent
+// matching source case row confirms the case and files its documents again
+// without adopting the differing facts.
+func TestDirectMyCaseImportKeepsCaseConflictAcrossUploads(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-persisted-conflict"
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+		{"7001/Letter.txt", "first synthetic original"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 1.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+	before := d.count(`SELECT count(*) FROM matters`)
+	conflict := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Unrelated Case,Probate\n"},
+		{"7001/Unrelated.txt", "must not be filed into the existing matter"},
+	})
+	if conflict.code != http.StatusOK || !strings.Contains(conflict.body, "The case details differ from the linked matter.") {
+		t.Fatalf("conflicting import: %d %s %s", conflict.code, conflict.loc, conflict.body)
+	}
+	conflicted := func() bool {
+		t.Helper()
+		var flag bool
+		if err := d.app.Pool.QueryRow(`SELECT case_conflict FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&flag); err != nil {
+			t.Fatal(err)
+		}
+		return flag
+	}
+	if !conflicted() {
+		t.Fatal("the conflict was not persisted on the mapping")
+	}
+
+	// A documents-only ZIP reloads the mapping without meeting the
+	// conflicting case row: the persisted flag must keep the case's
+	// documents out of the linked matter.
+	docsOnly := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"7001/Second.txt", "must not be filed while the case is unresolved"},
+	})
+	if docsOnly.code != http.StatusOK || !strings.Contains(docsOnly.body, "Skipped: 1.") ||
+		!strings.Contains(docsOnly.body, "stays unresolved") {
+		t.Fatalf("documents-only import: %d %s %s", docsOnly.code, docsOnly.loc, docsOnly.body)
+	}
+	if d.count(`SELECT count(*) FROM matters`) != before ||
+		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 1 {
+		t.Fatal("an unresolved case must not create a matter or file a document")
+	}
+
+	// Another differing row keeps the case unresolved.
+	again := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Still Unrelated,Trusts\n"},
+	})
+	if again.code != http.StatusOK || !strings.Contains(again.body, "The case details differ from the linked matter.") {
+		t.Fatalf("second conflicting import: %d %s %s", again.code, again.loc, again.body)
+	}
+	if !conflicted() {
+		t.Fatal("a differing row cleared the persisted conflict")
+	}
+
+	partial := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,,Probate\n"},
+		{"7001/Partial.txt", "must stay unfiled without the original case title"},
+	})
+	if partial.code != http.StatusOK || !strings.Contains(partial.body, "Documents filed: 0.") || !conflicted() {
+		t.Fatalf("partial case row: %d %s %s", partial.code, partial.loc, partial.body)
+	}
+
+	// A subsequent matching source case row confirms the case: the flag
+	// clears, the matter is reused, and this import's documents are filed.
+	// The differing facts are never adopted.
+	corrected := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+		{"7001/Third.txt", "filed once the case is confirmed"},
+	})
+	if corrected.code != http.StatusOK || !strings.Contains(corrected.body, "Existing matters reused: 1.") ||
+		!strings.Contains(corrected.body, "Documents filed: 1.") {
+		t.Fatalf("correcting import: %d %s %s", corrected.code, corrected.loc, corrected.body)
+	}
+	if conflicted() {
+		t.Fatal("a matching source row did not clear the persisted conflict")
+	}
+	var title string
+	if err := d.app.Pool.QueryRow(`SELECT source_title FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&title); err != nil {
+		t.Fatal(err)
+	}
+	if title != "Synthetic Estate" {
+		t.Fatalf("frozen source title %q: the correction must not adopt new facts", title)
+	}
+	if d.count(`SELECT count(*) FROM matters`) != before ||
+		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 2 {
+		t.Fatal("the confirmed case must reuse its matter and file only the new document")
+	}
+
+	// The same case ID in another dataset is unaffected: the conflict is
+	// scoped to the exact dataset and case.
+	other := postMyCaseBundle(t, d, "synthetic-other-dataset", [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Unrelated Case,Probate\n"},
+	})
+	if other.code != http.StatusOK || !strings.Contains(other.body, "Matters created: 1.") {
+		t.Fatalf("other dataset import: %d %s %s", other.code, other.loc, other.body)
+	}
+}
+
+// A nonempty Open Date outside YYYY-MM-DD is reported per case and creates no
+// matter from that row: the import never stands the import date in for the
+// source's date. An existing matter still reuses with the issue reported, and
+// a valid or absent date behaves as before.
+func TestDirectMyCaseImportReportsRejectedOpenDateWithoutMatter(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-rejected-opendate"
+	before := d.count(`SELECT count(*) FROM matters`)
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n" +
+			"7001,Synthetic Estate,Probate,01/02/2026\n" +
+			"7002,Synthetic Trust,Trusts,2026-01-02\n"},
+		{"7001/Rejected.txt", "must not be filed into an uncreated matter"},
+		{"7002/Deed.txt", "filed into the dated matter"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 1.") ||
+		!strings.Contains(first.body, "Documents filed: 1.") || !strings.Contains(first.body, "Skipped: 1.") ||
+		!strings.Contains(first.body, "not a YYYY-MM-DD date") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	if d.count(`SELECT count(*) FROM matters`) != before+1 {
+		t.Fatal("a rejected open date must not create a matter")
+	}
+	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset) != 1 {
+		t.Fatal("a rejected open date must not create a mapping")
+	}
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7002'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+	var opened string
+	if err := d.app.Pool.QueryRow(`SELECT opened_on FROM matters WHERE id = $1`, matter).Scan(&opened); err != nil {
+		t.Fatal(err)
+	}
+	if opened != "2026-01-02" {
+		t.Fatalf("opened_on %q: the dated matter lost its source date", opened)
+	}
+
+	// An existing case whose new row carries a rejected date still reuses
+	// its matter and files its documents, with the issue reported for the
+	// case and the matter's date untouched.
+	second := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n7002,Synthetic Trust,Trusts,02/01/2026\n"},
+		{"7002/Second.txt", "filed into the existing matter"},
+	})
+	if second.code != http.StatusOK || !strings.Contains(second.body, "Existing matters reused: 1.") ||
+		!strings.Contains(second.body, "Documents filed: 1.") ||
+		!strings.Contains(second.body, "not a YYYY-MM-DD date") {
+		t.Fatalf("re-import with a rejected date: %d %s %s", second.code, second.loc, second.body)
+	}
+	if err := d.app.Pool.QueryRow(`SELECT opened_on FROM matters WHERE id = $1`, matter).Scan(&opened); err != nil {
+		t.Fatal(err)
+	}
+	if opened != "2026-01-02" {
+		t.Fatalf("opened_on %q: a rejected date must not replace the matter's date", opened)
+	}
+	if d.count(`SELECT count(*) FROM matters`) != before+1 {
+		t.Fatal("the re-import must not create another matter")
+	}
+}
+
+// N identical originals under distinct paths on one matter: every file is
+// filed and counted, but each file adds at most one duplicate diagnostic
+// instead of one per visible existing match.
+func TestDirectMyCaseImportBoundsDuplicateContentIssues(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-duplicate-bound"
+	first := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+		{"7001/Letter.txt", "shared synthetic content"},
+	})
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Documents filed: 1.") {
+		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
+	}
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+	again := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"7001/Copy-A.txt", "shared synthetic content"},
+		{"7001/Copy-B.txt", "shared synthetic content"},
+		{"7001/Copy-C.txt", "shared synthetic content"},
+	})
+	if again.code != http.StatusOK || !strings.Contains(again.body, "Documents filed: 3.") ||
+		!strings.Contains(again.body, "already filed on this matter as file") {
+		t.Fatalf("duplicate import: %d %s %s", again.code, again.loc, again.body)
+	}
+	if got := strings.Count(again.body, "<tr><td>7001</td>"); got != 3 {
+		t.Fatalf("the import reported %d issue rows for 3 files, want one per file: %s", got, again.body)
+	}
+	if d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 4 {
+		t.Fatal("every identical original must be filed")
+	}
+}
+
 func postMyCaseBundle(t *testing.T, d *docs, dataset string, members [][2]string) resp {
 	t.Helper()
 	var archive bytes.Buffer

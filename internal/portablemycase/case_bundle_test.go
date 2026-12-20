@@ -134,7 +134,9 @@ func TestReadCaseBundleRejectsPaddedFolderListID(t *testing.T) {
 
 // The native Open Date header is verified but the value encoding is not, so
 // the reader keeps the cell only when it already is the YYYY-MM-DD date the
-// normal matter input accepts. Another form is left out, never reformatted.
+// normal matter input accepts. Another form is kept as rejected so the import
+// reports it; it is never reformatted, and an absent cell stays distinct from
+// a rejected one.
 func TestReadCaseBundleKeepsPlainOpenDateOnly(t *testing.T) {
 	archive := caseZip(t, [][2]string{
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Open Date\n" +
@@ -146,11 +148,14 @@ func TestReadCaseBundleKeepsPlainOpenDateOnly(t *testing.T) {
 	if len(bundle.Cases) != 3 {
 		t.Fatalf("cases %+v", bundle.Cases)
 	}
-	if bundle.Cases[0].OpenDate != "2026-01-02" {
+	if bundle.Cases[0].OpenDate != "2026-01-02" || bundle.Cases[0].OpenDateRejected != "" {
 		t.Fatalf("the plain open date was not kept: %+v", bundle.Cases[0])
 	}
-	if bundle.Cases[1].OpenDate != "" || bundle.Cases[2].OpenDate != "" {
-		t.Fatalf("an unverified or empty open date was kept: %+v", bundle.Cases)
+	if bundle.Cases[1].OpenDate != "" || bundle.Cases[1].OpenDateRejected != "01/02/2026" {
+		t.Fatalf("a rejected open date was not kept for review: %+v", bundle.Cases[1])
+	}
+	if bundle.Cases[2].OpenDate != "" || bundle.Cases[2].OpenDateRejected != "" {
+		t.Fatalf("an empty open date was kept or marked rejected: %+v", bundle.Cases[2])
 	}
 }
 
