@@ -895,7 +895,7 @@ func TestAbandonPendingContactApprovalAfterEvidenceChanges(t *testing.T) {
 			}
 			unresolved := func(context.Context, string, string) (bool, error) { return false, nil }
 			if action == "cancel" {
-				if err := fx.repo.CancelWithApprovalHistory(ctx, scope, unresolved); err != nil {
+				if err := fx.repo.CancelWithApprovalHistory(ctx, scope, unresolved, nil); err != nil {
 					t.Fatal(err)
 				}
 			} else {
