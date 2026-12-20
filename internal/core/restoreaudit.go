@@ -11,10 +11,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -257,13 +255,12 @@ func (b *backups) appendRestoreLine(ctx context.Context, line []byte) error {
 	return nil
 }
 
-// classifyLegacyPortableAudit handles ledgers replayed by older cores that
-// did not record which entries came from the outgoing database. A restore
-// start audit alone cannot tell us whether the supervisor admitted the restore.
+// classifyLegacyPortableAudit handles an upgrade from cores that copied
+// outgoing audit rows without marking their origin. The old copy contains
+// both database histories, so it cannot prove which staged jobs belonged to
+// the backup. Require fresh staging for those jobs and keep registration
+// history for matching payloads and rejecting superseded evidence.
 func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
-	if b.secret == "" {
-		return nil
-	}
 	const marker = "legacy-portable-audit-classified"
 	var needed bool
 	err := b.app.Pool.QueryRowContext(ctx, `SELECT
@@ -272,15 +269,35 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 	if err != nil || !needed {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, domain.RestoreAuditStartupLimit)
-	defer cancel()
-	var history struct {
-		Restores []supRestore `json:"restores"`
+	file, err := os.Open(b.restoreAuditPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	if err := b.call(ctx, http.MethodGet, "/v1/restores", "", nil, &history); err != nil {
-		return fmt.Errorf("read restore history for portable audit upgrade: %w", err)
+	if err != nil {
+		return err
 	}
-	cutoff := legacyPortableAuditCutoff(history.Restores)
+	defer file.Close()
+	if err := restoreFileLock(ctx, file, syscall.LOCK_SH); err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64*1024), 1<<20)
+	var staged []domain.ID
+	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		row, err := b.decodeAuditRow(bytes.TrimSpace(scanner.Bytes()))
+		if err != nil {
+			return err
+		}
+		if row.Entity == "portable_import_stage" && row.Field == "state" && row.NewValue == "staged" {
+			staged = append(staged, row.ID)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
 	return audit.WithTx(ctx, b.app.Pool, func(ctx context.Context) error {
 		tx := audit.Tx(ctx, b.app.Pool)
 		var claimed string
@@ -289,28 +306,17 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		if err != nil || cutoff.IsZero() {
+		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
-			SELECT id FROM core.audit_log WHERE created_at <= $1
-			AND (entity LIKE 'portable!_import!_%' ESCAPE '!'
-				OR entity IN ('portable_contact_approval', 'portable_document_approval'))
-			ON CONFLICT DO NOTHING`, domain.UnixMicroUTC(cutoff))
-		return err
-	})
-}
-
-func legacyPortableAuditCutoff(history []supRestore) time.Time {
-	var cutoff time.Time
-	for _, rec := range history {
-		// The previous core drains writers after Started and can capture
-		// their final audit rows before the restore completes.
-		if rec.Status == "completed" && rec.Finished.After(cutoff) {
-			cutoff = rec.Finished
+		for _, id := range staged {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO core.portable_recovered_audit (audit_id)
+				SELECT id FROM core.audit_log WHERE id = $1 ON CONFLICT DO NOTHING`, id); err != nil {
+				return err
+			}
 		}
-	}
-	return cutoff
+		return nil
+	})
 }
 
 // recoverRestoreAudit puts back every kept restore row the audit log lacks: the rows a

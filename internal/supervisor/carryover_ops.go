@@ -428,11 +428,12 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 				it.KeyColumns = sourceKey
 			}
 		case "core.portable_document_provenance":
+			it.History, it.Mirror = true, true
 			sourceKey := []string{"source_system", "dataset_id", "source_file_id"}
 			if it.Op == CarryAdded && carryHasAll(it.SavedColumns, sourceKey) {
 				it.KeyColumns = sourceKey
 			}
-		case "core.portable_contact_duplicate":
+		case "core.portable_contact_duplicate", "core.portable_document_version_provenance":
 			it.History, it.Mirror = true, true
 		}
 		e := carryEval{item: it, base: CarryPending}
@@ -518,7 +519,7 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 	// A trust write comes back only with the replay record that answers its client's
 	// retry (carryover_idem.go).
 	carryIdemCheck(evals)
-	protectPortableContactReservations(evals)
+	protectPortableImportReservations(evals)
 	return evals, nil
 }
 
@@ -527,12 +528,17 @@ func portableContactReceipt(table string) bool {
 }
 
 func portableImportReservation(table string) bool {
-	return portableContactReceipt(table) || table == "core.portable_document_provenance"
+	return portableContactReceipt(table) || table == "core.portable_document_provenance" || table == "core.portable_document_version_provenance"
+}
+
+func portableImportRecord(it CarryItem) bool {
+	return it.Table == "core.files" || it.Table == "core.file_versions" ||
+		(it.Table == "core.practice_records" && it.Kind == "contact")
 }
 
 // A saved source reservation is immutable. Force may replace a contact
 // edit, but it cannot redirect replay to another imported contact.
-func protectPortableContactReservations(evals []carryEval) {
+func protectPortableImportReservations(evals []carryEval) {
 	blocked := make(map[string]bool)
 	for i := range evals {
 		e := &evals[i]
@@ -543,16 +549,18 @@ func protectPortableContactReservations(evals []carryEval) {
 			e.base, e.status = CarryRefused, CarryRefused
 			e.reason = "The restored database already has a different portable import reservation."
 		}
-		if portableContactReceipt(e.item.Table) && e.status != CarryApplied && e.status != CarryPending {
+		if e.status != CarryApplied && e.status != CarryPending {
 			blocked[carryHistoryOf(e.item)] = true
+			if e.item.Table == "core.portable_document_version_provenance" {
+				blocked[carryRowVal(e.item.SavedColumns, e.item.Saved)("file_id")] = true
+			}
 		}
 	}
 	for i := range evals {
 		e := &evals[i]
-		if e.item.Table == "core.practice_records" && e.item.Kind == "contact" &&
-			e.status != CarryApplied && blocked[e.item.RecordID] {
+		if portableImportRecord(e.item) && e.status != CarryApplied && blocked[e.item.RecordID] {
 			e.base, e.status = CarryRefused, CarryRefused
-			e.reason = "This contact cannot be brought back without replacing or losing its portable import reservation."
+			e.reason = "This record cannot be brought back without replacing or losing its portable import reservation."
 		}
 	}
 }
@@ -920,17 +928,17 @@ func (c *Carryover) bringBack(ctx context.Context, id string, keys, skip []strin
 	chosen = append(chosen, carryHistoryWith(evals, chosen, need, seen, skipped, skippedRecords, all, force)...)
 	records := make(map[string]bool)
 	for _, item := range chosen {
-		if item.item.Table == "core.practice_records" && item.item.Kind == "contact" && item.item.Op == CarryAdded {
+		if portableImportRecord(item.item) && item.item.Op == CarryAdded {
 			records[item.item.RecordID] = true
 		}
 	}
 	for _, item := range evals {
-		if !portableContactReceipt(item.item.Table) {
+		if !portableImportReservation(item.item.Table) {
 			continue
 		}
 		if records[carryHistoryOf(item.item)] && item.status != CarryApplied && !seen[item.item.Key] {
 			return CarryJob{}, &CarryRefusal{
-				Message: "An imported contact and its import receipt must be brought back together.",
+				Message: "An imported record and its import receipt must be brought back together.",
 				Items:   []string{item.item.Key},
 			}
 		}

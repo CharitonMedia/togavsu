@@ -25,21 +25,6 @@ func newAuditService(t *testing.T, store *audit.Memory, at time.Time) *audit.Ser
 
 // A restore swaps the database for a backup's. The restore rows written after that
 // backup come back as they were, with their actor, source and time, and only once.
-func TestPortableAuditCutoffUsesCompletionAfterWritersDrain(t *testing.T) {
-	completed := time.Date(2026, time.December, 19, 18, 0, 0, 0, time.UTC)
-	history := []supRestore{
-		{Status: "completed", Started: completed.Add(-time.Minute), Finished: completed},
-		{Status: "failed", Started: completed.Add(time.Hour)},
-		{Status: "running", Started: completed.Add(time.Hour)},
-	}
-	if cutoff := legacyPortableAuditCutoff(history); !cutoff.Equal(completed) {
-		t.Fatalf("cutoff = %s, want %s", cutoff, completed)
-	}
-	if cutoff := legacyPortableAuditCutoff(history[1:]); !cutoff.IsZero() {
-		t.Fatalf("an incomplete restore supplied a cutoff: %s", cutoff)
-	}
-}
-
 func TestRestoreAuditRowsComeBackAfterADatabaseSwap(t *testing.T) {
 	ctx := context.Background()
 	before := audit.NewMemory()

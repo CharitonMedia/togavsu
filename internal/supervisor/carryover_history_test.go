@@ -154,9 +154,24 @@ func TestCarryContactReservationConflictCannotBeForced(t *testing.T) {
 			{item: CarryItem{Table: table, Op: CarryAdded, History: true, Mirror: true,
 				SavedColumns: []string{"contact_id"}, Saved: []string{"saved-contact"}}, base: CarryConflict, status: CarryConflict},
 		}
-		protectPortableContactReservations(items)
+		protectPortableImportReservations(items)
 		if items[0].status != CarryRefused || items[1].status != CarryRefused || carryReady(&items[0], true) || carryReady(&items[1], true) {
 			t.Fatalf("force would carry an imported contact or replace its live %s entry", table)
+		}
+	}
+}
+
+func TestCarryDocumentReservationConflictBlocksItsFileAndVersion(t *testing.T) {
+	evals := []carryEval{
+		{item: CarryItem{Table: "core.files", RecordID: "file-1"}, base: CarryPending, status: CarryPending},
+		{item: CarryItem{Table: "core.file_versions", RecordID: "version-1"}, base: CarryPending, status: CarryPending},
+		{item: CarryItem{Table: "core.portable_document_version_provenance", Op: CarryAdded, History: true, Mirror: true,
+			SavedColumns: []string{"file_id", "version_id"}, Saved: []string{"file-1", "version-1"}}, base: CarryConflict, status: CarryConflict},
+	}
+	protectPortableImportReservations(evals)
+	for i := range evals {
+		if evals[i].status != CarryRefused || carryReady(&evals[i], true) {
+			t.Fatalf("force could bring back %s without its verified import record", evals[i].item.Table)
 		}
 	}
 }

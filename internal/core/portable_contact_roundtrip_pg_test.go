@@ -331,6 +331,34 @@ func TestPortableContactRoundTrip(t *testing.T) {
 	if restarted.InstallationID() != unrelated.InstallationID() {
 		t.Fatal("audit recovery allowed an unrelated database to adopt the outgoing volume")
 	}
+	// A pre-upgrade journal can contain staged audit rows already present in
+	// the database. Classification reads that journal without Supervisor.
+	legacyRestore := &backups{app: source.app, uploads: t.TempDir()}
+	if err := legacyRestore.reconcileRestoreAudit(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyRestore.recordRestore(ctx, sourceAdmin, "older-backup", "started", "backup older-backup"); err != nil {
+		t.Fatal(err)
+	}
+	freshJob, err := newOpaqueJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unrelatedReview.recordTransition(ctx, sourceAdmin, freshJob, "staged"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.app.Pool.ExecContext(ctx, `DELETE FROM portable_recovered_audit WHERE audit_id = 'legacy-portable-audit-classified'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyRestore.classifyLegacyPortableAudit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, unrelatedJob); active {
+		t.Fatal("legacy copied staging still authorized an upload")
+	}
+	if _, active := unrelatedReview.stagedActor(ctx, freshJob); !active {
+		t.Fatal("legacy classification invalidated a job outside the old journal")
+	}
 	job := stageRoundTrip(t, dest.admin, archive.Bytes())
 	unchanged()
 	confirmCommitEvidence(t, dest.admin, job)
