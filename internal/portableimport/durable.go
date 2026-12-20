@@ -122,10 +122,11 @@ type Repository struct {
 }
 
 type durableBody struct {
-	SnapshotDigest string          `json:"snapshot_digest"`
-	Snapshot       []byte          `json:"snapshot"`
-	Preview        Preview         `json:"preview"`
-	Records        []durableRecord `json:"records"`
+	SnapshotDigest            string          `json:"snapshot_digest"`
+	Snapshot                  []byte          `json:"snapshot"`
+	Preview                   Preview         `json:"preview"`
+	Records                   []durableRecord `json:"records"`
+	RequiredReferencesChecked bool            `json:"required_references_checked,omitempty"`
 }
 
 type durableRecord struct {
@@ -375,6 +376,7 @@ func (r *Repository) Stage(ctx context.Context, scope Scope, archive io.ReaderAt
 	sealedBody := durableBody{
 		SnapshotDigest: digest, Snapshot: append([]byte(nil), snapshot...),
 		Preview: stored, Records: recordsFromJob(job),
+		RequiredReferencesChecked: true,
 	}
 	if err := verifyBody(sealedBody); err != nil {
 		return Preview{}, err
@@ -424,6 +426,21 @@ func (r *Repository) StagedContacts(ctx context.Context, scope Scope) (Preview, 
 	body, err := r.load(ctx, scope)
 	if err != nil {
 		return Preview{}, "", nil, err
+	}
+	if !body.RequiredReferencesChecked {
+		// Older sealed previews may have skipped dependency checks on held rows.
+		lim := NewStore().currentLimits()
+		parsed, err := readArchive(ctx, bytes.NewReader(body.Snapshot), int64(len(body.Snapshot)), lim)
+		if err != nil {
+			return Preview{}, "", nil, err
+		}
+		current, _, err := previewJob(parsed, lim)
+		if err != nil {
+			return Preview{}, "", nil, err
+		}
+		body.Preview.Findings = current.Findings
+		body.Preview.RecordShapeCheck = current.RecordShapeCheck
+		body.Preview.ReviewBlocked = current.ReviewBlocked
 	}
 	projections := make(map[string][]byte, len(body.Records))
 	for _, row := range body.Records {

@@ -330,6 +330,7 @@ func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
 	}{
 		{"absent required matter", `,"matter":{"entity":"matters","id":"missing"}`, false},
 		{"broken reference with unsupported field", `,"matter":{"entity":"matters","id":"missing"},"primary":true`, false},
+		{"reference with a noncanonical key", `,"matter":{"entity":"matters","ID":"missing"}`, false},
 		{"omitted required reference", "", false},
 		{"explicitly withheld matter", `,"matter":{"entity":"matters","withheld":true,"reason":"outside_scope"}`, true},
 	} {

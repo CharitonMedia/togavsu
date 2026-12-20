@@ -499,11 +499,12 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 // A shape error can stop a decoder before it reads otherwise valid references.
 // Recover only the known relationship fields, without accepting the record.
 func recoverRequiredReferences(row *decoded, line []byte) bool {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(line, &fields); err != nil {
-		return true
+	fields, err := portabledata.ReadJSONObject(line, "staged record")
+	if err != nil {
+		return false
 	}
 	required := map[string]string{}
+	canonical := false
 	switch row.entity {
 	case "matters":
 		required["client"] = "contacts"
@@ -517,17 +518,24 @@ func recoverRequiredReferences(row *decoded, line []byte) bool {
 		required["payment"], required["invoice"] = "payments", "invoices"
 	case "trust_ledger":
 		required["account"] = "trust_accounts"
-		if presentDocumentRef(fields["reversal_of"]) {
+		var kind string
+		_ = json.Unmarshal(fields["kind"], &kind)
+		if kind == "reversal" || presentDocumentRef(fields["reversal_of"]) {
 			required["reversal_of"] = "trust_ledger"
 		}
 	case "file_versions":
 		required["file"] = "files"
+		canonical = canonicalVersionFields(fields)
 	case "files":
+		canonical = canonicalFileFields(fields)
 		optional := map[string]string{"matter": "matters", "contact": "contacts", "folder": "folders", "current_version": "file_versions"}
 		for name, entity := range optional {
 			if presentDocumentRef(fields[name]) {
 				required[name] = entity
 			}
+		}
+		if canonical {
+			required["current_version"] = "file_versions"
 		}
 	}
 	valid := true
@@ -535,10 +543,10 @@ func recoverRequiredReferences(row *decoded, line []byte) bool {
 		var deps []depRef
 		var code string
 		if row.entity == "files" || row.entity == "file_versions" {
-			_, deps, code, _, _ = documentRef(fields[name], entity, true)
+			_, deps, code, _, _ = documentRef(fields[name], entity, canonical)
 		} else {
 			var value ref
-			if err := json.Unmarshal(fields[name], &value); err != nil {
+			if _, err := decodeStrict(fields[name], &value); err != nil {
 				valid = false
 				continue
 			}
@@ -1367,9 +1375,7 @@ func decodeFile(line []byte) (*decoded, error) {
 	if err != nil {
 		return heldDocumentDecode("files", fields, field)
 	}
-	_, matterWithheld := documentWithholding(row.Matter)
-	_, contactWithheld := documentWithholding(row.Contact)
-	canonical := hasDocumentField(fields, "current_version", "arrived_name", "folder", "attorney_only", "shared_with_client", "library") || matterWithheld || contactWithheld
+	canonical := canonicalFileFields(fields)
 	if !validID(row.ID) || ((!canonical || row.Name != "") && !validFileName(row.Name)) {
 		return heldRow("files", row.ID, "malformed_record", "file fields are invalid"), nil
 	}
@@ -1471,7 +1477,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		Member      json.RawMessage `json:"member"`
 	}
 	fields, field, err := decodeDocumentRecord(line, &row, "id", "file", "sha256", "size", "mime", "size_bytes", "media_type", "number", "saved_at", "quarantined", "member")
-	canonical := hasDocumentField(fields, "size_bytes", "media_type", "number", "saved_at", "quarantined", "member")
+	canonical := canonicalVersionFields(fields)
 	file, deps, code, message, ok := documentRef(fields["file"], "files", canonical)
 	var zeroVersion uint64
 	var versionNumber *uint64
@@ -1626,6 +1632,16 @@ func hasDocumentField(fields map[string]json.RawMessage, names ...string) bool {
 		}
 	}
 	return false
+}
+
+func canonicalFileFields(fields map[string]json.RawMessage) bool {
+	_, matterWithheld := documentWithholding(fields["matter"])
+	_, contactWithheld := documentWithholding(fields["contact"])
+	return hasDocumentField(fields, "current_version", "arrived_name", "folder", "attorney_only", "shared_with_client", "library") || matterWithheld || contactWithheld
+}
+
+func canonicalVersionFields(fields map[string]json.RawMessage) bool {
+	return hasDocumentField(fields, "size_bytes", "media_type", "number", "saved_at", "quarantined", "member")
 }
 
 func heldDocumentDecode(entity string, fields map[string]json.RawMessage, field string) (*decoded, error) {
