@@ -1,0 +1,131 @@
+package portablemycase
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+)
+
+// caseZip builds a ZIP with ordered members so document order stays
+// deterministic.
+func caseZip(t *testing.T, members [][2]string) *bytes.Reader {
+	t.Helper()
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	for _, member := range members {
+		writeZip(t, archive, member[0], member[1], 0)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return bytes.NewReader(buffer.Bytes())
+}
+
+func readBundle(t *testing.T, archive *bytes.Reader) CaseBundle {
+	t.Helper()
+	bundle, err := ReadCaseBundle(context.Background(), archive, archive.Size(), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bundle
+}
+
+// A folder listed in togavsu-case-folders.csv belongs to the mapped MyCase ID,
+// never to the folder's own name.
+func TestReadCaseBundleListedFolderTakesMappedID(t *testing.T) {
+	archive := caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+		{"togavsu-case-folders.csv", "MyCase ID,Folder\n7001,Estate Papers\n"},
+		{"Estate Papers/Letter.txt", "first synthetic original"},
+	})
+	bundle := readBundle(t, archive)
+	if len(bundle.Cases) != 1 || bundle.Cases[0].ID != "7001" ||
+		bundle.Cases[0].Title != "Synthetic Estate" || bundle.Cases[0].PracticeArea != "Probate" {
+		t.Fatalf("cases %+v", bundle.Cases)
+	}
+	if len(bundle.Documents) != 1 || bundle.Documents[0].CaseID != "7001" ||
+		bundle.Documents[0].RelativePath != "Letter.txt" || string(bundle.Documents[0].Body) != "first synthetic original" {
+		t.Fatalf("documents %+v", bundle.Documents)
+	}
+	if bundle.Unmatched != 0 {
+		t.Fatalf("unmatched %d", bundle.Unmatched)
+	}
+}
+
+// A mixed archive can name one folder by case title and list it in the CSV
+// while naming another by its exact MyCase ID. Only the listed folder takes
+// the mapped ID; the unlisted folder stands for its own exact ID.
+func TestReadCaseBundleMixedFoldersFallBackToExactCaseID(t *testing.T) {
+	archive := caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n7002,Synthetic Trust,Trusts\n"},
+		{"togavsu-case-folders.csv", "MyCase ID,Folder\n7001,Estate Papers\n"},
+		{"Estate Papers/Letter.txt", "listed folder original"},
+		{"7002/Deed.txt", "unlisted folder original"},
+	})
+	bundle := readBundle(t, archive)
+	if len(bundle.Cases) != 2 {
+		t.Fatalf("cases %+v", bundle.Cases)
+	}
+	if bundle.Unmatched != 0 {
+		t.Fatalf("unmatched %d", bundle.Unmatched)
+	}
+	if len(bundle.Documents) != 2 {
+		t.Fatalf("documents %+v", bundle.Documents)
+	}
+	byCase := map[string]string{}
+	for _, document := range bundle.Documents {
+		byCase[document.CaseID] = document.RelativePath
+	}
+	if byCase["7001"] != "Letter.txt" || byCase["7002"] != "Deed.txt" {
+		t.Fatalf("documents by case %+v", byCase)
+	}
+}
+
+// An unlisted folder that is not an exact case ID, and a file with no case
+// folder at all, are counted as unmatched instead of being filed.
+func TestReadCaseBundleUnlistedFolderOutsideExactIDsIsUnmatched(t *testing.T) {
+	archive := caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+		{"togavsu-case-folders.csv", "MyCase ID,Folder\n7001,Estate Papers\n"},
+		{"Estate Papers/Letter.txt", "listed folder original"},
+		{" 7002 /Deed.txt", "padded folder original"},
+		{"loose.txt", "root level original"},
+	})
+	bundle := readBundle(t, archive)
+	if len(bundle.Documents) != 1 || bundle.Documents[0].CaseID != "7001" {
+		t.Fatalf("documents %+v", bundle.Documents)
+	}
+	if bundle.Unmatched != 2 {
+		t.Fatalf("unmatched %d", bundle.Unmatched)
+	}
+}
+
+// A padded or spaced MyCase ID in cases.csv fails exact validation; the ID is
+// never silently repaired.
+func TestReadCaseBundleRejectsPaddedCaseID(t *testing.T) {
+	for _, id := range []string{" 7001", "7001 ", " 7001 "} {
+		archive := caseZip(t, [][2]string{
+			{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n" + id + ",Synthetic Estate,Probate\n"},
+			{"7001/Letter.txt", "synthetic original"},
+		})
+		_, err := ReadCaseBundle(context.Background(), archive, archive.Size(), 1<<20)
+		if err == nil || !strings.Contains(err.Error(), "missing or repeated MyCase ID") {
+			t.Fatalf("id %q: err %v", id, err)
+		}
+	}
+}
+
+// The folder list keeps the same exact-ID rule for the IDs it names.
+func TestReadCaseBundleRejectsPaddedFolderListID(t *testing.T) {
+	archive := caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+		{"togavsu-case-folders.csv", "MyCase ID,Folder\n 7001,Estate Papers\n"},
+		{"Estate Papers/Letter.txt", "synthetic original"},
+	})
+	_, err := ReadCaseBundle(context.Background(), archive, archive.Size(), 1<<20)
+	if err == nil || !strings.Contains(err.Error(), "invalid MyCase case folder list") {
+		t.Fatalf("err %v", err)
+	}
+}

@@ -1735,7 +1735,7 @@ func carryUpsert(s *carryScript, r carryRel, g *carryWriteGroup, tmp string, rol
 	switch {
 	case r.appendOnly():
 		stmt += " ON CONFLICT DO NOTHING"
-	case len(r.Key) > 0:
+	case len(r.Key) > 0 && r.full() != "core.mycase_matter_mapping":
 		inKey := carryIndex(r.Key)
 		var set []string
 		for _, c := range g.cols {

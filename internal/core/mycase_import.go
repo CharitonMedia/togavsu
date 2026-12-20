@@ -46,7 +46,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 	if err != nil {
 		return result, domain.Invalid("archive", "The MyCase ZIP could not be read. Check cases.csv, the folder paths, and the upload size.")
 	}
-	if len(bundle.Cases) == 0 && len(bundle.Documents) == 0 && bundle.Unmatched == 0 {
+	if len(bundle.Cases) == 0 && len(bundle.Documents) == 0 && bundle.Unmatched == int(0) {
 		return result, domain.Invalid("archive", "The MyCase ZIP has no cases or documents.")
 	}
 	dataset := upload.datasetID

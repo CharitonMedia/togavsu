@@ -17,7 +17,7 @@ const (
 	caseExportMember    = "cases.csv"
 	caseFoldersMember   = "togavsu-case-folders.csv"
 	myCaseBundleMembers = 1 << 16
-	maxNativeCaseID     = 255
+	maxNativeCaseID     = 1<<8 - 1 // Maximum case ID length in bytes.
 )
 
 // CaseDocument is an original from one exported case folder. RelativePath is
@@ -42,7 +42,8 @@ type CaseBundle struct {
 
 // ReadCaseBundle reads an export ZIP with optional cases.csv and document
 // folders named by MyCase case ID. A case-folder CSV can explicitly name IDs
-// for folders exported under case titles. Nothing is extracted to disk.
+// for folders exported under case titles; a folder the list does not mention
+// stands for its own exact case ID. Nothing is extracted to disk.
 func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int64) (CaseBundle, error) {
 	reader, err := zip.NewReader(input, size)
 	if err != nil || len(reader.File) > myCaseBundleMembers {
@@ -103,8 +104,8 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 	for _, file := range originals {
 		folder, relative, ok := strings.Cut(file.name, "/")
 		caseID := folder
-		if folders != nil {
-			caseID = folders[folder]
+		if mapped, listed := folders[folder]; listed {
+			caseID = mapped
 		}
 		if !ok || !validNativeCaseID(caseID) {
 			bundle.Unmatched++
@@ -148,8 +149,7 @@ func caseFolderIDs(body []byte) (map[string]string, error) {
 	}
 	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(body), "\ufeff")))
 	header, err := reader.Read()
-	columns := []string{"MyCase ID", "Folder"}
-	if err != nil || len(header) != len(columns) || header[0] != columns[0] || header[1] != columns[1] {
+	if err != nil || !slices.Equal(header, []string{"MyCase ID", "Folder"}) {
 		return nil, errors.New("invalid MyCase case folder list")
 	}
 	out := make(map[string]string)
@@ -158,11 +158,15 @@ func caseFolderIDs(body []byte) (map[string]string, error) {
 		if err == io.EOF {
 			return out, nil
 		}
-		if err != nil || !validNativeCaseID(row[0]) ||
-			!safeCasePath(row[1]) || strings.Contains(row[1], "/") || out[row[1]] != "" {
+		if err != nil {
 			return nil, errors.New("invalid MyCase case folder list")
 		}
-		out[row[1]] = row[0]
+		// The header is fixed at two columns, so Folder is the row's last field.
+		id, folder := row[0], row[len(row)-1]
+		if !validNativeCaseID(id) || !safeCasePath(folder) || strings.Contains(folder, "/") || out[folder] != "" {
+			return nil, errors.New("invalid MyCase case folder list")
+		}
+		out[folder] = id
 	}
 }
 
@@ -181,13 +185,13 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 		return nil, errors.New("invalid MyCase cases.csv")
 	}
 	idCol := slices.Index(headers, "MyCase ID")
-	if idCol < 0 || slices.Contains(headers[idCol+1:], "MyCase ID") {
+	if idCol < int(0) || slices.Contains(headers[idCol+1:], "MyCase ID") {
 		return nil, errors.New("cases.csv must have one MyCase ID column")
 	}
 	titleCol := slices.Index(headers, "Case/Matter Name")
 	areaCol := slices.Index(headers, "Practice Area")
-	if (titleCol >= 0 && slices.Contains(headers[titleCol+1:], "Case/Matter Name")) ||
-		(areaCol >= 0 && slices.Contains(headers[areaCol+1:], "Practice Area")) {
+	if (titleCol >= int(0) && slices.Contains(headers[titleCol+1:], "Case/Matter Name")) ||
+		(areaCol >= int(0) && slices.Contains(headers[areaCol+1:], "Practice Area")) {
 		return nil, errors.New("cases.csv repeats a matter column")
 	}
 	var out []CaseRow
@@ -203,16 +207,18 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 		if err != nil {
 			return nil, errors.New("invalid MyCase cases.csv row")
 		}
-		id := strings.TrimSpace(row[idCol])
+		// The ID is used exactly as written; a padded or spaced ID fails
+		// validation instead of being silently repaired.
+		id := row[idCol]
 		if !validNativeCaseID(id) || seen[id] || len(out) >= myCaseBundleMembers {
 			return nil, errors.New("cases.csv contains a missing or repeated MyCase ID")
 		}
 		seen[id] = true
 		c := CaseRow{ID: id}
-		if titleCol >= 0 {
+		if titleCol >= int(0) {
 			c.Title = strings.TrimSpace(row[titleCol])
 		}
-		if areaCol >= 0 {
+		if areaCol >= int(0) {
 			c.PracticeArea = strings.TrimSpace(row[areaCol])
 		}
 		out = append(out, c)
