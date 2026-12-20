@@ -143,6 +143,13 @@ func (a portableAuditRecorder) HoldEvidenceRegistration(ctx context.Context, p d
 		release()
 		return nil, nil, portablesource.ErrUnavailable
 	}
+	if err := review.repo().CheckEvidenceReplacement(ctx, evidence); err != nil {
+		release()
+		if errors.Is(err, portableimport.ErrAssociationConflict) {
+			return nil, nil, portablesource.ErrConflict
+		}
+		return nil, nil, portablesource.ErrUnavailable
+	}
 	if err := review.mirrorEvidenceRegistration(ctx, p, evidence, known); err != nil {
 		release()
 		return nil, nil, err

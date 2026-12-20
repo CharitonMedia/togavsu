@@ -587,16 +587,25 @@ func (a *App) sweepPortableStaging(ctx context.Context, now time.Time) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	_, err = staging.CleanupHistorical(ctx, now.Add(-keep), scopes, a.portableApprovalIntentInactive, a.portableApprovalIntentsClosed)
+	_, err = staging.CleanupHistorical(ctx, now.Add(-keep), scopes, a.portableApprovalIntentResolved, a.portableApprovalIntentsClosed)
 	return err
 }
 
-func (a *App) portableApprovalIntentInactive(ctx context.Context, id string) (bool, error) {
-	_, err := a.portableAudit().Get(ctx, domain.ID(id))
+func (a *App) portableApprovalIntentResolved(ctx context.Context, intentID, outcomeID string) (bool, error) {
+	audit := a.portableAudit()
+	intent, err := audit.Get(ctx, domain.ID(intentID))
 	if errors.Is(err, repository.ErrNotFound) {
 		return true, nil
 	}
-	return false, err
+	if err != nil {
+		return false, err
+	}
+	outcome, err := audit.Get(ctx, domain.ID(outcomeID))
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && intent.Field == "approval_intent" && outcome.Field == "approval_published" &&
+		intent.Entity == outcome.Entity && intent.EntityID == outcome.EntityID && intent.ActorID == outcome.ActorID, err
 }
 
 func (a *App) portableApprovalIntentsClosed(ctx context.Context) (bool, error) {
@@ -657,7 +666,7 @@ func (a *portableReviewAdmin) Cancel(r *http.Request, p domain.Principal, job st
 	if err := a.recordTransition(r.Context(), p, job, "cancel_requested"); err != nil {
 		return err
 	}
-	if err := repo.CancelWithApprovalHistory(r.Context(), scope, a.app.portableApprovalIntentInactive); err != nil {
+	if err := repo.CancelWithApprovalHistory(r.Context(), scope, a.app.portableApprovalIntentResolved); err != nil {
 		return reviewUnavailable()
 	}
 	return a.recordTransition(r.Context(), p, job, "cancelled")

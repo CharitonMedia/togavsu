@@ -410,6 +410,9 @@ func TestEvidenceOutcomeMustRecoverBeforeConfirmationOrSupersession(t *testing.T
 	recorder := &outcomeGate{inner: rec.svc, field: "registration_published"}
 	svc, _ := newService(t, repo, firmName, recorder)
 	admin := testAdmin(t)
+	if err := svc.RegisterEvidence(ctx, admin, evidence("revision\nsecond")); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("registration accepted a revision with a predecessor delimiter: %v", err)
+	}
 	if err := svc.RegisterProfile(ctx, admin, portableimport.Profile{FirmID: firmName, ID: profileID, Namespace: namespaceOK, SourceSystem: verifiedSys, DatasetID: verifiedSet}); err != nil {
 		t.Fatal(err)
 	}
@@ -425,8 +428,14 @@ func TestEvidenceOutcomeMustRecoverBeforeConfirmationOrSupersession(t *testing.T
 	if err := svc.RegisterEvidence(ctx, admin, evidence(revNext)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("supersession without the evidence outcome: %v", err)
 	}
+	if err := repo.CheckEvidenceReplacement(ctx, evidence(revNext)); !errors.Is(err, portableimport.ErrAssociationConflict) {
+		t.Fatalf("peer publication preflight missed the pending primary outcome: %v", err)
+	}
 	recorder.fail = false
 	registerFixtureEvidence(t, svc, admin, evidence(revCurrent))
+	if err := repo.CheckEvidenceReplacement(ctx, evidence(revNext)); err != nil {
+		t.Fatalf("peer publication still blocked after the exact retry: %v", err)
+	}
 	reviewStagedEvidence(t, svc, admin, firmName, jobOne, evidence(revCurrent))
 	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err != nil {
 		t.Fatal(err)
