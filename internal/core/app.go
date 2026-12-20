@@ -716,18 +716,19 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 			// A restore swapped the database for a backup's: the restore audit rows
 			// written after that backup go back in before anything else runs.
 			initial, cancelInitial := context.WithTimeout(context.Background(), domain.RestoreAuditStartupLimit)
-			n, err := app.backups.recoverRestoreAudit(initial)
+			n, err := app.backups.recoverStartup(initial)
 			cancelInitial()
+			if n > 0 {
+				log.Printf("core: put back %d restore audit rows a restore dropped", n)
+			}
 			if err != nil {
-				log.Printf("core: retrying incomplete restore audit recovery: %v", err)
+				log.Printf("core: retrying incomplete restore startup: %v", err)
 				retryCtx, stop := context.WithCancel(context.Background())
 				app.stopAuditRecovery, app.auditRecoveryDone = stop, make(chan struct{})
 				go func() {
 					defer close(app.auditRecoveryDone)
 					app.backups.retryRestoreAudit(retryCtx, 5*time.Second)
 				}()
-			} else if n > 0 {
-				log.Printf("core: put back %d restore audit rows a restore dropped", n)
 			}
 			// Module events are pumped and their webhooks sent every five seconds.
 			if !cfg.NoBackground {

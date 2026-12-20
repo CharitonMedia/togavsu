@@ -88,6 +88,24 @@ func TestRestoreAuditWithNoFileDoesNothing(t *testing.T) {
 	}
 }
 
+func TestPortableStartupRetryDoesNotReplayCompletedAudit(t *testing.T) {
+	ctx := context.Background()
+	b := &backups{app: &App{Audit: newAuditService(t, audit.NewMemory(), time.Now())}, uploads: t.TempDir()}
+	blocked := errors.New("portable initialization blocked")
+	b.initPortable = func(context.Context) error { return blocked }
+	if _, err := b.recoverStartup(ctx); !errors.Is(err, blocked) {
+		t.Fatalf("first startup attempt: %v", err)
+	}
+	// Reading the audit path again would fail because it is now a directory.
+	if err := os.Mkdir(b.restoreAuditPath(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.initPortable = func(context.Context) error { return nil }
+	if n, err := b.recoverStartup(ctx); err != nil || n != 0 {
+		t.Fatalf("portable retry replayed the audit: recovered=%d err=%v", n, err)
+	}
+}
+
 // A copy that can't be kept is owed, and no restore is set or starts until it is:
 // the restore would drop the only copy of that history with the database.
 func TestNoRestoreStartsWhileItsHistoryCopyIsOwed(t *testing.T) {

@@ -323,6 +323,9 @@ func samePortableHistory(row storedHistory, in PortableHistory) bool {
 }
 
 func (s *Service) loadPortableHistory(ctx context.Context, in PortableHistory) (storedHistory, bool, error) {
+	if err := s.requirePortableDocumentReservations(ctx); err != nil {
+		return storedHistory{}, false, err
+	}
 	var row storedHistory
 	var installationID string
 	err := s.st.row(ctx, `SELECT file_id, version_id, sha256, size_bytes, media_type, matter_id, folder_id, display_name, archive_sha256, source_version_id, source_version_number, created_by, installation_id

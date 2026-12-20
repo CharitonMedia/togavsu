@@ -387,9 +387,6 @@ func (b *backups) classifyLegacyPortableAudit(ctx context.Context) error {
 // can't be put back now is retried by the background worker.
 func (b *backups) recoverRestoreAudit(ctx context.Context) (_ int, resultErr error) {
 	defer func() {
-		if resultErr == nil && b.initPortable != nil && !b.portableAuditReady.Load() {
-			resultErr = b.initPortable(ctx)
-		}
 		if resultErr == nil {
 			b.portableAuditReady.Store(true)
 		}
@@ -444,6 +441,22 @@ func (b *backups) recoverRestoreAudit(ctx context.Context) (_ int, resultErr err
 		}
 	}
 	return put, sc.Err()
+}
+
+// Retry portable initialization independently once the audit journal is caught up.
+func (b *backups) recoverStartup(ctx context.Context) (int, error) {
+	var recovered int
+	if !b.portableAuditReady.Load() {
+		var err error
+		recovered, err = b.recoverRestoreAudit(ctx)
+		if err != nil {
+			return recovered, err
+		}
+	}
+	if b.initPortable != nil {
+		return recovered, b.initPortable(ctx)
+	}
+	return recovered, nil
 }
 
 // Keep audit history imported from the outgoing database, but mark rows
@@ -506,10 +519,10 @@ func (b *backups) retryRestoreAudit(ctx context.Context, delay time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			if _, err := b.recoverRestoreAudit(ctx); err == nil {
+			if _, err := b.recoverStartup(ctx); err == nil {
 				return
 			} else if ctx.Err() == nil {
-				log.Printf("core: restore audit recovery will retry: %v", err)
+				log.Printf("core: restore startup will retry: %v", err)
 			}
 			delay = min(2*delay, domain.RestoreAuditRetryLimit)
 			timer.Reset(delay)
