@@ -113,11 +113,14 @@ func (s *Service) PriorImports(ctx context.Context, principal domain.Principal, 
 	for _, contact := range approval.Contacts {
 		ids = append(ids, contact.SourceID)
 	}
-	const lookupBatchSize = 256
+	args := []any{approval.JobID, approval.JobID, approval.SourceSystem, approval.DatasetID, entityContacts}
+	// Keep each statement within SQLite's legacy 999-parameter limit after
+	// the fixed arguments for the job and dataset.
+	lookupBatchSize := 999 - len(args)
 	var status ImportStatus
 	var originals []string
 	for batch := range slices.Chunk(ids, lookupBatchSize) {
-		imports, err := s.lookupPriorImports(ctx, approval, batch)
+		imports, err := s.lookupPriorImports(ctx, args, batch)
 		if err != nil {
 			return ImportStatus{}, err
 		}
@@ -143,8 +146,7 @@ type priorImport struct {
 	outstanding bool
 }
 
-func (s *Service) lookupPriorImports(ctx context.Context, approval portableapproval.Grant, ids []string) ([]priorImport, error) {
-	args := []any{approval.JobID, approval.JobID, approval.SourceSystem, approval.DatasetID, entityContacts}
+func (s *Service) lookupPriorImports(ctx context.Context, args []any, ids []string) ([]priorImport, error) {
 	for _, id := range ids {
 		args = append(args, id)
 	}
