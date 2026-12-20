@@ -279,7 +279,15 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		}
 	}
 	for _, row := range p.held {
-		if row.entity != "file_renditions" || len(row.deps) == 0 {
+		if row.entity != "file_renditions" {
+			continue
+		}
+		_, excluded := p.excludedRenditions[row.sourceID]
+		if len(row.deps) == 0 {
+			// An explicitly withheld reference does not exclude the rendition.
+			if !p.excludeDocuments && !excluded {
+				row.brokenRef = true
+			}
 			continue
 		}
 		versionID := row.deps[0].id
@@ -292,7 +300,6 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 			continue
 		}
 		path := "documents/" + version.fileID + "/" + versionID + "/renditions/" + row.sourceID
-		_, excluded := p.excludedRenditions[row.sourceID]
 		_, parentExcluded := p.excludedVersions[versionID]
 		wantBytes := !p.excludeDocuments && !excluded && !parentExcluded && !version.quarantined
 		member := members[path]
@@ -629,6 +636,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		var pathErr error
 		if raw, supplied := fields["member"]; supplied {
 			pathErr = json.Unmarshal(raw, &meta.Path)
+			if pathErr == nil && meta.Path == "" {
+				pathErr = errors.New("rendition member path is empty")
+			}
 		}
 		if shaErr != nil || sizeErr != nil || pathErr != nil {
 			valid = false

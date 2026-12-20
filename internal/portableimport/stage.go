@@ -299,7 +299,7 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 	}
 	for _, row := range sortedDecoded(in.held) {
 		staged = append(staged, publicRecord(row, "held", []string{in.exportID}))
-		if row.holdCode != "" {
+		if row.holdCode != "" && row.holdCode != "unsupported_entity" {
 			findings = append(findings, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, Message: shapeMessage(row.holdCode)})
 		}
 	}

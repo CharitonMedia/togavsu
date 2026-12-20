@@ -422,6 +422,25 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		if !hasFinding(preview, "checksum_mismatch", "file_renditions", "rend-1") {
 			t.Fatalf("inconsistent rendition bytes were accepted: %+v", preview.Findings)
 		}
+		renditionStreams["file_renditions"] = jsonl(fmt.Sprintf(`{"id":"rend-1","file_version":{"entity":"file_versions","withheld":true,"reason":"outside_scope"},"member":%q,"size_bytes":%d,"sha256":"%x"}`, renditionPath, len(documentBody), sum))
+		options.extra = map[string]string{path: documentBody}
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+			t.Fatalf("withheld version was mistaken for a rendition exclusion: %+v", preview.Findings)
+		}
+	})
+	t.Run("resolved held links use one finding per stream", func(t *testing.T) {
+		linkStreams := mapsClone(streams)
+		linkStreams["file_links"] = jsonl(
+			`{"id":"link-1","from_file":{"entity":"files","id":"file-1"},"to_file":{"entity":"files","id":"file-1"},"kind":"photo_of"}`,
+			`{"id":"link-2","from_file":{"entity":"files","id":"file-1"},"to_file":{"entity":"files","id":"file-1"},"kind":"photo_of"}`,
+		)
+		store := NewStore()
+		store.maxFindings = 1
+		preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: linkStreams, extra: map[string]string{path: documentBody}}))
+		if len(preview.Findings) != 1 || !hasFinding(preview, "unsupported_entity", "file_links", "") {
+			t.Fatalf("expected one entity finding for the resolved links: %+v", preview.Findings)
+		}
 	})
 	t.Run("missing original on unsupported version", func(t *testing.T) {
 		badStreams := mapsClone(streams)
