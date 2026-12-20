@@ -135,6 +135,18 @@ func TestStageMalformedAndUnsupported(t *testing.T) {
 	}
 }
 
+func TestMatterStagingRequiresExactKeys(t *testing.T) {
+	for _, line := range []string{
+		`{"id":"matter-1","title":"Estate","Title":"Different Estate","client":{"entity":"contacts","id":"contact-1"}}`,
+		`{"id":"matter-1","title":"Estate","practice_area":"Probate","Practice_Area":"Family","client":{"entity":"contacts","id":"contact-1"}}`,
+	} {
+		row, err := decodeMatter([]byte(line))
+		if err != nil || row == nil || row.holdCode != "unsupported_field" || row.projection != nil {
+			t.Fatalf("mixed-case matter was not held: %+v %v", row, err)
+		}
+	}
+}
+
 func TestStageUnsupportedEntity(t *testing.T) {
 	store := NewStore()
 	preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: map[string]string{

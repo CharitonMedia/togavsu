@@ -828,13 +828,14 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 
 func decodeMatter(line []byte) (*decoded, error) {
 	var row struct {
-		ID           string  `json:"id"`
-		Title        string  `json:"title"`
-		Client       ref     `json:"client"`
-		PracticeArea *string `json:"practice_area"`
+		ID           string          `json:"id"`
+		Title        string          `json:"title"`
+		Client       json.RawMessage `json:"client"`
+		PracticeArea *string         `json:"practice_area"`
 	}
-	if field, err := decodeStrict(line, &row); err != nil {
-		return heldDecode("matters", line, field, err)
+	fields, field, err := decodeDocumentRecord(line, &row, "id", "title", "client", "practice_area")
+	if err != nil {
+		return heldDocumentDecode("matters", fields, field)
 	}
 	if !validID(row.ID) || strings.TrimSpace(row.Title) == "" || !validText(row.Title, false) {
 		return heldRow("matters", row.ID, "malformed_record", "matter fields are invalid"), nil
@@ -848,7 +849,11 @@ func decodeMatter(line []byte) (*decoded, error) {
 			return heldRow("matters", row.ID, "malformed_record", "matter fields are invalid"), nil
 		}
 	}
-	client, deps, code, message, ok := requiredRef(row.Client, "contacts")
+	var clientRef ref
+	if _, _, err := decodeDocumentRecord(row.Client, &clientRef, "entity", "id", "withheld", "reason"); err != nil {
+		return heldRow("matters", row.ID, "malformed_record", "reference entity is invalid"), nil
+	}
+	client, deps, code, message, ok := requiredRef(clientRef, "contacts")
 	if !ok && code == "malformed_record" {
 		return heldRow("matters", row.ID, code, message), nil
 	}
@@ -1451,7 +1456,7 @@ func documentRef(raw json.RawMessage, expected string, canonical bool) (refProje
 	return requiredRef(value, expected)
 }
 
-// JSON struct decoding matches fields case-insensitively. Document archives use exact keys.
+// JSON struct decoding matches fields case-insensitively. Portable archive records use exact keys.
 func decodeDocumentRecord(line []byte, dest any, allowed ...string) (map[string]json.RawMessage, string, error) {
 	fields, err := portabledata.ReadJSONObject(line, "document record")
 	if err != nil {

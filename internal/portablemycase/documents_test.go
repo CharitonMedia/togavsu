@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -67,6 +68,31 @@ func bundleDestination(t *testing.T, n uint64) string {
 		t.Fatal(err)
 	}
 	return string(id)
+}
+
+func TestDocumentsBundleRefusesDirectoryWithPayload(t *testing.T) {
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	payload := []byte("synthetic document")
+	header := &zip.FileHeader{
+		Name: "1001/Disguised.txt", Method: zip.Store,
+		CompressedSize64: uint64(len(payload)), UncompressedSize64: uint64(len(payload)),
+	}
+	header.SetMode(os.ModeDir | 0o755)
+	member, err := archive.CreateRaw(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := member.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, report := previewBundle(t, buffer.Bytes())
+	if body != nil || report.UploadProblem() == "" {
+		t.Fatal("a directory entry discarded document bytes")
+	}
 }
 
 // Synthetic case IDs and bytes only. Files are grouped by the MyCase ID folder,

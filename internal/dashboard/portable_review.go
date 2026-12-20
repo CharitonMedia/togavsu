@@ -203,7 +203,7 @@ type PortableReviewPage struct {
 	// as a MyCase "matters:<MyCase ID>", with the Togavsu matter it is linked
 	// to, if any. The file-import post may link the unlinked ones.
 	MatterLinks []PortableMatterLink
-	// MatterChoices are the matters a source matter can be linked to.
+	// MatterChoices supplies on-demand search for a source matter's destination.
 	MatterChoices practice.MatterList
 	// FilesResult is the outcome of the file import just run, if any.
 	FilesResult *PortableFilesResult

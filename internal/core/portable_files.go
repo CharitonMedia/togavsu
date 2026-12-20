@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablematters"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // ImportMatterFiles runs the migration's matter and file step for one
@@ -481,10 +482,6 @@ func (a *portableReviewAdmin) decorateMatterLinks(ctx context.Context, p domain.
 	if err != nil {
 		return page
 	}
-	lists, err := a.app.Practice.PickerMatters(ctx, p)
-	if err != nil {
-		return page
-	}
 	current := make(map[string]string, len(stored))
 	for _, row := range stored {
 		current[row.SourceMatterID] = string(row.MatterID)
@@ -498,7 +495,9 @@ func (a *portableReviewAdmin) decorateMatterLinks(ctx context.Context, p domain.
 	for _, id := range ordered {
 		page.MatterLinks = append(page.MatterLinks, dashboard.PortableMatterLink{SourceMatterID: id, MatterID: current[id], Field: matterLinkField + id})
 	}
-	page.MatterChoices = lists.Readable
+	// All rows use the existing on-demand lookup. Loading the option list
+	// in each row would multiply it by the number of unlinked cases.
+	page.MatterChoices = practice.MatterList{Lookup: practice.LookupReadable}
 	return page
 }
 

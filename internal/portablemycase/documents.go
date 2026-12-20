@@ -174,7 +174,11 @@ func PreviewDocumentsBundle(ctx context.Context, input io.ReaderAt, size, limit 
 			return nil, Report{}, err
 		}
 		row := i + one
-		if member.Mode().IsDir() || (strings.HasSuffix(member.Name, "/") && member.UncompressedSize64 == uint64(0)) {
+		if member.Mode().IsDir() {
+			name, slash := strings.CutSuffix(member.Name, "/")
+			if _, safe := bundleSegments(name); !slash || !safe || member.UncompressedSize64 != uint64(0) {
+				report.Gaps = append(report.Gaps, Gap{Code: gapBundleLayout, Area: areaDocuments, Row: row})
+			}
 			continue
 		}
 		if listed && member.Name == bundleFolderList {
