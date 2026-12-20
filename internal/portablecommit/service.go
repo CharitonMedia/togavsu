@@ -45,6 +45,18 @@ var (
 	ErrUnsupported = errors.New("portable contact commit refused unsupported contact data")
 )
 
+// DuplicateDecision determines how a commit handles a prior upload's source ID.
+type DuplicateDecision int
+
+const (
+	ReplayExisting DuplicateDecision = iota
+	RequireDuplicateDecision
+	CreateDuplicates
+)
+
+// ErrDuplicateDecision means a prior import needs an explicit operator choice.
+var ErrDuplicateDecision = errors.New("previously imported contacts require confirmation")
+
 // Recorder appends the commit audit. The practice store appends the contact's
 // own audit in the same transaction.
 type Recorder interface {
@@ -104,13 +116,13 @@ func New(repo *portableimport.Repository, approval *portableapproval.Service, co
 //     mutation exclusion is held. Commit returns only after that transaction
 //     commits or rolls back, and only then releases the filesystem exclusion.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection) (Result, error) {
-	return s.CommitWithEvidenceCheck(ctx, principal, sel, nil, nil)
+	return s.CommitWithEvidenceCheck(ctx, principal, sel, nil, nil, ReplayExisting)
 }
 
 // CommitWithEvidenceCheck runs check while holding the evidence exclusion for
 // both repositories and keeps that exclusion through the contact transaction.
 // check must not acquire a repository lock.
-func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, peer *portableimport.Repository, check func() error) (Result, error) {
+func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, peer *portableimport.Repository, check func() error, duplicates DuplicateDecision) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -160,7 +172,7 @@ func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.
 		writer := *s
 		writer.contacts = contacts
 		var err error
-		result, err = writer.commit(ctx, principal, sel, grant)
+		result, err = writer.commit(ctx, principal, sel, grant, duplicates)
 		return err
 	})
 	if errors.Is(err, practice.ErrTransactionOpen) {
@@ -178,7 +190,7 @@ type decoded struct {
 	body     projection
 }
 
-func (s *Service) commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, grant portableapproval.Grant) (Result, error) {
+func (s *Service) commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, grant portableapproval.Grant, duplicates DuplicateDecision) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -189,13 +201,27 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 	binding := checked.binding
 	items := checked.items
 	result := Result{Revision: grant.Revision, Contacts: make([]Committed, 0, len(items))}
-	wrote := none
+	wrote, copied := none, none
 	for _, item := range items {
 		row, inserted, err := s.reserve(ctx, principal, grant, binding, item)
 		if err != nil {
 			return Result{}, err
 		}
-		if !inserted {
+		var original string
+		if !inserted && row.JobID != grant.JobID && duplicates != ReplayExisting {
+			previous, found, err := s.loadDuplicate(ctx, grant, item.sourceID)
+			if err != nil {
+				return Result{}, err
+			}
+			if found {
+				row = previous
+			} else if duplicates == CreateDuplicates {
+				original = row.ContactID
+			} else {
+				return Result{}, ErrDuplicateDecision
+			}
+		}
+		if !inserted && original == "" {
 			if row.ProjectionSHA256 != item.hash {
 				return Result{}, ErrConflict
 			}
@@ -209,7 +235,12 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		if err != nil {
 			return Result{}, err
 		}
-		if err := s.assignContact(ctx, grant, item.sourceID, item.hash, contactID); err != nil {
+		if original != "" {
+			if err := s.recordDuplicate(ctx, principal, grant, item, original, contactID); err != nil {
+				return Result{}, err
+			}
+			copied++
+		} else if err := s.assignContact(ctx, grant, item.sourceID, item.hash, contactID); err != nil {
 			return Result{}, err
 		}
 		if err := s.matches(ctx, principal, contactID, item.body, principal.UserID); err != nil {
@@ -219,7 +250,7 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		result.Contacts = append(result.Contacts, Committed{SourceID: item.sourceID, ContactID: contactID})
 	}
 	if wrote > none {
-		if err := s.audit(ctx, principal, grant, binding, wrote); err != nil {
+		if err := s.audit(ctx, principal, grant, binding, wrote, copied); err != nil {
 			return Result{}, err
 		}
 	}
@@ -406,7 +437,7 @@ func destinationErr(err error) error {
 	return err
 }
 
-func (s *Service) audit(ctx context.Context, principal domain.Principal, grant portableapproval.Grant, binding string, wrote int) error {
+func (s *Service) audit(ctx context.Context, principal domain.Principal, grant portableapproval.Grant, binding string, wrote, copied int) error {
 	sum := sha256.Sum256([]byte(strings.Join([]string{auditEntity, grant.FirmID, grant.JobID, grant.Revision}, "\x00")))
 	trace := strings.Join([]string{
 		"revision=" + grant.Revision,
@@ -416,6 +447,9 @@ func (s *Service) audit(ctx context.Context, principal domain.Principal, grant p
 		"binding=" + binding,
 		"contacts=" + strconv.Itoa(wrote),
 	}, " ")
+	if copied > none {
+		trace += " duplicates=" + strconv.Itoa(copied)
+	}
 	_, err := s.recorder.Record(ctx, principal, audit.Change{
 		ID: domain.ID(hex.EncodeToString(sum[:])), Entity: auditEntity, EntityID: domain.ID(hex.EncodeToString(sum[:])),
 		Field: auditField, New: trace, Reason: "contact import commit",

@@ -707,6 +707,38 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatal("an outgoing binding authorized an approval after restore")
 	}
 
+	// Re-upload a file whose contacts are present in the restored database.
+	// Declining the warning leaves those contacts alone. An explicit override
+	// creates additional contacts once, even if the POST is retried.
+	dupJob := stageRoundTrip(t, dest.admin, raw)
+	dupIntake := sourceIntakeForm()
+	dupIntake.Set("evidence_reference", oldOnlyRef)
+	confirmCommitEvidenceWithIntake(t, dest.admin, dupJob, dupIntake)
+	dupPath := dashboard.PortableReviewPath + "/" + dupJob
+	dupPage := dest.admin.must(http.StatusOK, "GET", dupPath, nil)
+	dupRevision := approveAllContacts(t, dest.admin, dupJob, dupPage.body)
+	warning := dest.admin.must(http.StatusOK, "GET", dupPath, nil)
+	for _, text := range []string{"already imported", "Stop and reconsider", "Import duplicates anyway", "data-confirm="} {
+		if !strings.Contains(warning.body, text) {
+			t.Fatalf("repeat import warning omitted %q", text)
+		}
+	}
+	beforeDuplicate := contacts()
+	dupForm := commitFields(dest.admin.csrf, dupRevision)
+	blocked := dest.admin.do("POST", dupPath+"/contacts/commit", dupForm, "X-CSRF-Token", "")
+	if blocked.code != http.StatusSeeOther || !strings.Contains(blocked.loc, url.QueryEscape(dashboard.PortableContactCommitDuplicateDecision)) || contacts() != beforeDuplicate {
+		t.Fatalf("an unconfirmed duplicate commit wrote contacts: %d %s", blocked.code, blocked.loc)
+	}
+	dupForm.Set("intent", "commit_duplicates")
+	copied := dest.admin.do("POST", dupPath+"/contacts/commit", dupForm, "X-CSRF-Token", "")
+	if copied.code != http.StatusSeeOther || !strings.Contains(copied.loc, url.QueryEscape(dashboard.PortableContactCommitNotice)) || contacts() != beforeDuplicate*2 {
+		t.Fatalf("the explicit duplicate commit did not create copies: %d %s", copied.code, copied.loc)
+	}
+	retried := dest.admin.do("POST", dupPath+"/contacts/commit", dupForm, "X-CSRF-Token", "")
+	if retried.code != http.StatusSeeOther || !strings.Contains(retried.loc, url.QueryEscape(dashboard.PortableContactCommitRepeatedNotice)) || contacts() != beforeDuplicate*2 {
+		t.Fatalf("retrying a confirmed duplicate commit was not idempotent: %d %s", retried.code, retried.loc)
+	}
+
 	// Use a separate established namespace after the legacy adoption fixture.
 	if _, err := dest.app.Pool.ExecContext(ctx, `UPDATE portable_installation_identity SET installation_id = $1`, restoredIdentity); err != nil {
 		t.Fatal(err)

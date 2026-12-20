@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/portableapproval"
+	"github.com/CharitonMedia/togavsu/internal/portableimport"
 )
 
 const entityContacts = "contacts"
@@ -16,6 +18,7 @@ type reservation struct {
 	ContactID        string
 	ProjectionSHA256 string
 	CreatedBy        string
+	JobID            string
 }
 
 func (s *Service) reserve(ctx context.Context, principal domain.Principal, grant portableapproval.Grant, binding string, item decoded) (reservation, bool, error) {
@@ -53,11 +56,11 @@ func (s *Service) loadReservation(ctx context.Context, grant portableapproval.Gr
 		return reservation{}, ErrUnavailable
 	}
 	var row reservation
-	err := audit.Conn(ctx, s.durable.Pool()).QueryRowContext(ctx, `SELECT contact_id, projection_sha256, created_by
+	err := audit.Conn(ctx, s.durable.Pool()).QueryRowContext(ctx, `SELECT contact_id, projection_sha256, created_by, job_id
 		FROM portable_contact_provenance
 		WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4`,
 		grant.SourceSystem, grant.DatasetID, entityContacts, sourceID,
-	).Scan(&row.ContactID, &row.ProjectionSHA256, &row.CreatedBy)
+	).Scan(&row.ContactID, &row.ProjectionSHA256, &row.CreatedBy, &row.JobID)
 	if err != nil {
 		return reservation{}, ErrUnavailable
 	}
@@ -84,6 +87,51 @@ func (s *Service) assignContact(ctx context.Context, grant portableapproval.Gran
 		return ErrConflict
 	}
 	return nil
+}
+
+// PriorImports summarizes approved contacts previously written by another upload.
+func (s *Service) PriorImports(ctx context.Context, approval portableimport.ContactApproval) (int, time.Time, error) {
+	var count int
+	var latest time.Time
+	for _, contact := range approval.Contacts {
+		var created int64
+		err := s.durable.Pool().QueryRowContext(ctx, `SELECT created_at FROM portable_contact_provenance
+			WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4
+			  AND job_id <> $5 AND contact_id <> '' AND NOT EXISTS (
+			    SELECT 1 FROM portable_contact_duplicate
+			    WHERE job_id = $5 AND source_system = $1 AND dataset_id = $2 AND source_id = $4
+			  )`, approval.SourceSystem, approval.DatasetID, entityContacts, contact.SourceID, approval.JobID).Scan(&created)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return 0, time.Time{}, err
+		}
+		count++
+		if imported := domain.FromUnixMicro(created); imported.After(latest) {
+			latest = imported
+		}
+	}
+	return count, latest, nil
+}
+
+func (s *Service) loadDuplicate(ctx context.Context, grant portableapproval.Grant, sourceID string) (reservation, bool, error) {
+	var row reservation
+	err := audit.Conn(ctx, s.durable.Pool()).QueryRowContext(ctx, `SELECT contact_id, projection_sha256, created_by
+		FROM portable_contact_duplicate WHERE job_id = $1 AND source_system = $2 AND dataset_id = $3 AND source_id = $4`,
+		grant.JobID, grant.SourceSystem, grant.DatasetID, sourceID).Scan(&row.ContactID, &row.ProjectionSHA256, &row.CreatedBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row, false, nil
+	}
+	return row, err == nil, err
+}
+
+func (s *Service) recordDuplicate(ctx context.Context, principal domain.Principal, grant portableapproval.Grant, item decoded, original string, contact domain.ID) error {
+	_, err := audit.Conn(ctx, s.durable.Pool()).ExecContext(ctx, `INSERT INTO portable_contact_duplicate
+		(job_id, source_system, dataset_id, source_id, contact_id, original_contact_id, projection_sha256, created_at, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, grant.JobID, grant.SourceSystem, grant.DatasetID, item.sourceID,
+		contact, original, item.hash, domain.UnixMicroUTC(s.now()), principal.UserID)
+	return err
 }
 
 func roleNone(ctx context.Context, pool *sql.DB) error {

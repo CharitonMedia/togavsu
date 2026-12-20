@@ -177,7 +177,25 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
 		return page
 	}
-	return a.withContactCommit(applyOffer(page, offer))
+	page = a.withContactCommit(applyOffer(page, offer))
+	if !page.ContactCommit {
+		return page
+	}
+	stored, found, err := a.repo().ContactApproval(ctx, scope)
+	if err != nil || !found || stored.Revision != page.ApprovalStoredRevision {
+		page.ContactCommit = false
+		return page
+	}
+	count, lastImport, err := a.commit().PriorImports(ctx, stored)
+	if err != nil {
+		page.ContactCommit = false
+		return page
+	}
+	if count > 0 {
+		page.ContactDuplicateCount = count
+		page.ContactLastImportDate = lastImport.UTC().Format("2006-01-02")
+	}
+	return page
 }
 
 func (a *portableReviewAdmin) approvalSelection(ctx context.Context, p domain.Principal, scope portableimport.Scope) (portableapproval.Selection, error) {

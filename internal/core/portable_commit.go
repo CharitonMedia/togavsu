@@ -115,9 +115,13 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 	}
 	sel.SourceIDs = ids
 	sel.Revision = stored.Revision
+	decision := portablecommit.RequireDuplicateDecision
+	if r.PostFormValue("intent") == "commit_duplicates" {
+		decision = portablecommit.CreateDuplicates
+	}
 	result, err := a.commit().CommitWithEvidenceCheck(r.Context(), p, sel, a.overlapPeer(), func() error {
 		return a.checkHeldCommitEvidence(r.Context(), sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision)
-	})
+	}, decision)
 	if err != nil {
 		return false, commitFailure(err)
 	}
@@ -166,7 +170,7 @@ func (a *portableReviewAdmin) checkHeldCommitEvidence(ctx context.Context, profi
 }
 
 func acceptedCommitForm(r *http.Request) bool {
-	if r.PostFormValue("intent") != "commit" {
+	if intent := r.PostFormValue("intent"); intent != "commit" && intent != "commit_duplicates" {
 		return false
 	}
 	for key := range r.PostForm {
@@ -188,6 +192,8 @@ func commitFailure(err error) error {
 		return err
 	}
 	switch {
+	case errors.Is(err, portablecommit.ErrDuplicateDecision):
+		return &domain.APIError{Code: domain.CodeConflict, Message: dashboard.PortableContactCommitDuplicateDecision}
 	case errors.Is(err, portableapproval.ErrStale):
 		return commitStale()
 	case errors.Is(err, portablecommit.ErrConflict), errors.Is(err, portableapproval.ErrConflict):
