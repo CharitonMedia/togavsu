@@ -337,6 +337,25 @@ func TestContactWithUnresolvedSourceFieldsCannotBeApproved(t *testing.T) {
 	}
 }
 
+func TestConflictingPrimaryChannelsCannotBeApproved(t *testing.T) {
+	ctx := context.Background()
+	fx := newFixture(t, archive(t, "export-1",
+		`{"id":"c-email","kind":"person","full_name":"Synthetic Emails","emails":[{"id":"one","primary":true,"email":"first@example.test"},{"id":"two","primary":true,"email":"second@example.test"}]}`,
+		`{"id":"c-phone","kind":"person","full_name":"Synthetic Phones","phones":[{"id":"one","primary":true,"phone_e164":"+15555501001"},{"id":"two","primary":true,"phone_e164":"+15555501002"}]}`,
+		`{"id":"c-address","kind":"person","full_name":"Synthetic Addresses","addresses":[{"id":"one","primary":true,"line1":"First Street"},{"id":"two","primary":true,"line1":"Second Street"}]}`,
+		`{"id":"c-ready","kind":"person","full_name":"Synthetic Ready","emails":[{"id":"one","primary":true,"email":"ready@example.test"}],"phones":[{"id":"one","primary":true,"phone_e164":"+15555501003"}],"addresses":[{"id":"one","primary":true,"line1":"Third Street","effective_to":"2026-01-01"}]}`,
+	))
+	offer, err := fx.approval.Offer(ctx, fx.admin, fx.selection())
+	if err != nil || len(offer.Eligible) != 1 || offer.Eligible[0] != "c-ready" {
+		t.Fatalf("eligible contacts = %v: %v", offer.Eligible, err)
+	}
+	for _, id := range []string{"c-email", "c-phone", "c-address"} {
+		if _, err := fx.approval.Revision(ctx, fx.admin, fx.selection(id)); denial(t, err).Reason != ReasonUnmapped {
+			t.Fatalf("contact %s with conflicting primaries: %v", id, err)
+		}
+	}
+}
+
 func TestMyCaseUnreadableContactFieldsBlockApproval(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct{ name, csv string }{
