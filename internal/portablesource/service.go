@@ -471,17 +471,22 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 	return bindingFrom(stored), nil
 }
 
-// BindingNeedsConfirmation permits explicit review and confirmation after a
-// rollback removed both binding rows. Passive recall still requires the intent.
+// BindingNeedsConfirmation permits explicit confirmation after an operation
+// was abandoned or the restore removed its active audit rows.
 func (s *Service) BindingNeedsConfirmation(ctx context.Context, assoc portableimport.Association) (bool, error) {
 	historical, err := s.HistoricalBinding(ctx, assoc)
 	if historical || err != nil {
 		return historical, err
 	}
-	if _, err := s.recorder.Get(ctx, domain.ID(assoc.IntentAuditID)); !errors.Is(err, repository.ErrNotFound) {
+	outcome, err := s.recorder.Get(ctx, domain.ID(assoc.OutcomeAuditID))
+	if err == nil {
+		abandoned, err := AssociationAuditChange(portableimport.AssociationPhaseAbandoned, assoc)
+		return err == nil && matchesAssociationAudit(outcome, abandoned), err
+	}
+	if !errors.Is(err, repository.ErrNotFound) {
 		return false, err
 	}
-	_, err = s.recorder.Get(ctx, domain.ID(assoc.OutcomeAuditID))
+	_, err = s.recorder.Get(ctx, domain.ID(assoc.IntentAuditID))
 	if errors.Is(err, repository.ErrNotFound) {
 		return true, nil
 	}
@@ -504,8 +509,7 @@ func (s *Service) AbandonObsoleteBinding(ctx context.Context, principal domain.P
 	}
 	outcome, err := s.recorder.Get(ctx, abandoned.ID)
 	if err == nil {
-		return outcome.Entity == abandoned.Entity && outcome.EntityID == abandoned.EntityID &&
-			outcome.Field == abandoned.Field && outcome.NewValue == abandoned.New, nil
+		return matchesAssociationAudit(outcome, abandoned), nil
 	}
 	if !errors.Is(err, repository.ErrNotFound) {
 		return false, err
@@ -517,7 +521,7 @@ func (s *Service) AbandonObsoleteBinding(ctx context.Context, principal domain.P
 	if err != nil {
 		return false, err
 	}
-	if row.Entity != intent.Entity || row.EntityID != intent.EntityID || row.Field != intent.Field || row.NewValue != intent.New {
+	if !matchesAssociationAudit(row, intent) {
 		return false, ErrUnavailable
 	}
 	if history, ok := s.recorder.(interface {
@@ -601,11 +605,11 @@ func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID
 	if !ok || assoc.FirmID != firmID || assoc.JobID != jobID {
 		return Binding{}, ErrUnavailable
 	}
-	historical, err := s.HistoricalBinding(ctx, assoc)
+	needsConfirmation, err := s.BindingNeedsConfirmation(ctx, assoc)
 	if err != nil {
 		return Binding{}, err
 	}
-	if historical {
+	if needsConfirmation {
 		return Binding{}, ErrUnavailable
 	}
 	if err := s.checkUpload(ctx, jobID); err != nil {
@@ -708,7 +712,10 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 	if err != nil {
 		return err
 	}
-	if _, err := s.recorder.Get(ctx, change.ID); err == nil {
+	if row, err := s.recorder.Get(ctx, change.ID); err == nil {
+		if !matchesAssociationAudit(row, change) {
+			return ErrConflict
+		}
 		return nil
 	} else if !errors.Is(err, repository.ErrNotFound) {
 		return fmt.Errorf("portable source association audit failed: %w", err)
@@ -722,18 +729,25 @@ func (s *Service) auditPhase(ctx context.Context, principal domain.Principal, ph
 			return err
 		}
 		row, err := s.recorder.Get(ctx, intent.ID)
-		if err != nil || row.Entity != intent.Entity || row.EntityID != intent.EntityID ||
-			row.Field != intent.Field || row.NewValue != intent.New {
+		if err != nil || !matchesAssociationAudit(row, intent) {
 			return ErrUnavailable
 		}
 	}
 	if _, err := s.recorder.Record(ctx, principal, change); err == nil {
 		return nil
-	} else if _, getErr := s.recorder.Get(ctx, change.ID); getErr == nil {
-		return nil
+	} else if row, getErr := s.recorder.Get(ctx, change.ID); getErr == nil {
+		if matchesAssociationAudit(row, change) {
+			return nil
+		}
+		return ErrConflict
 	} else {
 		return fmt.Errorf("portable source association audit failed: %w", err)
 	}
+}
+
+func matchesAssociationAudit(row domain.AuditEntry, expected audit.Change) bool {
+	return row.ID == expected.ID && row.Entity == expected.Entity && row.EntityID == expected.EntityID &&
+		row.Field == expected.Field && row.NewValue == expected.New
 }
 
 // AssociationAuditChange is the append-only row for one association phase.

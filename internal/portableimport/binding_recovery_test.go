@@ -129,6 +129,17 @@ func TestRestoreVerifiedEvidenceWithMatchingInstallMarker(t *testing.T) {
 	if revision, ok, err := repo.CurrentEvidenceRevision(ctx, next.FirmID, next.Reference); err != nil || !ok || revision != next.Revision {
 		t.Fatalf("restored pointer = %q, found %t: %v", revision, ok, err)
 	}
+	if err := repo.writeInstalling(next.FirmID, next.Reference, next.Revision, current.Revision); err != nil {
+		t.Fatal(err)
+	}
+	// The retained snapshot predates marker removal, but the database has
+	// already published both the retained current revision and its successor.
+	if err := repo.RestoreEvidenceFromHistory(ctx, unrelated, next.Revision, true, active); err != nil {
+		t.Fatalf("advance past the marker for the already-published current revision: %v", err)
+	}
+	if revision, ok, err := repo.CurrentEvidenceRevision(ctx, next.FirmID, next.Reference); err != nil || !ok || revision != unrelated.Revision {
+		t.Fatalf("successor pointer = %q, found %t: %v", revision, ok, err)
+	}
 }
 
 func TestCancelRequiresInactiveUnauditedApproval(t *testing.T) {

@@ -530,7 +530,10 @@ func (r *Repository) restoreEvidencePointer(ctx context.Context, evidence Eviden
 		if outgoing == nil {
 			return ErrAssociationConflict
 		}
-		if marker.Revision != evidence.Revision {
+		// When advancing, the caller has verified publication of the
+		// current pointer. Its leftover marker no longer guards a write.
+		completedCurrent := advance && marker.Revision == expected
+		if marker.Revision != evidence.Revision && !completedCurrent {
 			discard, err := outgoing(marker.Revision)
 			if err != nil {
 				return err

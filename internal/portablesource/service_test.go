@@ -1234,6 +1234,47 @@ func auditCount(t *testing.T, mem *audit.Memory, field string) int {
 	return len(rows)
 }
 
+func TestRetainedBindingWithActiveAbandonmentRequiresNewConfirmation(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _ := newRepo(t)
+	rec := newAudit(t)
+	admin := testAdmin(t)
+	recorder := &outcomeGate{inner: rec.svc, fail: true}
+	svc, err := New(repo, &allowFirm{firm: firmName}, recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepare(t, svc, admin)
+	stageJob(t, repo, firmName, jobOne, syntheticArchive(t, "export-1", verifiedSys, verifiedSet))
+	reviewStagedEvidence(t, svc, admin, firmName, jobOne, evidence(revCurrent))
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err == nil {
+		t.Fatal("fixture recorded the outcome during the interrupted confirmation")
+	}
+	scope := portableimport.Scope{Owner: firmName, Job: jobOne}
+	retained, ok, err := repo.Association(ctx, scope)
+	if err != nil || !ok {
+		t.Fatalf("fixture did not retain the published seal: %v", err)
+	}
+	abandoned, err := AssociationAuditChange(portableimport.AssociationPhaseAbandoned, retained)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.svc.Record(ctx, admin, abandoned); err != nil {
+		t.Fatal(err)
+	}
+	recorder.fail = false
+	if _, err := svc.Recall(ctx, admin, firmName, jobOne); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("recall treated an abandoned seal as confirmed: %v", err)
+	}
+	if _, err := svc.Confirm(ctx, admin, confirm(jobOne, revCurrent)); err != nil {
+		t.Fatalf("fresh confirmation could not replace the abandoned seal: %v", err)
+	}
+	fresh, ok, err := repo.Association(ctx, scope)
+	if err != nil || !ok || fresh.OutcomeAuditID == retained.OutcomeAuditID || auditCount(t, rec.mem, auditFieldPublished) != 1 {
+		t.Fatalf("fresh confirmation did not record a new publication: %v", err)
+	}
+}
+
 func TestOutcomeFailureIsNotAcknowledged(t *testing.T) {
 	ctx := context.Background()
 	repo, _, dir := newRepo(t)
