@@ -366,7 +366,7 @@ func (s *Service) confirm(ctx context.Context, principal domain.Principal, req C
 		}
 		return s.authorizeReviewedSource(ctx, req.FirmID, review)
 	}, func(previous portableimport.Association) (bool, error) {
-		return s.historicalBinding(ctx, previous)
+		return s.HistoricalBinding(ctx, previous)
 	})
 	if err != nil {
 		return Binding{}, confirmErr(err)
@@ -399,7 +399,8 @@ func (s *Service) authorizeReviewedSource(ctx context.Context, firmID string, re
 	return ErrUnavailable
 }
 
-func (s *Service) historicalBinding(ctx context.Context, assoc portableimport.Association) (bool, error) {
+// HistoricalBinding reports whether restore recovery classified either binding audit as historical.
+func (s *Service) HistoricalBinding(ctx context.Context, assoc portableimport.Association) (bool, error) {
 	recorder, ok := s.recorder.(interface {
 		Historical(context.Context, domain.ID) (bool, error)
 	})
@@ -433,7 +434,7 @@ func (s *Service) Recall(ctx context.Context, principal domain.Principal, firmID
 	if !ok || assoc.FirmID != firmID || assoc.JobID != jobID {
 		return Binding{}, ErrUnavailable
 	}
-	historical, err := s.historicalBinding(ctx, assoc)
+	historical, err := s.HistoricalBinding(ctx, assoc)
 	if err != nil {
 		return Binding{}, err
 	}

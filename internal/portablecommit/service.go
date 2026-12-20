@@ -116,13 +116,13 @@ func New(repo *portableimport.Repository, approval *portableapproval.Service, co
 //     mutation exclusion is held. Commit returns only after that transaction
 //     commits or rolls back, and only then releases the filesystem exclusion.
 func (s *Service) Commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection) (Result, error) {
-	return s.CommitWithEvidenceCheck(ctx, principal, sel, nil, nil, ReplayExisting)
+	return s.CommitWithEvidenceCheck(ctx, principal, sel, nil, nil, ReplayExisting, "")
 }
 
 // CommitWithEvidenceCheck runs check while holding the evidence exclusion for
 // both repositories and keeps that exclusion through the contact transaction.
 // check must not acquire a repository lock.
-func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, peer *portableimport.Repository, check func() error, duplicates DuplicateDecision) (Result, error) {
+func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, peer *portableimport.Repository, check func() error, duplicates DuplicateDecision, confirmed string) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -172,7 +172,7 @@ func (s *Service) CommitWithEvidenceCheck(ctx context.Context, principal domain.
 		writer := *s
 		writer.contacts = contacts
 		var err error
-		result, err = writer.commit(ctx, principal, sel, grant, duplicates)
+		result, err = writer.commit(ctx, principal, sel, grant, duplicates, confirmed)
 		return err
 	})
 	if errors.Is(err, practice.ErrTransactionOpen) {
@@ -190,7 +190,7 @@ type decoded struct {
 	body     projection
 }
 
-func (s *Service) commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, grant portableapproval.Grant, duplicates DuplicateDecision) (Result, error) {
+func (s *Service) commit(ctx context.Context, principal domain.Principal, sel portableapproval.Selection, grant portableapproval.Grant, duplicates DuplicateDecision, confirmed string) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -202,6 +202,7 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 	items := checked.items
 	result := Result{Revision: grant.Revision, Contacts: make([]Committed, 0, len(items))}
 	wrote, copied := none, none
+	var originals []string
 	for _, item := range items {
 		row, inserted, err := s.reserve(ctx, principal, grant, binding, item)
 		if err != nil {
@@ -209,6 +210,7 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		}
 		var original string
 		if !inserted && row.JobID != grant.JobID && duplicates != ReplayExisting {
+			originals = append(originals, duplicateIdentity(item.sourceID, row))
 			previous, found, err := s.loadDuplicate(ctx, grant, item.sourceID)
 			if err != nil {
 				return Result{}, err
@@ -249,6 +251,9 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 		wrote++
 		result.Contacts = append(result.Contacts, Committed{SourceID: item.sourceID, ContactID: contactID})
 	}
+	if duplicates == CreateDuplicates && confirmed != duplicateFingerprint(originals) {
+		return Result{}, ErrDuplicateDecision
+	}
 	if wrote > none {
 		if err := s.audit(ctx, principal, grant, binding, wrote, copied); err != nil {
 			return Result{}, err
@@ -262,6 +267,16 @@ func (s *Service) commit(ctx context.Context, principal domain.Principal, sel po
 	}
 	result.Repeated = wrote == none
 	return result, nil
+}
+
+func duplicateIdentity(sourceID string, row reservation) string {
+	return strings.Join([]string{sourceID, row.ContactID, strconv.FormatInt(row.CreatedAt, 10)}, "\x00")
+}
+
+func duplicateFingerprint(originals []string) string {
+	slices.Sort(originals)
+	sum := sha256.Sum256([]byte(strings.Join(originals, "\x00")))
+	return hex.EncodeToString(sum[:])
 }
 
 type checkedSource struct {
@@ -451,7 +466,7 @@ func (s *Service) audit(ctx context.Context, principal domain.Principal, grant p
 		trace += " duplicates=" + strconv.Itoa(copied)
 	}
 	_, err := s.recorder.Record(ctx, principal, audit.Change{
-		ID: domain.ID(hex.EncodeToString(sum[:])), Entity: auditEntity, EntityID: domain.ID(hex.EncodeToString(sum[:])),
+		Entity: auditEntity, EntityID: domain.ID(hex.EncodeToString(sum[:])),
 		Field: auditField, New: trace, Reason: "contact import commit",
 	})
 	if err != nil {

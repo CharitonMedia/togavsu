@@ -250,6 +250,20 @@ func (s *Service) publish(ctx context.Context, principal domain.Principal, deriv
 		return s.auditPhase(ctx, principal, phase, got)
 	}, authorize, func(pending portableimport.DocumentApproval) (bool, error) {
 		return s.canAbandonPending(ctx, pending)
+	}, func(previous portableimport.DocumentApproval) (bool, error) {
+		recorder, ok := s.recorder.(interface {
+			Historical(context.Context, domain.ID) (bool, error)
+		})
+		if !ok {
+			return false, nil
+		}
+		for _, id := range []string{previous.IntentAuditID, previous.OutcomeAuditID} {
+			historical, err := recorder.Historical(ctx, domain.ID(id))
+			if historical || err != nil {
+				return historical, err
+			}
+		}
+		return false, nil
 	})
 	if err != nil {
 		return Grant{}, storeErr(err)

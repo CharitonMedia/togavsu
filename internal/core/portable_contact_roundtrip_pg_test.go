@@ -736,6 +736,12 @@ func TestPortableContactRoundTrip(t *testing.T) {
 		t.Fatalf("an unconfirmed duplicate commit wrote contacts: %d %s", blocked.code, blocked.loc)
 	}
 	dupForm.Set("intent", "commit_duplicates")
+	dupForm.Set("duplicate_snapshot", "stale-confirmation")
+	staleDuplicates := dest.admin.do("POST", dupPath+"/contacts/commit", dupForm, "X-CSRF-Token", "")
+	if staleDuplicates.code != http.StatusSeeOther || !strings.Contains(staleDuplicates.loc, url.QueryEscape(dashboard.PortableContactCommitDuplicateDecision)) || contacts() != beforeDuplicate {
+		t.Fatalf("a changed duplicate confirmation wrote contacts: %d %s", staleDuplicates.code, staleDuplicates.loc)
+	}
+	dupForm.Set("duplicate_snapshot", hiddenInput(t, warning.body, "duplicate_snapshot"))
 	copied := dest.admin.do("POST", dupPath+"/contacts/commit", dupForm, "X-CSRF-Token", "")
 	if copied.code != http.StatusSeeOther || !strings.Contains(copied.loc, url.QueryEscape(dashboard.PortableContactCommitNotice)) || contacts() != beforeDuplicate*2 {
 		t.Fatalf("the explicit duplicate commit did not create copies: %d %s", copied.code, copied.loc)

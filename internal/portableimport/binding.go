@@ -490,7 +490,7 @@ func (r *Repository) ReadSourceMarker(ctx context.Context, scope Scope, marker S
 }
 
 // WriteSourceMarker publishes private review state while the upload is unbound.
-func (r *Repository) WriteSourceMarker(ctx context.Context, scope Scope, marker SourceMarker, value []byte, record func() error) error {
+func (r *Repository) WriteSourceMarker(ctx context.Context, scope Scope, marker SourceMarker, value []byte, record func() error, historical ...func(Association) (bool, error)) error {
 	if !marker.valid() || record == nil {
 		return ErrScope
 	}
@@ -503,14 +503,14 @@ func (r *Repository) WriteSourceMarker(ctx context.Context, scope Scope, marker 
 			return err
 		}
 		return replaceSealed(r.scopePath(scope), r.root, string(marker), sealed)
-	})
+	}, historical...)
 }
 
 // MutateUnbound runs record while this scope lock is held and no association
 // is published or pending. ConfirmBinding takes that same scope lock, so a
 // confirmation cannot land between the check and record. record must not
 // acquire this scope lock again.
-func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func() error) error {
+func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func() error, historical ...func(Association) (bool, error)) error {
 	if err := r.available(); err != nil {
 		return err
 	}
@@ -538,6 +538,10 @@ func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func
 	if !ok {
 		return ErrNotPublished
 	}
+	isHistorical := func(Association) (bool, error) { return false, nil }
+	for _, check := range historical {
+		isHistorical = check
+	}
 	for _, name := range []string{fileBinding, fileBindingPending} {
 		assoc, bound, err := r.readAssociation(scope, body.SnapshotDigest, name)
 		if err != nil {
@@ -549,7 +553,13 @@ func (r *Repository) MutateUnbound(ctx context.Context, scope Scope, record func
 		if !associationMatches(scope, body.SnapshotDigest, assoc) {
 			return ErrCorrupt
 		}
-		return ErrAssociationConflict
+		ignore, err := isHistorical(assoc)
+		if err != nil {
+			return err
+		}
+		if !ignore {
+			return ErrAssociationConflict
+		}
 	}
 	return record()
 }
@@ -711,6 +721,18 @@ func (r *Repository) ConfirmBinding(ctx context.Context, scope Scope, reference,
 			return Association{}, err
 		}
 		pendingOK = false
+	}
+	if pendingOK {
+		ignore, err := isHistorical(pending)
+		if err != nil {
+			return Association{}, err
+		}
+		if ignore {
+			if err := r.discardPending(scope); err != nil {
+				return Association{}, err
+			}
+			pendingOK = false
+		}
 	}
 	// This reference's pending operation is for a revision that is no longer
 	// current. Record a terminal outcome, then drop the file. The intent row

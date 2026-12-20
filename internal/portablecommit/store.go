@@ -19,6 +19,7 @@ type reservation struct {
 	ProjectionSHA256 string
 	CreatedBy        string
 	JobID            string
+	CreatedAt        int64
 }
 
 func (s *Service) reserve(ctx context.Context, principal domain.Principal, grant portableapproval.Grant, binding string, item decoded) (reservation, bool, error) {
@@ -56,11 +57,11 @@ func (s *Service) loadReservation(ctx context.Context, grant portableapproval.Gr
 		return reservation{}, ErrUnavailable
 	}
 	var row reservation
-	err := audit.Conn(ctx, s.durable.Pool()).QueryRowContext(ctx, `SELECT contact_id, projection_sha256, created_by, job_id
+	err := audit.Conn(ctx, s.durable.Pool()).QueryRowContext(ctx, `SELECT contact_id, projection_sha256, created_by, job_id, created_at
 		FROM portable_contact_provenance
 		WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4`,
 		grant.SourceSystem, grant.DatasetID, entityContacts, sourceID,
-	).Scan(&row.ContactID, &row.ProjectionSHA256, &row.CreatedBy, &row.JobID)
+	).Scan(&row.ContactID, &row.ProjectionSHA256, &row.CreatedBy, &row.JobID, &row.CreatedAt)
 	if err != nil {
 		return reservation{}, ErrUnavailable
 	}
@@ -89,30 +90,37 @@ func (s *Service) assignContact(ctx context.Context, grant portableapproval.Gran
 	return nil
 }
 
-// PriorImports summarizes approved contacts previously written by another upload.
-func (s *Service) PriorImports(ctx context.Context, approval portableimport.ContactApproval) (int, time.Time, error) {
+// PriorImports summarizes the approved copies and binds confirmation to
+// their original destination reservations.
+func (s *Service) PriorImports(ctx context.Context, approval portableimport.ContactApproval) (int, time.Time, string, error) {
 	var count int
 	var latest time.Time
+	var originals []string
 	for _, contact := range approval.Contacts {
-		var created int64
-		err := s.durable.Pool().QueryRowContext(ctx, `SELECT created_at FROM portable_contact_provenance
-			WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4
-			  AND job_id <> $5 AND contact_id <> '' AND NOT EXISTS (
+		var original reservation
+		var copied bool
+		err := s.durable.Pool().QueryRowContext(ctx, `SELECT contact_id, created_at, EXISTS (
 			    SELECT 1 FROM portable_contact_duplicate
 			    WHERE job_id = $5 AND source_system = $1 AND dataset_id = $2 AND source_id = $4
-			  )`, approval.SourceSystem, approval.DatasetID, entityContacts, contact.SourceID, approval.JobID).Scan(&created)
+			  ) FROM portable_contact_provenance
+			WHERE source_system = $1 AND dataset_id = $2 AND entity = $3 AND source_id = $4
+			  AND job_id <> $5 AND contact_id <> ''`, approval.SourceSystem, approval.DatasetID, entityContacts,
+			contact.SourceID, approval.JobID).Scan(&original.ContactID, &original.CreatedAt, &copied)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			return 0, time.Time{}, err
+			return 0, time.Time{}, "", err
 		}
-		count++
-		if imported := domain.FromUnixMicro(created); imported.After(latest) {
-			latest = imported
+		originals = append(originals, duplicateIdentity(contact.SourceID, original))
+		if !copied {
+			count++
+			if imported := domain.FromUnixMicro(original.CreatedAt); imported.After(latest) {
+				latest = imported
+			}
 		}
 	}
-	return count, latest, nil
+	return count, latest, duplicateFingerprint(originals), nil
 }
 
 func (s *Service) loadDuplicate(ctx context.Context, grant portableapproval.Grant, sourceID string) (reservation, bool, error) {

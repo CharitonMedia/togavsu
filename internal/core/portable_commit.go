@@ -121,7 +121,7 @@ func (a *portableReviewAdmin) CommitContacts(r *http.Request, p domain.Principal
 	}
 	result, err := a.commit().CommitWithEvidenceCheck(r.Context(), p, sel, a.overlapPeer(), func() error {
 		return a.checkHeldCommitEvidence(r.Context(), sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision)
-	}, decision)
+	}, decision, r.PostFormValue("duplicate_snapshot"))
 	if err != nil {
 		return false, commitFailure(err)
 	}
@@ -175,10 +175,13 @@ func acceptedCommitForm(r *http.Request) bool {
 	}
 	for key := range r.PostForm {
 		switch key {
-		case "csrf", "intent", "revision":
+		case "csrf", "intent", "revision", "duplicate_snapshot":
 		default:
 			return false
 		}
+	}
+	if r.PostFormValue("intent") == "commit_duplicates" && r.PostFormValue("duplicate_snapshot") == "" {
+		return false
 	}
 	revision := r.PostFormValue("revision")
 	if revision == "" || strings.Contains(revision, "\x00") || len(revision) > 1<<8 {

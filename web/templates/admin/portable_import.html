@@ -27,7 +27,7 @@
 {{if or .ModuleDataExcluded .UnsupportedTypes}}<div role="status">
 <p>Archive format notices</p>
 {{if .ModuleDataExcluded}}<p>This review excludes module data. Generate a core-only portable export for this review and keep the module export for separate handling.</p>{{end}}
-{{if .UnsupportedTypes}}<p>The manifest declares a data type this review does not support. Check that the source exporter targets Togavsuâ€™s core portable archive format.</p>{{end}}
+{{if .UnsupportedTypes}}<p>The manifest declares a data type this review does not support. Check that the source exporter targets TogavsuÃ¢â‚¬â„¢s core portable archive format.</p>{{end}}
 </div>{{end}}
 <p>If you need to correct an export, ask the source export administrator to validate the export, correct any errors in the source system, and generate a fresh archive to stage here.</p>
 {{if .ContactCommit}}<p>Reload and cancel do not write firm records.</p>{{else}}<p>Commit is not available. This screen does not write firm records.</p>{{end}}
@@ -105,6 +105,7 @@
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="intent" value="{{if .ContactDuplicateCount}}commit_duplicates{{else}}commit{{end}}">
 <input type="hidden" name="revision" value="{{.ApprovalStoredRevision}}">
+{{if .ContactDuplicateCount}}<input type="hidden" name="duplicate_snapshot" value="{{.ContactDuplicateSnapshot}}">{{end}}
 <div><button type="submit"{{if .ContactDuplicateCount}} class="danger"{{end}}>{{if .ContactDuplicateCount}}Import duplicates anyway{{else}}Commit approved contacts{{end}}</button></div>
 </form>
 <p>Commit writes only the stored approval. It does not approve a different selection.</p>

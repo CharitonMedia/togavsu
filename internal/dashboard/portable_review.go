@@ -188,9 +188,10 @@ type PortableReviewPage struct {
 	// ContactCommit is true when a separate action may write the stored
 	// new-contact approval. CommitAllowed stays false: the preview itself
 	// still cannot commit.
-	ContactCommit         bool
-	ContactDuplicateCount int
-	ContactLastImportDate string
+	ContactCommit            bool
+	ContactDuplicateCount    int
+	ContactDuplicateSnapshot string
+	ContactLastImportDate    string
 }
 
 // PortableReviewAdmin is the core staging service behind the review screen.

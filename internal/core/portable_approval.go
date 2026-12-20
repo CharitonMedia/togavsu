@@ -186,13 +186,14 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		page.ContactCommit = false
 		return page
 	}
-	count, lastImport, err := a.commit().PriorImports(ctx, stored)
+	count, lastImport, snapshot, err := a.commit().PriorImports(ctx, stored)
 	if err != nil {
 		page.ContactCommit = false
 		return page
 	}
 	if !lastImport.IsZero() {
 		page.ContactDuplicateCount = count
+		page.ContactDuplicateSnapshot = snapshot
 		page.ContactLastImportDate = lastImport.UTC().Format("2006-01-02")
 	}
 	return page

@@ -132,7 +132,7 @@ func (r *Repository) documentApproval(ctx context.Context, scope Scope, phase fu
 // seal is written and again after beforeDocumentApprovalPublish. A different
 // administrator may abandon an unpublished approval only when canAbandon
 // confirms the original actor lost authority.
-func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, approval DocumentApproval, phase func(string, DocumentApproval) error, authorize func() error, canAbandon func(DocumentApproval) (bool, error)) (DocumentApproval, error) {
+func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, approval DocumentApproval, phase func(string, DocumentApproval) error, authorize func() error, canAbandon func(DocumentApproval) (bool, error), historical ...func(DocumentApproval) (bool, error)) (DocumentApproval, error) {
 	if err := r.available(); err != nil {
 		return DocumentApproval{}, err
 	}
@@ -173,6 +173,29 @@ func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, a
 		// An unreadable or invalid pending seal may still hold a recorded
 		// intent. Leave the file in place and do not invent an outcome.
 		return DocumentApproval{}, err
+	}
+	isHistorical := func(DocumentApproval) (bool, error) { return false, nil }
+	for _, check := range historical {
+		isHistorical = check
+	}
+	if pendingOK {
+		ignore, err := isHistorical(pending)
+		if err != nil {
+			return DocumentApproval{}, err
+		}
+		if ignore {
+			if err := r.discardDocumentPending(scope); err != nil {
+				return DocumentApproval{}, err
+			}
+			pendingOK = false
+		}
+	}
+	if publishedOK {
+		ignore, err := isHistorical(published)
+		if err != nil {
+			return DocumentApproval{}, err
+		}
+		publishedOK = !ignore
 	}
 	if pendingOK && currentOK && pending.EvidenceRevision != current {
 		if err := phase(ApprovalPhaseAbandoned, pending); err != nil {
@@ -275,6 +298,13 @@ func (r *Repository) PublishDocumentApproval(ctx context.Context, scope Scope, a
 	publishedNow, publishedNowOK, err := r.readDocumentApproval(scope, staged.ArchiveDigest, fileDocumentApproval)
 	if err != nil {
 		return DocumentApproval{}, err
+	}
+	if publishedNowOK {
+		ignore, err := isHistorical(publishedNow)
+		if err != nil {
+			return DocumentApproval{}, err
+		}
+		publishedNowOK = !ignore
 	}
 	if publishedNowOK && !sameDocumentApproval(publishedNow, staged) {
 		lost, err := authorityLost(canAbandon, publishedNow)

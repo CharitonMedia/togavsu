@@ -340,6 +340,8 @@ func (a *portableReviewAdmin) saveNewerRevision(r *http.Request, p domain.Princi
 func (a *portableReviewAdmin) publishUnbound(ctx context.Context, scope portableimport.Scope, p domain.Principal, marker portableimport.SourceMarker, field, value string) error {
 	err := a.repo().WriteSourceMarker(ctx, scope, marker, []byte(value), func() error {
 		return a.writeMarker(ctx, p, scope.Job, field)
+	}, func(assoc portableimport.Association) (bool, error) {
+		return a.source().HistoricalBinding(ctx, assoc)
 	})
 	if errors.Is(err, portableimport.ErrAssociationConflict) {
 		return sourceConflict()
