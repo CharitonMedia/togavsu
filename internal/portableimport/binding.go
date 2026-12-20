@@ -496,11 +496,15 @@ func (r *Repository) RestoreEvidencePointer(ctx context.Context, evidence Eviden
 	if err != nil {
 		return err
 	}
-	prior := slices.Index(pointer.Superseded, evidence.Revision)
-	if !found || !bytes.Equal(raw, have) || !acknowledged || digest != evidenceDigest(have) || prior < 0 {
+	if !found || !bytes.Equal(raw, have) || !acknowledged || digest != evidenceDigest(have) {
 		return ErrCorrupt
 	}
-	return r.advanceCurrent(evidence, evidencePointer{Superseded: pointer.Superseded[:prior]})
+	for i, revision := range pointer.Superseded {
+		if revision == evidence.Revision {
+			return r.advanceCurrent(evidence, evidencePointer{Superseded: pointer.Superseded[:i]})
+		}
+	}
+	return ErrCorrupt
 }
 
 // SourceMarker identifies encrypted, upload-scoped source review state.
