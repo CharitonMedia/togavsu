@@ -151,7 +151,7 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 
 func appendOnlyRecord(kind string) bool {
 	switch kind {
-	case "audit", "event", "close", "run":
+	case "audit", "event", "close":
 		return true
 	default:
 		return false
@@ -159,6 +159,7 @@ func appendOnlyRecord(kind string) bool {
 }
 
 func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appendSeen map[[2]string]bool) error {
+	var runIndexes map[domain.ID]int
 	for _, pending := range pendingWrites {
 		for _, r := range pending.records {
 			if r.del {
@@ -172,6 +173,22 @@ func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appe
 				case "value":
 					definition, recordID, _ := strings.Cut(r.id, "|")
 					delete(snapshot.values, valueKey(domain.ID(definition), domain.ID(recordID)))
+				}
+				continue
+			}
+			if r.kind == "run" {
+				run := r.body.(ConflictRun)
+				if runIndexes == nil {
+					runIndexes = make(map[domain.ID]int, len(snapshot.runs))
+					for i, existing := range snapshot.runs {
+						runIndexes[existing.ID] = i
+					}
+				}
+				if i, found := runIndexes[run.ID]; found {
+					snapshot.runs[i] = run
+				} else {
+					runIndexes[run.ID] = len(snapshot.runs)
+					snapshot.runs = append(snapshot.runs, run)
 				}
 				continue
 			}

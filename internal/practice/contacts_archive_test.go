@@ -269,6 +269,10 @@ func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, export bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hit := Hit{ID: tid(22), MatchedID: row.ID, Decision: DecisionClear}
+	if err := store.AppendRun(ctx, ConflictRun{ID: tid(21), Hits: []Hit{hit}}); err != nil {
+		t.Fatal(err)
+	}
 	for _, query := range []string{
 		`CREATE FUNCTION fail_export_commit() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'synthetic export commit failure'; END $$`,
@@ -287,10 +291,14 @@ func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, export bool) {
 		if _, err := svc.UpdateContact(txCtx, admin, row.ID, ContactInput{Kind: KindPerson, FullName: changed}); err != nil {
 			return err
 		}
+		hit.Decision = DecisionNoGo
+		if err := store.SaveHit(txCtx, hit); err != nil {
+			return err
+		}
 		if !export {
 			err := store.Transact(ctx, svc, func(ctx context.Context, local *Service) error {
 				return local.record(ctx, admin, []change{{
-					Entity: "contact_export", EntityID: row.ID, Field: "synthetic", SkipEvent: true,
+					Entity: "contact_export", EntityID: row.ID, Field: "synthetic", New: "attempted export", SkipEvent: true,
 				}})
 			})
 			if !audit.CommitOutcomeUnknown(err) {
@@ -311,6 +319,10 @@ func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, export bool) {
 	got, err := svc.GetContact(ctx, admin, row.ID)
 	if err != nil || got.FullName != changed {
 		t.Fatalf("failed transaction replaced the live contact: %q, %v", got.FullName, err)
+	}
+	_, latest, ok := store.FindHit(hit.ID)
+	if !ok || latest.Decision != DecisionNoGo {
+		t.Fatalf("failed transaction replaced the live conflict decision: %+v", latest)
 	}
 }
 
