@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -96,7 +96,7 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 	}
 	const op = "bulk_custom_field_values"
 	key := r.Header.Get("Idempotency-Key")
-	out, err := a.Practice.Idempotent(r.Context(), p, key, op, body, func() (any, error) {
+	out, err := a.Practice.Idempotent(r.Context(), p, key, op, body, func(finish func(context.Context, any) error) (any, error) {
 		raw, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
@@ -111,11 +111,11 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 		for _, item := range body.Items {
 			if replaced != "" && (item.RecordType == practice.RecordTimeEntry || item.RecordType == practice.RecordExpense) {
 				return a.reserveCustomModuleBatch(r.Context(), p, key, raw, func() (any, error) {
-					return a.writeCustomBatch(r, p, body.Items, replaced)
+					return a.writeCustomBatch(r, p, body.Items, replaced, nil)
 				})
 			}
 		}
-		return a.writeCustomBatch(r, p, body.Items, replaced)
+		return a.writeCustomBatch(r, p, body.Items, replaced, finish)
 	})
 	if errors.Is(err, errCustomModuleOutcome) {
 		err = domain.Conflict(errCustomModuleOutcome.Error())
@@ -195,7 +195,7 @@ func rejected(i int, err error) error {
 	return &domain.APIError{Code: domain.CodeBatchRejected, Field: fmt.Sprintf("items[%d]", i), Message: "batch rejected: " + api.Message}
 }
 
-func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []customBulkItem, replaced string) (any, error) {
+func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []customBulkItem, replaced string, finish func(context.Context, any) error) (any, error) {
 	ctx := r.Context()
 	var core []practice.CustomWrite
 	var forward []int
@@ -256,13 +256,17 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 			return nil
 		}
 	}
+	response := map[string]any{"updated": len(items)}
+	if before == nil && finish != nil {
+		return response, a.Practice.SetRecordsCustomAndComplete(ctx, p, core, response, finish)
+	}
 	if err := a.Practice.SetRecordsCustomWithForwarding(ctx, p, core, before); err != nil {
 		if moduleWrote {
 			return nil, errCustomModuleOutcome
 		}
 		return nil, err
 	}
-	return map[string]any{"updated": len(items)}, nil
+	return response, nil
 }
 
 // forwardPath is the time domain's path for a forwarded item's record.
@@ -357,15 +361,13 @@ func confirmedCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitt
 		if definition != "" {
 			confirmed = fieldsByID[definition]
 		}
-		actual, present := confirmed["value"]
-		if !present {
+		expected, err := practice.CustomInputs([]map[string]any{field})
+		if err != nil {
 			return false
 		}
-		// CustomInputs has validated that the request has exactly one value.
-		for _, name := range []string{"value", "text", "long_text", "number", "money_cents", "date", "boolean", "pick", "contact_id"} {
-			if want, supplied := field[name]; supplied && !reflect.DeepEqual(actual, want) {
-				return false
-			}
+		actual, err := practice.CustomInputs([]map[string]any{confirmed})
+		if err != nil || strings.TrimSpace(actual[0].Value) != strings.TrimSpace(expected[0].Value) {
+			return false
 		}
 	}
 	return true

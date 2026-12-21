@@ -164,6 +164,7 @@ func TestCustomModuleMustConfirmSubmittedValues(t *testing.T) {
 		{`[null]`, false},
 		{`[{"definition_id":"` + definition + `","key":"phase","value":"other"}]`, false},
 		{`[{"definition_id":"` + definition + `","key":"phase","value":"intake"}]`, true},
+		{`[{"definition_id":"` + definition + `","key":"phase","value":" intake "}]`, true},
 	} {
 		rec := httptest.NewRecorder()
 		_, _ = rec.WriteString(`{"id":"expected","custom_fields":` + tc.fields + `}`)

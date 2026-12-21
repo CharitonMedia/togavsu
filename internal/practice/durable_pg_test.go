@@ -575,6 +575,18 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 	if err := store.InsertContact(ctx, domain.Contact{Meta: domain.Meta{ID: party.ContactID}, Kind: KindPerson, FullName: "Synthetic client"}); err != nil {
 		t.Fatal(err)
 	}
+	client := person(tid(94), domain.RoleClient)
+	store.users = func(_ context.Context, id domain.ID) (domain.User, error) {
+		return domain.User{Meta: domain.Meta{ID: id}, ContactID: party.ContactID, Active: true}, nil
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	email := domain.ContactEmail{Meta: domain.Meta{ID: tid(95)}, ContactID: party.ContactID, Email: "client@example.test", Primary: true}
+	if err := store.InsertEmail(ctx, email); err != nil {
+		t.Fatal(err)
+	}
 	rollback := errors.New("roll back synthetic grant")
 	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
 		if err := store.InsertParty(txCtx, party); err != nil {
@@ -589,6 +601,10 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		inside, err := store.clientMatterAccess(txCtx, party.ContactID, matter.ID, 30, time.Now())
 		if err != nil || !inside[matter.ID] {
 			t.Fatalf("joined transaction could not see its client grant: %v, %v", inside, err)
+		}
+		rows, _, err := svc.ListMattersPage(txCtx, client, MatterQuery{Bare: true})
+		if err != nil || len(rows) != 1 || rows[0].Matter.ID != matter.ID {
+			t.Fatalf("joined grant not visible through the client list: %+v, %v", rows, err)
 		}
 		outside, err := store.clientMatterAccess(ctx, party.ContactID, "", 30, time.Now())
 		if err != nil || outside[matter.ID] {
@@ -616,6 +632,18 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		renamed.Name = "Pending name"
 		if err := store.UpdateMatter(txCtx, renamed); err != nil {
 			return err
+		}
+		changedEmail := email
+		changedEmail.Email = "pending@example.test"
+		if err := store.UpdateEmail(txCtx, changedEmail); err != nil {
+			return err
+		}
+		if _, err := svc.GetMatter(txCtx, client, matter.ID); !isCode(err, domain.CodeNotFound) {
+			t.Fatalf("joined revocation not enforced by GetMatter: %v", err)
+		}
+		recipients := store.ClientEmailRows(matter.ID)
+		if len(recipients) != 1 || len(recipients[0]) != 1 || recipients[0][0].Email != email.Email {
+			t.Fatalf("pending party or email escaped the billing recipient snapshot: %+v", recipients)
 		}
 		billingMatter, err := store.Matter(ctx, matter.ID)
 		if err != nil || billingMatter.Name != matter.Name {

@@ -245,6 +245,29 @@ func (m *Memory) Emails(contact domain.ID) []domain.ContactEmail {
 	return slices.Collect(maps.Values(m.emails))
 }
 
+func (m *Memory) ClientEmailRows(matter domain.ID) [][]domain.ContactEmail {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	index := m.children()
+	parties := pick(m.parties, index.partiesByMatter[matter])
+	slices.SortStableFunc(parties, func(a, b domain.MatterParty) int {
+		if a.Primary && !b.Primary {
+			return -1
+		}
+		if b.Primary && !a.Primary {
+			return 1
+		}
+		return 0
+	})
+	var rows [][]domain.ContactEmail
+	for _, party := range parties {
+		if party.Role == "client" {
+			rows = append(rows, pick(m.emails, index.emails[party.ContactID]))
+		}
+	}
+	return rows
+}
+
 func (m *Memory) InsertPhone(ctx context.Context, row domain.ContactPhone) error {
 	if err := ready(ctx); err != nil {
 		return err

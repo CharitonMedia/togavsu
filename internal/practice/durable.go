@@ -153,7 +153,7 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 		return err
 	}
 	// Keep the permission rows from the database before replaying joined writes.
-	committed := &Memory{matters: maps.Clone(m.matters), parties: maps.Clone(m.parties)}
+	committed := &Memory{matters: maps.Clone(m.matters), parties: maps.Clone(m.parties), emails: maps.Clone(m.emails)}
 	if err := overlayPending(m, pendingWrites, recordSeq); err != nil {
 		return err
 	}
@@ -195,7 +195,15 @@ func (d *Durable) Matter(ctx context.Context, id domain.ID) (domain.Matter, erro
 // clientMatterAccess uses the committed indexes for normal policy reads.
 func (d *Durable) clientMatterAccess(ctx context.Context, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]bool, error) {
 	if tx := audit.Tx(ctx, d.db); tx != nil {
-		return clientMatterAccessInTx(ctx, tx, contact, matter, days, now)
+		views, err := clientMatterViewsInTx(ctx, tx, contact, matter, days, now)
+		if err != nil {
+			return nil, err
+		}
+		visible := make(map[domain.ID]bool, len(views))
+		for id := range views {
+			visible[id] = true
+		}
+		return visible, nil
 	}
 	snapshot := d.committedClient.Load()
 	snapshot.mu.Lock()
@@ -244,7 +252,7 @@ func (d *Durable) committedClientViews(contact, matter domain.ID, days int, now 
 
 // Read grants and matters in the same statement when the owning transaction
 // needs to see its own changes.
-func clientMatterAccessInTx(ctx context.Context, tx *sql.Tx, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]bool, error) {
+func clientMatterViewsInTx(ctx context.Context, tx *sql.Tx, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]MatterView, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT kind, id, body FROM practice_records
 		WHERE kind = 'party' OR (kind = 'matter' AND ($1 = '' OR id = $1))
 		ORDER BY kind DESC`, matter)
@@ -253,7 +261,8 @@ func clientMatterAccessInTx(ctx context.Context, tx *sql.Tx, contact, matter dom
 	}
 	defer rows.Close()
 	grants := make(map[domain.ID]bool)
-	visible := make(map[domain.ID]bool)
+	parties := make(map[domain.ID][]domain.MatterParty)
+	visible := make(map[domain.ID]MatterView)
 	// Party rows precede matter rows. Both come from the same statement snapshot.
 	for rows.Next() {
 		var kind string
@@ -267,6 +276,10 @@ func clientMatterAccessInTx(ctx context.Context, tx *sql.Tx, contact, matter dom
 			if err := json.Unmarshal(body, &party); err != nil {
 				return nil, err
 			}
+			if !matter.IsZero() && party.MatterID != matter {
+				continue
+			}
+			parties[party.MatterID] = append(parties[party.MatterID], party)
 			if party.ContactID == contact && party.Role == "client" {
 				grants[party.MatterID] = true
 			}
@@ -277,7 +290,9 @@ func clientMatterAccessInTx(ctx context.Context, tx *sql.Tx, contact, matter dom
 			if err := json.Unmarshal(body, &row); err != nil {
 				return nil, err
 			}
-			visible[id] = domain.ClientAccessActive(row.Status, row.ClosedOn, days, now)
+			if domain.ClientAccessActive(row.Status, row.ClosedOn, days, now) {
+				visible[id] = MatterView{Matter: row, Parties: parties[id]}
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -301,6 +316,13 @@ func (d *Durable) publishClientRows(list []record) {
 			} else {
 				snapshot.matters[id] = rec.body.(domain.Matter)
 			}
+		case "email":
+			if rec.del {
+				delete(snapshot.emails, id)
+			} else {
+				snapshot.emails[id] = rec.body.(domain.ContactEmail)
+			}
+			snapshot.idx = nil
 		case "party":
 			if rec.del {
 				delete(snapshot.parties, id)
@@ -310,6 +332,12 @@ func (d *Durable) publishClientRows(list []record) {
 			snapshot.idx = nil
 		}
 	}
+}
+
+// ClientEmailRows resolves the client parties and their addresses under one
+// committed snapshot lock. Mail must never use pending recipient changes.
+func (d *Durable) ClientEmailRows(matter domain.ID) [][]domain.ContactEmail {
+	return d.committedClient.Load().ClientEmailRows(matter)
 }
 
 func appendOnlyRecord(kind string) bool {
@@ -1095,7 +1123,7 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 				return false
 			}
 			accessChanged = slices.ContainsFunc(item.records, func(rec pendingPracticeRecord) bool {
-				return rec.kind == "matter" || rec.kind == "party"
+				return rec.kind == "matter" || rec.kind == "party" || rec.kind == "email"
 			})
 			return true
 		})

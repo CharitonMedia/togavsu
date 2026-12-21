@@ -891,9 +891,19 @@ func (s *Service) ApproveInvoice(ctx context.Context, p domain.Principal, id dom
 func (s *Service) clientEmails(ctx context.Context, matter domain.ID) []string {
 	today := s.today(ctx)
 	var out []string
-	for _, contact := range s.clientParties(matter) {
+	var contacts [][]domain.ContactEmail
+	if snapshot, ok := s.d.Practice.(interface {
+		ClientEmailRows(domain.ID) [][]domain.ContactEmail
+	}); ok {
+		contacts = snapshot.ClientEmailRows(matter)
+	} else {
+		for _, contact := range s.clientParties(matter) {
+			contacts = append(contacts, s.d.Practice.Emails(contact))
+		}
+	}
+	for _, emails := range contacts {
 		var pick string
-		for _, e := range s.d.Practice.Emails(contact) {
+		for _, e := range emails {
 			if e.Email == "" || e.EffectiveTo != "" && e.EffectiveTo < today || e.EffectiveFrom != "" && e.EffectiveFrom > today {
 				continue
 			}

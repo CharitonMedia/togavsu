@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -127,7 +128,15 @@ func (s *Service) committedClientMatterViews(ctx context.Context, p domain.Princ
 		return nil, policy
 	}
 	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
-	views := d.committedClientViews(user.ContactID, id, days, s.clock())
+	var views map[domain.ID]MatterView
+	if tx := audit.Tx(ctx, d.db); tx != nil {
+		views, err = clientMatterViewsInTx(ctx, tx, user.ContactID, id, days, s.clock())
+		if err != nil {
+			return nil, policy
+		}
+	} else {
+		views = d.committedClientViews(user.ContactID, id, days, s.clock())
+	}
 	for matterID := range views {
 		policy.client[matterID] = true
 	}

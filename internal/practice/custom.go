@@ -287,7 +287,7 @@ func (s *Service) checkMixedCustomTargets(ctx context.Context, p domain.Principa
 // Idempotent runs fn once for an Idempotency-Key: the same caller, operation and request
 // replay fn's first result; the same key with another request is a conflict. An empty key
 // runs fn. Core routes outside the practice handler use it.
-func (s *Service) Idempotent(ctx context.Context, p domain.Principal, key, op string, request any, fn func() (any, error)) (json.RawMessage, error) {
+func (s *Service) Idempotent(ctx context.Context, p domain.Principal, key, op string, request any, fn func(func(context.Context, any) error) (any, error)) (json.RawMessage, error) {
 	var replay json.RawMessage
 	hit, hold, err := s.idemBegin(ctx, p, key, op, "", request, &replay)
 	if err != nil {
@@ -297,14 +297,38 @@ func (s *Service) Idempotent(ctx context.Context, p domain.Principal, key, op st
 		return replay, nil
 	}
 	defer hold.abort()
-	out, err := fn()
+	var staged bool
+	out, err := fn(func(writeCtx context.Context, response any) error {
+		if hold == nil {
+			return nil
+		}
+		inUnit := *hold
+		if err := inUnit.finish(writeCtx, response); err != nil {
+			return err
+		}
+		staged = true
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err := hold.finish(ctx, out); err != nil {
+	if staged {
+		hold.owned = false
+	} else if err := hold.finish(ctx, out); err != nil {
 		return nil, err
 	}
 	return json.Marshal(out)
+}
+
+// SetRecordsCustomAndComplete stores the response in the same practice unit
+// as the local values so a retry after a lost commit reply can replay it.
+func (s *Service) SetRecordsCustomAndComplete(ctx context.Context, p domain.Principal, items []CustomWrite, response any, finish func(context.Context, any) error) (err error) {
+	ctx, done := s.unit(ctx)
+	defer func() { err = done(err) }()
+	if err := s.SetRecordsCustom(ctx, p, items); err != nil {
+		return err
+	}
+	return finish(ctx, response)
 }
 
 // CustomTargetFor authorizes a custom field write on a matter or contact and returns its
