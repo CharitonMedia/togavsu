@@ -761,6 +761,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "fee_agreements":
 		required["matter"] = "matters"
+		if presentDocumentRef(fields["signed_file"]) {
+			required["signed_file"] = "files"
+		}
 	case "matters":
 		required["client"] = "contacts"
 	case "matter_parties":
@@ -900,10 +903,16 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			_, row.currency, _ = canonicalMoney(amount)
 		}
 	}
+	if row.entity == "invoices" || row.entity == "trust_accounts" {
+		var currency string
+		if json.Unmarshal(fields["currency"], &currency) == nil && currencyPattern.MatchString(currency) {
+			row.currency = currency
+		}
+	}
 	for name, entity := range required {
 		var deps []depRef
 		var code string
-		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") {
+		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical)
 			if name == "file" {
@@ -1585,10 +1594,6 @@ func decodeInvoice(line []byte) (*decoded, error) {
 		fields, err := portabledata.ReadJSONObject(line, "staged invoice")
 		if err == nil {
 			held.matterID = canonicalReferenceID(fields["matter"], "matters")
-			var currency string
-			if json.Unmarshal(fields["currency"], &currency) == nil && currencyPattern.MatchString(currency) {
-				held.currency = currency
-			}
 		}
 		return held, nil
 	}
@@ -1712,10 +1717,11 @@ func decodePayment(line []byte) (*decoded, error) {
 
 func decodeAllocation(line []byte) (*decoded, error) {
 	var row struct {
-		ID      string `json:"id"`
-		Payment ref    `json:"payment"`
-		Invoice ref    `json:"invoice"`
-		Amount  money  `json:"amount"`
+		ID         string `json:"id"`
+		Payment    ref    `json:"payment"`
+		Invoice    ref    `json:"invoice"`
+		Amount     money  `json:"amount"`
+		ReversalOf *ref   `json:"reversal_of"`
 	}
 	if field, err := decodeStrict(line, &row); err != nil {
 		held, err := heldDecode("payment_allocations", line, field, err)
@@ -1742,6 +1748,18 @@ func decodeAllocation(line []byte) (*decoded, error) {
 		held := heldRow("payment_allocations", row.ID, invoiceCode, invoiceMessage)
 		return withHeldAllocationRefs(held, line), nil
 	}
+	var reversalWithheld bool
+	if row.ReversalOf != nil {
+		_, _, reversalCode, reversalMessage, _ := requiredRef(*row.ReversalOf, "payment_allocations")
+		switch reversalCode {
+		case "withheld_required_reference":
+			reversalWithheld = true
+		case "malformed_record":
+			return withHeldAllocationRefs(heldRow("payment_allocations", row.ID, reversalCode, reversalMessage), line), nil
+		default:
+			return withHeldAllocationRefs(heldRow("payment_allocations", row.ID, "unsupported_field", "reversal is not staged"), line), nil
+		}
+	}
 	body, err := accepted("payment_allocations", row.ID, allocationBody{
 		ID: row.ID, Payment: payment, Invoice: invoice, Amount: moneyProjection{amount, currency},
 	}, append(paymentDeps, invoiceDeps...), false)
@@ -1757,6 +1775,8 @@ func decodeAllocation(line []byte) (*decoded, error) {
 		body.holdCode, body.holdMessage = code, message
 	} else if !invoiceOK {
 		body.holdCode, body.holdMessage = invoiceCode, invoiceMessage
+	} else if reversalWithheld {
+		body.holdCode, body.holdMessage = "withheld_required_reference", "allocation reversal reference is withheld"
 	}
 	return body, nil
 }
