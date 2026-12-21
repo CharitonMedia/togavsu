@@ -32,19 +32,22 @@ func TestStagePositiveCoreSet(t *testing.T) {
 	first := NewStore()
 	preview := mustStage(t, first, raw)
 	assertNoCommit(t, preview)
-	if preview.ReviewBlocked || len(preview.Findings) != 0 {
+	if len(preview.Findings) != 1 || !hasFinding(preview, "unsupported_entity", "users", "") {
 		t.Fatalf("findings %#v", preview.Findings)
 	}
 	if preview.Completeness != "complete" || preview.ClaimedSourceSystem != "synthetic-system" || preview.ClaimedSourceDatasetID != "dataset-1" || preview.SourceBinding != sourceBindingUnverified {
 		t.Fatalf("provenance %+v", preview)
 	}
-	if preview.DeclarationCheck != declarationPassed || preview.RecordShapeCheck != recordShapePassed || preview.SchemaKeywords != schemaKeywordsNotApplied {
+	if preview.DeclarationCheck != declarationPassed || preview.RecordShapeCheck != recordShapeFindings || preview.SchemaKeywords != schemaKeywordsNotApplied {
 		t.Fatalf("evidence %+v", preview)
 	}
-	if len(preview.Records) != 15 || jobCount(first) != 15 {
+	if len(preview.Records) != 16 || jobCount(first) != 15 {
 		t.Fatalf("records %d stored %d", len(preview.Records), jobCount(first))
 	}
 	for _, record := range preview.Records {
+		if record.Identity.Entity == "users" && record.Disposition == "held" {
+			continue
+		}
 		if record.Disposition != "inserted" || len(record.ExportIDs) != 1 || record.ExportIDs[0] != "export-1" {
 			t.Fatalf("disposition %+v", record)
 		}
@@ -60,6 +63,9 @@ func TestStagePositiveCoreSet(t *testing.T) {
 		t.Fatalf("rerun changed the store: %d %s", jobCount(first), rerun.ContentDigest)
 	}
 	for _, record := range rerun.Records {
+		if record.Identity.Entity == "users" && record.Disposition == "held" {
+			continue
+		}
 		if record.Disposition != "unchanged" || len(record.ExportIDs) != 1 {
 			t.Fatalf("rerun disposition %+v", record)
 		}
@@ -115,8 +121,8 @@ func TestStageMalformedAndUnsupported(t *testing.T) {
 		name, entity, line, code, absent string
 	}{
 		{"bad money", "invoice_lines", `{"id":"line-1","invoice":{"entity":"invoices","id":"invoice-1"},"description":"Fees","amount":{"minor_units":"01","currency":"USD"}}`, "malformed_record", "01"},
-		{"bad date", "time_entries", `{"id":"time-1","matter":{"entity":"matters","id":"matter-1"},"work_date":"2024-02-31","minutes":15,"description":"Review"}`, "malformed_record", ""},
-		{"self reversal", "trust_ledger", `{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"-100","currency":"USD"},"kind":"reversal","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`, "malformed_record", ""},
+		{"bad date", "time_entries", `{"id":"time-1","user":{"entity":"users","id":"user-1"},"matter":{"entity":"matters","id":"matter-1"},"work_date":"2024-02-31","minutes":15,"description":"Review"}`, "malformed_record", ""},
+		{"self reversal", "trust_ledger", `{"id":"entry-1","user":{"entity":"users","id":"user-1"},"account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"-100","currency":"USD"},"kind":"reversal","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`, "malformed_record", ""},
 		{"paid to date", "invoices", `{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"USD","paid_to_date":"424242"}`, "unsupported_field", "424242"},
 		{"sensitive field", "contacts", `{"id":"c1","display_name":"Ada","kind":"person","ssn":"999-00-1234"}`, "unsupported_field", "999-00-1234"},
 	}
@@ -656,8 +662,9 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 
 func TestStagingChecksReferencesOnUnpostedDocumentRecords(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"users":           jsonl(`{"id":"user-1"}`),
 		"contacts":        jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
-		"notes":           jsonl(`{"id":"note-1","contact":{"entity":"contacts","id":"c1"},"body":"Synthetic note"}`),
+		"notes":           jsonl(`{"id":"note-1","author":{"entity":"users","id":"user-1"},"contact":{"entity":"contacts","id":"c1"},"body":"Synthetic note"}`),
 		"file_links":      jsonl(`{"id":"link-1","from_file":{"entity":"files","id":"missing-a"},"to_file":{"entity":"files","id":"missing-b"},"kind":"email_attachment"}`),
 		"file_renditions": jsonl(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"missing-version"}}`),
 	}}))
@@ -1352,10 +1359,11 @@ func TestStageCurrencyMismatch(t *testing.T) {
 
 func TestStageTransferIsNotPosted(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"users":          jsonl(`{"id":"user-1"}`),
 		"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
 		"trust_ledger": jsonl(
-			`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"transfer","effective_date":"2020-01-15"}`,
-			`{"id":"entry-2","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"transfer","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"missing"}}`,
+			`{"id":"entry-1","user":{"entity":"users","id":"user-1"},"account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"transfer","effective_date":"2020-01-15"}`,
+			`{"id":"entry-2","user":{"entity":"users","id":"user-1"},"account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"transfer","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"missing"}}`,
 		),
 	}}))
 	if !hasFinding(preview, "unsupported_posting", "trust_ledger", "entry-1") || preview.DomainWrites != 0 {
@@ -1372,7 +1380,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		"matters":        jsonl(`{"id":"m1","title":"Synthetic Matter","client":{"entity":"contacts","id":"c1"}}`),
 		"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
 		"trust_ledger": jsonl(
-			`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"entry-1","user":{"entity":"users","id":"user-1"},"account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"entry-missing-user","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"missing"}}`,
 			`{"id":"entry-withheld-user","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 		),
@@ -1381,6 +1389,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"refund-resolved","payment":{"entity":"payments","id":"pay-resolved"}}`,
 		),
 		"users": jsonl(`{"id":"user-1"}`),
+		"notes": jsonl(`{"id":"note-missing-author","contact":{"entity":"contacts","id":"c1"},"author":{"entity":"users","id":"missing"},"body":"Synthetic note"}`),
 		"payments": jsonl(
 			`{"id":"pay-no-contact","matter":{"entity":"matters","id":"m1"},"amount":{"minor_units":"100","currency":"USD"}}`,
 			`{"id":"pay-withheld-contact","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"partial":true}`,
@@ -1392,11 +1401,12 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		),
 		"invoices": jsonl(`{"id":"inv-1","matter":{"entity":"matters","id":"m1"},"number":"1001","issued_on":"2026-01-01","currency":"USD"}`),
 		"time_entries": jsonl(
+			`{"id":"time-null-user","matter":{"entity":"matters","id":"m1"},"user":null,"work_date":"2026-01-01","minutes":30,"description":"Synthetic time"}`,
 			`{"id":"time-missing-user","matter":{"entity":"matters","id":"m1"},"user":{"entity":"users","id":"missing"}}`,
 			`{"id":"time-resolved-user","matter":{"entity":"matters","id":"m1"},"user":{"entity":"users","id":"user-1"}}`,
-			`{"id":"time-missing","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
-			`{"id":"time-resolved","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"inv-1"}}`,
-			`{"id":"time-withheld","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"time-missing","user":{"entity":"users","id":"user-1"},"matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
+			`{"id":"time-resolved","user":{"entity":"users","id":"user-1"},"matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"inv-1"}}`,
+			`{"id":"time-withheld","user":{"entity":"users","id":"user-1"},"matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"}}`,
 		),
 		"expenses": jsonl(
 			`{"id":"expense-1","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
@@ -1415,6 +1425,8 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "payments", "pay-null-contact") ||
 		!hasFinding(preview, "missing_dependency", "payment_refunds", "refund-missing") ||
 		hasFinding(preview, "missing_dependency", "payment_refunds", "refund-resolved") ||
+		!hasFinding(preview, "missing_dependency", "notes", "note-missing-author") ||
+		!hasFinding(preview, "missing_dependency", "time_entries", "time-null-user") ||
 		!hasFinding(preview, "missing_dependency", "time_entries", "time-missing-user") ||
 		hasFinding(preview, "missing_dependency", "time_entries", "time-resolved-user") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-invoice") ||
@@ -1458,6 +1470,19 @@ func TestWithheldAllocationKeepsKnownPaymentTotalsChecked(t *testing.T) {
 				t.Fatalf("expected %s for payment with withheld allocation: %+v", tc.want, preview.Findings)
 			}
 		})
+	}
+}
+
+func TestWithheldInvoiceMatterDoesNotHideCurrencyConflict(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":             jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices":            jsonl(`{"id":"i1","matter":{"entity":"matters","withheld":true,"reason":"outside_scope"},"number":"1","issued_on":"2026-01-01","currency":"EUR"}`),
+		"payments":            jsonl(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"amount":{"minor_units":"100","currency":"USD"}}`),
+		"payment_allocations": jsonl(`{"id":"a1","payment":{"entity":"payments","id":"p1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}}`),
+	}}))
+	if !hasFinding(preview, "reconciliation_mismatch", "payments", "p1") {
+		t.Fatalf("known invoice currency mismatch was missed: %+v", preview.Findings)
 	}
 }
 
@@ -1526,19 +1551,20 @@ func coreArchive(t *testing.T, exportID string) []byte {
 	return buildArchive(t, archiveOptions{
 		exportID: exportID,
 		streams: map[string]string{
+			"users":               jsonl(`{"id":"user-1"}`),
 			"contacts":            jsonl(`{"id":"contact-1","display_name":"Synthetic Client","kind":"person"}`, `{"id":"contact-2","display_name":"Synthetic Firm","kind":"organization"}`),
 			"matters":             jsonl(`{"id":"matter-1","title":"Synthetic v. Example","client":{"entity":"contacts","id":"contact-1"}}`),
 			"matter_parties":      jsonl(`{"id":"party-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"contact-1"},"role":"client"}`),
-			"notes":               jsonl(`{"id":"note-1","matter":{"entity":"matters","id":"matter-1"},"body":"Synthetic note"}`),
-			"time_entries":        jsonl(`{"id":"time-1","matter":{"entity":"matters","id":"matter-1"},"work_date":"2024-02-03","minutes":90,"description":"Review"}`),
+			"notes":               jsonl(`{"id":"note-1","author":{"entity":"users","id":"user-1"},"matter":{"entity":"matters","id":"matter-1"},"body":"Synthetic note"}`),
+			"time_entries":        jsonl(`{"id":"time-1","user":{"entity":"users","id":"user-1"},"matter":{"entity":"matters","id":"matter-1"},"work_date":"2024-02-03","minutes":90,"description":"Review"}`),
 			"invoices":            jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"USD"}`),
 			"invoice_lines":       jsonl(`{"id":"line-1","invoice":{"entity":"invoices","id":"invoice-1"},"description":"Fees","amount":{"minor_units":"` + bigMinor + `","currency":"USD"}}`),
 			"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"contact-1"},"partial":true,"effective_date":"2024-03-15"}`),
 			"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"6000","currency":"USD"}}`),
 			"trust_accounts":      jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
 			"trust_ledger": jsonl(
-				`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"client":{"entity":"contacts","id":"contact-1"},"matter":{"entity":"matters","id":"matter-1"},"amount":{"minor_units":"10000","currency":"USD"},"kind":"deposit","effective_date":"2020-01-15"}`,
-				`{"id":"entry-2","account":{"entity":"trust_accounts","id":"trust-1"},"client":{"entity":"contacts","id":"contact-1"},"matter":{"entity":"matters","id":"matter-1"},"amount":{"minor_units":"-1000","currency":"USD"},"kind":"reversal","effective_date":"2020-02-01","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`,
+				`{"id":"entry-1","user":{"entity":"users","id":"user-1"},"account":{"entity":"trust_accounts","id":"trust-1"},"client":{"entity":"contacts","id":"contact-1"},"matter":{"entity":"matters","id":"matter-1"},"amount":{"minor_units":"10000","currency":"USD"},"kind":"deposit","effective_date":"2020-01-15"}`,
+				`{"id":"entry-2","user":{"entity":"users","id":"user-1"},"account":{"entity":"trust_accounts","id":"trust-1"},"client":{"entity":"contacts","id":"contact-1"},"matter":{"entity":"matters","id":"matter-1"},"amount":{"minor_units":"-1000","currency":"USD"},"kind":"reversal","effective_date":"2020-02-01","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`,
 			),
 			"files":         jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"}}`),
 			"file_versions": jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":%q,"size":%d,"mime":"application/pdf"}`, hash, len(documentBody))),

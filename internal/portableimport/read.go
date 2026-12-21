@@ -600,6 +600,12 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		} else if row.holdCode != "" && row.projection == nil {
 			row.brokenRef = !p.recoverRequiredReferences(row, line, members) || row.brokenRef
 		}
+		switch entity {
+		case "notes":
+			checkRequiredActor(row, line, "author")
+		case "time_entries", "trust_ledger":
+			checkRequiredActor(row, line, "user")
+		}
 		// Each serialized staged record carries the export ID alongside its projection.
 		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes); err != nil {
 			return err
@@ -637,6 +643,27 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 	return nil
 }
 
+// Actor identities are checked even when a record is held for another reason.
+func checkRequiredActor(row *decoded, line []byte, field string) {
+	fields, err := portabledata.ReadJSONObject(line, "staged record")
+	var actor ref
+	_, actorErr := decodeStrict(fields[field], &actor)
+	if err != nil || actorErr != nil {
+		row.brokenRef = true
+	} else {
+		_, deps, code, message, _ := requiredRef(actor, "users")
+		row.deps = append(row.deps, deps...)
+		if code == "malformed_record" {
+			row.brokenRef = true
+		} else if code != "" && row.holdCode == "" {
+			row.holdCode, row.holdMessage = code, message
+		}
+	}
+	if row.brokenRef && row.holdCode == "" {
+		row.holdCode = "missing_dependency"
+	}
+}
+
 // A shape error can stop a decoder before it reads otherwise valid references.
 // Recover only the known relationship fields, without accepting the record.
 func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, members map[string]*zip.File) bool {
@@ -661,9 +688,6 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "time_entries":
 		required["matter"] = "matters"
-		if presentDocumentRef(fields["user"]) {
-			required["user"] = "users"
-		}
 		if presentDocumentRef(fields["invoice"]) {
 			required["invoice"] = "invoices"
 		}
@@ -699,9 +723,6 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "trust_ledger":
 		required["account"], required["matter"], required["client"] = "trust_accounts", "matters", "contacts"
-		if _, supplied := fields["user"]; supplied {
-			required["user"] = "users"
-		}
 		var kind string
 		_ = json.Unmarshal(fields["kind"], &kind)
 		row.trustReversal = kind == "reversal"
@@ -780,7 +801,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				row.matterID = deps[0].id
 			}
 		}
-		if row.entity == "trust_ledger" && (name == "matter" || name == "client" || name == "user") &&
+		if row.entity == "trust_ledger" && (name == "matter" || name == "client") &&
 			code == "withheld_required_reference" && row.holdCode == "" {
 			row.holdCode = code
 		}
@@ -997,6 +1018,10 @@ func dependencyReason(_ context.Context, row *decoded, open, held map[string]*de
 	}
 	var reason string
 	for _, dep := range row.deps {
+		// Staff identities are checked for presence even though users are not imported.
+		if dep.entity == "users" {
+			continue
+		}
 		key := recordKey(dep.entity, dep.id)
 		target := open[key]
 		if target == nil {
@@ -1099,7 +1124,8 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	if spansMatters(row, open, held, openAllocs, heldAllocs) {
 		return "unsupported_posting", "payment allocations span more than one matter"
 	}
-	if allocationCurrencyMismatch(ctx, row, open, openAllocs) {
+	if allocationCurrencyMismatch(ctx, row, open, held, openAllocs) ||
+		allocationCurrencyMismatch(ctx, row, open, held, heldAllocs) {
 		return "reconciliation_mismatch", "allocation currency does not match the invoice"
 	}
 	if allocs.held[""] != nil {
@@ -1137,11 +1163,15 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	return "", ""
 }
 
-func allocationCurrencyMismatch(ctx context.Context, payment *decoded, open map[string]*decoded, allocs []*decoded) bool {
+func allocationCurrencyMismatch(ctx context.Context, payment *decoded, open, held map[string]*decoded, allocs []*decoded) bool {
 	noteAllocations(ctx, allocs)
 	for _, alloc := range allocs {
-		invoice := open[recordKey("invoices", alloc.invoiceID)]
-		if invoice == nil || invoice.currency == alloc.currency && (payment.currency == "" || payment.currency == invoice.currency) {
+		key := recordKey("invoices", alloc.invoiceID)
+		invoice := open[key]
+		if invoice == nil {
+			invoice = held[key]
+		}
+		if invoice == nil || invoice.currency == "" || invoice.currency == alloc.currency && (payment.currency == "" || payment.currency == invoice.currency) {
 			continue
 		}
 		return true
@@ -1283,6 +1313,7 @@ func decodeNote(line []byte) (*decoded, error) {
 		ID     string `json:"id"`
 		Matter ref    `json:"matter"`
 		Body   string `json:"body"`
+		Author ref    `json:"author"`
 	}
 	if field, err := decodeStrict(line, &row); err != nil {
 		return heldDecode("notes", line, field, err)
@@ -1294,7 +1325,8 @@ func decodeNote(line []byte) (*decoded, error) {
 	if !ok && code == "malformed_record" {
 		return heldRow("notes", row.ID, code, message), nil
 	}
-	body, err := accepted("notes", row.ID, noteBody{ID: row.ID, Matter: matter, Body: row.Body}, deps, false)
+	author, _, _, _, _ := requiredRef(row.Author, "users")
+	body, err := accepted("notes", row.ID, noteBody{ID: row.ID, Matter: matter, Author: author, Body: row.Body}, deps, false)
 	if err != nil || body == nil {
 		return body, err
 	}
@@ -1311,6 +1343,7 @@ func decodeTime(line []byte) (*decoded, error) {
 		WorkDate    string `json:"work_date"`
 		Minutes     uint32 `json:"minutes"`
 		Description string `json:"description"`
+		User        ref    `json:"user"`
 	}
 	if field, err := decodeStrict(line, &row); err != nil {
 		return heldDecode("time_entries", line, field, err)
@@ -1322,7 +1355,8 @@ func decodeTime(line []byte) (*decoded, error) {
 	if !ok && code == "malformed_record" {
 		return heldRow("time_entries", row.ID, code, message), nil
 	}
-	body, err := accepted("time_entries", row.ID, timeBody{ID: row.ID, Matter: matter, WorkDate: row.WorkDate, Minutes: row.Minutes, Description: row.Description}, deps, false)
+	user, _, _, _, _ := requiredRef(row.User, "users")
+	body, err := accepted("time_entries", row.ID, timeBody{ID: row.ID, Matter: matter, User: user, WorkDate: row.WorkDate, Minutes: row.Minutes, Description: row.Description}, deps, false)
 	if err != nil || body == nil {
 		return body, err
 	}
@@ -1992,6 +2026,7 @@ type noteBody struct {
 	ID     string        `json:"id"`
 	Matter refProjection `json:"matter"`
 	Body   string        `json:"body"`
+	Author refProjection `json:"author"`
 }
 
 type timeBody struct {
@@ -2000,6 +2035,7 @@ type timeBody struct {
 	WorkDate    string        `json:"work_date"`
 	Minutes     uint32        `json:"minutes"`
 	Description string        `json:"description"`
+	User        refProjection `json:"user"`
 }
 
 type invoiceBody struct {

@@ -364,7 +364,7 @@ func TestInvalidTrustReversalBlocksContactApproval(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			entries := make([]string, len(tc.entries))
 			for i, entry := range tc.entries {
-				entries[i] = strings.TrimSuffix(entry, "}") + `,"client":{"entity":"contacts","id":"c-ready"},"matter":{"entity":"matters","id":"matter-1"}}`
+				entries[i] = strings.TrimSuffix(entry, "}") + `,"client":{"entity":"contacts","id":"c-ready"},"matter":{"entity":"matters","id":"matter-1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`
 			}
 			raw := archiveWithStreams(t, "export-1", map[string][]string{
 				"matters":        {`{"id":"matter-1","title":"Synthetic matter","client":{"entity":"contacts","id":"c-ready"}}`},
@@ -394,7 +394,7 @@ func TestFinancialOwnershipRequiresReferencesOrWithholding(t *testing.T) {
 		{"expense withheld matter", "expenses", expense + withheldMatter + "}", true},
 		{"trust entry omitted matter", "trust_ledger", ledger + withheldClient + "}", false},
 		{"trust entry null client", "trust_ledger", ledger + withheldMatter + `,"client":null}`, false},
-		{"trust entry withheld ownership", "trust_ledger", ledger + withheldMatter + withheldClient + "}", true},
+		{"trust entry withheld ownership", "trust_ledger", ledger + withheldMatter + withheldClient + `,"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := archiveWithStreams(t, "export-1", map[string][]string{
@@ -457,7 +457,7 @@ func TestNestedCustomContactLinkRequiresTargetOrWithholding(t *testing.T) {
 				"matters": {"matters": {matter + `,"custom_fields":[` + field + `]}`}},
 				"time_entries": {
 					"matters":      {matter + "}"},
-					"time_entries": {`{"id":"time-1","matter":{"entity":"matters","id":"matter-1"},"work_date":"2026-01-01","minutes":30,"description":"Synthetic time","custom_fields":[` + field + `]}`},
+					"time_entries": {`{"id":"time-1","matter":{"entity":"matters","id":"matter-1"},"work_date":"2026-01-01","minutes":30,"description":"Synthetic time","user":{"entity":"users","withheld":true,"reason":"outside_scope"},"custom_fields":[` + field + `]}`},
 				},
 				"expenses": {
 					"matters":  {matter + "}"},
