@@ -239,7 +239,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			switch entity.Entity {
 			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
 				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
-				"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations":
+				"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "trust_flag_parts":
 			default:
 				continue
 			}
@@ -698,6 +698,12 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes); err != nil {
 			return err
 		}
+		// Recovered financial values also stay resident even without a projection.
+		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) +
+			len(row.refundStatus) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
+		if err := p.addProjection(lim, financialBytes); err != nil {
+			return err
+		}
 		if row.rendition != nil {
 			if err := p.addProjection(lim, len(row.rendition.Path)+len(row.rendition.SHA)); err != nil {
 				return err
@@ -824,9 +830,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentMethod == "internal_transfer" || required["invoice"] != "" || presentDocumentRef(fields["trust_entry"]) {
 			required["matter"] = "matters"
 		}
-		completedTrustPayment := row.paymentStatus == "completed" &&
+		postedTrustPayment := (row.paymentStatus == "completed" || row.paymentStatus == "reversed") &&
 			(row.paymentDestination == "trust" || (row.paymentMethod == "internal_transfer" && !trustSynced))
-		if presentDocumentRef(fields["trust_entry"]) || completedTrustPayment {
+		if presentDocumentRef(fields["trust_entry"]) || postedTrustPayment {
 			required["trust_entry"] = "trust_ledger"
 		}
 		var partial bool
@@ -912,6 +918,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "trust_flat_fee_applications":
 		required["trust_entry"], required["matter"] = "trust_ledger", "matters"
+	case "payment_plans":
+		required["matter"], required["payer_contact"] = "matters", "contacts"
+	case "payment_plan_invoices":
+		required["plan"], required["invoice"] = "payment_plans", "invoices"
+	case "trust_flag_parts":
+		required["flag"], required["matter"] = "trust_flags", "matters"
 	case "trust_flags":
 		required["trust_entry"], required["matter"], required["client"] = "trust_ledger", "matters", "contacts"
 		if presentDocumentRef(fields["resolved_by"]) {
@@ -1349,6 +1361,14 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 	if row.entity == "payment_allocations" {
 		return slices.Contains(row.deps, depRef{entity: "payment_allocations", id: row.sourceID})
 	}
+	if row.entity == "payment_refunds" && row.refundStatus == "completed" && row.trustEntryID != "" {
+		key := recordKey("trust_ledger", row.trustEntryID)
+		entry := open[key]
+		if entry == nil {
+			entry = held[key]
+		}
+		return entry != nil && entry.trustKind != "" && entry.trustKind != "refund"
+	}
 	if row.entity != "files" || row.currentVersion == "" {
 		return false
 	}
@@ -1597,7 +1617,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFileVersion(line, members, checksums)
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
-		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations":
+		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "trust_flag_parts":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
