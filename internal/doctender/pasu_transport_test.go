@@ -249,8 +249,12 @@ func TestPasuProviderModelAndUsageValidation(t *testing.T) {
 			tr := PasuTransport{Timeout: time.Second}
 			ans, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "selected"},
 				func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
+			partial := tc.name == "one counter omitted"
+			if partial && (facts.PromptTokens == nil || *facts.PromptTokens != 3 || ans.PromptTokens != 3) {
+				t.Fatalf("known input count was lost: answer %v, facts %#v", ans, facts)
+			}
 			if (err != nil) != tc.wantErr || !facts.Sent || facts.UsageReported != tc.known || facts.ModelReported != tc.reported || facts.ModelMatched != tc.matched ||
-				(facts.PromptTokens != nil) != tc.known || (facts.CompletionTokens != nil) != tc.known {
+				(facts.PromptTokens != nil) != (tc.known || partial) || (facts.CompletionTokens != nil) != tc.known {
 				t.Fatalf("answer %v facts %#v err %v", ans, facts, err)
 			}
 			if !tc.wantErr && ans.Model != "selected" {

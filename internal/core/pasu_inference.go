@@ -436,7 +436,7 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 		return doctender.Response{}, nil, err
 	}
 	var answer doctender.Response
-	var first *doctender.PasuPriorAttempt
+	var ledger []doctender.PasuLoggedAttempt
 	gateway := inference.Gateway{
 		Current: store.Current, CheckGrant: grant, Now: a.now,
 		Send: func(ctx context.Context, d inference.Dispatch) ([]byte, error) {
@@ -474,15 +474,15 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 			}
 			auditCtx, finishAudit := context.WithTimeout(context.WithoutCancel(audit.Detach(ctx)), domain.PasuInferenceAuditGrace)
 			defer finishAudit()
-			if !d.Receipt.FellBack && err != nil {
-				p := string(d.Connection.Provider)
-				if d.Connection.Provider == inference.Compatible {
-					p = doctender.ProviderCompatible
-				}
-				first = &doctender.PasuPriorAttempt{Route: doctender.Route{Provider: p, Model: d.Model}, Outcome: outcomeID, Facts: facts}
+			p := string(d.Connection.Provider)
+			if d.Connection.Provider == inference.Compatible {
+				p = doctender.ProviderCompatible
 			}
-			// Record a durable privacy receipt first, independent of later
-			// usage accounting and the caller's transaction.
+			ledger = append(ledger, doctender.PasuLoggedAttempt{
+				Route: doctender.Route{Provider: p, Model: d.Model}, Outcome: outcomeID, Facts: facts, Succeeded: err == nil,
+			})
+			// Preserve the outcome regardless of what later accounting or
+			// a separately authorized fallback does.
 			if logErr := a.recordPasuAttempt(auditCtx, actor, outcomeID, d.Receipt, facts, err == nil); logErr != nil {
 				return nil, logErr
 			}
@@ -490,18 +490,23 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 				return nil, err
 			}
 			got.FellBack = d.Receipt.FellBack
-			var previous *doctender.PasuPriorAttempt
-			if got.FellBack {
-				previous = first
-			}
-			if err := a.DocTender.RecordPasuAICall(auditCtx, actor, intent, "pasu."+string(d.Operation), got, previous, prompt.FileID, prompt.MatterID, facts.UsageReported); err != nil {
-				return nil, inference.ErrProvider
-			}
 			answer = got
 			return nil, nil
 		},
 	}
 	res, err := gateway.Call(ctx, req)
+	if len(ledger) != 0 {
+		auditCtx, finish := context.WithTimeout(context.WithoutCancel(audit.Detach(ctx)), domain.PasuInferenceAuditGrace)
+		defer finish()
+		last := ledger[len(ledger)-1]
+		var earlier *doctender.PasuLoggedAttempt
+		if len(ledger) > 1 {
+			earlier = &ledger[0]
+		}
+		if logErr := a.DocTender.RecordPasuAICall(auditCtx, actor, "pasu."+string(req.Primary.Operation), last, earlier, prompt.FileID, prompt.MatterID); logErr != nil && err == nil {
+			err = inference.ErrProvider
+		}
+	}
 	if err != nil {
 		return doctender.Response{}, res.Attempts, err
 	}

@@ -37,26 +37,28 @@ type AIAttempt struct {
 	TokensOut     int    `json:"tokens_out"`
 	CostMicroUSD  int64  `json:"cost_micro_usd"`
 	UsageReported *bool  `json:"usage_reported,omitempty"`
-	costEstimated *bool
+
+	inputReported, outputReported, costEstimated *bool
 }
 
 // AICall is the API contract's AiCall.
 type AICall struct {
-	ID            domain.ID `json:"id"`
-	CreatedAt     time.Time `json:"created_at"`
-	CreatedBy     string    `json:"created_by"`
-	Task          string    `json:"task"`
-	Provider      string    `json:"provider"`
-	Model         string    `json:"model"`
-	TokensIn      int       `json:"tokens_in"`
-	TokensOut     int       `json:"tokens_out"`
-	CostMicroUSD  int64     `json:"cost_micro_usd"`
-	UsageReported *bool     `json:"usage_reported,omitempty"`
-	costEstimated *bool
+	ID            domain.ID      `json:"id"`
+	CreatedAt     time.Time      `json:"created_at"`
+	CreatedBy     string         `json:"created_by"`
+	Task          string         `json:"task"`
+	Provider      string         `json:"provider"`
+	Model         string         `json:"model"`
+	TokensIn      int            `json:"tokens_in"`
+	TokensOut     int            `json:"tokens_out"`
+	CostMicroUSD  int64          `json:"cost_micro_usd"`
+	UsageReported *bool          `json:"usage_reported,omitempty"`
 	FellBack      bool           `json:"fell_back"`
 	Attempts      []AIAttempt    `json:"attempts"`
 	Output        map[string]any `json:"output,omitempty"`
 	Requester     string         `json:"requester"`
+
+	inputReported, outputReported, costEstimated *bool
 }
 
 // AIRouter runs one model call; doctender.Router is the production one. Tests point it

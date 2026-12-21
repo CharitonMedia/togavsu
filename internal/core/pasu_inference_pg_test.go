@@ -380,25 +380,30 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.model_prices", map[string]any{"value": map[string]any{
 		a.Model: map[string]any{"input": 1e6, "output": 1e6}, b.Model: map[string]any{"input": 1e6, "output": 1e6},
 	}})
-	if _, _, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant); err != nil {
-		t.Fatalf("metered empty answer should allow separately authorized fallback: %v", err)
+	secondaryBeforeRefusal := secondaryCalls.Load()
+	_, refusedAttempts, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
+	if !errors.Is(err, inference.ErrProvider) || len(refusedAttempts) != 1 || secondaryCalls.Load() != secondaryBeforeRefusal {
+		t.Fatalf("metered empty answer should be terminal: %v, attempts %d", err, len(refusedAttempts))
 	}
 	all := items(t, f.admin.must(http.StatusOK, "GET", "/api/v1/ai/calls?task=pasu.bot_stage", nil))
-	var known, unknown, combined bool
+	var known, unknown bool
+	var meteredFailure int
 	for _, row := range all {
 		switch row["usage_reported"] {
 		case true:
 			known = known || row["tokens_in"] == float64(3)
-			if row["fell_back"] == true && row["tokens_in"] == float64(5) && row["cost_micro_usd"] == float64(100000) {
-				attempts, ok := row["attempts"].([]any)
-				if !ok || len(attempts) != 2 {
-					t.Fatal("metered fallback lost one realized route")
-				}
-				first, ok := attempts[0].(map[string]any)
-				if !ok || first["model"] != a.Model || first["tokens_in"] != float64(2) || first["cost_micro_usd"] != float64(30000) {
-					t.Fatal("metered fallback did not preserve the failed primary accounting")
-				}
-				combined = true
+			if row["model"] != a.Model || row["fell_back"] != false || row["tokens_in"] != float64(2) ||
+				row["tokens_out"] != float64(1) || row["cost_micro_usd"] != float64(30000) {
+				continue
+			}
+			meteredFailure++
+			logged, ok := row["attempts"].([]any)
+			if !ok || len(logged) != 1 {
+				t.Fatal("metered refusal should have exactly one attempt")
+			}
+			one, ok := logged[0].(map[string]any)
+			if !ok || one["status"] != "failed" || one["tokens_in"] != float64(2) || one["tokens_out"] != float64(1) {
+				t.Fatal("history did not preserve the terminal metered failure")
 			}
 		case false:
 			for _, field := range []string{"tokens_in", "tokens_out", "cost_micro_usd"} {
@@ -409,8 +414,8 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 			unknown = true
 		}
 	}
-	if !known || !unknown || !combined {
-		t.Fatal("mounted AI call history did not distinguish reported and unknown usage")
+	if !known || !unknown || meteredFailure != 1 {
+		t.Fatal("mounted AI history lost measured failure or unknown usage")
 	}
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.timeout", map[string]any{"value": "1s"})
 	priorCalls, laterCalls := primaryCalls.Load(), secondaryCalls.Load()

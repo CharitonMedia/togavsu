@@ -35,7 +35,7 @@ const (
 
 const (
 	noRevision        = uint64(0)
-	initialRevision   = uint64(1)
+	initialRevision   = domain.PasuEmptyRegistryRevision
 	maxClientRevision = uint64(1<<53 - 1)
 )
 

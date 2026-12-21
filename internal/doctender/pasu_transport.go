@@ -212,9 +212,8 @@ func (p *pasuRoundTripper) facts() (PasuAttemptFacts, bool) {
 	if !valid(in) || !valid(out) {
 		return f, false
 	}
-	if in != nil && out != nil {
-		f.UsageReported, f.PromptTokens, f.CompletionTokens = true, in, out
-	}
+	f.PromptTokens, f.CompletionTokens = in, out
+	f.UsageReported = in != nil && out != nil
 	return f, true
 }
 
@@ -382,16 +381,18 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if !validUsage || facts.ModelReported && !facts.ModelMatched {
 		return Response{}, facts, inference.ErrProvider
 	}
-	if !facts.UsageReported {
-		ans.PromptTokens, ans.CompletionTokens = zero, zero
+	// A missing counter remains absent in typed facts and usage history.
+	// The request response retains whichever provider counts were reported.
+	ans.PromptTokens, ans.CompletionTokens = zero, zero
+	if facts.PromptTokens != nil {
+		ans.PromptTokens = *facts.PromptTokens
+	}
+	if facts.CompletionTokens != nil {
+		ans.CompletionTokens = *facts.CompletionTokens
 	}
 	if strings.TrimSpace(ans.Text) == "" {
-		// A definitive empty provider reply can use a separately approved
-		// fallback if its actual usage is accounted for. Without counters,
-		// do not assume that a completed request cost nothing.
-		if facts.UsageReported {
-			return Response{}, facts, inference.ErrRetryableProvider
-		}
+		// A 2xx body with no answer can be a refusal/content filter, even
+		// when metered. Only an explicit retryable wire failure qualifies.
 		return Response{}, facts, inference.ErrProvider
 	}
 	ans.Provider, ans.Model = provider, d.Model
