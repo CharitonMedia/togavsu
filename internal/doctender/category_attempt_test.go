@@ -238,3 +238,52 @@ func TestPGSuccessfulLayaAuditSurvivesWorkerCancellation(t *testing.T) {
 		t.Fatalf("expected one successful Laya attempt after worker cancellation, got %d", n)
 	}
 }
+
+func TestPGCategoryLedgerAndSpendAreAtomicOnAuditTimeout(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	file := e.upload(e.staff, e.open, "synthetic-billing-lock.txt", "text/plain", []byte(motion))
+	e.drain()
+	job := e.jobFor(file.ID)
+	var unit domain.ID
+	if err := e.pool.QueryRowContext(e.ctx, `SELECT id FROM doc_tender_units WHERE job_id = $1 AND name = 'categorize'`, job.ID).Scan(&unit); err != nil {
+		t.Fatal(err)
+	}
+	const model = "synthetic-billing-lock"
+	e.set("ai.model_prices", `{"synthetic-billing-lock":{"input":1000000,"output":1000000}}`)
+	snapshot := func() (calls, unitCents, jobCents int) {
+		t.Helper()
+		if err := e.pool.QueryRowContext(e.ctx, `SELECT
+			(SELECT COUNT(*) FROM ai_call_log WHERE model = $1 AND file_id = $2),
+			(SELECT cost_cents FROM doc_tender_units WHERE id = $3),
+			(SELECT cost_cents FROM doc_tender_jobs WHERE id = $4)`, model, file.ID, unit, job.ID).Scan(&calls, &unitCents, &jobCents); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	beforeCalls, beforeUnit, beforeJob := snapshot()
+	tx, err := e.pool.BeginTx(e.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(e.ctx, `SELECT id FROM doc_tender_jobs WHERE id = $1 FOR UPDATE`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	billed := Response{Provider: ProviderOpenAI, Model: model, PromptTokens: 3, CompletionTokens: 2, usageReported: true, auditUsage: true}
+	ctx := withCost(e.ctx, job.ID, unit)
+	if err := e.svc.logCall(ctx, TaskCategorizing, billed, Route{}, file.ID, e.open); err == nil {
+		t.Fatal("expected the locked job update to exhaust the audit deadline")
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if calls, u, j := snapshot(); calls != beforeCalls || u != beforeUnit || j != beforeJob {
+		t.Fatalf("timed-out audit persisted partial accounting: calls=%d unit=%d job=%d", calls, u, j)
+	}
+	if err := e.svc.logCall(ctx, TaskCategorizing, billed, Route{}, file.ID, e.open); err != nil {
+		t.Fatal(err)
+	}
+	if calls, u, j := snapshot(); calls != beforeCalls+1 || u != beforeUnit+5 || j != beforeJob+5 {
+		t.Fatalf("retry did not persist exactly one accounted call: calls=%d unit=%d job=%d", calls, u, j)
+	}
+}

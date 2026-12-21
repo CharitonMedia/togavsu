@@ -400,9 +400,10 @@ cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, ma
 		return err
 	}
 	if resp.Failed || resp.auditUsage {
-		// Commit the outcome and accounting with the call, without altering
-		// the sealed ledger schema used by existing backups.
-		err = s.tx(ctx, func(ctx context.Context) error {
+		// Commit the call, outcome, and its spend attribution together.
+		// A lock or timeout rolls the entire attempt back instead of leaving
+		// posted ledger cost without the corresponding job or unit cost.
+		return s.tx(ctx, func(ctx context.Context) error {
 			if err := write(ctx, s.q(ctx)); err != nil {
 				return err
 			}
@@ -414,17 +415,16 @@ cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, ma
 				}
 			}
 			if resp.auditUsage {
-				_, err := s.d.Audit.Record(ctx, s.d.System, audit.Change{
+				if _, err := s.d.Audit.Record(ctx, s.d.System, audit.Change{
 					Entity: "ai_call", EntityID: id, Field: "accounting", New: jsonText(accounting),
-				})
-				return err
+				}); err != nil {
+					return err
+				}
 			}
-			return nil
+			return s.addCost(ctx, cost)
 		})
-	} else {
-		err = write(ctx, s.d.Pool)
 	}
-	if err != nil {
+	if err := write(ctx, s.d.Pool); err != nil {
 		return err
 	}
 	return s.addCost(ctx, cost)
