@@ -414,6 +414,11 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		}
 		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
 	}); err != nil {
+		if audit.CommitOutcomeUnknown(err) {
+			// The database may have committed despite the missing acknowledgment.
+			// Refresh the live snapshot before allowing another mutation or retry.
+			d.reload(ctx)
+		}
 		return err
 	}
 	if len(u.recs) > 0 || len(u.audits) > 0 {

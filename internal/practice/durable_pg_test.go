@@ -260,6 +260,56 @@ func TestFailedReloadStopsServing(t *testing.T) {
 	}
 }
 
+func TestTransactRefreshesMemoryAfterCommitError(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(1), domain.RoleAdmin, domain.RoleAttorney)
+	putUser(t, store.Memory, admin, "Avery Admin")
+	area := makeArea(t, svc, admin, "Probate")
+	matter, err := makeMatterErr(svc, admin, area, "Before refresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const committedName = "Already committed"
+	if _, err := pool.ExecContext(ctx, `UPDATE practice_records SET body =
+		jsonb_set(body::jsonb, '{Name}', to_jsonb($1::text))::text WHERE kind = 'matter' AND id = $2`,
+		committedName, matter.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`CREATE FUNCTION fail_practice_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'synthetic deferred failure'; END $$`,
+		`CREATE CONSTRAINT TRIGGER fail_practice_commit AFTER INSERT OR UPDATE ON practice_records
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'matter')
+			EXECUTE FUNCTION fail_practice_commit()`,
+	} {
+		if _, err := pool.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = store.Transact(ctx, svc, func(ctx context.Context, local *Service) error {
+		_, err := local.UpdateMatter(ctx, admin, matter.ID, MatterInput{
+			Name: "Attempted update", PracticeAreaID: area, BillingType: BillingHourly,
+		})
+		return err
+	})
+	if !audit.CommitOutcomeUnknown(err) {
+		t.Fatalf("expected an error from the commit attempt, got %v", err)
+	}
+	current, err := store.Matter(ctx, matter.ID)
+	if err != nil || current.Name != committedName {
+		t.Fatalf("live matter name after commit error = %q, error %v", current.Name, err)
+	}
+}
+
 // TestServiceMutationIsOneTransaction: when the audit append of a service mutation fails,
 // none of that mutation's rows persist, in Memory, in Postgres or after a restart. Before
 // the unit of work, UpdateMatter and CloseMatter committed the matter row, the close record
