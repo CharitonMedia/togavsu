@@ -1570,6 +1570,28 @@ func TestContactNoteCreateIsInContactHistory(t *testing.T) {
 	}
 }
 
+func TestJSONMoneyCustomValueUsesExactCents(t *testing.T) {
+	def := FieldDef{FieldType: FieldMoney}
+	for _, tc := range []struct {
+		value json.Number
+		want  string
+	}{
+		{"100.0", "100"},
+		{"1e2", "100"},
+		{"9007199254740993.0", "9007199254740993"},
+		{"100.25", ""},
+	} {
+		raw, err := oneCustomValue(map[string]any{"value": tc.value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := canonicalValue(def, raw)
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("cents for %s = %q, %v; want %q", tc.value, got, err, tc.want)
+		}
+	}
+}
+
 func TestContactCustomFieldRoundTrip(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()

@@ -223,10 +223,11 @@ func TestCustomModuleConfirmationPreservesValueTypes(t *testing.T) {
 }
 
 func TestCustomModulePreflightRejectsContradictoryFieldIdentities(t *testing.T) {
+	const record = "01951592-91de-70aa-8296-4c3f7e067cda"
 	const definition = "01951592-91de-70aa-8296-4c3f7e067cd8"
 	const other = "01951592-91de-70aa-8296-4c3f7e067cd9"
 	rec := httptest.NewRecorder()
-	_, _ = rec.WriteString(`{"id":"expected","custom_fields":[{"definition_id":"` + definition + `","key":"phase","value":"old"}]}`)
+	_, _ = rec.WriteString(`{"id":"` + strings.ToUpper(record) + `","custom_fields":[{"definition_id":"` + definition + `","key":"phase","value":"old"}]}`)
 	for _, tc := range []struct {
 		id, key string
 		want    bool
@@ -237,7 +238,7 @@ func TestCustomModulePreflightRejectsContradictoryFieldIdentities(t *testing.T) 
 		{other, "phase", false},
 	} {
 		submitted := []map[string]any{{"definition_id": tc.id, "key": tc.key, "value": "new"}}
-		if got := matchCustomRecord(rec, "expected", submitted, false); got != tc.want {
+		if got := matchCustomRecord(rec, record, submitted, false); got != tc.want {
 			t.Fatalf("preflight for %s and %s = %t, want %t", tc.id, tc.key, got, tc.want)
 		}
 	}

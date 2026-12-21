@@ -7,6 +7,7 @@ import (
 	"errors"
 	"html/template"
 	"io/fs"
+	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -1295,6 +1296,11 @@ func oneCustomValue(raw map[string]any) (string, error) {
 			found = strconvTrim(v)
 		case json.Number:
 			found = v.String()
+			if _, err := v.Int64(); err != nil {
+				if exact, ok := ExactCustomNumber(found); ok && exact.IsInt() && exact.Num().IsInt64() {
+					found = exact.Num().String()
+				}
+			}
 		case bool:
 			if v {
 				found = "true"
@@ -1309,6 +1315,20 @@ func oneCustomValue(raw map[string]any) (string, error) {
 		return "", domain.Invalid("custom_fields", "set exactly one value")
 	}
 	return found, nil
+}
+
+// ExactCustomNumber parses a JSON number without rounding.
+func ExactCustomNumber(value string) (*big.Rat, bool) {
+	if !json.Valid([]byte(value)) {
+		return nil, false
+	}
+	if exponent := strings.IndexAny(value, "eE"); exponent != -1 {
+		// Bound exponent expansion before constructing the exact rational.
+		if _, err := strconv.ParseInt(value[exponent+1:], 10, 16); err != nil {
+			return nil, false
+		}
+	}
+	return new(big.Rat).SetString(value)
 }
 
 func strconvTrim(v float64) string {

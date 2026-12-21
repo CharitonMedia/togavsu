@@ -396,7 +396,10 @@ func (s *Service) importOne(t *txn, in InvoiceImport, i int, numbers map[string]
 // postImportedPayment records the amount-paid-to-date as one method=other payment marked
 // imported, without moving money or re-applying cents already on the invoice (CORE-37).
 func (s *Service) postImportedPayment(t *txn, inv Invoice, amount domain.Cents) error {
-	clients := s.clientParties(inv.MatterID)
+	clients, err := s.committedClientParties(t.ctx, inv.MatterID)
+	if err != nil {
+		return err
+	}
 	if len(clients) == 0 {
 		return domain.Invalid("matter_id", "matter has no client party for the imported payment")
 	}

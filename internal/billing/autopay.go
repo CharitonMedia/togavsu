@@ -20,7 +20,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
-	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // Invoice autopay (batch 3 PRD 5.7). A client who pays on a matter in the portal can tick
@@ -2653,18 +2652,9 @@ func contactEmailOn(emails []domain.ContactEmail, today string) string {
 
 // autopayNotificationContact checks party status and email in the same committed view.
 func (s *Service) autopayNotificationContact(ctx context.Context, ap InvoiceAutopay) (bool, string, error) {
-	var contacts interface {
-		Parties(domain.ID, domain.ID) []domain.MatterParty
-		Emails(domain.ID) []domain.ContactEmail
-	} = s.d.Practice
-	if committed, ok := s.d.Practice.(interface {
-		CommittedContactSnapshot(context.Context) (*practice.Memory, error)
-	}); ok {
-		snapshot, err := committed.CommittedContactSnapshot(ctx)
-		if err != nil {
-			return false, "", err
-		}
-		contacts = snapshot
+	contacts, err := s.committedContactStore(ctx)
+	if err != nil {
+		return false, "", err
 	}
 	for _, party := range contacts.Parties(ap.MatterID, ap.ContactID) {
 		if party.Role == "client" {

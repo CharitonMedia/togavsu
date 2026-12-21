@@ -430,7 +430,36 @@ func (s *Service) matter(ctx context.Context, id domain.ID) (domain.Matter, erro
 
 // clientParties returns the matter's client contact ids, primary first.
 func (s *Service) clientParties(matter domain.ID) []domain.ID {
-	parties := s.d.Practice.Parties(matter, "")
+	return clientIDs(s.d.Practice.Parties(matter, ""), matter)
+}
+
+func (s *Service) committedClientParties(ctx context.Context, matter domain.ID) ([]domain.ID, error) {
+	if committed, ok := s.d.Practice.(interface {
+		CommittedParties(context.Context, domain.ID, domain.ID) ([]domain.MatterParty, error)
+	}); ok {
+		parties, err := committed.CommittedParties(ctx, matter, "")
+		if err != nil {
+			return nil, err
+		}
+		return clientIDs(parties, matter), nil
+	}
+	return s.clientParties(matter), nil
+}
+
+func (s *Service) committedContactStore(ctx context.Context) (Practice, error) {
+	if committed, ok := s.d.Practice.(interface {
+		CommittedContactSnapshot(context.Context) (*practice.Memory, error)
+	}); ok {
+		snapshot, err := committed.CommittedContactSnapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return snapshot, nil
+	}
+	return s.d.Practice, nil
+}
+
+func clientIDs(parties []domain.MatterParty, matter domain.ID) []domain.ID {
 	sort.SliceStable(parties, func(i, j int) bool { return parties[i].Primary && !parties[j].Primary })
 	var out []domain.ID
 	for _, party := range parties {
