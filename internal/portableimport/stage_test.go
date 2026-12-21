@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os/exec"
 	"runtime"
 	"sort"
@@ -316,7 +315,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		t.Fatalf("file version metadata was lost: %+v, error %v", projected, err)
 	}
 	t.Run("unassigned file is held for placement", func(t *testing.T) {
-		unassigned := maps.Clone(streams)
+		unassigned := mapsClone(streams)
 		unassigned["files"] = strings.Replace(files, `"matter":{"entity":"matters","id":"matter-1"},`, "", 1)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: unassigned, extra: map[string]string{path: documentBody}}))
 		if !hasFinding(preview, "unsupported_field", "files", "file-1") ||
@@ -467,10 +466,10 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 	})
 	t.Run("missing ownership references", func(t *testing.T) {
 		badStreams := mapsClone(streams)
-		badStreams["files"] = strings.Replace(files, `"matter":{"entity":"matters","id":"matter-1"},`, "", 1)
+		badStreams["files"] = strings.Replace(files, `"id":"matter-1"`, `"id":"matter-missing"`, 1)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
 		if !hasFinding(preview, "missing_dependency", "files", "file-1") {
-			t.Fatalf("unanchored file did not report a missing dependency: %+v", preview.Findings)
+			t.Fatalf("dangling matter reference did not report a missing dependency: %+v", preview.Findings)
 		}
 	})
 	t.Run("unattached library file", func(t *testing.T) {
@@ -1373,8 +1372,13 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		"matters":        jsonl(`{"id":"m1","title":"Synthetic Matter","client":{"entity":"contacts","id":"c1"}}`),
 		"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
 		"trust_ledger":   jsonl(`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`),
-		"payments":       jsonl(`{"id":"pay-1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"missing"},"amount":{"minor_units":"100","currency":"USD"}}`),
-		"invoices":       jsonl(`{"id":"inv-1","matter":{"entity":"matters","id":"m1"},"number":"1001","issued_on":"2026-01-01","currency":"USD"}`),
+		"payments": jsonl(
+			`{"id":"pay-1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"missing"},"amount":{"minor_units":"100","currency":"USD"}}`,
+			`{"id":"pay-invoice","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
+			`{"id":"pay-trust","matter":{"entity":"matters","id":"m1"},"trust_entry":{"entity":"trust_ledger","id":"missing"}}`,
+			`{"id":"pay-resolved","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"inv-1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
+		),
+		"invoices": jsonl(`{"id":"inv-1","matter":{"entity":"matters","id":"m1"},"number":"1001","issued_on":"2026-01-01","currency":"USD"}`),
 		"time_entries": jsonl(
 			`{"id":"time-missing","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
 			`{"id":"time-resolved","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"inv-1"}}`,
@@ -1388,6 +1392,10 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 	}}))
 	if !hasFinding(preview, "missing_dependency", "trust_ledger", "entry-1") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-1") ||
+		!hasFinding(preview, "missing_dependency", "payments", "pay-invoice") ||
+		!hasFinding(preview, "missing_dependency", "payments", "pay-trust") ||
+		!hasFinding(preview, "unsupported_field", "payments", "pay-resolved") ||
+		hasFinding(preview, "missing_dependency", "payments", "pay-resolved") ||
 		!hasFinding(preview, "missing_dependency", "time_entries", "time-missing") ||
 		!hasFinding(preview, "unsupported_field", "time_entries", "time-resolved") ||
 		hasFinding(preview, "missing_dependency", "time_entries", "time-resolved") ||

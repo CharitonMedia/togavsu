@@ -669,6 +669,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
+		if presentDocumentRef(fields["invoice"]) {
+			required["invoice"] = "invoices"
+		}
+		if presentDocumentRef(fields["trust_entry"]) {
+			required["trust_entry"] = "trust_ledger"
+		}
 	case "expenses":
 		required["matter"] = "matters"
 		if presentDocumentRef(fields["contact"]) {
