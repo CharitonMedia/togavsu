@@ -146,14 +146,9 @@ func (s *Service) pasuArchiveEntry(ctx context.Context, p domain.Principal, id d
 			case p.UserID == entry.Notice.UserID:
 				original.RawQuery = q.Encode()
 				entry.CurrentLink = original.RequestURI()
-			case q.Get("focus_receipt") != "":
-				// A firm inspector can use the recipient's read-only inbox.
-				q.Set("member", string(entry.Notice.UserID))
-				original.RawQuery = q.Encode()
-				entry.CurrentLink = original.RequestURI()
 			}
-			// A task may now belong to someone else. Do not offer the
-			// recipient's personal task link to a firm inspector.
+			// The exact personal destination is not valid for another
+			// viewer, even when an administrator can inspect the archive.
 		}
 	}
 	return entry, nil

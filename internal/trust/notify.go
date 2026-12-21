@@ -719,14 +719,12 @@ func (s *Service) DeleteNotification(ctx context.Context, who domain.Principal, 
 		}
 		var found domain.ID
 		if n.nativePasu {
-			if err := s.q(ctx).QueryRowContext(ctx, `SELECT id FROM notifications
-				WHERE id=$1 AND user_id=$2 FOR UPDATE`, n.ID, who.UserID).Scan(&found); err != nil {
+			active, err := s.lockUndismissedNotice(ctx, who.UserID, n.ID)
+			if err != nil {
 				return err
 			}
-			var dismissed bool
-			if err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
-				WHERE entity='notification' AND entity_id=$1 AND field='removed' AND new_value='true')`, n.ID).Scan(&dismissed); err != nil || dismissed {
-				return err
+			if !active {
+				return domain.NotFound("notification")
 			}
 			recordType := domain.PasuNoticeEventRecord
 			if s.PasuNoticeDeletionRecord != nil {
@@ -735,7 +733,7 @@ func (s *Service) DeleteNotification(ctx context.Context, who domain.Principal, 
 					recordType = kind
 				}
 			}
-			return s.recordPasuNotificationChange(ctx, who, found, recordType, "removed", domain.PasuNoticeDeletedEvent, "Notification dismissed")
+			return s.recordPasuNotificationChange(ctx, who, n.ID, recordType, "removed", domain.PasuNoticeDeletedEvent, "Notification dismissed")
 		}
 		if err := s.q(ctx).QueryRowContext(ctx, `DELETE FROM notifications WHERE id = $1 AND user_id = $2 RETURNING id`,
 			n.ID, who.UserID).Scan(&found); err != nil {

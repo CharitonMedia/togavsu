@@ -253,6 +253,66 @@ func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
 	}
 }
 
+func TestPGPasuDismissalWinsWaitingAcknowledgement(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	recipient := testkit.Caller(t, d.app.Identity, d.atty.kit()).Principal
+	for _, mode := range []string{"single", "bulk"} {
+		t.Run(mode, func(t *testing.T) {
+			task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+				"title": "Synthetic dismissal ordering " + mode, "assignee_id": d.attyID,
+			}).json, "id")
+			var note domain.ID
+			if err := d.app.Pool.QueryRow(`SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2`,
+				d.attyID, "%"+task+"%").Scan(&note); err != nil {
+				t.Fatal(err)
+			}
+			wait, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			done := make(chan pasuNoticeWriteResult, 1)
+			err := audit.WithTx(wait, d.app.Pool, func(ctx context.Context) error {
+				var pid int
+				if err := audit.Conn(ctx, d.app.Pool).QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+					return err
+				}
+				if err := d.app.Trust.DeleteNotification(ctx, recipient, note); err != nil {
+					return err
+				}
+				go func() {
+					if mode == "bulk" {
+						n, err := d.app.Trust.MarkAllRead(wait, recipient)
+						done <- pasuNoticeWriteResult{n, err}
+						return
+					}
+					_, err := d.app.Trust.MarkRead(wait, recipient, note)
+					done <- pasuNoticeWriteResult{err: err}
+				}()
+				return waitForPasuNoticeLock(wait, d.app.Pool, pid, "%WHERE id=$1 AND user_id=$2 FOR UPDATE%", done)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-done:
+				var api *domain.APIError
+				if mode == "single" && (!errors.As(got.err, &api) || api.HTTPStatus() != http.StatusNotFound) {
+					t.Fatalf("dismissed notice was acknowledged: %v", got.err)
+				}
+				if mode == "bulk" && (got.err != nil || got.count != 0) {
+					t.Fatalf("dismissed notice was bulk acknowledged: %d %v", got.count, got.err)
+				}
+			case <-wait.Done():
+				t.Fatal(wait.Err())
+			}
+			if n := d.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at=0`, note); n != 1 {
+				t.Fatal("dismissal did not retain the unread notice")
+			}
+			if n := d.count(`SELECT count(*) FROM core.events WHERE record_id=$1 AND action='notification.read'`, note); n != 0 {
+				t.Fatal("dismissal incorrectly appended an acknowledgement")
+			}
+		})
+	}
+}
+
 func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{

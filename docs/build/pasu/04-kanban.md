@@ -49,7 +49,12 @@ or Conflict No-Go records. Retained tasks remain readable.
   historical task snapshots. A separately offered link to the current item
   still enforces its current permissions and may show newer content only to
   users authorized for it. The recipient and administrator use a separate
-  archive. The live bell, acknowledgement, and ordinary event feed keep
+  archive. This is the firm owner's Dec. 21 Pasu acceptance rule, not an
+  expansion of the core PRD §8.9 bell or ordinary notification APIs. The
+  recipient alone reads or dismisses a live notification; viewing the
+  retained archive does not acknowledge it. Clients see only material
+  explicitly put in the client portal. The live bell, acknowledgement,
+  and ordinary event feed keep
   their current source, role, and switch checks. A legacy shared link that
   matches more than one notice opens the archive rather than picking a notice.
   Recovered rows without provable native provenance do not gain archive access.
