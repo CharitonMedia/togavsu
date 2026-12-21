@@ -49,6 +49,9 @@ const (
 	ActivityPageSize            = 100
 	NotesPageSize               = 25
 	APIMaxPageSize              = 200
+	APIPageSizeDefault          = 50
+	APIPageSizeMin              = 1
+	APIPageSizeCeiling          = 10000
 )
 
 // Matter page panels: how many rows each area panel shows, and the calendar window it
@@ -94,6 +97,16 @@ const (
 const (
 	IdempotencyKeyMaxChars = 200
 	KeyHintMinChars        = 8
+)
+
+// Pasu task and handoff wire bounds, not firm settings.
+const (
+	PasuTaskInitialVersion = 1
+	PasuTaskTitleMaxChars  = 250
+	PasuTaskTextMaxChars   = 16000
+	PasuTaskLaneMaxChars   = 80
+	PasuInboxKeyMaxChars   = 100
+	PasuTaskFirstDateYear  = 1
 )
 
 // Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.

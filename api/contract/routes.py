@@ -221,6 +221,7 @@ def add_routes(api: Contract) -> None:
     _trust(api)
     _trust_bank(api)
     _calendar(api)
+    _pasu_tasks(api)
     _files(api)
     _doc_tender(api)
     _shell(api)
@@ -231,6 +232,60 @@ def add_routes(api: Contract) -> None:
     _payment_plans(api)
     add_pasu_inference_routes(api)
     finalize(api.spec)
+
+
+def _pasu_tasks(api: Contract) -> None:
+    tasks = "/api/v1/pasu/tasks"
+    task = tasks + "/{task_id}"
+    inbox = "/api/v1/pasu/inbox"
+    opts = {"tag": "Pasu", "features": ["pasu-tasks"], "roles": STAFF}
+    read = ["pasu_tasks:read"]
+    write = ["pasu_tasks:write"]
+    event_scope = {"event_read_scopes": read}
+    edit = [*write, *read]
+    api.add("get", tasks, operation_id="listPasuTasks", summary="List canonical Pasu tasks",
+            description="Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter_id narrows either view.",
+            scopes=read, paginate=True, query=["matter_id"], extra_parameters=[{
+                "in": "query", "name": "scope", "required": False, "schema": {"enum": ["firm", "mine"]},
+                "description": "Task view filter; defaults to firm.",
+            }], response_schema=_page("PasuTask"), writes=False, **opts)
+    api.add("post", tasks, operation_id="createPasuTask", summary="Create a canonical Pasu task",
+            description="Creates one task in an authorized matter or in the general office. An initial assignee must be an active firm staff user.",
+            scopes=write, body="PasuTaskDraft", response="PasuTask", success="201", events=["pasu_task.created"], extra_access=event_scope, **opts)
+    api.add("get", task, operation_id="getPasuTask", summary="Read a canonical Pasu task",
+            description="Reads the same task used across firm, personal and matter views. Inaccessible artifact and stage references are omitted.",
+            scopes=read, response="PasuTask", writes=False, **opts)
+    api.add("patch", task, operation_id="updatePasuTask", summary="Update a Pasu task",
+            description="Changes task details or state only against the current task version. A stale version returns conflict. An unchanged normalized edit returns the existing version.",
+            scopes=edit, body="PasuTaskEdit", response="PasuTask", events=["pasu_task.updated"], extra_access=event_scope, **opts)
+    api.add("post", task + "/assignment", operation_id="assignPasuTask", summary="Change a Pasu task assignment",
+            description="Assigns an active firm staff user or clears the assignment with null. Repeating the existing assignment at its current version returns the existing task unchanged; stale versions conflict.",
+            scopes=edit, body="PasuTaskAssignment", response="PasuTask", events=["pasu_task.assigned"], extra_access=event_scope, **opts)
+    api.add("post", task + "/artifact", operation_id="linkPasuTaskArtifact", summary="Attach an immutable artifact reference",
+            description="Links an accessible native file version in the same matter or office scope. Null removes only the link, not the file; rejects a stale task version.",
+            scopes=[*edit, "files:read"], body="PasuTaskArtifactWrite", response="PasuTask", events=["pasu_task.updated"], extra_access=event_scope, **opts)
+    api.add("get", task + "/comments", operation_id="listPasuTaskComments", summary="List Pasu task comments",
+            description="Returns comments on the canonical task with the same role and matter access.",
+            scopes=read, paginate=True, response_schema=_page("PasuTaskComment"), writes=False, **opts)
+    api.add("post", task + "/comments", operation_id="commentOnPasuTask", summary="Add a Pasu task comment",
+            description="Adds an attributed comment to the canonical task.",
+            scopes=write, body="PasuTaskCommentWrite", response="PasuTaskComment", success="201", events=["pasu_task.comment_added"], extra_access=event_scope, **opts)
+    api.add("get", inbox, operation_id="listPasuInbox", summary="Read the Pasu inbox",
+            description="Lists the caller’s inbox by default; only an admin may select another recipient. Retained items are readable when the inbox feature is off.",
+            scopes=["pasu_inbox:read"], paginate=True, extra_parameters=[{
+                "in": "query", "name": "recipient_id", "required": False,
+                "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "Recipient for an admin inspection.",
+            }], response_schema=_page("PasuInboxItem"), writes=False, **opts)
+    api.add("post", inbox, operation_id="sendPasuInboxHandoff", summary="Send a Pasu task handoff",
+            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules. A self-originated handoff that would change assignment also requires task read and write.",
+            scopes=["pasu_inbox:write"], body="PasuInboxSend", response="PasuInboxItem", success="201",
+            events=["pasu_inbox.received"], extra_access={"event_read_scopes": []},
+            extra_responses={"200": {"description": "Replay of the original handoff", "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
+            }}}, **opts)
+    api.add("post", inbox + "/{inbox_id}/accept", operation_id="acceptPasuInboxHandoff", summary="Accept a Pasu task handoff",
+            description="Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted.",
+            scopes=["pasu_inbox:write"], body="PasuTaskVersion", response="PasuInboxItem", events=["pasu_task.assigned"], extra_access=event_scope, **opts)
 
 
 def _platform(api: Contract) -> None:
