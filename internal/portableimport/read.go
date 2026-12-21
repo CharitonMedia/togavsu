@@ -753,6 +753,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "deadlines":
 		required["matter"] = "matters"
+		var status string
+		_ = json.Unmarshal(fields["status"], &status)
+		if status == "done" || status == "waived" || presentDocumentRef(fields["done_by"]) {
+			required["done_by"] = "users"
+		}
 	case "payment_allocations":
 		required["payment"], required["invoice"] = "payments", "invoices"
 		if presentDocumentRef(fields["reversal_of"]) {
@@ -840,6 +845,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if row.entity == "trust_ledger" && (name == "matter" || name == "client") &&
 			code == "withheld_required_reference" && row.holdCode == "" {
+			row.holdCode = code
+		}
+		if row.entity == "deadlines" && name == "done_by" && code == "withheld_required_reference" && row.holdCode == "unsupported_entity" {
 			row.holdCode = code
 		}
 		if code == "malformed_record" {
@@ -990,6 +998,10 @@ func indexPaymentAllocations(rows map[string]*decoded) map[string]*allocBucket {
 	grouped := map[string][]*decoded{}
 	for _, row := range rows {
 		if row.entity != "payment_allocations" {
+			continue
+		}
+		// A validated withheld payment identity cannot be assigned to a known payment.
+		if row.paymentID == "" && row.holdCode == "withheld_required_reference" {
 			continue
 		}
 		grouped[row.paymentID] = append(grouped[row.paymentID], row)

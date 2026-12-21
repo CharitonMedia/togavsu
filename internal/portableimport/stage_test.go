@@ -1505,6 +1505,8 @@ func TestHeldBillingAndDeadlineReferences(t *testing.T) {
 			`{"id":"deadline-missing","matter":{"entity":"matters","id":"missing"},"responsible_user":{"entity":"users","id":"user-1"}}`,
 			`{"id":"deadline-resolved","matter":{"entity":"matters","id":"m1"},"responsible_user":{"entity":"users","id":"user-1"}}`,
 			`{"id":"deadline-missing-user","matter":{"entity":"matters","id":"m1"},"responsible_user":{"entity":"users","id":"missing"}}`,
+			`{"id":"deadline-done-missing","status":"done","matter":{"entity":"matters","id":"m1"},"responsible_user":{"entity":"users","id":"user-1"},"done_by":{"entity":"users","id":"missing"}}`,
+			`{"id":"deadline-waived-withheld","status":"waived","matter":{"entity":"matters","id":"m1"},"responsible_user":{"entity":"users","id":"user-1"},"done_by":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"deadline-withheld-user","matter":{"entity":"matters","id":"m1"},"responsible_user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 		),
 	}}))
@@ -1514,6 +1516,9 @@ func TestHeldBillingAndDeadlineReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "deadlines", "deadline-missing") ||
 		hasFinding(preview, "missing_dependency", "deadlines", "deadline-resolved") ||
 		!hasFinding(preview, "missing_dependency", "deadlines", "deadline-missing-user") ||
+		!hasFinding(preview, "missing_dependency", "deadlines", "deadline-done-missing") ||
+		!hasFinding(preview, "withheld_required_reference", "deadlines", "deadline-waived-withheld") ||
+		hasFinding(preview, "missing_dependency", "deadlines", "deadline-waived-withheld") ||
 		!hasFinding(preview, "withheld_required_reference", "deadlines", "deadline-withheld-user") ||
 		hasFinding(preview, "missing_dependency", "deadlines", "deadline-withheld-user") {
 		t.Fatalf("held relationships were checked incorrectly: %+v", preview.Findings)
@@ -1540,6 +1545,29 @@ func TestWithheldPaymentReferencesPreserveKnownMismatch(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestWithheldAllocationPaymentIdentityDoesNotBlockOtherPayments(t *testing.T) {
+	for _, tc := range []struct {
+		name, paymentRef string
+		mismatch         bool
+	}{
+		{"explicitly withheld", `{"entity":"payments","withheld":true,"reason":"outside_scope"}`, false},
+		{"missing identity", `{"entity":"payments"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+				"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+				"matters":             jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+				"invoices":            jsonl(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":"USD"}`),
+				"payments":            jsonl(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"partial":true}`),
+				"payment_allocations": jsonl(`{"id":"a1","payment":` + tc.paymentRef + `,"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}}`),
+			}}))
+			if hasFinding(preview, "reconciliation_mismatch", "payments", "p1") != tc.mismatch {
+				t.Fatalf("unexpected findings for payment with separate allocation: %+v", preview.Findings)
+			}
+		})
 	}
 }
 
