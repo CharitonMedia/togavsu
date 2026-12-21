@@ -79,6 +79,19 @@ func TestCloseImportedMatterRequiresSourceTimeline(t *testing.T) {
 	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{OpenedOn: &later}); !isCode(err, domain.CodeValidation) {
 		t.Fatalf("opening date after close was not rejected: %v", err)
 	}
+	if _, err := svc.ReopenMatter(ctx, admin, historical.ID, "Reopened for additional work"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.CloseImportedMatter(ctx, admin, historical.ID, "2026-01-12"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{OpenedOn: &later}); !isCode(err, domain.CodeValidation) {
+		t.Fatalf("opening date after an earlier historical close was accepted: %v", err)
+	}
+	edited, err = svc.db.Matter(ctx, historical.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Simulate a date recorded by an earlier version before this validation.
 	edited.OpenedOn = later
 	if err := svc.db.UpdateMatter(ctx, edited); err != nil {

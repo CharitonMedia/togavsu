@@ -2049,12 +2049,30 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				conflictingKnownIDs(row.amount, reversal.amount)) {
 			return true
 		}
-		original := knownDependency("trust_ledger", row.trustEntryID, open, held)
-		return original != nil && (conflictingKnownIDs(original.accountID, reversal.accountID) ||
+		originalID := row.trustEntryID
+		if originalID == "" {
+			originalID = reversal.trustReversalOf
+		}
+		original := knownDependency("trust_ledger", originalID, open, held)
+		if original == nil {
+			return false
+		}
+		switch row.paymentDestination {
+		case "trust":
+			if conflictingKnownIDs(original.trustKind, "deposit") {
+				return true
+			}
+		case "operating":
+			if conflictingKnownIDs(row.paymentMethod, "internal_transfer") ||
+				(original.trustKind != "" && original.trustKind != "transfer" && original.trustKind != "transfer_to_operating") {
+				return true
+			}
+		}
+		return conflictingKnownIDs(original.accountID, reversal.accountID) ||
 			conflictingKnownIDs(original.matterID, reversal.matterID) ||
 			conflictingKnownIDs(original.clientID, reversal.clientID) ||
 			conflictingKnownIDs(original.currency, reversal.currency) ||
-			(original.amount != "" && reversal.amount != "" && !oppositeMinorUnits(original.amount, reversal.amount)))
+			(original.amount != "" && reversal.amount != "" && !oppositeMinorUnits(original.amount, reversal.amount))
 	}
 	if row.entity == "payment_allocations" {
 		if row.duplicateReversal {
@@ -2166,7 +2184,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				account = linked.accountID
 			}
 			if dep.entity == "trust_reconciliation_signoffs" && (dep.id == row.sourceID || !linked.reconciliationSigned ||
-				conflictingKnownIDs(row.reconciliationID, linked.reconciliationID)) {
+				conflictingKnownIDs(row.reconciliationID, linked.reconciliationID) ||
+				(row.nextReconciliationID != "" && row.nextReconciliationID == linked.reconciliationID)) {
 				return true
 			}
 		}

@@ -341,6 +341,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			`{"id":"reopen-withheld-account","action":"reopen","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-other"}}`,
 			`{"id":"reopen-valid","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`,
 			`{"id":"reopen-same-version","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-1"}}`,
+			`{"id":"reopen-withheld-original","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","withheld":true,"reason":"outside_scope"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-1"}}`,
 		)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: report, extra: map[string]string{path: documentBody}}))
 		if !hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "signoff-1") ||
@@ -350,6 +351,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-withheld-account") ||
 			hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-valid") ||
 			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-same-version") ||
+			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-withheld-original") ||
 			hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "signoff-2") ||
 			findRecord(t, preview, "files", "file-1").Disposition != "inserted" {
 			t.Fatalf("report file and version mismatch was missed: %+v", preview.Findings)
@@ -2528,6 +2530,22 @@ func TestHeldCourtProfileVerificationActor(t *testing.T) {
 		hasFinding(preview, "missing_dependency", "court_profiles", "withheld") ||
 		hasFinding(preview, "missing_dependency", "court_profiles", "draft") {
 		t.Fatalf("incorrect court profile verification findings: %+v", preview.Findings)
+	}
+}
+
+func TestPaymentReversalUsesKnownOriginalWhenPaymentReferenceIsWithheld(t *testing.T) {
+	payment := &decoded{entity: "payments", paymentStatus: "reversed", paymentDestination: "trust", reversalEntryID: "reverse"}
+	original := &decoded{trustKind: "adjustment"}
+	held := map[string]*decoded{
+		recordKey("trust_ledger", "reverse"):  {trustReversal: true, trustReversalOf: "original"},
+		recordKey("trust_ledger", "original"): original,
+	}
+	if !invalidRequiredRelationship(payment, nil, held) {
+		t.Fatal("trust payment accepted a reversal of an adjustment")
+	}
+	original.trustKind = "deposit"
+	if invalidRequiredRelationship(payment, nil, held) {
+		t.Fatal("trust payment rejected a reversal of a deposit")
 	}
 }
 
