@@ -1,9 +1,11 @@
 package doctender
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -81,7 +83,7 @@ JOIN file_versions v ON v.id = r.file_version_id WHERE v.file_id = $1 ORDER BY r
 }
 
 func TestCategoryHTTPClientUsesOnlyDirectInternalAddresses(t *testing.T) {
-	client := categoryHTTPClient(nil)
+	client := categoryHTTPClient(nil, time.Second)
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok || transport.Proxy != nil || transport.DialContext == nil {
 		t.Fatal("the production decision client must use direct checked connections")
@@ -111,13 +113,64 @@ func TestCategoryHTTPClientUsesOnlyDirectInternalAddresses(t *testing.T) {
 	}
 }
 
+func TestCategoryHTTPClientClosesStalledTLSHandshake(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+		if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			done <- err
+			return
+		}
+		n, err := io.Copy(io.Discard, conn)
+		if err == nil && n == 0 {
+			err = errors.New("client closed without starting a TLS handshake")
+		}
+		done <- err
+	}()
+	// The overall test guard is deliberately longer than the transport's own
+	// deadline. The transport must close the socket rather than leave it idle.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+listener.Addr().String()+"/v1/categorize", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := categoryHTTPClient(nil, time.Second)
+	resp, err := client.Do(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	var timeout net.Error
+	if !errors.As(err, &timeout) || !timeout.Timeout() || ctx.Err() != nil {
+		t.Fatalf("expected a TLS timeout before the outer deadline, got %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("stalled TLS connection did not close cleanly: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the transport left the TLS socket open")
+	}
+}
+
 func TestCategoryHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	called := false
 	injected := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 		called = true
 		return nil
 	}}
-	client := categoryHTTPClient(injected)
+	client := categoryHTTPClient(injected, time.Second)
 	if err := client.CheckRedirect(nil, nil); err != http.ErrUseLastResponse || called {
 		t.Fatalf("category redirects must be refused: %v, underlying callback called: %t", err, called)
 	}

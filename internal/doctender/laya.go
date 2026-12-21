@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -66,7 +67,7 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 		return layaAnswer{}, fmt.Errorf("category model request could not be prepared")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := categoryHTTPClient(s.d.Laya)
+	client := categoryHTTPClient(s.d.Laya, wait)
 	resp, err := client.Do(req)
 	if err != nil {
 		return layaAnswer{attempted: true}, fmt.Errorf("category model request failed")
@@ -88,16 +89,20 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	return a, nil
 }
 
-// The production decision client never uses an HTTP proxy. Each new request
-// resolves and validates its destination before sending any document data.
-var directCategoryClient = &http.Client{Transport: &http.Transport{
-	DialContext:       dialCategoryService,
-	DisableKeepAlives: true,
-}}
-
-func categoryHTTPClient(client *http.Client) http.Client {
+func categoryHTTPClient(client *http.Client, wait time.Duration) http.Client {
 	if client == nil {
-		client = directCategoryClient
+		// Never use an HTTP proxy. Validate each destination before sending data.
+		// Transport may detach its dial from the request, so cap the DNS/TCP and
+		// TLS phases independently as well as honoring the request deadline.
+		client = &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				ctx, cancel := context.WithTimeout(ctx, wait)
+				defer cancel()
+				return dialCategoryService(ctx, network, address)
+			},
+			TLSHandshakeTimeout: wait,
+			DisableKeepAlives:   true,
+		}}
 	}
 	noRedirects := *client
 	noRedirects.CheckRedirect = func(*http.Request, []*http.Request) error {
