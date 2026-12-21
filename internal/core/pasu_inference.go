@@ -295,6 +295,10 @@ func (a *App) callPasuInference(ctx context.Context, req inference.Request, prom
 				}
 				return nil, inference.ErrConfig
 			}
+			selected := inference.Key{ConnectionID: d.Connection.ID, ConnectionRevision: d.Connection.Revision, Model: d.Model, Operation: d.Operation}
+			if err := authorize(ctx, selected, d.Class); err != nil {
+				return nil, inference.ErrDenied
+			}
 			got, err := transport.Call(ctx, d, key, prompt)
 			if err == nil {
 				answer = got
