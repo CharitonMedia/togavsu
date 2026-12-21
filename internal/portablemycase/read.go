@@ -410,7 +410,8 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 			return errUnreadable
 		}
 	}
-	reader := csv.NewReader(buffered)
+	bounded := &csvRecordReader{ctx: ctx, input: buffered}
+	reader := csv.NewReader(bounded)
 	reader.ReuseRecord = true
 	reader.FieldsPerRecord = -1
 	header, err := reader.Read()
@@ -421,7 +422,7 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		if fault := limited.consume(); fault != nil {
 			return fault
 		}
-		if err := verifyMember(ctx, buffered); err != nil {
+		if err := verifyMember(ctx, bounded); err != nil {
 			return err
 		}
 		return addFinding(ctx, result, Finding{Kind: kindNoHeader, Area: spec.area})
@@ -430,7 +431,7 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 		if fault := limited.consume(); fault != nil {
 			return fault
 		}
-		if err := verifyMember(ctx, buffered); err != nil {
+		if err := verifyMember(ctx, bounded); err != nil {
 			return err
 		}
 		return addFinding(ctx, result, Finding{Kind: kindMalformed, Area: spec.area})
@@ -474,7 +475,7 @@ func readArea(ctx context.Context, result *Result, spec memberSpec, input io.Rea
 				return err
 			}
 			if kind == kindParseStopped {
-				if err := verifyMember(ctx, buffered); err != nil {
+				if err := verifyMember(ctx, bounded); err != nil {
 					return err
 				}
 				break
@@ -514,7 +515,9 @@ func hardRead(err error) (error, bool) {
 	if err == nil || errors.Is(err, io.EOF) {
 		return nil, false
 	}
-	if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) {
+	if errors.Is(err, errDecodedLimit) || errors.Is(err, errMemberTooLarge) ||
+		errors.Is(err, errCSVRecordSize) || errors.Is(err, errCSVFieldCount) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err, true
 	}
 	if errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) || errors.Is(err, io.ErrUnexpectedEOF) {
