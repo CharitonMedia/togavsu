@@ -938,7 +938,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["plan"], required["invoice"] = "payment_plans", "invoices"
 	case "payment_plan_occurrences":
 		required["plan"] = "payment_plans"
-		if presentDocumentRef(fields["payment"]) {
+		var status string
+		_ = json.Unmarshal(fields["status"], &status)
+		if status == "paid" || status == "taken" || presentDocumentRef(fields["payment"]) {
 			required["payment"] = "payments"
 		}
 	case "trust_reconciliation_signoffs":
@@ -1050,6 +1052,17 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentRefWithheld = code == "withheld_required_reference"
 		}
 		row.deps = append(row.deps, deps...)
+		if row.entity == "trust_reconciliation_signoffs" && len(deps) != 0 {
+			switch name {
+			case "report_file":
+				row.fileID = deps[0].id
+			case "report_version":
+				row.currentVersion = deps[0].id
+			}
+		}
+		if row.entity == "file_versions" && name == "file" && len(deps) != 0 {
+			row.fileID = deps[0].id
+		}
 		if row.entity == "payment_refunds" {
 			switch name {
 			case "payment":
@@ -1429,6 +1442,10 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return original != nil && (conflictingKnownIDs(entry.accountID, original.accountID) ||
 			conflictingKnownIDs(entry.matterID, original.matterID) || conflictingKnownIDs(entry.clientID, original.clientID))
 	}
+	if row.entity == "trust_reconciliation_signoffs" && row.fileID != "" && row.currentVersion != "" {
+		version := knownDependency("file_versions", row.currentVersion, open, held)
+		return version != nil && conflictingKnownIDs(row.fileID, version.fileID)
+	}
 	if row.entity != "files" || row.currentVersion == "" {
 		return false
 	}
@@ -1534,7 +1551,7 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "a payment allocation has an invalid dependency"
 		}
 		switch allocation.holdCode {
-		case "dependency_held":
+		case "dependency_held", "unsupported_posting":
 			allocationHold = allocation.holdCode
 		case "withheld_required_reference":
 			if allocationHold == "" {
@@ -1564,12 +1581,17 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "trust entry ownership does not match the payment"
 		}
 	}
+	if entry != nil && entry.trustKind == "deposit" &&
+		(conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount)) {
+		return "reconciliation_mismatch", "trust deposit does not match the payment"
+	}
+	if row.paymentDestination == "trust" && (row.invoiceID != "" || row.invoiceWithheld ||
+		len(openAllocs) != 0 || len(heldAllocs) != 0) {
+		return "reconciliation_mismatch", "trust deposits do not pay invoices directly"
+	}
 	if len(openAllocs) == 0 && len(heldAllocs) == 0 {
 		if row.invoiceID == "" {
 			if entry != nil && entry.trustKind == "deposit" {
-				if conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount) {
-					return "reconciliation_mismatch", "trust deposit does not match the payment"
-				}
 				return "", ""
 			}
 			if row.trustEntryWithheld {
@@ -2024,7 +2046,7 @@ func decodeAllocation(line []byte) (*decoded, error) {
 		case "malformed_record":
 			return withHeldAllocationRefs(heldRow("payment_allocations", row.ID, reversalCode, reversalMessage), line), nil
 		default:
-			return withHeldAllocationRefs(heldRow("payment_allocations", row.ID, "unsupported_field", "reversal is not staged"), line), nil
+			return withHeldAllocationRefs(heldRow("payment_allocations", row.ID, "unsupported_posting", "reversal is not staged"), line), nil
 		}
 	}
 	body, err := accepted("payment_allocations", row.ID, allocationBody{
@@ -2057,7 +2079,7 @@ func withHeldAllocationRefs(held *decoded, line []byte) *decoded {
 		held.invoiceID = canonicalReferenceID(fields["invoice"], "invoices")
 		var amount money
 		if _, err := decodeStrict(fields["amount"], &amount); err == nil {
-			_, held.currency, _ = canonicalMoney(amount)
+			held.amount, held.currency, _ = canonicalMoney(amount)
 		}
 	}
 	return held
