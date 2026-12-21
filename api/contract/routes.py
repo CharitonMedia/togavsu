@@ -308,7 +308,7 @@ def _pasu_tasks(api: Contract) -> None:
                 "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "Recipient for an admin inspection.",
             }], response_schema=_page("PasuInboxItem"), writes=False, **opts)
     api.add("post", inbox, operation_id="sendPasuInboxHandoff", summary="Send a Pasu task handoff",
-            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules. A self-originated handoff that would change assignment also requires task read and write.",
+            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. The recipient and firm administrators can see the handoff in regular activity and the linked matter timeline. A personal API token also needs pasu_inbox:read. The event is not delivered to modules. A self-originated handoff that would change assignment also requires task read and write.",
             scopes=["pasu_inbox:write"], body="PasuInboxSend", response="PasuInboxItem", success="201",
             events=["pasu_inbox.received"], extra_access={"event_read_scopes": []},
             extra_responses={"200": {"description": "Replay of the original handoff", "content": {
@@ -322,7 +322,7 @@ def _pasu_tasks(api: Contract) -> None:
                 "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
             }}}, **opts)
     api.add("post", inbox + "/{inbox_id}/accept", operation_id="acceptPasuInboxHandoff", summary="Accept a Pasu task handoff",
-            description="Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted. The handoff acceptance event is visible only to its recipient and never delivered to modules.",
+            description="Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted. The receipt recipient and firm administrators can see the acceptance in regular activity and the linked matter timeline. A personal API token also needs pasu_inbox:read. The event is not delivered to modules.",
             scopes=["pasu_inbox:write"], body="PasuTaskVersion", response="PasuInboxItem", events=["pasu_task.assigned", "pasu_inbox.accepted"], extra_access={"event_read_scopes": ["pasu_tasks:read"]}, **opts)
 
 
@@ -1533,7 +1533,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/matters/{matter_id}/timeline",
         operation_id="listMatterTimeline",
         summary="Case timeline",
-        description="Events for one matter, newest first. Client actions are marked client_visible. A missing matter is not_found.",
+        description="Events for one matter, newest first. Client actions are marked client_visible. Private Pasu handoff events are visible to their recipients and firm administrators; a personal API token also needs pasu_inbox:read. A missing matter is not_found.",
         tag="Matters",
         features=["activity"],
         roles=STAFF,
@@ -5125,7 +5125,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/events",
         operation_id="listEvents",
         summary="Activities feed",
-        description="The firm's event stream, newest first. The default window is activity.window_days and the default page size activity.page_size. actor_kind=module also returns staff and client writes a module made on their behalf, which carry module_id; person filters keep those rows too.",
+        description="The firm's event stream, newest first. The default window is activity.window_days and the default page size activity.page_size. actor_kind=module also returns staff and client writes a module made on their behalf, which carry module_id; person filters keep those rows too. Pasu handoff events appear in regular activity for their recipient and firm administrators; a personal API token also needs pasu_inbox:read.",
         tag="Shell",
         features=["activity", "events"],
         roles=STAFF,

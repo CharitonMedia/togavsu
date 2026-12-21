@@ -77,6 +77,15 @@ saved preferences. Conventional staff task access stays independent. Bots and
 Chat each honor their own switch, but no runtime worker, model call, or chat
 history is introduced by this stage.
 
+## Firm activity
+
+Staff see their own handoff receipts and acceptances in regular activity. Under
+the firm owner's December 21 decision, administrators also see other
+employees' handoff events in regular firm activity and matter timelines, not
+just in the archive. Personal API tokens retain the usual event and
+`pasu_inbox:read` requirements. That visibility does not authorize accepting
+for another employee, delivery to modules, or any client portal access.
+
 ## Switch and transaction coverage
 
 The writer takes the existing settings lock exclusively. Fresh actions take

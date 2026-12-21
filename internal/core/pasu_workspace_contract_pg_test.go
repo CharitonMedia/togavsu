@@ -102,6 +102,7 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	})
 	newerReceipt := str(t, newer.json, "id")
 	const handoffTitle = "A Pasu task was sent to your inbox"
+	newerPath := findNotice(d.atty, "/ui/notifications", handoffTitle)
 	focus(d.atty, handoffTitle, "focus_receipt="+newerReceipt, `data-inbox-id="`+newerReceipt+`"`)
 	fullPage := d.atty.must(http.StatusOK, "GET", "/notifications", nil).body
 	older := regexp.MustCompile(`href="(/notifications\?cursor=[^"]+)">Older notifications`).FindStringSubmatch(fullPage)
@@ -109,8 +110,11 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 		t.Fatal("opening newest did not leave a browser route to the older unread handoff")
 	}
 	olderPath := findNotice(d.atty, html.UnescapeString(older[1]), handoffTitle)
-	if findNotice(d.atty, "/ui/notifications", handoffTitle) != olderPath {
-		t.Fatal("the bell preview did not surface the next unread handoff")
+	if findNotice(d.atty, "/ui/notifications", handoffTitle) != newerPath {
+		t.Fatal("the bell preview did not retain the recently opened handoff")
+	}
+	if findNotice(d.atty, "/notifications?unread=1", handoffTitle) != olderPath {
+		t.Fatal("the unread view did not surface the older handoff")
 	}
 	receiptTarget := openNotice(d.atty, olderPath, "focus_receipt="+original, `data-inbox-id="`+original+`"`)
 	d.admin.must(http.StatusOK, "GET", receiptTarget, nil)
