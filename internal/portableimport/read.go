@@ -109,6 +109,7 @@ type decoded struct {
 	invoiceStatus              string
 	planDestination            string
 	paymentStatus              string
+	postedOccurrence           bool
 	paymentDestination         string
 	paymentMethod              string
 	refundStatus               string
@@ -179,7 +180,7 @@ func supportedEntity(name string) bool {
 func inspectHeldEntity(entity string) bool {
 	switch entity {
 	case "file_links", "file_renditions", "expenses", "fee_items", "payment_refunds", "users", "user_profiles", "practice_areas", "counties", "referral_sources", "deadlines", "note_tags", "fee_agreements",
-		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
+		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews", "conflict_audit_records", "core.conflict_audit_records",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
 		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_categories", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
 		return true
@@ -970,6 +971,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "matter_parties":
 		required["matter"], required["contact"] = "matters", "contacts"
+	case "conflict_audit_records", "core.conflict_audit_records":
+		required["matter"] = "matters"
 	case "conflict_records":
 		if presentDocumentRef(fields["matter"]) {
 			required["matter"] = "matters"
@@ -1035,7 +1038,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			required["invoice"] = "invoices"
 		}
 		if presentDocumentRef(fields["matter"]) || row.paymentDestination != "operating" ||
-			row.paymentMethod == "internal_transfer" || required["invoice"] != "" || presentDocumentRef(fields["trust_entry"]) {
+			row.paymentMethod == "internal_transfer" || required["invoice"] != "" || required["payment_plan"] != "" ||
+			presentDocumentRef(fields["trust_entry"]) {
 			required["matter"] = "matters"
 		}
 		// A posted payment can establish its account through its ledger
@@ -1173,7 +1177,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["plan"] = "payment_plans"
 		var status string
 		_ = json.Unmarshal(fields["status"], &status)
-		if status == "paid" || status == "taken" || presentDocumentRef(fields["payment"]) {
+		row.postedOccurrence = status == "paid" || status == "taken"
+		if row.postedOccurrence || presentDocumentRef(fields["payment"]) {
 			required["payment"] = "payments"
 		}
 	case "trust_reconciliation_signoffs":
@@ -1867,9 +1872,17 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		if row.entity == "payment_plan_invoices" && plan.planDestination == "trust" {
 			return true
 		}
-		return target != nil && (conflictingKnownIDs(plan.matterID, target.matterID) ||
+		if target == nil {
+			return false
+		}
+		// A completed charge can be reversed later without erasing the history
+		// that the installment was paid.
+		if row.postedOccurrence && target.paymentStatus != "" && target.paymentStatus != "completed" && target.paymentStatus != "reversed" {
+			return true
+		}
+		return conflictingKnownIDs(plan.matterID, target.matterID) ||
 			conflictingKnownIDs(plan.clientID, target.clientID) || conflictingKnownIDs(plan.planDestination, target.paymentDestination) ||
-			(row.entity == "payment_plan_occurrences" && paymentNamesAnotherPlan(target, plan.sourceID)))
+			(row.entity == "payment_plan_occurrences" && paymentNamesAnotherPlan(target, plan.sourceID))
 	}
 	if row.entity == "payment_plans" {
 		for _, dep := range row.deps {
