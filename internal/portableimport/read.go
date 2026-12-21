@@ -87,6 +87,7 @@ type decoded struct {
 	paymentID          string
 	invoiceID          string
 	accountID          string
+	clientID           string
 	trustReversal      bool
 	currency           string
 	amount             string
@@ -222,9 +223,9 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			if err := parsed.addFinding(lim, Finding{Code: "unsupported_entity", Entity: entity.Entity}); err != nil {
 				return parsedArchive{}, err
 			}
-			// These document records stay held, but their relationships
+			// These records stay held, but their relationships
 			// are part of archive integrity.
-			if entity.Entity != "file_links" && entity.Entity != "file_renditions" {
+			if entity.Entity != "file_links" && entity.Entity != "file_renditions" && entity.Entity != "expenses" {
 				continue
 			}
 		}
@@ -575,7 +576,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if err != nil {
 			return err
 		}
-		if entity == "contacts" || entity == "matters" || entity == "time_entries" {
+		if entity == "contacts" || entity == "matters" || entity == "time_entries" || entity == "expenses" {
 			deps, valid := contactLinkDependencies(line)
 			row.deps = append(row.deps, deps...)
 			if !valid {
@@ -652,6 +653,13 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["matter"] = "matters"
 	case "payments":
 		required["matter"] = "matters"
+		if presentDocumentRef(fields["contact"]) {
+			required["contact"] = "contacts"
+		}
+	case "expenses":
+		if presentDocumentRef(fields["matter"]) {
+			required["matter"] = "matters"
+		}
 		if presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
@@ -736,8 +744,15 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			_, deps, code, _, _ = requiredRef(value, entity)
 		}
 		row.deps = append(row.deps, deps...)
-		if row.entity == "trust_ledger" && name == "account" && len(deps) != 0 {
-			row.accountID = deps[0].id
+		if row.entity == "trust_ledger" && len(deps) != 0 {
+			switch name {
+			case "account":
+				row.accountID = deps[0].id
+			case "client":
+				row.clientID = deps[0].id
+			case "matter":
+				row.matterID = deps[0].id
+			}
 		}
 		if code == "malformed_record" {
 			valid = false
@@ -983,7 +998,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				target = held[key]
 			}
 			if target != nil && (target.trustReversal ||
-				(row.accountID != "" && target.accountID != "" && row.accountID != target.accountID)) {
+				conflictingKnownIDs(row.accountID, target.accountID) ||
+				conflictingKnownIDs(row.clientID, target.clientID) ||
+				conflictingKnownIDs(row.matterID, target.matterID)) {
 				return true
 			}
 		}
@@ -998,6 +1015,10 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		version = held[key]
 	}
 	return version != nil && version.fileID != "" && version.fileID != row.sourceID
+}
+
+func conflictingKnownIDs(a, b string) bool {
+	return a != "" && b != "" && a != b
 }
 
 func finishOpen(open map[string]*decoded) {
@@ -1156,14 +1177,14 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFile(line)
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
-	case "file_links", "file_renditions":
-		fields, err := portabledata.ReadJSONObject(line, "document record")
+	case "file_links", "file_renditions", "expenses":
+		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
 		}
 		var id string
 		if err := json.Unmarshal(fields["id"], &id); err != nil || !validID(id) {
-			return nil, errors.New("document record ID is invalid")
+			return nil, errors.New("record ID is invalid")
 		}
 		return heldRow(entity, id, "unsupported_entity", "core entity is not staged"), nil
 	default:
@@ -1586,6 +1607,7 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 		}
 		body.holdCode = "unsupported_posting"
 		body.holdMessage = "transfer needs both accounts and was not staged as a ledger write"
+		body.accountID = account.ID
 		body.brokenRef = brokenRef
 		return body, nil
 	default:

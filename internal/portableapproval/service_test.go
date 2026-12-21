@@ -359,6 +359,7 @@ func TestInvalidTrustReversalBlocksContactApproval(t *testing.T) {
 		{"two reversals", []string{first, second}},
 		{"reversal linked back by transfer", []string{first, strings.Replace(second, `"kind":"reversal"`, `"kind":"transfer"`, 1)}},
 		{"reversal names an entry on a different account", []string{first, otherAccountDeposit}},
+		{"reversal names a transfer on a different account", []string{first, strings.Replace(otherAccountDeposit, `"kind":"deposit"`, `"kind":"transfer"`, 1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := archiveWithStreams(t, "export-1", map[string][]string{
@@ -422,6 +423,10 @@ func TestNestedCustomContactLinkRequiresTargetOrWithholding(t *testing.T) {
 				"time_entries": {
 					"matters":      {matter + "}"},
 					"time_entries": {`{"id":"time-1","matter":{"entity":"matters","id":"matter-1"},"work_date":"2026-01-01","minutes":30,"description":"Synthetic time","custom_fields":[` + field + `]}`},
+				},
+				"expenses": {
+					"matters":  {matter + "}"},
+					"expenses": {`{"id":"expense-1","matter":{"entity":"matters","id":"matter-1"},"custom_fields":[` + field + `]}`},
 				},
 			}
 			for entity, streams := range streamsByEntity {
