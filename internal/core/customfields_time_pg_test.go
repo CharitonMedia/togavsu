@@ -90,6 +90,7 @@ func (m *extTimeModule) handler(t *testing.T) http.Handler {
 		if r.Method == http.MethodGet && m.onGet != nil {
 			m.onGet(r)
 		}
+		fields := []map[string]any{}
 		if custom && r.Method == http.MethodPut {
 			m.mu.Lock()
 			m.puts = append(m.puts, id)
@@ -112,8 +113,17 @@ func (m *extTimeModule) handler(t *testing.T) http.Handler {
 				_, _ = w.Write([]byte(`{"code":"validation","message":"refused"}`))
 				return
 			}
+			var input struct {
+				Values []map[string]any `json:"values"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			fields = input.Values
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "served_by": "time-plus", "custom_fields": []any{}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "served_by": "time-plus", "custom_fields": fields})
 	})
 }
 
@@ -137,8 +147,28 @@ func TestCustomModuleMustConfirmTheRequestedRecord(t *testing.T) {
 		rec := httptest.NewRecorder()
 		rec.WriteHeader(tc.status)
 		_, _ = rec.Body.WriteString(tc.body)
-		if got := confirmedCustomRecord(rec, "expected"); got != tc.want {
+		if got := confirmedCustomRecord(rec, "expected", nil); got != tc.want {
 			t.Fatalf("confirmation for %d %q = %t, want %t", tc.status, tc.body, got, tc.want)
+		}
+	}
+}
+
+func TestCustomModuleMustConfirmSubmittedValues(t *testing.T) {
+	const definition = "a3a04ed2-91de-40aa-8296-4c3f7e067cd8"
+	submitted := []map[string]any{{"definition_id": definition, "key": "phase", "value": "intake"}}
+	for _, tc := range []struct {
+		fields string
+		want   bool
+	}{
+		{`[]`, false},
+		{`[null]`, false},
+		{`[{"definition_id":"` + definition + `","key":"phase","value":"other"}]`, false},
+		{`[{"definition_id":"` + definition + `","key":"phase","value":"intake"}]`, true},
+	} {
+		rec := httptest.NewRecorder()
+		_, _ = rec.WriteString(`{"id":"expected","custom_fields":` + tc.fields + `}`)
+		if got := confirmedCustomRecord(rec, "expected", submitted); got != tc.want {
+			t.Fatalf("confirmation for %s = %t, want %t", tc.fields, got, tc.want)
 		}
 	}
 }
@@ -283,7 +313,7 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	before := len(mod.writes())
 	switchOnRead.Store(true)
 	if r := bulk(item("matter", open, room, "5E"), item("time_entry", one, phase, "z")); r.code != http.StatusUnprocessableEntity ||
-		!strings.Contains(r.body, "replacement module changed") {
+		!strings.Contains(r.body, "refused the values") {
 		t.Fatalf("replacement changed during the batch: %d %s", r.code, r.body)
 	}
 	if len(mod.writes()) != before || roomValue() != "2B" {

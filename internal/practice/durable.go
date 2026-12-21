@@ -17,6 +17,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/repository"
 )
 
 // Durable is the Postgres practice store. Reads come from the embedded Memory. A service
@@ -164,6 +165,31 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	}
 	d.seq = max(d.seq, maxSeq)
 	return nil
+}
+
+// Matter reads from committed data for ordinary callers, including billing.
+// A write unit can read its private changes, and a joined transaction queries
+// PostgreSQL so it sees its own changes without seeing another writer's edits.
+func (d *Durable) Matter(ctx context.Context, id domain.ID) (domain.Matter, error) {
+	if d.unitOf(ctx) != nil {
+		return d.Memory.Matter(ctx, id)
+	}
+	if tx := audit.Tx(ctx, d.db); tx != nil {
+		var raw []byte
+		err := tx.QueryRowContext(ctx, `SELECT body FROM practice_records WHERE kind = 'matter' AND id = $1`, id).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Matter{}, repository.ErrNotFound
+		}
+		if err != nil {
+			return domain.Matter{}, err
+		}
+		var row domain.Matter
+		if err := json.Unmarshal(raw, &row); err != nil {
+			return domain.Matter{}, err
+		}
+		return row, nil
+	}
+	return d.committedClient.Load().Matter(ctx, id)
 }
 
 // clientMatterAccess uses the committed indexes for normal policy reads.

@@ -617,6 +617,10 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if err := store.UpdateMatter(txCtx, renamed); err != nil {
 			return err
 		}
+		billingMatter, err := store.Matter(ctx, matter.ID)
+		if err != nil || billingMatter.Name != matter.Name {
+			t.Fatalf("shared matter lookup returned a pending edit: %+v, %v", billingMatter, err)
+		}
 		view := store.committedClientViews(party.ContactID, matter.ID, 30, time.Now())[matter.ID]
 		if view.Matter.Name != matter.Name || len(view.Parties) != 1 || view.Parties[0].Role != "client" {
 			t.Fatalf("client view mixed pending data with the committed grant: %+v", view)

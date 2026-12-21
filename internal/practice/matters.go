@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -119,7 +118,7 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 func (s *Service) committedClientMatterViews(ctx context.Context, p domain.Principal, id domain.ID) (map[domain.ID]MatterView, *batchView) {
 	d, durable := s.db.(*Durable)
 	reader, own := s.Policy.Matters.(matterSource)
-	if !ClientOnly(p) || !durable || !own || reader.s != s || audit.Tx(ctx, d.db) != nil {
+	if !ClientOnly(p) || !durable || !own || reader.s != s {
 		return nil, nil
 	}
 	policy := &batchView{user: p.UserID, client: make(map[domain.ID]bool)}

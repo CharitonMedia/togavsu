@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
-	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -323,21 +323,52 @@ func (a *App) resolveForwarded(r *http.Request, module string, it customBulkItem
 	if rec.Code == http.StatusNotFound {
 		return domain.NotFound(it.RecordType)
 	}
-	if !confirmedCustomRecord(rec, it.RecordID) {
-		return domain.Invalid("record_id", "module "+module+", which replaces time, could not resolve the record: "+strings.TrimSpace(rec.Body.String()))
+	if !confirmedCustomRecord(rec, it.RecordID, nil) {
+		return domain.Invalid("record_id", "module "+module+", which replaces time, could not resolve the requested record")
 	}
 	return nil
 }
 
-func confirmedCustomRecord(rec *httptest.ResponseRecorder, id domain.ID) bool {
+func confirmedCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitted []map[string]any) bool {
 	if rec.Code != http.StatusOK {
 		return false
 	}
 	var record struct {
-		ID           domain.ID         `json:"id"`
-		CustomFields []json.RawMessage `json:"custom_fields"`
+		ID           domain.ID        `json:"id"`
+		CustomFields []map[string]any `json:"custom_fields"`
 	}
-	return json.Unmarshal(rec.Body.Bytes(), &record) == nil && record.ID == id && record.CustomFields != nil
+	if json.Unmarshal(rec.Body.Bytes(), &record) != nil || record.ID != id || record.CustomFields == nil {
+		return false
+	}
+	fieldsByID := make(map[string]map[string]any, len(record.CustomFields))
+	fieldsByKey := make(map[string]map[string]any, len(record.CustomFields))
+	for _, field := range record.CustomFields {
+		definition, _ := field["definition_id"].(string)
+		key, _ := field["key"].(string)
+		if _, err := domain.ParseID(definition); err != nil || key == "" || fieldsByID[definition] != nil || fieldsByKey[key] != nil {
+			return false
+		}
+		fieldsByID[definition], fieldsByKey[key] = field, field
+	}
+	for _, field := range submitted {
+		definition, _ := field["definition_id"].(string)
+		key, _ := field["key"].(string)
+		confirmed := fieldsByKey[key]
+		if definition != "" {
+			confirmed = fieldsByID[definition]
+		}
+		actual, present := confirmed["value"]
+		if !present {
+			return false
+		}
+		// CustomInputs has validated that the request has exactly one value.
+		for _, name := range []string{"value", "text", "long_text", "number", "money_cents", "date", "boolean", "pick", "contact_id"} {
+			if want, supplied := field[name]; supplied && !reflect.DeepEqual(actual, want) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // forwardCustom sends one time_entry or expense item to the module that replaces time.
@@ -363,9 +394,9 @@ func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, k
 		return domain.NotFound(it.RecordType)
 	}
 	if rec.Code >= http.StatusMultipleChoices {
-		return domain.Invalid("record_id", "module "+module+", which replaces time, refused the values: "+strings.TrimSpace(rec.Body.String()))
+		return domain.Invalid("record_id", "module "+module+", which replaces time, refused the values")
 	}
-	if !confirmedCustomRecord(rec, it.RecordID) {
+	if !confirmedCustomRecord(rec, it.RecordID, it.Values) {
 		return errCustomModuleOutcome
 	}
 	return nil
