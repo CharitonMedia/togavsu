@@ -104,6 +104,7 @@ type decoded struct {
 	invalidPlanInvoice         bool
 	paymentMatterWithheld      bool
 	trustPlanPayment           bool
+	postedPlanPayment          bool
 	invalidLineSource          bool
 	excessRefundTotal          bool
 	trustKind                  string
@@ -298,12 +299,12 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	parsed.holdInconsistentDocumentVersions()
 	markDuplicateReversals(parsed.open, parsed.held)
+	parsed.markPostedPlanPayments()
 	markDuplicateBillingTrustEntries(parsed.open, parsed.held)
 	parsed.requireOperatingPlanInvoices()
 	parsed.requireOriginalMatchGroups()
 	parsed.markDuplicateSignoffEvents()
 	parsed.markDuplicatePlanPayments()
-	parsed.markTrustPlanPayments()
 	parsed.markExcessRefundTotals()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
@@ -382,9 +383,7 @@ func (p *parsedArchive) checkAllocationReversalCycles(ctx context.Context, lim l
 }
 
 func (p *parsedArchive) requireOperatingPlanInvoices() {
-	if p.completeness != "complete" {
-		return
-	}
+	complete := p.completeness == "complete"
 	type invoiceLinks struct {
 		ids      map[string]bool
 		withheld bool
@@ -438,7 +437,7 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 		}
 	}
 	for _, row := range p.held {
-		if row.entity == "payment_plans" && row.planDestination == "operating" && linked[row.sourceID] == nil {
+		if complete && row.entity == "payment_plans" && row.planDestination == "operating" && linked[row.sourceID] == nil {
 			row.brokenRef = true
 		}
 	}
@@ -465,8 +464,16 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 				continue
 			}
 			plan := knownDependency("payment_plans", planID, p.open, p.held)
+			if plan == nil || plan.planDestination != "operating" {
+				continue
+			}
+			invoice := knownDependency("invoices", row.invoiceID, p.open, p.held)
+			if invoice != nil && (conflictingKnownIDs(plan.matterID, invoice.matterID) ||
+				(payment != nil && conflictingKnownIDs(payment.matterID, invoice.matterID))) {
+				row.invalidPlanInvoice = true
+			}
 			links := linked[planID]
-			if plan != nil && plan.planDestination == "operating" && links != nil && !links.withheld && !links.ids[row.invoiceID] {
+			if complete && links != nil && !links.withheld && !links.ids[row.invoiceID] {
 				row.invalidPlanInvoice = true
 			}
 		}
@@ -564,25 +571,20 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 	}
 }
 
-func (p *parsedArchive) markTrustPlanPayments() {
+func (p *parsedArchive) markPostedPlanPayments() {
 	for _, row := range p.held {
+		var plan *decoded
 		switch row.entity {
 		case "payment_plans":
-			if row.planDestination != "trust" {
-				continue
-			}
+			plan = row
 		case "payment_plan_occurrences":
 			if !row.postedOccurrence {
 				continue
 			}
-			var plan *decoded
 			for _, dep := range row.deps {
 				if dep.entity == "payment_plans" {
 					plan = knownDependency(dep.entity, dep.id, p.open, p.held)
 				}
-			}
-			if plan == nil || plan.planDestination != "trust" {
-				continue
 			}
 		default:
 			continue
@@ -590,7 +592,8 @@ func (p *parsedArchive) markTrustPlanPayments() {
 		for _, dep := range row.deps {
 			if dep.entity == "payments" {
 				if payment := knownDependency(dep.entity, dep.id, p.open, p.held); payment != nil {
-					payment.trustPlanPayment = true
+					payment.postedPlanPayment = true
+					payment.trustPlanPayment = payment.trustPlanPayment || (plan != nil && plan.planDestination == "trust")
 				}
 			}
 		}
@@ -2037,6 +2040,10 @@ func originalPaymentTrustEntry(row *decoded, open, held map[string]*decoded) *de
 	return knownDependency("trust_ledger", id, open, held)
 }
 
+func postedPayment(row *decoded) bool {
+	return row.postedPlanPayment || row.paymentStatus == "completed" || row.paymentStatus == "reversed"
+}
+
 func isTrustPayment(row *decoded, open, held map[string]*decoded) bool {
 	if row == nil {
 		return false
@@ -2079,7 +2086,7 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 		}
 	}
 	if row.entity == "payments" && row.trustEntryID == "" && !row.trustEntryWithheld &&
-		(row.trustPlanPayment || row.paymentStatus == "completed" || row.paymentStatus == "reversed") &&
+		postedPayment(row) &&
 		isTrustPayment(row, open, held) {
 		return true
 	}
@@ -2150,13 +2157,13 @@ func markDuplicateBillingTrustEntries(groups ...map[string]*decoded) {
 	first := make(map[string]*decoded)
 	for _, group := range groups {
 		for _, payment := range group {
-			postedPayment := payment.entity == "payments" && (payment.paymentStatus == "completed" || payment.paymentStatus == "reversed")
+			postedCharge := payment.entity == "payments" && postedPayment(payment)
 			postedRefund := payment.entity == "payment_refunds" && payment.refundStatus == "completed"
-			if !postedPayment && !postedRefund {
+			if !postedCharge && !postedRefund {
 				continue
 			}
 			originalID := payment.trustEntryID
-			if postedPayment && originalID == "" && payment.reversalEntryID != "" {
+			if postedCharge && originalID == "" && payment.reversalEntryID != "" {
 				for _, records := range groups {
 					reversal := records[recordKey("trust_ledger", payment.reversalEntryID)]
 					if reversal != nil {
@@ -2656,7 +2663,7 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		if entry == nil {
 			entry = held[key]
 		}
-		posted := row.trustPlanPayment || row.paymentStatus == "completed" || row.paymentStatus == "reversed"
+		posted := postedPayment(row)
 		if entry != nil && posted && row.paymentDestination == "operating" {
 			if conflictingKnownIDs(row.paymentMethod, "internal_transfer") ||
 				(entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating") {

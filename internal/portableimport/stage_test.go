@@ -2701,7 +2701,7 @@ func TestTrustPlanAndRefundRequireSeparateLedgerReferences(t *testing.T) {
 		recordKey("payments", "payment"):   payment,
 		recordKey("payment_plans", "plan"): {entity: "payment_plans", planDestination: "trust", deps: []depRef{{"payments", "payment"}}},
 	}}
-	archive.markTrustPlanPayments()
+	archive.markPostedPlanPayments()
 	if !absentRequiredRecord(payment, archive.open, archive.held) {
 		t.Fatal("trust down payment accepted without ledger evidence")
 	}
@@ -2769,6 +2769,34 @@ func TestOperatingPlanAllocationRequiresSelectedInvoice(t *testing.T) {
 	archive.requireOperatingPlanInvoices()
 	if !invalidRequiredRelationship(allocation, archive.open, archive.held) {
 		t.Fatal("plan payment could be allocated to an unselected invoice")
+	}
+	allocation.invalidPlanInvoice = false
+	archive.completeness = "partial"
+	archive.held[recordKey("payment_plans", "plan")].matterID = "m1"
+	archive.open[recordKey("invoices", "other")] = &decoded{matterID: "m2"}
+	archive.requireOperatingPlanInvoices()
+	if !invalidRequiredRelationship(allocation, archive.open, archive.held) {
+		t.Fatal("partial archive accepted a plan allocation to another matter")
+	}
+}
+
+func TestPaidOccurrencesEstablishPostedOwnershipEvenWithWithholding(t *testing.T) {
+	first := &decoded{entity: "payments", paymentDestination: "trust", partial: true}
+	second := &decoded{entity: "payments", paymentDestination: "trust", partial: true}
+	archive := parsedArchive{held: map[string]*decoded{
+		recordKey("payments", "first"):  first,
+		recordKey("payments", "second"): second,
+		"first-occurrence":              {entity: "payment_plan_occurrences", postedOccurrence: true, deps: []depRef{{"payments", "first"}}},
+		"second-occurrence":             {entity: "payment_plan_occurrences", postedOccurrence: true, deps: []depRef{{"payments", "second"}}},
+	}}
+	archive.markPostedPlanPayments()
+	if !absentRequiredRecord(first, archive.open, archive.held) {
+		t.Fatal("withheld plan masked a posted trust payment with no ledger entry")
+	}
+	first.trustEntryID, second.trustEntryID = "deposit", "deposit"
+	markDuplicateBillingTrustEntries(archive.open, archive.held)
+	if !first.duplicateBillingTrustEntry || !second.duplicateBillingTrustEntry {
+		t.Fatal("payments without explicit statuses reused one trust deposit")
 	}
 }
 
