@@ -673,6 +673,18 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if err != nil || len(committedParties) != 1 || committedParties[0].Role != "client" {
 			t.Fatalf("independent ledger validation saw a pending party change: %+v, %v", committedParties, err)
 		}
+		renamedContact, err := store.Contact(txCtx, party.ContactID)
+		if err != nil {
+			return err
+		}
+		renamedContact.FullName = "Pending contact name"
+		if err := store.UpdateContact(txCtx, renamedContact); err != nil {
+			return err
+		}
+		portalName, err := svc.ContactDisplayName(ctx, party.ContactID)
+		if err != nil || portalName != "Synthetic client" {
+			t.Fatalf("portal invitation did not use the committed name: %q, %v", portalName, err)
+		}
 		portalEmail, err := svc.PrimaryContactEmail(ctx, party.ContactID)
 		if err != nil || portalEmail != email.Email {
 			t.Fatalf("portal invitation did not use the committed email: %q, %v", portalEmail, err)

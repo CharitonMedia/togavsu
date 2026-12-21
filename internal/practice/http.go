@@ -850,6 +850,10 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	custom := customQuery(r)
+	if ClientOnly(p) && len(custom) != 0 {
+		writeErr(w, domain.Forbidden("Custom-field filters are unavailable to clients."))
+		return
+	}
 	rows, more, err := h.Svc.ListMattersPage(r.Context(), p, MatterQuery{
 		Status: r.URL.Query().Get("status"), Area: domain.ID(r.URL.Query().Get("practice_area_id")), Offset: from, Max: limit,
 		Keep: func(m domain.Matter) bool {

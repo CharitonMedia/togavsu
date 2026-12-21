@@ -45,7 +45,11 @@ func (s *Service) PrimaryContactEmail(ctx context.Context, contact domain.ID) (s
 
 // ContactDisplayName is the contact's full name for a new portal user.
 func (s *Service) ContactDisplayName(ctx context.Context, contact domain.ID) (string, error) {
-	row, err := s.db.Contact(ctx, contact)
+	store, err := s.booksReadStore(ctx)
+	if err != nil {
+		return "", err
+	}
+	row, err := store.Contact(ctx, contact)
 	if err != nil {
 		return "", missing(err, "contact")
 	}

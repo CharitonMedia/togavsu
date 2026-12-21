@@ -1137,6 +1137,11 @@ func TestContractRoutesAndCustomFilter(t *testing.T) {
 	if status != 200 || !strings.Contains(body, "Filtered") || strings.Contains(body, "Plain") {
 		t.Fatalf("filter %d %s", status, body)
 	}
+	client := person(tid(4), domain.RoleClient)
+	status, body = getAPI(t, svc, client, "/api/v1/matters?custom[heir]=niece")
+	if status != http.StatusForbidden {
+		t.Fatalf("client could use a custom-field filter: %d %s", status, body)
+	}
 	contact, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Rita", FamilyName: "Stone"})
 	if err != nil {
 		t.Fatal(err)
