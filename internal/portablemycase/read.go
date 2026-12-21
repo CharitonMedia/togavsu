@@ -167,6 +167,26 @@ type memberSpec struct {
 	kind areaKind
 }
 
+// KnownArea reports whether the backup reader recognizes the source area.
+func KnownArea(area string) bool {
+	for _, member := range backupMembers {
+		if member.spec.area == area {
+			return true
+		}
+	}
+	return false
+}
+
+// MemberDiagnostic identifies actionable diagnostics without a CSV row.
+func MemberDiagnostic(kind string) string {
+	switch kind {
+	case kindBytesAbsent, kindLedgerUnposted, kindMemberUnknown:
+		return kind
+	default:
+		return ""
+	}
+}
+
 type columnMode int
 
 const (

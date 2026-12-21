@@ -271,9 +271,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		}
 	}
 	if parsed.moduleCount > int(0) {
-		if err := parsed.addFinding(lim, Finding{Code: "module_data_excluded"}); err != nil {
-			return parsedArchive{}, err
-		}
+		parsed.addFinding(lim, Finding{Code: "module_data_excluded"})
 	}
 	var declaredTotal uint64
 	for _, entity := range parsed.coverage {
@@ -287,9 +285,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		if !supportedEntity(entity.Entity) {
 			entity.Status = "unsupported"
 			entity.Held = entity.Declared
-			if err := parsed.addFinding(lim, Finding{Code: "unsupported_entity", Entity: entity.Entity}); err != nil {
-				return parsedArchive{}, err
-			}
+			parsed.addFinding(lim, Finding{Code: "unsupported_entity", Entity: entity.Entity})
 			// These records stay held, but their relationships
 			// are part of archive integrity.
 			if !inspectHeldEntity(entity.Entity) {
@@ -329,14 +325,10 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			return parsedArchive{}, err
 		}
 		if row.holdCode != "missing_dependency" && (row.brokenRef || absentRequiredRecord(row, parsed.open, parsed.held)) {
-			if err := parsed.addFinding(lim, Finding{Code: "missing_dependency", Entity: row.entity, SourceID: row.sourceID}); err != nil {
-				return parsedArchive{}, err
-			}
+			parsed.addFinding(lim, Finding{Code: "missing_dependency", Entity: row.entity, SourceID: row.sourceID})
 		}
 		if row.holdCode != "invalid_dependency" && invalidRequiredRelationship(row, parsed.open, parsed.held) {
-			if err := parsed.addFinding(lim, Finding{Code: "invalid_dependency", Entity: row.entity, SourceID: row.sourceID}); err != nil {
-				return parsedArchive{}, err
-			}
+			parsed.addFinding(lim, Finding{Code: "invalid_dependency", Entity: row.entity, SourceID: row.sourceID})
 		}
 	}
 	if err := settle(ctx, parsed.open, parsed.held); err != nil {
@@ -379,9 +371,7 @@ func (p *parsedArchive) checkAllocationReversalCycles(ctx context.Context, lim l
 			}
 			if offset, seen := positions[id]; seen {
 				for _, member := range path[offset:] {
-					if err := p.addFinding(lim, Finding{Code: "invalid_dependency", Entity: "payment_allocations", SourceID: member}); err != nil {
-						return err
-					}
+					p.addFinding(lim, Finding{Code: "invalid_dependency", Entity: "payment_allocations", SourceID: member})
 				}
 				break
 			}
@@ -723,9 +713,7 @@ func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim lim
 			continue
 		}
 		if code := financialReason(ctx, row, p.open, p.held, allocs); code == "reconciliation_mismatch" {
-			if err := p.addFinding(lim, Finding{Code: code, Entity: row.entity, SourceID: row.sourceID}); err != nil {
-				return err
-			}
+			p.addFinding(lim, Finding{Code: code, Entity: row.entity, SourceID: row.sourceID})
 		}
 	}
 	return nil
@@ -734,9 +722,7 @@ func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim lim
 func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, checksums map[string]string, lim limits) error {
 	for id := range p.excludedRenditions {
 		if p.held[recordKey("file_renditions", id)] == nil {
-			if err := p.addFinding(lim, Finding{Code: "missing_dependency", Entity: "file_renditions", SourceID: id}); err != nil {
-				return err
-			}
+			p.addFinding(lim, Finding{Code: "missing_dependency", Entity: "file_renditions", SourceID: id})
 		}
 	}
 	type renditionSlot struct {
@@ -833,9 +819,7 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 	for id := range p.excludedVersions {
 		key := recordKey("file_versions", id)
 		if p.open[key] == nil && p.held[key] == nil {
-			if err := p.addFinding(lim, Finding{Code: "missing_dependency", Entity: "file_versions", SourceID: id}); err != nil {
-				return err
-			}
+			p.addFinding(lim, Finding{Code: "missing_dependency", Entity: "file_versions", SourceID: id})
 		}
 	}
 	latest := p.latestQuarantineMarks()
@@ -859,6 +843,9 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 				continue
 			}
 			if members[path] != nil {
+				if row.holdCode != "" && row.holdCode != "malformed_record" {
+					p.addFinding(lim, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID})
+				}
 				row.holdCode = "malformed_record"
 				row.holdMessage = "the archive contains bytes for a quarantined file version"
 			} else if row.holdCode == "" || row.holdCode == "missing_dependency" && row.member != "" {
@@ -2042,18 +2029,15 @@ func (p *parsedArchive) noteUnreferenced(lim limits, documents map[string]struct
 	}
 	for path := range documents {
 		if _, ok := referenced[path]; !ok {
-			return p.addFinding(lim, Finding{Code: "unreferenced_document"})
+			p.addFinding(lim, Finding{Code: "unreferenced_document"})
+			break
 		}
 	}
 	return nil
 }
 
-func (p *parsedArchive) addFinding(lim limits, finding Finding) error {
-	p.findings = append(p.findings, finding)
-	if len(p.findings) > lim.findings {
-		return fmt.Errorf("portable import finding limit exceeded")
-	}
-	return nil
+func (p *parsedArchive) addFinding(lim limits, finding Finding) {
+	p.findings = appendFindings(p.findings, lim.findings, finding)
 }
 
 func (p *parsedArchive) addProjection(lim limits, n int) error {

@@ -1016,8 +1016,7 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		if portableimport.KnownSourceStream(finding.Entity) {
 			item.Stream = finding.Entity
 		}
-		switch finding.SourceArea {
-		case "contacts", "companies", "matters", "documents", "account_activity", "trust_activity":
+		if portablemycase.KnownArea(finding.SourceArea) {
 			item.Stream = "MyCase " + finding.SourceArea + " CSV"
 			item.Native = true
 		}
@@ -1046,8 +1045,17 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "native_conversion_gap":
 			item.Problem = "Some data from this MyCase row could not be mapped."
 			item.FollowUp = "Check the original row and enter any needed details manually."
-		case "conversion_findings_truncated":
-			item.Problem = "More MyCase anomalies were found than this review can show."
+		case "bytes_absent":
+			item.Problem = "The MyCase backup has document records without the original files."
+			item.FollowUp = "Upload the original files manually if they are needed."
+		case "ledger_not_posted":
+			item.Problem = "This importer did not post the MyCase financial activity."
+			item.FollowUp = "Compare the records with the source ledger before posting them."
+		case "member_unrecognized":
+			item.Problem = "The MyCase backup includes a member this importer does not recognize."
+			item.FollowUp = "Review the backup for data that needs to be imported separately."
+		case "findings_truncated":
+			item.Problem = "More anomalies were found than this review can show."
 			item.FollowUp = "Check the source export for other rows that may need follow-up."
 		case "unsupported_field", "unsupported_entity", "module_data_excluded":
 			item.Problem = "This importer does not map some source data."
@@ -1173,29 +1181,29 @@ func myCaseSourceReview(report portablemycase.Report) portableimport.SourceRevie
 	for _, record := range report.Records {
 		source.Rows[record.CanonicalID] = portableimport.SourceLocation{Area: record.Area, Row: uint64(record.Row)}
 	}
-	seen := make(map[portableimport.SourceLocation]bool)
+	seen := make(map[portableimport.Finding]bool)
 	var noRow int
-	recordGap := func(area string, row int) {
-		if row <= noRow {
+	recordGap := func(area string, row int, code string) {
+		if row > noRow {
+			code = "native_conversion_gap"
+		}
+		if code == "" {
 			return
 		}
-		location := portableimport.SourceLocation{Area: area, Row: uint64(row)}
-		if seen[location] {
-			return
+		finding := portableimport.Finding{Code: code, SourceArea: area, SourceRow: uint64(max(row, noRow))}
+		if !seen[finding] {
+			seen[finding] = true
+			source.Findings = append(source.Findings, finding)
 		}
-		seen[location] = true
-		source.Findings = append(source.Findings, portableimport.Finding{
-			Code: "native_conversion_gap", SourceArea: location.Area, SourceRow: location.Row,
-		})
 	}
 	for _, gap := range report.Gaps {
-		recordGap(gap.Area, gap.Row)
+		recordGap(gap.Area, gap.Row, "")
 	}
 	for _, finding := range report.Findings {
-		recordGap(finding.Area, finding.Row)
+		recordGap(finding.Area, finding.Row, portablemycase.MemberDiagnostic(finding.Kind))
 	}
 	for _, unresolved := range report.Unresolved {
-		recordGap(unresolved.Area, unresolved.Row)
+		recordGap(unresolved.Area, unresolved.Row, "")
 	}
 	return source
 }

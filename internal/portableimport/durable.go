@@ -393,16 +393,7 @@ func (r *Repository) StageConverted(ctx context.Context, scope Scope, archive io
 			finding.SourceArea = location.Area
 		}
 	}
-	remaining := lim.findings - len(preview.Findings)
-	if len(source.Findings) > remaining {
-		var none int
-		if remaining > none {
-			preview.Findings = append(preview.Findings, source.Findings[:remaining-1]...)
-		}
-		preview.Findings = append(preview.Findings, Finding{Code: "conversion_findings_truncated"})
-	} else {
-		preview.Findings = append(preview.Findings, source.Findings...)
-	}
+	preview.Findings = appendFindings(preview.Findings, lim.findings, source.Findings...)
 	stored, err := roundTripPreview(preview)
 	if err != nil {
 		return Preview{}, err
@@ -1125,10 +1116,7 @@ func previewJob(in parsedArchive, lim limits) (Preview, *stagingJob, error) {
 	if err != nil {
 		return Preview{}, nil, err
 	}
-	preview := publicPreview(in, job.records, "inserted")
-	if len(preview.Findings) > lim.findings {
-		return Preview{}, nil, fmt.Errorf("portable import finding limit exceeded")
-	}
+	preview := publicPreview(in, job.records, "inserted", lim.findings)
 	return preview, job, nil
 }
 

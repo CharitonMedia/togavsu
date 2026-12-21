@@ -250,10 +250,7 @@ func (s *Store) apply(ctx context.Context, in parsedArchive, lim limits) (Previe
 		records = job.records
 		disposition = "inserted"
 	}
-	preview := publicPreview(in, records, disposition)
-	if len(preview.Findings) > lim.findings {
-		return Preview{}, fmt.Errorf("portable import finding limit exceeded")
-	}
+	preview := publicPreview(in, records, disposition, lim.findings)
 	if built != nil {
 		if err := ctx.Err(); err != nil {
 			return Preview{}, err
@@ -290,14 +287,31 @@ func newJob(in parsedArchive, lim limits) (*stagingJob, error) {
 	}, nil
 }
 
-func publicPreview(in parsedArchive, records map[string]storedRecord, readyDisposition string) Preview {
-	findings := make([]Finding, 0, len(in.findings)+len(in.held))
+// appendFindings bounds diagnostics independently of record eligibility.
+func appendFindings(existing []Finding, limit int, added ...Finding) []Finding {
+	var none int
+	if limit <= none {
+		return existing
+	}
+	remaining := limit - len(existing)
+	if len(added) <= remaining {
+		return append(existing, added...)
+	}
+	if remaining > none {
+		existing = append(existing, added[:remaining]...)
+	}
+	existing[len(existing)-1] = Finding{Code: "findings_truncated"}
+	return existing
+}
+
+func publicPreview(in parsedArchive, records map[string]storedRecord, readyDisposition string, findingLimit int) Preview {
+	findings := make([]Finding, 0, min(findingLimit, len(in.findings)+len(in.held)))
 	for _, finding := range in.findings {
 		if row := knownDependency(finding.Entity, finding.SourceID, in.open, in.held); row != nil {
 			finding.SourceRow = row.sourceRow
 		}
 		finding.Message = shapeMessage(finding.Code)
-		findings = append(findings, finding)
+		findings = appendFindings(findings, findingLimit, finding)
 	}
 	staged := make([]StagedRecord, 0, len(in.open)+len(in.held))
 	for _, row := range sortedDecoded(in.open) {
@@ -306,7 +320,7 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 	for _, row := range sortedDecoded(in.held) {
 		staged = append(staged, publicRecord(row, "held", []string{in.exportID}))
 		if row.holdCode != "" && row.holdCode != "unsupported_entity" {
-			findings = append(findings, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, SourceRow: row.sourceRow, Message: shapeMessage(row.holdCode)})
+			findings = appendFindings(findings, findingLimit, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, SourceRow: row.sourceRow, Message: shapeMessage(row.holdCode)})
 		}
 	}
 	sort.Slice(staged, func(i, j int) bool { return lessIdentity(staged[i].Identity, staged[j].Identity) })

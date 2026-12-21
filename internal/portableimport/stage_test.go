@@ -1092,11 +1092,16 @@ func TestStageLimits(t *testing.T) {
 		store := NewStore()
 		store.maxFindings = 1
 		raw := buildArchive(t, archiveOptions{
-			streams: map[string]string{"widgets": jsonl(`{"id":"widget-1"}`)},
-			extra:   map[string]string{"modules/sample/data/rows.jsonl": moduleBody},
+			streams: map[string]string{
+				"widgets":  jsonl(`{"id":"widget-1"}`),
+				"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+			},
+			extra: map[string]string{"modules/sample/data/rows.jsonl": moduleBody},
 		})
-		if _, err := stage(t, store, raw); err == nil || !strings.Contains(err.Error(), "finding limit") || jobCount(store) != 0 {
-			t.Fatalf("err %v stored %d", err, jobCount(store))
+		preview := mustStage(t, store, raw)
+		if len(preview.Findings) != 1 || preview.Findings[0].Code != "findings_truncated" ||
+			coverage(t, preview, "contacts").Ready != 1 {
+			t.Fatalf("finding limit changed contact eligibility: %+v", preview)
 		}
 	})
 	t.Run("archive", func(t *testing.T) {
