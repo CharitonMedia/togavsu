@@ -16,11 +16,26 @@ func TestPGPasuSettingsMatrix(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.NoBackground = true })
 	ctx := context.Background()
 	surfaces := []pasu.Surface{pasu.KanbanInbox, pasu.Bots, pasu.Chat}
-	for _, surface := range surfaces {
-		got := f.admin.must(http.StatusOK, "GET", "/api/v1/settings/"+string(surface), nil)
-		if got.json["value"] != "true" || got.json["default"] != "true" || got.json["configured"] != false {
-			t.Fatalf("%s not enabled by default without an override: %s", surface, got.body)
+	checkDefaults := func(missingRows bool) {
+		t.Helper()
+		for _, surface := range surfaces {
+			got := f.admin.must(http.StatusOK, "GET", "/api/v1/settings/"+string(surface), nil)
+			if got.json["value"] != "true" || got.json["default"] != "true" || missingRows && got.json["configured"] != false {
+				t.Fatalf("%s default (missing rows=%v): %s", surface, missingRows, got.body)
+			}
 		}
+	}
+	checkDefaults(false)
+	// An existing firm has settings and other records, but none of the new keys.
+	for _, surface := range surfaces {
+		if _, err := f.app.Pool.ExecContext(ctx, `DELETE FROM core.settings WHERE key = $1`, string(surface)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.restart()
+	checkDefaults(true)
+	if got := f.count(`SELECT count(*) FROM core.practice_areas WHERE id = $1`, f.area); got != 1 {
+		t.Fatalf("reopening the existing firm retained %d practice records; want 1", got)
 	}
 	set := func(surface pasu.Surface, on bool) {
 		t.Helper()
