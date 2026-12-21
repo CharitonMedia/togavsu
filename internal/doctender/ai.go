@@ -765,6 +765,9 @@ func (r *Router) do(req *http.Request, out any) error {
 	}
 	capture, _ := req.Context().Value(categoryWireKey{}).(*categoryWireCapture)
 	if capture != nil {
+		if err := req.Context().Err(); err != nil {
+			return err
+		}
 		capture.attempted = true
 	}
 	resp, err := r.client().Do(req)

@@ -36,9 +36,10 @@ func TestCategorizingAuditAttemptMatrix(t *testing.T) {
 		primaryHTTP, secondaryHTTP, sent int
 		provider                         string
 		failed, fellBack, wantErr        bool
-		validatorOff                     bool
+		validatorOff, canceled           bool
 	}{
 		{name: "primary setup error", preflight: "ai.timeout", primaryHTTP: 200, wantErr: true},
+		{name: "already canceled before transport", primaryHTTP: 200, canceled: true, wantErr: true},
 		{name: "valid answer", primaryHTTP: 200, text: approved, sent: 1, provider: ProviderOpenAI},
 		{name: "rejected answer", primaryHTTP: 200, text: "invalid", sent: 1, provider: ProviderOpenAI, failed: true},
 		{name: "terminal HTTP failure", primaryHTTP: 503, sent: 1, provider: ProviderOpenAI, failed: true, wantErr: true},
@@ -93,7 +94,12 @@ func TestCategorizingAuditAttemptMatrix(t *testing.T) {
 			} else {
 				req.Task = TaskLabeling
 			}
-			_, err := router.Call(context.Background(), req)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.canceled {
+				cancel()
+			}
+			_, err := router.Call(ctx, req)
 			if (err != nil) != tc.wantErr || int(sent.Load()) != tc.sent {
 				t.Fatalf("requests=%d error=%v, wanted requests=%d error=%t", sent.Load(), err, tc.sent, tc.wantErr)
 			}
