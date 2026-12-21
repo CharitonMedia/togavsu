@@ -189,11 +189,11 @@ func (s *Service) CreateReplenishments(ctx context.Context, who domain.Principal
 		if err != nil {
 			return nil, itemErr(i, notFound(err, "matter"))
 		}
-		committed, err := s.committedPractice(ctx)
+		parties, err := s.ledgerParties(ctx, in.MatterID, in.ClientID)
 		if err != nil {
 			return nil, itemErr(i, err)
 		}
-		if !hasMatterParty(committed.Parties(in.MatterID, in.ClientID), in.MatterID, in.ClientID, false) {
+		if !hasMatterParty(parties, in.MatterID, in.ClientID, false) {
 			return nil, itemErr(i, domain.Invalid("client_id", "the client must be a client party on the matter"))
 		}
 		matters[i] = m

@@ -657,6 +657,14 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if err := store.UpdateAddress(txCtx, changedAddress); err != nil {
 			return err
 		}
+		joinedParties, err := store.LedgerParties(txCtx, matter.ID, party.ContactID)
+		if err != nil || len(joinedParties) != 1 || joinedParties[0].Role != "witness" {
+			t.Fatalf("joined ledger validation missed its party change: %+v, %v", joinedParties, err)
+		}
+		committedParties, err := store.LedgerParties(ctx, matter.ID, party.ContactID)
+		if err != nil || len(committedParties) != 1 || committedParties[0].Role != "client" {
+			t.Fatalf("independent ledger validation saw a pending party change: %+v, %v", committedParties, err)
+		}
 		portalEmail, err := svc.PrimaryContactEmail(ctx, party.ContactID)
 		if err != nil || portalEmail != email.Email {
 			t.Fatalf("portal invitation did not use the committed email: %q, %v", portalEmail, err)

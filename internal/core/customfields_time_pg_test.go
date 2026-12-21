@@ -324,6 +324,12 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		t.Fatalf("good batch: module %v, matter %v", got, roomValue())
 	}
 
+	otherField := item("time_entry", one, "01951592-91de-70aa-8296-4c3f7e067cd9", "text")
+	otherField["values"].([]map[string]any)[0]["key"] = "other"
+	if r := bulk(item("time_entry", one, phase, "x"), otherField); r.code != http.StatusCreated || len(mod.writes()) != 3 {
+		t.Fatalf("distinct fields on one record did not use one write: %d %s, writes %v", r.code, r.body, mod.writes())
+	}
+
 	// A module that refuses an item's values rejects the batch and the core's item stays
 	// unwritten (the documented ceiling: the module keeps a value it already accepted).
 	beforeRefusal := len(x.app.Store.Audits())

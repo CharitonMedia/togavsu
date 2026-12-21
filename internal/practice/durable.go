@@ -411,6 +411,33 @@ func (d *Durable) CommittedContactSnapshot(ctx context.Context) (*Memory, error)
 	return snapshot, nil
 }
 
+// LedgerParties sees party changes in the ledger operation's own transaction.
+func (d *Durable) LedgerParties(ctx context.Context, matter, contact domain.ID) ([]domain.MatterParty, error) {
+	if !d.needsDatabaseSnapshot(ctx) {
+		return d.committedClient.Load().Parties(matter, contact), nil
+	}
+	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT body FROM practice_records WHERE kind = 'party'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var parties []domain.MatterParty
+	for rows.Next() {
+		var body []byte
+		if err := rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		var party domain.MatterParty
+		if err := json.Unmarshal(body, &party); err != nil {
+			return nil, err
+		}
+		if party.MatterID == matter && party.ContactID == contact {
+			parties = append(parties, party)
+		}
+	}
+	return parties, rows.Err()
+}
+
 func (d *Durable) isCommittedClientContact(ctx context.Context, contact domain.ID) (bool, error) {
 	var zero int64
 	if d.pendingSnapshots.Load() == zero {

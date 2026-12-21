@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -205,6 +206,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	ctx := r.Context()
 	var core []practice.CustomWrite
 	var forward []int
+	items = slices.Clone(items)
 	type recordKey struct {
 		kind string
 		id   domain.ID
@@ -230,13 +232,16 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 				key := recordKey{kind: it.RecordType, id: id}
 				seen := remoteFields[key]
 				if seen == nil {
-					seen = &forwardedCustomFields{definitions: make(map[domain.ID]bool), keys: make(map[string]bool)}
+					seen = &forwardedCustomFields{first: i, definitions: make(map[domain.ID]bool), keys: make(map[string]bool)}
 					remoteFields[key] = seen
+					forward = append(forward, i)
 				}
 				if err := seen.add(values); err != nil {
 					return nil, rejected(i, err)
 				}
-				forward = append(forward, i)
+				if seen.first != i {
+					items[seen.first].Values = slices.Concat(items[seen.first].Values, it.Values)
+				}
 				continue
 			}
 			t, err = a.Billing.CustomTarget(ctx, p, it.RecordType, it.RecordID)
@@ -312,6 +317,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 }
 
 type forwardedCustomFields struct {
+	first       int
 	definitions map[domain.ID]bool
 	keys        map[string]bool
 }

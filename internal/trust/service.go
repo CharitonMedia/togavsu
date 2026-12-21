@@ -62,6 +62,13 @@ func (s *Service) committedPractice(ctx context.Context) (Practice, error) {
 	return s.practice, nil
 }
 
+func (s *Service) ledgerParties(ctx context.Context, matter, contact domain.ID) ([]domain.MatterParty, error) {
+	if durable, ok := s.practice.(*practice.Durable); ok {
+		return durable.LedgerParties(ctx, matter, contact)
+	}
+	return s.practice.Parties(matter, contact), nil
+}
+
 // Users resolves admins and the responsible attorney for flags and notifications.
 type Users interface {
 	Get(ctx context.Context, id domain.ID) (domain.User, error)

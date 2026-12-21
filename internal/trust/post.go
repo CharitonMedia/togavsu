@@ -239,12 +239,12 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 		return p, notFound(err, "matter")
 	}
 	p.matter = matter
-	committed, err := s.committedPractice(ctx)
+	parties, err := s.ledgerParties(ctx, in.MatterID, in.ClientID)
 	if err != nil {
 		return p, err
 	}
 	anyRole := in.SetAside && in.EntryType == TypeDeposit
-	if !hasMatterParty(committed.Parties(in.MatterID, in.ClientID), in.MatterID, in.ClientID, anyRole) {
+	if !hasMatterParty(parties, in.MatterID, in.ClientID, anyRole) {
 		return p, domain.Invalid("client_id", "the client must be a client party on the matter")
 	}
 	// After the access check, so a caller without the right gets forbidden or not_found,
