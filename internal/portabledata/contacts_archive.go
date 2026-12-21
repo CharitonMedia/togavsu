@@ -20,6 +20,11 @@ func ValidContactText(value string) bool {
 	return !strings.ContainsAny(value, "\r\n\x00") && !strings.Contains(value, "enc:v1:")
 }
 
+// ValidContactName reports whether a portable contact has a usable full name.
+func ValidContactName(value string) bool {
+	return value != "" && strings.TrimSpace(value) == value && utf8.ValidString(value) && ValidContactText(value)
+}
+
 const contactsSchema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
@@ -117,8 +122,11 @@ func WriteContactsArchive(ctx context.Context, output io.Writer, exportID, appVe
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if !utf8.ValidString(contact.ID) || !utf8.ValidString(contact.Kind) || !utf8.ValidString(contact.FullName) {
+			if !utf8.ValidString(contact.ID) || !utf8.ValidString(contact.Kind) {
 				return fmt.Errorf("contact record must be UTF-8")
+			}
+			if !ValidContactName(contact.FullName) {
+				return fmt.Errorf("contact full name is invalid")
 			}
 			if _, exists := seen[contact.ID]; exists || strings.TrimSpace(contact.ID) == "" {
 				return fmt.Errorf("contact has an empty or repeated ID")
