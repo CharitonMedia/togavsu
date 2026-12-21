@@ -1451,6 +1451,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"flag-account","scope":"account","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"account":{"entity":"trust_accounts","id":"trust-1"}}`,
 			`{"id":"flag-missing-account","scope":"account","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"account":{"entity":"trust_accounts","id":"missing"}}`,
 			`{"id":"flag-missing-resolver","scope":"client","status":"resolved","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"client":{"entity":"contacts","id":"c1"},"resolved_by":null}`,
+			`{"id":"flag-other-account","scope":"account","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"account":{"entity":"trust_accounts","id":"trust-held"}}`,
 		),
 		"payment_refunds": jsonl(
 			`{"id":"refund-missing","payment":{"entity":"payments","id":"missing"}}`,
@@ -1504,6 +1505,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-account") ||
 		!hasFinding(preview, "missing_dependency", "trust_flags", "flag-missing-account") ||
 		!hasFinding(preview, "missing_dependency", "trust_flags", "flag-missing-resolver") ||
+		!hasFinding(preview, "invalid_dependency", "trust_flags", "flag-other-account") ||
 		!hasFinding(preview, "missing_dependency", "users", "client-missing-contact") ||
 		!hasFinding(preview, "missing_dependency", "users", "client-no-contact") ||
 		hasFinding(preview, "missing_dependency", "users", "client-withheld-contact") ||
@@ -2021,11 +2023,14 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 
 func TestHeldDocTenderRecordsCheckFileReferences(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-		"doc_tender_results":    jsonl(`{"id":"result","file_version":{"entity":"file_versions","id":"missing-version"}}`),
-		"doc_tender_exceptions": jsonl(`{"id":"exception","file":{"entity":"files","id":"missing-file"}}`),
+		"doc_tender_results":       jsonl(`{"id":"result","file_version":{"entity":"file_versions","id":"missing-version"}}`),
+		"doc_tender_exceptions":    jsonl(`{"id":"exception","file":{"entity":"files","id":"missing-file"}}`),
+		"doc_tender_groups":        jsonl(`{"id":"group"}`),
+		"doc_tender_group_members": jsonl(`{"id":"member","group":{"entity":"doc_tender_groups","id":"group"},"file":{"entity":"files","id":"missing-file"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "doc_tender_results", "result") ||
-		!hasFinding(preview, "missing_dependency", "doc_tender_exceptions", "exception") {
+		!hasFinding(preview, "missing_dependency", "doc_tender_exceptions", "exception") ||
+		!hasFinding(preview, "missing_dependency", "doc_tender_group_members", "member") {
 		t.Fatalf("missing Doc Tender references were ignored: %+v", preview.Findings)
 	}
 }
@@ -2037,17 +2042,23 @@ func TestBillingReferencesRejectOtherMatters(t *testing.T) {
 			`{"id":"m1","title":"First","client":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"m2","title":"Second","client":{"entity":"contacts","id":"c1"}}`,
 		),
-		"invoices":              jsonl(`{"id":"i1","number":"1001","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`),
-		"expenses":              jsonl(`{"id":"expense-2","matter":{"entity":"matters","id":"m2"},"invoice":{"entity":"invoices","id":"i1"}}`),
-		"invoice_lines":         jsonl(`{"id":"line-1","invoice":{"entity":"invoices","id":"i1"},"expense":{"entity":"expenses","id":"expense-2"},"description":"Charge","amount":{"currency":"USD","minor_units":"100"}}`),
-		"time_entries":          jsonl(`{"id":"time-2","matter":{"entity":"matters","id":"m2"},"invoice":{"entity":"invoices","id":"i1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`),
-		"payment_plans":         jsonl(`{"id":"plan-2","matter":{"entity":"matters","id":"m2"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
-		"payment_plan_invoices": jsonl(`{"id":"plan-invoice","plan":{"entity":"payment_plans","id":"plan-2"},"invoice":{"entity":"invoices","id":"i1"}}`),
+		"invoices":                 jsonl(`{"id":"i1","number":"1001","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`),
+		"expenses":                 jsonl(`{"id":"expense-2","matter":{"entity":"matters","id":"m2"},"invoice":{"entity":"invoices","id":"i1"}}`),
+		"invoice_lines":            jsonl(`{"id":"line-1","invoice":{"entity":"invoices","id":"i1"},"expense":{"entity":"expenses","id":"expense-2"},"description":"Charge","amount":{"currency":"USD","minor_units":"100"}}`),
+		"time_entries":             jsonl(`{"id":"time-2","matter":{"entity":"matters","id":"m2"},"invoice":{"entity":"invoices","id":"i1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`),
+		"payment_plans":            jsonl(`{"id":"plan-2","matter":{"entity":"matters","id":"m2"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
+		"payment_plan_invoices":    jsonl(`{"id":"plan-invoice","plan":{"entity":"payment_plans","id":"plan-2"},"invoice":{"entity":"invoices","id":"i1"}}`),
+		"files":                    jsonl(`{"id":"other-file","name":"Receipt","matter":{"entity":"matters","id":"m2"}}`),
+		"fee_agreements":           jsonl(`{"id":"agreement","matter":{"entity":"matters","id":"m1"},"signed_file":{"entity":"files","id":"other-file"}}`),
+		"payments":                 jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"amount":{"currency":"USD","minor_units":"100"}}`),
+		"payment_plan_occurrences": jsonl(`{"id":"occurrence","status":"paid","plan":{"entity":"payment_plans","id":"plan-2"},"payment":{"entity":"payments","id":"payment-1"}}`),
 	}}))
 	if !hasFinding(preview, "invalid_dependency", "invoice_lines", "line-1") ||
 		!hasFinding(preview, "invalid_dependency", "expenses", "expense-2") ||
 		!hasFinding(preview, "invalid_dependency", "time_entries", "time-2") ||
-		!hasFinding(preview, "invalid_dependency", "payment_plan_invoices", "plan-invoice") {
+		!hasFinding(preview, "invalid_dependency", "payment_plan_invoices", "plan-invoice") ||
+		!hasFinding(preview, "invalid_dependency", "payment_plan_occurrences", "occurrence") ||
+		!hasFinding(preview, "invalid_dependency", "fee_agreements", "agreement") {
 		t.Fatalf("cross-matter references were not detected: %+v", preview.Findings)
 	}
 }

@@ -169,7 +169,7 @@ func inspectHeldEntity(entity string) bool {
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
-		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_tender_results", "doc_tender_exceptions":
+		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_tender_results", "doc_tender_exceptions", "doc_tender_groups", "doc_tender_group_members":
 		return true
 	default:
 		return false
@@ -823,6 +823,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["file_version"]) {
 			required["file_version"] = "file_versions"
 		}
+	case "doc_tender_group_members":
+		required["group"], required["file"] = "doc_tender_groups", "files"
+	case "doc_tender_groups":
+		if presentDocumentRef(fields["matter"]) {
+			required["matter"] = "matters"
+		}
 	case "trust_evergreen":
 		required["matter"] = "matters"
 	case "matters":
@@ -1104,6 +1110,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") ||
 			(row.entity == "trust_reconciliation_signoffs" && (name == "report_file" || name == "report_version")) ||
 			row.entity == "file_quarantine_marks" || row.entity == "doc_tender_results" || row.entity == "doc_tender_exceptions" ||
+			(row.entity == "doc_tender_group_members" && name == "file") ||
 			(row.entity == "file_renditions" && name == "made_by") {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical)
@@ -1199,8 +1206,25 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if name == "matter" && len(deps) != 0 {
 			switch row.entity {
-			case "time_entries", "expenses", "payment_plans":
+			case "time_entries", "expenses", "fee_agreements", "files", "payment_plans", "trust_flags":
 				row.matterID = deps[0].id
+			}
+		}
+		if len(deps) != 0 {
+			switch row.entity {
+			case "payment_plans":
+				if name == "payer_contact" {
+					row.clientID = deps[0].id
+				}
+			case "trust_flags":
+				switch name {
+				case "account":
+					row.accountID = deps[0].id
+				case "client":
+					row.clientID = deps[0].id
+				case "trust_entry":
+					row.trustEntryID = deps[0].id
+				}
 			}
 		}
 		if row.entity == "invoice_lines" && name == "invoice" && len(deps) != 0 {
@@ -1532,26 +1556,35 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		return false
 	}
-	if row.entity == "time_entries" || row.entity == "expenses" {
+	if row.entity == "time_entries" || row.entity == "expenses" || row.entity == "fee_agreements" {
 		for _, dep := range row.deps {
-			if dep.entity == "invoices" {
-				invoice := knownDependency(dep.entity, dep.id, open, held)
-				return invoice != nil && conflictingKnownIDs(row.matterID, invoice.matterID)
+			if dep.entity == "invoices" || dep.entity == "files" {
+				target := knownDependency(dep.entity, dep.id, open, held)
+				if target != nil && conflictingKnownIDs(row.matterID, target.matterID) {
+					return true
+				}
 			}
 		}
 		return false
 	}
-	if row.entity == "payment_plan_invoices" {
-		var plan, invoice *decoded
+	if row.entity == "payment_plan_invoices" || row.entity == "payment_plan_occurrences" {
+		var plan, target *decoded
 		for _, dep := range row.deps {
 			switch dep.entity {
 			case "payment_plans":
 				plan = knownDependency(dep.entity, dep.id, open, held)
-			case "invoices":
-				invoice = knownDependency(dep.entity, dep.id, open, held)
+			case "invoices", "payments":
+				target = knownDependency(dep.entity, dep.id, open, held)
 			}
 		}
-		return plan != nil && invoice != nil && conflictingKnownIDs(plan.matterID, invoice.matterID)
+		return plan != nil && target != nil && (conflictingKnownIDs(plan.matterID, target.matterID) ||
+			conflictingKnownIDs(plan.clientID, target.clientID))
+	}
+	if row.entity == "trust_flags" {
+		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
+		return entry != nil && (conflictingKnownIDs(row.accountID, entry.accountID) ||
+			conflictingKnownIDs(row.clientID, entry.clientID) ||
+			conflictingKnownIDs(row.matterID, entry.matterID))
 	}
 	if row.entity == "invoice_lines" {
 		invoice := knownDependency("invoices", row.invoiceID, open, held)
