@@ -193,6 +193,13 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case name or practice area differs from the linked matter. Verify the destination and upload these files manually if needed."})
 					continue
 				}
+				billing, billingKnown := myCaseBillingType(c.BillingType)
+				if c.BillingType != nil && billingKnown && billing != view.Matter.BillingType ||
+					c.Closed && view.Matter.Status != practice.StatusClosed {
+					mappings[c.ID] = domain.ID("")
+					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The source billing type or closed status differs from the linked matter. Verify the destination before filing these documents."})
+					continue
+				}
 				result.MattersReused++
 				continue
 			}
