@@ -262,10 +262,21 @@ def option(name):
 
 try:
     if args[:1] == ['api']:
-        parts = args[1].split('/')
-        if len(parts) != 5 or parts[0] != 'repos' or parts[3] != 'tarball':
-            raise ValueError('only repo tarballs are supported')
-        sys.stdout.buffer.write((root / 'sources' / parts[1] / parts[2] / (parts[4] + '.tar.gz')).read_bytes())
+        parts = args[1].split('/', 4)
+        if len(parts) != 5 or parts[0] != 'repos':
+            raise ValueError('unexpected API route')
+        repo = root / 'sources' / parts[1] / parts[2]
+        if parts[3] == 'tarball':
+            sys.stdout.buffer.write((repo / (parts[4] + '.tar.gz')).read_bytes())
+        elif parts[3] == 'commits':
+            print((repo / (parts[4] + '.commit.json')).read_text())
+        elif parts[3] == 'contents' and parts[4].startswith('deploy/release?ref='):
+            revision = parts[4].split('=', 1)[1]
+            if len(revision) != 40 or any(x not in '0123456789abcdef' for x in revision):
+                raise ValueError('unexpected release tree revision')
+            print((repo / (revision + '.release-tree.json')).read_text())
+        else:
+            raise ValueError('unexpected API route')
     elif args[0] == 'release':
         operation, tag = args[1:3]
         directory = root / 'assets' / option('--repo') / tag

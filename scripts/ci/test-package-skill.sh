@@ -40,6 +40,23 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
 PY
 done
 echo "PASS package-skill: tag and commit archives contain only the committed skill tree with the required prefix"
+# Even an older publisher invoking the target revision's packager must refuse
+# a held revision, while an older unheld tag remains independently packageable.
+mkdir -p deploy/release
+printf 'hold\n' > deploy/release/LICENSE-DISTRIBUTION-HOLD
+git add deploy/release/LICENSE-DISTRIBUTION-HOLD
+git -c user.name=Codex -c user.email=codex@agents.nemolegal.internal commit -qm 'Held revision fixture'
+git tag held
+for ref in HEAD held; do
+  if sh "$script" "$ref" "$work/held.zip" > "$work/hold.log" 2>&1; then
+    fail "accepted held revision $ref"
+  fi
+  grep -Fq 'binary distribution license hold' "$work/hold.log" || fail 'missing hold message'
+  [[ ! -e $work/held.zip ]] || fail 'held revision created an archive'
+done
+sh "$script" "$revision" "$work/unheld.zip"
+git rm -q deploy/release/LICENSE-DISTRIBUTION-HOLD
+echo "PASS package-skill: target-revision hold refuses publication without affecting earlier unheld tags"
 git rm -qf skills/togavsu-setup/SKILL.md
 git -c user.name=Codex -c user.email=codex@agents.nemolegal.internal commit -qm 'Missing SKILL.md fixture'
 for ref in HEAD nonexistent-ref; do

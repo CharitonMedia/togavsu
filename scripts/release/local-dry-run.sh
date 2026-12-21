@@ -75,10 +75,16 @@ release_write_local_gh "$GH"
 tag=v0.0.0-alpha.1.rc.1
 revision=$(git -C "$release_root" rev-parse HEAD)
 mkdir -p "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag"
+# Offline fixtures for the loopback-only mock GitHub service.
+mkdir -p "$LOCAL_RELEASES_DIR/sources/$ORG/togavsu"
+jq -n --arg sha "$revision" '{sha:$sha}' > "$LOCAL_RELEASES_DIR/sources/$ORG/togavsu/$tag.commit.json"
+printf '[{"name":"cosign.pub"}]\n' > "$LOCAL_RELEASES_DIR/sources/$ORG/togavsu/$revision.release-tree.json"
 unset TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK
 if [[ -d $release_root/skills/togavsu-setup ]]; then
-  (cd "$release_root" && bash scripts/release/package-skill.sh "$revision" \
-    "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/togavsu-setup-skill.zip")
+  # This isolated rehearsal uses throwaway keys, a loopback registry and
+  # local release assets; it is not a publication path.
+  git -C "$release_root" archive --format=zip --prefix=togavsu-setup/ \
+    "$revision:skills/togavsu-setup" > "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/togavsu-setup-skill.zip"
 else
   export TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK=1
   echo "SKIP packaging setup skill: local worktree has no skills/togavsu-setup tree"
@@ -86,7 +92,7 @@ fi
 printf '[]\n' > "$work/core-images.json"
 build_push() { # image, tag, context, dockerfile
   local name=$1 image_tag=$2 context=$3 dockerfile=$4 digest
-  "$docker" build --platform linux/amd64 --build-arg "TOGAVSU_VERSION=${image_tag#v}" \
+  "$docker" build --platform linux/amd64 --build-arg "TOGAVSU_LOCAL_TEST_VERSION=${image_tag#v}" \
     -f "$context/$dockerfile" -t "$REGISTRY/$name:$image_tag" "$context" >&2
   "$docker" push "$REGISTRY/$name:$image_tag" >&2
   # Read the registry's manifest digest, never the Docker config/image ID.

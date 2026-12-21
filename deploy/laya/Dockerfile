@@ -17,6 +17,7 @@ RUN useradd --uid 65532 --no-create-home --shell /usr/sbin/nologin laya \
 # model.sha256 is written by stage-model.sh; when it is there the build checks every
 # staged file against it, so a damaged or swapped weight file stops the build.
 COPY server.py train.py question.json model.sha256* /opt/laya/
+COPY LICENSE NOTICE /usr/share/licenses/togavsu/
 COPY model/ /opt/laya/model/
 RUN if [ -f /opt/laya/model.sha256 ]; then cd /opt/laya/model && sha256sum -c --quiet /opt/laya/model.sha256; fi
 

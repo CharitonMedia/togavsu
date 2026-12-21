@@ -143,6 +143,10 @@ def write(repo, tag, images, extra):
     record = dict(tag=tag, revision=revision, signed=False, transparency_log=False, images=images, **extra)
     (directory / 'digests.json').write_text(json.dumps(record))
 write(org + '/togavsu', tag, [image('togavsu-core'), image('togavsu-supervisor'), image('togavsu-laya')], {})
+core_tree = work / 'releases/sources' / org / 'togavsu'
+core_tree.mkdir(parents=True)
+(core_tree / (tag + '.commit.json')).write_text(json.dumps({'sha': revision}))
+(core_tree / (revision + '.release-tree.json')).write_text('[{"name":"cosign.pub"}]')
 with zipfile.ZipFile(work / 'releases/assets' / org / 'togavsu' / tag / 'togavsu-setup-skill.zip', 'w') as archive:
     archive.writestr('togavsu-setup/SKILL.md', '# Setup fixture\n')
 install_compose = 'services:\n  caddy:\n    volumes:\n      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro\n      - caddy-data:/data\n'
@@ -232,6 +236,30 @@ expect_refusal 'unexpected release images' bash "$signer" "$tag" "$test_work/tag
 cp "$test_work/core-digests.good" "$core_digests"
 [[ ! -f $FAKE_STATE/cosign.log ]] || fail 'signed before validating the core image record'
 echo "PASS core digest record must name togavsu-core, togavsu-supervisor and togavsu-laya, refused before signing"
+
+# These markers model an already verified core, so the signer may not rely
+# on a later attach-signature job to enforce the selected revision's hold.
+while read -r ref; do
+  sum=$(printf '%s' "$ref" | sha256sum)
+  touch "$FAKE_STATE/verified-${sum%% *}"
+done < <(jq -r '.images[].ref' "$core_digests")
+core_tree="$LOCAL_RELEASES_DIR/sources/$ORG/togavsu/$(jq -r .revision "$core_digests").release-tree.json"
+cp "$core_tree" "$test_work/release-tree.good"
+printf '[{"name":"LICENSE-DISTRIBUTION-HOLD"}]\n' > "$core_tree"
+rm -f "$FAKE_STATE/togavsu-module.log"
+: > "$LOCAL_RELEASE_LOG"
+expect_refusal 'distribution hold' bash "$signer" "$tag" "$test_work/tags"
+[[ ! -f $FAKE_STATE/cosign.log && ! -f $FAKE_STATE/togavsu-module.log ]] || fail 'used signing tools for a held tag'
+! grep -Eq '"upload"|"workflow"' "$LOCAL_RELEASE_LOG" || fail 'dispatched or uploaded for a held tag'
+rm -f "$FAKE_STATE"/verified-*
+cp "$test_work/release-tree.good" "$core_tree"
+jq '.revision = "0000000000000000000000000000000000000000"' "$test_work/core-digests.good" > "$core_digests"
+expect_refusal 'core digest record does not match' bash "$signer" "$tag" "$test_work/tags"
+printf '\n' >> "$core_digests"
+cat "$test_work/core-digests.good" >> "$core_digests"
+expect_refusal 'core digest record does not match' bash "$signer" "$tag" "$test_work/tags"
+cp "$test_work/core-digests.good" "$core_digests"
+echo "PASS held tag with verified images and wrong/concatenated revision records refused before signing"
 
 # REL-01: the release workflow fetches the Laya model files from the laya-model-v4 draft
 # release (asset names are model-folder paths with / written as __) and checks each

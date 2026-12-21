@@ -1,6 +1,6 @@
 # Togavsu
 
-Togavsu is source-available practice management software for solo and small law firms. Your firm runs its own copy with Docker, and the data stays in your own Postgres database. The website is [togavsu.com](https://togavsu.com).
+Togavsu is open-source practice management software for solo and small law firms. Your firm runs its own copy with Docker, and the data stays in your own Postgres database. The website is [togavsu.com](https://togavsu.com).
 
 ![Attorney Home screen in the Togavsu public demo, at a sample law firm with made-up clients](docs/images/attorney-home.webp)
 
@@ -66,9 +66,9 @@ To install a module once a signed release is listed:
 2. Open Administrative > Modules and marketplace. Under **Install from a file**, pick the file and click **Install**.
 3. Approve each permission it asks for, then click **Save decisions**. A required permission you decline cancels the install.
 
-## Chariton Media licenses hosting at $500 a year plus $2 a seat a month
+## Apache-2.0: free to self-host or host commercially
 
-Each install serves one firm. Anyone who hosts Togavsu for pay, or serves it to a firm other than their own, needs that license. There's no warranty. [LICENSE-SUMMARY.md](LICENSE-SUMMARY.md) explains [LICENSE](LICENSE) in plain English.
+The original core and public module SDK are licensed under Apache-2.0. Each install serves one firm. There is no software license fee for commercial hosting. Independent modules and third-party components retain their own terms. Optional managed hosting and support are separate services. [LICENSE-SUMMARY.md](LICENSE-SUMMARY.md) explains [LICENSE](LICENSE).
 
 ## Report a bug
 

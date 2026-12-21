@@ -1,7 +1,12 @@
 # Supervisor image. The product core image is deploy/core.Dockerfile. cmd/core
 # accepts bootstrap configuration and does not start HTTP or migrations.
 
-FROM golang:1.27-bookworm AS supervisor-build
+FROM golang:1.27-bookworm AS distribution-check
+ARG TOGAVSU_VERSION=dev
+RUN --mount=type=bind,source=deploy/release,target=/release \
+    if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi
+
+FROM distribution-check AS supervisor-build
 WORKDIR /src
 COPY cmd/supervisor ./cmd/supervisor
 COPY internal/supervisor ./internal/supervisor
@@ -55,5 +60,7 @@ RUN chmod 644 /usr/share/togavsu/cosign.pub
 RUN install -d -o 65532 -g 65532 -m 0770 /var/lib/togavsu-mail \
     && test "$(stat -c '%u:%g %a' /var/lib/togavsu-mail)" = "65532:65532 770"
 COPY --from=supervisor-build /out/supervisor /usr/local/bin/supervisor
+COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
+COPY --from=supervisor-build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
 ENTRYPOINT ["/usr/local/bin/supervisor"]
 CMD ["serve"]
