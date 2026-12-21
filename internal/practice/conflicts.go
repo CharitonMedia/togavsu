@@ -225,7 +225,7 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 		}
 		if s.noGo != nil {
 			if store, ok := s.db.(*Durable); ok {
-				release, err := store.reserveNoGo(ctx)
+				release, err := store.reserveNoGo(ctx, hitID)
 				if err != nil {
 					return Hit{}, err
 				}
@@ -262,6 +262,9 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (_ Hit, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
+	if store, ok := s.db.(*Durable); ok && decision != DecisionNoGo && store.noGoHit == hitID && !hitID.IsZero() {
+		return Hit{}, pendingWriteConflict()
+	}
 	switch decision {
 	case DecisionClear, DecisionEscalate, DecisionNoGo:
 	default:

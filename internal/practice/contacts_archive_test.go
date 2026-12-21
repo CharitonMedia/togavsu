@@ -688,9 +688,12 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 		t.Fatal(err)
 	}
 	items[0].Values = []CustomInput{{DefinitionID: field.ID, Value: "accepted"}}
-	releaseNoGo, err := store.reserveNoGo(ctx)
+	releaseNoGo, err := store.reserveNoGo(ctx, tid(98))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := svc.decideConflict(ctx, admin, tid(98), DecisionClear, "competing decision"); !isCode(err, domain.CodeConflict) {
+		t.Errorf("competing conflict decision admitted during No-Go: %v", err)
 	}
 	if err := audit.WithTx(ctx, pool, func(txCtx context.Context) error {
 		_, err := svc.CreateContact(txCtx, admin, ContactInput{Kind: KindPerson, FullName: "Joined contact"})
@@ -705,7 +708,7 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 	})
 	releaseNoGo()
 	unitCtx, done := store.Begin(ctx)
-	_, nestedErr := store.reserveNoGo(unitCtx)
+	_, nestedErr := store.reserveNoGo(unitCtx, tid(98))
 	if err := done(nestedErr); !errors.Is(err, ErrTransactionOpen) {
 		t.Errorf("nested No-Go returned %v, want transaction already open", err)
 	}
@@ -714,7 +717,7 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 		t.Fatalf("mixed batch during No-Go forwarded = %t, error %v", forwarded, err)
 	}
 	err = svc.SetRecordsCustomWithForwarding(ctx, admin, items, func(context.Context) error {
-		release, err := store.reserveNoGo(ctx)
+		release, err := store.reserveNoGo(ctx, tid(98))
 		if err == nil {
 			release()
 			t.Fatal("No-Go was admitted while mixed forwarding was in progress")

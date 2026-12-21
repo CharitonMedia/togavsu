@@ -249,6 +249,10 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 
 // CountMatters counts the matters ListMatters would return, without building their views.
 func (s *Service) CountMatters(ctx context.Context, p domain.Principal, status string, area domain.ID) (int, error) {
+	if clientMatterOnly(p) {
+		rows, _, err := s.ListMattersPage(ctx, p, MatterQuery{Status: status, Area: area, Bare: true})
+		return len(rows), err
+	}
 	ctx = withSettingsMemo(ctx)
 	if err := s.gateMatterList(ctx, p); err != nil {
 		return 0, err

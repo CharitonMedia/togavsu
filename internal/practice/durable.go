@@ -47,6 +47,7 @@ type Durable struct {
 	pendingSnapshots atomic.Int64
 	mixedCustomBatch *mixedCustomReservation
 	noGoInFlight     int
+	noGoHit          domain.ID
 	// project mirrors referenced rows into their section 5 tables (project.go).
 	project bool
 }
@@ -782,7 +783,7 @@ func (d *Durable) reserveMixedCustomBatch(ctx context.Context, items []CustomWri
 
 // No-Go must be able to finish its sealing hook after refunding and notifying
 // the client. It and mixed-batch forwarding cannot hold admission together.
-func (d *Durable) reserveNoGo(ctx context.Context) (func(), error) {
+func (d *Durable) reserveNoGo(ctx context.Context, hit domain.ID) (func(), error) {
 	if d.unitOf(ctx) != nil || audit.Tx(ctx, d.db) != nil {
 		return nil, ErrTransactionOpen
 	}
@@ -792,9 +793,11 @@ func (d *Durable) reserveNoGo(ctx context.Context) (func(), error) {
 		return nil, pendingWriteConflict()
 	}
 	d.noGoInFlight++
+	d.noGoHit = hit
 	return func() {
 		d.wmu.Lock()
 		d.noGoInFlight--
+		d.noGoHit = ""
 		d.wmu.Unlock()
 	}, nil
 }

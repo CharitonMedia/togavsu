@@ -660,6 +660,10 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if _, err := svc.GetMatter(txCtx, client, matter.ID); !isCode(err, domain.CodeNotFound) {
 			t.Fatalf("joined revocation not enforced by GetMatter: %v", err)
 		}
+		pickers, err := svc.PickerMatters(ctx, client)
+		if err != nil || len(pickers.Readable.Choices) != 1 || pickers.Readable.Choices[0].Label != matterLabel(matter) {
+			t.Fatalf("picker did not use the committed matter label: %+v, %v", pickers, err)
+		}
 		changedAddress := address
 		changedAddress.Line1 = "Pending address"
 		if err := store.UpdateAddress(txCtx, changedAddress); err != nil {
