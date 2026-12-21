@@ -108,6 +108,32 @@ func (s *Service) BooksContact(ctx context.Context, id domain.ID) (BooksContact,
 	if err != nil {
 		return BooksContact{}, err
 	}
+	return s.projectBooksContact(ctx, store, id)
+}
+
+// BooksContactAndClientStatus binds the client-party check to the displayed fields.
+func (s *Service) BooksContactAndClientStatus(ctx context.Context, id domain.ID) (BooksContact, bool, error) {
+	store := s.db
+	if durable, ok := store.(*Durable); ok {
+		snapshot, err := durable.loadCommittedContactSnapshot(ctx)
+		if err != nil {
+			return BooksContact{}, false, err
+		}
+		store = snapshot
+	}
+	out, err := s.projectBooksContact(ctx, store, id)
+	if err != nil {
+		return BooksContact{}, false, err
+	}
+	for _, party := range store.Parties("", id) {
+		if party.Role == "client" {
+			return out, true, nil
+		}
+	}
+	return out, false, nil
+}
+
+func (s *Service) projectBooksContact(ctx context.Context, store Store, id domain.ID) (BooksContact, error) {
 	row, err := store.Contact(ctx, id)
 	if err != nil {
 		return BooksContact{}, missing(err, "contact")

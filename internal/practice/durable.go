@@ -388,6 +388,10 @@ func (d *Durable) CommittedContactSnapshot(ctx context.Context) (*Memory, error)
 	if d.pendingSnapshots.Load() == zero {
 		return d.committedClient.Load(), nil
 	}
+	return d.loadCommittedContactSnapshot(ctx)
+}
+
+func (d *Durable) loadCommittedContactSnapshot(ctx context.Context) (*Memory, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT kind,id,body FROM practice_records
 		WHERE kind IN ('matter','party','contact','email','address','phone')`)
 	if err != nil {
@@ -416,7 +420,20 @@ func (d *Durable) LedgerParties(ctx context.Context, matter, contact domain.ID) 
 	if !d.needsDatabaseSnapshot(ctx) {
 		return d.committedClient.Load().Parties(matter, contact), nil
 	}
-	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT body FROM practice_records WHERE kind = 'party'`)
+	return queryLedgerParties(ctx, audit.Conn(ctx, d.db), matter, contact)
+}
+
+// CommittedParties validates operations that can have external effects.
+func (d *Durable) CommittedParties(ctx context.Context, matter, contact domain.ID) ([]domain.MatterParty, error) {
+	var zero int64
+	if d.pendingSnapshots.Load() == zero {
+		return d.committedClient.Load().Parties(matter, contact), nil
+	}
+	return queryLedgerParties(ctx, d.db, matter, contact)
+}
+
+func queryLedgerParties(ctx context.Context, conn audit.Querier, matter, contact domain.ID) ([]domain.MatterParty, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT body FROM practice_records WHERE kind = 'party'`)
 	if err != nil {
 		return nil, err
 	}

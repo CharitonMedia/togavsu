@@ -197,6 +197,20 @@ func (s *Service) ListParties(ctx context.Context, p domain.Principal, matter do
 	return out, nil
 }
 
+// SMSParties checks the matter gate before returning committed party associations.
+func (s *Service) SMSParties(ctx context.Context, p domain.Principal, matter domain.ID, contacts ...domain.ID) ([]domain.MatterParty, error) {
+	if matter.IsZero() || len(contacts) != 1 || contacts[0].IsZero() {
+		return nil, domain.NotFound("matter party")
+	}
+	if err := s.gateMatterShared(ctx, p, matter, domain.ActionRead, false); err != nil {
+		return nil, err
+	}
+	if store, ok := s.db.(*Durable); ok {
+		return store.CommittedParties(ctx, matter, contacts[0])
+	}
+	return s.db.Parties(matter, contacts[0]), nil
+}
+
 func (s *Service) GetParty(ctx context.Context, p domain.Principal, id domain.ID) (domain.MatterParty, error) {
 	row, err := s.db.Party(ctx, id)
 	if err != nil {

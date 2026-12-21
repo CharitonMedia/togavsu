@@ -1282,7 +1282,11 @@ func (s *Service) recordChargePaid(ctx context.Context, c AutopayCharge, in paid
 		// due until the transaction that applies it clears it (finishApplications). Money
 		// collected for a payer who is no longer a client on the matter was deposited set
 		// aside (autopayDeposit) and is applied to nothing; staff decide.
-		lost = !s.autopayPayerStands(ap)
+		stands, err := s.autopayPayerStands(t.ctx, ap)
+		if err != nil {
+			return err
+		}
+		lost = !stands
 		row.ApplyPending = !lost && !changed && s.setting(t.ctx, "payments.autopay_apply_to_invoice") == "true"
 		if changed {
 			// The money is in trust once, applied to nothing; staff check it and decide.
@@ -1664,8 +1668,12 @@ func (s *Service) autopayDeposit(t *txn, ap InvoiceAutopay, in paidCharge) (Paym
 			return Payment{}, err
 		}
 	}
+	stands, err := s.autopayPayerStands(t.ctx, ap)
+	if err != nil {
+		return Payment{}, err
+	}
 	prior := t.aside
-	if !s.autopayPayerStands(ap) {
+	if !stands {
 		t.aside = pay.ID
 	}
 	err = s.insertPayment(t, &pay)

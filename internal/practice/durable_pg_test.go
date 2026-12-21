@@ -617,6 +617,14 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if err := svc.AssertReadableClientParty(ctx, staff, party.ContactID); !isCode(err, domain.CodeNotFound) {
 			t.Fatalf("portal invitation used a pending party: %v", err)
 		}
+		parties, err := svc.SMSParties(txCtx, staff, matter.ID, party.ContactID)
+		if err != nil || len(parties) != 0 {
+			t.Fatalf("SMS used a pending party: %+v, %v", parties, err)
+		}
+		projection, isClient, err := svc.BooksContactAndClientStatus(txCtx, party.ContactID)
+		if err != nil || isClient || projection.Email != email.Email {
+			t.Fatalf("books used a pending grant or email: %+v, %t, %v", projection, isClient, err)
+		}
 		outside, err := store.clientMatterAccess(ctx, party.ContactID, "", 30, time.Now())
 		if err != nil || outside[matter.ID] {
 			t.Fatalf("open grant was visible outside the transaction: %v, %v", outside, err)

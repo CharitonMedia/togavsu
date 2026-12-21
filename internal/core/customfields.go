@@ -116,6 +116,9 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 				return nil, err
 			}
 			if replaced != "" {
+				if p.ModuleID != "" && p.ModuleID != replaced {
+					return nil, domain.Forbidden("The delegated viewer context belongs to another module.")
+				}
 				return a.reserveCustomModuleBatch(r.Context(), p, key, raw, func() (any, error) {
 					return a.writeCustomBatch(r, p, body.Items, replaced, nil)
 				})

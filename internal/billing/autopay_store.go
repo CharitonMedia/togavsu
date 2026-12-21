@@ -191,7 +191,11 @@ func (s *Service) matterAutopay(ctx context.Context, matter domain.ID) (*Invoice
 		return nil, err
 	}
 	for i := range rows {
-		if s.autopayPayerStands(rows[i]) {
+		stands, err := s.autopayPayerStands(ctx, rows[i])
+		if err != nil {
+			return nil, err
+		}
+		if stands {
 			return &rows[i], nil
 		}
 	}
@@ -202,8 +206,22 @@ func (s *Service) matterAutopay(ctx context.Context, matter domain.ID) (*Invoice
 // matter. Only then may a new charge be scheduled on it. Money a processor already
 // collected for a payer who lost that standing is still recorded, set aside
 // (autopayDeposit).
-func (s *Service) autopayPayerStands(a InvoiceAutopay) bool {
-	return s.isClient(a.MatterID, a.ContactID)
+func (s *Service) autopayPayerStands(ctx context.Context, a InvoiceAutopay) (bool, error) {
+	if committed, ok := s.d.Practice.(interface {
+		CommittedParties(context.Context, domain.ID, domain.ID) ([]domain.MatterParty, error)
+	}); ok {
+		parties, err := committed.CommittedParties(ctx, a.MatterID, a.ContactID)
+		if err != nil {
+			return false, err
+		}
+		for _, party := range parties {
+			if party.Role == "client" {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	return s.isClient(a.MatterID, a.ContactID), nil
 }
 
 func (s *Service) chargeRow(ctx context.Context, id domain.ID, lock bool) (*AutopayCharge, error) {
