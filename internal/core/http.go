@@ -73,6 +73,7 @@ func (a *App) routes() {
 	a.eventRoutes(m)
 	a.fileShareRoutes(m)
 	a.aiProviderRoutes(m)
+	a.pasuInferenceRoutes(m)
 	a.emailChangeRoutes(m)
 	m.HandleFunc("POST /api/v1/custom-field-values:bulk", a.bulkCustomFields)
 	m.HandleFunc("POST /mcp", a.mcp)

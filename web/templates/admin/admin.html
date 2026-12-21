@@ -30,7 +30,7 @@
 {{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules") (eq .Tab "migration"))}}<p class="hint">This tab has no settings.</p>
 {{end}}
 
-{{if eq .Tab "ai"}}{{template "admin-grid" .Grid}}{{end}}
+{{if eq .Tab "ai"}}{{template "admin-grid" .Grid}}{{if not .DemoUnavailable}}{{template "pasu-inference-panel" .}}{{end}}{{end}}
 </div>
 </div>
 {{end}}{{template "shell-bottom" .}}{{end}}
