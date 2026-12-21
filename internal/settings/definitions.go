@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
 )
 
 var fonts = []string{
@@ -207,6 +208,10 @@ var definitions = []Definition{
 	{Key: "appearance.client_portal_label", Label: "Client portal label", Kind: KindString, Tab: TabAppearance, Help: "Name shown for the client portal."},
 	{Key: "appearance.mode", Label: "Color mode", Kind: KindEnum, Default: "device", Allowed: []string{"light", "dark", "device"}, Tab: TabAppearance, Help: "Light, dark, or matching the device, for users who haven't picked their own.", PRD: true},
 	{Key: "appearance.colors", Label: "Custom colors", Kind: KindJSON, Default: "{}", Tab: TabAppearance, Help: "Your own colors for the sidebar, header, page, and accents.", More: "They're used when no preset is picked."},
+
+	{Key: string(pasu.KanbanInbox), Label: "Kanban & Inbox", Kind: KindBool, Default: "true", Tab: TabAI, Group: GroupPasu, PRD: true, Help: "Allow Pasu boards and new inbox actions.", More: "Turning this off keeps existing records and does not turn off conventional tasks."},
+	{Key: string(pasu.Bots), Label: "AI Assistants & Workers", Kind: KindBool, Default: "true", Tab: TabAI, Group: GroupPasu, PRD: true, Help: "Allow Pasu assistant and worker runs.", More: "Turning this on does not start work. Turning it off keeps bot definitions and history."},
+	{Key: string(pasu.Chat), Label: "AI Chat", Kind: KindBool, Default: "true", Tab: TabAI, Group: GroupPasu, PRD: true, Help: "Allow interactive Pasu chat.", More: "Turning this off keeps saved conversations and filed records. It does not turn off bot inference."},
 
 	{Key: "ai.timeout", Label: "AI wait before fallback", Kind: KindDuration, Default: "30s", Min: int64(time.Second), Max: int64(10 * time.Minute), HasMin: true, HasMax: true, Tab: TabAI, Help: "How long to wait on a model before giving up. Default 30 seconds.", PRD: true, More: "If a secondary provider is set, Togavsu tries it next."},
 	{Key: "ai.primary_provider", Label: "Primary AI provider", Kind: KindString, Tab: TabAI, Help: "The AI provider used for most tasks: openai, anthropic, compatible, or local."},
