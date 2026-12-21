@@ -232,7 +232,11 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				}
 				defer release()
 			}
-			if _, prior, ok := s.db.FindHit(hitID); ok && prior.NoGo != nil && prior.NoGo.OutcomeUnknown {
+			_, prior, found := s.db.FindHit(hitID)
+			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.Success {
+				return s.redactHit(ctx, p, prior), nil
+			}
+			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.OutcomeUnknown {
 				if s.noGo.AuditRecords == nil {
 					return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
 				}
@@ -273,8 +277,25 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 					conflictType = "client_level"
 				}
 			}
-			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason, recipient)
+			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason, recipient, func(ctx context.Context, result NoGoResult) error {
+				_, current, ok := s.db.FindHit(hitID)
+				if !ok {
+					return domain.NotFound("conflict hit")
+				}
+				current.NoGo = &result
+				return s.db.SaveHit(ctx, current)
+			})
 			hit.NoGo = &result
+			if result.Success {
+				return hit, nil
+			}
+			if result.OutcomeUnknown {
+				// Recovery may have reloaded the hit atomically saved with the seal.
+				_, current, found := s.db.FindHit(hitID)
+				if found && current.NoGo != nil && current.NoGo.Success && current.NoGo.AuditRecordID == result.AuditRecordID {
+					return s.redactHit(ctx, p, current), nil
+				}
+			}
 			// Refund or delivery may have happened after the request was cancelled.
 			persistCtx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
 			saveErr := s.db.SaveHit(persistCtx, hit)
@@ -307,6 +328,9 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	}); err != nil {
 		return Hit{}, err
 	}
+	if decision != DecisionNoGo && hit.NoGo != nil && hit.NoGo.OutcomeUnknown {
+		return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
+	}
 	meta, err := s.meta(p)
 	if err != nil {
 		return Hit{}, err
@@ -323,6 +347,9 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	}
 	prevReason := hit.Reason
 	hit.Decision = decision
+	if decision != DecisionNoGo {
+		hit.NoGo = nil
+	}
 	hit.Reason = review.Reason
 	hit.ReviewID = review.ID
 	if err := s.db.SaveHit(ctx, hit); err != nil {

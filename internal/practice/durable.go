@@ -894,6 +894,9 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 		blockedByPending = !d.blocksJoinedWrite(tx) && ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)
 		if d.blocksJoinedWrite(tx) || blockedByPending {
 			startupErr = pendingWriteConflict()
+		} else if tx != nil && slices.ContainsFunc(d.pending, func(pending pendingPracticeWrite) bool { return pending.tx == tx }) {
+			// The caller may have rolled back a savepoint since its last write.
+			startupErr = d.recoverCommit(ctx, false, nil, "")
 		}
 	}
 	u := &unit{d: d, setupErr: startupErr, blockedByPending: blockedByPending}
@@ -1126,6 +1129,12 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 					current, err := readPendingRecords(ctx, pending)
 					if errors.Is(err, sql.ErrTxDone) {
 						// Its finish callback will reconcile whichever outcome won.
+						continue
+					}
+					var state interface{ SQLState() string }
+					if errors.As(err, &state) && state.SQLState() == "25P02" {
+						// Keep tracking this transaction, but publish no overlay from
+						// the failed subtransaction before the caller rolls it back.
 						continue
 					}
 					if err != nil {

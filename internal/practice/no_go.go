@@ -76,7 +76,7 @@ type noGoRecipient struct {
 	submittedAt time.Time
 }
 
-func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter domain.ID, conflictType, reason string, recipient noGoRecipient) NoGoResult {
+func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter domain.ID, conflictType, reason string, recipient noGoRecipient, saveOutcome func(context.Context, NoGoResult) error) NoGoResult {
 	result := NoGoResult{Errors: []string{}}
 	contact, email := recipient.contact, recipient.email
 	now := s.clock()
@@ -185,7 +185,15 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 			return err
 		}
 		result.AuditRecordID = meta.ID
-		return s.record(ctx, p, []change{{MatterID: matter, Entity: "conflict_no_go", EntityID: meta.ID, Field: "audit_record_id", New: string(meta.ID), Kind: "create", AttorneyOnly: true, Action: "conflict.no_go", Summary: "Conflict No-Go intake purge and account lock"}})
+		if err := s.record(ctx, p, []change{{MatterID: matter, Entity: "conflict_no_go", EntityID: meta.ID, Field: "audit_record_id", New: string(meta.ID), Kind: "create", AttorneyOnly: true, Action: "conflict.no_go", Summary: "Conflict No-Go intake purge and account lock"}}); err != nil {
+			return err
+		}
+		if saveOutcome != nil {
+			committed := result
+			committed.Success = true
+			return saveOutcome(ctx, committed)
+		}
+		return nil
 	}()
 	err = done(err)
 	if audit.CommitOutcomeUnknown(err) && !result.AuditRecordID.IsZero() {

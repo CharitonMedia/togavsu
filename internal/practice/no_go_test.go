@@ -92,7 +92,7 @@ func TestNoGoUsesEarliestReviewOrMatterCreation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result := svc.executeNoGo(ctx, admin, m.ID, "matter_level", "Synthetic", recipient)
+		result := svc.executeNoGo(ctx, admin, m.ID, "matter_level", "Synthetic", recipient, nil)
 		if !result.Success || !record.SubmittedAt.Equal(m.CreatedAt) || !record.CheckRunAt.Equal(want) || !record.FlagSurfacedAt.Equal(want) {
 			t.Fatalf("timestamp source: result=%+v record=%+v want=%v", result, record, want)
 		}
@@ -175,7 +175,7 @@ func TestCheckpoint7NoGoEmailMatchesRefundOutcome(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result := svc.executeNoGo(ctx, atty, m.ID, "matter_level", "private reason", recipient)
+			result := svc.executeNoGo(ctx, atty, m.ID, "matter_level", "private reason", recipient, nil)
 			if !result.Success {
 				t.Fatalf("%+v", result)
 			}

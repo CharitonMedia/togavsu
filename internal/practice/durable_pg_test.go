@@ -744,16 +744,30 @@ func TestJoinedInvoiceMirrorReconcilesAfterSavepointRollback(t *testing.T) {
 		if _, err := conn.ExecContext(txCtx, "ROLLBACK TO SAVEPOINT invoice_mirror"); err != nil {
 			return err
 		}
-		store.wmu.Lock()
-		err := store.recoverCommit(ctx, false, nil, "")
-		store.wmu.Unlock()
-		if err != nil {
+		if _, err := conn.ExecContext(txCtx, "SAVEPOINT failed_write"); err != nil {
 			return err
 		}
+		unitCtx, done := store.Begin(txCtx)
 		for _, current := range store.Invoices() {
 			if current.ID == invoice.ID {
 				t.Fatal("recovery replayed a rolled-back invoice before the outer transaction finished")
 			}
+		}
+		if err := store.InTx(unitCtx, func(ctx context.Context) error {
+			_, err := audit.Conn(ctx, pool).ExecContext(ctx, "SELECT 1 / 0")
+			return err
+		}); err != nil {
+			return done(err)
+		}
+		if err := done(nil); err == nil {
+			t.Fatal("expected the joined statement to fail")
+		}
+		if _, err := conn.ExecContext(txCtx, "ROLLBACK TO SAVEPOINT failed_write"); err != nil {
+			return err
+		}
+		_, done = store.Begin(txCtx)
+		if err := done(nil); err != nil {
+			return err
 		}
 		return nil
 	})
