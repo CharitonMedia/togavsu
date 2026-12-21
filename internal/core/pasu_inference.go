@@ -38,13 +38,20 @@ func (a *App) withPasuConnectionRecord(ctx context.Context, fn func(context.Cont
 		return inference.ErrConfig
 	}
 	return audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
-		tx := audit.Tx(ctx, a.Pool)
-		store, err := inference.NewStore(db.SettingsInTx(tx, "postgres"), a.setupKey, a.now)
-		if err != nil {
-			return err
-		}
-		return fn(db.SettingsReadInTx(ctx, a.Pool, tx), store)
+		return a.inPasuConnectionRecord(ctx, fn)
 	})
+}
+
+func (a *App) inPasuConnectionRecord(ctx context.Context, fn func(context.Context, *inference.Store) error) error {
+	tx := audit.Tx(ctx, a.Pool)
+	if tx == nil {
+		return inference.ErrConfig
+	}
+	store, err := inference.NewStore(db.SettingsInTx(tx, "postgres"), a.setupKey, a.now)
+	if err != nil {
+		return err
+	}
+	return fn(db.SettingsReadInTx(ctx, a.Pool, tx), store)
 }
 
 type pasuConnectionView struct {
@@ -417,7 +424,29 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 	// Credential preparation checks current admin status and the same named
 	// revision on the established connection, before any credential is sent.
 	// No database transaction is held over the actual provider request.
-	ids, err := a.refreshPasuInventory(ctx, transport, c, actor, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
+	checkResult := func(ids []string, ok bool) idemResult {
+		if ids == nil {
+			ids = []string{}
+		}
+		return idemResult{Status: http.StatusOK, Body: map[string]any{
+			"connection_id": c.ID, "revision": input.Revision, "models": ids, "checked_at": a.now().UTC(), "ok": ok,
+		}}
+	}
+	var persist pasuCatalogPersist
+	var saved idemResult
+	if key != "" {
+		persist = func(ids []string, apply func(context.Context, *inference.Store) error) error {
+			var err error
+			saved, _, err = a.idempotentTx(ctx, actor, op, key, raw, func(ctx context.Context) (idemResult, error) {
+				if err := a.inPasuConnectionRecord(ctx, apply); err != nil {
+					return idemResult{}, err
+				}
+				return checkResult(ids, true), nil
+			})
+			return err
+		}
+	}
+	ids, err := a.refreshPasuInventory(ctx, transport, c, actor, persist, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
 		return locked.CheckConnection(ctx, actor, c.ID, c.Revision, func(v inference.Connection, k string) error {
 			if v != c {
 				return inference.ErrDenied
@@ -436,15 +465,17 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}
-	if ids == nil {
-		ids = []string{}
-	}
-	res := idemResult{Status: http.StatusOK, Body: map[string]any{"connection_id": c.ID, "revision": input.Revision, "models": ids, "checked_at": a.now().UTC(), "ok": err == nil}}
-	if key != "" {
-		res, _, err = a.idempotentTx(ctx, actor, op, key, raw, func(context.Context) (idemResult, error) { return res, nil })
-		if err != nil {
-			writeErr(w, err)
-			return
+	res := saved
+	if res.Status == 0 {
+		res = checkResult(ids, err == nil)
+		// A coalesced waiter did not perform the write, and a failed
+		// provider check performed no inventory mutation to commit.
+		if key != "" {
+			res, _, err = a.idempotentTx(ctx, actor, op, key, raw, func(context.Context) (idemResult, error) { return res, nil })
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
 		}
 	}
 	if err := recheck(); err != nil {

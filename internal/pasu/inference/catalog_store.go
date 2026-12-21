@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -95,18 +97,46 @@ func (s *Store) RememberCatalog(ctx context.Context, actor domain.Principal, c C
 }
 
 func (s *Store) CatalogAvailability(ctx context.Context, key Key) (ModelAvailability, error) {
-	got := ModelUnknown
+	items, err := s.CatalogAvailabilities(ctx, []Key{key})
+	if err != nil {
+		return ModelUnknown, err
+	}
+	return items[key], nil
+}
+
+// CatalogAvailabilities reads one coherent inventory per connection per view.
+func (s *Store) CatalogAvailabilities(ctx context.Context, keys []Key) (map[Key]ModelAvailability, error) {
+	out := make(map[Key]ModelAvailability, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	if len(keys) > 1 {
+		keys = slices.Clone(keys)
+		slices.SortFunc(keys, func(a, b Key) int { return strings.Compare(a.ConnectionID, b.ConnectionID) })
+	}
+	cache := make(map[string]savedCatalog)
 	err := s.rows.Transact(ctx, func(rows settings.Store) error {
-		c, err := readCatalog(ctx, rows, key.ConnectionID)
-		if err != nil || c.Revision != key.ConnectionRevision {
-			return err
-		}
-		if c.Models[key.Model] {
-			got = ModelAvailable
-		} else if c.Complete {
-			got = ModelUnavailable
+		for _, key := range keys {
+			c, found := cache[key.ConnectionID]
+			if !found {
+				var err error
+				c, err = readCatalog(ctx, rows, key.ConnectionID)
+				if err != nil {
+					return err
+				}
+				cache[key.ConnectionID] = c
+			}
+			status := ModelUnknown
+			if c.Revision == key.ConnectionRevision {
+				if c.Models[key.Model] {
+					status = ModelAvailable
+				} else if c.Complete {
+					status = ModelUnavailable
+				}
+			}
+			out[key] = status
 		}
 		return nil
 	})
-	return got, err
+	return out, err
 }

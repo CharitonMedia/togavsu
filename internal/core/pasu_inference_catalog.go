@@ -40,11 +40,13 @@ func (a *App) reservePasuCatalogCheck(ctx context.Context, key string) (func(), 
 	}
 }
 
+type pasuCatalogPersist func([]string, func(context.Context, *inference.Store) error) error
+
 // refreshPasuInventory gives admin checks and workspace pickers the same
 // metadata path. Authorize before joining an in-flight request and again after
 // it returns. Do not publish or return results for a revoked connection.
 func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.PasuTransport, c inference.Connection, actor domain.Principal,
-	read func(context.Context, *inference.Store, func(string) error) error,
+	persist pasuCatalogPersist, read func(context.Context, *inference.Store, func(string) error) error,
 ) ([]string, error) {
 	credential := func(ctx context.Context) (string, error) {
 		var secret string
@@ -59,7 +61,7 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 	}
 	ids, err := a.pasuModelCatalog.Refresh(ctx, c.ID, c.Revision, a.now, func() ([]string, bool, error) {
 		found, complete, discoveryErr := transport.DiscoverCatalog(ctx, c, credential)
-		err := a.withPasuConnectionRecord(ctx, func(ctx context.Context, locked *inference.Store) error {
+		apply := func(ctx context.Context, locked *inference.Store) error {
 			if err := read(ctx, locked, func(string) error { return nil }); err != nil {
 				return err
 			}
@@ -71,7 +73,13 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 				return err
 			}
 			return a.publish(ctx, actor, "setting.updated", "setting", domain.ID("pasu.ai_model_availability"), "Updated Pasu model availability from provider metadata")
-		})
+		}
+		var err error
+		if persist != nil && discoveryErr == nil {
+			err = persist(found, apply)
+		} else {
+			err = a.withPasuConnectionRecord(ctx, apply)
+		}
 		if err != nil {
 			return nil, false, err
 		}
@@ -111,7 +119,7 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 	if err != nil {
 		return nil, err
 	}
-	models := []pasuApprovedModel{}
+	keys := []inference.Key{}
 	for _, approval := range registry.Approvals {
 		k := approval.Route
 		if k.Operation != operation {
@@ -120,11 +128,11 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 		if _, _, err := registry.Evaluate(k, class, a.now()); err != nil || authorize(ctx, k, class) != nil {
 			continue
 		}
-		availability, err := store.CatalogAvailability(ctx, k)
-		if err != nil {
-			return nil, err
-		}
-		models = append(models, pasuApprovedModel{Key: k, Availability: availability})
+		keys = append(keys, k)
+	}
+	availability, err := store.CatalogAvailabilities(ctx, keys)
+	if err != nil {
+		return nil, err
 	}
 	// Scope checks may have waited. Do not return a projection computed
 	// against a superseded registry or a surface that was switched off.
@@ -138,10 +146,10 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 	if current.Revision != registry.Revision {
 		return nil, inference.ErrStale
 	}
-	valid := models[:0]
-	for _, model := range models {
-		if _, _, err := current.Evaluate(model.Key, class, a.now()); err == nil {
-			valid = append(valid, model)
+	valid := make([]pasuApprovedModel, 0, len(keys))
+	for _, key := range keys {
+		if _, _, err := current.Evaluate(key, class, a.now()); err == nil {
+			valid = append(valid, pasuApprovedModel{Key: key, Availability: availability[key]})
 		}
 	}
 	return valid, nil
@@ -173,7 +181,7 @@ func (a *App) refreshPasuApprovedModelsForRoute(ctx context.Context, actor domai
 		return err
 	}
 	d := inference.Dispatch{Connection: connection, Model: k.Model, Operation: k.Operation, Class: class, Receipt: receipt}
-	_, err = a.refreshPasuInventory(ctx, transport, connection, actor, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
+	_, err = a.refreshPasuInventory(ctx, transport, connection, actor, nil, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
 		if err := authorize(ctx, k, class); err != nil {
 			return inference.ErrDenied
 		}

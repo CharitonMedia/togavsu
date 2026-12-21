@@ -194,7 +194,7 @@
     var retention = {zero: "none", limited: t.retention_days + " days", applies: "applies", unknown: "unknown"}[t.retention];
     var training = {allowed: "allowed", not_allowed: "not allowed", unknown: "unknown"}[t.training];
     return "Training: " + training + " · Retention: " + retention +
-      (t.private_processing ? " · Verified private processing" : "") +
+      (t.private_processing ? " · Private processing recorded" : "") +
       (t.exclusion ? " · Operation exception recorded" : "") +
       " · Record " + record.reference_id + " · Effective " + new Date(record.effective_at).toLocaleString() +
       " · Expires " + new Date(record.expires_at).toLocaleString();
