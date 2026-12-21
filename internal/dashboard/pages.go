@@ -895,8 +895,8 @@ type notificationView struct {
 }
 
 func (h *Handler) notificationsPartial(r *http.Request, p domain.Principal) (string, any, error) {
-	page, err := h.Svc.Notifications(r.Context(), p, true, "")
-	return "notification_list", notificationView{NotificationPage: page, UnreadOnly: true}, err
+	page, err := h.Svc.Notifications(r.Context(), p, false, "")
+	return "notification_list", notificationView{NotificationPage: page}, err
 }
 
 func (h *Handler) notificationsPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {

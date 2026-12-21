@@ -50,9 +50,11 @@ func TestNotificationHistoryCursorKeepsOlderUnreadReachable(t *testing.T) {
 	}
 	panel := e.staff.must(http.StatusOK, "GET", "/ui/notifications", nil).body
 	assertOnly(panel, newerTitle, newer, olderTitle, otherTitle)
-	if !strings.Contains(panel, `href="/notifications">All notifications</a>`) {
-		t.Fatalf("bell did not link to full history: %s", panel)
+	unreadLink := regexp.MustCompile(`href="([^"]+)">Unread notifications</a>`).FindStringSubmatch(panel)
+	if !strings.Contains(panel, `href="/notifications">All notifications</a>`) || len(unreadLink) != 2 {
+		t.Fatalf("bell did not link to all notifications and the unread view: %s", panel)
 	}
+	unreadView := html.UnescapeString(unreadLink[1])
 
 	olderLink := regexp.MustCompile(`href="([^"]+)">Older notifications</a>`)
 	linkOf := func(path string, unread bool) string {
@@ -74,12 +76,13 @@ func TestNotificationHistoryCursorKeepsOlderUnreadReachable(t *testing.T) {
 	unreadOlder := linkOf("/notifications?unread=1", true)
 	assertOnly(e.staff.must(http.StatusOK, "GET", allOlder, nil).body, olderTitle, older, newerTitle, otherTitle)
 
-	// Opening the newest marks it read. The unread preview immediately shows the
-	// other note, and the previous unread cursor still locates that same older row.
+	// Opening the newest keeps it in the bell. The unread link shows the
+	// remaining note, and the previous unread cursor still reaches it.
 	if reply := e.staff.form("/notifications/"+newer+"/open", nil); reply.loc != "/me/settings" {
 		t.Fatalf("newest row did not open its target: %s", reply.loc)
 	}
-	assertOnly(e.staff.must(http.StatusOK, "GET", "/ui/notifications", nil).body, olderTitle, older, newerTitle, otherTitle)
+	assertOnly(e.staff.must(http.StatusOK, "GET", "/ui/notifications", nil).body, newerTitle, newer, olderTitle, otherTitle)
+	assertOnly(e.staff.must(http.StatusOK, "GET", unreadView, nil).body, olderTitle, older, newerTitle, otherTitle)
 	page := e.staff.must(http.StatusOK, "GET", unreadOlder, nil).body
 	assertOnly(page, olderTitle, older, newerTitle, otherTitle)
 	if olderLink.MatchString(page) || !strings.Contains(page, `href="/notifications?unread=1">Newest notifications</a>`) {
@@ -95,10 +98,12 @@ func TestNotificationHistoryCursorKeepsOlderUnreadReachable(t *testing.T) {
 	if denied := e.atty.form("/notifications/"+older+"/open", nil); !strings.Contains(denied.loc, "error=") {
 		t.Fatalf("another recipient opened the older notification: %s", denied.loc)
 	}
-	if reply := e.staff.form("/notifications/"+older+"/open", nil); reply.loc != "/me/profile" {
-		t.Fatalf("older row did not open its target: %s", reply.loc)
+	e.staff.form("/notifications/read-all", url.Values{"back": {"/notifications"}})
+	assertOnly(e.staff.must(http.StatusOK, "GET", "/ui/notifications", nil).body, newerTitle, newer, olderTitle, otherTitle)
+	if page := e.staff.must(http.StatusOK, "GET", unreadView, nil).body; !strings.Contains(page, "No unread notifications.") {
+		t.Fatal("marking all read left an unread notification")
 	}
-	if panel := e.staff.must(http.StatusOK, "GET", "/ui/notifications", nil).body; !strings.Contains(panel, "No unread notifications.") {
-		t.Fatal("opening the older notification left an unread preview")
+	if reply := e.staff.form("/notifications/"+older+"/open", nil); reply.loc != "/me/profile" {
+		t.Fatalf("a read older notification could not be reopened: %s", reply.loc)
 	}
 }

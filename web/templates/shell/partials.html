@@ -4,7 +4,7 @@
 
 {{define "notification_list"}}{{template "notification_items" .}}
 <form method="post" action="/notifications/read-all"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/notifications"><button type="submit">Mark all read</button></form>
-<p><a href="/notifications">All notifications</a></p>{{end}}
+<p><a href="/notifications">All notifications</a> · <a href="/notifications?unread=1">Unread notifications</a></p>{{end}}
 
 {{define "timer_list"}}{{if .Page}}<ul class="timers">{{range .Page}}<li><span class="timer-matter">{{.Matter}}</span> <span class="timer-status">{{.Status}}, {{.Minutes}} min</span>
 {{if eq .Status "running"}}<form class="inline" method="post" action="/billing/timers/{{.ID}}/pause"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Pause</button></form>{{else if eq .Status "paused"}}<form class="inline" method="post" action="/billing/timers/{{.ID}}/resume"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Resume</button></form>{{end}}
