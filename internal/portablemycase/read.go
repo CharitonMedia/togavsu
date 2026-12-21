@@ -178,7 +178,10 @@ func KnownArea(area string) bool {
 }
 
 // ReviewDiagnostic maps source diagnostics to fixed review messages.
-func ReviewDiagnostic(kind string) string {
+func ReviewDiagnostic(kind, field string) string {
+	if kind == kindCellNotUTF8 && field == fieldSourceID {
+		return "native_identity_invalid"
+	}
 	switch kind {
 	case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8, kindMemberNotCSV:
 		return "unreadable_csv"

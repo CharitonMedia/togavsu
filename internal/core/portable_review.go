@@ -1103,6 +1103,12 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "withheld_required_reference":
 			item.Problem = "The archive marks a related record as withheld."
 			item.FollowUp = "Skip this if the omission was intentional, or export the related record if it is needed."
+		case "invalid_statement_date":
+			item.Problem = "A trust reconciliation statement date is invalid."
+			item.FollowUp = "Check the statement date against the source ledger."
+		case "diagnostic_refresh_limit":
+			item.Problem = "This older upload is too large to check again for additional anomalies."
+			item.FollowUp = "Use the original export to review any rows that are missing from this list."
 		case "native_identity_column_missing":
 			item.Problem = "The MyCase CSV has no source ID column. Its records could not be staged."
 			item.FollowUp = "Export the affected records with their MyCase IDs."
@@ -1287,10 +1293,10 @@ func myCaseSourceReview(report portablemycase.Report) portableimport.SourceRevie
 		}
 	}
 	for _, gap := range report.Gaps {
-		recordGap(gap.Area, gap.Row, portablemycase.ReviewDiagnostic(gap.Code))
+		recordGap(gap.Area, gap.Row, portablemycase.ReviewDiagnostic(gap.Code, gap.Field))
 	}
 	for _, finding := range report.Findings {
-		recordGap(finding.Area, finding.Row, portablemycase.ReviewDiagnostic(finding.Kind))
+		recordGap(finding.Area, finding.Row, portablemycase.ReviewDiagnostic(finding.Kind, finding.Field))
 	}
 	for _, unresolved := range report.Unresolved {
 		recordGap(unresolved.Area, unresolved.Row, "")

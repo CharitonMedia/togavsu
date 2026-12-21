@@ -1785,7 +1785,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 		presentDocumentRef(fields["statement_on"]) {
 		var statementOn string
 		if json.Unmarshal(fields["statement_on"], &statementOn) != nil || !validDate(statementOn) {
-			valid = false
+			p.addFinding(Finding{Code: "invalid_statement_date", Entity: row.entity, SourceID: row.sourceID, SourceRow: row.sourceRow})
 		} else {
 			row.statementOn = statementOn
 		}
@@ -2069,10 +2069,12 @@ func (p *parsedArchive) addFinding(finding Finding) {
 	p.findings = append(p.findings, finding)
 }
 
+var errProjectionLimit = errors.New("portable import projection limit exceeded")
+
 func (p *parsedArchive) addProjection(lim limits, n int) error {
 	p.projectionBytes += n
 	if p.projectionBytes > lim.projectionBytes {
-		return fmt.Errorf("portable import projection limit exceeded")
+		return errProjectionLimit
 	}
 	return nil
 }

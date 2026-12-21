@@ -498,6 +498,12 @@ func refreshStagedFindings(ctx context.Context, body *durableBody) error {
 		// Older sealed previews may have skipped dependency checks or omitted row locations.
 		lim := NewStore().currentLimits()
 		parsed, err := readArchive(ctx, bytes.NewReader(body.Snapshot), int64(len(body.Snapshot)), lim)
+		if errors.Is(err, errProjectionLimit) {
+			// The sealed snapshot and accepted projections are already verified.
+			// A newer reader's diagnostic expansion must not revoke those projections.
+			body.Preview.Findings = append(body.Preview.Findings, Finding{Code: "diagnostic_refresh_limit"})
+			return nil
+		}
 		if err != nil {
 			return err
 		}

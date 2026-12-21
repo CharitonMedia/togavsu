@@ -2105,7 +2105,8 @@ func TestHeldContactChannelsAndTrustReconciliationsCheckReferences(t *testing.T)
 		hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-withheld-report") ||
 		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-missing") ||
 		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-missing-signer") ||
-		!hasFinding(preview, "missing_dependency", "trust_reconciliations", "recon-invalid-date") ||
+		!hasFinding(preview, "invalid_statement_date", "trust_reconciliations", "recon-invalid-date") ||
+		hasFinding(preview, "missing_dependency", "trust_reconciliations", "recon-invalid-date") ||
 		!hasFinding(preview, "missing_dependency", "payment_plan_invoices", "plan-invoice") ||
 		!hasFinding(preview, "missing_dependency", "trust_flag_parts", "flag-part") ||
 		!hasFinding(preview, "missing_dependency", "trust_reconciliations", "recon-missing") {
