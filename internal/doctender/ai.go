@@ -149,6 +149,9 @@ type Response struct {
 	CompletionTokens int
 	FellBack         bool
 	Failed           bool // An attempted call did not produce a usable response.
+	usageReported    bool
+	auditUsage       bool
+	previousUsage    *Response
 	Segments         []Segment
 	Duration         float64
 }
@@ -500,10 +503,18 @@ func (r *Router) Call(ctx context.Context, req Request) (Response, error) {
 			previous := Route{}
 			if primary.Provider != "" {
 				resp.FellBack, previous = true, rt
+				resp.previousUsage = &primary
 			}
 			return r.rejectCategoryCall(ctx, req, resp, previous, err)
 		}
 		resp.FellBack = true
+		if req.validAnswer != nil {
+			if primary.Provider == "" {
+				resp.FellBack = false
+				return r.finishCall(ctx, req, resp, Route{})
+			}
+			resp.previousUsage = &primary
+		}
 		return r.finishCall(ctx, req, resp, rt)
 	}
 	return r.finishCall(ctx, req, resp, Route{})
@@ -524,8 +535,11 @@ func (r *Router) rejectCategoryCall(ctx context.Context, req Request, resp Respo
 }
 
 func (r *Router) finishCall(ctx context.Context, req Request, resp Response, fallback Route) (Response, error) {
-	if req.validAnswer != nil && !resp.Failed {
-		resp.Failed = !req.validAnswer(resp.Text)
+	if req.validAnswer != nil {
+		resp.auditUsage = true
+		if !resp.Failed {
+			resp.Failed = !req.validAnswer(resp.Text)
+		}
 	}
 	if r.Log != nil {
 		if err := r.Log(ctx, req.Task, resp, fallback, req.FileID, req.MatterID); err != nil {
@@ -596,17 +610,32 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
+			PromptTokens     *int `json:"prompt_tokens"`
+			CompletionTokens *int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
 	if err := r.postJSON(ctx, base+"/chat/completions", rt.Provider, key, body, &out); err != nil {
 		return Response{}, err
 	}
+	resp := responseUsage(out.Usage.PromptTokens, out.Usage.CompletionTokens)
 	if len(out.Choices) == 0 {
-		return Response{}, errors.New("model returned no choices")
+		return resp, errors.New("model returned no choices")
 	}
-	return Response{Text: out.Choices[0].Message.Content, PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens}, nil
+	resp.Text = out.Choices[0].Message.Content
+	return resp, nil
+}
+
+// A missing counter is not a provider's report of zero tokens.
+func responseUsage(input, output *int) Response {
+	var resp Response
+	if input != nil {
+		resp.PromptTokens = *input
+	}
+	if output != nil {
+		resp.CompletionTokens = *output
+	}
+	resp.usageReported = input != nil && output != nil
+	return resp
 }
 
 // anthropic speaks the Anthropic messages wire.
@@ -637,8 +666,8 @@ func (r *Router) anthropic(ctx context.Context, base, key string, rt Route, req 
 			Text string `json:"text"`
 		} `json:"content"`
 		Usage struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
+			InputTokens  *int `json:"input_tokens"`
+			OutputTokens *int `json:"output_tokens"`
 		} `json:"usage"`
 	}
 	if err := r.postJSON(ctx, base+"/messages", rt.Provider, key, body, &out); err != nil {
@@ -650,7 +679,9 @@ func (r *Router) anthropic(ctx context.Context, base, key string, rt Route, req 
 			b.WriteString(c.Text)
 		}
 	}
-	return Response{Text: b.String(), PromptTokens: out.Usage.InputTokens, CompletionTokens: out.Usage.OutputTokens}, nil
+	resp := responseUsage(out.Usage.InputTokens, out.Usage.OutputTokens)
+	resp.Text = b.String()
+	return resp, nil
 }
 
 // transcribe speaks the OpenAI audio transcription wire with segment timestamps.

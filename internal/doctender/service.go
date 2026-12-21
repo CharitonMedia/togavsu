@@ -334,6 +334,20 @@ VALUES (?,?,?,?,'system',?,?,?,?,?,?,0)`, id, at, at, string(s.d.System.UserID),
 	return err
 }
 
+// CallAccounting is numeric metadata for categorization attempts. It lives on
+// the append-only audit ledger without changing the sealed AI call table.
+type CallAccounting struct {
+	Reported bool          `json:"reported"`
+	Previous *AttemptUsage `json:"previous,omitempty"`
+}
+
+type AttemptUsage struct {
+	Reported  bool  `json:"reported"`
+	TokensIn  int   `json:"tokens_in"`
+	TokensOut int   `json:"tokens_out"`
+	CostCents int64 `json:"cost_cents"`
+}
+
 // logCall is the Router's CallLog: every model call goes to the AI call log.
 func (s *Service) logCall(ctx context.Context, task string, resp Response, fallback Route, fileID, matterID domain.ID) error {
 	id, err := s.id()
@@ -352,26 +366,44 @@ func (s *Service) logCall(ctx context.Context, task string, resp Response, fallb
 		return err
 	}
 	cost := prices.costCents(resp.Model, resp.PromptTokens, resp.CompletionTokens)
+	input, output := resp.PromptTokens, resp.CompletionTokens
+	accounting := CallAccounting{Reported: resp.usageReported}
+	if prior := resp.previousUsage; resp.auditUsage && prior != nil {
+		accounting.Previous = &AttemptUsage{Reported: prior.usageReported, TokensIn: prior.PromptTokens, TokensOut: prior.CompletionTokens,
+			CostCents: prices.costCents(prior.Model, prior.PromptTokens, prior.CompletionTokens)}
+		input += accounting.Previous.TokensIn
+		output += accounting.Previous.TokensOut
+		cost += accounting.Previous.CostCents
+	}
 	userID, moduleID := aiLogActor(ctx)
 	write := func(ctx context.Context, q audit.Querier) error {
 		_, err := q.ExecContext(ctx, db.Rebind(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
 cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
-			id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
+			id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, input, output,
 			cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID))
 		return err
 	}
-	if resp.Failed {
-		// A failure needs a separate append-only outcome: the existing AI
-		// call row has no result field. Commit both records together and do
-		// not change the sealed ledger schema used by existing backups.
+	if resp.Failed || resp.auditUsage {
+		// Commit the outcome and accounting with the call, without altering
+		// the sealed ledger schema used by existing backups.
 		err = s.tx(ctx, func(ctx context.Context) error {
 			if err := write(ctx, s.q(ctx)); err != nil {
 				return err
 			}
-			_, err := s.d.Audit.Record(ctx, s.d.System, audit.Change{
-				Entity: "ai_call", EntityID: id, Field: "outcome", New: "failed",
-			})
-			return err
+			if resp.Failed {
+				if _, err := s.d.Audit.Record(ctx, s.d.System, audit.Change{
+					Entity: "ai_call", EntityID: id, Field: "outcome", New: "failed",
+				}); err != nil {
+					return err
+				}
+			}
+			if resp.auditUsage {
+				_, err := s.d.Audit.Record(ctx, s.d.System, audit.Change{
+					Entity: "ai_call", EntityID: id, Field: "accounting", New: jsonText(accounting),
+				})
+				return err
+			}
+			return nil
 		})
 	} else {
 		err = write(ctx, s.d.Pool)

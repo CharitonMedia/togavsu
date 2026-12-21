@@ -4525,6 +4525,7 @@ SCHEMAS = _register(
                 "provider": {"type": "string"},
                 "model": {"type": "string"},
                 "status": {"type": "string"},
+                "usage_reported": {"type": "boolean", "description": "When present, both token counts were reported by the provider if true; false means at least one count was not reported."},
                 "tokens_in": {"type": "integer", "minimum": 0},
                 "tokens_out": {"type": "integer", "minimum": 0},
                 "cost_micro_usd": {

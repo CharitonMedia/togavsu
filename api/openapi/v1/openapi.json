@@ -102133,6 +102133,10 @@
           "status": {
             "type": "string"
           },
+          "usage_reported": {
+            "type": "boolean",
+            "description": "When present, both token counts were reported by the provider if true; false means at least one count was not reported."
+          },
           "tokens_in": {
             "type": "integer",
             "minimum": 0

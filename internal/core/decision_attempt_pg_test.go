@@ -103,12 +103,22 @@ func TestPGRejectedAICategoriesShowFailedAttempts(t *testing.T) {
 }
 
 func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
-	for _, secondary := range []bool{false, true} {
-		name := "no secondary"
-		if secondary {
-			name = "both providers fail"
-		}
-		t.Run(name, func(t *testing.T) {
+	type usage struct {
+		in, out  int
+		reported bool
+	}
+	for _, tc := range []struct {
+		name, primary, fallback string
+		usage                   []usage
+	}{
+		{"unreported", "", "", []usage{{0, 0, false}}},
+		{"billed without fallback", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, "", []usage{{7, 3, true}}},
+		{"billed on both routes", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}`, []usage{{7, 3, true}, {5, 2, true}}},
+		{"reported zero", `{"choices":[],"usage":{"prompt_tokens":0,"completion_tokens":0}}`, "synthetic-unreadable-provider-response", []usage{{0, 0, true}, {0, 0, false}}},
+		{"secondary answers", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, `{"choices":[{"message":{"content":"{\"category\":\"court_filing\"}"}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`, []usage{{7, 3, true}, {5, 2, true}}},
+	} {
+		secondary := tc.fallback != ""
+		t.Run(tc.name, func(t *testing.T) {
 			base := NewProvider()
 			defer base.Close()
 			var receivedPrimary, receivedSecondary atomic.Int32
@@ -121,8 +131,12 @@ func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
 				r.Body = io.NopCloser(bytes.NewReader(body))
 				if bytes.Contains(body, []byte("Choose exactly one category for the document")) {
 					receivedPrimary.Add(1)
-					w.WriteHeader(http.StatusServiceUnavailable)
-					_, _ = w.Write([]byte("synthetic-upstream-diagnostic"))
+					if tc.primary == "" {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = w.Write([]byte("synthetic-upstream-diagnostic"))
+					} else {
+						_, _ = w.Write([]byte(tc.primary))
+					}
 					return
 				}
 				base.Server.Config.Handler.ServeHTTP(w, r)
@@ -136,14 +150,20 @@ func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
 				if n, err := io.Copy(io.Discard, r.Body); err == nil && n > 0 {
 					receivedSecondary.Add(1)
 				}
-				_, _ = w.Write([]byte("synthetic-unreadable-provider-response"))
+				_, _ = w.Write([]byte(tc.fallback))
 			}))
 			defer fallback.Close()
 			d := newDocs(t, func(c *Config) {
-				c.ProviderURLs = map[string]string{"openai": primary.URL(), "compatible": fallback.URL()}
+				c.ProviderURLs = map[string]string{"openai": primary.URL, "compatible": fallback.URL}
 				c.NoBackground = true
 			})
 			d.useProvider()
+			d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.categorizing_model", map[string]any{"value": "synthetic-primary-model"})
+			prices := map[string]any{}
+			for _, model := range []string{"synthetic-primary-model", "synthetic-secondary-model", "gpt-test-fast"} {
+				prices[model] = map[string]any{"input": 1e6, "output": 1e6}
+			}
+			d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.model_prices", map[string]any{"value": prices})
 			want := []string{"openai"}
 			if secondary {
 				want = append(want, "compatible")
@@ -156,7 +176,7 @@ func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
 				}
 			}
 			matter, _ := d.matter("Synthetic terminal provider failure", "", nil)
-			d.upload(d.staff, matter, "motion.txt", "text/plain", []byte(motionText), nil)
+			file := str(t, d.upload(d.staff, matter, "motion.txt", "text/plain", []byte(motionText), nil), "id")
 			d.drain()
 			if receivedPrimary.Load() == 0 || (receivedSecondary.Load() != 0) != secondary {
 				t.Fatal("the expected providers did not receive the synthetic categorization request")
@@ -171,12 +191,33 @@ func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
 				if len(attempts) != len(want) {
 					t.Fatalf("wanted one recorded attempt per contacted provider: got %v", attempts)
 				}
+				var total int
 				for i, a := range attempts {
 					attempt, _ := a.(map[string]any)
-					if attempt["status"] != "failed" || attempt["provider"] != want[i] {
-						t.Fatalf("attempt %d = %v, want failed %s", i, attempt, want[i])
+					state, model := "failed", "synthetic-primary-model"
+					if i == 1 {
+						model = "synthetic-secondary-model"
+						if tc.name == "secondary answers" {
+							state = "succeeded"
+						}
+					}
+					u := tc.usage[i]
+					total += u.in + u.out
+					if attempt["status"] != state || attempt["provider"] != want[i] || attempt["model"] != model ||
+						attempt["usage_reported"] != u.reported || attempt["tokens_in"] != float64(u.in) || attempt["tokens_out"] != float64(u.out) ||
+						attempt["cost_micro_usd"] != float64((u.in+u.out)*10000) {
+						t.Fatalf("attempt %d = %v, want %s %s/%s and usage %+v", i, attempt, state, want[i], model, u)
 					}
 				}
+				if row["cost_micro_usd"] != float64(total*10000) {
+					t.Fatalf("combined cost did not include all attempts: %v", row)
+				}
+			}
+			var ledgerCents, jobCents int64
+			if err := d.app.Pool.QueryRow(`SELECT
+				(SELECT COALESCE(SUM(cost_cents), 0) FROM ai_call_log WHERE file_id = $1),
+				(SELECT COALESCE(SUM(cost_cents), 0) FROM doc_tender_jobs WHERE file_id = $1)`, file).Scan(&ledgerCents, &jobCents); err != nil || ledgerCents != jobCents {
+				t.Fatalf("AI ledger spend %d, Doc Tender spend %d: %v", ledgerCents, jobCents, err)
 			}
 		})
 	}

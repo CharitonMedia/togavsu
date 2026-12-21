@@ -30,12 +30,13 @@ type AICallInput struct {
 
 // AIAttempt is one provider attempt of a call.
 type AIAttempt struct {
-	Provider     string `json:"provider"`
-	Model        string `json:"model"`
-	Status       string `json:"status"`
-	TokensIn     int    `json:"tokens_in"`
-	TokensOut    int    `json:"tokens_out"`
-	CostMicroUSD int64  `json:"cost_micro_usd"`
+	Provider      string `json:"provider"`
+	Model         string `json:"model"`
+	Status        string `json:"status"`
+	TokensIn      int    `json:"tokens_in"`
+	TokensOut     int    `json:"tokens_out"`
+	CostMicroUSD  int64  `json:"cost_micro_usd"`
+	UsageReported *bool  `json:"usage_reported,omitempty"`
 }
 
 // AICall is the API contract's AiCall.
@@ -307,7 +308,11 @@ fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''
 	SELECT TRUE FROM core.audit_log AS outcome
 	WHERE outcome.entity = 'ai_call' AND outcome.entity_id = calls.id AND outcome.field = 'outcome' AND outcome.new_value = 'failed'
 	LIMIT 1
-), FALSE) FROM core.ai_call_log AS calls
+), FALSE), COALESCE((
+	SELECT accounting.new_value FROM core.audit_log AS accounting
+	WHERE accounting.entity = 'ai_call' AND accounting.entity_id = calls.id AND accounting.field = 'accounting'
+	LIMIT 1
+), '') FROM core.ai_call_log AS calls
 WHERE (CAST($1 AS text) = '' OR module_id = $1) AND (CAST($2 AS text) = '' OR task = $2) AND (CAST($3 AS text) = '' OR provider = $3)
 AND (CAST($4 AS text) = '' OR matter_id = $4)
 AND (CAST($5 AS bigint) = 0 OR created_at >= CAST($5 AS bigint)) AND (CAST($6 AS bigint) = 0 OR created_at < CAST($6 AS bigint))
@@ -321,21 +326,38 @@ ORDER BY created_at DESC, id DESC LIMIT $9`, q.Module, q.Task, q.Provider, strin
 			var c AICall
 			var created, cents int64
 			var fell int
-			var fbProvider, fbModel, mod, user, matter string
-			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &fell, &fbProvider, &fbModel, &mod, &user, &matter, &c.Failed); err != nil {
+			var fbProvider, fbModel, mod, user, matter, accountingJSON string
+			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &fell, &fbProvider, &fbModel, &mod, &user, &matter, &c.Failed, &accountingJSON); err != nil {
 				rows.Close()
 				return nil, "", err
 			}
 			c.CreatedAt, c.FellBack = time.UnixMicro(created).UTC(), fell == one
 			c.CostMicroUSD = cents * microUSDPerCent
-			if c.FellBack {
-				c.Attempts = append(c.Attempts, AIAttempt{Provider: fbProvider, Model: fbModel, Status: "failed"})
-			}
-			status := "succeeded"
+			last := AIAttempt{Provider: c.Provider, Model: c.Model, Status: "succeeded", TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD}
 			if c.Failed {
-				status = "failed"
+				last.Status = "failed"
 			}
-			c.Attempts = append(c.Attempts, AIAttempt{Provider: c.Provider, Model: c.Model, Status: status, TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD})
+			prior := AIAttempt{Provider: fbProvider, Model: fbModel, Status: "failed"}
+			if accountingJSON != "" {
+				var accounting doctender.CallAccounting
+				if err := json.Unmarshal([]byte(accountingJSON), &accounting); err != nil {
+					rows.Close()
+					return nil, "", err
+				}
+				last.UsageReported = &accounting.Reported
+				if usage := accounting.Previous; c.FellBack && usage != nil {
+					prior.UsageReported = &usage.Reported
+					prior.TokensIn, prior.TokensOut = usage.TokensIn, usage.TokensOut
+					prior.CostMicroUSD = usage.CostCents * microUSDPerCent
+					last.TokensIn -= prior.TokensIn
+					last.TokensOut -= prior.TokensOut
+					last.CostMicroUSD -= prior.CostMicroUSD
+				}
+			}
+			if c.FellBack {
+				c.Attempts = append(c.Attempts, prior)
+			}
+			c.Attempts = append(c.Attempts, last)
 			switch {
 			case mod != "":
 				c.Requester = "module:" + mod
