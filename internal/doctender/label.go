@@ -476,6 +476,8 @@ func categoryRoutingError(err error) error {
 	switch {
 	case errors.As(err, &down):
 		return &ProviderDown{Provider: down.Provider, Err: safe}
+	case errors.Is(err, ErrNoAI):
+		return ErrNoAI
 	case errors.Is(err, context.Canceled):
 		return context.Canceled
 	case errors.Is(err, context.DeadlineExceeded):

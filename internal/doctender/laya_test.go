@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -625,5 +626,43 @@ func TestPGSelectedCategoryModelKeepsProviderDiagnosticsPrivate(t *testing.T) {
 	mail := e.mail.all()[before:]
 	if len(mail) != 1 || !strings.Contains(mail[0], "Category not decided") || strings.Contains(mail[0], diagnostic) {
 		t.Fatal("provider diagnostics appeared in the delivered review email")
+	}
+}
+
+type removedCategoryProvider struct {
+	Settings
+	removed *atomic.Bool
+}
+
+func (s removedCategoryProvider) Get(ctx context.Context, key string) (string, error) {
+	if s.removed.Load() && (key == "ai.primary_provider" || key == "ai.openai_api_key") {
+		return "", nil
+	}
+	return s.Settings.Get(ctx, key)
+}
+
+func TestPGCategoryRoutingHoldsWhenAIIsRemovedAfterPreflight(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	var removed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		removed.Store(true)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	e.router.Settings = removedCategoryProvider{Settings: e.router.Settings, removed: &removed}
+	e.set("doctender.laya_url", srv.URL)
+	f := e.upload(e.staff, e.open, "synthetic-lost-ai-settings.txt", "text/plain", []byte(motion))
+	e.drain()
+	job := e.jobFor(f.ID)
+	if !removed.Load() || job.Status != StatusHeldAISetup {
+		t.Fatalf("categorization should wait for AI setup, got %s", job.Status)
+	}
+	var attempts int
+	if err := e.pool.QueryRowContext(e.ctx, `SELECT attempts FROM doc_tender_units WHERE job_id = $1 AND unit = 'categorize'`, job.ID).Scan(&attempts); err != nil || attempts != 0 {
+		t.Fatalf("AI setup hold consumed %d categorization attempts: %v", attempts, err)
+	}
+	if items := e.openExceptions(f.ID); len(items) != 0 {
+		t.Fatalf("AI setup hold raised a category exception: %v", items)
 	}
 }
