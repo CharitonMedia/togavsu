@@ -39,6 +39,17 @@ type AIAttempt struct {
 	UsageReported *bool  `json:"usage_reported,omitempty"`
 }
 
+// UsageLabel keeps historical unknown usage distinct from a reported zero.
+func (a AIAttempt) UsageLabel() string {
+	if a.UsageReported == nil {
+		return "Reporting unknown"
+	}
+	if !*a.UsageReported {
+		return "Usage not fully reported"
+	}
+	return "Usage reported"
+}
+
 // AICall is the API contract's AiCall.
 type AICall struct {
 	ID           domain.ID      `json:"id"`

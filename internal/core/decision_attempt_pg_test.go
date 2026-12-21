@@ -221,6 +221,25 @@ func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
 					t.Fatalf("combined cost did not include all attempts: %v", row)
 				}
 			}
+			tab := d.admin.must(http.StatusOK, "GET", "/admin?tab=ai&task=categorizing", nil)
+			if !strings.Contains(tab.body, "Token totals include all attempts.") {
+				t.Fatal("the AI tab does not distinguish the aggregate from the model's individual usage")
+			}
+			if tc.name == "billed on both routes" {
+				for _, wantUsage := range []string{
+					"openai / <code>synthetic-primary-model</code>: 7 in, 3 out (Usage reported)",
+					"compatible / <code>synthetic-secondary-model</code>: 5 in, 2 out (Usage reported)",
+				} {
+					if !strings.Contains(tab.body, wantUsage) {
+						t.Fatalf("the AI tab did not attribute individual usage: wanted %q", wantUsage)
+					}
+				}
+			}
+			if tc.name == "reported zero" &&
+				(!strings.Contains(tab.body, "0 in, 0 out (Usage reported)") ||
+					!strings.Contains(tab.body, "0 in, 0 out (Usage not fully reported)")) {
+				t.Fatal("the AI tab did not distinguish reported zero from unavailable usage")
+			}
 			var ledgerCents, jobCents int64
 			if err := d.app.Pool.QueryRow(`SELECT
 				(SELECT COALESCE(SUM(cost_cents), 0) FROM ai_call_log WHERE file_id = $1),
