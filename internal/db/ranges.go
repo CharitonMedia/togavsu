@@ -63,6 +63,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "page-layouts", Min: 2420, Max: 2429},
 		{Task: "d2-core-hooks", Min: 2430, Max: 2439},
 		{Task: "open-matter-access", Min: 2440, Max: 2449},
+		{Task: "optional-decision-model", Min: 2450, Max: 2459},
 	}
 }
 

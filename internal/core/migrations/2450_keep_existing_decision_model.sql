@@ -1,0 +1,25 @@
+-- +goose Up
+-- Finished installs without an override used http://laya:8000. Keep that route
+-- when its default changes. Reference settings and the setup form run after
+-- migration on a fresh install. The firm name and backup passphrase (the last
+-- first-run setting written) distinguish a configured install from a fresh one.
+WITH kept AS (
+  INSERT INTO settings (id, created_at, updated_at, created_by, key, value)
+  SELECT 'doctender.laya_url.2450', t.now, t.now, '019b76da-a800-7000-8000-000000000001',
+    'doctender.laya_url', 'http://laya:8000'
+  FROM (SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint AS now) t
+  WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'firm.name' AND value <> '')
+    AND EXISTS (SELECT 1 FROM settings WHERE key = 'backups.passphrase' AND value <> '')
+    AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'doctender.laya_url')
+  RETURNING created_at, created_by, key, value
+)
+INSERT INTO audit_log (id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason)
+SELECT gen_random_uuid()::text, created_at, created_at, created_by, created_by,
+  '', 'system', 'setting', encode(sha256(convert_to('setting:' || key, 'UTF8')), 'hex'),
+  'value', value, value, 'migration 2450: keep the existing Doc Tender decision route'
+FROM kept;
+
+-- +goose Down
+-- The kept route was the old default too. Don't delete a setting the admin may
+-- have edited since the upgrade, and don't rewrite the append-only audit log.
+SELECT 1;

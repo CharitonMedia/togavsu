@@ -78,6 +78,56 @@ JOIN file_versions v ON v.id = r.file_version_id WHERE v.file_id = $1 ORDER BY r
 	return key, how
 }
 
+// A fresh install uses the administrator's Categorizing selection through the
+// existing provider router. The providers are loopback fakes, not live services.
+func TestCategoryModelFreshInstallUsesAdminSelection(t *testing.T) {
+	for _, provider := range []string{ProviderLocal, ProviderOpenAI} {
+		t.Run(provider, func(t *testing.T) {
+			e := newEnvWithLaya(t, false)
+			if address, err := e.reg.Get(e.ctx, "doctender.laya_url"); err != nil || address != "" {
+				t.Fatalf("default decision service = %q: %v", address, err)
+			}
+			const model = "admin-selected-category-model"
+			if provider == ProviderLocal {
+				e.set("ai.openai_api_key", "")
+				e.set("ai.primary_provider", ProviderLocal)
+				e.set("ai.local_base_url", e.ai.srv.URL)
+				e.set("ai.local_api_key", "test-openai-key")
+				e.set("ai.task_overrides", `{"categorizing":{"provider":"local","model":"admin-selected-category-model"}}`)
+			} else {
+				e.set("ai.categorizing_model", model)
+			}
+			e.laya.answer("MOTION TO WITHDRAW", "correspondence", 0.99)
+			f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+			e.drain()
+			if key, how := e.categoryHow(string(f.ID)); key != "court_filing" || how != "model" {
+				t.Fatalf("category result %q by %q", key, how)
+			}
+			if n := e.laya.count(); n != 0 {
+				t.Fatalf("unconfigured decision service was called %d times", n)
+			}
+			if n := e.ai.callCount("categorizing:" + model); n != 1 {
+				t.Fatalf("selected categorizing model received %d calls", n)
+			}
+			if n := e.aiCalls("file_id = ? AND task = ? AND provider = ? AND model = ?", string(f.ID), TaskCategorizing, provider, model); n != 1 {
+				t.Fatalf("expected one call logged for %s/%s, got %d", provider, model, n)
+			}
+
+			// Enabling a compatible internal service takes effect without restarting,
+			// ahead of the chosen fallback model when the decision is confident.
+			e.set("doctender.laya_url", e.laya.srv.URL)
+			next := e.upload(e.staff, e.open, "second-motion.txt", "text/plain", []byte(motion+"\nSecond copy for the opt-in test."))
+			e.drain()
+			if key, how := e.categoryHow(string(next.ID)); key != "correspondence" || how != "laya" {
+				t.Fatalf("opted-in category result %q by %q", key, how)
+			}
+			if e.laya.count() != 1 || e.ai.callCount("categorizing:"+model) != 1 {
+				t.Fatal("the opted-in service should handle the second file without asking the fallback")
+			}
+		})
+	}
+}
+
 // The category model's pick is applied when it is at least doctender.review_confidence
 // sure, and no language model is asked.
 func TestCategoryModelDecidesWhenSure(t *testing.T) {
