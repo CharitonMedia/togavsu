@@ -2560,6 +2560,49 @@ func TestPaymentReversalUsesKnownOriginalWhenPaymentReferenceIsWithheld(t *testi
 	}
 }
 
+func TestArchiveBillingCatalogsAndLineSources(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":       jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic Contact"}`),
+		"matters":        jsonl(`{"id":"m1","title":"Synthetic matter","client":{"entity":"contacts","id":"c1"}}`),
+		"users":          jsonl(`{"id":"u1"}`),
+		"activity_types": jsonl(`{"id":"research"}`),
+		"expense_types":  jsonl(`{"id":"postage"}`),
+		"time_entries": jsonl(
+			`{"id":"time-missing","matter":{"entity":"matters","id":"m1"},"user":{"entity":"users","id":"u1"},"activity_type":{"entity":"activity_types","id":"missing"}}`,
+			`{"id":"time-resolved","matter":{"entity":"matters","id":"m1"},"user":{"entity":"users","id":"u1"},"activity_type":{"entity":"activity_types","id":"research"}}`,
+		),
+		"expenses": jsonl(
+			`{"id":"expense-missing","matter":{"entity":"matters","id":"m1"},"expense_type":{"entity":"expense_types","id":"missing"}}`,
+			`{"id":"expense-resolved","matter":{"entity":"matters","id":"m1"},"expense_type":{"entity":"expense_types","id":"postage"}}`,
+		),
+		"invoices":      jsonl(`{"id":"i1","number":"1","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`),
+		"invoice_lines": jsonl(`{"id":"wrong-source","invoice":{"entity":"invoices","id":"i1"},"kind":"time","expense":{"entity":"expenses","id":"expense-resolved"},"amount":{"currency":"USD","minor_units":"100"}}`),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "time_entries", "time-missing") ||
+		hasFinding(preview, "missing_dependency", "time_entries", "time-resolved") ||
+		!hasFinding(preview, "missing_dependency", "expenses", "expense-missing") ||
+		hasFinding(preview, "missing_dependency", "expenses", "expense-resolved") ||
+		!hasFinding(preview, "invalid_dependency", "invoice_lines", "wrong-source") {
+		t.Fatalf("unexpected catalog or line source findings: %+v", preview.Findings)
+	}
+}
+
+func TestCompletedRefundTotalAndCurrency(t *testing.T) {
+	first := &decoded{entity: "payment_refunds", refundStatus: "completed", paymentID: "payment", amount: "60", currency: "USD"}
+	second := &decoded{entity: "payment_refunds", refundStatus: "completed", paymentID: "payment", amount: "50", currency: "USD"}
+	wrongCurrency := &decoded{entity: "payment_refunds", refundStatus: "completed", paymentID: "payment", amount: "10", currency: "EUR"}
+	archive := parsedArchive{
+		open: map[string]*decoded{recordKey("payments", "payment"): {amount: "100", currency: "USD", paymentDestination: "operating"}},
+		held: map[string]*decoded{"first": first, "second": second, "wrong-currency": wrongCurrency},
+	}
+	archive.markExcessRefundTotals()
+	for _, row := range archive.held {
+		if !invalidRequiredRelationship(row, archive.open, archive.held) {
+			t.Fatalf("accepted invalid refund: %+v", row)
+		}
+	}
+}
+
 func TestInvoiceDocumentMatterAndPaymentReversalStatus(t *testing.T) {
 	doc := &decoded{entity: "invoices", matterID: "m1", currentVersion: "v1"}
 	payment := &decoded{entity: "payments", paymentStatus: "completed", trustEntryID: "entry", reversalEntryID: "entry"}

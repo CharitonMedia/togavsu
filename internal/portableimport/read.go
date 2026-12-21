@@ -100,6 +100,9 @@ type decoded struct {
 	reconciliationID           string
 	nextReconciliationID       string
 	reconciliationSigned       bool
+	duplicateReopen            bool
+	invalidLineSource          bool
+	excessRefundTotal          bool
 	trustKind                  string
 	trustEntryID               string
 	duplicateBillingTrustEntry bool
@@ -184,7 +187,7 @@ func inspectHeldEntity(entity string) bool {
 	case "file_links", "file_renditions", "expenses", "fee_items", "payment_refunds", "users", "user_profiles", "practice_areas", "counties", "referral_sources", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews", "conflict_audit_records", "core.conflict_audit_records",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
-		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "court_profiles", "doc_categories", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
+		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "court_profiles", "activity_types", "expense_types", "doc_categories", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
 		return true
 	default:
 		return false
@@ -293,6 +296,8 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	markDuplicateBillingTrustEntries(parsed.open, parsed.held)
 	parsed.requireOperatingPlanInvoices()
 	parsed.requireOriginalMatchGroups()
+	parsed.markDuplicateReopens()
+	parsed.markExcessRefundTotals()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
 	}
@@ -449,6 +454,67 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 		if incomplete || repeatedUnmatch || (row.matchAction == "unmatch" && !found) ||
 			group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
 			row.brokenRef = true
+		}
+	}
+}
+
+func (p *parsedArchive) markDuplicateReopens() {
+	bySignoff := make(map[string]*decoded)
+	for _, row := range p.held {
+		if row.entity != "trust_reconciliation_signoffs" || row.reconciliationSigned || row.brokenRef ||
+			invalidRequiredRelationship(row, p.open, p.held) {
+			continue
+		}
+		for _, dep := range row.deps {
+			if dep.entity != "trust_reconciliation_signoffs" {
+				continue
+			}
+			if first := bySignoff[dep.id]; first != nil {
+				first.duplicateReopen, row.duplicateReopen = true, true
+			} else {
+				bySignoff[dep.id] = row
+			}
+		}
+	}
+}
+
+func (p *parsedArchive) markExcessRefundTotals() {
+	type refundTotal struct {
+		amount big.Int
+		limit  *big.Int
+		rows   []*decoded
+	}
+	totals := make(map[string]*refundTotal)
+	for _, row := range p.held {
+		if row.entity != "payment_refunds" || row.refundStatus != "completed" || row.amount == "" {
+			continue
+		}
+		payment := knownDependency("payments", row.paymentID, p.open, p.held)
+		if payment == nil || payment.partial || payment.amount == "" || conflictingKnownIDs(row.currency, payment.currency) {
+			continue
+		}
+		amount, ok := new(big.Int).SetString(row.amount, decimalBase())
+		if !ok || amount.Sign() <= int(0) {
+			row.excessRefundTotal = true
+			continue
+		}
+		total := totals[row.paymentID]
+		if total == nil {
+			limit, _ := new(big.Int).SetString(payment.amount, decimalBase())
+			if limit == nil {
+				continue
+			}
+			total = &refundTotal{limit: limit}
+			totals[row.paymentID] = total
+		}
+		total.amount.Add(&total.amount, amount)
+		total.rows = append(total.rows, row)
+	}
+	for _, total := range totals {
+		if total.amount.Cmp(total.limit) > int(0) {
+			for _, row := range total.rows {
+				row.excessRefundTotal = true
+			}
 		}
 	}
 }
@@ -1063,6 +1129,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "time_entries":
 		required["matter"] = "matters"
+		if presentDocumentRef(fields["activity_type"]) {
+			required["activity_type"] = "activity_types"
+		}
 		if presentDocumentRef(fields["invoice"]) {
 			required["invoice"] = "invoices"
 		}
@@ -1152,6 +1221,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "expenses":
 		required["matter"] = "matters"
+		if presentDocumentRef(fields["expense_type"]) {
+			required["expense_type"] = "expense_types"
+		}
 		if presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
@@ -1179,6 +1251,15 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if presentDocumentRef(fields["fee_item"]) {
 			required["fee_item"] = "fee_items"
+		}
+		var kind string
+		_ = json.Unmarshal(fields["kind"], &kind)
+		hasSource := false
+		for field, want := range map[string]string{"time_entry": "time", "expense": "expense", "fee_item": "flat_fee"} {
+			if required[field] != "" {
+				row.invalidLineSource = row.invalidLineSource || hasSource || conflictingKnownIDs(kind, want)
+				hasSource = true
+			}
 		}
 	case "calendar_events":
 		if presentDocumentRef(fields["matter"]) {
@@ -1404,7 +1485,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			(row.entity == "payment_plans" && name == "down_payment") ||
 			(row.entity == "invoice_lines" && name == "fee_item") ||
 			(row.entity == "fee_items" && name == "practice_area") ||
-			(row.entity == "court_profiles" && name == "verified_by") {
+			(row.entity == "court_profiles" && name == "verified_by") ||
+			name == "activity_type" || name == "expense_type" {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical && entity != "users")
 			if name == "file" {
@@ -2010,6 +2092,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			conflictingKnownIDs(row.matterID, entry.matterID))
 	}
 	if row.entity == "invoice_lines" {
+		if row.invalidLineSource {
+			return true
+		}
 		invoice := knownDependency("invoices", row.invoiceID, open, held)
 		if invoice == nil || invoice.invoiceStatus == "void" {
 			return false
@@ -2099,10 +2184,10 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 	}
 	if row.entity == "payment_refunds" && row.refundStatus == "completed" {
 		payment := knownDependency("payments", row.paymentID, open, held)
-		if payment != nil && cannotSupportPostedBilling(payment.paymentStatus) {
+		if payment != nil && (cannotSupportPostedBilling(payment.paymentStatus) || conflictingKnownIDs(row.currency, payment.currency)) {
 			return true
 		}
-		if row.duplicateBillingTrustEntry {
+		if row.duplicateBillingTrustEntry || row.excessRefundTotal {
 			return true
 		}
 		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
@@ -2163,6 +2248,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return false
 	}
 	if row.entity == "trust_reconciliation_signoffs" {
+		if row.duplicateReopen {
+			return true
+		}
 		if row.nextReconciliationID != "" && row.nextReconciliationID == row.reconciliationID {
 			return true
 		}
