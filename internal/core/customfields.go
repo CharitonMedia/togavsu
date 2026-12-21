@@ -363,7 +363,7 @@ func (a *App) callCustomReplacement(r *http.Request, module, method, path, key s
 	if err != nil {
 		return nil, err
 	}
-	for _, h := range []string{"Authorization", "Cookie", "X-CSRF-Token"} {
+	for _, h := range []string{"Authorization", "Cookie", "X-CSRF-Token", modules.ContextHeader} {
 		if v := r.Header.Get(h); v != "" {
 			req.Header.Set(h, v)
 		}

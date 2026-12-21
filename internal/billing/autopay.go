@@ -20,6 +20,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // Invoice autopay (batch 3 PRD 5.7). A client who pays on a matter in the portal can tick
@@ -2626,10 +2627,9 @@ func (s *Service) AutopayChargeDetail(ctx context.Context, id domain.ID) (*Autop
 // The autopay emails go through system mail, best effort, like the missed-charge email:
 // a failed send is logged and nothing retries it.
 
-func (s *Service) autopayContactEmail(ctx context.Context, contact domain.ID) string {
-	today := s.today(ctx)
+func contactEmailOn(emails []domain.ContactEmail, today string) string {
 	pick := ""
-	for _, e := range s.d.Practice.Emails(contact) {
+	for _, e := range emails {
 		if e.Email == "" || e.EffectiveTo != "" && e.EffectiveTo < today || e.EffectiveFrom != "" && e.EffectiveFrom > today {
 			continue
 		}
@@ -2641,6 +2641,29 @@ func (s *Service) autopayContactEmail(ctx context.Context, contact domain.ID) st
 		}
 	}
 	return pick
+}
+
+// autopayNotificationContact checks party status and email in the same committed view.
+func (s *Service) autopayNotificationContact(ctx context.Context, ap InvoiceAutopay) (bool, string, error) {
+	var contacts interface {
+		Parties(domain.ID, domain.ID) []domain.MatterParty
+		Emails(domain.ID) []domain.ContactEmail
+	} = s.d.Practice
+	if committed, ok := s.d.Practice.(interface {
+		CommittedContactSnapshot(context.Context) (*practice.Memory, error)
+	}); ok {
+		snapshot, err := committed.CommittedContactSnapshot(ctx)
+		if err != nil {
+			return false, "", err
+		}
+		contacts = snapshot
+	}
+	for _, party := range contacts.Parties(ap.MatterID, ap.ContactID) {
+		if party.Role == "client" {
+			return true, contactEmailOn(contacts.Emails(ap.ContactID), s.today(ctx)), nil
+		}
+	}
+	return false, "", nil
 }
 
 // autopayMissedEmail sends the missed-charge email for a LawPay autopay charge Togavsu
@@ -2724,13 +2747,19 @@ func (s *Service) overLimitEmail(ctx context.Context, ap InvoiceAutopay, inv Inv
 	}
 	subject := "Invoice " + inv.Number + " is over the autopay limit"
 	told := "The client got an email asking them to pay it another way."
+	stands, email, recipientErr := s.autopayNotificationContact(ctx, ap)
 	switch {
-	case !s.autopayPayerStands(ap):
+	case recipientErr != nil:
+		log.Printf("autopay recipient lookup failed: %v", recipientErr)
+		told = "Togavsu could not verify the payer's email address, so it sent them no email."
+	case !stands:
 		told = autopayPayerGoneText
 	case !s.autopayPayerMayReceiveDetails(ctx, ap):
 		told = "The payer's client portal access is inactive, so Togavsu sent them no email about it."
+	case email == "":
+		told = "The payer has no current email address, so Togavsu sent them no email."
 	default:
-		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
+		s.autopayMail(ctx, email, subject, fmt.Sprintf(
 			"Invoice %s from %s on %s has a balance of %s, which is over your autopay limit of %s per invoice. It won't be charged automatically. Please pay it from your client portal or contact the firm.%s",
 			inv.Number, firm, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), s.portalLine(ctx, inv.ID)))
 	}
@@ -2764,13 +2793,19 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 		firmRetry = "a retry that goes through is recorded as a trust deposit on the matter and doesn't pay the invoice until you apply it."
 	}
 	told := client + " got an email."
+	stands, email, recipientErr := s.autopayNotificationContact(ctx, ap)
 	switch {
-	case !s.autopayPayerStands(ap):
+	case recipientErr != nil:
+		log.Printf("autopay recipient lookup failed: %v", recipientErr)
+		told = "Togavsu could not verify the payer's email address, so it sent them no email."
+	case !stands:
 		told = autopayPayerGoneText
 	case !s.autopayPayerMayReceiveDetails(ctx, ap):
 		told = "The payer's client portal access is inactive, so Togavsu sent them no email about it."
+	case email == "":
+		told = "The payer has no current email address, so Togavsu sent them no email."
 	default:
-		s.autopayMail(ctx, s.autopayContactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
+		s.autopayMail(ctx, email, subject, fmt.Sprintf(
 			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open. %s may try the same charge again by itself over the next few days; %s%s",
 			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, processor, clientRetry, s.portalLine(ctx, inv.ID)))
 	}
