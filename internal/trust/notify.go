@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/smtp"
@@ -288,19 +289,20 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 				}
 			}
 		}
+		candidates := make([]Notification, 0, len(raw))
 		for _, n := range raw {
-			if n.Kind == domain.PasuTaskNoticeKind && !allowed[n.Link] {
-				continue
+			if n.Kind != domain.PasuTaskNoticeKind || allowed[n.Link] {
+				candidates = append(candidates, n)
 			}
-			ok, err := matterReadable(n)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				out = append(out, n)
-				if q.limit != nil && len(out) == *q.limit {
-					return out, nil
-				}
+		}
+		rows, err := matterReadable(candidates)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range rows {
+			out = append(out, n)
+			if q.limit != nil && len(out) == *q.limit {
+				return out, nil
 			}
 		}
 		if len(raw) < batch || !q.id.IsZero() {
@@ -314,75 +316,108 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 // Native financial notices keep their existing policy. Older user-created kinds
 // that collided with a native name are still ordinary, as their creation audit
 // records show. An ordinary recipient can be a client with current matter access.
-func (s *Service) noticeMatterReadable(ctx context.Context, who domain.Principal, lock bool) func(Notification) (bool, error) {
-	type result struct {
-		view  domain.MatterView
-		found bool
-	}
-	cached := make(map[domain.ID]result)
-	var matter func(domain.ID) (domain.MatterView, error)
-	return func(n Notification) (bool, error) {
-		id := n.matterID
-		if id.IsZero() {
-			return true, nil
+func (s *Service) noticeMatterReadable(ctx context.Context, who domain.Principal, lock bool) func([]Notification) ([]Notification, error) {
+	checked := make(map[domain.ID]bool)
+	views := make(map[domain.ID]domain.MatterView)
+	var matter func([]domain.ID) (map[domain.ID]domain.MatterView, error)
+	return func(batch []Notification) ([]Notification, error) {
+		var ids []domain.ID
+		for _, n := range batch {
+			if n.matterID.IsZero() || checked[n.matterID] {
+				continue
+			}
+			checked[n.matterID] = true
+			ids = append(ids, n.matterID)
 		}
-		v, ok := cached[id]
-		if !ok {
+		if len(ids) > 0 {
 			if matter == nil {
 				if s.NoticeMatterViews != nil {
 					var err error
 					matter, err = s.NoticeMatterViews(ctx, who, lock)
 					if err != nil {
-						return false, err
+						return nil, err
 					}
 				} else {
-					matter = func(id domain.ID) (domain.MatterView, error) {
-						if s.policy.Matters == nil {
-							return domain.MatterView{}, domain.ErrMatterReader
-						}
-						return s.policy.Matters.View(ctx, who, id)
+					matter = func(ids []domain.ID) (map[domain.ID]domain.MatterView, error) {
+						return s.standaloneNoticeMatterViews(ctx, who, ids)
 					}
 				}
 			}
-			view, err := matter(id)
-			v = result{view: view, found: err == nil}
+			batchViews, err := matter(ids)
 			if err != nil {
-				var problem *domain.APIError
-				if !errors.Is(err, repository.ErrNotFound) &&
-					(!errors.As(err, &problem) || (problem.HTTPStatus() != http.StatusUnauthorized &&
-						problem.HTTPStatus() != http.StatusForbidden && problem.HTTPStatus() != http.StatusNotFound)) {
-					return false, err
-				}
+				return nil, err
 			}
-			cached[id] = v
+			maps.Copy(views, batchViews)
 		}
-		if !v.found {
-			return false, nil
+		var out []Notification
+		for _, n := range batch {
+			if n.matterID.IsZero() {
+				out = append(out, n)
+				continue
+			}
+			view, ok := views[n.matterID]
+			if !ok {
+				continue
+			}
+			allowed, err := s.noticeKindReadable(ctx, who, n, view)
+			if err != nil {
+				return nil, err
+			}
+			if allowed {
+				out = append(out, n)
+			}
 		}
-		access := domain.AccessInput{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: id,
-			ClientMatter: v.view.ClientMatter, SharedWithClient: v.view.ClientMatter}
-		ordinary := domain.Decide(who, access).Allow
-		if !nativeFinancialNotice(n.Kind) {
-			return ordinary, nil
-		}
-		// Native financial kinds keep the accepted notice policy. This
-		// change does not grant or change access to their source records.
-		access.Resource = domain.ResTrust
-		financial := domain.Decide(who, access).Allow
-		if ordinary == financial {
-			return ordinary, nil
-		}
-		var generic bool
-		err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
-			WHERE entity='notification' AND entity_id=$1 AND field='title' AND reason='notification.created')`, n.ID).Scan(&generic)
-		if err != nil {
-			return false, err
-		}
-		if generic {
-			return ordinary, nil
-		}
-		return financial, nil
+		return out, nil
 	}
+}
+
+func (s *Service) standaloneNoticeMatterViews(ctx context.Context, p domain.Principal, ids []domain.ID) (map[domain.ID]domain.MatterView, error) {
+	if s.policy.Matters == nil {
+		return nil, domain.ErrMatterReader
+	}
+	out := make(map[domain.ID]domain.MatterView, len(ids))
+	for _, id := range ids {
+		view, err := s.policy.Matters.View(ctx, p, id)
+		if err == nil {
+			out[id] = view
+			continue
+		}
+		var problem *domain.APIError
+		if !errors.Is(err, repository.ErrNotFound) &&
+			(!errors.As(err, &problem) || (problem.HTTPStatus() != http.StatusUnauthorized &&
+				problem.HTTPStatus() != http.StatusForbidden && problem.HTTPStatus() != http.StatusNotFound)) {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) noticeKindReadable(ctx context.Context, who domain.Principal, n Notification, view domain.MatterView) (bool, error) {
+	access := domain.AccessInput{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: n.matterID,
+		ClientMatter: view.ClientMatter, SharedWithClient: view.ClientMatter}
+	ordinary := domain.Decide(who, access).Allow
+	if !nativeFinancialNotice(n.Kind) {
+		return ordinary, nil
+	}
+	// Native financial kinds keep the accepted notice policy. This
+	// change does not grant or change access to their source records.
+	access.Resource = domain.ResTrust
+	financial := domain.Decide(who, access).Allow
+	if ordinary == financial {
+		return ordinary, nil
+	}
+	var generic bool
+	// A generic creation writes the only title transition from empty to
+	// nonempty. Identify it structurally, independent of audit provenance.
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
+		WHERE entity='notification' AND entity_id=$1 AND field='title' AND old_value='' AND new_value<>'')`, n.ID).Scan(&generic)
+	if err != nil {
+		return false, err
+	}
+	if generic {
+		return ordinary, nil
+	}
+	return financial, nil
 }
 
 func nativeFinancialNotice(kind string) bool {

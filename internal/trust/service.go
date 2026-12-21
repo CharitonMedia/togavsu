@@ -104,7 +104,7 @@ type Service struct {
 	PasuNoticesVisible func(ctx context.Context, p domain.Principal, lockSource bool) func([]string) (map[string]bool, error)
 	// NoticeMatterViews opens the core's request-local committed matter reader.
 	// Unwired standalone trust installations use their supplied matter policy.
-	NoticeMatterViews func(context.Context, domain.Principal, bool) (func(domain.ID) (domain.MatterView, error), error)
+	NoticeMatterViews func(context.Context, domain.Principal, bool) (func([]domain.ID) (map[domain.ID]domain.MatterView, error), error)
 	// PasuNoticeDeletionRecord retains only the verified source scope class.
 	PasuNoticeDeletionRecord func(string) string
 	// FirmDomain is the firm's public host for absolute links in module mail (CORE-04).

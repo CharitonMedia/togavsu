@@ -322,6 +322,71 @@ func TestPGPasuNoticeWritesWaitForRecipientRevocation(t *testing.T) {
 	}
 }
 
+func TestPGPasuSharedForwardRejectsSwitchOffWhileWaiting(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	admin := testkit.Caller(t, d.app.Identity, d.admin.kit()).Principal
+	task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "Synthetic shared forward wait", "assignee_id": d.attyID,
+	}).json, "id")
+	receipt := str(t, d.admin.must(http.StatusCreated, "POST", pasuInboxPath, map[string]any{
+		"task_id": task, "recipient_id": d.attyID, "request_key": "synthetic-forward-source",
+	}).json, "id")
+	for _, mode := range []string{"rest", "mcp"} {
+		t.Run(mode, func(t *testing.T) {
+			d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": true})
+			wait, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			done := make(chan pasuNoticeWriteResult, 1)
+			key := "synthetic-forward-switch-" + mode
+			input := map[string]any{"recipient_id": d.staffID, "request_key": key}
+			tool := toolName(t, "POST", pasuInboxPath+"/{inbox_id}/delegate")
+			err := audit.WithTx(t.Context(), d.app.Pool, func(txCtx context.Context) error {
+				tx := audit.Tx(txCtx, d.app.Pool)
+				var pid int
+				var id domain.ID
+				if err := tx.QueryRowContext(txCtx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+					return err
+				}
+				if err := tx.QueryRowContext(txCtx, `SELECT id FROM core.users WHERE id=$1 FOR UPDATE`, d.staffID).Scan(&id); err != nil {
+					return err
+				}
+				go func() {
+					if mode == "rest" {
+						r := d.atty.do("POST", pasuInboxPath+"/"+receipt+"/delegate", input)
+						done <- pasuNoticeWriteResult{count: r.code}
+					} else {
+						r := mcpCall(d.atty, tool, map[string]any{"path": map[string]any{"inbox_id": receipt}, "body": input})
+						var err error
+						if r.code != http.StatusOK || !strings.Contains(r.body, `"isError":true`) || !strings.Contains(r.body, "turned off") {
+							err = fmt.Errorf("MCP did not forbid forwarding after switch-off: %d %s", r.code, r.body)
+						}
+						done <- pasuNoticeWriteResult{err: err}
+					}
+				}()
+				if err := waitForPasuNoticeLock(wait, d.app.Pool, pid, "%SELECT roles FROM users%FOR SHARE%", done); err != nil {
+					return err
+				}
+				_, err := d.app.Settings.Set(wait, string(pasu.KanbanInbox), "false", admin)
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-done:
+				if got.err != nil || (mode == "rest" && got.count != http.StatusForbidden) {
+					t.Fatalf("forward was not refused: %d %v", got.count, got.err)
+				}
+			case <-wait.Done():
+				t.Fatal(wait.Err())
+			}
+			if n := d.count(`SELECT count(*) FROM core.pasu_inbox WHERE sender_id=$1 AND request_key=$2`, d.attyID, key); n != 0 {
+				t.Fatal("refused forward left a persisted handoff")
+			}
+		})
+	}
+}
+
 func TestPGPasuNativeMoveRollsBackIfBoardTurnsOffWhileWaiting(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	admin := testkit.Caller(t, d.app.Identity, d.admin.kit()).Principal
@@ -420,12 +485,16 @@ func TestPGPasuNoticeLifecycleStaysOutOfSubscribedModule(t *testing.T) {
 }
 
 func TestPGPasuOrdinaryNoticeDoesNotInheritAccountantTrustAccess(t *testing.T) {
-	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	f := newDocs(t, func(c *Config) { c.NoBackground = true })
 	matter, contact := f.matter("Synthetic notice scope classification", "pasu-classify@client.example", nil)
-	ordinary := make([]string, 0, 2)
-	for _, kind := range []string{"synthetic.ordinary", trust.NotifyTrustFlag} {
-		r := f.admin.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
-			"user_id": f.attyID, "kind": kind, "title": "Synthetic ordinary notice " + kind, "link": "/", "matter_id": matter,
+	bearer := f.token(map[string]any{"name": "Synthetic notice provenance", "scopes": []string{"notifications:write", "matters:read"}})
+	ordinary := []string{}
+	for _, input := range []struct {
+		kind   string
+		sender *client
+	}{{"synthetic.ordinary", f.admin}, {trust.NotifyTrustFlag, f.admin}, {trust.NotifyTrustFlag, bearer}} {
+		r := input.sender.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
+			"user_id": f.attyID, "kind": input.kind, "title": "Synthetic ordinary notice " + input.kind, "link": "/", "matter_id": matter,
 		})
 		ids, ok := r.json["notification_ids"].([]any)
 		if !ok || len(ids) != 1 {
@@ -656,6 +725,37 @@ func TestPGPasuBulkAcknowledgementUsesCurrentMatterScope(t *testing.T) {
 			t.Fatal("uncommitted reopening granted acknowledgement")
 		}
 	}()
+
+	// Initially the client was a party but the matter was expired. Reopen
+	// and remove that party together. Capturing facts from different epochs
+	// could combine the old party with the newly open matter.
+	reader, err := f.app.Store.NoticeMatterViews(t.Context(), viewer, false, f.app.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, end := f.app.Store.Begin(t.Context())
+	err = func() error {
+		parties := f.app.Store.Parties(domain.ID(matter), domain.ID(otherContact))
+		if len(parties) != 1 {
+			return fmt.Errorf("expected one synthetic client party, got %d", len(parties))
+		}
+		party := parties[0]
+		party.Role = "witness"
+		if err := f.app.Store.UpdateParty(pending, party); err != nil {
+			return err
+		}
+		open := row
+		open.Status, open.ClosedOn = "open", ""
+		return f.app.Store.UpdateMatter(pending, open)
+	}()
+	if err := end(err); err != nil {
+		t.Fatal(err)
+	}
+	views, err := reader([]domain.ID{domain.ID(matter)})
+	if err != nil || views[domain.ID(matter)].ClientMatter {
+		t.Fatalf("notification combined permission facts that never coexisted: %v", err)
+	}
+	recipient.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+first, nil)
 }
 
 func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {

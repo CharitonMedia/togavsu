@@ -11,22 +11,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 )
 
-func (a *App) noticeMatterViews(ctx context.Context, p domain.Principal, lock bool) (func(domain.ID) (domain.MatterView, error), error) {
-	var days int
-	if p.HasRole(domain.RoleClient) {
-		const window = "client_access.days_after_close"
-		if lock {
-			if err := db.LockSettingRead(ctx, audit.Tx(ctx, a.Pool), window); err != nil {
-				return nil, err
-			}
-		}
-		var err error
-		days, err = a.intSetting(ctx, window)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return a.Store.NoticeMatterViews(ctx, p, lock, days, a.now())
+func (a *App) noticeMatterViews(ctx context.Context, p domain.Principal, lock bool) (func([]domain.ID) (map[domain.ID]domain.MatterView, error), error) {
+	return a.Store.NoticeMatterViews(ctx, p, lock, a.now())
 }
 
 // requireCommittedPasuBoard is the final native UI write gate. Taking the

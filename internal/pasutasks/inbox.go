@@ -146,6 +146,13 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 		if err := s.activeStaff(ctx, "recipient_id", recipient); err != nil {
 			return err
 		}
+		if s.RequireFreshInbox != nil {
+			// Order new admissions, including REST/MCP forwards, against
+			// disable after canonical and recipient locks. Replay is unchanged.
+			if err := s.RequireFreshInbox(ctx); err != nil {
+				return err
+			}
+		}
 		item, err = scanInbox(s.q(ctx).QueryRowContext(ctx, `INSERT INTO pasu_inbox
 			(id,task_id,sender_id,recipient_id,request_key,created_by,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$3,$6,$6)
 			ON CONFLICT (sender_id,request_key) DO NOTHING RETURNING `+inboxColumns, id, taskID, p.UserID, recipient, key, s.Now().UnixMicro()))

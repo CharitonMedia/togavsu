@@ -16,15 +16,16 @@ import (
 )
 
 type Service struct {
-	Pool             *sql.DB
-	Audit            *audit.Service
-	Access           access.Gate
-	Now              func() time.Time
-	RequireInbox     func(context.Context) error
-	RequireNewMatter func(context.Context, domain.ID) error
-	VerifyArtifact   VerifyArtifact
-	VerifyStage      VerifyStage
-	Notify           func(context.Context, Notice) error
+	Pool              *sql.DB
+	Audit             *audit.Service
+	Access            access.Gate
+	Now               func() time.Time
+	RequireInbox      func(context.Context) error
+	RequireFreshInbox func(context.Context) error
+	RequireNewMatter  func(context.Context, domain.ID) error
+	VerifyArtifact    VerifyArtifact
+	VerifyStage       VerifyStage
+	Notify            func(context.Context, Notice) error
 }
 
 const (

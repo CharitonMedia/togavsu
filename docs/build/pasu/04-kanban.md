@@ -62,11 +62,12 @@ the canonical service, before committing any action, notice or receipt.
 Legacy ordinary matter notices use matter access, not broader accountant
 trust permissions. The named native financial notices retain the
 accepted notification policy. Their originating billing and payer rules
-are unchanged; this stage adds no billing reachability. Client
-party membership and status come from committed practice records even
-while another practice unit is editing its in-memory state. The notice
-transaction orders the board switch against a mutation after source
-locking, including when the setting still uses its default.
+are unchanged; this stage adds no billing reachability. Generic
+creation has a distinct structured title audit even for bearer calls.
+Client identity, access window, party membership and matter status come
+from one committed query per authorized batch. The board switch orders
+notice mutations and new handoffs across the browser, REST and MCP
+after source locking, including when the setting still uses its default.
 Within the configured key retention period, a keyed bulk notice acknowledgement
 cannot acknowledge later arrivals on replay. Native creation and bulk reads
 store private, ID-only receipts so selective restore carries replay protection

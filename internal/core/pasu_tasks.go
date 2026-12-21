@@ -50,8 +50,9 @@ func (a *App) openPasuTasks() {
 		RequireInbox: func(ctx context.Context) error {
 			return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool)), a.Settings, pasu.KanbanInbox)
 		},
-		RequireNewMatter: a.requireNewPasuMatter,
-		VerifyArtifact:   a.verifyPasuArtifact,
+		RequireFreshInbox: a.requireCommittedPasuBoard,
+		RequireNewMatter:  a.requireNewPasuMatter,
+		VerifyArtifact:    a.verifyPasuArtifact,
 	}
 	a.Practice.SetPasuAudit(a.PasuTasks.CanReadAudit, a.PasuTasks.CanReadArtifactAudit)
 	a.Practice.SetPasuNoticeEventReadable(a.pasuNoticeEventReadable)
