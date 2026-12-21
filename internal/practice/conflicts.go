@@ -323,19 +323,27 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 			}
 			_, current, found := s.db.FindHit(hitID)
 			if !found || current.Decision != DecisionNoGo || current.ReviewID != hit.ReviewID {
-				return hit, pendingWriteConflict()
+				return hit, noGoResultSaveError{pendingWriteConflict()}
 			}
 			// Refund or delivery may have happened after the request was cancelled.
 			persistCtx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
 			saveErr := s.db.SaveHit(persistCtx, hit)
 			cancel()
 			if saveErr != nil {
-				return hit, saveErr
+				return hit, noGoResultSaveError{saveErr}
 			}
 		}
 	}
 	return hit, err
 }
+
+// noGoResultSaveError accompanies the outcome of an authorized, executed No-Go.
+type noGoResultSaveError struct{ cause error }
+
+const noGoResultUnsaved = "Togavsu could not save the No-Go outcome. Reconcile any completed refund before retrying."
+
+func (e noGoResultSaveError) Error() string { return noGoResultUnsaved }
+func (e noGoResultSaveError) Unwrap() error { return e.cause }
 
 func (s *Service) checkNoGoReplay(p domain.Principal, hit Hit, reason string) error {
 	review, ok := s.db.ConflictReview(hit.ReviewID)

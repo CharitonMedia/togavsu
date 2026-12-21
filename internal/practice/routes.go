@@ -475,6 +475,14 @@ func (h *Handler) decideJSON(w http.ResponseWriter, r *http.Request, p domain.Pr
 	}
 	hit, err := h.Svc.DecideConflictOnCheck(r.Context(), p, domain.ID(r.PathValue("conflict_check_id")), body.HitID, body.Decision, body.Reason)
 	if err != nil {
+		if _, unsaved := err.(noGoResultSaveError); unsaved && hit.NoGo != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{
+				"code":    "no_go_outcome_unsaved",
+				"message": noGoResultUnsaved,
+				"no_go":   hit.NoGo,
+			})
+			return
+		}
 		writeErr(w, err)
 		return
 	}

@@ -22,8 +22,12 @@ func (s *Service) FlatFeeStatus(ctx context.Context, who domain.Principal, matte
 }
 
 func (s *Service) primaryClient(matter domain.ID) domain.ID {
+	return primaryPartyClient(s.practice.Parties(matter, ""), matter)
+}
+
+func primaryPartyClient(parties []domain.MatterParty, matter domain.ID) domain.ID {
 	var first domain.ID
-	for _, p := range s.practice.Parties(matter, "") {
+	for _, p := range parties {
 		if p.Role != "client" || p.MatterID != matter {
 			continue
 		}
@@ -39,7 +43,11 @@ func (s *Service) primaryClient(matter domain.ID) domain.ID {
 
 func (s *Service) flatFee(ctx context.Context, m domain.Matter, client domain.ID) (FlatFee, error) {
 	if client.IsZero() {
-		client = s.primaryClient(m.ID)
+		parties, err := s.ledgerParties(ctx, m.ID, "")
+		if err != nil {
+			return FlatFee{}, err
+		}
+		client = primaryPartyClient(parties, m.ID)
 	}
 	row := FlatFee{MatterID: m.ID, MatterNumber: m.Number, MatterName: m.Name, ClientID: client, FlatFeeCents: int64(m.FlatFeeCents)}
 	if m.BillingType != "flat" {
@@ -99,10 +107,6 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 	if m.BillingType != "flat" {
 		return PostResult{}, domain.Invalid("matter_id", "This matter isn't billed as a flat fee.")
 	}
-	client := in.ClientID
-	if client.IsZero() {
-		client = s.primaryClient(m.ID)
-	}
 	var res PostResult
 	joined, err := s.tx(ctx, func(ctx context.Context) error {
 		if err := s.lock(ctx); err != nil {
@@ -110,10 +114,11 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 		}
 		var err error
 		res, _, err = idem(ctx, s, who, "trust.flat_fee:"+string(m.ID), key, in, func() (PostResult, error) {
-			st, err := s.flatFee(ctx, m, client)
+			st, err := s.flatFee(ctx, m, in.ClientID)
 			if err != nil {
 				return PostResult{}, err
 			}
+			client := st.ClientID
 			switch st.Status {
 			case FeeNeedsAmount:
 				return PostResult{}, domain.Invalid("matter_id", "This matter has no flat fee amount yet, so there's nothing to apply.")

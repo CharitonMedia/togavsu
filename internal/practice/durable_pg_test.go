@@ -546,6 +546,10 @@ func TestJoinedCommitRecoveryReloadsCommittedEdit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	restored, err := store.Contact(ctx, old.ID)
+	if err != nil || restored.FullName != updated.FullName {
+		t.Fatalf("the transaction finish callback did not restore the contact: %+v, %v", restored, err)
+	}
 	store.wmu.Lock()
 	err = store.recoverCommit(ctx, false, nil, xid)
 	store.wmu.Unlock()

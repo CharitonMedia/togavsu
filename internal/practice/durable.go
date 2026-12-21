@@ -1148,7 +1148,11 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 				pending.records = current
 				unresolved = append(unresolved, pending)
 			}
-			return d.loadSnapshot(ctx, tx, unresolved)
+			if err := d.loadSnapshot(ctx, tx, unresolved); err != nil {
+				return err
+			}
+			d.pending = unresolved
+			return nil
 		}
 		// An export owns only its audit rows. Other transactions can have
 		// live edits that have not reached a committed snapshot yet.
