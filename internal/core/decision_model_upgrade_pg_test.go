@@ -19,7 +19,7 @@ func TestPGDecisionModelUpgradeKeepsExistingRoute(t *testing.T) {
 	const legacy = "http://laya:8000"
 	const compatible = "http://laya-decision:9000"
 	const replacement = "http://laya-replacement:8000"
-	const version = 2450
+	const version = 2460
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, want string
@@ -145,7 +145,7 @@ VALUES ($1, $2, $2, $3, $4, $5)`, id, now, domain.SystemUserID, key, compatible)
 			wantStored, stored := tc.want, tc.saved != nil || tc.oldWrite
 			if tc.oldReset {
 				// An old-core Reset deletes its override. The failed replacement
-				// already started, so the supervisor retains 2450 for the retry.
+				// already started, so the supervisor retains 2460 for the retry.
 				exec("DELETE FROM settings WHERE key = $1", key)
 				retry, err := MigrateSealedVersions(ctx, dsn, adminDSN)
 				if err != nil || slices.Contains(retry, version) {

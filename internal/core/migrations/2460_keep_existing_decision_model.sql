@@ -22,7 +22,7 @@ WITH stamp AS (
 INSERT INTO audit_log (id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason)
 SELECT substr(id, 1, 15) || substr(gen_random_uuid()::text, 16), created_at, created_at, created_by, created_by,
   '', 'system', 'setting', encode(sha256(convert_to('setting:' || key, 'UTF8')), 'hex'),
-  key, '', value, 'migration 2450: preserve the existing implicit decision route'
+  key, '', value, 'migration 2460: preserve the existing implicit decision route'
 FROM marked;
 
 -- +goose Down
