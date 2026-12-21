@@ -504,6 +504,25 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("withheld version was mistaken for a rendition exclusion: %+v", preview.Findings)
 		}
 	})
+	t.Run("duplicate rendition slot", func(t *testing.T) {
+		renditionStreams := mapsClone(streams)
+		rendition := func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"file_version":{"entity":"file_versions","id":"ver-1"},"kind":"preview","number":1,"size_bytes":%d,"sha256":"%x"}`, id, len(documentBody), sum)
+		}
+		renditionStreams["file_renditions"] = jsonl(rendition("first"), rendition("second"))
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: renditionStreams,
+			extra: map[string]string{
+				path: documentBody,
+				"documents/file-1/ver-1/renditions/first":  documentBody,
+				"documents/file-1/ver-1/renditions/second": documentBody,
+			},
+		}))
+		if !hasFinding(preview, "invalid_dependency", "file_renditions", "first") ||
+			!hasFinding(preview, "invalid_dependency", "file_renditions", "second") {
+			t.Fatalf("duplicate renditions were accepted: %+v", preview.Findings)
+		}
+	})
 	t.Run("resolved held links use one finding per stream", func(t *testing.T) {
 		linkStreams := mapsClone(streams)
 		linkStreams["files"] += jsonl(`{"id":"file-2","name":"second.txt","matter":{"entity":"matters","id":"matter-1"}}`,
@@ -2037,6 +2056,7 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 			`{"id":"pending-missing-account","status":"pending","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"reversal-wrong-amount","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"50"}}`,
 			`{"id":"transfer-wrong-reversal","status":"reversed","method":"internal_transfer","destination":"operating","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"invoice":{"entity":"invoices","id":"i2"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"operating-deposit","status":"completed","method":"cash","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
 		),
 		"payment_allocations": jsonl(`{"id":"allocation","payment":{"entity":"payments","id":"partial-deposit"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`),
 	}}))
@@ -2048,6 +2068,7 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "payments", "pending-missing-account") ||
 		!hasFinding(preview, "invalid_dependency", "payments", "reversal-wrong-amount") ||
 		!hasFinding(preview, "invalid_dependency", "payments", "transfer-wrong-reversal") ||
+		!hasFinding(preview, "reconciliation_mismatch", "payments", "operating-deposit") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "partial-deposit") {
 		t.Fatalf("unexpected trust payment findings: %+v", preview.Findings)
 	}
@@ -2123,17 +2144,22 @@ func TestRefundAccountMustMatchPaymentWithWithheldLedgerEntry(t *testing.T) {
 	}
 }
 
-func TestStageChecksStaffReferencesOnHeldRecords(t *testing.T) {
+func TestStageChecksStaffAndPracticeAreaReferencesOnHeldMatters(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-		"contacts":      jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
-		"user_profiles": jsonl(`{"id":"profile","user":{"entity":"users","id":"missing"}}`),
+		"contacts":       jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"user_profiles":  jsonl(`{"id":"profile","user":{"entity":"users","id":"missing"}}`),
+		"practice_areas": jsonl(`{"id":"area","name":"Probate"}`),
 		"matters": jsonl(`{"id":"matter","title":"Matter","client":{"entity":"contacts","id":"c1"},"responsible_attorney":{"entity":"users","id":"missing"}}`,
-			`{"id":"assigned","title":"Assigned matter","client":{"entity":"contacts","id":"c1"},"assigned_staff":{"entity":"users","id":"missing"}}`),
+			`{"id":"assigned","title":"Assigned matter","client":{"entity":"contacts","id":"c1"},"assigned_staff":{"entity":"users","id":"missing"}}`,
+			`{"id":"missing-area","title":"Matter","client":{"entity":"contacts","id":"c1"},"practice_area":{"entity":"practice_areas","id":"missing"}}`,
+			`{"id":"known-area","title":"Matter","client":{"entity":"contacts","id":"c1"},"practice_area":{"entity":"practice_areas","id":"area"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "user_profiles", "profile") ||
 		!hasFinding(preview, "missing_dependency", "matters", "matter") ||
-		!hasFinding(preview, "missing_dependency", "matters", "assigned") {
-		t.Fatalf("staff references were missed: %+v", preview.Findings)
+		!hasFinding(preview, "missing_dependency", "matters", "assigned") ||
+		!hasFinding(preview, "missing_dependency", "matters", "missing-area") ||
+		hasFinding(preview, "missing_dependency", "matters", "known-area") {
+		t.Fatalf("unexpected staff or practice-area findings: %+v", preview.Findings)
 	}
 }
 

@@ -118,9 +118,12 @@ type decoded struct {
 }
 
 type renditionMember struct {
-	Path string  `json:"member"`
-	SHA  string  `json:"sha256"`
-	Size *uint64 `json:"size_bytes"`
+	Path      string
+	SHA       string
+	Size      *uint64
+	Kind      string
+	Number    *uint64
+	Duplicate bool
 }
 
 type depRef struct {
@@ -167,7 +170,7 @@ func supportedEntity(name string) bool {
 
 func inspectHeldEntity(entity string) bool {
 	switch entity {
-	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "user_profiles", "deadlines", "note_tags", "fee_agreements",
+	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "user_profiles", "practice_areas", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
 		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
@@ -381,6 +384,11 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 			return errors.New("document exclusion references a missing rendition")
 		}
 	}
+	type renditionSlot struct {
+		version, kind string
+		number        uint64
+	}
+	seen := map[renditionSlot]*renditionMember{}
 	for _, row := range p.held {
 		if row.entity != "file_renditions" {
 			continue
@@ -395,6 +403,15 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 			continue
 		}
 		versionID := row.deps[parent].id
+		meta := row.rendition
+		if meta != nil && meta.Kind != "" && meta.Number != nil {
+			slot := renditionSlot{version: versionID, kind: meta.Kind, number: *meta.Number}
+			if first := seen[slot]; first != nil {
+				first.Duplicate, meta.Duplicate = true, true
+			} else {
+				seen[slot] = meta
+			}
+		}
 		version := p.open[recordKey("file_versions", versionID)]
 		if version == nil {
 			version = p.held[recordKey("file_versions", versionID)]
@@ -416,7 +433,6 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		}
 		path := "documents/" + version.fileID + "/" + versionID + "/renditions/" + row.sourceID
 		member := members[path]
-		meta := row.rendition
 		if meta == nil || (meta.Path != "" && meta.Path != path) || (member != nil) != wantBytes {
 			row.brokenRef = true
 			continue
@@ -718,7 +734,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 			return err
 		}
 		if row.rendition != nil {
-			if err := p.addProjection(lim, len(row.rendition.Path)+len(row.rendition.SHA)); err != nil {
+			if err := p.addProjection(lim, len(row.rendition.Path)+len(row.rendition.SHA)+len(row.rendition.Kind)); err != nil {
 				return err
 			}
 		}
@@ -836,6 +852,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["matter"] = "matters"
 	case "matters":
 		required["client"] = "contacts"
+		if presentDocumentRef(fields["practice_area"]) {
+			required["practice_area"] = "practice_areas"
+		}
 		for _, name := range []string{"responsible_attorney", "assigned_staff"} {
 			if presentDocumentRef(fields[name]) {
 				required[name] = "users"
@@ -1071,6 +1090,17 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			required["made_by"] = "users"
 		}
 		var meta renditionMember
+		if raw, supplied := fields["kind"]; supplied {
+			if err := json.Unmarshal(raw, &meta.Kind); err != nil || !pathSegment(meta.Kind) {
+				valid = false
+			}
+		}
+		if raw, supplied := fields["number"]; supplied {
+			var zero uint64
+			if err := json.Unmarshal(raw, &meta.Number); err != nil || meta.Number == nil || *meta.Number == zero {
+				valid = false
+			}
+		}
 		shaErr := json.Unmarshal(fields["sha256"], &meta.SHA)
 		sizeErr := json.Unmarshal(fields["size_bytes"], &meta.Size)
 		var pathErr error
@@ -1537,6 +1567,9 @@ func markDuplicateReversals(groups ...map[string]*decoded) {
 }
 
 func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) bool {
+	if row.entity == "file_renditions" {
+		return row.rendition != nil && row.rendition.Duplicate
+	}
 	if row.entity == "trust_ledger" {
 		if row.duplicateReversal {
 			return true
@@ -1847,9 +1880,13 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "trust entry ownership does not match the payment"
 		}
 	}
-	if entry != nil && entry.trustKind == "deposit" &&
-		(conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount)) {
-		return "reconciliation_mismatch", "trust deposit does not match the payment"
+	if entry != nil && entry.trustKind == "deposit" {
+		if row.paymentDestination == "operating" && (row.paymentStatus == "completed" || row.paymentStatus == "reversed") {
+			return "reconciliation_mismatch", "an operating payment cannot reference a trust deposit"
+		}
+		if conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount) {
+			return "reconciliation_mismatch", "trust deposit does not match the payment"
+		}
 	}
 	if row.paymentDestination == "trust" && (row.invoiceID != "" || row.invoiceWithheld ||
 		len(openAllocs) != 0 || len(heldAllocs) != 0) {
