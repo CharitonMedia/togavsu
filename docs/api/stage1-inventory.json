@@ -79,7 +79,7 @@
     "runtime_fixtures": 46
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "ec61e72a6ff2a8badc4f8dcd46dc26d7eaf3486b68258cf103331500f903c490",
+    "api/openapi/v1/openapi.json": "209945a259e24497fba4720f9e290ad3b297d369174e5f15a75d616041e8fa50",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
     "api/openapi/v1/mcp-tools.json": "90c0392bbfb9fcd06eeeb0bfbd425929654906b0e5bdc208eaa4e024e235149b",
     "docs/api/coverage.md": "ec011735e241e25f4848910d8aef29f0672dc97dd35319555c22a5d54f3d6f49"
@@ -186,7 +186,7 @@
       "files": [
         "api/openapi/v1/openapi.json"
       ],
-      "change": "The Doc Tender decision-model endpoint defaults to empty for new installs. Admins can choose a Categorizing model on the AI tab or opt in to an internal category service."
+      "change": "The Doc Tender decision-model endpoint defaults to empty for new installs. Admins can choose a Categorizing model on the AI tab or opt in to an internal category service. The AI call log provider filter accepts laya to show the optional service\u2019s attempts."
     },
     {
       "id": "ai-call-log-filters",

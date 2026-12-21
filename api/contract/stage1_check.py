@@ -430,7 +430,7 @@ def write_stage1_documents() -> None:
             {
                 "id": "optional-doctender-decision-service",
                 "files": ["api/openapi/v1/openapi.json"],
-                "change": "The Doc Tender decision-model endpoint defaults to empty for new installs. Admins can choose a Categorizing model on the AI tab or opt in to an internal category service.",
+                "change": "The Doc Tender decision-model endpoint defaults to empty for new installs. Admins can choose a Categorizing model on the AI tab or opt in to an internal category service. The AI call log provider filter accepts laya to show the optional service’s attempts.",
             },
             {
                 "id": "ai-call-log-filters",

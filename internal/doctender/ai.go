@@ -126,8 +126,10 @@ type Request struct {
 	// lands on that side's configured model, and its caller refuses the comparison when
 	// both answers came from one model, whatever route each side took.
 	Compared bool
-	FileID   domain.ID
-	MatterID domain.ID
+	// validAnswer affects only the logged result, never provider or retry selection.
+	validAnswer func(string) bool
+	FileID      domain.ID
+	MatterID    domain.ID
 }
 
 // Segment is one transcript segment in seconds.
@@ -494,15 +496,17 @@ func (r *Router) Call(ctx context.Context, req Request) (Response, error) {
 			return Response{}, err
 		}
 		resp.FellBack = true
-		if r.Log != nil {
-			if lerr := r.Log(ctx, req.Task, resp, rt, req.FileID, req.MatterID); lerr != nil {
-				return Response{}, lerr
-			}
-		}
-		return resp, nil
+		return r.finishCall(ctx, req, resp, rt)
+	}
+	return r.finishCall(ctx, req, resp, Route{})
+}
+
+func (r *Router) finishCall(ctx context.Context, req Request, resp Response, fallback Route) (Response, error) {
+	if req.validAnswer != nil {
+		resp.Failed = !req.validAnswer(resp.Text)
 	}
 	if r.Log != nil {
-		if err := r.Log(ctx, req.Task, resp, Route{}, req.FileID, req.MatterID); err != nil {
+		if err := r.Log(ctx, req.Task, resp, fallback, req.FileID, req.MatterID); err != nil {
 			return Response{}, err
 		}
 	}

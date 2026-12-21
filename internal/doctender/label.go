@@ -447,7 +447,11 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 			}
 		}
 		resp, err := s.d.Models.Call(ctx, Request{Task: TaskCategorizing, Check: fallback, System: categoryPrompt(cats), JSON: true,
-			Parts: []Part{{Text: quoted(c.Body)}}, FileID: w.file.ID, MatterID: w.job.MatterID})
+			Parts: []Part{{Text: quoted(c.Body)}}, FileID: w.file.ID, MatterID: w.job.MatterID,
+			validAnswer: func(text string) bool {
+				_, problem := checkedCategoryAnswer(text, byKey)
+				return problem == ""
+			}})
 		model := resp.Provider + "/" + resp.Model
 		work := unitWork{Method: "categorizing", Model: model, CheckMethod: "language_model", CheckResult: note}
 		if fallback {
@@ -456,20 +460,29 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		if err != nil {
 			return work, err
 		}
-		var a CategoryAnswer
-		if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &a); err != nil {
-			work.CheckResult = strings.TrimPrefix(note+"; language model category answer was not valid JSON", "; ")
-			return work, nil
-		}
-		a.Category = strings.TrimSpace(a.Category)
-		if _, ok := byKey[a.Category]; !ok {
-			work.CheckResult = strings.TrimPrefix(note+"; language model returned an inactive category", "; ")
+		a, problem := checkedCategoryAnswer(resp.Text, byKey)
+		if problem != "" {
+			work.CheckResult = strings.TrimPrefix(note+"; "+problem, "; ")
 			return work, nil
 		}
 		out.Answer, out.How = a, "model"
 		work.Passed, work.Text = true, jsonText(out)
 		return work, nil
 	}}
+}
+
+// checkedCategoryAnswer is used by both the model-call log and Doc Tender so
+// a billed response rejected for categorization is reported as failed.
+func checkedCategoryAnswer(text string, byKey map[string]Category) (CategoryAnswer, string) {
+	var answer CategoryAnswer
+	if err := json.Unmarshal([]byte(jsonObject(text)), &answer); err != nil {
+		return CategoryAnswer{}, "language model category answer was not valid JSON"
+	}
+	answer.Category = strings.TrimSpace(answer.Category)
+	if _, active := byKey[answer.Category]; !active {
+		return CategoryAnswer{}, "language model returned an inactive category"
+	}
+	return answer, ""
 }
 
 // matchOutcome is step 5.

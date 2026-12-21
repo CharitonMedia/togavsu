@@ -496,7 +496,7 @@ type Provider struct {
 	label map[string]map[string]any
 	// ocrSeen records every OCR read, in order.
 	ocrSeen []string
-	// category overrides the categorizing answer for a body containing the key.
+	// category overrides the raw categorizing answer for a body containing the key.
 	category map[string]string
 }
 
@@ -531,8 +531,13 @@ func (p *Provider) Label(key, what string, conf float64, date string) {
 
 // Category answers categorizing for any body containing key with category.
 func (p *Provider) Category(key, category string) {
+	p.CategoryResponse(key, jsonText(map[string]any{"category": category, "confidence": 0.95}))
+}
+
+// CategoryResponse supplies a raw fixture answer, including for malformed replies.
+func (p *Provider) CategoryResponse(key, response string) {
 	p.mu.Lock()
-	p.category[key] = category
+	p.category[key] = response
 	p.mu.Unlock()
 }
 
@@ -717,7 +722,7 @@ func (p *Provider) chat(w http.ResponseWriter, r *http.Request) {
 	case "labeling":
 		answer = jsonText(p.labelFor(body))
 	case "categorizing":
-		answer = jsonText(p.categoryFor(body))
+		answer = p.categoryFor(body)
 	default:
 		http.Error(w, "unknown prompt", http.StatusBadRequest)
 		return
@@ -873,12 +878,12 @@ func (p *Provider) labelFor(body string) map[string]any {
 		"summary": "A synthetic test document.", "fields": fields}
 }
 
-func (p *Provider) categoryFor(body string) map[string]any {
+func (p *Provider) categoryFor(body string) string {
 	p.mu.Lock()
 	for key, c := range p.category {
 		if strings.Contains(body, key) {
 			p.mu.Unlock()
-			return map[string]any{"category": c, "confidence": 0.95}
+			return c
 		}
 	}
 	p.mu.Unlock()
@@ -898,7 +903,7 @@ func (p *Provider) categoryFor(body string) map[string]any {
 	case strings.Contains(lower, "synthetic memo"):
 		cat = "firm_work_product"
 	}
-	return map[string]any{"category": cat, "confidence": 0.95}
+	return jsonText(map[string]any{"category": cat, "confidence": 0.95})
 }
 
 // transcribe segments the WAV by energy in one-second windows: a run of sound is one
