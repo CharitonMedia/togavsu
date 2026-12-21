@@ -482,18 +482,26 @@ func (r *Router) Call(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		var down *ProviderDown
 		if errors.As(err, &down) {
-			return Response{}, err
+			return r.rejectCategoryCall(ctx, req, resp, Route{}, err)
 		}
 		fb, ok := r.fallbackRoute(ctx, req.Task, rt)
 		if !ok {
-			return Response{}, err
+			return r.rejectCategoryCall(ctx, req, resp, Route{}, err)
 		}
 		if other, oerr := r.Route(ctx, req.Task, !req.Check); req.Compared && oerr == nil && other == fb {
-			return Response{}, fmt.Errorf("%w (the fallback, %s/%s, is the model this answer is compared with, so it was not used)", err, fb.Provider, fb.Model)
+			return r.rejectCategoryCall(ctx, req, resp, Route{}, fmt.Errorf("%w (the fallback, %s/%s, is the model this answer is compared with, so it was not used)", err, fb.Provider, fb.Model))
 		}
+		primary := resp
 		resp, err = r.callRoute(ctx, fb, req)
 		if err != nil {
-			return Response{}, err
+			if resp.Provider == "" {
+				return r.rejectCategoryCall(ctx, req, primary, Route{}, err)
+			}
+			previous := Route{}
+			if primary.Provider != "" {
+				resp.FellBack, previous = true, rt
+			}
+			return r.rejectCategoryCall(ctx, req, resp, previous, err)
 		}
 		resp.FellBack = true
 		return r.finishCall(ctx, req, resp, rt)
@@ -501,8 +509,22 @@ func (r *Router) Call(ctx context.Context, req Request) (Response, error) {
 	return r.finishCall(ctx, req, resp, Route{})
 }
 
+// Only the categorizing request asks the router to audit terminal failures.
+// callRoute names the provider only after it enters the provider call, so a
+// missing route or key does not invent an attempt.
+func (r *Router) rejectCategoryCall(ctx context.Context, req Request, resp Response, fallback Route, cause error) (Response, error) {
+	if req.validAnswer == nil || resp.Provider == "" {
+		return Response{}, cause
+	}
+	resp.Failed = true
+	if _, err := r.finishCall(ctx, req, resp, fallback); err != nil {
+		return Response{}, errors.Join(cause, err)
+	}
+	return Response{}, cause
+}
+
 func (r *Router) finishCall(ctx context.Context, req Request, resp Response, fallback Route) (Response, error) {
-	if req.validAnswer != nil {
+	if req.validAnswer != nil && !resp.Failed {
 		resp.Failed = !req.validAnswer(resp.Text)
 	}
 	if r.Log != nil {

@@ -1,9 +1,12 @@
 package core
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -94,6 +97,86 @@ func TestPGRejectedAICategoriesShowFailedAttempts(t *testing.T) {
 			tab := d.admin.must(http.StatusOK, "GET", "/admin?tab=ai&task=categorizing&provider=openai", nil)
 			if !strings.Contains(tab.body, "<td>Failed</td>") || strings.Contains(tab.body, "<td>Succeeded</td>") {
 				t.Fatal("the AI tab did not show the rejected category attempts as failed")
+			}
+		})
+	}
+}
+
+func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
+	for _, secondary := range []bool{false, true} {
+		name := "no secondary"
+		if secondary {
+			name = "both providers fail"
+		}
+		t.Run(name, func(t *testing.T) {
+			base := NewProvider()
+			defer base.Close()
+			var receivedPrimary, receivedSecondary atomic.Int32
+			primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if bytes.Contains(body, []byte("Choose exactly one category for the document")) {
+					receivedPrimary.Add(1)
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte("synthetic-upstream-diagnostic"))
+					return
+				}
+				base.Server.Config.Handler.ServeHTTP(w, r)
+			}))
+			defer primary.Close()
+			fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/models" {
+					_, _ = w.Write([]byte(`{"data":[]}`))
+					return
+				}
+				if n, err := io.Copy(io.Discard, r.Body); err == nil && n > 0 {
+					receivedSecondary.Add(1)
+				}
+				_, _ = w.Write([]byte("synthetic-unreadable-provider-response"))
+			}))
+			defer fallback.Close()
+			d := newDocs(t, func(c *Config) {
+				c.ProviderURLs = map[string]string{"openai": primary.URL(), "compatible": fallback.URL()}
+				c.NoBackground = true
+			})
+			d.useProvider()
+			want := []string{"openai"}
+			if secondary {
+				want = append(want, "compatible")
+				for key, value := range map[string]string{
+					"ai.secondary_provider":     "compatible",
+					"ai.secondary_strong_model": "synthetic-secondary-model",
+					"ai.compatible_api_key":     providerKey,
+				} {
+					d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
+				}
+			}
+			matter, _ := d.matter("Synthetic terminal provider failure", "", nil)
+			d.upload(d.staff, matter, "motion.txt", "text/plain", []byte(motionText), nil)
+			d.drain()
+			if receivedPrimary.Load() == 0 || (receivedSecondary.Load() != 0) != secondary {
+				t.Fatal("the expected providers did not receive the synthetic categorization request")
+			}
+			got := d.admin.must(http.StatusOK, "GET", "/api/v1/ai/calls?task=categorizing", nil)
+			rows := items(t, got)
+			if len(rows) == 0 || strings.Contains(got.body, "synthetic-upstream-diagnostic") || strings.Contains(got.body, "synthetic-unreadable-provider-response") {
+				t.Fatal("expected sanitized terminal failure attempts")
+			}
+			for _, row := range rows {
+				attempts, _ := row["attempts"].([]any)
+				if len(attempts) != len(want) {
+					t.Fatalf("wanted one recorded attempt per contacted provider: got %v", attempts)
+				}
+				for i, a := range attempts {
+					attempt, _ := a.(map[string]any)
+					if attempt["status"] != "failed" || attempt["provider"] != want[i] {
+						t.Fatalf("attempt %d = %v, want failed %s", i, attempt, want[i])
+					}
+				}
 			}
 		})
 	}
