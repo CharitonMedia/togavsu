@@ -1104,8 +1104,13 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		_ = json.Unmarshal(fields["status"], &status)
 		_ = json.Unmarshal(fields["processor"], &processor)
 		_ = json.Unmarshal(fields["down_payment_cents"], &downPaymentCents)
-		chargedDownPayment := p.completeness == "complete" && status == "active" &&
-			processor == "lawpay" && row.planDestination == "trust" && downPaymentCents > zeroCents
+		// Offered and withdrawn plans do not establish that a charge occurred.
+		// LawPay records the down payment even when recurring setup fails.
+		chargedDownPayment := false
+		switch status {
+		case "active", "past_due", "completed", "cancelled", "setup_failed":
+			chargedDownPayment = p.completeness == "complete" && processor == "lawpay" && downPaymentCents > zeroCents
+		}
 		if chargedDownPayment || presentDocumentRef(fields["down_payment"]) {
 			required["down_payment"] = "payments"
 		}
@@ -1395,8 +1400,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				}
 			}
 		}
-		if row.entity == "invoice_lines" && name == "invoice" && len(deps) != 0 {
-			row.invoiceID = deps[0].id
+		if name == "invoice" && len(deps) != 0 {
+			switch row.entity {
+			case "invoice_lines", "time_entries", "expenses":
+				row.invoiceID = deps[0].id
+			}
 		}
 		if row.entity == "trust_ledger" && len(deps) != 0 {
 			switch name {
@@ -1851,7 +1859,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		for _, dep := range row.deps {
 			if dep.entity == "time_entries" || dep.entity == "expenses" {
 				source := knownDependency(dep.entity, dep.id, open, held)
-				if source != nil && conflictingKnownIDs(invoice.matterID, source.matterID) {
+				if source != nil && (conflictingKnownIDs(invoice.matterID, source.matterID) ||
+					conflictingKnownIDs(row.invoiceID, source.invoiceID)) {
 					return true
 				}
 			}
@@ -2111,6 +2120,12 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			entry = held[key]
 		}
 		posted := row.paymentStatus == "completed" || row.paymentStatus == "reversed"
+		if entry != nil && posted && row.paymentDestination == "operating" {
+			if conflictingKnownIDs(row.paymentMethod, "internal_transfer") ||
+				(entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating") {
+				return "reconciliation_mismatch", "an operating payment can reference only its trust transfer"
+			}
+		}
 		if entry != nil && row.paymentMethod == "internal_transfer" && posted {
 			if entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating" {
 				return "reconciliation_mismatch", "internal transfer does not reference a trust transfer"
@@ -2130,9 +2145,6 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		}
 	}
 	if entry != nil && entry.trustKind == "deposit" {
-		if row.paymentDestination == "operating" && (row.paymentStatus == "completed" || row.paymentStatus == "reversed") {
-			return "reconciliation_mismatch", "an operating payment cannot reference a trust deposit"
-		}
 		if conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount) {
 			return "reconciliation_mismatch", "trust deposit does not match the payment"
 		}

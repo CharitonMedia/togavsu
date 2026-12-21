@@ -2253,6 +2253,34 @@ func TestDuplicateVersionNumbersBlockEvenWhenOriginalsAreWithheld(t *testing.T) 
 	}
 }
 
+func TestInvoiceSourceAndOperatingTransferEvidence(t *testing.T) {
+	invoice := &decoded{entity: "invoices", sourceID: "invoice", matterID: "matter"}
+	expense := &decoded{entity: "expenses", invoiceID: "other-invoice", matterID: "matter"}
+	entry := &decoded{entity: "trust_ledger", trustKind: "withdrawal", amount: "-100", currency: "USD"}
+	held := map[string]*decoded{
+		recordKey("invoices", "invoice"):   invoice,
+		recordKey("expenses", "expense"):   expense,
+		recordKey("trust_ledger", "entry"): entry,
+	}
+	line := &decoded{entity: "invoice_lines", invoiceID: "invoice", deps: []depRef{{"expenses", "expense"}}}
+	if !invalidRequiredRelationship(line, nil, held) {
+		t.Fatal("accepted a source already on a different invoice")
+	}
+	invoice.invoiceStatus = "void"
+	if invalidRequiredRelationship(line, nil, held) {
+		t.Fatal("rejected a source reassigned after the old invoice was voided")
+	}
+	payment := &decoded{entity: "payments", paymentStatus: "completed", paymentDestination: "operating",
+		paymentMethod: "cash", trustEntryID: "entry", invoiceID: "invoice", amount: "100", currency: "USD"}
+	if code, _ := paymentReason(context.Background(), payment, nil, held, paymentAllocations{}); code != "reconciliation_mismatch" {
+		t.Fatalf("accepted trust withdrawal as an operating payment: %q", code)
+	}
+	payment.paymentMethod, entry.trustKind = "internal_transfer", "transfer_to_operating"
+	if code, _ := paymentReason(context.Background(), payment, nil, held, paymentAllocations{}); code != "" {
+		t.Fatalf("rejected the operating payment's trust transfer: %q", code)
+	}
+}
+
 func TestContradictoryBillingRelationships(t *testing.T) {
 	held := map[string]*decoded{
 		recordKey("payment_plans", "plan"):           {planDestination: "trust", matterID: "m1"},
@@ -2315,6 +2343,7 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 			`{"id":"operating-plan","destination":"operating","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"trust-plan","destination":"trust","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"charged-plan","destination":"trust","status":"active","processor":"lawpay","down_payment_cents":1000,"down_payment":null,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"setup-failed","destination":"operating","status":"setup_failed","processor":"lawpay","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 		),
 	}
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
@@ -2329,8 +2358,14 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 		t.Fatalf("partial archive required omitted invoice links: %+v", partial.Findings)
 	}
 	streams["invoices"] = jsonl(`{"id":"inv","number":"101","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`)
-	streams["payment_plan_invoices"] = jsonl(`{"id":"plan-link","plan":{"entity":"payment_plans","id":"operating-plan"},"invoice":{"entity":"invoices","id":"inv"}}`)
+	streams["payment_plan_invoices"] = jsonl(
+		`{"id":"plan-link","plan":{"entity":"payment_plans","id":"operating-plan"},"invoice":{"entity":"invoices","id":"inv"}}`,
+		`{"id":"setup-link","plan":{"entity":"payment_plans","id":"setup-failed"},"invoice":{"entity":"invoices","id":"inv"}}`,
+	)
 	linked := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
+	if !hasFinding(linked, "missing_dependency", "payment_plans", "setup-failed") {
+		t.Fatalf("operating plan with failed setup did not require its charged down payment: %+v", linked.Findings)
+	}
 	if hasFinding(linked, "missing_dependency", "payment_plans", "operating-plan") {
 		t.Fatalf("linked operating plan was reported missing its invoice: %+v", linked.Findings)
 	}
