@@ -4,7 +4,7 @@
 FROM golang:1.27-bookworm AS distribution-check
 ARG TOGAVSU_VERSION=dev
 RUN --mount=type=bind,source=deploy/release,target=/release \
-    sh /release/check-build-hold.sh "$TOGAVSU_VERSION"
+    if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi
 
 FROM distribution-check AS supervisor-build
 WORKDIR /src

@@ -7,19 +7,18 @@ actionlint "$root/.github/workflows/release.yml" "$root/.github/workflows/module
   "$root/deploy/release/module-release-caller.yml"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# Historical dispatches pass TOGAVSU_VERSION to both Dockerfiles directly.
-guard="$root/deploy/release/check-build-hold.sh"
-sh "$guard" dev
+# The same release guard protects historic versioned builds and the current workflow.
+guard="$root/deploy/release/check-distribution-hold.sh"
 if [ -f "$root/deploy/release/LICENSE-DISTRIBUTION-HOLD" ]; then
-  ! sh "$guard" 1.0.0 >"$work/build-hold.log" 2>&1 || exit 1
+  ! sh "$guard" >"$work/build-hold.log" 2>&1 || exit 1
   grep -Fq 'HOLD:' "$work/build-hold.log"
 fi
-cp "$guard" "$work/check-build-hold.sh"
-sh "$work/check-build-hold.sh" 1.0.0
+cp "$guard" "$work/check-distribution-hold.sh"
+sh "$work/check-distribution-hold.sh"
 for pair in 'Dockerfile supervisor-build' 'deploy/core.Dockerfile build'; do
   read -r file stage <<< "$pair"
   grep -Fxq 'FROM golang:1.27-bookworm AS distribution-check' "$root/$file"
-  grep -Fq 'sh /release/check-build-hold.sh "$TOGAVSU_VERSION"' "$root/$file"
+  grep -Fq 'if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi' "$root/$file"
   grep -Fxq "FROM distribution-check AS $stage" "$root/$file"
 done
 python3 - "$root" "$work" "${MODULES_DIR:-$root/scripts/ci/testdata/release-modules}" <<'PY'
@@ -59,6 +58,16 @@ assert (publish_job.index("      - name: Refuse to replace recorded digests\n") 
 assert "LAYA_MODEL_SHA256" not in core_workflow, "the release uses the committed deploy/release/laya-model.sha256"
 print("core publish: Laya model fetched and checked against the committed hashes before login, build or push")
 index_job = core_workflow[core_workflow.index("  publish-index:\n"):]
+attach_job = core_workflow[core_workflow.index("  attach-signature:\n"):core_workflow.index("  publish-index:\n")]
+hold = "run: sh deploy/release/check-distribution-hold.sh"
+for job in (publish_job, attach_job, index_job):
+    assert job.count(hold) == 1
+    assert job.index("actions/checkout@") < job.index(hold)
+    assert job.index(hold) < job.index("docker login")
+for job in (attach_job, index_job):
+    assert job.index(hold) < job.index("Download the tag's recorded digests")
+    assert job.index("Download the tag's recorded digests") < job.index("Match recorded digests to the checked-out release revision") < job.index("Install cosign")
+    assert "'.revision == $revision'" in job
 guard = 'if [ "$REF" != "refs/tags/$TAG" ]; then'
 assert guard in index_job and "REF: ${{ github.ref }}" in index_job
 assert index_job.index(guard) < index_job.index("actions/checkout@"), "tag guard must run before checkout"

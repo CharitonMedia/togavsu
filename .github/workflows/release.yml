@@ -100,11 +100,7 @@ jobs:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
       - name: Check binary distribution license hold
-        run: |
-          if [ -f deploy/release/LICENSE-DISTRIBUTION-HOLD ]; then
-            cat deploy/release/LICENSE-DISTRIBUTION-HOLD >&2
-            exit 1
-          fi
+        run: sh deploy/release/check-distribution-hold.sh
       - name: Refuse to replace recorded digests
         # Fail closed: only gh's "release not found" counts as no release yet. Any other
         # lookup failure (auth, API, network) stops before an image tag is pushed.
@@ -203,8 +199,13 @@ jobs:
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
+      - name: Check binary distribution license hold
+        run: sh deploy/release/check-distribution-hold.sh
       - name: Download the tag's recorded digests
         run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern digests.json --dir "$RUNNER_TEMP/release"
+      - name: Match recorded digests to the checked-out release revision
+        run: |
+          jq -e --arg revision "$(git rev-parse HEAD)" '.revision == $revision' "$RUNNER_TEMP/release/digests.json"
       - name: Install cosign
         run: |
           curl -fsSL -o "$RUNNER_TEMP/cosign" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
@@ -252,11 +253,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: true
+      - name: Check binary distribution license hold
+        run: sh deploy/release/check-distribution-hold.sh
       - name: Download the tag's recorded digests
         run: |
           set -euo pipefail
           printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern digests.json --dir "$RUNNER_TEMP/release"
+      - name: Match recorded digests to the checked-out release revision
+        run: |
+          jq -e --arg revision "$(git rev-parse HEAD)" '.revision == $revision' "$RUNNER_TEMP/release/digests.json"
       - name: Install cosign
         run: |
           set -euo pipefail
