@@ -1,14 +1,17 @@
 package doctender
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -114,5 +117,76 @@ func TestCategorizingAuditAttemptMatrix(t *testing.T) {
 				t.Fatalf("the recorded answer lost token accounting: %+v", row)
 			}
 		})
+	}
+}
+
+func TestPGCategoryTransportDiagnosticsStayOutOfReviewTimelineAndMail(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	const diagnostic = "synthetic-provider-private-diagnostic"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte("Choose exactly one category for the document")) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, diagnostic)
+			return
+		}
+		e.ai.srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	e.router.BaseURLs[ProviderOpenAI] = srv.URL
+	file := e.upload(e.staff, e.open, "synthetic-private-reply.txt", "text/plain", []byte(motion))
+	e.drain()
+	for _, wait := range []time.Duration{minuteUnit, 10 * minuteUnit, hourUnit} {
+		e.clock.advance(wait + secondUnit)
+		e.drain()
+	}
+	ex := e.openExceptions(file.ID)
+	if len(ex) != 1 || ex[0].Kind != "category_failed" ||
+		!strings.Contains(ex[0].Detail, "answered HTTP 503") || strings.Contains(ex[0].Detail, diagnostic) {
+		t.Fatal("category review detail did not preserve only the safe HTTP diagnostic")
+	}
+	var summary string
+	if err := e.pool.QueryRowContext(e.ctx, `SELECT summary FROM events WHERE record_id = $1 AND action = 'doc_tender.exception_opened'`, file.ID).Scan(&summary); err != nil ||
+		!strings.Contains(summary, "answered HTTP 503") || strings.Contains(summary, diagnostic) {
+		t.Fatalf("timeline did not keep the diagnostic private: %v", err)
+	}
+	_, mail, err := e.svc.DailyNotice(e.ctx, "")
+	if err != nil || !strings.Contains(mail, "synthetic-private-reply.txt") ||
+		!strings.Contains(mail, "answered HTTP 503") || strings.Contains(mail, diagnostic) {
+		t.Fatalf("review email did not keep the diagnostic private: %v", err)
+	}
+	var leaks int
+	if err := e.pool.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM audit_log WHERE entity = 'ai_call' AND (new_value LIKE $1 OR reason LIKE $1)`, "%"+diagnostic+"%").Scan(&leaks); err != nil || leaks != 0 {
+		t.Fatalf("provider diagnostic reached the audit log: %v", err)
+	}
+}
+
+func TestPGCategoryAuditSurvivesWorkerCancellationAfterReceipt(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	file := e.upload(e.staff, e.open, "synthetic-canceled.txt", "text/plain", []byte(motion))
+	ctx, cancel := context.WithTimeout(e.ctx, 5*time.Second)
+	defer cancel()
+	received := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n, err := io.Copy(io.Discard, r.Body); err == nil && n > 0 {
+			received <- struct{}{}
+			cancel()
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	e.router.BaseURLs[ProviderOpenAI] = srv.URL
+	_, err := e.router.Call(ctx, Request{Task: TaskCategorizing, Parts: []Part{{Text: "synthetic"}}, FileID: file.ID, MatterID: e.open,
+		validAnswer: func(string) bool { return true }})
+	if !errors.Is(err, context.Canceled) || len(received) != 1 {
+		t.Fatalf("expected a canceled call after the synthetic provider got the body, got %v", err)
+	}
+	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?"+failedDecisionOutcome, ProviderOpenAI, TaskCategorizing, string(file.ID)); n != 1 {
+		t.Fatalf("expected one failed audit attempt after worker cancellation, got %d", n)
 	}
 }

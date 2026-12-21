@@ -563,6 +563,11 @@ func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response
 		return Response{}, err
 	}
 	defer cancel()
+	var capture *categoryWireCapture
+	if req.validAnswer != nil {
+		capture = &categoryWireCapture{}
+		ctx = context.WithValue(ctx, categoryWireKey{}, capture)
+	}
 	var resp Response
 	switch {
 	case req.Task == TaskTranscription:
@@ -571,6 +576,13 @@ func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response
 		resp, err = r.anthropic(ctx, base, key, rt, req)
 	default:
 		resp, err = r.chat(ctx, base, key, rt, req)
+	}
+	if capture != nil {
+		if !capture.attempted {
+			return Response{}, err
+		}
+		resp.PromptTokens, resp.CompletionTokens = capture.usage.PromptTokens, capture.usage.CompletionTokens
+		resp.usageReported = capture.usage.usageReported
 	}
 	resp.Provider, resp.Model = rt.Provider, rt.Model
 	return resp, err
@@ -737,6 +749,9 @@ func (r *Router) postJSON(ctx context.Context, url, provider, key string, body, 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
+		if ctx.Value(categoryWireKey{}) != nil {
+			return errors.New("categorizing provider request could not be prepared")
+		}
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -748,14 +763,74 @@ func (r *Router) do(req *http.Request, out any) error {
 	if demo.Enabled {
 		return domain.Forbidden(demo.Unavailable)
 	}
+	capture, _ := req.Context().Value(categoryWireKey{}).(*categoryWireCapture)
+	if capture != nil {
+		capture.attempted = true
+	}
 	resp, err := r.client().Do(req)
 	if err != nil {
+		if capture != nil {
+			if cause := req.Context().Err(); cause != nil {
+				return cause
+			}
+			return errors.New("categorizing provider request failed")
+		}
 		return err
 	}
 	defer resp.Body.Close()
+	if capture != nil {
+		return decodeCategoryWire(resp, out, capture)
+	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, wire().ErrorBodyBytes))
 		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// Categorizing responses are short JSON objects. Bound the wire read and
+// capture only numeric billing counters, separately from the answer schema.
+const categoryReplyLimit = 1 << 20
+
+type categoryWireKey struct{}
+
+type categoryWireCapture struct {
+	attempted bool
+	usage     Response
+}
+
+func decodeCategoryWire(resp *http.Response, out any, capture *categoryWireCapture) error {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, categoryReplyLimit+one))
+	complete := err == nil && len(raw) <= categoryReplyLimit
+	if complete {
+		capture.usage = categoryWireUsage(raw)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("categorizing provider answered HTTP %d", resp.StatusCode)
+	}
+	if !complete || json.Unmarshal(raw, out) != nil {
+		return errors.New("categorizing provider response could not be read")
+	}
+	return nil
+}
+
+func categoryWireUsage(raw []byte) Response {
+	var envelope struct {
+		Usage map[string]json.RawMessage `json:"usage"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil {
+		return Response{}
+	}
+	token := func(primary, alternate string) *int {
+		value := envelope.Usage[primary]
+		if len(value) == zero {
+			value = envelope.Usage[alternate]
+		}
+		var count *int
+		if json.Unmarshal(value, &count) != nil || count == nil || *count < zero {
+			return nil
+		}
+		return count
+	}
+	return responseUsage(token("prompt_tokens", "input_tokens"), token("completion_tokens", "output_tokens"))
 }

@@ -110,12 +110,15 @@ func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
 	for _, tc := range []struct {
 		name, primary, fallback string
 		usage                   []usage
+		httpError               bool
 	}{
-		{"unreported", "", "", []usage{{0, 0, false}}},
-		{"billed without fallback", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, "", []usage{{7, 3, true}}},
-		{"billed on both routes", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}`, []usage{{7, 3, true}, {5, 2, true}}},
-		{"reported zero", `{"choices":[],"usage":{"prompt_tokens":0,"completion_tokens":0}}`, "synthetic-unreadable-provider-response", []usage{{0, 0, true}, {0, 0, false}}},
-		{"secondary answers", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, `{"choices":[{"message":{"content":"{\"category\":\"court_filing\"}"}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`, []usage{{7, 3, true}, {5, 2, true}}},
+		{"unreported", "", "", []usage{{0, 0, false}}, false},
+		{"billed without fallback", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, "", []usage{{7, 3, true}}, false},
+		{"billed on both routes", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}`, []usage{{7, 3, true}, {5, 2, true}}, false},
+		{"reported zero", `{"choices":[],"usage":{"prompt_tokens":0,"completion_tokens":0}}`, "synthetic-unreadable-provider-response", []usage{{0, 0, true}, {0, 0, false}}, false},
+		{"secondary answers", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, `{"choices":[{"message":{"content":"{\"category\":\"court_filing\"}"}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`, []usage{{7, 3, true}, {5, 2, true}}, false},
+		{"HTTP error with billed usage", `{"error":"synthetic-upstream-diagnostic","usage":{"prompt_tokens":6,"completion_tokens":2}}`, "", []usage{{6, 2, true}}, true},
+		{"schema-invalid reply on both routes", `{"choices":[{"message":{"content":[]}}],"usage":{"prompt_tokens":11,"completion_tokens":"invalid"}}`, `{"choices":[{"message":{"content":{}}}],"usage":{"prompt_tokens":4,"completion_tokens":3}}`, []usage{{11, 0, false}, {4, 3, true}}, false},
 	} {
 		secondary := tc.fallback != ""
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,6 +138,9 @@ func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
 						w.WriteHeader(http.StatusServiceUnavailable)
 						_, _ = w.Write([]byte("synthetic-upstream-diagnostic"))
 					} else {
+						if tc.httpError {
+							w.WriteHeader(http.StatusServiceUnavailable)
+						}
 						_, _ = w.Write([]byte(tc.primary))
 					}
 					return

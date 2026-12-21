@@ -348,8 +348,17 @@ type AttemptUsage struct {
 	CostCents int64 `json:"cost_cents"`
 }
 
+const categoryAuditWait = 5 * time.Second
+
 // logCall is the Router's CallLog: every model call goes to the AI call log.
 func (s *Service) logCall(ctx context.Context, task string, resp Response, fallback Route, fileID, matterID domain.ID) error {
+	if task == TaskCategorizing && (resp.auditUsage || resp.Failed) {
+		// The provider call still stops on cancellation. Finish recording an
+		// already attempted request on a short, independent audit deadline.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), categoryAuditWait)
+		defer cancel()
+	}
 	id, err := s.id()
 	if err != nil {
 		return err
