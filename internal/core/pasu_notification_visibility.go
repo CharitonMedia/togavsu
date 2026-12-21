@@ -12,7 +12,7 @@ import (
 )
 
 func (a *App) noticeMatterViews(ctx context.Context, p domain.Principal, lock bool) (func(domain.ID) (domain.MatterView, error), error) {
-	days := 0
+	var days int
 	if p.HasRole(domain.RoleClient) {
 		const window = "client_access.days_after_close"
 		if lock {
