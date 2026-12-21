@@ -1597,7 +1597,7 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	if row.unappliedAmount != "" && row.amount != "" {
 		unapplied, _ := new(big.Int).SetString(row.unappliedAmount, decimalBase())
 		amount, _ := new(big.Int).SetString(row.amount, decimalBase())
-		if unapplied.Cmp(amount) > 0 {
+		if amount.Cmp(unapplied) == -1 {
 			return "reconciliation_mismatch", "unapplied amount exceeds the payment amount"
 		}
 	}
