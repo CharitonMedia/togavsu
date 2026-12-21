@@ -234,7 +234,7 @@
         show(result.ok ? "Discovered " + result.models.length + " models for " + c.id + "." : "The connection check failed. Approvals were unchanged.");
       });
       button(controls, "Disconnect", async function () {
-        if (!window.confirm("Disconnect " + c.id + "? This revokes its route approvals and removes its saved key.")) return;
+        if (!window.confirm("Disconnect " + c.id + "? This revokes its route approvals and removes its saved key. Contract records stay in history.")) return;
         var disconnected = Object.assign({}, c, {enabled: false, revision: c.revision + 1, has_credential: false});
         var remaining = config.approvals.filter(function (a) {return a.route.connection_id !== c.id;});
         paint(await saveChange(newer(config.connections, disconnected), remaining));
@@ -247,8 +247,9 @@
       var found = config.markers.find(function (m) {
         return sameRoute(m, k);
       });
-      appendCell(row, k.connection_id + " / " + k.model + " / " + k.operation);
-      appendCell(row, found ? (known[found.marker] || known.unknown) : "Blocked / unverified");
+      var current = config.connections.find(function (c) {return c.id === k.connection_id && c.enabled && c.revision === k.connection_revision;});
+      appendCell(row, k.connection_id + " / " + k.model + " / " + k.operation + (current ? "" : " · Revision " + k.connection_revision));
+      appendCell(row, current ? (found ? (known[found.marker] || known.unknown) : "Blocked / unverified") : "Historical record (not usable)");
       var scope = [a.allow_general ? "General" : "", a.allow_protected ? "Protected matter data" : ""].filter(Boolean);
       appendCell(row, a.approved ? (scope.join(" / ") || "None") : "Revoked");
       appendCell(row, recordSummary(a.evidence));
@@ -274,7 +275,7 @@
       if (!config) return;
       var id = d.get("id").trim();
       var old = config.connections.find(function (c) {return c.id === id;});
-      if (old && !window.confirm("Change " + id + "? Confirm replacing its route approvals and stored key.")) return;
+      if (old && !window.confirm("Change " + id + "? This revokes its old approvals and replaces the saved key. Contract records stay in history.")) return;
       var provider = d.get("provider");
       var enabled = d.has("enabled");
       var c = {

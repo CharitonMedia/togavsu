@@ -553,4 +553,14 @@ func TestPGPasuModelRecordEditRetainsOldAndNewTerms(t *testing.T) {
 			t.Fatal("private contract or connection details leaked into the audit")
 		}
 	}
+	c.Revision++
+	rotated := map[string]any{"expected_revision": 3, "revision": 4, "connections": []pasuConnectionView{c},
+		"approvals": []inference.Approval{}, "credentials": map[string]string{c.ID: "fixture-rotated-key"}}
+	view := f.admin.must(http.StatusOK, "PUT", path, rotated)
+	var response pasuRegistryView
+	if err := json.Unmarshal([]byte(view.body), &response); err != nil || len(response.Approvals) != 1 ||
+		response.Approvals[0].Approved || response.Approvals[0].Evidence == nil ||
+		response.Approvals[0].Evidence.ReferenceID != e.ReferenceID || len(response.Markers) != 0 {
+		t.Fatal("rotation did not retain historical contract without dispatch authority")
+	}
 }

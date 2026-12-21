@@ -53,6 +53,7 @@ func TestRouteEvidenceIsExactAndCurrent(t *testing.T) {
 		{"operation excluded", func(r *Registry, _, _ Key, _ time.Time) { r.Approvals[0].Evidence.Conditions.Exclusion = true }, Unknown},
 		{"training contradicts zero retention", func(r *Registry, _, _ Key, _ time.Time) { r.Approvals[0].Evidence.Conditions.Training = "allowed" }, Unknown},
 		{"no training not ZDR", func(r *Registry, _, _ Key, _ time.Time) { r.Approvals[0].Evidence.Conditions.Retention = "applies" }, NoTraining},
+		{"no training with unknown retention", func(r *Registry, _, _ Key, _ time.Time) { r.Approvals[0].Evidence.Conditions.Retention = "unknown" }, OtherTerms},
 		{"unknown retention is not zero", func(r *Registry, _, _ Key, _ time.Time) { r.Approvals[0].Evidence.Conditions.Retention = "unknown" }, NoTraining},
 		{"vendor relabeled as compatible is not private", func(r *Registry, _, _ Key, _ time.Time) {
 			r.Connections[0].BaseURL = "https://api.openai.com/v1"

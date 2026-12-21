@@ -110,10 +110,8 @@ func (s *Store) CatalogAvailabilities(ctx context.Context, keys []Key) (map[Key]
 	if len(keys) == 0 {
 		return out, nil
 	}
-	if len(keys) > 1 {
-		keys = slices.Clone(keys)
-		slices.SortFunc(keys, func(a, b Key) int { return strings.Compare(a.ConnectionID, b.ConnectionID) })
-	}
+	keys = slices.Clone(keys)
+	slices.SortFunc(keys, func(a, b Key) int { return strings.Compare(a.ConnectionID, b.ConnectionID) })
 	cache := make(map[string]savedCatalog)
 	err := s.rows.Transact(ctx, func(rows settings.Store) error {
 		for _, key := range keys {

@@ -208,6 +208,27 @@ func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credenti
 	for _, approval := range old.Approvals {
 		oldEvidence[approval.Route] = approval.Evidence
 	}
+	// Only the server carries records forward from retired revisions.
+	// Round-tripped copies from the client cannot alter those records.
+	currentApprovals := make([]inference.Approval, 0, len(desired.Approvals))
+	for _, approval := range desired.Approvals {
+		if byID[approval.Route.ConnectionID].Revision == approval.Route.ConnectionRevision {
+			currentApprovals = append(currentApprovals, approval)
+		} else if _, exists := oldEvidence[approval.Route]; !exists {
+			return inference.Registry{}, nil, inference.ErrConfig
+		}
+	}
+	for _, previous := range old.Approvals {
+		if previous.Evidence == nil || byID[previous.Route.ConnectionID].Revision == previous.Route.ConnectionRevision {
+			continue
+		}
+		if previous.Approved || previous.AllowGeneral || previous.AllowProtected {
+			previous.Revision += domain.PasuEmptyRegistryRevision
+			previous.Approved, previous.AllowGeneral, previous.AllowProtected = false, false, false
+		}
+		currentApprovals = append(currentApprovals, previous)
+	}
+	desired.Approvals = currentApprovals
 	for i := range desired.Approvals {
 		e := desired.Approvals[i].Evidence
 		if e == nil {
@@ -466,7 +487,7 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := saved
-	if res.Status == 0 {
+	if res.Status == none {
 		res = checkResult(ids, err == nil)
 		// A coalesced waiter did not perform the write, and a failed
 		// provider check performed no inventory mutation to commit.

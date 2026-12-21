@@ -302,7 +302,10 @@ func (r Registry) Validate() error {
 	routes := make(map[Key]struct{}, len(r.Approvals))
 	for _, a := range r.Approvals {
 		k := a.Route
-		if connections[k.ConnectionID].Revision != k.ConnectionRevision || k.ConnectionRevision == noRevision ||
+		connection := connections[k.ConnectionID]
+		retired := connection.Revision > k.ConnectionRevision && !a.Approved && !a.AllowGeneral && !a.AllowProtected &&
+			a.Evidence != nil && a.Evidence.Route == k
+		if (connection.Revision != k.ConnectionRevision && !retired) || k.ConnectionRevision == noRevision ||
 			!validRevision(a.Revision) || !ValidModelID(k.Model) || !knownOperation(k.Operation) || a.Evidence != nil && !a.Evidence.validShape() {
 			return ErrConfig
 		}
@@ -344,7 +347,7 @@ func (e *Evidence) marker(now time.Time, k Key, c Connection) Marker {
 	if v.Retention == "zero" && v.Training == "not_allowed" {
 		return ZDR
 	}
-	if v.Training == "not_allowed" && v.Retention != "zero" {
+	if v.Training == "not_allowed" && (v.Retention == "limited" || v.Retention == "applies") {
 		return NoTraining
 	}
 	if v.Training != "unknown" || v.Retention != "unknown" {

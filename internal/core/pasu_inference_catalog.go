@@ -148,8 +148,10 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 	}
 	valid := make([]pasuApprovedModel, 0, len(keys))
 	for _, key := range keys {
-		if _, _, err := current.Evaluate(key, class, a.now()); err == nil {
-			valid = append(valid, pasuApprovedModel{Key: key, Availability: availability[key]})
+		if authorize(ctx, key, class) == nil {
+			if _, _, err := current.Evaluate(key, class, a.now()); err == nil {
+				valid = append(valid, pasuApprovedModel{Key: key, Availability: availability[key]})
+			}
 		}
 	}
 	return valid, nil
@@ -195,7 +197,12 @@ func (a *App) refreshPasuApprovedModelsForRoute(ctx context.Context, actor domai
 		if err := pasu.Require(ctx, a.Settings, surface); err != nil {
 			return inference.ErrDenied
 		}
-		return locked.WithCredential(ctx, d, use)
+		return locked.WithCredential(ctx, d, func(secret string) error {
+			if err := authorize(ctx, k, class); err != nil {
+				return inference.ErrDenied
+			}
+			return use(secret)
+		})
 	})
 	return err
 }
