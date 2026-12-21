@@ -295,7 +295,7 @@ func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim lim
 		switch row.entity {
 		case "payment_allocations", "invoice_lines", "trust_ledger":
 		case "payments":
-			if row.holdCode != "withheld_required_reference" || (!row.partial && row.amount == "") {
+			if (row.holdCode != "withheld_required_reference" && row.holdCode != "dependency_held") || (!row.partial && row.amount == "") {
 				continue
 			}
 		default:
@@ -1233,9 +1233,20 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	if allocs.held[""] != nil {
 		return "reconciliation_mismatch", "a held allocation could not be linked to a payment"
 	}
+	allocationHold := ""
 	for _, allocation := range heldAllocs {
-		if allocation.holdCode != "withheld_required_reference" || allocation.brokenRef ||
-			absentRequiredRecord(allocation, open, held) || invalidRequiredRelationship(allocation, open, held) {
+		if allocation.brokenRef || absentRequiredRecord(allocation, open, held) ||
+			invalidRequiredRelationship(allocation, open, held) {
+			return "reconciliation_mismatch", "a payment allocation has an invalid dependency"
+		}
+		switch allocation.holdCode {
+		case "dependency_held":
+			allocationHold = allocation.holdCode
+		case "withheld_required_reference":
+			if allocationHold == "" {
+				allocationHold = allocation.holdCode
+			}
+		default:
 			return "reconciliation_mismatch", "a payment allocation is not ready"
 		}
 	}
@@ -1262,8 +1273,8 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	if crossMatter {
 		return "unsupported_posting", "payment allocations span more than one matter"
 	}
-	if len(heldAllocs) != 0 {
-		return "withheld_required_reference", "a payment allocation has a withheld reference"
+	if allocationHold != "" {
+		return allocationHold, "a payment allocation has an unavailable reference"
 	}
 	return "", ""
 }
@@ -1811,6 +1822,7 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 		body.holdCode = "unsupported_posting"
 		body.holdMessage = "transfer needs both accounts and was not staged as a ledger write"
 		body.accountID = account.ID
+		body.currency = currency
 		body.brokenRef = brokenRef
 		return body, nil
 	default:
