@@ -146,7 +146,7 @@ func idemCheck(ctx context.Context, tx audit.Querier, p domain.Principal, op, ke
 	err := tx.QueryRowContext(ctx, `SELECT request_hash, status, response, created_at FROM core_idempotency WHERE actor = $1 AND operation = $2 AND idem_key = $3`,
 		actor, op, key).Scan(&stored, &status, &response, &at)
 	switch {
-	case err == nil && domain.FromUnixMicro(at).Add(keep).After(time.Now().UTC()):
+	case err == nil && idemReceiptRetained(op, status, at, keep):
 		if stored != idemHash(body) {
 			return idemResult{}, false, idemConflict()
 		}
@@ -226,10 +226,16 @@ func (a *App) idemLookup(ctx context.Context, p domain.Principal, op, key string
 	if err != nil {
 		return "", idemResult{}, false, err
 	}
-	if !domain.FromUnixMicro(at).Add(keep).After(time.Now().UTC()) {
+	if !idemReceiptRetained(op, status, at, keep) {
 		return "", idemResult{}, false, nil
 	}
 	return hash, idemResult{Status: status, Body: json.RawMessage(response)}, true, nil
+}
+
+// An unresolved module batch can have effects even after its process exits.
+func idemReceiptRetained(op string, status int, createdAt int64, keep time.Duration) bool {
+	return (op == customModuleBatchOp && status == http.StatusConflict) ||
+		domain.FromUnixMicro(createdAt).Add(keep).After(time.Now().UTC())
 }
 
 // rememberLayoutIdem stores a refused layout answer after the mutation's

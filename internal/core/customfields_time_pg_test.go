@@ -153,6 +153,17 @@ func TestCustomModuleMustConfirmTheRequestedRecord(t *testing.T) {
 	}
 }
 
+func TestUnresolvedModuleReceiptOutlivesReplayRetention(t *testing.T) {
+	const oldTimestamp = int64(0)
+	if !idemReceiptRetained(customModuleBatchOp, http.StatusConflict, oldTimestamp, 0) {
+		t.Fatal("an unresolved module batch became eligible for a second write")
+	}
+	if idemReceiptRetained(customModuleBatchOp, http.StatusCreated, oldTimestamp, 0) ||
+		idemReceiptRetained("other_operation", http.StatusConflict, oldTimestamp, 0) {
+		t.Fatal("ordinary receipts did not expire")
+	}
+}
+
 func TestCustomModuleMustConfirmSubmittedValues(t *testing.T) {
 	const definition = "01951592-91de-70aa-8296-4c3f7e067cd8"
 	submitted := []map[string]any{{"definition_id": definition, "key": "phase", "value": "intake"}}

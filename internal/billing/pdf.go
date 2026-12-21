@@ -87,7 +87,11 @@ var (
 // Latin-1 text prints in the standard Helvetica fonts; every other character comes from the
 // Unicode fonts internal/pdffont embeds. The logo is drawn when it is a JPEG or PNG.
 func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
-	return s.renderPDFForClients(ctx, inv, s.billingClients(ctx, inv.MatterID))
+	clients, err := s.billingClients(ctx, inv.MatterID)
+	if err != nil {
+		return nil, err
+	}
+	return s.renderPDFForClients(ctx, inv, clients)
 }
 
 func (s *Service) renderPDFForClients(ctx context.Context, inv Invoice, clients []practice.BillingClient) ([]byte, error) {

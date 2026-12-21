@@ -44,6 +44,7 @@ type Durable struct {
 	wmu              sync.Mutex
 	seq              int64
 	pending          []pendingPracticeWrite
+	pendingSnapshots atomic.Int64
 	mixedCustomBatch *mixedCustomReservation
 	noGoInFlight     int
 	// project mirrors referenced rows into their section 5 tables (project.go).
@@ -177,9 +178,9 @@ func (d *Durable) Matter(ctx context.Context, id domain.ID) (domain.Matter, erro
 	if d.unitOf(ctx) != nil {
 		return d.Memory.Matter(ctx, id)
 	}
-	if tx := audit.Tx(ctx, d.db); tx != nil {
+	if d.needsDatabaseSnapshot(ctx) {
 		var raw []byte
-		err := tx.QueryRowContext(ctx, `SELECT body FROM practice_records WHERE kind = 'matter' AND id = $1`, id).Scan(&raw)
+		err := audit.Conn(ctx, d.db).QueryRowContext(ctx, `SELECT body FROM practice_records WHERE kind = 'matter' AND id = $1`, id).Scan(&raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Matter{}, repository.ErrNotFound
 		}
@@ -195,10 +196,17 @@ func (d *Durable) Matter(ctx context.Context, id domain.ID) (domain.Matter, erro
 	return d.committedClient.Load().Matter(ctx, id)
 }
 
+// A joined transaction can commit before its finish callback publishes the
+// committed snapshot. Until that callback finishes, read PostgreSQL directly.
+func (d *Durable) needsDatabaseSnapshot(ctx context.Context) bool {
+	var zero int64
+	return audit.Tx(ctx, d.db) != nil || d.pendingSnapshots.Load() != zero
+}
+
 // clientMatterAccess uses the committed indexes for normal policy reads.
 func (d *Durable) clientMatterAccess(ctx context.Context, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]bool, error) {
-	if tx := audit.Tx(ctx, d.db); tx != nil {
-		views, err := clientMatterViewsInTx(ctx, tx, contact, matter, days, now)
+	if d.needsDatabaseSnapshot(ctx) {
+		views, err := d.clientMatterViewsFromDatabase(ctx, contact, matter, days, now)
 		if err != nil {
 			return nil, err
 		}
@@ -255,8 +263,8 @@ func (d *Durable) committedClientViews(contact, matter domain.ID, days int, now 
 
 // Read grants and matters in the same statement when the owning transaction
 // needs to see its own changes.
-func clientMatterViewsInTx(ctx context.Context, tx *sql.Tx, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]MatterView, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT kind, id, body FROM practice_records
+func (d *Durable) clientMatterViewsFromDatabase(ctx context.Context, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]MatterView, error) {
+	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT kind, id, body FROM practice_records
 		WHERE kind = 'party' OR (kind = 'matter' AND ($1 = '' OR id = $1))
 		ORDER BY kind DESC`, matter)
 	if err != nil {
@@ -352,8 +360,34 @@ func (d *Durable) publishClientRows(list []record) {
 
 // BillingClients uses one committed view for invoice recipients and bill-to
 // details. Pending changes must never reach an invoice or its recipients.
-func (d *Durable) BillingClients(matter domain.ID) []BillingClient {
-	return d.committedClient.Load().BillingClients(matter)
+func (d *Durable) BillingClients(ctx context.Context, matter domain.ID) ([]BillingClient, error) {
+	var zero int64
+	if d.pendingSnapshots.Load() == zero {
+		return d.committedClient.Load().BillingClients(matter), nil
+	}
+	// An invoice must use committed data even when its own transaction can read
+	// pending business changes. Read all recipient rows in one statement.
+	rows, err := d.db.QueryContext(ctx, `SELECT kind,id,body FROM practice_records
+		WHERE kind IN ('party','contact','email','address')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	snapshot := NewMemory()
+	for rows.Next() {
+		var kind, id string
+		var raw []byte
+		if err := rows.Scan(&kind, &id, &raw); err != nil {
+			return nil, err
+		}
+		if err := snapshot.restore(kind, id, raw); err != nil {
+			return nil, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return snapshot.BillingClients(matter), nil
 }
 
 func appendOnlyRecord(kind string) bool {
@@ -1130,7 +1164,10 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 		return err
 	}
 	d.pending = append(d.pending, pendingPracticeWrite{tx: tx, xid: xid, records: list})
+	var zero int64
+	d.pendingSnapshots.Add(zero + 1)
 	audit.OnFinishResult(ctx, tx, func(after context.Context, commitAcknowledged bool) {
+		defer d.pendingSnapshots.Add(zero - 1)
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
 		var accessChanged bool

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -172,9 +173,10 @@ func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, 
 	if err != nil {
 		return nil, errCustomModuleOutcome
 	}
-	if _, err := a.Pool.ExecContext(after, `UPDATE core_idempotency SET status=$1,response=$2
-		WHERE actor=$3 AND operation=$4 AND idem_key=$5 AND request_hash=$6 AND status=$7`,
-		http.StatusCreated, string(response), idempotencyActor(customModuleBatchActor(p)), customModuleBatchOp, key, idemHash(body), http.StatusConflict); err != nil {
+	if _, err := a.Pool.ExecContext(after, `UPDATE core_idempotency SET status=$1,response=$2,created_at=$3
+		WHERE actor=$4 AND operation=$5 AND idem_key=$6 AND request_hash=$7 AND status=$8`,
+		http.StatusCreated, string(response), domain.UnixMicroUTC(time.Now()), idempotencyActor(customModuleBatchActor(p)),
+		customModuleBatchOp, key, idemHash(body), http.StatusConflict); err != nil {
 		log.Printf("custom fields: could not store module batch result: %v", err)
 	}
 	return out, nil

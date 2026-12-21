@@ -650,7 +650,10 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if err := store.UpdateAddress(txCtx, changedAddress); err != nil {
 			return err
 		}
-		recipients := store.BillingClients(matter.ID)
+		recipients, err := store.BillingClients(ctx, matter.ID)
+		if err != nil {
+			return err
+		}
 		if len(recipients) != 1 || len(recipients[0].Emails) != 1 || recipients[0].Emails[0].Email != email.Email ||
 			len(recipients[0].Addresses) != 1 || recipients[0].Addresses[0].Line1 != address.Line1 {
 			t.Fatalf("pending party or email escaped the billing recipient snapshot: %+v", recipients)
