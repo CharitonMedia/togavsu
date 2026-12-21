@@ -275,7 +275,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		return parsedArchive{}, err
 	}
 	parsed.holdInconsistentDocumentVersions()
-	markDuplicateTrustReversals(parsed.open, parsed.held)
+	markDuplicateReversals(parsed.open, parsed.held)
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
 	}
@@ -450,7 +450,7 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 		}
 		_, excluded := p.excludedVersions[row.sourceID]
 		excluded = excluded || p.excludeDocuments
-		if len(row.deps) == 0 && !row.quarantined && !excluded {
+		if row.fileID == "" && !row.quarantined && !excluded {
 			// A withheld file reference does not itself exclude the original.
 			row.brokenRef = true
 		}
@@ -836,8 +836,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["matter"] = "matters"
 	case "matters":
 		required["client"] = "contacts"
-		if presentDocumentRef(fields["responsible_attorney"]) {
-			required["responsible_attorney"] = "users"
+		for _, name := range []string{"responsible_attorney", "assigned_staff"} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = "users"
+			}
 		}
 	case "matter_parties":
 		required["matter"], required["contact"] = "matters", "contacts"
@@ -1056,6 +1058,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "file_versions":
 		required["file"] = "files"
+		if presentDocumentRef(fields["saved_by"]) {
+			required["saved_by"] = "users"
+		}
 		canonical = canonicalVersionFields(fields)
 		row.quarantined = string(bytes.TrimSpace(fields["quarantined"])) == "true"
 	case "file_links":
@@ -1267,8 +1272,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			valid = false
 		}
 	}
-	if row.entity == "file_versions" && len(row.deps) != 0 {
-		path, pathOK := documentPath(row.deps[0].id, row.sourceID)
+	if row.entity == "file_versions" && row.fileID != "" {
+		path, pathOK := documentPath(row.fileID, row.sourceID)
 		_, excluded := p.excludedVersions[row.sourceID]
 		if !pathOK || (members[path] == nil && !p.excludeDocuments && !excluded && !row.quarantined) {
 			valid = false
@@ -1509,21 +1514,22 @@ func dependencyReason(_ context.Context, row *decoded, open, held map[string]*de
 	return reason
 }
 
-func markDuplicateTrustReversals(groups ...map[string]*decoded) {
+func markDuplicateReversals(groups ...map[string]*decoded) {
 	first := map[string]*decoded{}
 	for _, group := range groups {
 		for _, row := range group {
-			if !row.trustReversal {
+			if !row.trustReversal && !row.allocationReversal {
 				continue
 			}
 			for _, dep := range row.deps {
-				if dep.entity != "trust_ledger" {
+				if dep.entity != row.entity {
 					continue
 				}
-				if previous := first[dep.id]; previous != nil {
+				key := recordKey(dep.entity, dep.id)
+				if previous := first[key]; previous != nil {
 					previous.duplicateReversal, row.duplicateReversal = true, true
 				} else {
-					first[dep.id] = row
+					first[key] = row
 				}
 			}
 		}
@@ -1631,7 +1637,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			conflictingKnownIDs(reversal.matterID, row.matterID) ||
 			conflictingKnownIDs(reversal.clientID, row.clientID) ||
 			conflictingKnownIDs(reversal.currency, row.currency) ||
-			(row.paymentDestination == "trust" && row.amount != "" && reversal.amount != "" && !oppositeMinorUnits(row.amount, reversal.amount)) {
+			(row.paymentDestination == "trust" && row.amount != "" && reversal.amount != "" && !oppositeMinorUnits(row.amount, reversal.amount)) ||
+			(row.paymentDestination == "operating" && row.paymentMethod == "internal_transfer" &&
+				conflictingKnownIDs(row.amount, reversal.amount)) {
 			return true
 		}
 		original := knownDependency("trust_ledger", row.trustEntryID, open, held)
@@ -1642,6 +1650,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			(original.amount != "" && reversal.amount != "" && !oppositeMinorUnits(original.amount, reversal.amount)))
 	}
 	if row.entity == "payment_allocations" {
+		if row.duplicateReversal {
+			return true
+		}
 		for _, dep := range row.deps {
 			if dep.entity != "payment_allocations" {
 				continue

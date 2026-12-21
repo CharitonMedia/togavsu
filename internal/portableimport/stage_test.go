@@ -552,6 +552,17 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("missing required current version was not reported: %+v", preview.Findings)
 		}
 	})
+	t.Run("excluded version with missing saver", func(t *testing.T) {
+		withSaver := mapsClone(streams)
+		withSaver["file_versions"] = strings.Replace(version, `"saved_at":`, `"saved_by":{"entity":"users","id":"missing-user"},"saved_at":`, 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: withSaver, completeness: "partial",
+			exclusions: json.RawMessage(`[{"entity":"file_versions","id":"ver-1","reason":"unavailable"}]`),
+		}))
+		if !hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
+			t.Fatalf("missing saver of excluded version was ignored: %+v", preview.Findings)
+		}
+	})
 	t.Run("excluded version with bytes", func(t *testing.T) {
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
 			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
@@ -2025,6 +2036,7 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 			`{"id":"reversal-other-deposit","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"pending-missing-account","status":"pending","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"reversal-wrong-amount","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"50"}}`,
+			`{"id":"transfer-wrong-reversal","status":"reversed","method":"internal_transfer","destination":"operating","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"invoice":{"entity":"invoices","id":"i2"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
 		),
 		"payment_allocations": jsonl(`{"id":"allocation","payment":{"entity":"payments","id":"partial-deposit"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`),
 	}}))
@@ -2035,6 +2047,7 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 		!hasFinding(preview, "invalid_dependency", "payments", "reversal-other-deposit") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pending-missing-account") ||
 		!hasFinding(preview, "invalid_dependency", "payments", "reversal-wrong-amount") ||
+		!hasFinding(preview, "invalid_dependency", "payments", "transfer-wrong-reversal") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "partial-deposit") {
 		t.Fatalf("unexpected trust payment findings: %+v", preview.Findings)
 	}
@@ -2114,16 +2127,18 @@ func TestStageChecksStaffReferencesOnHeldRecords(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts":      jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"user_profiles": jsonl(`{"id":"profile","user":{"entity":"users","id":"missing"}}`),
-		"matters":       jsonl(`{"id":"matter","title":"Matter","client":{"entity":"contacts","id":"c1"},"responsible_attorney":{"entity":"users","id":"missing"}}`),
+		"matters": jsonl(`{"id":"matter","title":"Matter","client":{"entity":"contacts","id":"c1"},"responsible_attorney":{"entity":"users","id":"missing"}}`,
+			`{"id":"assigned","title":"Assigned matter","client":{"entity":"contacts","id":"c1"},"assigned_staff":{"entity":"users","id":"missing"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "user_profiles", "profile") ||
-		!hasFinding(preview, "missing_dependency", "matters", "matter") {
+		!hasFinding(preview, "missing_dependency", "matters", "matter") ||
+		!hasFinding(preview, "missing_dependency", "matters", "assigned") {
 		t.Fatalf("staff references were missed: %+v", preview.Findings)
 	}
 }
 
 func TestStageReconcilesOriginalAllocationsForReversedPayment(t *testing.T) {
-	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+	streams := map[string]string{
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":  jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
 		"invoices": jsonl(
@@ -2139,10 +2154,17 @@ func TestStageReconcilesOriginalAllocationsForReversedPayment(t *testing.T) {
 			`{"id":"undo","payment":{"entity":"payments","id":"reversed"},"invoice":{"entity":"invoices","id":"i1"},"reversal_of":{"entity":"payment_allocations","id":"original"},"amount":{"currency":"USD","minor_units":"-100"}}`,
 			`{"id":"wrong-allocation","payment":{"entity":"payments","id":"wrong-invoice"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`,
 		),
-	}}))
+	}
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
 	if hasFinding(preview, "reconciliation_mismatch", "payments", "reversed") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "wrong-invoice") {
 		t.Fatalf("unexpected allocation findings: %+v", preview.Findings)
+	}
+	streams["payment_allocations"] += jsonl(`{"id":"duplicate","payment":{"entity":"payments","id":"reversed"},"invoice":{"entity":"invoices","id":"i1"},"reversal_of":{"entity":"payment_allocations","id":"original"},"amount":{"currency":"USD","minor_units":"-100"}}`)
+	preview = mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
+	if !hasFinding(preview, "invalid_dependency", "payment_allocations", "undo") ||
+		!hasFinding(preview, "invalid_dependency", "payment_allocations", "duplicate") {
+		t.Fatalf("duplicate reversals were not rejected: %+v", preview.Findings)
 	}
 }
 
