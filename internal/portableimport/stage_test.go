@@ -315,6 +315,37 @@ func TestStageUsesVerifiedManifestCompletenessForDocumentExclusions(t *testing.T
 	}
 }
 
+func TestRefreshKeepsSealedContactsWithLegacyRenditionExclusions(t *testing.T) {
+	raw := buildArchive(t, archiveOptions{
+		completeness: "partial",
+		streams:      map[string]string{"contacts": jsonl(`{"id":"c1","kind":"person","full_name":"Sealed Contact"}`)},
+		exclusions:   json.RawMessage(`[{"entity":"file_renditions","id":"r1","reason":"unavailable"},{"entity":"file_renditions","id":"r1","reason":"unavailable"}]`),
+	})
+	body := durableBody{Snapshot: raw, Preview: Preview{Records: []StagedRecord{
+		{Identity: Identity{Entity: "contacts", SourceID: "c1"}, Disposition: "inserted"},
+	}}}
+	if err := refreshStagedFindings(context.Background(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if findRecord(t, body.Preview, "contacts", "c1").Disposition != "inserted" ||
+		!hasFinding(body.Preview, "diagnostic_rendition_exclusion", "file_renditions", "") {
+		t.Fatalf("unexpected refreshed preview: %+v", body.Preview)
+	}
+}
+
+func TestTrustLedgerAmountsFollowEntryKind(t *testing.T) {
+	for _, entry := range []decoded{
+		{entity: "trust_ledger", trustKind: "deposit", amount: "-100"},
+		{entity: "trust_ledger", trustKind: "withdrawal", amount: "100"},
+		{entity: "trust_ledger", trustKind: "refund", amount: "100"},
+		{entity: "trust_ledger", trustKind: "adjustment", amount: "0"},
+	} {
+		if got := financialReason(context.Background(), &entry, nil, nil, paymentAllocations{}); got != "reconciliation_mismatch" {
+			t.Fatalf("%s of %s: %q", entry.trustKind, entry.amount, got)
+		}
+	}
+}
+
 func TestStageCanonicalDocumentRecords(t *testing.T) {
 	const path = "documents/file-1/ver-1/original"
 	sum := sha256.Sum256([]byte(documentBody))

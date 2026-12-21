@@ -1144,6 +1144,8 @@ func (p *parsedArchive) readManifestWarnings(raw json.RawMessage) {
 	}
 }
 
+var errRenditionExclusion = errors.New("invalid file rendition exclusion")
+
 func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 	if raw == nil {
 		return nil
@@ -1205,13 +1207,13 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 		case entity == "file_renditions":
 			var id string
 			if err := json.Unmarshal(fields["id"], &id); err != nil || !validID(id) || !pathSegment(id) {
-				return errors.New("invalid file rendition exclusion")
+				return errRenditionExclusion
 			}
 			if p.excludedRenditions == nil {
 				p.excludedRenditions = make(map[string]struct{})
 			}
 			if _, exists := p.excludedRenditions[id]; exists {
-				return errors.New("duplicate file rendition exclusion")
+				return fmt.Errorf("%w: duplicate rendition ID", errRenditionExclusion)
 			}
 			p.excludedRenditions[id] = struct{}{}
 		}
@@ -2947,6 +2949,9 @@ func financialReason(ctx context.Context, row *decoded, open, held map[string]*d
 			return "reconciliation_mismatch"
 		}
 	case "trust_ledger":
+		if amount, ok := new(big.Int).SetString(row.amount, decimalBase()); ok && !trustLedgerSignOK(row.trustKind, amount.Sign()) {
+			return "reconciliation_mismatch"
+		}
 		key := recordKey("trust_accounts", row.accountID)
 		account := open[key]
 		if account == nil {
@@ -2960,6 +2965,20 @@ func financialReason(ctx context.Context, row *decoded, open, held map[string]*d
 		return code
 	}
 	return ""
+}
+
+func trustLedgerSignOK(kind string, sign int) bool {
+	var zero int
+	switch kind {
+	case "deposit":
+		return sign > zero
+	case "withdrawal", "refund", "transfer", "transfer_to_operating":
+		return sign < zero
+	case "adjustment", "reversal":
+		return sign != zero
+	default:
+		return true
+	}
 }
 
 func noteAllocations(ctx context.Context, rows []*decoded) {

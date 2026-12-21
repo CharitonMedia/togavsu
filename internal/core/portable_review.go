@@ -1143,6 +1143,9 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "invalid_statement_date":
 			item.Problem = "A trust reconciliation statement date is invalid."
 			item.FollowUp = "Check the statement date against the source ledger."
+		case "diagnostic_rendition_exclusion":
+			item.Problem = "This older upload contains invalid or repeated document rendition exclusions."
+			item.FollowUp = "Check the document exclusions in the source export."
 		case "diagnostic_refresh_limit":
 			item.Problem = "This older upload is too large to check again for additional anomalies."
 			item.FollowUp = "Use the original export to review any rows that are missing from this list."

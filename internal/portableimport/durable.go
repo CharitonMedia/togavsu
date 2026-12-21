@@ -504,6 +504,11 @@ func refreshStagedFindings(ctx context.Context, body *durableBody) error {
 			body.Preview.Findings = append(body.Preview.Findings, Finding{Code: "diagnostic_refresh_limit"})
 			return nil
 		}
+		if errors.Is(err, errRenditionExclusion) {
+			// A sealed older upload can contain rendition exclusions its reader ignored.
+			body.Preview.Findings = append(body.Preview.Findings, Finding{Code: "diagnostic_rendition_exclusion", Entity: "file_renditions"})
+			return nil
+		}
 		if err != nil {
 			return err
 		}
