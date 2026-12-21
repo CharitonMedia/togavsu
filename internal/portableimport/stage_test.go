@@ -2047,6 +2047,9 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 			`{"id":"orphan-unmatch","action":"unmatch","group_id":"missing-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
 			`{"id":"match","action":"match","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"unmatch","action":"unmatch","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
+			`{"id":"match-no-group","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"match-withheld-account","action":"match","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"unmatch-withheld-account","action":"unmatch","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"cross-account-unmatch","action":"unmatch","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-2"}}`,
 		),
 		"trust_evergreen":       jsonl(`{"id":"evergreen","matter":{"entity":"matters","id":"missing"}}`),
@@ -2063,6 +2066,8 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_matches", "orphan-unmatch") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "cross-account-unmatch") ||
 		hasFinding(preview, "missing_dependency", "trust_matches", "unmatch") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "match-no-group") ||
+		hasFinding(preview, "missing_dependency", "trust_matches", "unmatch-withheld-account") ||
 		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
 		!hasFinding(preview, "missing_dependency", "trust_evergreen", "evergreen") ||
 		!hasFinding(preview, "missing_dependency", "bank_csv_mappings", "mapping") ||

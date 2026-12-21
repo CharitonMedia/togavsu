@@ -390,17 +390,28 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 }
 
 func (p *parsedArchive) requireOriginalMatchGroups() {
-	type groupKey struct{ account, group string }
-	matched := make(map[groupKey]bool)
+	type matchGroup struct {
+		account     string
+		conflicting bool
+	}
+	groups := make(map[string]matchGroup)
 	for _, row := range p.held {
-		if row.entity == "trust_matches" && row.matchAction == "match" && !row.brokenRef &&
-			row.accountID != "" && row.matchGroupID != "" {
-			matched[groupKey{row.accountID, row.matchGroupID}] = true
+		if row.entity != "trust_matches" || row.matchAction != "match" || row.brokenRef || row.matchGroupID == "" {
+			continue
 		}
+		group := groups[row.matchGroupID]
+		group.conflicting = group.conflicting || conflictingKnownIDs(group.account, row.accountID)
+		if group.account == "" {
+			group.account = row.accountID
+		}
+		groups[row.matchGroupID] = group
 	}
 	for _, row := range p.held {
-		if row.entity == "trust_matches" && row.matchAction == "unmatch" &&
-			!row.matchGroupWithheld && !matched[groupKey{row.accountID, row.matchGroupID}] {
+		if row.entity != "trust_matches" || row.matchGroupWithheld {
+			continue
+		}
+		group, found := groups[row.matchGroupID]
+		if (row.matchAction == "unmatch" && !found) || group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
 			row.brokenRef = true
 		}
 	}
@@ -890,11 +901,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				haveMember = true
 			}
 		}
+		hasGroup := row.matchGroupID != "" || row.matchGroupWithheld
 		switch row.matchAction {
 		case "match":
-			valid = haveMember && !multipleMembers
+			valid = hasGroup && haveMember && !multipleMembers
 		case "unmatch":
-			valid = !haveMember
+			valid = hasGroup && !haveMember
+		default:
+			valid = false
 		}
 	case "trust_ledger_details":
 		required["trust_entry"] = "trust_ledger"
