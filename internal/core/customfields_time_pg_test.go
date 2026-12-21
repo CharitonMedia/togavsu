@@ -166,7 +166,7 @@ func TestUnresolvedModuleReceiptOutlivesReplayRetention(t *testing.T) {
 
 func TestCustomModuleMustConfirmSubmittedValues(t *testing.T) {
 	const definition = "01951592-91de-70aa-8296-4c3f7e067cd8"
-	submitted := []map[string]any{{"definition_id": definition, "key": "phase", "value": "intake"}}
+	submitted := []map[string]any{{"definition_id": "01951592-91DE-70AA-8296-4C3F7E067CD8", "key": "phase", "value": "intake"}}
 	for _, tc := range []struct {
 		fields string
 		want   bool

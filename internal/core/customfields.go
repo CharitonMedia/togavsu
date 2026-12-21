@@ -81,7 +81,9 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Replays use the same per-item authorization as a fresh batch.
+	needsTime := false
 	for i, item := range body.Items {
+		needsTime = needsTime || item.RecordType == practice.RecordTimeEntry || item.RecordType == practice.RecordExpense
 		scope, ok := customRecordScopes[item.RecordType]
 		if !ok {
 			writeErr(w, rejected(i, domain.Invalid("record_type", "matter, contact, time_entry, or expense")))
@@ -89,13 +91,6 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := a.scopes(r, scope); err != nil {
 			writeErr(w, shared(err))
-			return
-		}
-	}
-	replaced := ""
-	if a.ext != nil {
-		if replaced, err = a.ext.Modules.ReplacementForWrite(r.Context(), modules.DomainTime); err != nil {
-			writeErr(w, err)
 			return
 		}
 	}
@@ -113,8 +108,13 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 		if found {
 			return customModuleBatchReplay(receipt)
 		}
-		for _, item := range body.Items {
-			if replaced != "" && (item.RecordType == practice.RecordTimeEntry || item.RecordType == practice.RecordExpense) {
+		replaced := ""
+		if needsTime && a.ext != nil {
+			replaced, err = a.ext.Modules.ReplacementForWrite(r.Context(), modules.DomainTime)
+			if err != nil {
+				return nil, err
+			}
+			if replaced != "" {
 				return a.reserveCustomModuleBatch(r.Context(), p, key, raw, func() (any, error) {
 					return a.writeCustomBatch(r, p, body.Items, replaced, nil)
 				})
@@ -211,7 +211,8 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	}
 	remoteFields := make(map[recordKey]*forwardedCustomFields)
 	for i, it := range items {
-		if _, err := domain.ParseID(string(it.RecordID)); err != nil {
+		id, err := domain.ParseID(string(it.RecordID))
+		if err != nil {
 			return nil, rejected(i, domain.Invalid("record_id", "record_id is a UUID"))
 		}
 		if it.Values == nil {
@@ -225,7 +226,8 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		switch it.RecordType {
 		case practice.RecordTimeEntry, practice.RecordExpense:
 			if replaced != "" {
-				key := recordKey{kind: it.RecordType, id: it.RecordID}
+				items[i].RecordID = id
+				key := recordKey{kind: it.RecordType, id: id}
 				seen := remoteFields[key]
 				if seen == nil {
 					seen = &forwardedCustomFields{definitions: make(map[domain.ID]bool), keys: make(map[string]bool)}
@@ -318,13 +320,14 @@ type forwardedCustomFields struct {
 // are needed to match the module's confirmation to the submitted fields.
 func (seen *forwardedCustomFields) add(values []practice.CustomInput) error {
 	for _, field := range values {
-		if _, err := domain.ParseID(string(field.DefinitionID)); err != nil || strings.TrimSpace(field.Key) == "" {
+		definition, err := domain.ParseID(string(field.DefinitionID))
+		if err != nil || strings.TrimSpace(field.Key) == "" {
 			return domain.Invalid("values", "Each module custom field needs a definition ID and key.")
 		}
-		if seen.definitions[field.DefinitionID] || seen.keys[field.Key] {
+		if seen.definitions[definition] || seen.keys[field.Key] {
 			return domain.Invalid("values", "A module custom field can be set once per record.")
 		}
-		seen.definitions[field.DefinitionID], seen.keys[field.Key] = true, true
+		seen.definitions[definition], seen.keys[field.Key] = true, true
 	}
 	return nil
 }
@@ -404,22 +407,27 @@ func confirmedCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitt
 	if json.Unmarshal(rec.Body.Bytes(), &record) != nil || record.ID != id || record.CustomFields == nil {
 		return false
 	}
-	fieldsByID := make(map[string]map[string]any, len(record.CustomFields))
+	fieldsByID := make(map[domain.ID]map[string]any, len(record.CustomFields))
 	fieldsByKey := make(map[string]map[string]any, len(record.CustomFields))
 	for _, field := range record.CustomFields {
 		definition, _ := field["definition_id"].(string)
 		key, _ := field["key"].(string)
-		if _, err := domain.ParseID(definition); err != nil || key == "" || fieldsByID[definition] != nil || fieldsByKey[key] != nil {
+		id, err := domain.ParseID(definition)
+		if err != nil || key == "" || fieldsByID[id] != nil || fieldsByKey[key] != nil {
 			return false
 		}
-		fieldsByID[definition], fieldsByKey[key] = field, field
+		fieldsByID[id], fieldsByKey[key] = field, field
 	}
 	for _, field := range submitted {
 		definition, _ := field["definition_id"].(string)
 		key, _ := field["key"].(string)
 		confirmed := fieldsByKey[key]
 		if definition != "" {
-			confirmed = fieldsByID[definition]
+			id, err := domain.ParseID(definition)
+			if err != nil {
+				return false
+			}
+			confirmed = fieldsByID[id]
 		}
 		if returnedKey, _ := confirmed["key"].(string); returnedKey != key {
 			return false

@@ -205,7 +205,12 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(body.Email)
 	if moduleGrant || email == "" {
-		email = a.Practice.PrimaryContactEmail(r.Context(), body.ContactID)
+		primaryEmail, err := a.Practice.PrimaryContactEmail(r.Context(), body.ContactID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		email = primaryEmail
 	}
 	if email == "" {
 		writeErr(w, domain.Invalid("email", "contact has no primary email"))

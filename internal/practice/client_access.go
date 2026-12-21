@@ -13,10 +13,14 @@ func (s *Service) AssertReadableClientParty(ctx context.Context, p domain.Princi
 	if contact.IsZero() {
 		return domain.NotFound("contact")
 	}
-	if _, err := s.db.Contact(ctx, contact); err != nil {
+	store, err := s.booksReadStore(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := store.Contact(ctx, contact); err != nil {
 		return missing(err, "contact")
 	}
-	for _, party := range s.db.Parties(domain.ID(""), contact) {
+	for _, party := range store.Parties(domain.ID(""), contact) {
 		if party.Role != "client" {
 			continue
 		}
@@ -28,12 +32,15 @@ func (s *Service) AssertReadableClientParty(ctx context.Context, p domain.Princi
 }
 
 // PrimaryContactEmail is the contact's current primary email, or empty.
-func (s *Service) PrimaryContactEmail(ctx context.Context, contact domain.ID) string {
-	today := s.today(ctx)
-	if e := currentPrimaryEmailRow(s.db.Emails(contact), today); e != nil {
-		return e.Email
+func (s *Service) PrimaryContactEmail(ctx context.Context, contact domain.ID) (string, error) {
+	store, err := s.booksReadStore(ctx)
+	if err != nil {
+		return "", err
 	}
-	return ""
+	if e := currentPrimaryEmailRow(store.Emails(contact), s.today(ctx)); e != nil {
+		return e.Email, nil
+	}
+	return "", nil
 }
 
 // ContactDisplayName is the contact's full name for a new portal user.
