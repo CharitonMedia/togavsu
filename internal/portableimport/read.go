@@ -392,7 +392,6 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 }
 
 func (p *parsedArchive) requireOriginalMatchGroups() {
-	const minimumMatchMembers = 2
 	type matchGroup struct {
 		account     string
 		members     map[depRef]struct{}
@@ -428,7 +427,8 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 			continue
 		}
 		group, found := groups[row.matchGroupID]
-		incomplete := p.completeness == "complete" && len(group.members)+group.withheld < minimumMatchMembers
+		counterparts := len(group.members) + group.withheld - 1
+		incomplete := p.completeness == "complete" && counterparts <= int(0)
 		if incomplete || (row.matchAction == "unmatch" && !found) || group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
 			row.brokenRef = true
 		}
