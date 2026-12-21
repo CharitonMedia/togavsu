@@ -366,6 +366,9 @@ func (s *Service) lockedChange(ctx context.Context, p domain.Principal, rawID do
 }
 
 func (s *Service) Update(ctx context.Context, p domain.Principal, id domain.ID, e Edit) (Task, error) {
+	if e.Title == nil && e.Description == nil && e.State == nil && e.Lane == nil && e.Priority == nil && e.DueOn == nil {
+		return Task{}, domain.Invalid("body", "provide at least one task field to update")
+	}
 	return s.lockedChange(ctx, p, id, e.Version, func(ctx context.Context, t *Task) error {
 		old := t.State
 		applyText(&t.Title, e.Title)

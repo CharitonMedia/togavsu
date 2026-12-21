@@ -138,6 +138,9 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 	if err != nil {
 		return InboxItem{}, false, err
 	}
+	// Sending is not inbox inspection. A repeated send retains the original
+	// item identity but never reveals the recipient's acceptance receipt.
+	item.AcceptedAt, item.AcceptedTaskVersion = nil, nil
 	return item, created, nil
 }
 

@@ -129,6 +129,9 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 		}
 	}
 	d.atty.must(http.StatusConflict, "POST", secondAccept, map[string]any{"version": 1})
+	if got := d.atty.must(http.StatusOK, "POST", pasuInboxPath, body); got.json["accepted_at"] != nil || got.json["accepted_task_version"] != nil || got.json["id"] != id {
+		t.Fatalf("sender retry exposed private recipient acceptance: %s", got.body)
+	}
 	v := d.staff.must(http.StatusOK, "GET", path, nil)
 	if num(t, v.json, "version") != 2 || v.json["state"] != "open" || v.json["assignee_id"] != d.staffID {
 		t.Fatalf("accept did not assign exactly once while keeping task open: %v", v.json)

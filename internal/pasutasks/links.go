@@ -93,7 +93,7 @@ func (s *Service) LinkArtifact(ctx context.Context, p domain.Principal, id domai
 		if err != nil {
 			return err
 		}
-		return s.record(ctx, p, "pasu_task", t.ID, "artifact_linked", "", flag(ref != nil))
+		return s.record(ctx, p, "pasu_task", t.ID, "artifact_linked", flag(t.Artifact != nil), flag(ref != nil))
 	})
 }
 
@@ -133,6 +133,6 @@ func (s *Service) LinkStage(ctx context.Context, p domain.Principal, id domain.I
 		if err != nil {
 			return err
 		}
-		return s.record(ctx, p, "pasu_task", t.ID, "stage_linked", "", "true")
+		return s.record(ctx, p, "pasu_task", t.ID, "stage_linked", flag(t.Stage != nil), "true")
 	})
 }

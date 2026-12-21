@@ -46702,7 +46702,7 @@
       "post": {
         "operationId": "sendPasuInboxHandoff",
         "summary": "Send a Pasu task handoff",
-        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; a matching replay returns the same item with HTTP 200.",
+        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; a matching replay returns the same item with HTTP 200 without exposing the recipient’s acceptance fields.",
         "tags": [
           "Pasu"
         ],

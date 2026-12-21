@@ -273,7 +273,7 @@ def _pasu_tasks(api: Contract) -> None:
                 "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "Recipient for an admin inspection.",
             }], response_schema=_page("PasuInboxItem"), writes=False, **opts)
     api.add("post", inbox, operation_id="sendPasuInboxHandoff", summary="Send a Pasu task handoff",
-            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; a matching replay returns the same item with HTTP 200.",
+            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; a matching replay returns the same item with HTTP 200 without exposing the recipient’s acceptance fields.",
             scopes=["pasu_inbox:write"], body="PasuInboxSend", response="PasuInboxItem", success="201",
             extra_responses={"200": {"description": "Replay of the original handoff", "content": {
                 "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
