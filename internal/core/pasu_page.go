@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -375,8 +376,8 @@ func pasuPreference(key, value string, firm bool) bool {
 		return value == "" || value == "low" || value == "normal" || value == "high" || value == "urgent"
 	case "assignment":
 		return firm && (value == "" || value == "assigned" || value == "unassigned")
-	case "lane":
-		return len(value) <= domain.PasuTaskLaneMaxChars && !strings.ContainsRune(value, '\x00')
+	case "lane", "label_open", "label_done", "label_waived":
+		return utf8.ValidString(value) && utf8.RuneCountInString(value) <= domain.PasuTaskLaneMaxChars && !strings.ContainsRune(value, '\x00')
 	case "columns":
 		if value == "" {
 			return true
@@ -384,8 +385,6 @@ func pasuPreference(key, value string, firm bool) bool {
 		items := strings.Split(value, ",")
 		return len(items) == len(pasuBoardOptions()) &&
 			slices.Contains(items, "open") && slices.Contains(items, "done") && slices.Contains(items, "waived")
-	case "label_open", "label_done", "label_waived":
-		return len(value) <= domain.PasuTaskLaneMaxChars && !strings.ContainsRune(value, '\x00')
 	}
 	return false
 }

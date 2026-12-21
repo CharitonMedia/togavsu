@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/smtp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -195,17 +196,12 @@ func (s *Service) Notifications(ctx context.Context, who domain.Principal, read 
 // notifications is the caller's visible notifications, newest first, filtered by read
 // state when read is set.
 func (s *Service) notifications(ctx context.Context, who domain.Principal, read *bool) ([]Notification, error) {
-	all, err := s.ownNotifications(ctx, who)
+	all, err := s.ownNotifications(ctx, who, read)
 	if err != nil {
 		return nil, err
 	}
-	var rows []Notification
-	for i := len(all) - 1; i >= 0; i-- {
-		if n := all[i]; read == nil || (n.ReadAt != nil) == *read {
-			rows = append(rows, n)
-		}
-	}
-	return rows, nil
+	slices.Reverse(all)
+	return all, nil
 }
 
 // UnreadCount is the bell count: the caller's own unread notifications they may see.
@@ -218,8 +214,11 @@ func (s *Service) UnreadCount(ctx context.Context, who domain.Principal) (int, e
 	return len(rows), err
 }
 
-func (s *Service) ownNotifications(ctx context.Context, who domain.Principal) ([]Notification, error) {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at FROM notifications WHERE user_id = $1 ORDER BY id`, string(who.UserID))
+func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, read *bool) ([]Notification, error) {
+	// Filter read state before revalidating access, so the normal shell bell
+	// does not resolve every already-read historical notification.
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at
+		FROM notifications WHERE user_id = $1 AND ($2::boolean IS NULL OR (read_at <> 0) = $2) ORDER BY id`, string(who.UserID), read)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +277,7 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal) ([
 
 // MarkRead marks one of the caller's notifications read. Another user's id is not found.
 func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.ID) (Notification, error) {
-	all, err := s.ownNotifications(ctx, who)
+	all, err := s.ownNotifications(ctx, who, nil)
 	if err != nil {
 		return Notification{}, err
 	}
@@ -307,7 +306,8 @@ func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (int, e
 	// only if the caller could open them under current Pasu permissions.
 	pasuIDs := []domain.ID{}
 	if s.PasuNoticeVisible != nil {
-		visible, err := s.ownNotifications(ctx, who)
+		unread := false
+		visible, err := s.ownNotifications(ctx, who, &unread)
 		if err != nil {
 			return 0, err
 		}
@@ -549,7 +549,7 @@ func (s *Service) Notification(ctx context.Context, who domain.Principal, id dom
 	if who.UserID.IsZero() {
 		return Notification{}, domain.Unauthenticated("sign in is required")
 	}
-	all, err := s.ownNotifications(ctx, who)
+	all, err := s.ownNotifications(ctx, who, nil)
 	if err != nil {
 		return Notification{}, err
 	}

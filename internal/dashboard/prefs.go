@@ -345,8 +345,8 @@ func (s *Service) PutNotificationPrefs(ctx context.Context, p domain.Principal, 
 			return nil, domain.Invalid(field+".kind", "unknown or repeated notification kind")
 		}
 		seen[r.Kind] = true
-		if r.Kind == domain.PasuTaskNoticeKind {
-			r.Email = false
+		if r.Kind == domain.PasuTaskNoticeKind && r.Email {
+			return nil, domain.Invalid(field+".email", "Pasu notifications are in-app only")
 		}
 		if r.Kind != domain.PasuTaskNoticeKind && has(f.EmailLocked, r.Kind) && !r.Email {
 			return nil, domain.Invalid(field+".email", "the trust below-zero email can't be turned off")

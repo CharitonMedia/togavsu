@@ -87,7 +87,7 @@
 {{if .Selection.Cursor}}<input type="hidden" name="cursor" value="{{.Selection.Cursor}}">{{end}}
 {{end}}
 
-{{define "pasu-board"}}{{$v:=.}}
+{{define "pasu-board"}}{{$v:=.}}{{/* maxlength counts UTF-16 units; the server validates Unicode characters. */}}
 {{if not .Focused}}
 <form class="pasu-filter" method="get" action="/pasu" aria-label="Filter tasks">
   <input type="hidden" name="view" value="{{.Selection.Tab}}">
@@ -102,7 +102,7 @@
   <label>State <select name="state"><option value="">Any state</option>
     {{range .Options}}<option value="{{.ID}}"{{if eq $v.Selection.State .ID}} selected{{end}}>{{.Label}}</option>{{end}}
   </select></label>
-  <label>Lane <input name="lane" value="{{.Selection.Lane}}" maxlength="80"></label>
+  <label>Lane <input name="lane" value="{{.Selection.Lane}}" maxlength="160"></label>
   <label>Priority <select name="priority"><option value="">Any priority</option>
     <option value="low"{{if eq .Selection.Priority "low"}} selected{{end}}>Low</option>
     <option value="normal"{{if eq .Selection.Priority "normal"}} selected{{end}}>Normal</option>
@@ -120,7 +120,7 @@
 <details class="pasu-new"><summary>New task</summary>
   <form class="pasu-filter" method="post" action="/pasu/actions/create">{{template "pasu-form-base" .}}
     <input type="hidden" name="idempotency_key" value="{{.CreateKey}}">
-    <label>Task name <input name="title" maxlength="250" required></label>
+    <label>Task name <input name="title" maxlength="500" required></label>
     <label for="pasu-new-matter">Link to matter</label>
     <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup?pickable=true"><select id="pasu-new-matter" name="task_matter_id"><option value="">General office</option>
       {{range .Matters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
@@ -128,7 +128,7 @@
     <label>Assign to <select name="assignee_id"><option value="">{{if eq .Selection.Tab "my"}}Me{{else}}Unassigned{{end}}</option>
       {{range .Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
     </select></label>
-    <label>Lane <input name="new_lane" maxlength="80" placeholder="To do"></label>
+    <label>Lane <input name="new_lane" maxlength="160" placeholder="To do"></label>
     <label>Priority <select name="new_priority"><option value="normal">Normal</option><option value="low">Low</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
     <label>Due date <input type="date" name="due_on"></label>
     <button type="submit">Create task</button>
@@ -204,7 +204,7 @@
     <label>Default state <select name="default_state"><option value="">All states</option>
       {{range .V.Options}}<option value="{{.ID}}"{{if eq (index $p.Filters "state") .ID}} selected{{end}}>{{.Label}}</option>{{end}}
       </select></label>
-    <label>Default lane <input name="default_lane" maxlength="80" value="{{index $p.Filters "lane"}}"></label>
+    <label>Default lane <input name="default_lane" maxlength="160" value="{{index $p.Filters "lane"}}"></label>
     <label>Default priority <select name="default_priority"><option value="">All priorities</option>
       <option value="low"{{if eq (index $p.Filters "priority") "low"}} selected{{end}}>Low</option>
       <option value="normal"{{if eq (index $p.Filters "priority") "normal"}} selected{{end}}>Normal</option>
@@ -223,9 +223,9 @@
       <option value="done,waived,open"{{if eq (index $p.Filters "columns") "done,waived,open"}} selected{{end}}>Done, Waived, Open</option>
       <option value="waived,done,open"{{if eq (index $p.Filters "columns") "waived,done,open"}} selected{{end}}>Waived, Done, Open</option>
     </select></label>
-    <label>Open column label <input name="default_label_open" maxlength="80" value="{{index $p.Filters "label_open"}}"></label>
-    <label>Done column label <input name="default_label_done" maxlength="80" value="{{index $p.Filters "label_done"}}"></label>
-    <label>Waived column label <input name="default_label_waived" maxlength="80" value="{{index $p.Filters "label_waived"}}"></label>
+    <label>Open column label <input name="default_label_open" maxlength="160" value="{{index $p.Filters "label_open"}}"></label>
+    <label>Done column label <input name="default_label_done" maxlength="160" value="{{index $p.Filters "label_done"}}"></label>
+    <label>Waived column label <input name="default_label_waived" maxlength="160" value="{{index $p.Filters "label_waived"}}"></label>
   {{end}}
   <button type="submit">Save panel preferences</button>
 </form>

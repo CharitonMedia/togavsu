@@ -163,9 +163,35 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	if got := inbox(); got.code != http.StatusOK || !strings.Contains(got.body, assigned) {
 		t.Fatal("staff recipient did not receive their initial assignment")
 	}
+	working := d.atty.must(http.StatusOK, "GET", "/api/v1/me/layout?page=pasu", nil).json
+	saved := d.atty.must(http.StatusCreated, "POST", "/api/v1/me/layouts?page=pasu",
+		map[string]any{"name": "Synthetic private replay preset", "widgets": working["widgets"]})
+	apply := "/api/v1/me/layouts/" + str(t, saved.json, "id") + "/apply"
+	first := d.atty.do("POST", apply, nil, "Idempotency-Key", "synthetic-role-scoped-layout-replay")
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Synthetic private replay preset") {
+		t.Fatalf("could not establish the private stored response: %d", first.code)
+	}
+
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+d.attyID, map[string]any{"roles": []string{"accountant"}})
+	d.atty.must(http.StatusOK, "GET", "/api/v1/me/layout", nil)
+	replay := d.atty.do("POST", apply, nil, "Idempotency-Key", "synthetic-role-scoped-layout-replay")
+	if replay.code != http.StatusNotFound || strings.Contains(replay.body, "Synthetic private replay preset") {
+		t.Fatalf("former staff received cached private layout data: %d", replay.code)
+	}
 	if got := inbox(); (got.code != http.StatusOK && got.code != http.StatusUnauthorized && got.code != http.StatusForbidden) ||
 		strings.Contains(got.body, assigned) {
 		t.Fatal("historical Pasu metadata remained available after staff role revocation")
+	}
+}
+
+func TestPasuWorkspacePreferenceCharacterLimits(t *testing.T) {
+	atLimit := strings.Repeat("\u00e9", domain.PasuTaskLaneMaxChars)
+	for _, key := range []string{"lane", "label_open", "label_done", "label_waived"} {
+		supplementary := strings.Repeat("\U0001f5c2", domain.PasuTaskLaneMaxChars)
+		if !pasuPreference(key, atLimit, true) || !pasuPreference(key, supplementary, true) ||
+			pasuPreference(key, atLimit+"x", true) || pasuPreference(key, supplementary+"x", true) ||
+			pasuPreference(key, "bad\x00value", true) || pasuPreference(key, "\xff", true) {
+			t.Fatalf("%s did not enforce the canonical character limit", key)
+		}
 	}
 }
