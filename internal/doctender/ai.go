@@ -803,7 +803,7 @@ type categoryWireCapture struct {
 }
 
 func decodeCategoryWire(resp *http.Response, out any, capture *categoryWireCapture) error {
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, categoryReplyLimit+one))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(categoryReplyLimit+one)))
 	complete := err == nil && len(raw) <= categoryReplyLimit
 	if complete {
 		capture.usage = categoryWireUsage(raw)
