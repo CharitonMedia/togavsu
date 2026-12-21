@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -76,6 +77,37 @@ JOIN file_versions v ON v.id = r.file_version_id WHERE v.file_id = $1 ORDER BY r
 		e.t.Fatal(err)
 	}
 	return key, how
+}
+
+func TestCategoryHTTPClientUsesOnlyDirectInternalAddresses(t *testing.T) {
+	client := categoryHTTPClient(nil)
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil || transport.DialContext == nil {
+		t.Fatal("the production decision client must use direct checked connections")
+	}
+	for _, tc := range []struct {
+		host string
+		ips  []string
+		want bool
+	}{
+		{"laya-decision", []string{"172.19.0.3", "fd00::3"}, true},
+		{"laya-decision", []string{"172.19.0.3", "192.0.2.5"}, false},
+		{"laya-decision", []string{"127.0.0.1"}, false},
+		{"laya-decision", nil, false},
+		{"localhost", []string{"127.0.0.1", "::1"}, true},
+		{"localhost", []string{"172.19.0.3"}, false},
+		{"10.0.0.1", []string{"10.0.0.1"}, true},
+		{"10.0.0.1", []string{"10.0.0.2"}, false},
+		{"192.0.2.5", []string{"192.0.2.5"}, false},
+	} {
+		var ips []netip.Addr
+		for _, raw := range tc.ips {
+			ips = append(ips, netip.MustParseAddr(raw))
+		}
+		if got := internalCategoryIPs(tc.host, ips); got != tc.want {
+			t.Fatalf("host %s, addresses %v: accepted %t, want %t", tc.host, tc.ips, got, tc.want)
+		}
+	}
 }
 
 func TestCategoryHTTPClientDoesNotFollowRedirects(t *testing.T) {

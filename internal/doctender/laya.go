@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strings"
 	"unicode"
@@ -83,16 +85,83 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	return a, nil
 }
 
-// Only send document text to the address already checked by InternalAddress.
+// The production decision client never uses an HTTP proxy. Each new request
+// resolves and validates its destination before sending any document data.
+var directCategoryClient = &http.Client{Transport: &http.Transport{
+	DialContext:       dialCategoryService,
+	DisableKeepAlives: true,
+}}
+
 func categoryHTTPClient(client *http.Client) http.Client {
 	if client == nil {
-		client = http.DefaultClient
+		client = directCategoryClient
 	}
 	noRedirects := *client
 	noRedirects.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 	return noRedirects
+}
+
+func dialCategoryService(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	var ips []netip.Addr
+	switch ip, err := netip.ParseAddr(host); {
+	case err == nil:
+		ips = []netip.Addr{ip}
+	case host == "localhost":
+		ips = []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}
+	default:
+		// Compose service aliases are absolute. Never expand them with a
+		// configured DNS search suffix when the private service is absent.
+		ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host+".")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !internalCategoryIPs(host, ips) {
+		return nil, fmt.Errorf("category model address did not resolve only to permitted internal IPs")
+	}
+	var dialer net.Dialer
+	var dialErr error
+	for _, ip := range ips {
+		// Use the checked IP, not the hostname, to avoid a second DNS lookup.
+		// Only the TCP address changes; Transport still verifies TLS against the URL host.
+		var conn net.Conn
+		conn, dialErr = dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+	}
+	return nil, dialErr
+}
+
+func internalCategoryIPs(host string, ips []netip.Addr) bool {
+	if len(ips) == zero {
+		return false
+	}
+	numeric, err := netip.ParseAddr(host)
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		switch {
+		case err == nil:
+			if ip != numeric.Unmap() || !(ip.IsPrivate() || ip.IsLoopback()) {
+				return false
+			}
+		case host == "localhost":
+			if !ip.IsLoopback() {
+				return false
+			}
+		default:
+			if !ip.IsPrivate() {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 var errLayaOff = fmt.Errorf("the category model is turned off")
