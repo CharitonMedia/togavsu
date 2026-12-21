@@ -743,7 +743,8 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		rendition := "documents/file-1/ver-1/renditions/rend-1"
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: marked, extra: map[string]string{path: documentBody, rendition: documentBody}}))
 		if !hasFinding(preview, "unreferenced_document", "", "") ||
-			!hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			!hasFinding(preview, "malformed_record", "file_versions", "ver-1") ||
+			!hasFinding(preview, "unexpected_document_bytes", "file_renditions", "rend-1") {
 			t.Fatalf("quarantined document bytes were accepted: %+v", preview.Findings)
 		}
 	})

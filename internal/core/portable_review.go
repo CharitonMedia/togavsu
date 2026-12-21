@@ -1091,6 +1091,21 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "missing_document_bytes":
 			item.Problem = "A document record is present, but its file is missing from the archive."
 			item.FollowUp = "Find the file in the source and upload it manually if it is needed."
+		case "unexpected_document_bytes":
+			item.Problem = "The archive includes a rendition that should have been withheld."
+			item.FollowUp = "Check the source quarantine or exclusion before filing this copy."
+		case "source_offline":
+			item.Problem = "A requested contact source was unavailable when the archive was exported."
+			item.FollowUp = "Check that the source is available and export it again if those contacts are needed."
+		case "unavailable_identifier":
+			item.Problem = "The archive omits a contact identifier that could not be exported."
+			item.FollowUp = "Check the identifier in the source system if it is needed."
+		case "unavailable_contact_history":
+			item.Problem = "Some contact history could not be read when the archive was exported."
+			item.FollowUp = "Check the source contact history for details that need to be entered manually."
+		case "refund_with_full_reversal":
+			item.Problem = "The source records both a refund and a full reversal for one trust deposit."
+			item.FollowUp = "Compare both transactions with the source ledger before posting either one."
 		case "checksum_mismatch", "size_mismatch", "unreferenced_document":
 			item.Problem = "The document could not be matched to a verified original."
 			item.FollowUp = "Check the source file. Upload a verified copy manually if the document is needed."

@@ -671,6 +671,25 @@ func (p *parsedArchive) markExcessRefundTotals() {
 		rows   []*decoded
 	}
 	totals := make(map[string]*refundTotal)
+	reversals := make(map[string]*decoded)
+	for _, rows := range []map[string]*decoded{p.open, p.held} {
+		for _, entry := range rows {
+			if entry.entity != "trust_ledger" || !entry.trustReversal {
+				continue
+			}
+			for _, dep := range entry.deps {
+				if dep.entity != "trust_ledger" {
+					continue
+				}
+				original := knownDependency(dep.entity, dep.id, p.open, p.held)
+				if original != nil && original.trustKind == "deposit" && oppositeMinorUnits(entry.amount, original.amount) &&
+					!invalidRequiredRelationship(entry, p.open, p.held) {
+					reversals[dep.id] = entry
+				}
+			}
+		}
+	}
+	reported := make(map[*decoded]bool)
 	for _, row := range p.held {
 		if row.entity != "payment_refunds" || row.refundStatus != "completed" || row.amount == "" {
 			continue
@@ -678,6 +697,16 @@ func (p *parsedArchive) markExcessRefundTotals() {
 		payment := knownDependency("payments", row.paymentID, p.open, p.held)
 		if payment == nil || payment.partial || payment.amount == "" || conflictingKnownIDs(row.currency, payment.currency) {
 			continue
+		}
+		if original := originalPaymentTrustEntry(payment, p.open, p.held); original != nil {
+			if reversal := reversals[original.sourceID]; reversal != nil {
+				for _, affected := range []*decoded{row, payment, reversal} {
+					if !reported[affected] {
+						p.addFinding(Finding{Code: "refund_with_full_reversal", Entity: affected.entity, SourceID: affected.sourceID})
+						reported[affected] = true
+					}
+				}
+			}
 		}
 		amount, ok := new(big.Int).SetString(row.amount, decimalBase())
 		if !ok || amount.Sign() <= int(0) {
@@ -778,6 +807,10 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		}
 		path := "documents/" + version.fileID + "/" + versionID + "/renditions/" + row.sourceID
 		member := members[path]
+		if !wantBytes && member != nil {
+			p.addFinding(Finding{Code: "unexpected_document_bytes", Entity: row.entity, SourceID: row.sourceID})
+			continue
+		}
 		if wantBytes && member == nil {
 			row.missingDocumentBytes = true
 		}
@@ -999,6 +1032,7 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File, head
 	encodedID, _ := json.Marshal(header.ExportID)
 	p.exportIDBytes = len(encodedID)
 	p.completeness = header.Completeness
+	p.readManifestWarnings(fields["warnings"])
 	if err := p.readDocumentExclusions(fields["exclusions"]); err != nil {
 		return err
 	}
@@ -1031,6 +1065,25 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File, head
 		p.dataset = dataset
 	}
 	return nil
+}
+
+func (p *parsedArchive) readManifestWarnings(raw json.RawMessage) {
+	var warnings []struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(raw, &warnings) != nil {
+		return
+	}
+	seen := make(map[string]bool)
+	for _, warning := range warnings {
+		switch warning.Code {
+		case "source_offline", "unavailable_identifier", "unavailable_contact_history":
+			if !seen[warning.Code] {
+				p.addFinding(Finding{Code: warning.Code, Entity: "contacts"})
+				seen[warning.Code] = true
+			}
+		}
+	}
 }
 
 func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
