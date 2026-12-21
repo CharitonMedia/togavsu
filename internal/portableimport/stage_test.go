@@ -1996,6 +1996,8 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 			`{"id":"partial-deposit","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"partial":true}`,
 			`{"id":"malformed-money","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"invalid"}}`,
 			`{"id":"reversal-other-deposit","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"pending-missing-account","status":"pending","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"reversal-wrong-amount","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"50"}}`,
 		),
 		"payment_allocations": jsonl(`{"id":"allocation","payment":{"entity":"payments","id":"partial-deposit"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`),
 	}}))
@@ -2004,8 +2006,26 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 		!hasFinding(preview, "invalid_dependency", "payments", "wrong-reversal") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "malformed-money") ||
 		!hasFinding(preview, "invalid_dependency", "payments", "reversal-other-deposit") ||
+		!hasFinding(preview, "missing_dependency", "payments", "pending-missing-account") ||
+		!hasFinding(preview, "invalid_dependency", "payments", "reversal-wrong-amount") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "partial-deposit") {
 		t.Fatalf("unexpected trust payment findings: %+v", preview.Findings)
+	}
+}
+
+func TestInvoiceLineRejectsExpenseFromAnotherMatter(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters": jsonl(
+			`{"id":"m1","title":"First","client":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"m2","title":"Second","client":{"entity":"contacts","id":"c1"}}`,
+		),
+		"invoices":      jsonl(`{"id":"i1","number":"1001","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`),
+		"expenses":      jsonl(`{"id":"expense-2","matter":{"entity":"matters","id":"m2"}}`),
+		"invoice_lines": jsonl(`{"id":"line-1","invoice":{"entity":"invoices","id":"i1"},"expense":{"entity":"expenses","id":"expense-2"},"description":"Charge","amount":{"currency":"USD","minor_units":"100"}}`),
+	}}))
+	if !hasFinding(preview, "invalid_dependency", "invoice_lines", "line-1") {
+		t.Fatalf("cross-matter expense was not detected: %+v", preview.Findings)
 	}
 }
 

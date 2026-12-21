@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"mime"
 	"reflect"
@@ -877,6 +878,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentMethod == "internal_transfer" || required["invoice"] != "" || presentDocumentRef(fields["trust_entry"]) {
 			required["matter"] = "matters"
 		}
+		// A posted payment can establish its account through its ledger
+		// evidence. Before posting, the payment must identify the account.
+		if row.paymentDestination == "trust" && required["account"] == "" && required["trust_account"] == "" &&
+			(row.paymentStatus == "pending" || !presentDocumentRef(fields["trust_entry"])) {
+			required["trust_account"] = "trust_accounts"
+		}
 		postedTrustPayment := (row.paymentStatus == "completed" || row.paymentStatus == "reversed") &&
 			(row.paymentDestination == "trust" || (row.paymentMethod == "internal_transfer" && !trustSynced))
 		if presentDocumentRef(fields["trust_entry"]) || postedTrustPayment {
@@ -1081,7 +1088,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.currency = currency
 		}
 	}
-	for name, entity := range required {
+	for _, name := range slices.Sorted(maps.Keys(required)) {
+		entity := required[name]
 		var deps []depRef
 		var code string
 		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") ||
@@ -1178,6 +1186,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 					row.accountID = deps[0].id
 				}
 			}
+		}
+		if (row.entity == "time_entries" || row.entity == "expenses") && name == "matter" && len(deps) != 0 {
+			row.matterID = deps[0].id
 		}
 		if row.entity == "invoice_lines" && name == "invoice" && len(deps) != 0 {
 			row.invoiceID = deps[0].id
@@ -1508,6 +1519,21 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		return false
 	}
+	if row.entity == "invoice_lines" {
+		invoice := knownDependency("invoices", row.invoiceID, open, held)
+		if invoice == nil {
+			return false
+		}
+		for _, dep := range row.deps {
+			if dep.entity == "time_entries" || dep.entity == "expenses" {
+				source := knownDependency(dep.entity, dep.id, open, held)
+				if source != nil && conflictingKnownIDs(invoice.matterID, source.matterID) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	if row.entity == "trust_flat_fee_applications" {
 		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
 		return entry != nil && (conflictingKnownIDs(row.matterID, entry.matterID) ||
@@ -1522,7 +1548,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			conflictingKnownIDs(reversal.trustReversalOf, row.trustEntryID) ||
 			conflictingKnownIDs(reversal.accountID, row.accountID) ||
 			conflictingKnownIDs(reversal.matterID, row.matterID) ||
-			conflictingKnownIDs(reversal.clientID, row.clientID) {
+			conflictingKnownIDs(reversal.clientID, row.clientID) ||
+			conflictingKnownIDs(reversal.currency, row.currency) ||
+			(row.paymentDestination == "trust" && row.amount != "" && reversal.amount != "" && !oppositeMinorUnits(row.amount, reversal.amount)) {
 			return true
 		}
 		original := knownDependency("trust_ledger", row.trustEntryID, open, held)
@@ -2030,6 +2058,7 @@ func decodeTime(line []byte) (*decoded, error) {
 	if err != nil || body == nil {
 		return body, err
 	}
+	body.matterID = matter.ID
 	if !ok {
 		body.holdCode, body.holdMessage = code, message
 	}
