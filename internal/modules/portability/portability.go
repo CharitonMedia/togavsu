@@ -242,9 +242,6 @@ func ParsePortability(data []byte) (*PortabilityDeclaration, error) {
 			doc.Capabilities = append(doc.Capabilities, capability)
 		}
 	}
-	if doc.ModuleID == "" && doc.ModuleVersion == "" && len(doc.Capabilities) == 0 {
-		return nil, nil
-	}
 	normalized, normErr := normalizeDeclaration(doc)
 	if normErr != nil {
 		return nil, normErr

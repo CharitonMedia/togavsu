@@ -83,6 +83,7 @@ func TestParsePortabilityRejectsABadDeclaration(t *testing.T) {
 		{name: "duplicate role", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[` + exporterCapability("matter-clock.targets") + `,` + exporterCapability("matter-clock.notes") + `]}`, want: "duplicate role"},
 		{name: "capabilities true", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":true}`, want: "capabilities must be an array"},
 		{name: "capabilities object", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":{}}`, want: "capabilities must be an array"},
+		{name: "populated declaration without identity", json: `{"module_id":"","module_version":"","capabilities":[]}`, want: "module id must be a lower-case slug"},
 		{name: "capabilities null", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":null}`, want: "capabilities must be an array"},
 		{name: "enabled null", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":null,"scopes":["firm"],"schemas":[{"entity":"matter-clock.targets","schema_version":1}]}]}`, want: "enabled must be true or false"},
 		{name: "schemas true", json: `{"module_id":"matter-clock","module_version":"1.0.0","capabilities":[{"role":"exporter","capability_version":1,"enabled":true,"scopes":["firm"],"schemas":true}]}`, want: "schemas must be an array"},
