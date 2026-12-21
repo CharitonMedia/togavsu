@@ -116,8 +116,12 @@ func (s *Service) SendModuleMail(ctx context.Context, who domain.Principal, in M
 			dests = append(dests, dest{userID: id, to: u.Email})
 		}
 	} else {
+		committed, err := s.committedPractice(ctx)
+		if err != nil {
+			return ModuleMailResult{}, err
+		}
 		parties := map[domain.ID]bool{}
-		for _, p := range s.practice.Parties(in.MatterID, "") {
+		for _, p := range committed.Parties(in.MatterID, "") {
 			parties[p.ContactID] = true
 		}
 		today := domain.FirmDate(s.now(), s.setting(ctx, "firm.time_zone"))
@@ -126,7 +130,7 @@ func (s *Service) SendModuleMail(ctx context.Context, who domain.Principal, in M
 				dests = append(dests, dest{contactID: id, skipReason: "not a party on the matter"})
 				continue
 			}
-			addr := currentPrimaryEmail(s.practice.Emails(id), today)
+			addr := currentPrimaryEmail(committed.Emails(id), today)
 			if addr == "" {
 				dests = append(dests, dest{contactID: id, skipReason: "contact has no current primary email"})
 				continue

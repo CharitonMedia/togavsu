@@ -390,13 +390,17 @@ func (a *App) resolveForwarded(r *http.Request, module string, it customBulkItem
 	if rec.Code == http.StatusNotFound {
 		return domain.NotFound(it.RecordType)
 	}
-	if !confirmedCustomRecord(rec, it.RecordID, nil) {
+	if !matchCustomRecord(rec, it.RecordID, it.Values, false) {
 		return domain.Invalid("record_id", "module "+module+", which replaces time, could not resolve the requested record")
 	}
 	return nil
 }
 
 func confirmedCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitted []map[string]any) bool {
+	return matchCustomRecord(rec, id, submitted, true)
+}
+
+func matchCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitted []map[string]any, confirmValues bool) bool {
 	if rec.Code != http.StatusOK {
 		return false
 	}
@@ -428,9 +432,22 @@ func confirmedCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitt
 				return false
 			}
 			confirmed = fieldsByID[id]
+			if existing := fieldsByKey[key]; existing != nil {
+				existingDefinition, _ := existing["definition_id"].(string)
+				existingID, _ := domain.ParseID(existingDefinition)
+				if existingID != id {
+					return false
+				}
+			}
+		}
+		if !confirmValues && confirmed == nil {
+			continue
 		}
 		if returnedKey, _ := confirmed["key"].(string); returnedKey != key {
 			return false
+		}
+		if !confirmValues {
+			continue
 		}
 		expected, err := practice.CustomInputs([]map[string]any{field})
 		if err != nil {

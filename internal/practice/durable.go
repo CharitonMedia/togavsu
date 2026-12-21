@@ -374,16 +374,16 @@ func (d *Durable) BillingClients(ctx context.Context, matter domain.ID) ([]Billi
 	}
 	// An invoice must use committed data even when its own transaction can read
 	// pending business changes. Read all recipient rows in one statement.
-	snapshot, err := d.readBooksSnapshot(ctx)
+	snapshot, err := d.CommittedContactSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return snapshot.BillingClients(matter), nil
 }
 
-// readBooksSnapshot reads committed billing and contact details in one SQL
+// CommittedContactSnapshot reads committed billing and contact details in one SQL
 // statement while a practice commit is still being reconciled.
-func (d *Durable) readBooksSnapshot(ctx context.Context) (*Memory, error) {
+func (d *Durable) CommittedContactSnapshot(ctx context.Context) (*Memory, error) {
 	var zero int64
 	if d.pendingSnapshots.Load() == zero {
 		return d.committedClient.Load(), nil

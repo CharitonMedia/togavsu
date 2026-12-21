@@ -141,7 +141,7 @@ func (s *Service) BooksContact(ctx context.Context, id domain.ID) (BooksContact,
 
 func (s *Service) booksReadStore(ctx context.Context) (Store, error) {
 	if store, ok := s.db.(*Durable); ok {
-		return store.readBooksSnapshot(ctx)
+		return store.CommittedContactSnapshot(ctx)
 	}
 	return s.db, nil
 }

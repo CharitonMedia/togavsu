@@ -14,6 +14,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -47,6 +48,18 @@ type Practice interface {
 	Contact(ctx context.Context, id domain.ID) (domain.Contact, error)
 	Parties(matter, contact domain.ID) []domain.MatterParty
 	Emails(contact domain.ID) []domain.ContactEmail
+}
+
+// committedPractice gives a single committed view for party and recipient checks.
+func (s *Service) committedPractice(ctx context.Context) (Practice, error) {
+	if durable, ok := s.practice.(*practice.Durable); ok {
+		snapshot, err := durable.CommittedContactSnapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return snapshot, nil
+	}
+	return s.practice, nil
 }
 
 // Users resolves admins and the responsible attorney for flags and notifications.

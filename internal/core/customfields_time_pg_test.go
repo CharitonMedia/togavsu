@@ -186,6 +186,27 @@ func TestCustomModuleMustConfirmSubmittedValues(t *testing.T) {
 	}
 }
 
+func TestCustomModulePreflightRejectsContradictoryFieldIdentities(t *testing.T) {
+	const definition = "01951592-91de-70aa-8296-4c3f7e067cd8"
+	const other = "01951592-91de-70aa-8296-4c3f7e067cd9"
+	rec := httptest.NewRecorder()
+	_, _ = rec.WriteString(`{"id":"expected","custom_fields":[{"definition_id":"` + definition + `","key":"phase","value":"old"}]}`)
+	for _, tc := range []struct {
+		id, key string
+		want    bool
+	}{
+		{definition, "phase", true},
+		{other, "new_field", true},
+		{definition, "wrong_key", false},
+		{other, "phase", false},
+	} {
+		submitted := []map[string]any{{"definition_id": tc.id, "key": tc.key, "value": "new"}}
+		if got := matchCustomRecord(rec, "expected", submitted, false); got != tc.want {
+			t.Fatalf("preflight for %s and %s = %t, want %t", tc.id, tc.key, got, tc.want)
+		}
+	}
+}
+
 func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	x := newExt(t)
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))

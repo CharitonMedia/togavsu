@@ -239,7 +239,12 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 		return p, notFound(err, "matter")
 	}
 	p.matter = matter
-	if !s.isClient(in.MatterID, in.ClientID) && !(in.SetAside && in.EntryType == TypeDeposit && s.isParty(in.MatterID, in.ClientID)) {
+	committed, err := s.committedPractice(ctx)
+	if err != nil {
+		return p, err
+	}
+	anyRole := in.SetAside && in.EntryType == TypeDeposit
+	if !hasMatterParty(committed.Parties(in.MatterID, in.ClientID), in.MatterID, in.ClientID, anyRole) {
 		return p, domain.Invalid("client_id", "the client must be a client party on the matter")
 	}
 	// After the access check, so a caller without the right gets forbidden or not_found,
@@ -270,19 +275,9 @@ func checkDetails(in PostInput) (check, effective string, err error) {
 	return check, effective, nil
 }
 
-func (s *Service) isClient(matter, client domain.ID) bool {
-	for _, party := range s.practice.Parties(matter, client) {
-		if party.MatterID == matter && party.ContactID == client && party.Role == "client" {
-			return true
-		}
-	}
-	return false
-}
-
-// isParty reports whether client is a party on matter in any role.
-func (s *Service) isParty(matter, client domain.ID) bool {
-	for _, party := range s.practice.Parties(matter, client) {
-		if party.MatterID == matter && party.ContactID == client {
+func hasMatterParty(parties []domain.MatterParty, matter, contact domain.ID, anyRole bool) bool {
+	for _, party := range parties {
+		if party.MatterID == matter && party.ContactID == contact && (anyRole || party.Role == "client") {
 			return true
 		}
 	}
