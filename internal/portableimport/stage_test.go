@@ -457,8 +457,8 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: badStreams, extra: map[string]string{path: documentBody}}))
 		if !hasFinding(preview, "unsupported_field", "folders", "folder-1") ||
 			!hasFinding(preview, "missing_dependency", "folders", "folder-1") ||
-			!hasFinding(preview, "dependency_held", "files", "file-1") {
-			t.Fatalf("unsupported folder and dependent file were not held: %+v", preview.Findings)
+			!hasFinding(preview, "invalid_dependency", "files", "file-1") {
+			t.Fatalf("unsupported folder and contradictory file were not held: %+v", preview.Findings)
 		}
 		assertHidden(t, preview, "unrecognized-source-text")
 	})
@@ -2312,9 +2312,11 @@ func TestConflictAuditAndPlanPaymentReferences(t *testing.T) {
 		"core.conflict_audit_records": jsonl(
 			`{"id":"audit","matter":{"entity":"matters","id":"missing"}}`,
 			`{"id":"audit-contact","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"missing"}}`,
-			`{"id":"audit-decider","matter":{"entity":"matters","id":"m1"},"decided_by":"missing-user"}`,
+			`{"id":"audit-decider","matter":{"entity":"matters","id":"m1"},"contact_id":"c1","decided_by":"missing-user"}`,
+			`{"id":"audit-unattributed","matter":{"entity":"matters","id":"m1"},"contact_id":"c1"}`,
 		),
-		"payment_plans": jsonl(`{"id":"plan","destination":"operating","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
+		"payment_plans": jsonl(`{"id":"plan","destination":"operating","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"},"down_payment":{"entity":"payments","id":"failed"}}`),
+		"fee_items":     jsonl(`{"id":"fee","practice_area":{"entity":"practice_areas","id":"missing-area"}}`),
 		"payments": jsonl(
 			`{"id":"no-matter","destination":"operating","status":"completed","contact":{"entity":"contacts","id":"c1"},"payment_plan":{"entity":"payment_plans","id":"plan"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"failed","destination":"operating","status":"failed","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"payment_plan":{"entity":"payment_plans","id":"plan"},"amount":{"currency":"USD","minor_units":"100"}}`,
@@ -2329,6 +2331,9 @@ func TestConflictAuditAndPlanPaymentReferences(t *testing.T) {
 		{"missing_dependency", "core.conflict_audit_records", "audit"},
 		{"missing_dependency", "core.conflict_audit_records", "audit-contact"},
 		{"missing_dependency", "core.conflict_audit_records", "audit-decider"},
+		{"missing_dependency", "core.conflict_audit_records", "audit-unattributed"},
+		{"missing_dependency", "fee_items", "fee"},
+		{"invalid_dependency", "payment_plans", "plan"},
 		{"missing_dependency", "payments", "no-matter"},
 		{"invalid_dependency", "payment_plan_occurrences", "paid"},
 		{"invalid_dependency", "payment_plan_occurrences", "taken"},

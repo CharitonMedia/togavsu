@@ -972,11 +972,16 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "matter_parties":
 		required["matter"], required["contact"] = "matters", "contacts"
 	case "conflict_audit_records", "core.conflict_audit_records":
-		required["matter"] = "matters"
-		for name, entity := range map[string]string{"contact": "contacts", "contact_id": "contacts", "decided_by": "users"} {
-			if presentDocumentRef(fields[name]) {
-				required[name] = entity
-			}
+		required["matter"], required["decided_by"] = "matters", "users"
+		if presentDocumentRef(fields["contact_id"]) {
+			required["contact_id"] = "contacts"
+		}
+		if required["contact_id"] == "" || presentDocumentRef(fields["contact"]) {
+			required["contact"] = "contacts"
+		}
+	case "fee_items":
+		if presentDocumentRef(fields["practice_area"]) {
+			required["practice_area"] = "practice_areas"
 		}
 	case "conflict_records":
 		if presentDocumentRef(fields["matter"]) {
@@ -1341,7 +1346,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			(row.entity == "file_renditions" && name == "made_by") ||
 			(row.entity == "invoices" && (name == "document_of_record_file" || name == "document_of_record_version")) ||
 			(row.entity == "payment_plans" && name == "down_payment") ||
-			(row.entity == "invoice_lines" && name == "fee_item") {
+			(row.entity == "invoice_lines" && name == "fee_item") ||
+			(row.entity == "fee_items" && name == "practice_area") {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical && entity != "users")
 			if name == "file" {
@@ -1902,8 +1908,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				continue
 			}
 			payment := knownDependency(dep.entity, dep.id, open, held)
-			if payment != nil && (conflictingKnownIDs(row.matterID, payment.matterID) ||
-				conflictingKnownIDs(row.clientID, payment.clientID) || conflictingKnownIDs(row.planDestination, payment.paymentDestination) ||
+			if payment != nil && (cannotSupportPostedBilling(payment.paymentStatus) ||
+				conflictingKnownIDs(row.matterID, payment.matterID) || conflictingKnownIDs(row.clientID, payment.clientID) ||
+				conflictingKnownIDs(row.planDestination, payment.paymentDestination) ||
 				paymentNamesAnotherPlan(payment, row.sourceID)) {
 				return true
 			}
