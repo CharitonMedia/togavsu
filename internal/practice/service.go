@@ -533,7 +533,7 @@ func (h *idemHold) finish(ctx context.Context, body any) (err error) {
 	if h == nil || h.key == "" {
 		return nil
 	}
-	ctx, done := h.s.unit(ctx)
+	ctx, done := h.s.unit(context.WithValue(ctx, finishIdempotencyKey{}, true))
 	defer func() { err = done(err) }()
 	raw, err := json.Marshal(body)
 	if err != nil {

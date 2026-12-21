@@ -533,6 +533,55 @@ func TestIndependentRetryCannotReplayUncommittedContact(t *testing.T) {
 	}
 }
 
+func TestCompletedPracticeWorkCanFinishDuringUnrelatedJoinedWrite(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(9), domain.RoleAdmin)
+	putUser(t, store.Memory, admin, "Export Admin")
+	row, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Original contact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := Hit{ID: tid(24), MatchedID: row.ID, Decision: DecisionNoGo}
+	if err := store.AppendRun(ctx, ConflictRun{ID: tid(23), Hits: []Hit{hit}}); err != nil {
+		t.Fatal(err)
+	}
+	var replay string
+	_, hold, err := svc.idemBegin(ctx, admin, "completed-action", "test", "", nil, &replay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.abort()
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		if _, err := svc.UpdateContact(txCtx, admin, row.ID, ContactInput{Kind: KindPerson, FullName: "Pending edit"}); err != nil {
+			return err
+		}
+		if err := store.PutTrust(ctx, domain.TrustBalance{Meta: domain.Meta{ID: tid(25)}, BalanceCents: 500}); err != nil {
+			return err
+		}
+		hit.NoGo = &NoGoResult{}
+		if err := store.SaveHit(ctx, hit); err != nil {
+			return err
+		}
+		return hold.finish(ctx, "completed")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, _, err := svc.idemBegin(ctx, admin, "completed-action", "test", "", nil, &replay)
+	if err != nil || !replayed || replay != "completed" {
+		t.Fatalf("completed response replay = %q, replayed %t, error %v", replay, replayed, err)
+	}
+}
+
 func TestContactsZIPBufferLimit(t *testing.T) {
 	archive := contactsZIPBuffer{limit: 4}
 	if n, err := archive.Write([]byte("1234")); n != 4 || err != nil {

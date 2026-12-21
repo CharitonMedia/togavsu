@@ -371,6 +371,9 @@ type unit struct {
 
 type unitKey struct{}
 
+type finishIdempotencyKey struct{}
+type finishNoGoKey struct{}
+
 func (d *Durable) unitOf(ctx context.Context) *unit {
 	u, _ := ctx.Value(unitKey{}).(*unit)
 	if u == nil || u.d != d {
@@ -404,7 +407,7 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 		noteMutationWait()
 		d.wmu.Lock()
 	}
-	if startupErr == nil && d.hasForeignPending(audit.Tx(ctx, d.db)) {
+	if startupErr == nil && ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(audit.Tx(ctx, d.db)) {
 		startupErr = pendingWriteConflict()
 	}
 	u := &unit{d: d, setupErr: startupErr}
@@ -550,7 +553,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 				snapshotAudits = append(snapshotAudits, row)
 			}
 		}
-		if d.pendingBlocksWrite(nil, u.recs, u.pre) {
+		if d.pendingBlocksWrite(ctx, nil, u.recs, u.pre) {
 			return pendingWriteConflict()
 		}
 		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
@@ -685,7 +688,7 @@ func (d *Durable) write(ctx context.Context, op func() error, recs func() []reco
 	return d.writeUnit(ctx, op, recs, audits, false)
 }
 
-func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []record, audits []domain.AuditEntry, auditOnly bool) error {
+func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []record, audits []domain.AuditEntry, canFinishWhilePending bool) error {
 	u := d.unitOf(ctx)
 	if u == nil {
 		if err := d.joinPracticeStartup(ctx); err != nil {
@@ -693,7 +696,7 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 		}
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
-		if !auditOnly && d.hasForeignPending(audit.Tx(ctx, d.db)) {
+		if !canFinishWhilePending && d.hasForeignPending(audit.Tx(ctx, d.db)) {
 			return pendingWriteConflict()
 		}
 	} else if u.setupErr != nil {
@@ -719,9 +722,9 @@ func (d *Durable) commit(ctx context.Context, list []record, audits []domain.Aud
 	return d.commitWith(ctx, list, audits, nil)
 }
 
-// An audit append has no practice-row side effects and can commit from an
-// independent snapshot. Writes and hooks that change practice state must wait.
-func (d *Durable) pendingBlocksWrite(tx *sql.Tx, list []record, pre []func(context.Context) error) bool {
+// These rows can finish durable work already performed elsewhere. Disjoint
+// keys do not depend on the pending write; the same key still must wait.
+func (d *Durable) pendingBlocksWrite(ctx context.Context, tx *sql.Tx, list []record, pre []func(context.Context) error) bool {
 	if !d.hasForeignPending(tx) {
 		return false
 	}
@@ -729,8 +732,24 @@ func (d *Durable) pendingBlocksWrite(tx *sql.Tx, list []record, pre []func(conte
 		return true
 	}
 	for _, row := range list {
-		if row.kind != "audit" || row.del {
+		if row.del {
 			return true
+		}
+		switch row.kind {
+		case "audit", "trust", "idem":
+		case "run":
+			if ctx.Value(finishNoGoKey{}) == nil {
+				return true
+			}
+		default:
+			return true
+		}
+		for _, pending := range d.pending {
+			if pending.tx != tx && slices.ContainsFunc(pending.records, func(prior pendingPracticeRecord) bool {
+				return row.kind == prior.kind && row.id == prior.id
+			}) {
+				return true
+			}
 		}
 	}
 	return false
@@ -746,7 +765,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		return nil
 	}
 	tx := audit.Tx(ctx, d.db)
-	if d.pendingBlocksWrite(tx, list, pre) {
+	if d.pendingBlocksWrite(ctx, tx, list, pre) {
 		d.reload(ctx)
 		return pendingWriteConflict()
 	}
@@ -1012,7 +1031,8 @@ func (d *Durable) PutInvoice(ctx context.Context, row domain.Invoice) error {
 	return simple(ctx, d, func() error { return d.Memory.PutInvoice(ctx, row) }, put("invoice", row.ID, row))
 }
 func (d *Durable) PutTrust(ctx context.Context, row domain.TrustBalance) error {
-	return simple(ctx, d, func() error { return d.Memory.PutTrust(ctx, row) }, put("trust", row.ID, row))
+	return d.writeUnit(ctx, func() error { return d.Memory.PutTrust(ctx, row) },
+		func() []record { return []record{put("trust", row.ID, row)} }, nil, true)
 }
 func (d *Durable) PutTime(ctx context.Context, row domain.TimeEntry) error {
 	return simple(ctx, d, func() error { return d.Memory.PutTime(ctx, row) }, put("time", row.ID, row))
@@ -1094,13 +1114,16 @@ func (d *Durable) AppendRun(ctx context.Context, row ConflictRun) error {
 }
 
 func (d *Durable) SaveHit(ctx context.Context, hit Hit) error {
-	return d.write(ctx, func() error { return d.Memory.SaveHit(ctx, hit) }, func() []record {
+	if hit.NoGo != nil && d.unitOf(ctx) == nil {
+		ctx = context.WithValue(ctx, finishNoGoKey{}, true)
+	}
+	return d.writeUnit(ctx, func() error { return d.Memory.SaveHit(ctx, hit) }, func() []record {
 		run, _, ok := d.Memory.FindHit(hit.ID)
 		if !ok {
 			return nil
 		}
 		return []record{put("run", run.ID, run)}
-	}, nil)
+	}, nil, hit.NoGo != nil)
 }
 
 func (d *Durable) MarkChecked(ctx context.Context, party domain.ID, at time.Time) error {

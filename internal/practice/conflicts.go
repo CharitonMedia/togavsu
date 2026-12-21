@@ -241,8 +241,7 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason)
 			hit.NoGo = &result
 			// Keep the staff-visible outcome even if the destructive sequence rolled back.
-			outcomeCtx, done := s.unit(ctx)
-			if err := done(s.db.SaveHit(outcomeCtx, hit)); err != nil {
+			if err := s.db.SaveHit(ctx, hit); err != nil {
 				return hit, err
 			}
 		}
