@@ -711,6 +711,14 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 		if _, err := svc.RetireField(ctx, admin, field.ID); !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
 			t.Errorf("competing field retirement returned %v, want conflict", err)
 		}
+		mutationRan := false
+		err = simple(ctx, store, func() error {
+			mutationRan = true
+			return nil
+		}, put("matter", matter.ID, edited))
+		if mutationRan || !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
+			t.Errorf("reserved write ran = %t, error %v", mutationRan, err)
+		}
 		_, err = svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Unrelated contact"})
 		return err
 	})

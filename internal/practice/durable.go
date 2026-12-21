@@ -791,7 +791,7 @@ func (d *Durable) write(ctx context.Context, op func() error, recs func() []reco
 	return d.writeUnit(ctx, op, recs, audits, false)
 }
 
-func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []record, audits []domain.AuditEntry, canFinishWhilePending bool) error {
+func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []record, audits []domain.AuditEntry, canFinishWhilePending bool, planned ...record) error {
 	u := d.unitOf(ctx)
 	if u == nil {
 		if err := d.joinPracticeStartup(ctx); err != nil {
@@ -805,6 +805,11 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 		}
 	} else if u.setupErr != nil {
 		return u.setupErr
+	}
+	// Known writes can be refused before changing Memory, which is also
+	// read by callers that do not take the mutation lock.
+	if d.mixedCustomBlocksWrite(ctx, planned, nil) {
+		return pendingWriteConflict()
 	}
 	if err := op(); err != nil {
 		return err
@@ -985,7 +990,7 @@ func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domai
 }
 
 func simple(ctx context.Context, d *Durable, op func() error, recs ...record) error {
-	return d.write(ctx, op, func() []record { return recs }, nil)
+	return d.writeUnit(ctx, op, func() []record { return recs }, nil, false, recs...)
 }
 
 // User prefers the identity users table, so practice sees the signed-in staff.
@@ -1059,11 +1064,11 @@ func (d *Durable) DeleteTag(ctx context.Context, id domain.ID) error {
 
 func (d *Durable) InsertMatter(ctx context.Context, row domain.Matter, assign func([]string) (string, error)) (domain.Matter, error) {
 	var out domain.Matter
-	err := d.write(ctx, func() error {
+	err := d.writeUnit(ctx, func() error {
 		var err error
 		out, err = d.Memory.InsertMatter(ctx, row, assign)
 		return err
-	}, func() []record { return []record{put("matter", out.ID, out)} }, nil)
+	}, func() []record { return []record{put("matter", out.ID, out)} }, nil, false, put("matter", row.ID, row))
 	return out, err
 }
 func (d *Durable) UpdateMatter(ctx context.Context, row domain.Matter) error {
