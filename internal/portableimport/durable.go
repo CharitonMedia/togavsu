@@ -488,7 +488,8 @@ func (r *Repository) VerifiedPreview(ctx context.Context, scope Scope) (Preview,
 
 func refreshStagedFindings(ctx context.Context, body *durableBody) error {
 	var noSourceRow uint64
-	missingContactRows := slices.ContainsFunc(body.Preview.Records, func(record StagedRecord) bool {
+	native := body.Preview.ClaimedSourceSystem == "mycase"
+	missingContactRows := !native && slices.ContainsFunc(body.Preview.Records, func(record StagedRecord) bool {
 		return record.Identity.Entity == "contacts" && record.SourceRow == noSourceRow
 	})
 	truncated := slices.ContainsFunc(body.Preview.Findings, func(finding Finding) bool {
@@ -529,6 +530,9 @@ func refreshStagedFindings(ctx context.Context, body *durableBody) error {
 				if record, ok := locations[Identity{Entity: finding.Entity, SourceID: finding.SourceID}]; ok {
 					finding.SourceArea = record.SourceArea
 					finding.SourceRow = record.SourceRow
+				} else if native {
+					// Canonical JSONL order can differ from the source CSV.
+					finding.SourceRow = noSourceRow
 				}
 			}
 			body.Preview.Findings = current.Findings

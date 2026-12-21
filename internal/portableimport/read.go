@@ -827,7 +827,13 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		if wantBytes && member == nil {
 			row.missingDocumentBytes = true
 		}
-		if meta == nil || (meta.Path != "" && meta.Path != path) || (member != nil) != wantBytes {
+		if meta == nil || (meta.Path != "" && meta.Path != path) {
+			if row.holdCode != "malformed_record" {
+				p.addFinding(Finding{Code: "malformed_record", Entity: row.entity, SourceID: row.sourceID})
+			}
+			continue
+		}
+		if (member != nil) != wantBytes {
 			row.brokenRef = true
 			continue
 		}
@@ -1428,9 +1434,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 				row.quarantineMarkedAt = time.UnixMicro(micros)
 			}
 		}
-		valid = markErr == nil && quarantined != nil && !row.quarantineMarkedAt.IsZero()
-		if valid {
+		if markErr == nil && quarantined != nil && !row.quarantineMarkedAt.IsZero() {
 			row.quarantineMark = quarantined
+		} else if row.holdCode != "malformed_record" {
+			p.addFinding(Finding{Code: "malformed_record", Entity: row.entity, SourceID: row.sourceID})
 		}
 	case "doc_tender_units":
 		required["file_version"] = "file_versions"
@@ -1875,9 +1882,13 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 		const maxRenditionPathBytes = len("documents///renditions/") + 3*(1<<10)
 		if shaErr != nil || !validSHA256(meta.SHA) || sizeErr != nil || meta.Size == nil || pathErr != nil || len(meta.Path) > maxRenditionPathBytes {
 			valid = false
-		} else {
+		}
+		if valid {
 			row.rendition = &meta
 		}
+		// The metadata check below owns the rendition anomaly. Recover the
+		// required references independently so only absent targets look missing.
+		valid = true
 	case "folders":
 		// ID-only folders are accepted by the preview decoder. Full records
 		// require a matter or explicit withholding.
