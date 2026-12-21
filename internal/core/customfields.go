@@ -89,7 +89,7 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		receipt, found, err := a.idemStored(r.Context(), p, customModuleBatchOp, key, raw)
+		receipt, found, err := a.idemStored(r.Context(), customModuleBatchActor(p), customModuleBatchOp, key, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -119,6 +119,14 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 
 const customModuleBatchOp = "bulk_custom_field_values_module"
 
+// Practice batches are keyed by user, including when an API token is rotated.
+func customModuleBatchActor(p domain.Principal) domain.Principal {
+	if p.UserID.IsZero() {
+		p.UserID = domain.SystemUserID
+	}
+	return domain.Principal{UserID: p.UserID}
+}
+
 var errCustomModuleOutcome = errors.New("A module may have saved values. Check the affected records before submitting another batch.")
 
 func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, key string, body []byte, write func() (any, error)) (any, error) {
@@ -127,7 +135,7 @@ func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, 
 	}
 	// Commit a receipt before the first module request. Losing the response,
 	// the core transaction, or this process must never send the batch again.
-	receipt, replay, err := a.idempotentTx(ctx, p, customModuleBatchOp, key, body, func(context.Context) (idemResult, error) {
+	receipt, replay, err := a.idempotentTx(ctx, customModuleBatchActor(p), customModuleBatchOp, key, body, func(context.Context) (idemResult, error) {
 		return idemResult{Status: http.StatusConflict, Body: nil}, nil
 	})
 	if err != nil {
@@ -142,7 +150,7 @@ func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, 
 		if !errors.Is(err, errCustomModuleOutcome) {
 			if _, releaseErr := a.Pool.ExecContext(after, `DELETE FROM core_idempotency
 				WHERE actor=$1 AND operation=$2 AND idem_key=$3 AND request_hash=$4 AND status=$5`,
-				idempotencyActor(p), customModuleBatchOp, key, idemHash(body), http.StatusConflict); releaseErr != nil {
+				idempotencyActor(customModuleBatchActor(p)), customModuleBatchOp, key, idemHash(body), http.StatusConflict); releaseErr != nil {
 				log.Printf("custom fields: could not release module batch receipt: %v", releaseErr)
 			}
 		}
@@ -154,7 +162,7 @@ func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, 
 	}
 	if _, err := a.Pool.ExecContext(after, `UPDATE core_idempotency SET status=$1,response=$2
 		WHERE actor=$3 AND operation=$4 AND idem_key=$5 AND request_hash=$6 AND status=$7`,
-		http.StatusCreated, string(response), idempotencyActor(p), customModuleBatchOp, key, idemHash(body), http.StatusConflict); err != nil {
+		http.StatusCreated, string(response), idempotencyActor(customModuleBatchActor(p)), customModuleBatchOp, key, idemHash(body), http.StatusConflict); err != nil {
 		log.Printf("custom fields: could not store module batch result: %v", err)
 	}
 	return out, nil
@@ -233,7 +241,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 			for _, i := range forward {
 				itemKey := ""
 				if key := r.Header.Get("Idempotency-Key"); key != "" {
-					itemKey = idemHash([]byte("bulk_custom_field_values/" + idempotencyActor(p) + "/" + strconv.Itoa(i) + "/" + key))
+					itemKey = idemHash([]byte("bulk_custom_field_values/" + idempotencyActor(customModuleBatchActor(p)) + "/" + strconv.Itoa(i) + "/" + key))
 				}
 				if err := a.forwardCustom(r, replaced, items[i], itemKey, len(core) != 0); err != nil {
 					return rejected(i, err)
@@ -331,7 +339,8 @@ func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, k
 		return err
 	}
 	rec, err := a.callCustomReplacement(r, module, http.MethodPut, forwardPath(it)+"/custom-fields", key, raw)
-	if err != nil || rec.Code >= http.StatusInternalServerError {
+	if err != nil || rec.Code < http.StatusOK || rec.Code >= http.StatusInternalServerError ||
+		(rec.Code >= http.StatusMultipleChoices && rec.Code < http.StatusBadRequest) {
 		return errCustomModuleOutcome
 	}
 	if rec.Code == http.StatusNotFound {

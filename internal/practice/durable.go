@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +39,7 @@ type Durable struct {
 	ledger *audit.Postgres
 	users  func(context.Context, domain.ID) (domain.User, error)
 
+	committedClient  atomic.Pointer[Memory]
 	wmu              sync.Mutex
 	seq              int64
 	pending          []pendingPracticeWrite
@@ -149,9 +151,12 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	// Keep the permission rows from the database before replaying joined writes.
+	committed := &Memory{matters: maps.Clone(m.matters), parties: maps.Clone(m.parties)}
 	if err := overlayPending(m, pendingWrites, recordSeq); err != nil {
 		return err
 	}
+	d.committedClient.Store(committed)
 	if d.Memory == nil {
 		d.Memory = m
 	} else {
@@ -161,11 +166,36 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	return nil
 }
 
-// clientMatterAccess reads party grants and matter status in the same
-// PostgreSQL statement. Shared Memory can contain changes awaiting an outer
-// transaction's commit. Only that transaction may use those grants.
+// clientMatterAccess uses the committed indexes for normal policy reads.
 func (d *Durable) clientMatterAccess(ctx context.Context, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]bool, error) {
-	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT kind, id, body FROM practice_records
+	if tx := audit.Tx(ctx, d.db); tx != nil {
+		return clientMatterAccessInTx(ctx, tx, contact, matter, days, now)
+	}
+	snapshot := d.committedClient.Load()
+	snapshot.mu.Lock()
+	defer snapshot.mu.Unlock()
+	var parties []domain.ID
+	if matter.IsZero() {
+		parties = snapshot.children().partiesByCon[contact]
+	} else {
+		parties = snapshot.children().partiesByMatter[matter]
+	}
+	visible := make(map[domain.ID]bool)
+	for _, id := range parties {
+		party := snapshot.parties[id]
+		if party.ContactID == contact && party.Role == "client" {
+			if row, ok := snapshot.matters[party.MatterID]; ok {
+				visible[row.ID] = domain.ClientAccessActive(row.Status, row.ClosedOn, days, now)
+			}
+		}
+	}
+	return visible, nil
+}
+
+// Read grants and matters in the same statement when the owning transaction
+// needs to see its own changes.
+func clientMatterAccessInTx(ctx context.Context, tx *sql.Tx, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT kind, id, body FROM practice_records
 		WHERE kind = 'party' OR (kind = 'matter' AND ($1 = '' OR id = $1))
 		ORDER BY kind DESC`, matter)
 	if err != nil {
@@ -204,6 +234,32 @@ func (d *Durable) clientMatterAccess(ctx context.Context, contact, matter domain
 		return nil, err
 	}
 	return visible, nil
+}
+
+// publishClientRows applies only rows whose successful commit is acknowledged.
+// The mutation lock serializes publication with recovery.
+func (d *Durable) publishClientRows(list []record) {
+	snapshot := d.committedClient.Load()
+	snapshot.mu.Lock()
+	defer snapshot.mu.Unlock()
+	for _, rec := range list {
+		id := domain.ID(rec.id)
+		switch rec.kind {
+		case "matter":
+			if rec.del {
+				delete(snapshot.matters, id)
+			} else {
+				snapshot.matters[id] = rec.body.(domain.Matter)
+			}
+		case "party":
+			if rec.del {
+				delete(snapshot.parties, id)
+			} else {
+				snapshot.parties[id] = rec.body.(domain.MatterParty)
+			}
+			snapshot.idx = nil
+		}
+	}
 }
 
 func appendOnlyRecord(kind string) bool {
@@ -729,6 +785,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 			d.Memory.audits = append(d.Memory.audits, snapshotAudits...)
 			d.Memory.mu.Unlock()
 		} else if len(d.pending) == 0 {
+			d.publishClientRows(u.recs)
 			d.Memory.adopt(private.Memory)
 		} else {
 			d.reload(ctx)
@@ -956,6 +1013,8 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		}
 	} else if err != nil {
 		d.reload(ctx)
+	} else {
+		d.publishClientRows(list)
 	}
 	return err
 }
@@ -980,8 +1039,17 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 	audit.OnFinishResult(ctx, tx, func(after context.Context, commitAcknowledged bool) {
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
-		d.pending = slices.DeleteFunc(d.pending, func(item pendingPracticeWrite) bool { return item.tx == tx })
-		if !commitAcknowledged {
+		var accessChanged bool
+		d.pending = slices.DeleteFunc(d.pending, func(item pendingPracticeWrite) bool {
+			if item.tx != tx {
+				return false
+			}
+			accessChanged = slices.ContainsFunc(item.records, func(rec pendingPracticeRecord) bool {
+				return rec.kind == "matter" || rec.kind == "party"
+			})
+			return true
+		})
+		if !commitAcknowledged || accessChanged {
 			if err := d.recoverCommit(after, false, nil, xid); err != nil {
 				stopUnstored(fmt.Errorf("practice: cannot reconcile a finished joined transaction: %w", err))
 			}

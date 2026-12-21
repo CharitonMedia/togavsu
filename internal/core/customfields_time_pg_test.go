@@ -33,14 +33,15 @@ replaces: time
 // known, refuses custom-field values for refuse, answers 503 to everything but its
 // contract while down is set, and records every custom-fields write it accepts or refuses.
 type extTimeModule struct {
-	known  map[string]bool
-	refuse string
-	cut    string
-	onGet  func(*http.Request)
-	onPut  func(string)
-	down   atomic.Bool
-	mu     sync.Mutex
-	puts   []string
+	known    map[string]bool
+	refuse   string
+	cut      string
+	redirect string
+	onGet    func(*http.Request)
+	onPut    func(string)
+	down     atomic.Bool
+	mu       sync.Mutex
+	puts     []string
 }
 
 func (m *extTimeModule) writes() []string {
@@ -95,6 +96,10 @@ func (m *extTimeModule) handler(t *testing.T) http.Handler {
 			if m.onPut != nil {
 				m.onPut(id)
 			}
+			if id == m.redirect {
+				http.Redirect(w, r, "/stored", http.StatusSeeOther)
+				return
+			}
 			if id == m.cut {
 				const part = `{"id":`
 				w.Header().Set("Content-Length", strconv.Itoa(len(part)+len("missing response")))
@@ -132,7 +137,7 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		}
 		return string(id)
 	}
-	one, two, refused, missing, cut := newID(), newID(), newID(), newID(), newID()
+	one, two, refused, missing, cut, redirect := newID(), newID(), newID(), newID(), newID(), newID()
 	roomValue := func() any {
 		t.Helper()
 		g := x.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+open, nil)
@@ -152,9 +157,10 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	var switchOnRead atomic.Bool
 	admin := x.adminP()
 	mod := &extTimeModule{
-		known:  map[string]bool{one: true, two: true, refused: true, cut: true},
-		refuse: refused,
-		cut:    cut,
+		known:    map[string]bool{one: true, two: true, refused: true, cut: true, redirect: true},
+		refuse:   refused,
+		cut:      cut,
+		redirect: redirect,
 		onPut: func(id string) {
 			if id == refused {
 				seen <- duringModuleWrite{value: roomValue(), audits: len(x.app.Store.Audits())}
@@ -237,6 +243,18 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	}
 	if roomValue() != "2B" {
 		t.Fatalf("a truncated module response left the core item visible: %v", roomValue())
+	}
+
+	beforeRedirect := len(mod.writes())
+	redirectBatch := map[string]any{"items": []map[string]any{item("matter", open, room, "4D"), item("time_entry", redirect, phase, "z")}}
+	for range 2 {
+		r := x.staff.do("POST", "/api/v1/custom-field-values:bulk", redirectBatch, "Idempotency-Key", "module-reply-redirect")
+		if r.code != http.StatusConflict || !strings.Contains(r.body, "may have saved") {
+			t.Fatalf("module redirect: %d %s", r.code, r.body)
+		}
+	}
+	if count := len(mod.writes()); count != beforeRedirect+1 || roomValue() != "2B" {
+		t.Fatalf("module redirect retried a write or changed the core item: %v, %v", mod.writes(), roomValue())
 	}
 
 	before := len(mod.writes())
