@@ -1082,6 +1082,10 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 			item.Problem = "A financial record could not be verified for posting."
 			item.FollowUp = "Compare the record with the source ledger before posting it."
 		case "malformed_record":
+			if finding.Entity == "matters" && finding.SourceArea == "matters" {
+				// Converted cases deliberately omit a title. Their mapping gaps are listed separately.
+				continue
+			}
 			item.Problem = "A record has invalid or inconsistent source data."
 			item.FollowUp = "Check the source row and correct it if the record is needed."
 		case "withheld_required_reference":
@@ -1099,6 +1103,15 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "native_identity_invalid":
 			item.Problem = "This MyCase record was omitted because its source ID is invalid."
 			item.FollowUp = "Check the ID in MyCase and export the record again or enter it manually."
+		case "matter_title_unavailable":
+			item.Problem = "The MyCase case title was not mapped."
+			item.FollowUp = "Use the original case to enter the matter title."
+		case "matter_client_unavailable":
+			item.Problem = "The MyCase case could not be linked to a client."
+			item.FollowUp = "Find the client in the original case and link the contact manually."
+		case "party_link_unestablished":
+			item.Problem = "The MyCase case party relationships were not mapped."
+			item.FollowUp = "Check the original case and add any needed parties to the matter."
 		case "native_conversion_gap":
 			item.Problem = "Some data from this MyCase row could not be mapped."
 			item.FollowUp = "Check the original row and enter any needed details manually."

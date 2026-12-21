@@ -729,6 +729,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 	t.Run("invalid quarantine marks cannot release an original", func(t *testing.T) {
 		for _, mark := range []string{
 			`{"id":"undated","file_version":{"entity":"file_versions","id":"ver-1"},"quarantined":false}`,
+			`{"id":"before-save","file_version":{"entity":"file_versions","id":"ver-1"},"created_at":"2025-12-31T00:00:00Z","quarantined":false}`,
 			`{"id":" padded ","file_version":{"entity":"file_versions","id":"ver-1"},"created_at":"2026-01-03T00:00:00Z","quarantined":false}`,
 			`{"id":"malformed","file_version":{"entity":"file_versions","id":"ver-1"},"created_at":"2026-01-03T00:00:00Z","quarantined":"false"}`,
 		} {
@@ -756,6 +757,13 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: marked, completeness: "partial"}))
 		if !hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
 			t.Fatalf("released version was accepted without original bytes: %+v", preview.Findings)
+		}
+		store := NewStore()
+		preview = mustStage(t, store, buildArchive(t, archiveOptions{streams: marked, extra: map[string]string{path: documentBody}}))
+		var projected fileVersionBody
+		err := json.Unmarshal(jobProjection(store, "file_versions", "ver-1"), &projected)
+		if err != nil || projected.Quarantined == nil || *projected.Quarantined {
+			t.Fatalf("released version retained the quarantine flag: %+v, %v, findings %+v", projected, err, preview.Findings)
 		}
 	})
 	t.Run("malformed canonical version requires current version", func(t *testing.T) {
@@ -1690,6 +1698,8 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_flat_fee_applications", "flat-fee-missing") ||
 		!hasFinding(preview, "missing_dependency", "trust_flags", "flag-missing-entry") ||
 		!hasFinding(preview, "invalid_dependency", "trust_flat_fee_applications", "flat-fee-deposit") ||
+		!hasFinding(preview, "unsupported_posting", "trust_ledger", "flat-fee-transfer") ||
+		hasFinding(preview, "malformed_record", "trust_ledger", "flat-fee-transfer") ||
 		!hasFinding(preview, "invalid_dependency", "trust_flat_fee_applications", "flat-fee-wrong-amount") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-resolved") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-client") ||

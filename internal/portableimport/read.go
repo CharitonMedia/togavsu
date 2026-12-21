@@ -87,6 +87,7 @@ type decoded struct {
 	duplicateVersionNumber     bool
 	canonicalDoc               bool
 	quarantined                bool
+	documentSavedAt            time.Time
 	quarantineMark             *bool
 	quarantineMarkedAt         time.Time
 	paymentID                  string
@@ -831,8 +832,20 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 			if row.entity != "file_versions" {
 				continue
 			}
-			if mark := latest[row.sourceID]; mark != nil {
+			if mark := latest[row.sourceID]; mark != nil && !mark.quarantineMarkedAt.Before(row.documentSavedAt) && row.quarantined != *mark.quarantineMark {
 				row.quarantined = *mark.quarantineMark
+				if len(row.projection) != 0 {
+					var version fileVersionBody
+					if err := json.Unmarshal(row.projection, &version); err != nil {
+						return err
+					}
+					version.Quarantined = mark.quarantineMark
+					updated, err := project(version)
+					if err != nil {
+						return err
+					}
+					row.projection = updated
+				}
 			}
 			path, pathOK := documentPath(row.fileID, row.sourceID)
 			if !pathSegment(row.sourceID) || (row.fileID != "" && !pathOK) {
@@ -1699,6 +1712,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 			required["saved_by"] = "users"
 		}
 		canonical = canonicalVersionFields(fields)
+		var savedAt string
+		if json.Unmarshal(fields["saved_at"], &savedAt) == nil {
+			row.documentSavedAt, _ = time.Parse(time.RFC3339Nano, savedAt)
+		}
 		row.quarantined = string(bytes.TrimSpace(fields["quarantined"])) == "true"
 	case "file_links":
 		required["from_file"], required["to_file"] = "files", "files"
@@ -3597,7 +3614,7 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 		if ok && !targetOK {
 			code, message, ok = targetCode, targetMessage, false
 		}
-	case "transfer":
+	case "transfer", "transfer_to_operating":
 		brokenRef := false
 		if row.ReversalOf != nil {
 			_, targetDeps, targetCode, _, _ := requiredRef(*row.ReversalOf, "trust_ledger")
@@ -3609,7 +3626,9 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 			return body, err
 		}
 		body.holdCode = "unsupported_posting"
-		body.holdMessage = "transfer needs both accounts and was not staged as a ledger write"
+		body.holdMessage = "transfer was held for reconciliation and was not staged as a ledger write"
+		body.trustKind = row.Kind
+		body.amount = amount
 		body.trustEffectiveDate = row.EffectiveDate
 		body.accountID = account.ID
 		body.currency = currency
@@ -3815,6 +3834,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		return body, err
 	}
 	body.quarantined = row.Quarantined != nil && *row.Quarantined
+	body.documentSavedAt, _ = time.Parse(time.RFC3339Nano, row.SavedAt)
 	body.fileRefWithheld = code == "withheld_required_reference"
 	if pathOK {
 		body.member = memberPath

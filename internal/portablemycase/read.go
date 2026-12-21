@@ -190,7 +190,7 @@ func ReviewDiagnostic(kind string) string {
 		return "native_identity_duplicate"
 	case gapMalformed:
 		return "native_identity_invalid"
-	case kindBytesAbsent, kindLedgerUnposted, kindMemberUnknown:
+	case gapTitle, gapClient, gapParty, kindBytesAbsent, kindLedgerUnposted, kindMemberUnknown:
 		return kind
 	default:
 		return ""
