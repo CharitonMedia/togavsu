@@ -10132,10 +10132,11 @@ class PracticeAreaDirectoryContractTest(unittest.TestCase):
             self.assertEqual(_operation(spec, operation_id)["x-togavsu-access"]["module_delegation"], "delegated_viewer_or_service_principal")
 
 
+class PasuInferenceUsageContractTest(unittest.TestCase):
     def test_pasu_ai_call_usage_remains_nullable(self):
         from jsonschema import Draft202012Validator, ValidationError
 
-        schemas = self.spec["components"]["schemas"]
+        schemas = build_spec()["components"]["schemas"]
         for schema in (schemas["AiCall"], schemas["AiCallAttempt"]):
             for field in ("tokens_in", "tokens_out", "cost_micro_usd"):
                 with self.subTest(schema=schema["description"], field=field):
