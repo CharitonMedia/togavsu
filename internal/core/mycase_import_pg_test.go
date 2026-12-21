@@ -3,12 +3,15 @@ package core
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 func TestDirectMyCaseImportFilesIntoMatchingMatter(t *testing.T) {
@@ -419,7 +422,46 @@ func TestDirectMyCaseImportFilesClosedMattersWithIncompleteDates(t *testing.T) {
 	}
 }
 
+func TestDirectMyCaseImportRechecksAdministratorBeforeWriting(t *testing.T) {
+	for _, tc := range []struct {
+		name, update string
+	}{
+		{"deactivated", `UPDATE core.users SET active = 0 WHERE id = $1`},
+		{"demoted", `UPDATE core.users SET roles = '["staff"]' WHERE id = $1`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDocs(t, func(c *Config) { c.NoBackground = true })
+			principal := d.adminCaller().Principal
+			before := d.count(`SELECT count(*) FROM matters`)
+			if _, err := d.app.Pool.Exec(tc.update, principal.UserID); err != nil {
+				t.Fatal(err)
+			}
+			body, contentType := myCaseBundleForm(t, d.admin.csrf, "synthetic-admin-recheck", [][2]string{
+				{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Synthetic Estate,Probate\n"},
+				{"7001/Letter.txt", "synthetic original"},
+			})
+			req := httptest.NewRequest(http.MethodPost, dashboard.MyCaseImportPath, bytes.NewReader(body))
+			req.Header.Set("Content-Type", contentType)
+			_, err := d.app.importMyCase(req, principal)
+			var apiErr *domain.APIError
+			if !errors.As(err, &apiErr) || apiErr.Code != domain.CodeForbidden {
+				t.Fatalf("stale administrator was not refused: %v", err)
+			}
+			if d.count(`SELECT count(*) FROM matters`) != before ||
+				d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = 'synthetic-admin-recheck'`) != 0 {
+				t.Fatal("stale administrator left a matter or source mapping")
+			}
+		})
+	}
+}
+
 func postMyCaseBundle(t *testing.T, d *docs, dataset string, members [][2]string) resp {
+	t.Helper()
+	body, contentType := myCaseBundleForm(t, d.admin.csrf, dataset, members)
+	return d.admin.raw("POST", dashboard.MyCaseImportPath, body, "Content-Type", contentType, "X-CSRF-Token", "")
+}
+
+func myCaseBundleForm(t *testing.T, csrf, dataset string, members [][2]string) ([]byte, string) {
 	t.Helper()
 	var archive bytes.Buffer
 	z := zip.NewWriter(&archive)
@@ -437,7 +479,7 @@ func postMyCaseBundle(t *testing.T, d *docs, dataset string, members [][2]string
 	}
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
-	if err := form.WriteField("csrf", d.admin.csrf); err != nil {
+	if err := form.WriteField("csrf", csrf); err != nil {
 		t.Fatal(err)
 	}
 	if err := form.WriteField("source_dataset_id", dataset); err != nil {
@@ -453,5 +495,5 @@ func postMyCaseBundle(t *testing.T, d *docs, dataset string, members [][2]string
 	if err := form.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return d.admin.raw("POST", dashboard.MyCaseImportPath, body.Bytes(), "Content-Type", form.FormDataContentType(), "X-CSRF-Token", "")
+	return body.Bytes(), form.FormDataContentType()
 }
