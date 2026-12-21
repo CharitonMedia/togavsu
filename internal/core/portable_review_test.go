@@ -596,6 +596,21 @@ func TestNativeMyCaseUploadRejectsAmbiguousIdentitiesAndNames(t *testing.T) {
 	}
 }
 
+func TestNativeMyCaseBackupShowsMissingContactsArea(t *testing.T) {
+	backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company\nMC-1,Valid Ltd\n")
+	upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: backup}
+	_, source, err := upload.canonicalArchive(context.Background(), "job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range source.Findings {
+		if finding.Code == "native_area_absent" && finding.SourceArea == "contacts" && finding.SourceRow == 0 {
+			return
+		}
+	}
+	t.Fatalf("missing contacts area was not reported: %+v", source.Findings)
+}
+
 func TestNativeMyCaseBackupRejectsInvalidCompanyNames(t *testing.T) {
 	for _, tc := range []struct{ name, cell, problem string }{
 		{"blank", "", "must have a nonblank name"},

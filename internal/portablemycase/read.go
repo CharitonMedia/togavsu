@@ -185,6 +185,8 @@ func ReviewDiagnostic(kind, field string) string {
 	switch kind {
 	case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8, kindMemberNotCSV:
 		return "unreadable_csv"
+	case kindAreaAbsent:
+		return "native_area_absent"
 	case kindIDColumnMissing:
 		return "native_identity_column_missing"
 	case kindIDMissing, gapUnusable:

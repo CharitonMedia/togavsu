@@ -61,6 +61,9 @@ type ContactsArchiveSource struct {
 	DatasetID string `json:"source_dataset_id,omitempty"`
 }
 
+// BasicContactsCoverageWarning is the coverage notice in a basic contacts download.
+const BasicContactsCoverageWarning = "Only basic contact records are included. Related records and document bytes are omitted."
+
 // WriteContactsArchive writes a partial archive of basic contact records.
 // On error, the caller must discard the output and preserve any previous archive.
 func WriteContactsArchive(ctx context.Context, output io.Writer, exportID, appVersion string, created time.Time, source ContactsArchiveSource, contacts []ContactRecord) error {
@@ -86,7 +89,7 @@ func WriteContactsArchive(ctx context.Context, output io.Writer, exportID, appVe
 		ManifestHeader:        header,
 		ContactsArchiveSource: source,
 		Scope:                 "contacts",
-		Warnings:              []string{"Only basic contact records are included. Related records and document bytes are omitted."},
+		Warnings:              []string{BasicContactsCoverageWarning},
 		Entities:              []entity{{Name: "contacts", Count: len(contacts), Schema: contactsSchemaPath}},
 	})
 	if err != nil {

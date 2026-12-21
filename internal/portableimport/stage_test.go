@@ -857,7 +857,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		members       map[string]string
 	}{
 		{"quarantined version without bytes", "withheld_required_reference", nil},
-		{"quarantined version with bytes", "malformed_record", map[string]string{path: documentBody}},
+		{"quarantined version with bytes", "unexpected_document_bytes", map[string]string{path: documentBody}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			quarantined := mapsClone(streams)

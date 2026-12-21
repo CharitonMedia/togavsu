@@ -1101,6 +1101,9 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 			}
 			item.Problem = "The source exporter omitted this requested category."
 			item.FollowUp = "Export it separately or add the missing records manually if needed."
+		case "basic_contacts_only":
+			item.Problem = "This contacts download includes basic contact details. Related records and document files were omitted."
+			item.FollowUp = "Export or add any related records and documents you need separately."
 		case "omitted_dependency":
 			item.Problem = "This export omits the links between matters and their parties."
 			item.FollowUp = "Check the source matters and add any party links you need."
@@ -1140,6 +1143,9 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "diagnostic_refresh_limit":
 			item.Problem = "This older upload is too large to check again for additional anomalies."
 			item.FollowUp = "Use the original export to review any rows that are missing from this list."
+		case "native_area_absent":
+			item.Problem = "The MyCase backup did not include this data area."
+			item.FollowUp = "Check the source export and import the missing data separately if it is needed."
 		case "native_identity_column_missing":
 			item.Problem = "The MyCase CSV has no source ID column. Its records could not be staged."
 			item.FollowUp = "Export the affected records with their MyCase IDs."

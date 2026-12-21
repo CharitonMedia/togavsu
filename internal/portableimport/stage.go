@@ -394,6 +394,8 @@ func shapeMessage(code string) string {
 		return "some contact history could not be exported"
 	case "unsupported_category":
 		return "the exporter omitted a requested category"
+	case "basic_contacts_only":
+		return "the contacts download omits related records and document bytes"
 	case "omitted_dependency":
 		return "the export does not contain matter-party relationships"
 	case "unreconciled_source":

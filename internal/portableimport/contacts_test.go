@@ -11,6 +11,20 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/portableexport"
 )
 
+func TestMixedManifestWarningsPreserveKnownCoverage(t *testing.T) {
+	var archive parsedArchive
+	archive.readManifestWarnings([]byte(`["unrecognized text",` +
+		`"Only basic contact records are included. Related records and document bytes are omitted.",` +
+		`{"code":"source_offline","detail":"unpublished raw text"}]`))
+	preview := publicPreview(archive, nil, "inserted")
+	if preview.ReviewBlocked || len(preview.Findings) != 2 ||
+		!hasFinding(preview, "basic_contacts_only", "contacts", "") ||
+		!hasFinding(preview, "source_offline", "contacts", "") {
+		t.Fatalf("mixed manifest coverage warnings: %+v", preview.Findings)
+	}
+	assertHidden(t, preview, "unrecognized text", "unpublished raw text")
+}
+
 func TestContactShapeCompatibility(t *testing.T) {
 	cases := []struct {
 		name, line, disposition, code string
@@ -236,7 +250,9 @@ func TestContactsWriterPreservesTabsAndWhitespace(t *testing.T) {
 	store := NewStore()
 	preview := mustStage(t, store, buf.Bytes())
 	record := findRecord(t, preview, "contacts", "cnt\tshape")
-	if record.Disposition != "inserted" || preview.DomainWrites != 0 || preview.CommitAllowed || preview.RecordShapeCheck != recordShapePassed || len(preview.Findings) != 0 {
+	if record.Disposition != "inserted" || preview.DomainWrites != 0 || preview.CommitAllowed || preview.RecordShapeCheck != recordShapePassed || preview.ReviewBlocked ||
+		len(preview.Findings) != 2 || !hasFinding(preview, "omitted_dependency", "matter_parties", "") ||
+		!hasFinding(preview, "unreconciled_source", "practice_records", "") {
 		t.Fatalf("record %+v findings %#v writes %d", record, preview.Findings, preview.DomainWrites)
 	}
 	projection := string(jobProjection(store, "contacts", "cnt\tshape"))

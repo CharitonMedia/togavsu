@@ -897,8 +897,12 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 			}
 			_, excluded := p.excludedVersions[row.sourceID]
 			if pathOK && members[path] != nil && (row.quarantined || p.excludeDocuments || excluded) {
-				row.holdCode = "unexpected_document_bytes"
-				row.holdMessage = "the archive includes an original marked for exclusion or quarantine"
+				const code = "unexpected_document_bytes"
+				if row.holdCode == "" {
+					row.holdCode, row.holdMessage = code, shapeMessage(code)
+				} else if row.holdCode != code {
+					p.addFinding(Finding{Code: code, Entity: row.entity, SourceID: row.sourceID})
+				}
 				row.missingDocumentBytes = false
 				p.held[key] = row
 				delete(p.open, key)
@@ -1085,18 +1089,26 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File, head
 }
 
 func (p *parsedArchive) readManifestWarnings(raw json.RawMessage) {
-	var warnings []struct {
-		Code   string `json:"code"`
-		Detail string `json:"detail"`
-	}
+	var warnings []json.RawMessage
 	if json.Unmarshal(raw, &warnings) != nil {
 		return
 	}
 	seen := make(map[string]bool)
-	for _, warning := range warnings {
+	for _, entry := range warnings {
+		var warning struct {
+			Code   string `json:"code"`
+			Detail string `json:"detail"`
+		}
+		if json.Unmarshal(entry, &warning) != nil {
+			var legacy string
+			if json.Unmarshal(entry, &legacy) != nil || legacy != portabledata.BasicContactsCoverageWarning {
+				continue
+			}
+			warning.Code = "basic_contacts_only"
+		}
 		finding := Finding{Code: warning.Code, Entity: "contacts"}
 		switch warning.Code {
-		case "source_offline", "unavailable_identifier", "unavailable_contact_history":
+		case "source_offline", "unavailable_identifier", "unavailable_contact_history", "basic_contacts_only":
 		case "omitted_dependency":
 			if warning.Detail != "matter_parties" {
 				continue
