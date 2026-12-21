@@ -250,6 +250,36 @@ func TestRealTrustPageApplyCreditsSentFeeInvoice(t *testing.T) {
 	}
 }
 
+func TestRealTrustFeeReversalAfterRefund(t *testing.T) {
+	for _, refunded := range []domain.Cents{100_00, 500_00} {
+		t.Run(money(refunded), func(t *testing.T) {
+			r := realTrustFx(t)
+			m, client := r.matter("Refunded fee", "flat", 500_00, 0)
+			r.deposit(m.ID, client, 1000_00)
+			invoice := r.sent(m.ID)
+			applied, err := r.trustApply(m.ID, client, 500_00)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payments, err := r.svc.Payments(r.ctx, r.accountant, PaymentFilter{InvoiceID: invoice.ID})
+			if err != nil || len(payments) != 1 {
+				t.Fatalf("expected a synced fee payment: %+v, %v", payments, err)
+			}
+			if _, err := r.svc.CreatePaymentRefund(r.ctx, r.attorney, payments[0].ID, RefundInput{
+				AmountCents: refunded, Reason: "Synthetic refund", Status: RefundCompleted,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.tr.Reverse(r.ctx, r.attorney, applied.Entry.ID, trust.ReverseInput{Reason: "applied in error"}, ""); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.inv(invoice.ID); got.BalanceDueCents != 500_00 {
+				t.Fatalf("reversal counted the refund twice: %+v", got)
+			}
+		})
+	}
+}
+
 func TestRealTrustResyncPreservesHistoricalFeeCredit(t *testing.T) {
 	t.Run("single application corrects the payer", func(t *testing.T) {
 		checkHistoricalFeeCredits(t, 1)

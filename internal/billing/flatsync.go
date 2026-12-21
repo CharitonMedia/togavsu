@@ -326,8 +326,9 @@ func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications
 // The trust entry is already reversed (or the credit never had one of its own).
 func (s *Service) unsettle(t *txn, row Payment, reversal domain.ID, reason string) error {
 	before := row
-	if !row.InvoiceID.IsZero() {
-		if err := s.applyToInvoice(t, row.InvoiceID, -row.AmountCents); err != nil {
+	unapplied := row.AmountCents - row.RefundedCents
+	if !row.InvoiceID.IsZero() && positive(int64(unapplied)) {
+		if err := s.applyToInvoice(t, row.InvoiceID, -unapplied); err != nil {
 			return err
 		}
 	}

@@ -103,24 +103,28 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 				return nil, err
 			}
 		}
-		if needsTime && key != "" {
+		bindDestination := func() error {
+			if !needsTime || key == "" {
+				return nil
+			}
 			// Persist routing before any module write. The batch result can
 			// still be pending after a lost reply or failed core commit.
-			bindingKey := idemHash([]byte("bulk_custom_field_values_destination/" + idempotencyActor(p) + "/" + key))
+			bindingKey := idemHash([]byte("bulk_custom_field_values_destination/" + string(p.UserID) + "/" + key))
 			binding, err := a.Practice.Idempotent(r.Context(), p, bindingKey, "bulk_custom_field_values_destination", body,
 				func(func(context.Context, any) error) (any, error) { return replaced, nil })
 			if err != nil {
-				return nil, err
+				return err
 			}
 			var destination string
 			if err := json.Unmarshal(binding, &destination); err != nil {
-				return nil, err
+				return err
 			}
 			if destination != replaced {
-				return nil, domain.Conflict("The time replacement changed after this batch started. Check its original result before retrying.")
+				return domain.Conflict("The time replacement changed after this batch started. Check its original result before retrying.")
 			}
+			return nil
 		}
-		return a.writeCustomBatch(r, p, body.Items, replaced, key, finish)
+		return a.writeCustomBatch(r, p, body.Items, replaced, key, bindDestination, finish)
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -139,7 +143,7 @@ func rejected(i int, err error) error {
 	return &domain.APIError{Code: domain.CodeBatchRejected, Field: fmt.Sprintf("items[%d]", i), Message: "batch rejected: " + api.Message}
 }
 
-func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []customBulkItem, replaced, key string, finish func(context.Context, any) error) (any, error) {
+func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []customBulkItem, replaced, key string, bindDestination func() error, finish func(context.Context, any) error) (any, error) {
 	ctx := r.Context()
 	var core []practice.CustomWrite
 	var forward []int
@@ -190,6 +194,9 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 			return nil, rejected(i, err)
 		}
 	}
+	if err := bindDestination(); err != nil {
+		return nil, err
+	}
 	response := map[string]any{"updated": len(items)}
 	if len(forward) == 0 {
 		save := func(items []practice.CustomWrite) error {
@@ -224,7 +231,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		for _, i := range forward {
 			var itemKey string
 			if key != "" {
-				itemKey = idemHash([]byte("bulk_custom_field_values/" + idempotencyActor(p) + "/" + strconv.Itoa(i) + "/" + key))
+				itemKey = idemHash([]byte("bulk_custom_field_values/" + string(p.UserID) + "/" + strconv.Itoa(i) + "/" + key))
 			}
 			if err := a.forwardCustom(r.WithContext(ctx), replaced, items[i], itemKey); err != nil {
 				return rejected(i, err)
