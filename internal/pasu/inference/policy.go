@@ -1,0 +1,330 @@
+// Package inference holds Pasu's named-route policy. A configured connection is
+// not permission: each attempted dispatch checks the live registry and grants.
+package inference
+
+import (
+	"errors"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+type Provider string
+
+const (
+	OpenAI     Provider = "openai"
+	Anthropic  Provider = "anthropic"
+	Compatible Provider = "openai_compatible"
+	Local      Provider = "local"
+)
+
+type Operation string
+
+const (
+	Chat       Operation = "chat"
+	BotStage   Operation = "bot_stage"
+	LegacyTask Operation = "legacy_task"
+)
+
+type DataClass string
+
+const (
+	General   DataClass = "general"
+	Protected DataClass = "protected"
+)
+
+type Marker string
+
+const (
+	Unknown    Marker = "unknown"
+	Private    Marker = "local_private"
+	ZDR        Marker = "zdr_verified"
+	NoTraining Marker = "no_training_retention_applies"
+	OtherTerms Marker = "other_approved_terms"
+)
+
+var (
+	ErrConfig   = errors.New("invalid inference registry")
+	ErrDenied   = errors.New("inference route is not approved for this request")
+	ErrProvider = errors.New("approved inference provider did not return a usable answer")
+)
+
+// Connection stores no secrets; the server resolves CredentialRef in existing
+// sealed storage. A revision binds an approval to unchanged connection settings.
+type Connection struct {
+	ID            string
+	Revision      uint64
+	Provider      Provider
+	EndpointID    string
+	BaseURL       string
+	AccountID     string
+	CredentialRef string
+	Mode          string // "api_key" or "local"; native-login entitlement is not inferred.
+	Enabled       bool
+}
+
+// Key is the canonical selected model/operation on a named connection. It is
+// never inferred from a vendor name or a display label.
+type Key struct {
+	ConnectionID       string    `json:"connection_id"`
+	ConnectionRevision uint64    `json:"connection_revision"`
+	Model              string    `json:"model"`
+	Operation          Operation `json:"operation"`
+}
+
+// Conditions are paired with a verified exact-route attestation. Unknown
+// training and retention are distinct from claims of no training and zero.
+type Conditions struct {
+	PrivateProcessing bool   `json:"private_processing"`
+	Training          string `json:"training"`  // "allowed", "not_allowed", or "unknown".
+	Retention         string `json:"retention"` // "zero", "limited", "applies", or "unknown".
+	RetentionDays     uint   `json:"retention_days"`
+	Exclusion         bool   `json:"exclusion"` // The selected operation has a feature-specific exception.
+}
+
+type Evidence struct {
+	Route       Key        `json:"route"`
+	EndpointID  string     `json:"endpoint_id"`
+	AccountID   string     `json:"account_id"`
+	Revision    uint64     `json:"revision"`
+	Source      string     `json:"source"` // "admin"; reporting evidence does not grant access.
+	Verifier    domain.ID  `json:"verifier"`
+	ReferenceID string     `json:"reference_id"` // Opaque local reference, never contract text or URL.
+	CheckedAt   time.Time  `json:"checked_at"`
+	EffectiveAt time.Time  `json:"effective_at"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	Conditions  Conditions `json:"conditions"`
+}
+
+type Approval struct {
+	Route          Key       `json:"route"`
+	Revision       uint64    `json:"revision"`
+	Approved       bool      `json:"approved"`
+	AllowGeneral   bool      `json:"allow_general"`
+	AllowProtected bool      `json:"allow_protected"`
+	Evidence       *Evidence `json:"evidence,omitempty"`
+}
+
+// Registry is a fully validated read snapshot. Reload from authoritative
+// storage before each attempted dispatch instead of caching policy decisions.
+type Registry struct {
+	Revision    uint64
+	Connections []Connection
+	Approvals   []Approval
+}
+
+// Receipt contains only server-defined routing metadata, never the URL,
+// credential reference, prompt, response or raw provider failure.
+type Receipt struct {
+	ConnectionID       string    `json:"connection_id"`
+	EndpointID         string    `json:"endpoint_id"`
+	AccountID          string    `json:"account_id"`
+	Model              string    `json:"model"`
+	Operation          Operation `json:"operation"`
+	Provider           Provider  `json:"provider"`
+	PolicyRevision     uint64    `json:"policy_revision"`
+	ConnectionRevision uint64    `json:"connection_revision"`
+	ApprovalRevision   uint64    `json:"approval_revision"`
+	Marker             Marker    `json:"marker"`
+	EvidenceRevision   uint64    `json:"evidence_revision,omitzero"`
+	EvidenceRef        string    `json:"evidence_ref,omitzero"`
+	EvidenceSource     string    `json:"evidence_source,omitzero"`
+	EvidenceCheckedAt  time.Time `json:"evidence_checked_at,omitzero"`
+	EvidenceExpiresAt  time.Time `json:"evidence_expires_at,omitzero"`
+	RetentionDays      uint      `json:"retention_days,omitzero"`
+	FellBack           bool      `json:"fell_back"`
+}
+
+func opaque(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for _, ch := range s {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || strings.ContainsRune("-_.", ch)) {
+			return false
+		}
+	}
+	return s != "." && s != ".."
+}
+
+func modelID(s string) bool {
+	return s != "" && len(s) <= 256 && strings.IndexFunc(s, func(ch rune) bool {
+		return unicode.IsControl(ch) || unicode.IsSpace(ch)
+	}) < 0
+}
+
+func knownOperation(op Operation) bool {
+	return op == Chat || op == BotStage || op == LegacyTask
+}
+
+func (c Connection) valid() bool {
+	if !opaque(c.ID) || len(c.ID) > 96 || c.Revision == 0 || !opaque(c.EndpointID) || !opaque(c.AccountID) {
+		return false
+	}
+	u, err := url.Parse(c.BaseURL)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	if c.Provider == Local {
+		return c.Mode == "local" && (u.Scheme == "http" || u.Scheme == "https") &&
+			(c.CredentialRef == "" || opaque(c.CredentialRef))
+	}
+	if c.Mode != "api_key" || u.Scheme != "https" || c.Enabled && !opaque(c.CredentialRef) || !c.Enabled && c.CredentialRef != "" {
+		return false
+	}
+	switch c.Provider {
+	case OpenAI:
+		return u.Host == "api.openai.com" && u.Path == "/v1"
+	case Anthropic:
+		return u.Host == "api.anthropic.com" && u.Path == "/v1"
+	case Compatible:
+		return true
+	default:
+		return false
+	}
+}
+
+// Validate rejects a malformed registry or duplicate identity. Old/mismatched
+// evidence is not valid permission; Evaluate converts it to Unknown.
+func (r Registry) Validate() error {
+	if r.Revision == 0 {
+		return ErrConfig
+	}
+	connections := make(map[string]Connection, len(r.Connections))
+	for _, c := range r.Connections {
+		if !c.valid() || connections[c.ID].ID != "" {
+			return ErrConfig
+		}
+		connections[c.ID] = c
+	}
+	routes := make(map[Key]struct{}, len(r.Approvals))
+	for _, a := range r.Approvals {
+		k := a.Route
+		if connections[k.ConnectionID].Revision != k.ConnectionRevision || k.ConnectionRevision == 0 ||
+			a.Revision == 0 || !modelID(k.Model) || !knownOperation(k.Operation) {
+			return ErrConfig
+		}
+		if _, exists := routes[k]; exists {
+			return ErrConfig
+		}
+		routes[k] = struct{}{}
+	}
+	return nil
+}
+
+func (e *Evidence) marker(now time.Time, k Key, c Connection) Marker {
+	if e == nil || e.Route != k || e.EndpointID != c.EndpointID || e.AccountID != c.AccountID ||
+		e.Revision == 0 || e.Source != "admin" || e.Verifier.IsZero() || !opaque(e.ReferenceID) ||
+		now.IsZero() || e.CheckedAt.IsZero() || e.EffectiveAt.IsZero() || e.ExpiresAt.IsZero() ||
+		e.CheckedAt.After(now) || now.Before(e.EffectiveAt) || !now.Before(e.ExpiresAt) || e.Conditions.Exclusion {
+		return Unknown
+	}
+	v := e.Conditions
+	if v.Training != "allowed" && v.Training != "not_allowed" && v.Training != "unknown" {
+		return Unknown
+	}
+	if v.Retention != "zero" && v.Retention != "limited" && v.Retention != "applies" && v.Retention != "unknown" ||
+		(v.Retention == "limited") != (v.RetentionDays > 0) {
+		return Unknown
+	}
+	// Explicitly contradictory retained/used training data cannot attest zero.
+	if v.Retention == "zero" && v.Training == "allowed" {
+		return Unknown
+	}
+	if v.PrivateProcessing {
+		if c.Provider != Local && c.Provider != Compatible {
+			return Unknown
+		}
+		return Private
+	}
+	if v.Retention == "zero" && v.Training == "not_allowed" {
+		return ZDR
+	}
+	if v.Training == "not_allowed" && v.Retention != "zero" {
+		return NoTraining
+	}
+	if v.Training != "unknown" || v.Retention != "unknown" {
+		return OtherTerms
+	}
+	return Unknown
+}
+
+// Evaluate matches an exact named route. General traffic still needs explicit
+// approval; protected traffic also requires current private or verified ZDR
+// processing. Role and scope access are checked by the caller's current grant.
+func (r Registry) Evaluate(k Key, class DataClass, now time.Time) (Connection, Receipt, error) {
+	if (class != General && class != Protected) || r.Validate() != nil {
+		return Connection{}, Receipt{}, ErrDenied
+	}
+	for _, c := range r.Connections {
+		if c.ID != k.ConnectionID || c.Revision != k.ConnectionRevision || !c.Enabled {
+			continue
+		}
+		for _, a := range r.Approvals {
+			if a.Route != k || !a.Approved || class == General && !a.AllowGeneral ||
+				class == Protected && !a.AllowProtected {
+				continue
+			}
+			m := a.Evidence.marker(now, k, c)
+			if class == Protected && m != Private && m != ZDR {
+				return Connection{}, Receipt{}, ErrDenied
+			}
+			rec := Receipt{ConnectionID: c.ID, EndpointID: c.EndpointID, AccountID: c.AccountID,
+				Model: k.Model, Operation: k.Operation, Provider: c.Provider, PolicyRevision: r.Revision,
+				ConnectionRevision: c.Revision, ApprovalRevision: a.Revision, Marker: m}
+			if m != Unknown {
+				e := a.Evidence
+				rec.EvidenceRevision, rec.EvidenceRef = e.Revision, e.ReferenceID
+				rec.EvidenceSource, rec.EvidenceCheckedAt, rec.EvidenceExpiresAt = e.Source, e.CheckedAt.UTC(), e.ExpiresAt.UTC()
+				rec.RetentionDays = e.Conditions.RetentionDays
+			}
+			return c, rec, nil
+		}
+	}
+	return Connection{}, Receipt{}, ErrDenied
+}
+
+// ValidateChange enforces monotonically increasing policy and connection
+// revisions; keeping an identity while changing endpoint or credential binding
+// invalidates old route approvals. The owner saves the change atomically with
+// comparing the prior registry revision.
+func ValidateChange(principal domain.Principal, old, next Registry) error {
+	if principal.UserID.IsZero() || !principal.HasRole(domain.RoleAdmin) {
+		return ErrDenied
+	}
+	if next.Revision <= old.Revision || next.Validate() != nil {
+		return ErrConfig
+	}
+	for _, before := range old.Connections {
+		for _, after := range next.Connections {
+			if before.ID != after.ID {
+				continue
+			}
+			if after.Revision < before.Revision ||
+				after.Revision == before.Revision && before != after {
+				return ErrConfig
+			}
+		}
+	}
+	for _, before := range old.Approvals {
+		for _, after := range next.Approvals {
+			if before.Route != after.Route {
+				continue
+			}
+			if after.Revision < before.Revision {
+				return ErrConfig
+			}
+			a, b := before, after
+			a.Evidence, b.Evidence = nil, nil
+			sameEvidence := before.Evidence == nil && after.Evidence == nil ||
+				before.Evidence != nil && after.Evidence != nil && *before.Evidence == *after.Evidence
+			if after.Revision == before.Revision && (a != b || !sameEvidence) {
+				return ErrConfig
+			}
+		}
+	}
+	return nil
+}

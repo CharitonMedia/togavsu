@@ -1,0 +1,190 @@
+(function () {
+  "use strict";
+  var root = document.querySelector("[data-pasu-inference]");
+  if (!root) return;
+  var endpoint = "/api/v1/ai/connections";
+  var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
+  var title = root.querySelector("[data-state]");
+  var rows = root.querySelector("[data-connections]");
+  var markers = root.querySelector("[data-markers]");
+  var edit = root.querySelector("[data-connection]");
+  var routes = root.querySelector("[data-route]");
+  var config;
+  var busy = false;
+  var known = {
+    unknown: "Unknown / unverified",
+    local_private: "Local / private infrastructure",
+    zdr_verified: "ZDR verified",
+    no_training_retention_applies: "No training; retention applies",
+    other_approved_terms: "Other approved terms"
+  };
+
+  async function api(method, path, json) {
+    var options = { method: method, credentials: "same-origin", headers: {Accept: "application/json"} };
+    if (json) {
+      options.headers["Content-Type"] = "application/json";
+      options.headers["X-CSRF-Token"] = csrf;
+      options.body = JSON.stringify(json);
+    }
+    var res = await fetch(endpoint + path, options);
+    var out = await res.json();
+    if (!res.ok) throw new Error((out.message || (out.error && out.error.message)) || "The request could not be completed.");
+    return out;
+  }
+
+  function show(message) { title.textContent = message; }
+
+  async function run(fn) {
+    if (busy) return;
+    busy = true;
+    try { await fn(); } catch (e) { show(e.message || "Inference settings could not be loaded."); }
+    finally { busy = false; }
+  }
+
+  function appendCell(row, text) {
+    var cell = document.createElement("td");
+    cell.textContent = text;
+    row.appendChild(cell);
+    return cell;
+  }
+
+  function button(cell, label, handler) {
+    var el = document.createElement("button");
+    el.type = "button";
+    el.textContent = label;
+    el.addEventListener("click", function () { run(handler); });
+    cell.appendChild(el);
+  }
+
+  function saveChange(connections, approvals, credentials) {
+    return api("PUT", "", {
+      expected_revision: config.revision,
+      revision: config.revision + 1,
+      connections: connections,
+      approvals: approvals,
+      credentials: credentials || {}
+    });
+  }
+
+  function choose(connection) {
+    edit.elements.id.value = connection.id;
+    edit.elements.provider.value = connection.provider;
+    edit.elements.account_id.value = connection.account_id;
+    edit.elements.endpoint_id.value = connection.endpoint_id;
+    edit.elements.base_url.value = connection.base_url;
+    edit.elements.key.value = "";
+    edit.elements.enabled.checked = connection.enabled;
+    routes.elements.connection_id.value = connection.id;
+    edit.elements.base_url.focus();
+  }
+
+  function newer(other, connection) {
+    return other.filter(function (c) {return c.id !== connection.id;}).concat([connection]);
+  }
+
+  function paint(next) {
+    config = next;
+    rows.replaceChildren();
+    markers.replaceChildren();
+    config.connections.forEach(function (c) {
+      var row = rows.insertRow();
+      appendCell(row, c.id);
+      appendCell(row, c.provider + " · " + c.account_id);
+      appendCell(row, c.enabled ? "Enabled" : "Disconnected");
+      var controls = appendCell(row, "");
+      button(controls, "Edit", function () { choose(c); });
+      if (!c.enabled) return;
+      button(controls, "Check models", async function () {
+        var result = await api("POST", "/check", {connection_id: c.id, revision: c.revision});
+        routes.elements.connection_id.value = c.id;
+        var list = root.querySelector("datalist");
+        list.replaceChildren();
+        result.models.forEach(function (m) {
+          var option = document.createElement("option");
+          option.value = m;
+          list.appendChild(option);
+        });
+        show(result.ok ? "Discovered " + result.models.length + " models for " + c.id + "." : "The connection check failed. Approvals were unchanged.");
+      });
+      button(controls, "Disconnect", async function () {
+        var disconnected = Object.assign({}, c, {enabled: false, revision: c.revision + 1, has_credential: false});
+        var remaining = config.approvals.filter(function (a) {return a.route.connection_id !== c.id;});
+        paint(await saveChange(newer(config.connections, disconnected), remaining));
+        show("Disconnected " + c.id + ".");
+      });
+    });
+    config.approvals.forEach(function (a) {
+      var row = markers.insertRow();
+      var k = a.route;
+      var found = config.markers.find(function (m) {
+        return m.connection_id === k.connection_id && m.model === k.model && m.operation === k.operation;
+      });
+      appendCell(row, k.connection_id + " / " + k.model + " / " + k.operation);
+      appendCell(row, found ? (known[found.marker] || known.unknown) : "Blocked / unverified");
+      appendCell(row, found && found.evidence_ref ? found.evidence_ref + " · expires " + found.evidence_expires_at : "");
+      var cell = appendCell(row, "");
+      if (a.approved) {
+        button(cell, "Revoke", async function () {
+          var revoked = Object.assign({}, a, {revision: a.revision + 1, approved: false});
+          var all = config.approvals.map(function (x) {return x === a ? revoked : x;});
+          paint(await saveChange(config.connections, all));
+          show("Revoked approval for " + k.model + ".");
+        });
+      }
+    });
+  }
+
+  edit.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var d = new FormData(edit);
+    var key = d.get("key");
+    edit.elements.key.value = "";
+    run(async function () {
+      if (!config) return;
+      var id = d.get("id").trim();
+      var old = config.connections.find(function (c) {return c.id === id;});
+      var provider = d.get("provider");
+      var enabled = d.has("enabled");
+      var c = {
+        id: id, revision: old ? old.revision + 1 : 1,
+        provider: provider, endpoint_id: d.get("endpoint_id").trim(),
+        base_url: d.get("base_url").trim(), account_id: d.get("account_id").trim(),
+        mode: provider === "local" ? "local" : "api_key", enabled: enabled,
+        has_credential: enabled && !!key
+      };
+      var keys = Object.create(null);
+      if (key && enabled) keys[id] = key;
+      var remaining = config.approvals.filter(function (a) {return a.route.connection_id !== c.id;});
+      paint(await saveChange(newer(config.connections, c), remaining, keys));
+      edit.reset();
+      show("Saved " + id + ". Only current route approvals will be used.");
+    });
+  });
+
+  routes.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var d = new FormData(routes);
+    run(async function () {
+      if (!config) return;
+      var c = config.connections.find(function (c) {return c.id === d.get("connection_id").trim() && c.enabled;});
+      if (!c) throw new Error("Choose an enabled connection.");
+      var k = {connection_id: c.id, connection_revision: c.revision, model: d.get("model").trim(), operation: d.get("operation")};
+      var old = config.approvals.find(function (a) {return a.route.connection_id === c.id && a.route.model === k.model && a.route.operation === k.operation;});
+      var a = {route: k, revision: old ? old.revision + 1 : 1, approved: true,
+        allow_general: d.has("allow_general"), allow_protected: d.has("allow_protected")};
+      var reference = d.get("reference_id").trim();
+      if (reference) {
+        var expires = new Date(d.get("expires_at"));
+        if (!Number.isFinite(expires.getTime())) throw new Error("Enter the expiration date and time of the evidence.");
+        a.evidence = {route: k, endpoint_id: c.endpoint_id, account_id: c.account_id, revision: old && old.evidence ? old.evidence.revision + 1 : 1,
+          reference_id: reference, effective_at: new Date().toISOString(), expires_at: expires.toISOString(),
+          conditions: {private_processing: d.has("private_processing"), training: d.get("training"),
+            retention: d.get("retention"), retention_days: Number(d.get("retention_days")) || 0, exclusion: d.has("exclusion")}};
+      }
+      paint(await saveChange(config.connections, config.approvals.filter(function (x) {return x !== old;}).concat([a])));
+      show("Saved route approval. Check the effective marker below.");
+    });
+  });
+
+  run(async function () { paint(await api("GET", "")); show("Named inference connections loaded."); });
+})();

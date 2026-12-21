@@ -1,0 +1,65 @@
+{{define "pasu-inference-panel"}}
+<section class="card settings" data-pasu-inference>
+  <h2>Named inference connections</h2>
+  <p class="hint">Check discovers model IDs without sending a prompt. A successful connection does not approve any model or verify a privacy claim.</p>
+  <p data-state role="status" aria-live="polite">Loading connections…</p>
+  <table>
+    <thead><tr><th scope="col">Name</th><th scope="col">Provider and account</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+    <tbody data-connections></tbody>
+  </table>
+
+  <details>
+    <summary>Add or update a connection</summary>
+    <p class="hint">Changing a connection resets its route approvals. Re-enter a required API key when you edit or reconnect. A remote private HTTP endpoint cannot receive an API key; use HTTPS when a key is required.</p>
+    <form data-connection method="post" action="/api/v1/ai/connections" class="settings-form">
+      <div class="setting-list">
+        <label>Connection name <input name="id" required maxlength="96" autocomplete="off"></label>
+        <label>Provider
+          <select name="provider">
+            <option value="local">Local / private OpenAI-compatible</option>
+            <option value="openai">OpenAI API</option>
+            <option value="anthropic">Anthropic API</option>
+            <option value="openai_compatible">Other OpenAI-compatible HTTPS endpoint</option>
+          </select>
+        </label>
+        <label>Account identifier <input name="account_id" required maxlength="128" autocomplete="off"></label>
+        <label>Endpoint identifier <input name="endpoint_id" required maxlength="128" autocomplete="off"></label>
+        <label>Base URL <input name="base_url" required type="url" autocomplete="off"></label>
+        <label>API key, if required <input name="key" type="password" autocomplete="new-password"></label>
+        <label><input type="checkbox" name="enabled" checked> Enabled</label>
+      </div>
+      <button type="submit">Save connection</button>
+    </form>
+  </details>
+
+  <details>
+    <summary>Approve a route</summary>
+    <p class="hint">Use a local evidence reference, not credentials, client material, or contract text. No-training is not zero retention. Protected routes require current verified private processing or zero retention.</p>
+    <form data-route method="post" action="/api/v1/ai/connections" class="settings-form">
+      <div class="setting-list">
+        <label>Connection name <input name="connection_id" required maxlength="96" autocomplete="off"></label>
+        <label>Model <input name="model" list="pasu-inference-models" required maxlength="256" autocomplete="off"></label>
+        <datalist id="pasu-inference-models"></datalist>
+        <label>Operation <select name="operation"><option value="chat">Native chat</option><option value="bot_stage">Bot stage</option></select></label>
+        <label><input type="checkbox" name="allow_general" checked> General data</label>
+        <label><input type="checkbox" name="allow_protected"> Protected matter data</label>
+        <label>Evidence reference <input name="reference_id" maxlength="128" autocomplete="off"></label>
+        <label>Evidence expiration <input name="expires_at" type="datetime-local"></label>
+        <label><input type="checkbox" name="private_processing"> Verified private processing</label>
+        <label>Training <select name="training"><option value="unknown">Unknown</option><option value="not_allowed">Not allowed</option><option value="allowed">Allowed</option></select></label>
+        <label>Content retention <select name="retention"><option value="unknown">Unknown</option><option value="zero">Zero</option><option value="limited">Time-limited</option><option value="applies">Applies</option></select></label>
+        <label>Retention days, if time-limited <input name="retention_days" type="number" min="0"></label>
+        <label><input type="checkbox" name="exclusion"> The selected operation has a policy exception</label>
+      </div>
+      <button type="submit">Save route approval</button>
+    </form>
+  </details>
+
+  <h3>Route approvals and privacy markers</h3>
+  <table>
+    <thead><tr><th scope="col">Route</th><th scope="col">Marker</th><th scope="col">Evidence</th><th scope="col">Actions</th></tr></thead>
+    <tbody data-markers></tbody>
+  </table>
+</section>
+<script defer src="/ui/static/pasu-inference.js"></script>
+{{end}}
