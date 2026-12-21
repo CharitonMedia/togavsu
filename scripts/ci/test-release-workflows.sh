@@ -7,6 +7,21 @@ actionlint "$root/.github/workflows/release.yml" "$root/.github/workflows/module
   "$root/deploy/release/module-release-caller.yml"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Historical dispatches pass TOGAVSU_VERSION to both Dockerfiles directly.
+guard="$root/deploy/release/check-build-hold.sh"
+sh "$guard" dev
+if [ -f "$root/deploy/release/LICENSE-DISTRIBUTION-HOLD" ]; then
+  ! sh "$guard" 1.0.0 >"$work/build-hold.log" 2>&1 || exit 1
+  grep -Fq 'HOLD:' "$work/build-hold.log"
+fi
+cp "$guard" "$work/check-build-hold.sh"
+sh "$work/check-build-hold.sh" 1.0.0
+for pair in 'Dockerfile supervisor-build' 'deploy/core.Dockerfile build'; do
+  read -r file stage <<< "$pair"
+  grep -Fxq 'FROM golang:1.27-bookworm AS distribution-check' "$root/$file"
+  grep -Fq 'sh /release/check-build-hold.sh "$TOGAVSU_VERSION"' "$root/$file"
+  grep -Fxq "FROM distribution-check AS $stage" "$root/$file"
+done
 python3 - "$root" "$work" "${MODULES_DIR:-$root/scripts/ci/testdata/release-modules}" <<'PY'
 import base64
 import json

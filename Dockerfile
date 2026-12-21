@@ -1,7 +1,12 @@
 # Supervisor image. The product core image is deploy/core.Dockerfile. cmd/core
 # accepts bootstrap configuration and does not start HTTP or migrations.
 
-FROM golang:1.27-bookworm AS supervisor-build
+FROM golang:1.27-bookworm AS distribution-check
+ARG TOGAVSU_VERSION=dev
+RUN --mount=type=bind,source=deploy/release,target=/release \
+    sh /release/check-build-hold.sh "$TOGAVSU_VERSION"
+
+FROM distribution-check AS supervisor-build
 WORKDIR /src
 COPY cmd/supervisor ./cmd/supervisor
 COPY internal/supervisor ./internal/supervisor

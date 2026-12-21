@@ -107,9 +107,9 @@ echo "cosign: $("$cosign" version 2>/dev/null | sed -n 's/^GitVersion:[[:space:]
 
 # --- images. 1.0.0 and 2.0.0 are real builds of deploy/core.Dockerfile.
 echo "building core 1.0.0, core 2.0.0 and the supervisor image"
-"$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_VERSION=1.0.0 -t "$core_repo:1.0.0" "$root" >/dev/null
+"$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_LOCAL_TEST_VERSION=1.0.0 -t "$core_repo:1.0.0" "$root" >/dev/null
 images="$images $core_repo:1.0.0"
-"$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_VERSION=2.0.0 -t "$core_repo:2.0.0" "$root" >/dev/null
+"$docker" build -q -f "$root/deploy/core.Dockerfile" --build-arg TOGAVSU_LOCAL_TEST_VERSION=2.0.0 -t "$core_repo:2.0.0" "$root" >/dev/null
 images="$images $core_repo:2.0.0"
 "$docker" build -q -f "$root/Dockerfile" -t "$supervisor_image" "$root" >/dev/null
 images="$images $supervisor_image"

@@ -88,7 +88,7 @@ fi
 printf '[]\n' > "$work/core-images.json"
 build_push() { # image, tag, context, dockerfile
   local name=$1 image_tag=$2 context=$3 dockerfile=$4 digest
-  "$docker" build --platform linux/amd64 --build-arg "TOGAVSU_VERSION=${image_tag#v}" \
+  "$docker" build --platform linux/amd64 --build-arg "TOGAVSU_LOCAL_TEST_VERSION=${image_tag#v}" \
     -f "$context/$dockerfile" -t "$REGISTRY/$name:$image_tag" "$context" >&2
   "$docker" push "$REGISTRY/$name:$image_tag" >&2
   # Read the registry's manifest digest, never the Docker config/image ID.

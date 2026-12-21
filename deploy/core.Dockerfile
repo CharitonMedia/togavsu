@@ -3,15 +3,20 @@
 # the four bootstrap values. The go.mod and cmd/core checks still fail the build if
 # those files are removed.
 ARG TOGAVSU_BUILD_TAGS=
-FROM golang:1.27-bookworm AS build
+FROM golang:1.27-bookworm AS distribution-check
+ARG TOGAVSU_VERSION=dev
+RUN --mount=type=bind,source=deploy/release,target=/release \
+    sh /release/check-build-hold.sh "$TOGAVSU_VERSION"
+
+FROM distribution-check AS build
 ARG TOGAVSU_BUILD_TAGS=
 WORKDIR /src
 COPY . .
 # TOGAVSU_VERSION is the release version /api/v1/health reports (internal/core.Version).
-ARG TOGAVSU_VERSION=dev
+ARG TOGAVSU_LOCAL_TEST_VERSION=
 RUN test -f go.mod \
     && test -d cmd/core \
-    && CGO_ENABLED=0 go build -tags "$TOGAVSU_BUILD_TAGS" -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=$TOGAVSU_VERSION" -o /out/core ./cmd/core
+    && CGO_ENABLED=0 go build -tags "$TOGAVSU_BUILD_TAGS" -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=${TOGAVSU_LOCAL_TEST_VERSION:-$TOGAVSU_VERSION}" -o /out/core ./cmd/core
 
 # The LawCraft pin alone. defaults.go changes often for other reasons; the editor stage
 # copies only this one-line file, and BuildKit caches a copy by its content, so LawCraft
@@ -81,7 +86,8 @@ RUN chmod 755 /usr/local/bin/core-entrypoint
 # The supervisor compares the togavsu.version label of the running and the advertised
 # core; the same build argument is the version compiled into the binary above.
 ARG TOGAVSU_VERSION=dev
-LABEL togavsu.role=core togavsu.version=$TOGAVSU_VERSION
+ARG TOGAVSU_LOCAL_TEST_VERSION=
+LABEL togavsu.role=core togavsu.version=${TOGAVSU_LOCAL_TEST_VERSION:-$TOGAVSU_VERSION}
 USER 65532:65532
 EXPOSE 8080
 # The supervisor swaps in a core only after Docker reports this check healthy, and waits
