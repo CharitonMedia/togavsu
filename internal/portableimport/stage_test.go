@@ -1486,6 +1486,48 @@ func TestWithheldInvoiceMatterDoesNotHideCurrencyConflict(t *testing.T) {
 	}
 }
 
+func TestHeldBillingAndDeadlineReferences(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":  jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices": jsonl(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":"USD"}`),
+		"invoice_lines": jsonl(
+			`{"id":"line-time","invoice":{"entity":"invoices","id":"i1"},"kind":"time","time_entry":{"entity":"time_entries","id":"missing"}}`,
+			`{"id":"line-expense","invoice":{"entity":"invoices","id":"i1"},"kind":"expense","expense":{"entity":"expenses","id":"missing"}}`,
+			`{"id":"line-withheld","invoice":{"entity":"invoices","id":"i1"},"kind":"expense","expense":{"entity":"expenses","withheld":true,"reason":"outside_scope"}}`,
+		),
+		"deadlines": jsonl(
+			`{"id":"deadline-missing","matter":{"entity":"matters","id":"missing"}}`,
+			`{"id":"deadline-resolved","matter":{"entity":"matters","id":"m1"}}`,
+		),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "invoice_lines", "line-time") ||
+		!hasFinding(preview, "missing_dependency", "invoice_lines", "line-expense") ||
+		hasFinding(preview, "missing_dependency", "invoice_lines", "line-withheld") ||
+		!hasFinding(preview, "missing_dependency", "deadlines", "deadline-missing") ||
+		hasFinding(preview, "missing_dependency", "deadlines", "deadline-resolved") {
+		t.Fatalf("held relationships were checked incorrectly: %+v", preview.Findings)
+	}
+}
+
+func TestWithheldPayerPreservesKnownPaymentMismatch(t *testing.T) {
+	for _, total := range []string{"100", "200"} {
+		t.Run(total, func(t *testing.T) {
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+				"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+				"matters":             jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+				"invoices":            jsonl(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":"USD"}`),
+				"payments":            jsonl(fmt.Sprintf(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"amount":{"minor_units":%q,"currency":"USD"}}`, total)),
+				"payment_allocations": jsonl(`{"id":"a1","payment":{"entity":"payments","id":"p1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}}`),
+			}}))
+			if !hasFinding(preview, "withheld_required_reference", "payments", "p1") ||
+				hasFinding(preview, "reconciliation_mismatch", "payments", "p1") != (total == "200") {
+				t.Fatalf("unexpected findings for withheld payer with total %s: %+v", total, preview.Findings)
+			}
+		})
+	}
+}
+
 func TestContactLinkIntegrityDoesNotCascadeHolds(t *testing.T) {
 	store := NewStore()
 	store.maxFindings = 1

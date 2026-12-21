@@ -226,7 +226,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			// These records stay held, but their relationships
 			// are part of archive integrity.
 			switch entity.Entity {
-			case "file_links", "file_renditions", "expenses", "payment_refunds", "users":
+			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines":
 			default:
 				continue
 			}
@@ -266,6 +266,9 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	if err := settle(ctx, parsed.open, parsed.held); err != nil {
 		return parsedArchive{}, err
 	}
+	if err := parsed.checkWithheldPaymentTotals(ctx, lim); err != nil {
+		return parsedArchive{}, err
+	}
 	finishOpen(parsed.open)
 	if err := parsed.finishCoverage(); err != nil {
 		return parsedArchive{}, err
@@ -275,6 +278,25 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	sort.Slice(parsed.coverage, func(i, j int) bool { return coverageLess(parsed.coverage[i], parsed.coverage[j]) })
 	return parsed, nil
+}
+
+func (p *parsedArchive) checkWithheldPaymentTotals(ctx context.Context, lim limits) error {
+	allocs := paymentAllocations{open: indexPaymentAllocations(p.open), held: indexPaymentAllocations(p.held)}
+	for _, row := range p.held {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if row.entity != "payments" || row.holdCode != "withheld_required_reference" || (!row.partial && row.amount == "") {
+			continue
+		}
+		code, _ := paymentReason(ctx, row, p.open, p.held, allocs)
+		if code == "reconciliation_mismatch" {
+			if err := p.addFinding(lim, Finding{Code: code, Entity: row.entity, SourceID: row.sourceID}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, checksums map[string]string) error {
@@ -716,6 +738,16 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["payment"] = "payments"
 	case "invoice_lines":
 		required["invoice"] = "invoices"
+		var kind string
+		_ = json.Unmarshal(fields["kind"], &kind)
+		if kind == "time" || presentDocumentRef(fields["time_entry"]) {
+			required["time_entry"] = "time_entries"
+		}
+		if kind == "expense" || presentDocumentRef(fields["expense"]) {
+			required["expense"] = "expenses"
+		}
+	case "deadlines":
+		required["matter"] = "matters"
 	case "payment_allocations":
 		required["payment"], required["invoice"] = "payments", "invoices"
 		if presentDocumentRef(fields["reversal_of"]) {
@@ -1234,7 +1266,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFile(line)
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
-	case "file_links", "file_renditions", "expenses", "payment_refunds", "users":
+	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
