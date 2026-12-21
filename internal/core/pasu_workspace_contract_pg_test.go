@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -133,6 +135,36 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	}
 }
 
+type pasuNoticeWriteResult struct {
+	count int
+	err   error
+}
+
+// Wait for the exact notice SQL to block on the uncommitted source writer.
+// A timeout alone would also pass without proving a conflicting mutation ran.
+func waitForPasuNoticeLock(ctx context.Context, pool *sql.DB, blocker int, pattern string, done <-chan pasuNoticeWriteResult) error {
+	tick := time.NewTicker(15 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var blocked bool
+		if err := pool.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
+			AND query LIKE $2)`, blocker, pattern).Scan(&blocked); err != nil {
+			return err
+		}
+		if blocked {
+			return nil
+		}
+		select {
+		case got := <-done:
+			return fmt.Errorf("acknowledgement completed before checking its concurrent source update: %d, %v", got.count, got.err)
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
 func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	actor := testkit.Caller(t, d.app.Identity, d.admin.kit()).Principal
@@ -147,11 +179,7 @@ func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
 				d.attyID, "%"+task+"%").Scan(&note); err != nil {
 				t.Fatal(err)
 			}
-			type result struct {
-				count int
-				err   error
-			}
-			done := make(chan result, 1)
+			done := make(chan pasuNoticeWriteResult, 1)
 			wait, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
 			err := audit.WithTx(t.Context(), d.app.Pool, func(txCtx context.Context) error {
@@ -167,32 +195,13 @@ func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
 				go func() {
 					if mode == "bulk" {
 						n, err := d.app.Trust.MarkAllRead(wait, recipient)
-						done <- result{n, err}
+						done <- pasuNoticeWriteResult{n, err}
 					} else {
 						_, err := d.app.Trust.MarkRead(wait, recipient, note)
-						done <- result{err: err}
+						done <- pasuNoticeWriteResult{err: err}
 					}
 				}()
-				tick := time.NewTicker(15 * time.Millisecond)
-				defer tick.Stop()
-				for {
-					var blocked bool
-					if err := d.app.Pool.QueryRowContext(wait, `SELECT EXISTS (
-						SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
-						AND query LIKE '%FOR SHARE OF t%')`, assignPID).Scan(&blocked); err != nil {
-						return err
-					}
-					if blocked {
-						return nil // commit the real reassignment while acknowledgement waits
-					}
-					select {
-					case got := <-done:
-						return fmt.Errorf("acknowledgement completed before checking the concurrent source update: %d, %v", got.count, got.err)
-					case <-wait.Done():
-						return wait.Err()
-					case <-tick.C:
-					}
-				}
+				return waitForPasuNoticeLock(wait, d.app.Pool, assignPID, "%FOR SHARE OF t%", done)
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -276,7 +285,7 @@ func TestPGPasuNoticeLifecycleStaysOutOfSubscribedModule(t *testing.T) {
 func TestPGPasuBulkAcknowledgementUsesCurrentMatterScope(t *testing.T) {
 	f := newFin(t, func(c *Config) { c.NoBackground = true })
 	matter, contact := f.matter("Synthetic notice matter", "pasu-bulk-notice@client.example", nil)
-	_, otherContact := f.matter("Synthetic different matter", "pasu-bulk-other@client.example", nil)
+	otherMatter, otherContact := f.matter("Synthetic different matter", "pasu-bulk-other@client.example", nil)
 	kit, who := testkit.EnrollUser(t, f.app.Identity, f.srv.URL, f.admin.kit(),
 		"Casey Notice", "pasu-bulk-notice@client.example", domain.ID(contact), domain.RoleClient)
 	recipient := wrapClient(kit)
@@ -341,6 +350,51 @@ func TestPGPasuBulkAcknowledgementUsesCurrentMatterScope(t *testing.T) {
 	bulk("synthetic-matter-scope-fresh")
 	if readAt(protected) == 0 {
 		t.Fatal("a fresh acknowledgement could not read the now-visible notice")
+	}
+
+	// Give the two mutually exclusive contacts one unread notice each, then
+	// hold a real relink in a transaction while the acknowledgement begins.
+	first := send("Synthetic first contact only", matter)
+	switchContact(otherContact)
+	second := send("Synthetic second contact only", otherMatter)
+	switchContact(contact)
+	admin := testkit.Caller(t, f.app.Identity, f.admin.kit()).Principal
+	viewer := testkit.Caller(t, f.app.Identity, recipient.kit()).Principal
+	accounts, err := f.app.accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	done := make(chan pasuNoticeWriteResult, 1)
+	err = audit.WithTx(t.Context(), f.app.Pool, func(txCtx context.Context) error {
+		var relinkPID int
+		if err := audit.Tx(txCtx, f.app.Pool).QueryRowContext(txCtx, `SELECT pg_backend_pid()`).Scan(&relinkPID); err != nil {
+			return err
+		}
+		next := domain.ID(otherContact)
+		if _, err := accounts.UpdateUser(txCtx, admin, who, dashboard.UserInput{ContactID: &next}); err != nil {
+			return err
+		}
+		go func() {
+			n, err := f.app.Trust.MarkAllRead(wait, viewer)
+			done <- pasuNoticeWriteResult{n, err}
+		}()
+		return waitForPasuNoticeLock(wait, f.app.Pool, relinkPID, "%FROM users WHERE id=%FOR SHARE%", done)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-done:
+		if got.err != nil || got.count != 1 {
+			t.Fatalf("bulk after concurrent relink: %d, %v", got.count, got.err)
+		}
+	case <-wait.Done():
+		t.Fatal(wait.Err())
+	}
+	if readAt(first) != 0 || readAt(second) == 0 {
+		t.Fatal("bulk acknowledged a notice outside the committed linked contact")
 	}
 }
 

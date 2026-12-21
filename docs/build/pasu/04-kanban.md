@@ -55,6 +55,8 @@ Bulk acknowledgement applies the same current visibility rules as a single
 notice read, including matter-scoped notices that predate Pasu. Notice
 mutations hold shared locks on canonical Pasu task sources through commit,
 so a concurrently reassigned task is rechecked before acknowledging its notice.
+Legacy client matter notices likewise hold the recipient's identity row
+through the mutation, so one acknowledgement cannot span two linked contacts.
 Within the configured key retention period, a keyed bulk notice acknowledgement
 cannot acknowledge later arrivals on replay. Native creation and bulk reads
 store private, ID-only receipts so selective restore carries replay protection

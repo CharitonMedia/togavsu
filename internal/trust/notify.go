@@ -220,7 +220,24 @@ func (s *Service) ownNotification(ctx context.Context, who domain.Principal, id 
 func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q notificationSelection) ([]Notification, error) {
 	// Visibility can consult settings, including the client matter access
 	// window. A notification mutation already holds its SQL connection.
-	ctx = db.SettingsReadInTx(ctx, s.db, audit.Tx(ctx, s.db))
+	tx := audit.Tx(ctx, s.db)
+	ctx = db.SettingsReadInTx(ctx, s.db, tx)
+	if q.lockSource && clientOnly(who) {
+		if tx == nil {
+			return nil, errors.New("trust: notice recipient locking requires the mutation transaction")
+		}
+		// Every matter check must see the same live linked contact. Keep
+		// identity relinking ordered against the whole write, including all
+		// pages of a bulk acknowledgement. Read-only views do not lock it.
+		var current domain.ID
+		err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 AND active=1 FOR SHARE`, who.UserID).Scan(&current)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, domain.Unauthenticated("sign in is required")
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 	// Scope, read state and cursor narrow the SQL first. Advance the raw keyset
 	// past hidden records without letting them count towards the visible limit.
 	batch := domain.APIPageSizeDefault
