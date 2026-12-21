@@ -89,8 +89,12 @@ func OpenDurable(ctx context.Context, pool *sql.DB, users func(context.Context, 
 }
 
 func (d *Durable) load(ctx context.Context) error {
+	return d.loadRecords(ctx, d.db)
+}
+
+func (d *Durable) loadRecords(ctx context.Context, conn audit.Querier) error {
 	m := NewMemory()
-	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT kind, id, seq, body FROM practice_records ORDER BY seq`)
+	rows, err := conn.QueryContext(ctx, `SELECT kind, id, seq, body FROM practice_records ORDER BY seq`)
 	if err != nil {
 		return err
 	}
@@ -412,6 +416,9 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 				snapshotAudits = append(snapshotAudits, row)
 			}
 		}
+		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
+			return err
+		}
 		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
 	}); err != nil {
 		if audit.CommitOutcomeUnknown(err) {
@@ -434,18 +441,26 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 	return nil
 }
 
-// recoverCommit waits for practice record writers to finish before taking a
-// fresh snapshot. The caller holds the in-process mutation lock.
+// lockPracticeCommit stays held until PostgreSQL resolves this transaction.
+func lockPracticeCommit(ctx context.Context, tx audit.Querier) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('togavsu.practice.commit', 0))`)
+	return err
+}
+
+// recoverCommit waits for the attempted transaction before taking a fresh
+// snapshot. The caller holds the in-process mutation lock.
 func (d *Durable) recoverCommit(ctx context.Context) error {
-	return audit.WithTx(context.WithoutCancel(ctx), d.db, func(ctx context.Context) error {
+	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return audit.WithTx(recovery, d.db, func(ctx context.Context) error {
 		tx := audit.Conn(ctx, d.db)
 		if _, err := tx.ExecContext(ctx, `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `LOCK TABLE practice_records IN SHARE MODE`); err != nil {
+		if err := lockPracticeCommit(ctx, tx); err != nil {
 			return err
 		}
-		return d.load(ctx)
+		return d.loadRecords(ctx, tx)
 	})
 }
 

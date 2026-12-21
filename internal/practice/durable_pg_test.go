@@ -301,6 +301,9 @@ func TestTransactRefreshesMemoryAfterCommitError(t *testing.T) {
 			audit.OnFinish(ctx, audit.Tx(ctx, pool), func(after context.Context) {
 				writer, err := pool.BeginTx(after, nil)
 				if err == nil {
+					err = lockPracticeCommit(after, writer)
+				}
+				if err == nil {
 					_, err = writer.ExecContext(after, `UPDATE practice_records SET body =
 						jsonb_set(body::jsonb, '{Name}', to_jsonb($1::text))::text WHERE kind = 'matter' AND id = $2`,
 						committedName, matter.ID)
@@ -335,7 +338,8 @@ func TestTransactRefreshesMemoryAfterCommitError(t *testing.T) {
 	for {
 		var waiting bool
 		if err := pool.QueryRowContext(waitCtx, `SELECT EXISTS (
-			SELECT 1 FROM pg_locks WHERE relation = 'practice_records'::regclass AND mode = 'ShareLock' AND NOT granted
+			SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND locktype = 'advisory' AND NOT granted
 		)`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}

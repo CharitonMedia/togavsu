@@ -468,6 +468,9 @@ func fixedSite(path, fn string) bool {
 	}
 	slash := filepath.ToSlash(path)
 	switch {
+	case strings.HasSuffix(slash, "internal/practice/durable.go"):
+		// Fixed deadline for resolving an uncertain database commit.
+		return fn == "recoverCommit"
 	case strings.HasSuffix(slash, "internal/core/demo.go"):
 		// The public demo reset promise is fixed at the next UTC hour.
 		return fn == "demoBanner"
