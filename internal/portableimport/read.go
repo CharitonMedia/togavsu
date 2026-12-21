@@ -669,10 +669,19 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
+		if presentDocumentRef(fields["invoice"]) {
+			required["invoice"] = "invoices"
+		}
+		if presentDocumentRef(fields["receipt"]) {
+			required["receipt"] = "files"
+		}
 	case "invoice_lines":
 		required["invoice"] = "invoices"
 	case "payment_allocations":
 		required["payment"], required["invoice"] = "payments", "invoices"
+		if presentDocumentRef(fields["reversal_of"]) {
+			required["reversal_of"] = "payment_allocations"
+		}
 	case "trust_ledger":
 		required["account"], required["matter"], required["client"] = "trust_accounts", "matters", "contacts"
 		var kind string
@@ -725,7 +734,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	for name, entity := range required {
 		var deps []depRef
 		var code string
-		if row.entity == "files" || row.entity == "file_versions" {
+		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical)
 			if name == "file" {
@@ -1578,7 +1587,10 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 		}
 		return heldRow("trust_ledger", row.ID, code, message), nil
 	}
-	proj := trustEntryBody{ID: row.ID, Account: account, Amount: moneyProjection{amount, currency}, Kind: row.Kind, EffectiveDate: row.EffectiveDate}
+	client, _, _, _, _ := requiredRef(row.Client, "contacts")
+	matter, _, _, _, _ := requiredRef(row.Matter, "matters")
+	proj := trustEntryBody{ID: row.ID, Account: account, Client: client, Matter: matter,
+		Amount: moneyProjection{amount, currency}, Kind: row.Kind, EffectiveDate: row.EffectiveDate}
 	switch row.Kind {
 	case "deposit", "withdrawal", "refund", "adjustment":
 		if row.ReversalOf != nil {
@@ -1999,6 +2011,8 @@ type trustAccountBody struct {
 type trustEntryBody struct {
 	ID            string          `json:"id"`
 	Account       refProjection   `json:"account"`
+	Client        refProjection   `json:"client"`
+	Matter        refProjection   `json:"matter"`
 	Amount        moneyProjection `json:"amount"`
 	Kind          string          `json:"kind"`
 	EffectiveDate string          `json:"effective_date"`

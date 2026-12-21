@@ -1362,9 +1362,18 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
 		"trust_ledger":   jsonl(`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`),
 		"payments":       jsonl(`{"id":"pay-1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"missing"},"amount":{"minor_units":"100","currency":"USD"}}`),
+		"invoices":       jsonl(`{"id":"inv-1","matter":{"entity":"matters","id":"m1"},"number":"1001","issued_on":"2026-01-01","currency":"USD"}`),
+		"expenses": jsonl(
+			`{"id":"expense-1","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
+			`{"id":"expense-2","matter":{"entity":"matters","id":"m1"},"receipt":{"entity":"files","id":"missing"}}`,
+		),
+		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"pay-1"},"invoice":{"entity":"invoices","id":"inv-1"},"amount":{"minor_units":"100","currency":"USD"},"reversal_of":{"entity":"payment_allocations","id":"missing"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "trust_ledger", "entry-1") ||
-		!hasFinding(preview, "missing_dependency", "payments", "pay-1") {
+		!hasFinding(preview, "missing_dependency", "payments", "pay-1") ||
+		!hasFinding(preview, "missing_dependency", "expenses", "expense-1") ||
+		!hasFinding(preview, "missing_dependency", "expenses", "expense-2") ||
+		!hasFinding(preview, "missing_dependency", "payment_allocations", "alloc-1") {
 		t.Fatalf("held financial rows concealed broken ownership: %+v", preview.Findings)
 	}
 }
@@ -1400,6 +1409,11 @@ func assertCoreProjection(t *testing.T, store *Store, preview Preview) {
 	}
 	if !strings.Contains(string(jobProjection(store, "trust_ledger", "entry-1")), "2020-01-15") || !strings.Contains(string(jobProjection(store, "trust_ledger", "entry-2")), "2020-02-01") {
 		t.Fatal("internal ledger dropped the source effective date")
+	}
+	var ledger trustEntryBody
+	if err := json.Unmarshal(jobProjection(store, "trust_ledger", "entry-1"), &ledger); err != nil ||
+		ledger.Client.ID != "contact-1" || ledger.Matter.ID != "matter-1" {
+		t.Fatalf("internal ledger ownership: %+v, error %v", ledger, err)
 	}
 	entry := findRecord(t, preview, "trust_ledger", "entry-1")
 	if entry.Posting != "blocked" || entry.PostingReason != "ledger_append_not_in_this_slice" {
