@@ -595,17 +595,20 @@ func (h *Handler) listNotifications(w http.ResponseWriter, r *http.Request, p do
 		return
 	}
 	page, err := h.Svc.Notifications(r.Context(), p, read, r.URL.Query().Get("cursor"), limit)
+	for i := range page.Items {
+		page.Items[i] = page.Items[i].withPasuHistoryLink()
+	}
 	writePage(w, page, err)
 }
 
 func (h *Handler) readNotification(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	n, err := h.Svc.MarkRead(r.Context(), p, pathID(r, "notification_id"))
-	writeResult(w, http.StatusOK, n, err)
+	writeResult(w, http.StatusOK, n.withPasuHistoryLink(), err)
 }
 
 func (h *Handler) getNotification(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	n, err := h.Svc.Notification(r.Context(), p, pathID(r, "notification_id"))
-	writeResult(w, http.StatusOK, n, err)
+	writeResult(w, http.StatusOK, n.withPasuHistoryLink(), err)
 }
 
 func (h *Handler) deleteNotification(w http.ResponseWriter, r *http.Request, p domain.Principal) {

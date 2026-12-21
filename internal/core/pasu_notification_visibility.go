@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"net/url"
-	"slices"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -34,30 +33,60 @@ func (a *App) requireCommittedPasuBoard(ctx context.Context) error {
 	return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, tx), a.Settings, pasu.KanbanInbox)
 }
 
-// Notification history belongs to the authenticated recipient. The service
-// selecting rows already enforces that recipient. Scoped bearer tokens
-// retain the corresponding task/inbox read scope; no live assignment,
-// source lookup, or board switch can remove a historic notice.
-func (a *App) pasuNoticesVisible(_ context.Context, p domain.Principal, _ bool) func([]string) (map[string]bool, error) {
-	if p.UserID.IsZero() || p.Source == domain.SourceModule || p.Source == domain.SourceSystem {
+// pasuNoticesVisible uses current recipient/assignee and matter policy.
+// Writes additionally order themselves against board switch changes.
+func (a *App) pasuNoticesVisible(ctx context.Context, p domain.Principal, lockSource bool) func([]string) (map[string]bool, error) {
+	if pasutasks.RequireStaff(p) != nil {
 		return nil
 	}
+	tx := audit.Tx(ctx, a.Pool)
+	ctx = db.SettingsReadInTx(ctx, a.Pool, tx)
+	if !lockSource {
+		on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
+		if err != nil || !on {
+			return nil
+		}
+	}
+	visible := a.PasuTasks.NoticeVisibility(ctx, p, lockSource)
+	checkGate := lockSource
+	enabled := true
 	return func(links []string) (map[string]bool, error) {
-		out := make(map[string]bool, len(links))
+		targetFor := make(map[string]pasutasks.NoticeTarget, len(links))
+		targetSet := make(map[pasutasks.NoticeTarget]bool, len(links))
+		targets := make([]pasutasks.NoticeTarget, 0, len(links))
 		for _, link := range links {
-			if p.Source != domain.SourceAPIToken {
-				out[link] = true
-				continue
-			}
-			target, ok := pasuNoticeTarget(link)
+			t, ok := pasuNoticeTarget(link)
 			if !ok {
 				continue
 			}
-			scope := "pasu_tasks:read"
-			if target.Receipt {
-				scope = "pasu_inbox:read"
+			targetFor[link] = t
+			if !targetSet[t] {
+				targetSet[t] = true
+				targets = append(targets, t)
 			}
-			if slices.Contains(p.Scopes, scope) {
+		}
+		allowed, err := visible(targets)
+		if err != nil {
+			return nil, err
+		}
+		if checkGate && len(allowed) != 0 {
+			// Wait for canonical sources first, then freeze the gate. A
+			// disable that completed during that wait wins the race.
+			if err := db.LockSettingRead(ctx, tx, string(pasu.KanbanInbox)); err != nil {
+				return nil, err
+			}
+			enabled, err = pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
+			if err != nil {
+				return nil, err
+			}
+			checkGate = false
+		}
+		out := map[string]bool{}
+		if !enabled {
+			return out, nil
+		}
+		for link, target := range targetFor {
+			if allowed[target] {
 				out[link] = true
 			}
 		}

@@ -63,7 +63,7 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	openNotice := func(c *client, notePath, query, record string) string {
 		t.Helper()
 		target := c.must(http.StatusSeeOther, "POST", notePath, url.Values{"csrf": {csrfFrom(t, c)}}).loc
-		if target != "/trust"+strings.TrimSuffix(notePath, "/open")+"/history" {
+		if target != "/pasu/notices/"+strings.TrimSuffix(strings.TrimPrefix(notePath, "/notifications/"), "/open") {
 			t.Fatalf("notification did not open its stable history: %s", target)
 		}
 		body := c.must(http.StatusOK, "GET", target, nil).body
@@ -171,6 +171,88 @@ func waitForPasuNoticeLock(ctx context.Context, pool *sql.DB, blocker int, patte
 	}
 }
 
+func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	actor := testkit.Caller(t, d.app.Identity, d.admin.kit()).Principal
+	recipient := testkit.Caller(t, d.app.Identity, d.atty.kit()).Principal
+	for _, mode := range []string{"single", "bulk", "disabled"} {
+		t.Run(mode, func(t *testing.T) {
+			task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+				"title": "Synthetic concurrent notice " + mode, "assignee_id": d.attyID,
+			}).json, "id")
+			var note domain.ID
+			if err := d.app.Pool.QueryRow(`SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2`,
+				d.attyID, "%"+task+"%").Scan(&note); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan pasuNoticeWriteResult, 1)
+			wait, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			err := audit.WithTx(t.Context(), d.app.Pool, func(txCtx context.Context) error {
+				tx := audit.Tx(txCtx, d.app.Pool)
+				var assignPID int
+				if err := tx.QueryRowContext(txCtx, `SELECT pg_backend_pid()`).Scan(&assignPID); err != nil {
+					return err
+				}
+				if mode == "disabled" {
+					var id domain.ID
+					if err := tx.QueryRowContext(txCtx, `SELECT id FROM core.pasu_tasks WHERE id=$1 FOR UPDATE`, task).Scan(&id); err != nil {
+						return err
+					}
+				} else {
+					assignee := domain.ID(d.staffID)
+					if _, err := d.app.PasuTasks.Assign(txCtx, actor, domain.ID(task), domain.PasuTaskInitialVersion, &assignee); err != nil {
+						return err
+					}
+				}
+				go func() {
+					if mode != "single" {
+						n, err := d.app.Trust.MarkAllRead(wait, recipient)
+						done <- pasuNoticeWriteResult{n, err}
+					} else {
+						_, err := d.app.Trust.MarkRead(wait, recipient, note)
+						done <- pasuNoticeWriteResult{err: err}
+					}
+				}()
+				if err := waitForPasuNoticeLock(wait, d.app.Pool, assignPID, "%FOR SHARE OF t%", done); err != nil {
+					return err
+				}
+				if mode == "disabled" {
+					_, err := d.app.Settings.Set(wait, string(pasu.KanbanInbox), "false", actor)
+					return err
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-done:
+				var api *domain.APIError
+				if mode == "single" && (!errors.As(got.err, &api) || api.HTTPStatus() != http.StatusNotFound) {
+					t.Fatalf("a former recipient could acknowledge the notice: %v", got.err)
+				}
+				if mode != "single" && (got.err != nil || got.count != 0) {
+					t.Fatalf("bulk acknowledged a hidden notice: %d %v", got.count, got.err)
+				}
+			case <-wait.Done():
+				t.Fatal(wait.Err())
+			}
+			var readAt int64
+			var audited int
+			if err := d.app.Pool.QueryRow(`SELECT read_at,
+				(SELECT count(*) FROM core.audit_log WHERE entity='notification'
+				AND entity_id=$1 AND reason='notification.read')
+				FROM core.notifications WHERE id=$1`, note).Scan(&readAt, &audited); err != nil {
+				t.Fatal(err)
+			}
+			if readAt != 0 || audited != 0 {
+				t.Fatal("a rejected acknowledgement changed or audited the hidden notice")
+			}
+		})
+	}
+}
+
 func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
@@ -181,11 +263,33 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 		d.attyID, "%"+task+"%").Scan(&note); err != nil {
 		t.Fatal(err)
 	}
+	path := "/pasu/notices/" + string(note)
+	live := d.atty.must(http.StatusOK, "GET", "/api/v1/notifications/"+string(note), nil)
+	if got := str(t, live.json, "link"); got != path {
+		t.Fatalf("live notice link = %q, want %q", got, path)
+	}
+	d.admin.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+string(note)+"/read", nil)
+	d.atty.must(http.StatusOK, "POST", "/api/v1/notifications/"+string(note)+"/read", nil)
+	d.atty.must(http.StatusNoContent, "DELETE", "/api/v1/notifications/"+string(note), nil)
 	d.admin.must(http.StatusOK, "POST", pasuTaskPath+"/"+task+"/assignment", map[string]any{
 		"version": 1, "assignee_id": d.staffID,
 	})
+	d.admin.must(http.StatusOK, "POST", pasuTaskPath+"/"+task+"/assignment", map[string]any{
+		"version": 2, "assignee_id": d.attyID,
+	})
+	var newer domain.ID
+	if err := d.app.Pool.QueryRow(`SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2 AND id<>$3`,
+		d.attyID, "%"+task+"%", note).Scan(&newer); err != nil {
+		t.Fatal(err)
+	}
+	newerPath := "/pasu/notices/" + string(newer)
+	newerREST := d.atty.must(http.StatusOK, "GET", "/api/v1/notifications/"+string(newer), nil)
+	newerMCP := mcpCall(d.atty, toolName(t, "GET", "/api/v1/notifications/{notification_id}"),
+		map[string]any{"path": map[string]any{"notification_id": newer}})
+	if newerPath == path || newerREST.json["link"] != newerPath || !strings.Contains(newerMCP.body, newerPath) {
+		t.Fatal("distinct notices did not keep distinct REST and MCP history links")
+	}
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": false})
-	path := "/trust/notifications/" + string(note) + "/history"
 	history := d.atty.must(http.StatusOK, "GET", path, nil).body
 	if !strings.Contains(history, "A Pasu task was assigned to you") ||
 		!strings.Contains(history, task) || strings.Contains(history, "Synthetic later task title") {
@@ -193,17 +297,19 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 	}
 	d.staff.must(http.StatusNotFound, "GET", path, nil)
 	d.admin.must(http.StatusOK, "GET", path, nil)
-	if got := d.admin.must(http.StatusOK, "GET", "/trust/notifications/pasu-history", nil).body; !strings.Contains(got, path) {
+	if got := d.admin.must(http.StatusOK, "GET", "/pasu/notices?view=firm", nil).body; !strings.Contains(got, path) {
 		t.Fatal("admin could not find another recipient's historical notice")
 	}
-	d.admin.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+string(note)+"/read", nil)
-	d.atty.must(http.StatusOK, "POST", "/api/v1/notifications/"+string(note)+"/read", nil)
-	d.atty.must(http.StatusNoContent, "DELETE", "/api/v1/notifications/"+string(note), nil)
+	d.atty.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+string(note), nil)
+	d.atty.must(http.StatusForbidden, "GET", "/pasu/notices?view=firm", nil)
+	if got := d.atty.must(http.StatusOK, "GET", "/pasu/notices", nil).body; !strings.Contains(got, path) {
+		t.Fatal("recipient could not find the dismissed notice in their archive")
+	}
 	d.admin.must(http.StatusOK, "PATCH", pasuTaskPath+"/"+task, map[string]any{
-		"version": 2, "title": "Synthetic later task title", "state": "done",
+		"version": 3, "title": "Synthetic later task title", "state": "done",
 	})
-	if old := d.atty.must(http.StatusSeeOther, "GET", "/pasu?view=my&focus_task="+task, nil); old.loc != path {
-		t.Fatal("the original task notice link no longer opens its retained history")
+	if old := d.atty.must(http.StatusSeeOther, "GET", "/pasu?view=my&focus_task="+task, nil); old.loc != "/pasu/notices" {
+		t.Fatal("a legacy task URL with multiple notices did not open the archive")
 	}
 	afterDismiss := d.atty.must(http.StatusOK, "GET", path, nil).body
 	if !strings.Contains(afterDismiss, "A Pasu task was assigned to you") ||
@@ -211,6 +317,15 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 		!strings.Contains(afterDismiss, "Notice dismissed") ||
 		strings.Contains(afterDismiss, "Synthetic later task title") {
 		t.Fatal("dismissal or task correction rewrote the stored notice or its action history")
+	}
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+d.attyID, map[string]any{"roles": []string{"accountant"}})
+	d.atty.must(http.StatusOK, "GET", path, nil)
+	d.atty.must(http.StatusSeeOther, "GET", "/pasu?view=my&focus_task="+task, nil)
+	var correctionActor, correctionSummary string
+	if err := d.app.Pool.QueryRow(`SELECT actor_id, summary FROM core.events
+		WHERE record_id=$1 AND action='pasu_task.updated'`, task).Scan(&correctionActor, &correctionSummary); err != nil ||
+		correctionActor != d.adminID || correctionSummary != "Pasu task updated" {
+		t.Fatalf("correction did not append a metadata-only event for its actor: %v", err)
 	}
 	var events int
 	if err := d.app.Pool.QueryRow(`SELECT count(*) FROM core.events WHERE record_id=$1
@@ -832,13 +947,17 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 		source != string(domain.SourceSystem) || field != "created" || stored != "true" {
 		t.Fatalf("missing or nonminimal transactional notification audit: %d %s %s %s %v", count, source, field, stored, err)
 	}
+	var taskNoteID string
+	if err := d.app.Pool.QueryRow("SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2", owner, "%"+task+"%").Scan(&taskNoteID); err != nil {
+		t.Fatal(err)
+	}
 	readOnly := d.token(map[string]any{"name": "Synthetic notifications only", "scopes": []string{"notifications:read", "notifications:write"}})
 	taskRead := d.token(map[string]any{"name": "Synthetic task notice", "scopes": []string{"notifications:read", "pasu_tasks:read"}})
 	inboxRead := d.token(map[string]any{"name": "Synthetic inbox notice", "scopes": []string{"notifications:read", "pasu_inbox:read"}})
 	check := func(c *client, seesTask, seesReceipt bool) {
 		t.Helper()
 		got := c.must(http.StatusOK, "GET", "/api/v1/notifications?read=false", nil).body
-		if strings.Contains(got, task) != seesTask || strings.Contains(got, receipt) != seesReceipt {
+		if strings.Contains(got, "/pasu/notices/"+taskNoteID) != seesTask || strings.Contains(got, "/pasu/notices/"+noteID) != seesReceipt {
 			t.Fatal("Pasu notification did not respect the caller's current task/inbox scope")
 		}
 	}
@@ -900,10 +1019,6 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	}
 	d.admin.must(http.StatusOK, "POST", "/api/v1/notifications/"+noteID+"/read", nil)
 	d.admin.must(http.StatusOK, "POST", "/api/v1/notifications/"+noteID+"/read", nil)
-	var taskNoteID string
-	if err := d.app.Pool.QueryRow("SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2", owner, "%"+task+"%").Scan(&taskNoteID); err != nil {
-		t.Fatal(err)
-	}
 	markAll := func(key string) {
 		t.Helper()
 		if got := d.admin.do("POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", key); got.code != http.StatusNoContent || got.body != "" {
@@ -933,7 +1048,11 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	markAll(bulkKey)
 	unread := d.admin.must(http.StatusOK, "GET", "/api/v1/notifications?read=false", nil)
 	unreadRows := items(t, unread)
-	if len(unreadRows) != 1 || !strings.Contains(unread.body, intervening) {
+	var interveningID string
+	if err := d.app.Pool.QueryRow("SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2", owner, "%"+intervening+"%").Scan(&interveningID); err != nil {
+		t.Fatal(err)
+	}
+	if len(unreadRows) != 1 || !strings.Contains(unread.body, "/pasu/notices/"+interveningID) {
 		t.Fatal("retry of older acknowledgement read a newly arrived notice")
 	}
 	interveningNotice := str(t, unreadRows[0], "id")
@@ -977,8 +1096,8 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 		t.Fatal("closed receipt still offered an unavailable action")
 	}
 	d.admin.must(http.StatusNoContent, "DELETE", "/api/v1/notifications/"+noteID, nil)
-	d.admin.must(http.StatusNoContent, "DELETE", "/api/v1/notifications/"+noteID, nil)
-	d.admin.must(http.StatusOK, "GET", "/api/v1/notifications/"+noteID, nil)
+	d.admin.must(http.StatusNotFound, "DELETE", "/api/v1/notifications/"+noteID, nil)
+	d.admin.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+noteID, nil)
 	taskEvents := d.token(map[string]any{"name": "Synthetic task event access",
 		"scopes": []string{"events:read", "notifications:read", "pasu_tasks:read"}})
 	canSeeDeletion := func(c *client) bool {
@@ -1000,13 +1119,17 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 		canSeeDeletion(eventsNoNotice) || canSeeDeletion(taskEvents) || canSeeDeletion(d.staff) {
 		t.Fatal("deletion event did not preserve its actual recipient and scope class")
 	}
-	if eventCount(d.admin, noteID, domain.PasuNoticeCreatedEvent) != 1 {
-		t.Fatal("dismissing the notice hid its original creation event")
+	if eventCount(d.admin, noteID, domain.PasuNoticeCreatedEvent) != 0 {
+		t.Fatal("a deleted notice's active creation event still bypassed current ownership")
 	}
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": false})
-	d.admin.must(http.StatusOK, "GET", "/api/v1/notifications/"+noteID, nil)
-	if !canSeeDeletion(inboxEventReader) || eventCount(d.admin, interveningNotice, domain.PasuNoticeReadEvent) != 1 {
-		t.Fatal("turning off the board hid retained lifecycle events")
+	for _, n := range items(t, d.admin.must(http.StatusOK, "GET", "/api/v1/notifications", nil)) {
+		if n["kind"] == domain.PasuTaskNoticeKind {
+			t.Fatal("feature-off still listed a retained Pasu notice")
+		}
+	}
+	if canSeeDeletion(inboxEventReader) || eventCount(d.admin, interveningNotice, domain.PasuNoticeReadEvent) != 0 {
+		t.Fatal("feature-off did not isolate retained Pasu lifecycle events")
 	}
 	d.admin.must(http.StatusForbidden, "GET", "/pasu?view=inbox", nil)
 	d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+task, nil)
@@ -1016,7 +1139,12 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	})
 	assigned := str(t, peer.json, "id")
 	inbox := func() resp { return d.atty.do("GET", "/api/v1/notifications", nil) }
-	if got := inbox(); got.code != http.StatusOK || !strings.Contains(got.body, assigned) {
+	var assignedNotice string
+	if err := d.app.Pool.QueryRow(`SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2`,
+		d.attyID, "%"+assigned+"%").Scan(&assignedNotice); err != nil {
+		t.Fatal(err)
+	}
+	if got := inbox(); got.code != http.StatusOK || !strings.Contains(got.body, assignedNotice) {
 		t.Fatal("staff recipient did not receive their initial assignment")
 	}
 	working := d.atty.must(http.StatusOK, "GET", "/api/v1/me/layout?page=pasu", nil).json
@@ -1055,8 +1183,9 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	if replay.code != http.StatusNotFound || strings.Contains(replay.body, "Synthetic private replay preset") {
 		t.Fatalf("former staff received cached private layout data: %d", replay.code)
 	}
-	if got := inbox(); got.code == http.StatusOK && !strings.Contains(got.body, assigned) {
-		t.Fatal("an active recipient lost their historical Pasu notice after changing roles")
+	if got := inbox(); (got.code != http.StatusOK && got.code != http.StatusUnauthorized && got.code != http.StatusForbidden) ||
+		strings.Contains(got.body, assignedNotice) {
+		t.Fatal("historical Pasu metadata remained available after staff role revocation")
 	}
 }
 
@@ -1142,7 +1271,7 @@ func TestPGPasuHistoricalMatterFiltersCannotFileNewTasksAcrossInterfaces(t *test
 	}
 }
 
-func TestPGPasuNotificationHistoryCursorRetainsPastAssignments(t *testing.T) {
+func TestPGPasuNotificationVisibleCursorSkipsHiddenBatches(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	newTask := func(owner, title string) string {
 		return str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
@@ -1154,8 +1283,8 @@ func TestPGPasuNotificationHistoryCursorRetainsPastAssignments(t *testing.T) {
 	recent := newTask(d.attyID, "Synthetic newer authorized task")
 	other := newTask(d.staffID, "Synthetic no longer yours")
 	time.Sleep(2 * time.Millisecond)
-	// The historical rows remain the addressed user's even though the task
-	// is no longer theirs. Include enough to cross a raw keyset batch.
+	// These are historical rows for the reader, but their task is no longer
+	// assigned to that reader. Seed enough raw rows to cross a keyset batch.
 	for index := range domain.APIPageSizeDefault + 5 {
 		id, err := domain.NewID()
 		if err != nil {
@@ -1181,31 +1310,27 @@ func TestPGPasuNotificationHistoryCursorRetainsPastAssignments(t *testing.T) {
 		}
 	}
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.max_page_size", map[string]any{"value": 1})
-	next := "/api/v1/notifications?read=false"
-	var found []string
-	for next != "" {
-		page := d.atty.must(http.StatusOK, "GET", next, nil)
-		rows := items(t, page)
-		if len(rows) != 1 {
-			t.Fatal("history page did not respect the configured limit")
+	first := d.atty.must(http.StatusOK, "GET", "/api/v1/notifications?read=false", nil)
+	firstRows := items(t, first)
+	noteFor := func(task string) string {
+		t.Helper()
+		var id string
+		if err := d.app.Pool.QueryRow("SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2",
+			d.attyID, "%"+task+"%").Scan(&id); err != nil {
+			t.Fatal(err)
 		}
-		found = append(found, str(t, rows[0], "link"))
-		meta, _ := page.json["page"].(map[string]any)
-		cursor, _ := meta["next_cursor"].(string)
-		if cursor == "" {
-			next = ""
-		} else {
-			next = "/api/v1/notifications?read=false&cursor=" + url.QueryEscape(cursor)
-		}
-		if len(found) > domain.APIPageSizeDefault+7 {
-			t.Fatal("history cursor repeated rows")
-		}
+		return id
 	}
-	if len(found) != domain.APIPageSizeDefault+7 || !strings.Contains(found[0], other) ||
-		!strings.Contains(found[len(found)-2], recent) || !strings.Contains(found[len(found)-1], old) {
-		t.Fatal("historical notices were omitted or reordered after reassignment")
+	if len(firstRows) != 1 || firstRows[0]["id"] != noteFor(recent) || strings.Contains(first.body, "Synthetic hidden target") {
+		t.Fatal("hidden keyset rows displaced the first authorized notice")
 	}
-
+	cursor := str(t, first.json, "page", "next_cursor")
+	second := d.atty.must(http.StatusOK, "GET", "/api/v1/notifications?read=false&cursor="+url.QueryEscape(cursor), nil)
+	secondRows := items(t, second)
+	if len(secondRows) != 1 || secondRows[0]["id"] != noteFor(old) || strings.Contains(second.body, "Synthetic hidden target") {
+		t.Fatal("visible cursor failed to find the older authorized notice")
+	}
+	d.staff.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+str(t, secondRows[0], "id"), nil)
 }
 
 func TestPGPasuKeyedNoticeAcknowledgementIsBoundedBeforeWrite(t *testing.T) {

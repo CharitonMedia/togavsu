@@ -58,34 +58,24 @@ func (a *App) openPasuTasks() {
 	a.Practice.SetPasuNoticeEventReadable(a.pasuNoticeEventReadable)
 }
 
-// Firm admins may inspect all native notice lifecycle metadata. Other users
-// see their own history; scoped tokens preserve their task/inbox scope.
+// pasuNoticeEventReadable has no admin or module bypass. A token needs both
+// notification and source-record access in addition to the outer event route.
 func (a *App) pasuNoticeEventReadable(ctx context.Context, p domain.Principal, row domain.Event) bool {
-	if p.UserID.IsZero() || p.Source == domain.SourceModule || p.Source == domain.SourceSystem ||
+	if pasutasks.RequireStaff(p) != nil ||
 		(p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "notifications:read")) {
 		return false
 	}
-	admin := p.HasRole(domain.RoleAdmin) && p.Source != domain.SourceAPIToken
 	switch row.RecordType {
 	case domain.PasuNoticeEventRecord:
-		if row.Action != domain.PasuNoticeCreatedEvent && row.Action != domain.PasuNoticeReadEvent && row.Action != domain.PasuNoticeDeletedEvent {
+		if row.Action != domain.PasuNoticeCreatedEvent && row.Action != domain.PasuNoticeReadEvent {
 			return false
-		}
-		if admin {
-			return true
 		}
 		notice, err := a.Trust.Notification(ctx, p, row.RecordID)
 		return err == nil && notice.Kind == domain.PasuTaskNoticeKind
 	case domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord:
-		if row.Action != domain.PasuNoticeDeletedEvent {
-			return false
-		}
-		if admin {
-			return true
-		}
-		// Legacy deletion events retain the addressed actor even when the
-		// original notice was physically removed before this policy.
-		if row.ActorID != p.UserID {
+		// The deletion actor was the addressed viewer when the row existed.
+		// After removal, this proof and its scope class are all we retain.
+		if row.Action != domain.PasuNoticeDeletedEvent || row.ActorID != p.UserID {
 			return false
 		}
 		scope := "pasu_tasks:read"
@@ -95,7 +85,8 @@ func (a *App) pasuNoticeEventReadable(ctx context.Context, p domain.Principal, r
 		if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, scope) {
 			return false
 		}
-		return true
+		on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
+		return err == nil && on
 	default:
 		return false
 	}

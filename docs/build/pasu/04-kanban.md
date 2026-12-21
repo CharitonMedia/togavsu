@@ -42,13 +42,17 @@ or Conflict No-Go records. Retained tasks remain readable.
   remain readable after moves, reassignment, completion, archiving, or a
   change in live board availability. Clearing an alert must not erase its
   historical entry.
-- Open the historical notice by its own stable ID, independent of a live card
+- Open the historical notice at /pasu/notices/{notice ID}, independent of a live card
   or receipt lookup. Show what was recorded at the time, with the reason,
   time and related record where available. Reuse existing retained evidence;
   older entries with only a generic notice must not be presented as full
   historical task snapshots. A separately offered link to the current item
   still enforces its current permissions and may show newer content only to
-  users authorized for it.
+  users authorized for it. The recipient and administrator use a separate
+  archive. The live bell, acknowledgement, and ordinary event feed keep
+  their current source, role, and switch checks. A legacy shared link that
+  matches more than one notice opens the archive rather than picking a notice.
+  Recovered rows without provable native provenance do not gain archive access.
 - Pasu actions append actor, timestamp, action and safe record references to the
   existing firm's event log. Do not copy sensitive contents into that log.
   Corrections, acknowledgement and dismissal add events rather than replacing
@@ -84,7 +88,7 @@ different interface or retried through an OFF switch.
 | Native/REST/MCP Accept | Task and owned-receipt locks first; existing accepted replay remains a read; fresh assignment and active recipient check, then shared gate before committing the acceptance tuple | A blocked fresh acceptance rolls back assignment, version, audit, events and acceptance; recorded authorized replays never reassign |
 | Conventional task REST/MCP | Existing staff/matter/version checks; not an Inbox admission or a native board action | Authorized task/list/comment/link operations remain available; they do not produce Pasu notices while OFF |
 | Read paths | Live board and Inbox use current authorization; stable notice history is readable by its recipient and administrators | No live board UI; retained notice and firm event history remain available |
-| Notice mutations and retries | Recipient-only read/dismiss state never removes the original notice or core event; matched key replay has no effect | Read/dismiss of historical notices remains independent of the board switch |
+| Notice mutations and retries | Recipient-only read/dismiss state never removes the original notice or core event; matched key replay has no effect | The read-only archive remains available when the board is off; live acknowledgement still uses current source and feature permission |
 | Presentation and sibling tabs | Native preferences are the viewer's own layout; the role-scoped layout registry grants no task authority. Bots/Chat keep independent switches and do not execute in this stage | Preserve layouts and presets; disabled panels hide; no canonical effect or sibling runtime |
 
 ## Validation

@@ -444,17 +444,22 @@ func nativeFinancialNotice(kind string) bool {
 const nativePasuNoticeSQL = `(n.kind = '` + domain.PasuTaskNoticeKind + `' AND NOT EXISTS (
 	SELECT 1 FROM audit_log a WHERE a.entity='notification' AND a.entity_id=n.id
 		AND a.field='title' AND a.old_value='' AND a.new_value<>''
-		AND a.reason='notification.created'))`
+		AND a.reason ~ '^(token=[[:graph:]]+ )?(module=[[:graph:]]+ )?notification[.]created$'))`
+
+// Dismissed native rows remain in the archive, not live notifications.
+const liveNotificationSQL = ` NOT (` + nativePasuNoticeSQL + ` AND EXISTS (
+	SELECT 1 FROM audit_log a WHERE a.entity='notification' AND a.entity_id=n.id
+		AND a.field='removed' AND a.new_value='true'))`
 
 const notificationColumns = `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at,` +
-	nativePasuNoticeSQL + ` FROM notifications n`
+	nativePasuNoticeSQL + `,(` + archivedPasuNoticeSQL + `) FROM notifications n`
 
 func (s *Service) notificationRows(ctx context.Context, user domain.ID, q notificationSelection, batch int) ([]Notification, error) {
 	const selectRows = notificationColumns
 	if !q.id.IsZero() {
-		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+` WHERE id = $1 AND user_id = $2`, q.id, user)
+		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+` WHERE id = $1 AND user_id = $2 AND `+liveNotificationSQL, q.id, user)
 	}
-	where := ` WHERE user_id = $1`
+	where := ` WHERE user_id = $1 AND ` + liveNotificationSQL
 	if q.read != nil {
 		if *q.read {
 			where += ` AND read_at <> 0`
@@ -473,7 +478,7 @@ func scanNotification(row audit.RowScanner) (Notification, error) {
 	var n Notification
 	var created, updated, read int64
 	var matter *string
-	if err := row.Scan(&n.ID, &created, &n.CreatedBy, &updated, &n.UserID, &n.Kind, &n.Title, &n.Link, &matter, &read, &n.nativePasu); err != nil {
+	if err := row.Scan(&n.ID, &created, &n.CreatedBy, &updated, &n.UserID, &n.Kind, &n.Title, &n.Link, &matter, &read, &n.nativePasu, &n.archivedPasu); err != nil {
 		return Notification{}, err
 	}
 	n.CreatedAt, n.UpdatedAt = fromMicro(created), fromMicro(updated)

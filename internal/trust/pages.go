@@ -95,7 +95,6 @@ type view struct {
 	PasuHistoricalSource       string
 	PasuHistoryEvents          []pasuHistoryEvent
 	PasuCurrentLink            string
-	FirmPasuHistory            bool
 	CanInspectPasuHistory      bool
 	OlderPasuNotices           string
 	Fee                        FlatFee
@@ -145,8 +144,8 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /trust/matters/{matter_id}/evergreen", h.evergreenPost)
 	mux.HandleFunc("POST /trust/matters/{matter_id}/flat-fee", h.flatFeePost)
 	mux.HandleFunc("GET /trust/notifications", h.notesPage)
-	mux.HandleFunc("GET /trust/notifications/pasu-history", h.firmPasuNotesPage)
-	mux.HandleFunc("GET /trust/notifications/{notification_id}/history", h.pasuNoticeHistoryPage)
+	mux.HandleFunc("GET /pasu/notices", h.pasuNotesArchivePage)
+	mux.HandleFunc("GET /pasu/notices/{notification_id}", h.pasuNoticeHistoryPage)
 	mux.HandleFunc("POST /trust/notifications/read-all", h.readAllPost)
 	mux.HandleFunc("POST /trust/notifications/{notification_id}/open", h.openPost)
 }
@@ -664,8 +663,8 @@ func (h *Handler) openPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	to := n.Link
-	if n.nativePasu {
-		to = n.PasuHistoryPath()
+	if history := n.PasuHistoryPath(); history != "" {
+		to = history
 	}
 	if !strings.HasPrefix(to, "/") || strings.HasPrefix(to, "//") || strings.HasPrefix(to, "/\\") {
 		to = "/trust/notifications"

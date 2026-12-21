@@ -8,10 +8,16 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
-	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
-const firmPasuHistoryPath = "/trust/notifications/pasu-history"
+const pasuHistoryPath = "/pasu/notices"
+
+// Recovered rows without positive native origin still receive native checks
+// on live surfaces, but do not gain expanded historical access.
+const archivedPasuNoticeSQL = nativePasuNoticeSQL + ` AND EXISTS (
+	SELECT 1 FROM events e WHERE e.record_id=n.id
+		AND e.record_type='` + domain.PasuNoticeEventRecord + `'
+		AND e.action='` + domain.PasuNoticeCreatedEvent + `')`
 
 type pasuHistoryEvent struct {
 	At    time.Time
@@ -19,28 +25,43 @@ type pasuHistoryEvent struct {
 	Label string
 }
 
+func canReadPasuHistory(p domain.Principal) bool {
+	return !p.UserID.IsZero() && p.Source == domain.SourceUI
+}
+
 func canInspectPasuHistory(p domain.Principal) bool {
-	return !p.UserID.IsZero() && p.HasRole(domain.RoleAdmin) && p.Source != domain.SourceModule && p.Source != domain.SourceAPIToken
+	return canReadPasuHistory(p) && p.HasRole(domain.RoleAdmin)
 }
 
 func (n Notification) PasuHistoryPath() string {
-	if !n.nativePasu {
+	if !n.archivedPasu {
 		return ""
 	}
-	return "/trust/notifications/" + string(n.ID) + "/history"
+	return pasuHistoryPath + "/" + string(n.ID)
+}
+
+func (n Notification) withPasuHistoryLink() Notification {
+	if path := n.PasuHistoryPath(); path != "" {
+		n.Link = path
+	}
+	return n
 }
 
 // HistoricalPasuLink resolves original notification destinations to an owned
-// history entry, so bookmarks issued before the stable history route still work.
+// history entry. Old shared destinations with multiple matches open the archive
+// instead of guessing which historical notice the old link meant.
 func (s *Service) HistoricalPasuLink(ctx context.Context, p domain.Principal, original string) (string, error) {
-	if p.UserID.IsZero() || p.Source == domain.SourceModule || p.Source == domain.SourceAPIToken {
+	if !canReadPasuHistory(p) {
 		return "", nil
 	}
 	rows, err := audit.QueryRows(ctx, s.q(ctx), scanNotification,
-		notificationColumns+` WHERE n.user_id=$1 AND n.link=$2 AND `+nativePasuNoticeSQL+` ORDER BY n.id DESC LIMIT 1`,
+		notificationColumns+` WHERE n.user_id=$1 AND n.link=$2 AND `+archivedPasuNoticeSQL+` ORDER BY n.id DESC LIMIT 2`,
 		p.UserID, original)
 	if err != nil || len(rows) == 0 {
 		return "", err
+	}
+	if len(rows) > 1 {
+		return pasuHistoryPath, nil
 	}
 	return rows[0].PasuHistoryPath(), nil
 }
@@ -55,13 +76,13 @@ func (h *Handler) pasuNoticeHistoryPage(w http.ResponseWriter, r *http.Request) 
 	}
 	id := pathID(r, "notification_id")
 	ctx := r.Context()
-	filter := ` WHERE id=$1 AND user_id=$2 AND ` + nativePasuNoticeSQL
+	filter := ` WHERE id=$1 AND user_id=$2 AND ` + archivedPasuNoticeSQL
 	args := []any{id, p.UserID}
 	if canInspectPasuHistory(p) {
-		filter = ` WHERE id=$1 AND ` + nativePasuNoticeSQL
-		args = args[:1]
+		filter = ` WHERE id=$1 AND ` + archivedPasuNoticeSQL
+		args = []any{id}
 	}
-	if p.UserID.IsZero() || id.IsZero() || p.Source == domain.SourceAPIToken || p.Source == domain.SourceModule {
+	if !canReadPasuHistory(p) || id.IsZero() {
 		h.fail(w, r, domain.NotFound("notification"))
 		return
 	}
@@ -112,28 +133,31 @@ func (h *Handler) pasuNoticeHistoryPage(w http.ResponseWriter, r *http.Request) 
 			v.PasuCurrentLink = original.RequestURI()
 		}
 	}
-	h.renderPasuHistory(w, r, p, v)
+	h.renderPasuHistory(w, r, v)
 }
 
-func (h *Handler) firmPasuNotesPage(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) pasuNotesArchivePage(w http.ResponseWriter, r *http.Request) {
 	p, err := h.Principal(r)
-	if err != nil || !canInspectPasuHistory(p) {
+	firm := r.URL.Query().Get("view") == "firm"
+	if err != nil || !canReadPasuHistory(p) || (firm && !canInspectPasuHistory(p)) {
 		if err == nil {
-			err = domain.Forbidden("only an administrator can inspect firm notice history")
+			err = domain.Forbidden("this notice archive is not available to this caller")
 		}
 		h.fail(w, r, err)
 		return
 	}
+	const pageSize = domain.APIPageSizeDefault
 	cursor := r.URL.Query().Get("cursor")
-	query := notificationColumns + ` WHERE ` + nativePasuNoticeSQL
-	args := []any{domain.APIPageSizeDefault + 1}
+	query := notificationColumns + ` WHERE ` + archivedPasuNoticeSQL
+	args := []any{pageSize + 1, p.UserID, firm}
+	query += ` AND ($2 = n.user_id OR $3)`
 	if cursor != "" {
 		id, err := domain.ParseID(cursor)
 		if err != nil || id.IsZero() {
 			h.fail(w, r, domain.Invalid("cursor", "Invalid notice history cursor."))
 			return
 		}
-		query += ` AND n.id < $2`
+		query += ` AND n.id < $4`
 		args = append(args, id)
 	}
 	rows, err := audit.QueryRows(r.Context(), h.Svc.q(r.Context()), scanNotification, query+` ORDER BY n.id DESC LIMIT $1`, args...)
@@ -141,19 +165,23 @@ func (h *Handler) firmPasuNotesPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	v := &view{Title: "Firm Pasu notice history", Path: r.URL.Path, Notes: rows,
-		FirmPasuHistory: true, CanInspectPasuHistory: true, Zone: h.Svc.zone(r.Context())}
-	if len(rows) > domain.APIPageSizeDefault {
-		v.Notes = rows[:domain.APIPageSizeDefault]
-		v.OlderPasuNotices = firmPasuHistoryPath + "?cursor=" + url.QueryEscape(string(v.Notes[len(v.Notes)-1].ID))
+	title := "My Pasu notice history"
+	if firm {
+		title = "Firm Pasu notice history"
 	}
-	h.renderPasuHistory(w, r, p, v)
+	v := &view{Title: title, Path: r.URL.Path, Notes: rows, CanInspectPasuHistory: canInspectPasuHistory(p), Zone: h.Svc.zone(r.Context())}
+	if len(rows) > pageSize {
+		v.Notes = rows[:pageSize]
+		q := url.Values{"cursor": {string(v.Notes[len(v.Notes)-1].ID)}}
+		if firm {
+			q.Set("view", "firm")
+		}
+		v.OlderPasuNotices = pasuHistoryPath + "?" + q.Encode()
+	}
+	h.renderPasuHistory(w, r, v)
 }
 
-func (h *Handler) renderPasuHistory(w http.ResponseWriter, r *http.Request, p domain.Principal, v *view) {
+func (h *Handler) renderPasuHistory(w http.ResponseWriter, r *http.Request, v *view) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.arrange(w, r, p, v, pagelayout.TrustNotifications()) {
-		return
-	}
-	h.render(w, r, "notifications.html", v)
+	h.render(w, r, "pasu-history.html", v)
 }

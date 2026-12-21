@@ -21,6 +21,8 @@ var shellMarks = []string{`<body class="shell`, `<aside class="sidebar"`, `<head
 // HTMX swaps into a screen. A new GET route must be listed in staffScreens below or here,
 // so a page added without the shell fails this test.
 var notScreens = map[string]string{
+	"/pasu/notices":                                   "requires a composed Pasu archive; TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff checks the native page",
+	"/pasu/notices/{notification_id}":                 "requires a retained Pasu notice; TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff checks the native page",
 	"/modules/{module_id}/quick/{item}":               "requires an installed module; coretest TestIntakeModuleSettingsFormAndQuickCreateOnPostgres checks the composed shell and sandbox",
 	"/modules/{module_id}/quick/{item}/context-token": "JSON context refresh for the quick-create frame bridge; coretest covers role checks",
 	"/payments/card/{module_id}":                      "standalone staff/public card popup; TestModuleCardAccessAndBrowser checks capability access and renders its form",

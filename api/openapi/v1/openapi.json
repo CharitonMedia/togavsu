@@ -47129,7 +47129,7 @@
           "public": false,
           "client": "deny",
           "event_read_scopes": [
-            "pasu_tasks:read"
+            "pasu_inbox:read"
           ],
           "events_on": "commit",
           "events_on_failure": "none"
@@ -110608,7 +110608,7 @@
     ],
     "pasu_inbox.received": [],
     "pasu_inbox.accepted": [
-      "pasu_tasks:read"
+      "pasu_inbox:read"
     ],
     "file.created": [
       "files:read"
