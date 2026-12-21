@@ -246,6 +246,17 @@ func (s *Service) SetRecordsCustom(ctx context.Context, p domain.Principal, item
 // SetRecordsCustomWithForwarding reserves local admission before sending a
 // mixed batch, then commits the local values privately after forwarding.
 func (s *Service) SetRecordsCustomWithForwarding(ctx context.Context, p domain.Principal, items []CustomWrite, forward func(context.Context) error) error {
+	return s.setRecordsCustomWithForwarding(ctx, p, items, forward, nil)
+}
+
+// SetRecordsCustomWithForwardingAndComplete includes the replay response in the local commit.
+func (s *Service) SetRecordsCustomWithForwardingAndComplete(ctx context.Context, p domain.Principal, items []CustomWrite, forward func(context.Context) error, response any, finish func(context.Context, any) error) error {
+	return s.setRecordsCustomWithForwarding(ctx, p, items, forward, func(ctx context.Context) error {
+		return finish(ctx, response)
+	})
+}
+
+func (s *Service) setRecordsCustomWithForwarding(ctx context.Context, p domain.Principal, items []CustomWrite, forward, finish func(context.Context) error) error {
 	if forward == nil {
 		return s.SetRecordsCustom(ctx, p, items)
 	}
@@ -270,7 +281,13 @@ func (s *Service) SetRecordsCustomWithForwarding(ctx context.Context, p domain.P
 		return err
 	}
 	return store.Transact(reservationCtx, s, func(ctx context.Context, local *Service) error {
-		return local.SetRecordsCustom(ctx, p, items)
+		if err := local.SetRecordsCustom(ctx, p, items); err != nil {
+			return err
+		}
+		if finish != nil {
+			return finish(ctx)
+		}
+		return nil
 	})
 }
 
@@ -306,6 +323,18 @@ func (s *Service) Idempotent(ctx context.Context, p domain.Principal, key, op st
 			return nil
 		}
 		inUnit := *hold
+		if original, ok := s.db.(*Durable); ok {
+			if u, _ := writeCtx.Value(unitKey{}).(*unit); u != nil && u.d != original && u.d.db == original.db {
+				// A private write unit reloads committed records and therefore
+				// does not contain the outer unit's in-memory key reservation.
+				if _, _, err := u.d.Memory.IdemClaim(writeCtx, hold.key, hold.rec); err != nil {
+					return err
+				}
+				local := *s
+				local.db = u.d
+				inUnit.s = &local
+			}
+		}
 		if err := inUnit.finish(writeCtx, response); err != nil {
 			return err
 		}

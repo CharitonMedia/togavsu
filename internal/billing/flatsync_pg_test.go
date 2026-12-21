@@ -2,6 +2,7 @@ package billing
 
 import (
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -260,7 +261,10 @@ func TestRealTrustResyncPreservesHistoricalFeeCredit(t *testing.T) {
 
 func checkHistoricalFeeCredits(t *testing.T, count int) {
 	t.Helper()
-	r := realTrustFx(t)
+	now := time.Now().UTC()
+	historical := now.AddDate(0, -1, 0)
+	r := realTrustFxWithClock(t, func() time.Time { return historical })
+	r.now = historical
 	m, primary := r.matter("Historical credit", "flat", 500_00, 0)
 	contact, err := r.ps.CreateContact(r.ctx, r.staff, practice.ContactInput{Kind: "person", GivenName: "Second", FamilyName: "Payer"})
 	if err != nil {
@@ -282,8 +286,6 @@ func checkHistoricalFeeCredits(t *testing.T, count int) {
 		}
 		ledgerID = applied.Entry.ID
 	}
-	now := r.now
-	r.now = now.AddDate(0, -1, 0)
 	for range count {
 		if err := r.svc.write(r.ctx, r.staff, func(t *txn) error {
 			return r.svc.creditFee(t, m, flatFeeCredit{ClientID: primary, Amount: amount})

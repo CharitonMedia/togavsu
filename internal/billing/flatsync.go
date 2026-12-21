@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"sort"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -176,9 +177,10 @@ func (s *Service) syncFlatFee(t *txn, m domain.Matter) error {
 }
 
 type flatFeeCredit struct {
-	EntryID  domain.ID
-	ClientID domain.ID
-	Amount   domain.Cents
+	EntryID   domain.ID
+	ClientID  domain.ID
+	Amount    domain.Cents
+	AppliedAt time.Time
 }
 
 // syncFlatFeeCredits reconciles by ledger entry, including when a reversal and
@@ -251,6 +253,9 @@ func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications
 	var first flatFeeCredit
 	var candidates, payerCandidates int
 	for _, application := range applications {
+		if application.AppliedAt.IsZero() || payment.CreatedAt.IsZero() || application.AppliedAt.After(payment.CreatedAt) {
+			continue
+		}
 		candidates++
 		if application.ClientID == payment.ContactID {
 			payerCandidates++
@@ -258,7 +263,8 @@ func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications
 	}
 	for _, samePayer := range []bool{true, false} {
 		for _, application := range applications {
-			if (application.ClientID == payment.ContactID) != samePayer || !positive(int64(remaining)) {
+			if (application.ClientID == payment.ContactID) != samePayer || !positive(int64(remaining)) ||
+				application.AppliedAt.IsZero() || payment.CreatedAt.IsZero() || application.AppliedAt.After(payment.CreatedAt) {
 				continue
 			}
 			available := application.Amount - covered[application.EntryID]

@@ -80,7 +80,9 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Validate scopes before the idempotency lookup, including on replays.
+	var needsTime bool
 	for i, item := range body.Items {
+		needsTime = needsTime || item.RecordType == practice.RecordTimeEntry || item.RecordType == practice.RecordExpense
 		scope, ok := customRecordScopes[item.RecordType]
 		if !ok {
 			writeErr(w, rejected(i, domain.Invalid("record_type", "matter, contact, time_entry, or expense")))
@@ -91,15 +93,17 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	replaced := ""
-	if a.ext != nil {
-		if replaced, err = a.ext.Modules.ReplacementForWrite(r.Context(), modules.DomainTime); err != nil {
-			writeErr(w, err)
-			return
+	key := r.Header.Get("Idempotency-Key")
+	out, err := a.Practice.Idempotent(r.Context(), p, key, "bulk_custom_field_values", body, func(finish func(context.Context, any) error) (any, error) {
+		replaced := ""
+		if needsTime && a.ext != nil {
+			var err error
+			replaced, err = a.ext.Modules.ReplacementForWrite(r.Context(), modules.DomainTime)
+			if err != nil {
+				return nil, err
+			}
 		}
-	}
-	out, err := a.Practice.Idempotent(r.Context(), p, r.Header.Get("Idempotency-Key"), "bulk_custom_field_values", body, func(finish func(context.Context, any) error) (any, error) {
-		return a.writeCustomBatch(r, p, body.Items, replaced, finish)
+		return a.writeCustomBatch(r, p, body.Items, replaced, key, finish)
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -118,7 +122,7 @@ func rejected(i int, err error) error {
 	return &domain.APIError{Code: domain.CodeBatchRejected, Field: fmt.Sprintf("items[%d]", i), Message: "batch rejected: " + api.Message}
 }
 
-func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []customBulkItem, replaced string, finish func(context.Context, any) error) (any, error) {
+func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []customBulkItem, replaced, key string, finish func(context.Context, any) error) (any, error) {
 	ctx := r.Context()
 	var core []practice.CustomWrite
 	var forward []int
@@ -169,11 +173,6 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 			return nil, rejected(i, err)
 		}
 	}
-	for _, i := range forward {
-		if err := a.forwardCustom(r, replaced, items[i]); err != nil {
-			return nil, rejected(i, err)
-		}
-	}
 	response := map[string]any{"updated": len(items)}
 	if len(forward) == 0 {
 		save := func(items []practice.CustomWrite) error {
@@ -204,10 +203,19 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		}
 		return response, save(core)
 	}
-	if err := a.Practice.SetRecordsCustom(ctx, p, core); err != nil {
-		return nil, err
+	send := func(ctx context.Context) error {
+		for _, i := range forward {
+			var itemKey string
+			if key != "" {
+				itemKey = idemHash([]byte("bulk_custom_field_values/" + idempotencyActor(p) + "/" + strconv.Itoa(i) + "/" + key))
+			}
+			if err := a.forwardCustom(r.WithContext(ctx), replaced, items[i], itemKey); err != nil {
+				return rejected(i, err)
+			}
+		}
+		return nil
 	}
-	return response, nil
+	return response, a.Practice.SetRecordsCustomWithForwardingAndComplete(ctx, p, core, send, response, finish)
 }
 
 // forwardPath is the time domain's path for a forwarded item's record.
@@ -221,7 +229,7 @@ func forwardPath(it customBulkItem) string {
 
 // inner serves one request through the core's own routing with the caller's
 // credentials, as /mcp dispatches, so a replaced domain reaches its module.
-func (a *App) inner(r *http.Request, module, method, path string, body []byte) (*httptest.ResponseRecorder, error) {
+func (a *App) inner(r *http.Request, module, method, path, key string, body []byte) (*httptest.ResponseRecorder, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
@@ -238,6 +246,10 @@ func (a *App) inner(r *http.Request, module, method, path string, body []byte) (
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+		req.GetBody = nil
+	}
 	rec := httptest.NewRecorder()
 	a.Handler().ServeHTTP(rec, req)
 	return rec, nil
@@ -247,7 +259,7 @@ func (a *App) inner(r *http.Request, module, method, path string, body []byte) (
 // (getTimeEntry or getExpense) and writes nothing. A missing record is not_found; a
 // module that cannot answer rejects the batch.
 func (a *App) resolveForwarded(r *http.Request, module string, it customBulkItem) error {
-	rec, err := a.inner(r, module, http.MethodGet, forwardPath(it), nil)
+	rec, err := a.inner(r, module, http.MethodGet, forwardPath(it), "", nil)
 	if err != nil {
 		return err
 	}
@@ -261,12 +273,12 @@ func (a *App) resolveForwarded(r *http.Request, module string, it customBulkItem
 }
 
 // forwardCustom sends one time_entry or expense item to the module that replaces time.
-func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem) error {
+func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, key string) error {
 	raw, err := json.Marshal(map[string]any{"values": it.Values})
 	if err != nil {
 		return err
 	}
-	rec, err := a.inner(r, module, http.MethodPut, forwardPath(it)+"/custom-fields", raw)
+	rec, err := a.inner(r, module, http.MethodPut, forwardPath(it)+"/custom-fields", key, raw)
 	if err != nil {
 		return err
 	}

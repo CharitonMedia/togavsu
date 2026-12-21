@@ -70,7 +70,7 @@ func (l *TrustLink) activeFlatFeeCredits(ctx context.Context, matter domain.ID) 
 	}
 	credits := make([]flatFeeCredit, 0, len(entries))
 	for _, entry := range entries {
-		credits = append(credits, flatFeeCredit{EntryID: entry.ID, ClientID: entry.ClientID, Amount: domain.Cents(entry.AmountCents)})
+		credits = append(credits, flatFeeCredit{EntryID: entry.ID, ClientID: entry.ClientID, Amount: domain.Cents(entry.AmountCents), AppliedAt: entry.CreatedAt})
 	}
 	return credits, nil
 }

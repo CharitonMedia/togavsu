@@ -94,7 +94,7 @@ func (s *Service) ActiveFlatFeeApplications(ctx context.Context, who domain.Prin
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, matter); err != nil {
 		return nil, err
 	}
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT e.id, e.client_id, a.amount_cents
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT e.id, e.client_id, a.amount_cents, e.created_at
 		FROM trust_flat_fee_applications a
 		JOIN trust_ledger e ON e.id = a.trust_entry_id
 		WHERE a.matter_id = $1
@@ -107,9 +107,11 @@ func (s *Service) ActiveFlatFeeApplications(ctx context.Context, who domain.Prin
 	var entries []Entry
 	for rows.Next() {
 		var entry Entry
-		if err := rows.Scan(&entry.ID, &entry.ClientID, &entry.AmountCents); err != nil {
+		var recorded int64
+		if err := rows.Scan(&entry.ID, &entry.ClientID, &entry.AmountCents, &recorded); err != nil {
 			return nil, err
 		}
+		entry.CreatedAt = domain.FromUnixMicro(recorded)
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
