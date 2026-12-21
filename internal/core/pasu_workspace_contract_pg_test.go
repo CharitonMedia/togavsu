@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"html"
 	"net/http"
@@ -126,6 +127,55 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	got := d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+assigned, nil).json
 	if got["assignee_id"] != d.staffID || num(t, got, "version") != 2 {
 		t.Fatalf("forwarding changed the task: %v", got)
+	}
+}
+
+func TestPGPasuNoticeLifecycleStaysOutOfSubscribedModule(t *testing.T) {
+	x := newExt(t)
+	const watcher = "pasu-notice-watcher"
+	x.trustKey("Synthetic Pasu watcher key", x.priv.Public().(ed25519.PublicKey))
+	manifest := strings.Replace(watcherManifest(watcher, "  - scope: notifications:read\n"),
+		"events:\n", "events:\n  - notification.*\n", 1)
+	x.rt.Handle(watcher, &processorInbox{})
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
+		t.Fatalf("install subscribed module: %s", problem)
+	}
+	x.approveOnTab(watcher)
+	positive, _ := x.matter("Synthetic watcher control", "pasu-watcher@client.example", nil)
+	task := str(t, x.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "Synthetic private assignment", "assignee_id": x.attyID,
+	}).json, "id")
+	receipt := str(t, x.staff.must(http.StatusCreated, "POST", pasuInboxPath, map[string]any{
+		"task_id": task, "recipient_id": x.attyID, "request_key": "synthetic-private-watcher",
+	}).json, "id")
+
+	for focus, deletion := range map[string]string{
+		task: domain.PasuTaskNoticeDeletionRecord, receipt: domain.PasuInboxNoticeDeletionRecord,
+	} {
+		var note string
+		if err := x.app.Pool.QueryRow(`SELECT id FROM core.notifications
+			WHERE user_id=$1 AND kind=$2 AND link LIKE $3`, x.attyID, domain.PasuTaskNoticeKind, "%"+focus+"%").Scan(&note); err != nil {
+			t.Fatal(err)
+		}
+		x.atty.must(http.StatusOK, "POST", "/api/v1/notifications/"+note+"/read", nil)
+		x.atty.must(http.StatusNoContent, "DELETE", "/api/v1/notifications/"+note, nil)
+		if n := x.count(`SELECT count(*) FROM core.events WHERE record_id=$1
+			AND ((record_type=$2 AND action IN ($3,$4)) OR (record_type=$5 AND action=$6))`,
+			note, domain.PasuNoticeEventRecord, domain.PasuNoticeCreatedEvent, domain.PasuNoticeReadEvent, deletion, domain.PasuNoticeDeletedEvent); n != 3 {
+			t.Fatalf("expected all three notice events, got %d", n)
+		}
+	}
+	if _, err := x.app.Modules.Pump(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := x.count(`SELECT count(*) FROM core.module_deliveries d JOIN core.events e ON e.id=d.event_id
+		WHERE d.module_id=$1 AND e.action='matter.created' AND e.record_id=$2`, watcher, positive); n != 1 {
+		t.Fatalf("installed watcher did not receive its allowed control event: %d", n)
+	}
+	if n := x.count(`SELECT count(*) FROM core.module_deliveries d JOIN core.events e ON e.id=d.event_id
+		WHERE d.module_id=$1 AND e.record_type IN ($2,$3,$4)`, watcher,
+		domain.PasuNoticeEventRecord, domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord); n != 0 {
+		t.Fatalf("subscribed module received private notice events: %d", n)
 	}
 }
 

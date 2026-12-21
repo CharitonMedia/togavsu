@@ -2,11 +2,13 @@ package pasutasks
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -33,35 +35,16 @@ func (s *Service) NoticeVisibility(ctx context.Context, p domain.Principal) func
 				taskIDs = append(taskIDs, t.ID)
 			}
 		}
+		rows, err := s.noticeCandidates(ctx, p.UserID, taskIDs, false)
+		if err != nil {
+			return nil, err
+		}
+		receipts, err := s.noticeCandidates(ctx, p.UserID, inboxIDs, true)
+		if err != nil {
+			return nil, err
+		}
 		visible := map[NoticeTarget]bool{}
-		if len(taskIDs) == 0 && len(inboxIDs) == 0 {
-			return visible, nil
-		}
-		tasks, err := json.Marshal(taskIDs)
-		if err != nil {
-			return nil, err
-		}
-		inbox, err := json.Marshal(inboxIDs)
-		if err != nil {
-			return nil, err
-		}
-		type candidate struct {
-			target NoticeTarget
-			matter *domain.ID
-		}
-		rows, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (candidate, error) {
-			var c candidate
-			err := row.Scan(&c.target.ID, &c.target.Receipt, &c.matter)
-			return c, err
-		}, `SELECT t.id, false, t.matter_id FROM pasu_tasks t
-			WHERE t.assignee_id = $1 AND t.id IN (SELECT jsonb_array_elements_text($2::jsonb))
-			UNION ALL
-			SELECT i.id, true, t.matter_id FROM pasu_inbox i JOIN pasu_tasks t ON t.id = i.task_id
-			WHERE i.recipient_id = $1 AND i.id IN (SELECT jsonb_array_elements_text($3::jsonb))`,
-			p.UserID, string(tasks), string(inbox))
-		if err != nil {
-			return nil, err
-		}
+		rows = append(rows, receipts...)
 		for _, c := range rows {
 			if c.matter == nil {
 				visible[c.target] = true
@@ -85,4 +68,39 @@ func (s *Service) NoticeVisibility(ctx context.Context, p domain.Principal) func
 		}
 		return visible, nil
 	}
+}
+
+type noticeCandidate struct {
+	target NoticeTarget
+	matter *domain.ID
+}
+
+// noticeCandidates uses bounded, parameterized queries and keeps task assignees
+// separate from receipt recipients. There is no owner or admin fallback.
+func (s *Service) noticeCandidates(ctx context.Context, user domain.ID, ids []domain.ID, receipt bool) ([]noticeCandidate, error) {
+	query := `SELECT t.id, t.matter_id FROM pasu_tasks t WHERE t.assignee_id = ? AND t.id IN (`
+	if receipt {
+		query = `SELECT i.id, t.matter_id FROM pasu_inbox i JOIN pasu_tasks t ON t.id = i.task_id
+			WHERE i.recipient_id = ? AND i.id IN (`
+	}
+	var out []noticeCandidate
+	for group := range slices.Chunk(ids, domain.APIMaxPageSize) {
+		bindings := make([]any, 0, 1+len(group))
+		bindings = append(bindings, user)
+		for _, id := range group {
+			bindings = append(bindings, id)
+		}
+		keys := strings.TrimSuffix(strings.Repeat("?,", len(group)), ",")
+		rows, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (noticeCandidate, error) {
+			var c noticeCandidate
+			c.target.Receipt = receipt
+			err := row.Scan(&c.target.ID, &c.matter)
+			return c, err
+		}, db.Rebind(query+keys+")", "postgres"), bindings...)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
 }
