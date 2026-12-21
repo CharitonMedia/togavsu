@@ -1436,7 +1436,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		),
 		"trust_flat_fee_applications": jsonl(
 			`{"id":"flat-fee-missing","trust_entry":{"entity":"trust_ledger","id":"missing"},"matter":{"entity":"matters","id":"m1"}}`,
-			`{"id":"flat-fee-resolved","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"matter":{"entity":"matters","id":"m1"}}`,
+			`{"id":"flat-fee-deposit","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"matter":{"entity":"matters","id":"m1"}}`,
 		),
 		"trust_flags": jsonl(
 			`{"id":"flag-missing-entry","trust_entry":{"entity":"trust_ledger","id":"missing"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"}}`,
@@ -1491,8 +1491,8 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		!hasFinding(preview, "withheld_required_reference", "trust_ledger", "entry-withheld-user") ||
 		hasFinding(preview, "missing_dependency", "trust_ledger", "entry-withheld-user") ||
 		!hasFinding(preview, "missing_dependency", "trust_flat_fee_applications", "flat-fee-missing") ||
-		hasFinding(preview, "missing_dependency", "trust_flat_fee_applications", "flat-fee-resolved") ||
 		!hasFinding(preview, "missing_dependency", "trust_flags", "flag-missing-entry") ||
+		!hasFinding(preview, "invalid_dependency", "trust_flat_fee_applications", "flat-fee-deposit") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-resolved") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-client") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-account") ||
@@ -1958,6 +1958,8 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 			`{"id":"missing-ledger","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"ledger":{"entity":"trust_ledger","id":"missing"}}`,
 			`{"id":"missing-line","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"missing"}}`,
 		),
+		"trust_evergreen":       jsonl(`{"id":"evergreen","matter":{"entity":"matters","id":"missing"}}`),
+		"bank_csv_mappings":     jsonl(`{"id":"mapping","account":{"entity":"trust_accounts","id":"missing"}}`),
 		"file_quarantine_marks": jsonl(`{"id":"mark","file_version":{"entity":"file_versions","id":"missing"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "trust_ledger_details", "detail") ||
@@ -1966,6 +1968,8 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_matches", "missing-ledger") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "missing-line") ||
 		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
+		!hasFinding(preview, "missing_dependency", "trust_evergreen", "evergreen") ||
+		!hasFinding(preview, "missing_dependency", "bank_csv_mappings", "mapping") ||
 		!hasFinding(preview, "missing_dependency", "file_quarantine_marks", "mark") {
 		t.Fatalf("unexpected bank, ledger and quarantine findings: %+v", preview.Findings)
 	}
@@ -1990,12 +1994,16 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 			`{"id":"wrong-account","status":"completed","destination":"trust","account":{"entity":"trust_accounts","id":"a2"},"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"wrong-reversal","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"partial-deposit","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"partial":true}`,
+			`{"id":"malformed-money","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"invalid"}}`,
+			`{"id":"reversal-other-deposit","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
 		),
 		"payment_allocations": jsonl(`{"id":"allocation","payment":{"entity":"payments","id":"partial-deposit"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "payments", "missing-account") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "wrong-account") ||
 		!hasFinding(preview, "invalid_dependency", "payments", "wrong-reversal") ||
+		!hasFinding(preview, "reconciliation_mismatch", "payments", "malformed-money") ||
+		!hasFinding(preview, "invalid_dependency", "payments", "reversal-other-deposit") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "partial-deposit") {
 		t.Fatalf("unexpected trust payment findings: %+v", preview.Findings)
 	}

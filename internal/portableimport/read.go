@@ -168,7 +168,7 @@ func inspectHeldEntity(entity string) bool {
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
-		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks":
+		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings":
 		return true
 	default:
 		return false
@@ -360,11 +360,7 @@ func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim lim
 			continue
 		}
 		switch row.entity {
-		case "payment_allocations", "invoice_lines", "trust_ledger":
-		case "payments":
-			if !row.partial && row.amount == "" {
-				continue
-			}
+		case "payment_allocations", "invoice_lines", "trust_ledger", "payments":
 		default:
 			continue
 		}
@@ -796,7 +792,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "contact_emails", "contact_phones", "contact_addresses", "contact_tags":
 		required["contact"] = "contacts"
-	case "trust_reconciliations", "bank_statement_imports":
+	case "trust_reconciliations", "bank_statement_imports", "bank_csv_mappings":
 		required["account"] = "trust_accounts"
 	case "bank_statement_lines":
 		required["account"], required["import"] = "trust_accounts", "bank_statement_imports"
@@ -820,6 +816,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["trust_entry"] = "trust_ledger"
 	case "file_quarantine_marks":
 		required["file_version"] = "file_versions"
+	case "trust_evergreen":
+		required["matter"] = "matters"
 	case "matters":
 		required["client"] = "contacts"
 	case "matter_parties":
@@ -1132,6 +1130,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if row.entity == "file_versions" && name == "file" && len(deps) != 0 {
 			row.fileID = deps[0].id
+		}
+		if row.entity == "trust_flat_fee_applications" && len(deps) != 0 {
+			switch name {
+			case "trust_entry":
+				row.trustEntryID = deps[0].id
+			case "matter":
+				row.matterID = deps[0].id
+			}
 		}
 		if row.entity == "payment_refunds" {
 			switch name {
@@ -1502,13 +1508,29 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		return false
 	}
+	if row.entity == "trust_flat_fee_applications" {
+		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
+		return entry != nil && (conflictingKnownIDs(row.matterID, entry.matterID) ||
+			entry.trustKind != "" && entry.trustKind != "transfer_to_operating" && entry.trustKind != "transfer")
+	}
 	if row.entity == "payments" && row.paymentStatus == "reversed" && row.reversalEntryID != "" {
 		reversal := knownDependency("trust_ledger", row.reversalEntryID, open, held)
-		return reversal != nil && (!reversal.trustReversal || row.reversalEntryID == row.trustEntryID ||
+		if reversal == nil {
+			return false
+		}
+		if !reversal.trustReversal || row.reversalEntryID == row.trustEntryID ||
 			conflictingKnownIDs(reversal.trustReversalOf, row.trustEntryID) ||
 			conflictingKnownIDs(reversal.accountID, row.accountID) ||
 			conflictingKnownIDs(reversal.matterID, row.matterID) ||
-			conflictingKnownIDs(reversal.clientID, row.clientID))
+			conflictingKnownIDs(reversal.clientID, row.clientID) {
+			return true
+		}
+		original := knownDependency("trust_ledger", row.trustEntryID, open, held)
+		return original != nil && (conflictingKnownIDs(original.accountID, reversal.accountID) ||
+			conflictingKnownIDs(original.matterID, reversal.matterID) ||
+			conflictingKnownIDs(original.clientID, reversal.clientID) ||
+			conflictingKnownIDs(original.currency, reversal.currency) ||
+			(original.amount != "" && reversal.amount != "" && !oppositeMinorUnits(original.amount, reversal.amount)))
 	}
 	if row.entity == "payment_allocations" {
 		for _, dep := range row.deps {
@@ -1706,6 +1728,11 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			conflictingKnownIDs(invoice.matterID, row.matterID)) {
 			return "reconciliation_mismatch", "direct invoice payment does not match the invoice"
 		}
+	}
+	// Known reference contradictions above still apply when money is hidden
+	// or malformed. There is no amount to reconcile in that case.
+	if !row.partial && row.amount == "" {
+		return "", ""
 	}
 	if row.partial && crossMatter {
 		return "unsupported_posting", "payment allocations span more than one matter"
