@@ -80,7 +80,7 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return layaAnswer{}, fmt.Errorf("unreadable category model answer: %w", err)
 	}
-	if a.Confidence < 0 || a.Confidence > 1 {
+	if a.Confidence < float64(zero) || a.Confidence > float64(one) {
 		return layaAnswer{}, fmt.Errorf("category model confidence must be between 0 and 1")
 	}
 	return a, nil
