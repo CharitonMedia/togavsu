@@ -236,7 +236,17 @@ echo "PASS core digest record must name togavsu-core, togavsu-supervisor and tog
 # REL-01: the release workflow fetches the Laya model files from the laya-model-v4 draft
 # release (asset names are model-folder paths with / written as __) and checks each
 # against deploy/release/laya-model.sha256 before any image is built or pushed.
-fetcher=$root/scripts/release/fetch-laya-model.sh
+# Run the same target-revision script in an isolated synthetic tree. First
+# prove the target revision refuses before any model files can be staged, even
+# when an older workflow calls the script. Then exercise ordinary fixture fetches.
+fixture_root=$test_work/laya-release-tree
+mkdir -p "$fixture_root/scripts/release" "$fixture_root/deploy/release" "$test_work/laya-held"
+cp "$root/scripts/release/fetch-laya-model.sh" "$root/scripts/release/lib-release.sh" "$fixture_root/scripts/release/"
+fetcher=$fixture_root/scripts/release/fetch-laya-model.sh
+printf 'hold\n' > "$fixture_root/deploy/release/LICENSE-DISTRIBUTION-HOLD"
+expect_refusal 'binary distribution license hold' bash "$fetcher" "$test_work/laya-held"
+[[ ! -e $test_work/laya-held/model ]] || fail 'held model fetch staged files'
+rm "$fixture_root/deploy/release/LICENSE-DISTRIBUTION-HOLD"
 laya_assets=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/laya-model-v4
 laya_files='model.safetensors rl_agent_config.json checkpoint_meta.json encoder/config.json tokenizer/tokenizer.json tokenizer/tokenizer_config.json question.json'
 mkdir -p "$laya_assets" "$test_work/laya-source/encoder" "$test_work/laya-source/tokenizer"
