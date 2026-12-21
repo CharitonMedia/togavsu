@@ -240,7 +240,19 @@ func TestContactsZIPKeepsPracticeChangesInAnOuterTransaction(t *testing.T) {
 	}
 }
 
-func TestContactsZIPCommitFailurePreservesOuterEdit(t *testing.T) {
+func TestPracticeCommitFailurePreservesOuterEdit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		export bool
+	}{{"audit-only export", true}, {"ordinary practice transaction", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkPracticeCommitFailurePreservesOuterEdit(t, tc.export)
+		})
+	}
+}
+
+func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, export bool) {
+	t.Helper()
 	ctx := context.Background()
 	pool := requirePG(t)
 	store, err := OpenDurable(ctx, pool, nil)
@@ -275,6 +287,17 @@ func TestContactsZIPCommitFailurePreservesOuterEdit(t *testing.T) {
 		if _, err := svc.UpdateContact(txCtx, admin, row.ID, ContactInput{Kind: KindPerson, FullName: changed}); err != nil {
 			return err
 		}
+		if !export {
+			err := store.Transact(ctx, svc, func(ctx context.Context, local *Service) error {
+				return local.record(ctx, admin, []change{{
+					Entity: "contact_export", EntityID: row.ID, Field: "synthetic", SkipEvent: true,
+				}})
+			})
+			if !audit.CommitOutcomeUnknown(err) {
+				t.Errorf("expected a deferred commit error, got %v", err)
+			}
+			return nil
+		}
 		response := httptest.NewRecorder()
 		req := authReq(http.MethodGet, "/api/v1/contacts?format=zip", nil, admin)
 		handler.ServeHTTP(response, req.WithContext(ctx))
@@ -287,7 +310,7 @@ func TestContactsZIPCommitFailurePreservesOuterEdit(t *testing.T) {
 	}
 	got, err := svc.GetContact(ctx, admin, row.ID)
 	if err != nil || got.FullName != changed {
-		t.Fatalf("failed export replaced the live contact: %q, %v", got.FullName, err)
+		t.Fatalf("failed transaction replaced the live contact: %q, %v", got.FullName, err)
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,13 +37,19 @@ type Durable struct {
 	ledger *audit.Postgres
 	users  func(context.Context, domain.ID) (domain.User, error)
 
-	wmu sync.Mutex
-	seq int64
+	wmu     sync.Mutex
+	seq     int64
+	pending []pendingPracticeWrite
 	// project mirrors referenced rows into their section 5 tables (project.go).
 	project bool
 }
 
 var _ Store = (*Durable)(nil)
+
+type pendingPracticeWrite struct {
+	tx      *sql.Tx
+	records []record
+}
 
 type record struct {
 	kind string
@@ -93,18 +101,31 @@ func (d *Durable) load(ctx context.Context) error {
 }
 
 func (d *Durable) loadRecords(ctx context.Context, conn audit.Querier) error {
+	return d.loadSnapshot(ctx, conn, nil)
+}
+
+func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingWrites []pendingPracticeWrite) error {
 	m := NewMemory()
 	rows, err := conn.QueryContext(ctx, `SELECT kind, id, seq, body FROM practice_records ORDER BY seq`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
+	// Joined mutations may already be visible in Memory while their outer
+	// transaction is unresolved. Reapply them before publishing a snapshot.
+	var appendSeen map[[2]string]bool
+	if len(pendingWrites) != 0 {
+		appendSeen = make(map[[2]string]bool)
+	}
 	var maxSeq int64
 	for rows.Next() {
 		var kind, id, body string
 		var seq int64
 		if err := rows.Scan(&kind, &id, &seq, &body); err != nil {
 			return err
+		}
+		if appendSeen != nil && appendOnlyRecord(kind) {
+			appendSeen[[2]string{kind, id}] = true
 		}
 		if seq > maxSeq {
 			maxSeq = seq
@@ -116,12 +137,60 @@ func (d *Durable) loadRecords(ctx context.Context, conn audit.Querier) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if err := overlayPending(m, pendingWrites, appendSeen); err != nil {
+		return err
+	}
 	if d.Memory == nil {
 		d.Memory = m
 	} else {
 		d.Memory.adopt(m)
 	}
-	d.seq = maxSeq
+	d.seq = max(d.seq, maxSeq)
+	return nil
+}
+
+func appendOnlyRecord(kind string) bool {
+	switch kind {
+	case "audit", "event", "close", "run":
+		return true
+	default:
+		return false
+	}
+}
+
+func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appendSeen map[[2]string]bool) error {
+	for _, pending := range pendingWrites {
+		for _, r := range pending.records {
+			if r.del {
+				switch r.kind {
+				case "tag":
+					delete(snapshot.tags, domain.ID(r.id))
+				case "note_tag":
+					delete(snapshot.noteTags, domain.ID(r.id))
+				case "matter_marker":
+					delete(snapshot.pinned, domain.ID(r.id))
+				case "value":
+					definition, recordID, _ := strings.Cut(r.id, "|")
+					delete(snapshot.values, valueKey(domain.ID(definition), domain.ID(recordID)))
+				}
+				continue
+			}
+			if appendOnlyRecord(r.kind) {
+				key := [2]string{r.kind, r.id}
+				if appendSeen[key] {
+					continue
+				}
+				appendSeen[key] = true
+			}
+			body, err := json.Marshal(r.body)
+			if err != nil {
+				return err
+			}
+			if err := snapshot.restore(r.kind, r.id, body); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -454,7 +523,7 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 	defer cancel()
 	return d.withResolvedPracticeCommit(recovery, func(ctx context.Context, tx audit.Querier) error {
 		if !auditOnly {
-			return d.loadRecords(ctx, tx)
+			return d.loadSnapshot(ctx, tx, d.pending)
 		}
 		// An export owns only its audit rows. Other transactions can have
 		// live edits that have not reached a committed snapshot yet.
@@ -534,6 +603,14 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 	if err := d.persistUnit(ctx, list, audits, pre); err != nil {
 		d.reload(ctx)
 		return err
+	}
+	if tx := audit.Tx(ctx, d.db); tx != nil && len(list) != 0 {
+		d.pending = append(d.pending, pendingPracticeWrite{tx: tx, records: list})
+		audit.OnFinish(ctx, tx, func(context.Context) {
+			d.wmu.Lock()
+			defer d.wmu.Unlock()
+			d.pending = slices.DeleteFunc(d.pending, func(item pendingPracticeWrite) bool { return item.tx == tx })
+		})
 	}
 	return nil
 }
