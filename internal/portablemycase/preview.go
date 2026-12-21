@@ -165,8 +165,8 @@ func PreviewContactsExport(ctx context.Context, input io.Reader, meta PreviewMet
 }
 
 // PreviewCasesExport reads a MyCase cases CSV and builds a partial canonical
-// archive. A case is staged by MyCase ID only. The confirmed cases export does
-// not establish a party link.
+// archive. A case is staged by MyCase ID with its unverified client link
+// explicitly withheld.
 func PreviewCasesExport(ctx context.Context, input io.Reader, meta PreviewMeta) ([]byte, Report, error) {
 	result, err := ReadCasesExport(ctx, input)
 	if err != nil {
@@ -589,7 +589,7 @@ type previewWarning struct {
 func previewWarnings(report Report) []previewWarning {
 	partial := "Only mapped MyCase contact and company fields are in the contacts stream."
 	if matterRecords(report) {
-		partial = "Mapped MyCase contact and company fields are in the contacts stream. Matters are staged by MyCase ID only."
+		partial = "Mapped MyCase contact and company fields are in the contacts stream. Matters carry their MyCase IDs and withheld client references."
 	}
 	seen := map[string]string{"mycase_partial": partial}
 	details := map[string]string{
@@ -744,7 +744,7 @@ The archive format identifier is togavsu-portable-data. That identifier names th
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 A canonical contact id is the MyCase area, a colon, and the MyCase ID, so a person and a company can share a MyCase ID.
 A person's full name joins the nonempty mapped given, middle, and family parts with one space. A company full name comes from the mapped company cell. Full names have surrounding whitespace removed. A missing or blank full name is omitted. Phone text and archived text are not copied.
-A canonical matter id is matters, a colon, and the MyCase ID. The confirmed cases export maps that id only. Open date, practice area, and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
+A canonical matter ID consists of matters, a colon, and the MyCase ID. The archive marks the client reference as withheld. Open dates, practice areas, and attorney fields remain unresolved.
 A kept matter names a missing title, a missing client, and an unestablished party link as separate warnings. Each warning is one fixed reason and does not repeat a source cell.
 Records outside contacts, companies, and matters are not canonical records.
 Completeness is partial. This archive does not post or approve domain records.

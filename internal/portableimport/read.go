@@ -78,6 +78,7 @@ type decoded struct {
 	reconciliation     string
 	matterID           string
 	fileID             string
+	fileRefWithheld    bool
 	currentVersion     string
 	currentRefProvided bool
 	versionNumber      *uint64
@@ -302,7 +303,7 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		}
 		_, parentExcluded := p.excludedVersions[versionID]
 		wantBytes := !p.excludeDocuments && !excluded && !parentExcluded && !version.quarantined
-		if version.fileID == "" && version.holdCode == "withheld_required_reference" && !wantBytes {
+		if version.fileID == "" && version.fileRefWithheld && !wantBytes {
 			// The parent version exists and the bytes are explicitly
 			// excluded. Without a file ID no member can be claimed.
 			continue
@@ -719,6 +720,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if row.entity == "files" || row.entity == "file_versions" {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical)
+			if name == "file" {
+				row.fileRefWithheld = code == "withheld_required_reference"
+			}
 			if name == "current_version" && code != "malformed_record" {
 				row.currentRefProvided = true
 				row.currentVersion = ref.ID
@@ -967,7 +971,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			if dep.entity != "trust_ledger" {
 				continue
 			}
-			if dep.id == row.sourceID {
+			if !row.trustReversal || dep.id == row.sourceID {
 				return true
 			}
 			key := recordKey(dep.entity, dep.id)
@@ -1769,6 +1773,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		return body, err
 	}
 	body.quarantined = row.Quarantined != nil && *row.Quarantined
+	body.fileRefWithheld = code == "withheld_required_reference"
 	if pathOK {
 		body.member = memberPath
 	}

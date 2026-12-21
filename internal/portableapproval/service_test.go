@@ -348,12 +348,15 @@ func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
 
 func TestCircularTrustReversalBlocksContactApproval(t *testing.T) {
 	const entry = `{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"reversal","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`
+	first := strings.Replace(entry, `"id":"entry-1"}}`, `"id":"entry-2"}}`, 1)
+	second := strings.Replace(entry, `"id":"entry-1"`, `"id":"entry-2"`, 1)
 	for _, tc := range []struct {
 		name    string
 		entries []string
 	}{
 		{"self reversal", []string{entry}},
-		{"two reversals", []string{strings.Replace(entry, `"id":"entry-1"}}`, `"id":"entry-2"}}`, 1), strings.Replace(entry, `"id":"entry-1"`, `"id":"entry-2"`, 1)}},
+		{"two reversals", []string{first, second}},
+		{"reversal linked back by transfer", []string{first, strings.Replace(second, `"kind":"reversal"`, `"kind":"transfer"`, 1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := archiveWithStreams(t, "export-1", map[string][]string{

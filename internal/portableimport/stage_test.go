@@ -578,6 +578,12 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		if hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
 			t.Fatalf("rendition did not inherit the excluded version: %+v", preview.Findings)
 		}
+		heldStreams["file_versions"] = strings.Replace(heldStreams["file_versions"], `"quarantined":false`, `"quarantined":false,"unsupported":true`, 1)
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "unsupported_field", "file_versions", "ver-1") ||
+			hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+			t.Fatalf("unsupported metadata masked explicit parent withholding: %+v", preview.Findings)
+		}
 		options.extra = map[string]string{"documents/file-1/ver-1/renditions/rend-1": documentBody}
 		preview = mustStage(t, NewStore(), buildArchive(t, options))
 		if !hasFinding(preview, "unreferenced_document", "", "") {
