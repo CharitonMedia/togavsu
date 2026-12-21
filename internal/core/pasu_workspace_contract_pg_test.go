@@ -21,6 +21,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
+	"github.com/CharitonMedia/togavsu/internal/trust"
 )
 
 func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
@@ -169,7 +170,7 @@ func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	actor := testkit.Caller(t, d.app.Identity, d.admin.kit()).Principal
 	recipient := testkit.Caller(t, d.app.Identity, d.atty.kit()).Principal
-	for _, mode := range []string{"single", "bulk"} {
+	for _, mode := range []string{"single", "bulk", "disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
 				"title": "Synthetic concurrent notice " + mode, "assignee_id": d.attyID,
@@ -188,12 +189,19 @@ func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
 				if err := tx.QueryRowContext(txCtx, `SELECT pg_backend_pid()`).Scan(&assignPID); err != nil {
 					return err
 				}
-				assignee := domain.ID(d.staffID)
-				if _, err := d.app.PasuTasks.Assign(txCtx, actor, domain.ID(task), domain.PasuTaskInitialVersion, &assignee); err != nil {
-					return err
+				if mode == "disabled" {
+					var id domain.ID
+					if err := tx.QueryRowContext(txCtx, `SELECT id FROM core.pasu_tasks WHERE id=$1 FOR UPDATE`, task).Scan(&id); err != nil {
+						return err
+					}
+				} else {
+					assignee := domain.ID(d.staffID)
+					if _, err := d.app.PasuTasks.Assign(txCtx, actor, domain.ID(task), domain.PasuTaskInitialVersion, &assignee); err != nil {
+						return err
+					}
 				}
 				go func() {
-					if mode == "bulk" {
+					if mode != "single" {
 						n, err := d.app.Trust.MarkAllRead(wait, recipient)
 						done <- pasuNoticeWriteResult{n, err}
 					} else {
@@ -201,7 +209,14 @@ func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
 						done <- pasuNoticeWriteResult{err: err}
 					}
 				}()
-				return waitForPasuNoticeLock(wait, d.app.Pool, assignPID, "%FOR SHARE OF t%", done)
+				if err := waitForPasuNoticeLock(wait, d.app.Pool, assignPID, "%FOR SHARE OF t%", done); err != nil {
+					return err
+				}
+				if mode == "disabled" {
+					_, err := d.app.Settings.Set(wait, string(pasu.KanbanInbox), "false", actor)
+					return err
+				}
+				return nil
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -212,8 +227,8 @@ func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
 				if mode == "single" && (!errors.As(got.err, &api) || api.HTTPStatus() != http.StatusNotFound) {
 					t.Fatalf("a former recipient could acknowledge the notice: %v", got.err)
 				}
-				if mode == "bulk" && (got.err != nil || got.count != 0) {
-					t.Fatalf("bulk acknowledged the former recipient's notice: %d %v", got.count, got.err)
+				if mode != "single" && (got.err != nil || got.count != 0) {
+					t.Fatalf("bulk acknowledged a hidden notice: %d %v", got.count, got.err)
 				}
 			case <-wait.Done():
 				t.Fatal(wait.Err())
@@ -279,6 +294,49 @@ func TestPGPasuNoticeLifecycleStaysOutOfSubscribedModule(t *testing.T) {
 		WHERE d.module_id=$1 AND e.record_type IN ($2,$3,$4)`, watcher,
 		domain.PasuNoticeEventRecord, domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord); n != 0 {
 		t.Fatalf("subscribed module received private notice events: %d", n)
+	}
+}
+
+func TestPGPasuOrdinaryNoticeDoesNotInheritAccountantTrustAccess(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	matter, contact := f.matter("Synthetic notice scope classification", "pasu-classify@client.example", nil)
+	ordinary := make([]string, 0, 2)
+	for _, kind := range []string{"synthetic.ordinary", trust.NotifyTrustFlag} {
+		r := f.admin.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
+			"user_id": f.attyID, "kind": kind, "title": "Synthetic ordinary notice " + kind, "link": "/", "matter_id": matter,
+		})
+		ids, ok := r.json["notification_ids"].([]any)
+		if !ok || len(ids) != 1 {
+			t.Fatalf("notice not stored: %s", r.body)
+		}
+		id := ids[0].(string)
+		ordinary = append(ordinary, id)
+		f.atty.must(http.StatusOK, "GET", "/api/v1/notifications/"+id, nil)
+	}
+	// Use the real trust writer to generate the same kind from a financial source.
+	f.post(f.staff, matter, contact, "deposit", 100)
+	f.post(f.atty, matter, contact, "withdrawal", 200)
+	var financial string
+	if err := f.app.Pool.QueryRow(`SELECT id FROM core.notifications
+		WHERE user_id=$1 AND kind=$2 AND matter_id=$3 AND link LIKE '/trust/flags/%'`,
+		f.attyID, trust.NotifyTrustFlag, matter).Scan(&financial); err != nil {
+		t.Fatal(err)
+	}
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+f.attyID, map[string]any{"roles": []string{"accountant"}})
+	for _, id := range ordinary {
+		f.atty.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+id, nil)
+		f.atty.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+id+"/read", nil)
+		f.atty.must(http.StatusNotFound, "DELETE", "/api/v1/notifications/"+id, nil)
+	}
+	f.atty.must(http.StatusOK, "GET", "/api/v1/notifications/"+financial, nil)
+	f.atty.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
+	for _, id := range ordinary {
+		if n := f.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at=0`, id); n != 1 {
+			t.Fatal("accountant bulk acknowledgement consumed an ordinary matter notice")
+		}
+	}
+	if n := f.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at<>0`, financial); n != 1 {
+		t.Fatal("accountant lost ordinary native trust notice authority")
 	}
 }
 
@@ -396,6 +454,67 @@ func TestPGPasuBulkAcknowledgementUsesCurrentMatterScope(t *testing.T) {
 	if readAt(first) != 0 || readAt(second) == 0 {
 		t.Fatal("bulk acknowledged a notice outside the committed linked contact")
 	}
+
+	// Practice stages party/status updates in memory before persistence. None
+	// of these mounted notification reads or writes may see staged access.
+	abort := errors.New("synthetic practice rollback")
+	func() {
+		pending, end := f.app.Store.Begin(t.Context())
+		defer func() {
+			if err := end(abort); !errors.Is(err, abort) {
+				t.Fatal(err)
+			}
+		}()
+		id, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = f.app.Store.InsertParty(pending, domain.MatterParty{
+			Meta: domain.Meta{ID: id}, MatterID: domain.ID(matter), ContactID: domain.ID(otherContact), Role: "client",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(f.app.Store.Parties(domain.ID(matter), domain.ID(otherContact))) == 0 {
+			t.Fatal("fixture did not stage the party in practice memory")
+		}
+		recipient.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+first, nil)
+		recipient.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+first+"/read", nil)
+		recipient.must(http.StatusNotFound, "DELETE", "/api/v1/notifications/"+first, nil)
+		bulk("synthetic-uncommitted-party")
+		if readAt(first) != 0 {
+			t.Fatal("uncommitted party granted a bulk acknowledgement")
+		}
+	}()
+	f.admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{
+		"matter_id": matter, "contact_id": otherContact, "role": "client", "primary": false,
+	})
+	recipient.must(http.StatusOK, "GET", "/api/v1/notifications/"+first, nil)
+	row, err := f.app.Store.Matter(t.Context(), domain.ID(matter))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Status, row.ClosedOn = "closed", "2000-01-01"
+	if err := f.app.Store.UpdateMatter(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		pending, end := f.app.Store.Begin(t.Context())
+		defer func() {
+			if err := end(abort); !errors.Is(err, abort) {
+				t.Fatal(err)
+			}
+		}()
+		row.Status, row.ClosedOn = "open", ""
+		if err := f.app.Store.UpdateMatter(pending, row); err != nil {
+			t.Fatal(err)
+		}
+		recipient.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+first, nil)
+		bulk("synthetic-uncommitted-reopen")
+		if readAt(first) != 0 {
+			t.Fatal("uncommitted reopening granted acknowledgement")
+		}
+	}()
 }
 
 func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {

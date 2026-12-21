@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/smtp"
 	"strconv"
 	"strings"
@@ -222,7 +223,7 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 	// window. A notification mutation already holds its SQL connection.
 	tx := audit.Tx(ctx, s.db)
 	ctx = db.SettingsReadInTx(ctx, s.db, tx)
-	if q.lockSource && clientOnly(who) {
+	if q.lockSource && who.HasRole(domain.RoleClient) {
 		if tx == nil {
 			return nil, errors.New("trust: notice recipient locking requires the mutation transaction")
 		}
@@ -244,7 +245,7 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 	if q.limit != nil {
 		batch = max(batch, min(*q.limit, domain.APIMaxPageSize))
 	}
-	rd := &readable{s: s, who: who, seen: map[domain.ID]bool{}}
+	matterReadable := s.noticeMatterReadable(ctx, who, q.lockSource)
 	var pasuChecker func([]string) (map[string]bool, error)
 	var pasuPrepared bool
 	out := []Notification{}
@@ -281,8 +282,7 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 			if n.Kind == domain.PasuTaskNoticeKind && !allowed[n.Link] {
 				continue
 			}
-			// Preserve trust matter access, including accountant notices.
-			ok, err := rd.ok(ctx, n.matterID)
+			ok, err := matterReadable(n)
 			if err != nil {
 				return nil, err
 			}
@@ -297,6 +297,83 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 			return out, nil
 		}
 		q.cursor = string(raw[len(raw)-1].ID)
+	}
+}
+
+// Notice kind cannot silently carry the trust policy into ordinary matter mail.
+// Native financial notices keep their existing policy. Older user-created kinds
+// that collided with a native name are still ordinary, as their creation audit
+// records show. An ordinary recipient can be a client with current matter access.
+func (s *Service) noticeMatterReadable(ctx context.Context, who domain.Principal, lock bool) func(Notification) (bool, error) {
+	type result struct {
+		view  domain.MatterView
+		found bool
+	}
+	cached := make(map[domain.ID]result)
+	var matter func(domain.ID) (domain.MatterView, error)
+	return func(n Notification) (bool, error) {
+		id := n.matterID
+		if id.IsZero() {
+			return true, nil
+		}
+		v, ok := cached[id]
+		if !ok {
+			if matter == nil {
+				if s.NoticeMatterViews != nil {
+					var err error
+					matter, err = s.NoticeMatterViews(ctx, who, lock)
+					if err != nil {
+						return false, err
+					}
+				} else {
+					matter = func(id domain.ID) (domain.MatterView, error) {
+						if s.policy.Matters == nil {
+							return domain.MatterView{}, domain.ErrMatterReader
+						}
+						return s.policy.Matters.View(ctx, who, id)
+					}
+				}
+			}
+			view, err := matter(id)
+			v = result{view: view, found: err == nil}
+			if err != nil {
+				var problem *domain.APIError
+				if !errors.Is(err, repository.ErrNotFound) &&
+					(!errors.As(err, &problem) || (problem.HTTPStatus() != http.StatusUnauthorized &&
+						problem.HTTPStatus() != http.StatusForbidden && problem.HTTPStatus() != http.StatusNotFound)) {
+					return false, err
+				}
+			}
+			cached[id] = v
+		}
+		if !v.found {
+			return false, nil
+		}
+		access := domain.AccessInput{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: id,
+			ClientMatter: v.view.ClientMatter, SharedWithClient: v.view.ClientMatter}
+		if domain.Decide(who, access).Allow {
+			return true, nil
+		}
+		if !nativeFinancialNotice(n.Kind) {
+			return false, nil
+		}
+		access.Resource = domain.ResTrust
+		if !domain.Decide(who, access).Allow {
+			return false, nil
+		}
+		var generic bool
+		err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
+			WHERE entity='notification' AND entity_id=$1 AND field='title' AND reason='notification.created')`, n.ID).Scan(&generic)
+		return !generic && err == nil, err
+	}
+}
+
+func nativeFinancialNotice(kind string) bool {
+	switch kind {
+	case NotifyTrustFlag, NotifyReplenish, NotifyReconcile, "payment_plan_failed", "payment_plan_method_unknown":
+		return true
+	default:
+		return false
 	}
 }
 

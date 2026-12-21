@@ -57,6 +57,12 @@ mutations hold shared locks on canonical Pasu task sources through commit,
 so a concurrently reassigned task is rechecked before acknowledging its notice.
 Legacy client matter notices likewise hold the recipient's identity row
 through the mutation, so one acknowledgement cannot span two linked contacts.
+Legacy ordinary matter notices use matter access, not broader accountant
+trust permissions. Native financial notices retain trust policy. Client
+party membership and status come from committed practice records even
+while another practice unit is editing its in-memory state. The notice
+transaction orders the board switch against a mutation after source
+locking, including when the setting still uses its default.
 Within the configured key retention period, a keyed bulk notice acknowledgement
 cannot acknowledge later arrivals on replay. Native creation and bulk reads
 store private, ID-only receipts so selective restore carries replay protection

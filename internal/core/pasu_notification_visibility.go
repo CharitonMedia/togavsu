@@ -11,18 +11,41 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 )
 
-// pasuNoticesVisible checks the surface once for this notification read. The batch
-// checker still uses the current recipient/assignee and matter policy for its rows.
+func (a *App) noticeMatterViews(ctx context.Context, p domain.Principal, lock bool) (func(domain.ID) (domain.MatterView, error), error) {
+	days := 0
+	if p.HasRole(domain.RoleClient) {
+		const window = "client_access.days_after_close"
+		if lock {
+			if err := db.LockSettingRead(ctx, audit.Tx(ctx, a.Pool), window); err != nil {
+				return nil, err
+			}
+		}
+		var err error
+		days, err = a.intSetting(ctx, window)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return a.Store.NoticeMatterViews(ctx, p, lock, days, a.now())
+}
+
+// pasuNoticesVisible uses current recipient/assignee and matter policy.
+// Writes additionally order themselves against board switch changes.
 func (a *App) pasuNoticesVisible(ctx context.Context, p domain.Principal, lockSource bool) func([]string) (map[string]bool, error) {
 	if pasutasks.RequireStaff(p) != nil {
 		return nil
 	}
-	ctx = db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool))
-	on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
-	if err != nil || !on {
-		return nil
+	tx := audit.Tx(ctx, a.Pool)
+	ctx = db.SettingsReadInTx(ctx, a.Pool, tx)
+	if !lockSource {
+		on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
+		if err != nil || !on {
+			return nil
+		}
 	}
 	visible := a.PasuTasks.NoticeVisibility(ctx, p, lockSource)
+	checkGate := lockSource
+	enabled := true
 	return func(links []string) (map[string]bool, error) {
 		targetFor := make(map[string]pasutasks.NoticeTarget, len(links))
 		targetSet := make(map[pasutasks.NoticeTarget]bool, len(links))
@@ -42,7 +65,22 @@ func (a *App) pasuNoticesVisible(ctx context.Context, p domain.Principal, lockSo
 		if err != nil {
 			return nil, err
 		}
+		if checkGate && len(allowed) != 0 {
+			// Wait for canonical sources first, then freeze the gate. A
+			// disable that completed during that wait wins the race.
+			if err := db.LockSettingRead(ctx, tx, string(pasu.KanbanInbox)); err != nil {
+				return nil, err
+			}
+			enabled, err = pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
+			if err != nil {
+				return nil, err
+			}
+			checkGate = false
+		}
 		out := map[string]bool{}
+		if !enabled {
+			return out, nil
+		}
 		for link, target := range targetFor {
 			if allowed[target] {
 				out[link] = true

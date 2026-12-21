@@ -501,6 +501,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.Calendar, app.Files, app.Editor, app.DocTender = docs.Calendar, docs.Files, docs.Editor, docs.DocTender
 	app.openPasuTasks()
 	app.Trust.PasuNoticesVisible = app.pasuNoticesVisible
+	app.Trust.NoticeMatterViews = app.noticeMatterViews
 	fin.trustPages.ReadAllIdem = app.pasuNotificationReadAllIdem
 	app.Trust.PasuNoticeDeletionRecord = pasuNoticeDeletionRecord
 	ph.SetSource(app.DocTender.ContactSource())
