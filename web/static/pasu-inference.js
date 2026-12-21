@@ -231,7 +231,7 @@
           option.value = m;
           catalog.appendChild(option);
         });
-        show(result.ok ? "Discovered " + result.models.length + " models for " + c.id + "." : "The connection check failed. Approvals were unchanged.");
+        show(result.ok ? "Discovered " + result.models.length + " models for " + c.id + "." : "The connection check failed. Check the HTTPS address and certificate in the Pasu HTTPS setup guide. Approvals were unchanged.");
       });
       button(controls, "Disconnect", async function () {
         if (!window.confirm("Disconnect " + c.id + "? This revokes its route approvals and removes its saved key. Contract records stay in history.")) return;

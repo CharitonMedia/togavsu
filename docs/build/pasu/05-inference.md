@@ -83,3 +83,5 @@ Synthetic two-model resume and route denial test: approved route succeeds using 
 ## Validation
 
 Go formatting and Git whitespace checks; static JavaScript and Python parse. Go/Postgres suites, exact REST/OpenAPI/MCP, mounted UI/console, backup/restore, independent review and approved end-to-end gate evidence must be recorded before marking ready. Confirm task/window versions and preserve accepted base settings. Do not merge a planning-only or partially verified candidate.
+
+Installer handoff: [Pasu HTTPS setup for one computer or a small office](../../release/PASU-HTTPS.md) includes local and hosted paths, certificate checks, and an IT-assistant prompt. Model connections stay optional and are configured after the firm installation.
