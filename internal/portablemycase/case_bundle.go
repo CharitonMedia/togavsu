@@ -20,11 +20,7 @@ const (
 	caseFoldersMember   = "togavsu-case-folders.csv"
 	myCaseBundleMembers = 1 << 16
 	maxNativeCaseID     = 1<<8 - 1 // Maximum case ID length in bytes.
-	// maxCaseCSVRecord bounds one logical CSV record, including embedded
-	// newlines inside a quoted field, before encoding/csv allocates fields.
-	// It matches the repository's fixed 1 MiB record ceiling.
-	maxCaseCSVRecord = 1 << 20
-	maxCaseCSVFields = 1 << 8
+
 )
 
 // CaseDocument is an original from one exported case folder. RelativePath is
@@ -219,58 +215,10 @@ func validNativeCaseID(id string) bool {
 		utf8.ValidString(id) && !strings.ContainsFunc(id, unicode.IsControl)
 }
 
-// checkCaseCSVRecords bounds each logical CSV record before encoding/csv can
-// allocate a field or field slice from an unbounded record. It tracks quoted
-// fields so a valid embedded newline remains part of the same record.
 func checkCaseCSVRecords(ctx context.Context, body []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	body = bytes.TrimPrefix(body, []byte("\ufeff"))
-	var recordBytes, separators int
-	var quoted, closingQuote bool
-	atFieldStart := true
-	for i, c := range body {
-		const cancellationInterval = 1 << 12
-		if i&(cancellationInterval-1) == int(0) {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
-		recordBytes++
-		if recordBytes > maxCaseCSVRecord {
-			return errors.New("MyCase CSV record exceeds size limit")
-		}
-		if quoted {
-			if c == '"' {
-				closingQuote = !closingQuote
-			} else if closingQuote {
-				quoted = false
-				closingQuote = false
-			} else {
-				continue
-			}
-		}
-		switch c {
-		case '"':
-			if atFieldStart {
-				quoted = true
-				atFieldStart = false
-			}
-		case ',':
-			separators++
-			if separators >= maxCaseCSVFields {
-				return errors.New("MyCase CSV record exceeds column limit")
-			}
-			atFieldStart = true
-		case '\n':
-			recordBytes, separators = int(0), int(0)
-			atFieldStart = true
-		default:
-			atFieldStart = false
-		}
-	}
-	return ctx.Err()
+	reader := &csvRecordReader{ctx: ctx, input: bytes.NewReader(bytes.TrimPrefix(body, []byte(utf8BOM)))}
+	_, err := io.Copy(io.Discard, reader)
+	return err
 }
 
 func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
