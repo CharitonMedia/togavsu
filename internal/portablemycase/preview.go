@@ -296,10 +296,10 @@ func draftPerson(row Contact) previewDraft {
 		draft.gaps = append(draft.gaps, identityGap(areaContacts, row))
 		return draft
 	}
-	if row.Archived != nil || row.archivedUnmapped {
+	if hasSourceValue(row.Archived) || row.archivedUnmapped {
 		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "archived")
 	}
-	if row.WorkPhone != nil || row.HomePhone != nil || row.MobilePhone != nil || row.phonesUnmapped {
+	if hasSourceValue(row.WorkPhone) || hasSourceValue(row.HomePhone) || hasSourceValue(row.MobilePhone) || row.phonesUnmapped {
 		record.UnresolvedSourceFields = append(record.UnresolvedSourceFields, "phones")
 	}
 	record.GivenName = row.GivenName
@@ -321,7 +321,7 @@ func draftCompany(row Company) previewDraft {
 	draft := previewDraft{record: record, ref: RecordRef{
 		CanonicalID: id, Area: areaCompanies, SourceID: row.SourceID, Kind: "organization", Row: row.Row,
 	}}
-	if row.Archived != nil || row.archivedUnmapped {
+	if hasSourceValue(row.Archived) || row.archivedUnmapped {
 		record.UnresolvedSourceFields = []string{"archived"}
 		draft.gaps = append(draft.gaps, Gap{Code: gapArchived, Area: areaCompanies, Row: row.Row, Field: fieldArchived, SourceID: row.SourceID})
 	}
@@ -345,13 +345,17 @@ func draftCompany(row Company) previewDraft {
 	return draft
 }
 
+func hasSourceValue(value *string) bool {
+	return value != nil && strings.TrimSpace(*value) != ""
+}
+
 func fieldGaps(area, sourceID string, row int, fields []struct {
 	field string
 	value *string
 }) []Gap {
 	var gaps []Gap
 	for _, field := range fields {
-		if field.value == nil {
+		if !hasSourceValue(field.value) {
 			continue
 		}
 		code := gapPhone
