@@ -429,6 +429,15 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("mixed file and version shapes were not held: %+v", preview.Findings)
 		}
 	})
+	t.Run("Doc Tender exception on another file", func(t *testing.T) {
+		withException := mapsClone(streams)
+		withException["files"] += jsonl(`{"id":"other-file","name":"other.txt","matter":{"entity":"matters","id":"matter-1"}}`)
+		withException["doc_tender_exceptions"] = jsonl(`{"id":"exception","file":{"entity":"files","id":"other-file"},"file_version":{"entity":"file_versions","id":"ver-1"}}`)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: withException, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "invalid_dependency", "doc_tender_exceptions", "exception") {
+			t.Fatalf("exception linked to another file's version: %+v", preview.Findings)
+		}
+	})
 	t.Run("folder on another matter", func(t *testing.T) {
 		withFolder := mapsClone(streams)
 		withFolder["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
@@ -2098,6 +2107,42 @@ func TestRefundAccountMustMatchPaymentWithWithheldLedgerEntry(t *testing.T) {
 	entry.amount = "-100"
 	if invalidRequiredRelationship(refund, nil, held) {
 		t.Fatal("matching refund amount was rejected")
+	}
+}
+
+func TestStageChecksStaffReferencesOnHeldRecords(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":      jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"user_profiles": jsonl(`{"id":"profile","user":{"entity":"users","id":"missing"}}`),
+		"matters":       jsonl(`{"id":"matter","title":"Matter","client":{"entity":"contacts","id":"c1"},"responsible_attorney":{"entity":"users","id":"missing"}}`),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "user_profiles", "profile") ||
+		!hasFinding(preview, "missing_dependency", "matters", "matter") {
+		t.Fatalf("staff references were missed: %+v", preview.Findings)
+	}
+}
+
+func TestStageReconcilesOriginalAllocationsForReversedPayment(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":  jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices": jsonl(
+			`{"id":"i1","number":"1001","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`,
+			`{"id":"i2","number":"1002","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`,
+		),
+		"payments": jsonl(
+			`{"id":"reversed","status":"reversed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"wrong-invoice","status":"completed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
+		),
+		"payment_allocations": jsonl(
+			`{"id":"original","payment":{"entity":"payments","id":"reversed"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"undo","payment":{"entity":"payments","id":"reversed"},"invoice":{"entity":"invoices","id":"i1"},"reversal_of":{"entity":"payment_allocations","id":"original"},"amount":{"currency":"USD","minor_units":"-100"}}`,
+			`{"id":"wrong-allocation","payment":{"entity":"payments","id":"wrong-invoice"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`,
+		),
+	}}))
+	if hasFinding(preview, "reconciliation_mismatch", "payments", "reversed") ||
+		!hasFinding(preview, "reconciliation_mismatch", "payments", "wrong-invoice") {
+		t.Fatalf("unexpected allocation findings: %+v", preview.Findings)
 	}
 }
 

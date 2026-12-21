@@ -87,6 +87,7 @@ type decoded struct {
 	quarantined          bool
 	paymentID            string
 	paymentRefWithheld   bool
+	allocationReversal   bool
 	invoiceID            string
 	invoiceWithheld      bool
 	accountID            string
@@ -166,7 +167,7 @@ func supportedEntity(name string) bool {
 
 func inspectHeldEntity(entity string) bool {
 	switch entity {
-	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
+	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "user_profiles", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
 		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
@@ -787,6 +788,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if slices.Contains(roles, "client") || presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
+	case "user_profiles":
+		required["user"] = "users"
 	case "fee_agreements":
 		required["matter"] = "matters"
 		if presentDocumentRef(fields["signed_file"]) {
@@ -833,6 +836,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["matter"] = "matters"
 	case "matters":
 		required["client"] = "contacts"
+		if presentDocumentRef(fields["responsible_attorney"]) {
+			required["responsible_attorney"] = "users"
+		}
 	case "matter_parties":
 		required["matter"], required["contact"] = "matters", "contacts"
 	case "conflict_records":
@@ -1150,6 +1156,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			case "report_file":
 				row.fileID = deps[0].id
 			case "report_version":
+				row.currentVersion = deps[0].id
+			}
+		}
+		if row.entity == "doc_tender_exceptions" && len(deps) != 0 {
+			switch name {
+			case "file":
+				row.fileID = deps[0].id
+			case "file_version":
 				row.currentVersion = deps[0].id
 			}
 		}
@@ -1665,6 +1679,10 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return original != nil && (conflictingKnownIDs(entry.accountID, original.accountID) ||
 			conflictingKnownIDs(entry.matterID, original.matterID) || conflictingKnownIDs(entry.clientID, original.clientID))
 	}
+	if row.entity == "doc_tender_exceptions" {
+		version := knownDependency("file_versions", row.currentVersion, open, held)
+		return version != nil && conflictingKnownIDs(row.fileID, version.fileID)
+	}
 	if row.entity == "trust_reconciliation_signoffs" {
 		if row.nextReconciliationID != "" && row.nextReconciliationID == row.reconciliationID {
 			return true
@@ -1832,6 +1850,14 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			conflictingKnownIDs(invoice.matterID, row.matterID)) {
 			return "reconciliation_mismatch", "direct invoice payment does not match the invoice"
 		}
+		for _, group := range [][]*decoded{openAllocs, heldAllocs} {
+			noteAllocations(ctx, group)
+			for _, allocation := range group {
+				if conflictingKnownIDs(row.invoiceID, allocation.invoiceID) {
+					return "reconciliation_mismatch", "allocation refers to a different invoice than the payment"
+				}
+			}
+		}
 	}
 	// Known reference contradictions above still apply when money is hidden
 	// or malformed. There is no amount to reconcile in that case.
@@ -1905,7 +1931,11 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 				if !ok {
 					return "reconciliation_mismatch", "allocation amount is invalid"
 				}
-				total.Add(total, amount)
+				// The recorded amount of a reversed payment is its original
+				// amount. Reversal rows are checked against their originals.
+				if row.paymentStatus != "reversed" || !alloc.allocationReversal {
+					total.Add(total, amount)
+				}
 			}
 		}
 		if row.unappliedAmount != "" {
@@ -2332,6 +2362,7 @@ func decodeAllocation(line []byte) (*decoded, error) {
 	}
 	body.paymentID = payment.ID
 	body.paymentRefWithheld = payment.Withheld
+	body.allocationReversal = row.ReversalOf != nil
 	body.invoiceID = invoice.ID
 	body.amount = amount
 	body.currency = currency
@@ -2352,6 +2383,7 @@ func withHeldAllocationRefs(held *decoded, line []byte) *decoded {
 	if err == nil {
 		held.paymentID = canonicalReferenceID(fields["payment"], "payments")
 		held.invoiceID = canonicalReferenceID(fields["invoice"], "invoices")
+		held.allocationReversal = presentDocumentRef(fields["reversal_of"])
 		var amount money
 		if _, err := decodeStrict(fields["amount"], &amount); err == nil {
 			held.amount, held.currency, _ = canonicalMoney(amount)
