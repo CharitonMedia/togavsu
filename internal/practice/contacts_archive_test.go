@@ -260,7 +260,12 @@ func TestPracticeCommitFailurePreservesOuterEdit(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkPracticeCommitFailurePreservesOuterEdit(t, tc.fail)
+			checkPracticeCommitFailurePreservesOuterEdit(t, tc.fail, false)
+			if tc.name != "audit-only export" {
+				t.Run("outer rollback", func(t *testing.T) {
+					checkPracticeCommitFailurePreservesOuterEdit(t, tc.fail, true)
+				})
+			}
 		})
 	}
 }
@@ -271,7 +276,7 @@ func recordSyntheticExport(ctx context.Context, svc *Service, p domain.Principal
 	}})
 }
 
-func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, fail func(context.Context, *Durable, *Service, domain.Principal, domain.ID) error) {
+func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, fail func(context.Context, *Durable, *Service, domain.Principal, domain.ID) error, rollback bool) {
 	t.Helper()
 	ctx := context.Background()
 	pool := requirePG(t)
@@ -306,6 +311,10 @@ func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, fail func(contex
 		}
 	}
 	const changed = "Updated contact"
+	var finishErr error
+	if rollback {
+		finishErr = errors.New("roll back joined practice writes")
+	}
 	if err := audit.WithTx(ctx, pool, func(txCtx context.Context) error {
 		if _, err := svc.UpdateContact(txCtx, admin, row.ID, ContactInput{Kind: KindPerson, FullName: changed}); err != nil {
 			return err
@@ -332,17 +341,29 @@ func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, fail func(contex
 		if err := fail(ctx, store, svc, admin, row.ID); !audit.CommitOutcomeUnknown(err) {
 			t.Errorf("expected a deferred commit error, got %v", err)
 		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+		got, err := svc.GetContact(ctx, admin, row.ID)
+		if err != nil || got.FullName != changed {
+			t.Errorf("contact before outer transaction finished = %q, %v", got.FullName, err)
+		}
+		_, latest, ok := store.FindHit(hit.ID)
+		if !ok || latest.Decision != DecisionNoGo {
+			t.Errorf("conflict decision before outer transaction finished = %+v", latest)
+		}
+		return finishErr
+	}); !errors.Is(err, finishErr) {
+		t.Fatalf("outer transaction returned %v, want %v", err, finishErr)
+	}
+	wantName, wantDecision := changed, DecisionNoGo
+	if rollback {
+		wantName, wantDecision = row.FullName, DecisionClear
 	}
 	got, err := svc.GetContact(ctx, admin, row.ID)
-	if err != nil || got.FullName != changed {
-		t.Fatalf("failed transaction replaced the live contact: %q, %v", got.FullName, err)
+	if err != nil || got.FullName != wantName {
+		t.Fatalf("contact after outer transaction finished = %q, %v, want %q", got.FullName, err, wantName)
 	}
 	_, latest, ok := store.FindHit(hit.ID)
-	if !ok || latest.Decision != DecisionNoGo {
-		t.Fatalf("failed transaction replaced the live conflict decision: %+v", latest)
+	if !ok || latest.Decision != wantDecision {
+		t.Fatalf("conflict decision after outer transaction finished = %+v, want %v", latest, wantDecision)
 	}
 }
 

@@ -48,9 +48,10 @@ type Durable struct {
 var _ Store = (*Durable)(nil)
 
 type pendingPracticeWrite struct {
-	tx      *sql.Tx
-	xid     string
-	records []pendingPracticeRecord
+	tx       *sql.Tx
+	xid      string
+	records  []pendingPracticeRecord
+	replayed bool
 }
 
 type pendingPracticeRecord struct {
@@ -123,9 +124,9 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	defer rows.Close()
 	// Joined mutations may already be visible in Memory while their outer
 	// transaction is unresolved. Reapply them before publishing a snapshot.
-	var appendSeq map[[2]string]int64
+	var recordSeq map[[2]string]int64
 	if len(pendingWrites) != 0 {
-		appendSeq = make(map[[2]string]int64)
+		recordSeq = make(map[[2]string]int64)
 	}
 	var maxSeq int64
 	for rows.Next() {
@@ -134,8 +135,8 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 		if err := rows.Scan(&kind, &id, &seq, &body); err != nil {
 			return err
 		}
-		if appendSeq != nil && appendOnlyRecord(kind) {
-			appendSeq[[2]string{kind, id}] = seq
+		if recordSeq != nil && (kind == "run" || appendOnlyRecord(kind)) {
+			recordSeq[[2]string{kind, id}] = seq
 		}
 		if seq > maxSeq {
 			maxSeq = seq
@@ -147,7 +148,7 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if err := overlayPending(m, pendingWrites, appendSeq); err != nil {
+	if err := overlayPending(m, pendingWrites, recordSeq); err != nil {
 		return err
 	}
 	if d.Memory == nil {
@@ -168,7 +169,7 @@ func appendOnlyRecord(kind string) bool {
 	}
 }
 
-func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appendSeq map[[2]string]int64) error {
+func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, recordSeq map[[2]string]int64) error {
 	var runIndexes map[domain.ID]int
 	for _, pending := range pendingWrites {
 		for _, r := range pending.records {
@@ -187,6 +188,7 @@ func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appe
 				continue
 			}
 			if r.kind == "run" {
+				recordSeq[[2]string{r.kind, r.id}] = r.seq
 				var run ConflictRun
 				if err := json.Unmarshal(r.body, &run); err != nil {
 					return err
@@ -207,23 +209,24 @@ func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appe
 			}
 			if appendOnlyRecord(r.kind) {
 				key := [2]string{r.kind, r.id}
-				if _, exists := appendSeq[key]; exists {
+				if _, exists := recordSeq[key]; exists {
 					continue
 				}
-				appendSeq[key] = r.seq
+				recordSeq[key] = r.seq
 			}
 			if err := snapshot.restore(r.kind, r.id, r.body); err != nil {
 				return err
 			}
 		}
 	}
-	if len(appendSeq) != 0 {
+	if len(recordSeq) != 0 {
 		compare := func(kind string, a, b domain.ID) int {
-			return cmp.Compare(appendSeq[[2]string{kind, string(a)}], appendSeq[[2]string{kind, string(b)}])
+			return cmp.Compare(recordSeq[[2]string{kind, string(a)}], recordSeq[[2]string{kind, string(b)}])
 		}
 		slices.SortStableFunc(snapshot.audits, func(a, b storedAudit) int { return compare("audit", a.Entry.ID, b.Entry.ID) })
 		slices.SortStableFunc(snapshot.events, func(a, b domain.Event) int { return compare("event", a.ID, b.ID) })
 		slices.SortStableFunc(snapshot.closes, func(a, b CloseRecord) int { return compare("close", a.ID, b.ID) })
+		slices.SortStableFunc(snapshot.runs, func(a, b ConflictRun) int { return compare("run", a.ID, b.ID) })
 	}
 	return nil
 }
@@ -525,7 +528,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		return private.persistUnit(ctx, u.recs, u.audits, u.pre, nil)
 	}); err != nil {
 		if audit.CommitOutcomeUnknown(err) {
-			if recoveryErr := d.recoverCommit(ctx, auditOnly, snapshotAudits); recoveryErr != nil {
+			if recoveryErr := d.recoverCommit(ctx, auditOnly, snapshotAudits, ""); recoveryErr != nil {
 				stopUnstored(fmt.Errorf("practice: cannot reload after an uncertain commit: %w", recoveryErr))
 			}
 		}
@@ -550,21 +553,37 @@ func lockPracticeCommit(ctx context.Context, tx audit.Querier) error {
 	return err
 }
 
-// recoverCommit waits for the attempted transaction before taking a fresh
-// snapshot. The caller holds the in-process mutation lock.
-func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit) error {
+func lockJoinedPracticeCommit(ctx context.Context, tx audit.Querier, xid string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('togavsu.practice.joined:' || $1::text, 0))`, xid)
+	return err
+}
+
+// recoverCommit takes a fresh snapshot after the relevant transaction resolves.
+// The caller holds the in-process mutation lock.
+func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit, finishedXID string) error {
 	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return d.withResolvedPracticeCommit(recovery, func(ctx context.Context, tx audit.Querier) error {
+	return d.withResolvedPracticeCommit(audit.Detach(recovery), func(ctx context.Context, tx audit.Querier) error {
+		if finishedXID != "" {
+			if err := lockJoinedPracticeCommit(ctx, tx, finishedXID); err != nil {
+				return err
+			}
+			var committed bool
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(pg_xact_status($1::xid8) = 'committed', false)`, finishedXID).Scan(&committed); err != nil || committed {
+				return err
+			}
+		}
 		if !auditOnly {
 			var unresolved []pendingPracticeWrite
-			for _, pending := range d.pending {
+			for i := range d.pending {
+				pending := &d.pending[i]
 				var inProgress bool
 				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(pg_xact_status($1::xid8) = 'in progress', false)`, pending.xid).Scan(&inProgress); err != nil {
 					return err
 				}
 				if inProgress {
-					unresolved = append(unresolved, pending)
+					pending.replayed = true
+					unresolved = append(unresolved, *pending)
 				}
 			}
 			return d.loadSnapshot(ctx, tx, unresolved)
@@ -665,7 +684,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		return d.persistUnit(ctx, list, audits, pre, nil)
 	})
 	if audit.CommitOutcomeUnknown(err) {
-		if recoveryErr := d.recoverCommit(ctx, false, nil); recoveryErr != nil {
+		if recoveryErr := d.recoverCommit(ctx, false, nil, ""); recoveryErr != nil {
 			stopUnstored(fmt.Errorf("practice: cannot reload after an uncertain commit: %w", recoveryErr))
 		}
 	} else if err != nil {
@@ -685,11 +704,23 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 	if err := tx.QueryRowContext(ctx, `SELECT pg_current_xact_id()::text`).Scan(&xid); err != nil {
 		return err
 	}
+	// Use a separate lock so recovery can wait for this joined transaction
+	// without blocking on any other open joined writes.
+	if err := lockJoinedPracticeCommit(ctx, tx, xid); err != nil {
+		return err
+	}
 	d.pending = append(d.pending, pendingPracticeWrite{tx: tx, xid: xid, records: list})
-	audit.OnFinish(ctx, tx, func(context.Context) {
+	audit.OnFinish(ctx, tx, func(after context.Context) {
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
-		d.pending = slices.DeleteFunc(d.pending, func(item pendingPracticeWrite) bool { return item.tx == tx })
+		i := slices.IndexFunc(d.pending, func(item pendingPracticeWrite) bool { return item.tx == tx })
+		replayed := d.pending[i].replayed
+		d.pending = slices.Delete(d.pending, i, i+1)
+		if replayed {
+			if err := d.recoverCommit(after, false, nil, xid); err != nil {
+				stopUnstored(fmt.Errorf("practice: cannot reconcile a finished joined transaction: %w", err))
+			}
+		}
 	})
 	return nil
 }
@@ -720,13 +751,19 @@ func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domai
 				return err
 			}
 			d.seq++
-			if _, err := tx.ExecContext(ctx, `INSERT INTO practice_records (kind, id, seq, body) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body`, r.kind, r.id, d.seq, string(body)); err != nil {
+			const upsert = `INSERT INTO practice_records (kind, id, seq, body) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body`
+			if persisted == nil {
+				if _, err := tx.ExecContext(ctx, upsert, r.kind, r.id, d.seq, string(body)); err != nil {
+					return err
+				}
+				continue
+			}
+			var seq int64
+			if err := tx.QueryRowContext(ctx, upsert+" RETURNING seq", r.kind, r.id, d.seq, string(body)).Scan(&seq); err != nil {
 				return err
 			}
-			if persisted != nil {
-				*persisted = append(*persisted, pendingPracticeRecord{kind: r.kind, id: r.id, body: body, seq: d.seq})
-			}
+			*persisted = append(*persisted, pendingPracticeRecord{kind: r.kind, id: r.id, body: body, seq: seq})
 		}
 		if d.project {
 			if err := projectRows(ctx, tx, list); err != nil {

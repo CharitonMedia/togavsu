@@ -432,7 +432,7 @@ func TestCommitRecoverySkipsResolvedPendingWrite(t *testing.T) {
 	// Simulate the completed outer transaction whose finish callback has
 	// not acquired the mutation lock yet.
 	store.pending = append(store.pending, pending)
-	err = store.recoverCommit(ctx, false, nil)
+	err = store.recoverCommit(ctx, false, nil, "")
 	store.wmu.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -462,6 +462,27 @@ func TestPendingAuditReplayPreservesStoredOrder(t *testing.T) {
 	got := snapshot.Audits()
 	if len(got) != 2 || got[0].Entry.ID != older.Entry.ID || got[1].Entry.ID != newer.Entry.ID {
 		t.Fatalf("audit records are out of persisted order: %+v", got)
+	}
+}
+
+func TestPendingRunReplayPreservesStoredOrder(t *testing.T) {
+	snapshot := NewMemory()
+	older := ConflictRun{ID: tid(10)}
+	newer := ConflictRun{ID: tid(11)}
+	snapshot.runs = append(snapshot.runs, newer)
+	body, err := json.Marshal(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := []pendingPracticeWrite{{records: []pendingPracticeRecord{{
+		kind: "run", id: string(older.ID), body: body, seq: 1,
+	}}}}
+	seq := map[[2]string]int64{{"run", string(newer.ID)}: 2}
+	if err := overlayPending(snapshot, pending, seq); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot.runs; len(got) != 2 || got[0].ID != older.ID || got[1].ID != newer.ID {
+		t.Fatalf("conflict runs are out of persisted order: %+v", got)
 	}
 }
 
