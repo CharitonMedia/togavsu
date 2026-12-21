@@ -434,7 +434,13 @@ func (d *Durable) InTx(ctx context.Context, fn func(context.Context) error) erro
 // stops instead of serving it. Compose restarts it, and the new process loads the stored
 // state or does not start until Postgres is back.
 func (d *Durable) reload(ctx context.Context) {
-	if err := d.load(context.WithoutCancel(ctx)); err != nil {
+	var err error
+	if len(d.pending) == 0 {
+		err = d.load(context.WithoutCancel(ctx))
+	} else {
+		err = d.recoverCommit(ctx, false, nil, "")
+	}
+	if err != nil {
 		stopUnstored(fmt.Errorf("practice: memory may hold a write Postgres did not store and cannot be reloaded: %w", err))
 	}
 }
@@ -525,6 +531,9 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 				snapshotAudits = append(snapshotAudits, row)
 			}
 		}
+		if d.overlapsPending(nil, u.recs) {
+			return pendingWriteConflict()
+		}
 		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
 			return err
 		}
@@ -542,10 +551,12 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 			d.Memory.mu.Lock()
 			d.Memory.audits = append(d.Memory.audits, snapshotAudits...)
 			d.Memory.mu.Unlock()
-		} else {
+		} else if len(d.pending) == 0 {
 			d.Memory.adopt(private.Memory)
+		} else {
+			d.reload(ctx)
 		}
-		d.seq = private.seq
+		d.seq = max(d.seq, private.seq)
 	}
 	return nil
 }
@@ -680,12 +691,45 @@ func (d *Durable) commit(ctx context.Context, list []record, audits []domain.Aud
 	return d.commitWith(ctx, list, audits, nil)
 }
 
+// A full-row write can include fields read from a joined transaction even
+// when it changes a different field. Reject the overlap until that transaction
+// finishes. Its finish callback keeps the records tracked until reconciliation.
+func (d *Durable) overlapsPending(tx *sql.Tx, list []record) bool {
+	if len(d.pending) == 0 || len(list) == 0 {
+		return false
+	}
+	keys := make(map[[2]string]struct{}, len(list))
+	for _, row := range list {
+		keys[[2]string{row.kind, row.id}] = struct{}{}
+	}
+	for _, pending := range d.pending {
+		if pending.tx == tx {
+			continue
+		}
+		for _, row := range pending.records {
+			if _, overlaps := keys[[2]string{row.kind, row.id}]; overlaps {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pendingWriteConflict() error {
+	return domain.Conflict("Another transaction is updating this record. Retry after it finishes.")
+}
+
 // commitWith is commit that first runs pre in the same transaction (InTx).
 func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error) error {
 	if len(list) == 0 && len(audits) == 0 && len(pre) == 0 {
 		return nil
 	}
-	if tx := audit.Tx(ctx, d.db); tx != nil {
+	tx := audit.Tx(ctx, d.db)
+	if d.overlapsPending(tx, list) {
+		d.reload(ctx)
+		return pendingWriteConflict()
+	}
+	if tx != nil {
 		var persisted []pendingPracticeRecord
 		err := d.persistUnit(ctx, list, audits, pre, &persisted)
 		if err == nil && len(persisted) != 0 {

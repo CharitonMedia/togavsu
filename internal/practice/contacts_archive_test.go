@@ -367,6 +367,59 @@ func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, fail func(contex
 	}
 }
 
+func TestArchiveContactCannotPersistPendingRename(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(9), domain.RoleAdmin)
+	putUser(t, store.Memory, admin, "Export Admin")
+	contact, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Original contact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := errors.New("roll back the pending rename")
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		if _, err := svc.UpdateContact(txCtx, admin, contact.ID, ContactInput{Kind: KindPerson, FullName: "Pending rename"}); err != nil {
+			return err
+		}
+		store.wmu.Lock()
+		err := store.recoverCommit(ctx, false, nil, "")
+		store.wmu.Unlock()
+		if err != nil {
+			return err
+		}
+		archiveCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, err = svc.ArchiveContact(archiveCtx, admin, contact.ID)
+		var conflict *domain.APIError
+		if !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
+			t.Errorf("archive while rename is pending returned %v, want conflict", err)
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatalf("rename returned %v, want rollback", err)
+	}
+	if _, err := svc.ArchiveContact(ctx, admin, contact.ID); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reopened.Contact(ctx, contact.ID)
+	if err != nil || got.FullName != contact.FullName || !got.Archived {
+		t.Fatalf("stored contact after retry = %+v, error %v", got, err)
+	}
+}
+
 func TestContactsZIPBufferLimit(t *testing.T) {
 	archive := contactsZIPBuffer{limit: 4}
 	if n, err := archive.Write([]byte("1234")); n != 4 || err != nil {
