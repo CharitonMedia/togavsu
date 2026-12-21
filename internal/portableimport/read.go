@@ -228,7 +228,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			// These records stay held, but their relationships
 			// are part of archive integrity.
 			switch entity.Entity {
-			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines":
+			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags":
 			default:
 				continue
 			}
@@ -758,14 +758,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["trust_entry"]) {
 			required["trust_entry"] = "trust_ledger"
 		}
+	case "note_tags":
+		required["note"] = "notes"
 	case "invoice_lines":
 		required["invoice"] = "invoices"
-		var kind string
-		_ = json.Unmarshal(fields["kind"], &kind)
-		if kind == "time" || presentDocumentRef(fields["time_entry"]) {
+		if presentDocumentRef(fields["time_entry"]) {
 			required["time_entry"] = "time_entries"
 		}
-		if kind == "expense" || presentDocumentRef(fields["expense"]) {
+		if presentDocumentRef(fields["expense"]) {
 			required["expense"] = "expenses"
 		}
 	case "deadlines":
@@ -1361,7 +1361,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFile(line)
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
-	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines":
+	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
@@ -1509,6 +1509,10 @@ func decodeInvoice(line []byte) (*decoded, error) {
 		fields, err := portabledata.ReadJSONObject(line, "staged invoice")
 		if err == nil {
 			held.matterID = canonicalReferenceID(fields["matter"], "matters")
+			var currency string
+			if json.Unmarshal(fields["currency"], &currency) == nil && currencyPattern.MatchString(currency) {
+				held.currency = currency
+			}
 		}
 		return held, nil
 	}

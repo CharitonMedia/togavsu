@@ -662,15 +662,23 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 
 func TestStagingChecksReferencesOnUnpostedDocumentRecords(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-		"users":           jsonl(`{"id":"user-1"}`),
-		"contacts":        jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
-		"notes":           jsonl(`{"id":"note-1","author":{"entity":"users","id":"user-1"},"contact":{"entity":"contacts","id":"c1"},"body":"Synthetic note"}`),
+		"users":    jsonl(`{"id":"user-1"}`),
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"notes":    jsonl(`{"id":"note-1","author":{"entity":"users","id":"user-1"},"contact":{"entity":"contacts","id":"c1"},"body":"Synthetic note"}`),
+		"note_tags": jsonl(
+			`{"id":"tag-missing-note","note":{"entity":"notes","id":"missing"},"tag":"synthetic"}`,
+			`{"id":"tag-resolved-note","note":{"entity":"notes","id":"note-1"},"tag":"synthetic"}`,
+		),
 		"file_links":      jsonl(`{"id":"link-1","from_file":{"entity":"files","id":"missing-a"},"to_file":{"entity":"files","id":"missing-b"},"kind":"email_attachment"}`),
 		"file_renditions": jsonl(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"missing-version"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "file_links", "link-1") ||
 		!hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
 		t.Fatalf("missing document dependencies were ignored: %+v", preview.Findings)
+	}
+	if !hasFinding(preview, "missing_dependency", "note_tags", "tag-missing-note") ||
+		hasFinding(preview, "missing_dependency", "note_tags", "tag-resolved-note") {
+		t.Fatalf("note tag dependencies were not checked: %+v", preview.Findings)
 	}
 	if !hasFinding(preview, "unsupported_field", "notes", "note-1") ||
 		hasFinding(preview, "missing_dependency", "notes", "note-1") {
@@ -1519,6 +1527,7 @@ func TestHeldBillingAndDeadlineReferences(t *testing.T) {
 		"invoice_lines": jsonl(
 			`{"id":"line-time","invoice":{"entity":"invoices","id":"i1"},"kind":"time","time_entry":{"entity":"time_entries","id":"missing"}}`,
 			`{"id":"line-expense","invoice":{"entity":"invoices","id":"i1"},"kind":"expense","expense":{"entity":"expenses","id":"missing"}}`,
+			`{"id":"line-historical","invoice":{"entity":"invoices","id":"i1"},"kind":"time","time_entry":null}`,
 			`{"id":"line-withheld","invoice":{"entity":"invoices","id":"i1"},"kind":"expense","expense":{"entity":"expenses","withheld":true,"reason":"outside_scope"}}`,
 		),
 		"deadlines": jsonl(
@@ -1532,6 +1541,7 @@ func TestHeldBillingAndDeadlineReferences(t *testing.T) {
 	}}))
 	if !hasFinding(preview, "missing_dependency", "invoice_lines", "line-time") ||
 		!hasFinding(preview, "missing_dependency", "invoice_lines", "line-expense") ||
+		hasFinding(preview, "missing_dependency", "invoice_lines", "line-historical") ||
 		hasFinding(preview, "missing_dependency", "invoice_lines", "line-withheld") ||
 		!hasFinding(preview, "missing_dependency", "deadlines", "deadline-missing") ||
 		hasFinding(preview, "missing_dependency", "deadlines", "deadline-resolved") ||
@@ -1599,20 +1609,21 @@ func TestWithheldAllocationPaymentIdentityDoesNotBlockOtherPayments(t *testing.T
 
 func TestHeldDependenciesPreserveKnownPaymentTotals(t *testing.T) {
 	for _, tc := range []struct {
-		name, payerExtra, invoiceExtra, total string
-		mismatch                              bool
+		name, payerExtra, invoiceExtra, invoiceCurrency, total string
+		mismatch                                               bool
 	}{
-		{"held payer with a mismatch", `,"ssn":"unsupported"`, "", "200", true},
-		{"held payer with matching totals", `,"ssn":"unsupported"`, "", "100", false},
-		{"held invoice with matching totals", "", `,"paid_to_date":"100"`, "100", false},
-		{"held invoice with a mismatch", "", `,"paid_to_date":"100"`, "200", true},
+		{"held payer with a mismatch", `,"ssn":"unsupported"`, "", "USD", "200", true},
+		{"held payer with matching totals", `,"ssn":"unsupported"`, "", "USD", "100", false},
+		{"held invoice with matching totals", "", `,"paid_to_date":"100"`, "USD", "100", false},
+		{"held invoice with a mismatch", "", `,"paid_to_date":"100"`, "USD", "200", true},
+		{"held invoice with a conflicting currency", "", `,"paid_to_date":"100"`, "EUR", "100", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
 				"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`,
 					`{"id":"payer","display_name":"Grace","kind":"person"`+tc.payerExtra+`}`),
 				"matters":             jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
-				"invoices":            jsonl(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":"USD"` + tc.invoiceExtra + `}`),
+				"invoices":            jsonl(fmt.Sprintf(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":%q%s}`, tc.invoiceCurrency, tc.invoiceExtra)),
 				"payments":            jsonl(fmt.Sprintf(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"payer"},"amount":{"minor_units":%q,"currency":"USD"}}`, tc.total)),
 				"payment_allocations": jsonl(`{"id":"a1","payment":{"entity":"payments","id":"p1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}}`),
 			}}))
