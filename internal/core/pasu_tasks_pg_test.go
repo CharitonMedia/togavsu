@@ -113,6 +113,20 @@ func TestPGPasuTaskViewsAndMCP(t *testing.T) {
 func TestPGPasuWriteIdempotencyAndSafeEvents(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	matter, _ := d.matter("Synthetic event matter", "", nil)
+	// Explicit null/blank input is not the same as an omitted default.
+	for _, invalid := range []map[string]any{
+		{"title": "Synthetic invalid", "lane": ""},
+		{"title": "Synthetic invalid", "priority": ""},
+		{"title": "Synthetic invalid", "description": nil},
+		{"title": "Synthetic invalid", "LANE": ""},
+	} {
+		d.staff.must(http.StatusBadRequest, "POST", pasuTaskPath, invalid)
+	}
+	if defaults := d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "Synthetic omitted defaults", "matter_id": nil, "assignee_id": nil,
+	}); defaults.json["lane"] != "todo" || defaults.json["priority"] != "normal" {
+		t.Fatalf("omitted defaults and nullable references must still be accepted: %s", defaults.body)
+	}
 	draft := map[string]any{"matter_id": matter, "title": "Synthetic private task title"}
 	create := d.staff.do("POST", pasuTaskPath, draft, "Idempotency-Key", "task-create")
 	if create.code != http.StatusCreated {
@@ -128,6 +142,17 @@ func TestPGPasuWriteIdempotencyAndSafeEvents(t *testing.T) {
 	}
 	if got := d.staff.do("POST", pasuTaskPath, map[string]any{"title": "Changed content"}, "Idempotency-Key", "task-create"); got.code != http.StatusConflict {
 		t.Fatalf("same key accepted changed body: %d %s", got.code, got.body)
+	}
+	badEdit := map[string]any{"version": 1, "state": "done", "title": nil}
+	d.staff.must(http.StatusBadRequest, "PATCH", path, badEdit)
+	bad := mcpCall(d.staff, toolName(t, "PATCH", pasuTaskPath+"/{task_id}"), map[string]any{
+		"path": map[string]any{"task_id": task}, "body": badEdit,
+	})
+	if !strings.Contains(bad.body, `"isError":true`) && bad.json["error"] == nil {
+		t.Fatalf("MCP must also reject explicitly null edit input: %s", bad.body)
+	}
+	if unmodified := d.staff.must(http.StatusOK, "GET", path, nil); num(t, unmodified.json, "version") != 1 || unmodified.json["state"] != "open" {
+		t.Fatalf("invalid mixed edit must not apply any valid fields: %s", unmodified.body)
 	}
 	other := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Different canonical task"}).json, "id")
 	comment := map[string]any{"body": "Synthetic private comment text"}
@@ -377,6 +402,41 @@ func TestPGPasuServiceRequiresOperationScopes(t *testing.T) {
 	}
 	if err := svc.CanReplayInbox(ctx, inboxWriter, accepted, true); err != nil {
 		t.Fatalf("same recipient couldn't replay accepted receipt: %v", err)
+	}
+	// An authorized reminder for one's current assignment is not a future
+	// assignment grant. Check permission under the transfer's current version.
+	owner := domain.Principal{UserID: domain.ID(d.adminID), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	other := domain.ID(d.attyID)
+	ownedElsewhere, err := svc.Create(ctx, owner, pasutasks.Draft{Title: "Synthetic assignment owner", AssigneeID: &other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboxAndTaskRead := apiActor("pasu_inbox:write", "pasu_tasks:read")
+	_, _, err = svc.Send(ctx, inboxAndTaskRead, pasutasks.Handoff{
+		TaskID: ownedElsewhere.ID, RecipientID: writer.UserID, RequestKey: "scope-no-reassign",
+	})
+	mustDeny("self-directed new assignment", err)
+	reminder, err := svc.Create(ctx, writer, pasutasks.Draft{Title: "Synthetic existing assignment", AssigneeID: &writer.UserID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reminded, _, err := svc.Send(ctx, inboxWriter, pasutasks.Handoff{
+		TaskID: reminder.ID, RecipientID: writer.UserID, RequestKey: "scope-own-reminder",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Assign(ctx, owner, reminder.ID, 1, &other); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.Accept(ctx, inboxAndTaskRead, reminded.ID, 2)
+	mustDeny("recipient reassigning via old own reminder", err)
+	if got, err := svc.Get(ctx, reader, reminder.ID); err != nil || got.AssigneeID == nil || *got.AssigneeID != other || got.Version != 2 {
+		t.Fatalf("refused recipient must not change ownership or version: %+v %v", got, err)
+	}
+	assignmentAuthority := apiActor("pasu_inbox:write", "pasu_tasks:read", "pasu_tasks:write")
+	if got, err := svc.Accept(ctx, assignmentAuthority, reminded.ID, 2); err != nil || got.AcceptedAt == nil {
+		t.Fatalf("actor with current assignment authority should be able to accept: %+v %v", got, err)
 	}
 	comment, err := svc.Comment(ctx, writer, task.ID, "Synthetic protected audit comment")
 	if err != nil {

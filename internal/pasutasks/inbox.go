@@ -62,6 +62,15 @@ func (s *Service) Inbox(ctx context.Context, p domain.Principal, recipient, curs
 	return paged(rows, limit, func(i InboxItem) domain.ID { return i.ID }), nil
 }
 
+// A handoff addressed by the recipient cannot substitute for direct assignment
+// authority. Sending yourself a reminder about your own assignment is still allowed.
+func selfHandoffAssignment(p domain.Principal, task Task, sender, recipient domain.ID) error {
+	if sender == recipient && exactID(task.AssigneeID) != recipient {
+		return authorize(p, taskRead, taskWrite)
+	}
+	return nil
+}
+
 func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (InboxItem, bool, error) {
 	if err := authorize(p, inboxWrite); err != nil {
 		return InboxItem{}, false, err
@@ -114,6 +123,9 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 		}
 		if t.State != "open" {
 			return domain.Conflict("only an open task may be sent to an inbox")
+		}
+		if err := selfHandoffAssignment(p, t, p.UserID, recipient); err != nil {
+			return err
 		}
 		if err := s.activeStaff(ctx, "recipient_id", recipient); err != nil {
 			return err
@@ -190,6 +202,11 @@ func (s *Service) Accept(ctx context.Context, p domain.Principal, raw domain.ID,
 		}
 		if t.State != "open" {
 			return domain.Conflict("only an open task may be accepted")
+		}
+		// Recheck under the current task lock. An old reminder is not a grant
+		// to reassign a task whose ownership changed after the send.
+		if err := selfHandoffAssignment(p, t, item.SenderID, item.RecipientID); err != nil {
+			return err
 		}
 		if err := s.assign(ctx, p, t, &p.UserID); err != nil {
 			return err

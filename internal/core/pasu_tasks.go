@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/access"
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -157,8 +158,34 @@ func (a *App) pasuLimit(r *http.Request) (int, error) {
 	return n, nil
 }
 
-func decodePasu(r *http.Request, dst any) error {
-	return decodePasuFields(http.MaxBytesReader(nil, r.Body, 1<<20), dst)
+// Preserve presence before decoding into Go zero values. Only explicitly
+// nullable references can be null; omitted fields still receive normal defaults.
+func decodePasu(r *http.Request, dst any, nullable ...string) (map[string]json.RawMessage, error) {
+	var raw json.RawMessage
+	if err := decodePasuFields(http.MaxBytesReader(nil, r.Body, 1<<20), &raw); err != nil {
+		return nil, err
+	}
+	return decodePasuObject(raw, dst, nullable...)
+}
+
+func decodePasuObject(raw json.RawMessage, dst any, nullable ...string) (map[string]json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, domain.Invalid("body", "provide one JSON object")
+	}
+	for key, value := range fields {
+		// encoding/json matches tag names case-insensitively; this contract does not.
+		if key != strings.ToLower(key) {
+			return nil, domain.Invalid("body", "provide only the documented Pasu fields")
+		}
+		if bytes.Equal(value, []byte("null")) && !slices.Contains(nullable, key) {
+			return nil, domain.Invalid(key, "null is not allowed for this field")
+		}
+	}
+	if err := decodePasuFields(bytes.NewReader(raw), dst); err != nil {
+		return nil, err
+	}
+	return fields, nil
 }
 
 func decodePasuFields(r io.Reader, dst any) error {
@@ -210,8 +237,17 @@ func (a *App) pasuTaskCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in pasutasks.Draft
-	if err := decodePasu(r, &in); err != nil {
+	fields, err := decodePasu(r, &in, "matter_id", "assignee_id")
+	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if fields["lane"] != nil && strings.TrimSpace(in.Lane) == "" {
+		writeErr(w, domain.Invalid("lane", "omit the lane to use the default, or provide a nonempty lane"))
+		return
+	}
+	if fields["priority"] != nil && in.Priority == "" {
+		writeErr(w, domain.Invalid("priority", "omit the priority to use the default, or provide a valid priority"))
 		return
 	}
 	pasuWrite(a, w, r, p, "createPasuTask", in, func(ctx context.Context) (int, pasutasks.Task, error) {
@@ -237,7 +273,7 @@ func (a *App) pasuTaskEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in pasutasks.Edit
-	if err := decodePasu(r, &in); err != nil {
+	if _, err := decodePasu(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -257,7 +293,7 @@ func (a *App) pasuTaskAssign(w http.ResponseWriter, r *http.Request) {
 		Version    int64           `json:"version"`
 		AssigneeID json.RawMessage `json:"assignee_id"`
 	}
-	if err := decodePasu(r, &in); err != nil {
+	if _, err := decodePasu(r, &in, "assignee_id"); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -286,14 +322,20 @@ func (a *App) pasuTaskArtifact(w http.ResponseWriter, r *http.Request) {
 		Version  int64           `json:"version"`
 		Artifact json.RawMessage `json:"artifact"`
 	}
-	if err := decodePasu(r, &in); err != nil {
+	if _, err := decodePasu(r, &in, "artifact"); err != nil {
 		writeErr(w, err)
 		return
 	}
 	var ref *pasutasks.Artifact
-	if len(in.Artifact) == 0 || decodePasuFields(bytes.NewReader(in.Artifact), &ref) != nil {
+	if len(in.Artifact) == 0 {
 		writeErr(w, domain.Invalid("artifact", "supply a file and version ID or null"))
 		return
+	}
+	if !bytes.Equal(in.Artifact, []byte("null")) {
+		if _, err := decodePasuObject(in.Artifact, &ref); err != nil {
+			writeErr(w, err)
+			return
+		}
 	}
 	normalized := struct {
 		Version  int64
@@ -329,7 +371,7 @@ func (a *App) pasuTaskComment(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Body string `json:"body"`
 	}
-	if err := decodePasu(r, &in); err != nil {
+	if _, err := decodePasu(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -362,7 +404,7 @@ func (a *App) pasuInboxSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in pasutasks.Handoff
-	if err := decodePasu(r, &in); err != nil {
+	if _, err := decodePasu(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -385,7 +427,7 @@ func (a *App) pasuInboxAccept(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Version int64 `json:"version"`
 	}
-	if err := decodePasu(r, &in); err != nil {
+	if _, err := decodePasu(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}

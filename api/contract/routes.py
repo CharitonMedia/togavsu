@@ -275,14 +275,14 @@ def _pasu_tasks(api: Contract) -> None:
                 "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "Recipient for an admin inspection.",
             }], response_schema=_page("PasuInboxItem"), writes=False, **opts)
     api.add("post", inbox, operation_id="sendPasuInboxHandoff", summary="Send a Pasu task handoff",
-            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules.",
+            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules. A self-originated handoff that would change assignment also requires task read and write.",
             scopes=["pasu_inbox:write"], body="PasuInboxSend", response="PasuInboxItem", success="201",
             events=["pasu_inbox.received"], extra_access={"event_read_scopes": []},
             extra_responses={"200": {"description": "Replay of the original handoff", "content": {
                 "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
             }}}, **opts)
     api.add("post", inbox + "/{inbox_id}/accept", operation_id="acceptPasuInboxHandoff", summary="Accept a Pasu task handoff",
-            description="Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment.",
+            description="Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted.",
             scopes=["pasu_inbox:write"], body="PasuTaskVersion", response="PasuInboxItem", events=["pasu_task.assigned"], extra_access=event_scope, **opts)
 
 

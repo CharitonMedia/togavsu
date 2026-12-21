@@ -29,7 +29,9 @@ The same task identifier is used by the firm, assigned-to-me and matter reads.
 Direct assignment and task edits take a current version. Accepting an inbox item
 assigns an existing open task and records the accepted version atomically; it does
 not mark the task done, duplicate a task, or reverse later deliberate assignments
-on replay. A send request key is scoped to the authenticated sender and bound to
+on replay. Self-handoffs require ordinary task reassignment authority whenever
+they would change ownership, checked against the current task at send and accept.
+A send request key is scoped to the authenticated sender and bound to
 both the task and recipient. All 7 write operations also honor the core REST/MCP
 idempotency header. A content-free inbox event is visible only to the named
 recipient in activity or timeline; modules do not receive it. Canonical task

@@ -46730,7 +46730,7 @@
       "post": {
         "operationId": "sendPasuInboxHandoff",
         "summary": "Send a Pasu task handoff",
-        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules.",
+        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules. A self-originated handoff that would change assignment also requires task read and write.",
         "tags": [
           "Pasu"
         ],
@@ -46859,7 +46859,7 @@
       "post": {
         "operationId": "acceptPasuInboxHandoff",
         "summary": "Accept a Pasu task handoff",
-        "description": "Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment.",
+        "description": "Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted.",
         "tags": [
           "Pasu"
         ],
