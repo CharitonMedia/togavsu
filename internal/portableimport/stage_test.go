@@ -1530,6 +1530,14 @@ func TestHeldBillingAndDeadlineReferences(t *testing.T) {
 			`{"id":"line-historical","invoice":{"entity":"invoices","id":"i1"},"kind":"time","time_entry":null}`,
 			`{"id":"line-withheld","invoice":{"entity":"invoices","id":"i1"},"kind":"expense","expense":{"entity":"expenses","withheld":true,"reason":"outside_scope"}}`,
 		),
+		"fee_agreements": jsonl(
+			`{"id":"fee-missing","matter":{"entity":"matters","id":"missing"}}`,
+			`{"id":"fee-resolved","matter":{"entity":"matters","id":"m1"}}`,
+		),
+		"payment_allocations": jsonl(
+			`{"id":"cycle-a","payment":{"entity":"payments","withheld":true,"reason":"outside_scope"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"},"reversal_of":{"entity":"payment_allocations","id":"cycle-b"}}`,
+			`{"id":"cycle-b","payment":{"entity":"payments","withheld":true,"reason":"outside_scope"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"},"reversal_of":{"entity":"payment_allocations","id":"cycle-a"}}`,
+		),
 		"deadlines": jsonl(
 			`{"id":"deadline-missing","matter":{"entity":"matters","id":"missing"},"responsible_user":{"entity":"users","id":"user-1"}}`,
 			`{"id":"deadline-resolved","matter":{"entity":"matters","id":"m1"},"responsible_user":{"entity":"users","id":"user-1"}}`,
@@ -1543,6 +1551,10 @@ func TestHeldBillingAndDeadlineReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "invoice_lines", "line-expense") ||
 		hasFinding(preview, "missing_dependency", "invoice_lines", "line-historical") ||
 		hasFinding(preview, "missing_dependency", "invoice_lines", "line-withheld") ||
+		!hasFinding(preview, "missing_dependency", "fee_agreements", "fee-missing") ||
+		hasFinding(preview, "missing_dependency", "fee_agreements", "fee-resolved") ||
+		!hasFinding(preview, "invalid_dependency", "payment_allocations", "cycle-a") ||
+		!hasFinding(preview, "invalid_dependency", "payment_allocations", "cycle-b") ||
 		!hasFinding(preview, "missing_dependency", "deadlines", "deadline-missing") ||
 		hasFinding(preview, "missing_dependency", "deadlines", "deadline-resolved") ||
 		!hasFinding(preview, "missing_dependency", "deadlines", "deadline-missing-user") ||
@@ -1609,14 +1621,16 @@ func TestWithheldAllocationPaymentIdentityDoesNotBlockOtherPayments(t *testing.T
 
 func TestHeldDependenciesPreserveKnownPaymentTotals(t *testing.T) {
 	for _, tc := range []struct {
-		name, payerExtra, invoiceExtra, invoiceCurrency, total string
-		mismatch                                               bool
+		name, payerExtra, invoiceExtra, invoiceCurrency, total, paymentExtra string
+		mismatch                                                             bool
 	}{
-		{"held payer with a mismatch", `,"ssn":"unsupported"`, "", "USD", "200", true},
-		{"held payer with matching totals", `,"ssn":"unsupported"`, "", "USD", "100", false},
-		{"held invoice with matching totals", "", `,"paid_to_date":"100"`, "USD", "100", false},
-		{"held invoice with a mismatch", "", `,"paid_to_date":"100"`, "USD", "200", true},
-		{"held invoice with a conflicting currency", "", `,"paid_to_date":"100"`, "EUR", "100", true},
+		{"held payer with a mismatch", `,"ssn":"unsupported"`, "", "USD", "200", "", true},
+		{"held payer with matching totals", `,"ssn":"unsupported"`, "", "USD", "100", "", false},
+		{"held invoice with matching totals", "", `,"paid_to_date":"100"`, "USD", "100", "", false},
+		{"held invoice with a mismatch", "", `,"paid_to_date":"100"`, "USD", "200", "", true},
+		{"held invoice with a conflicting currency", "", `,"paid_to_date":"100"`, "EUR", "100", "", true},
+		{"held payment with a mismatch", "", "", "USD", "200", `,"invoice":{"entity":"invoices","id":"i1"}`, true},
+		{"held payment with matching totals", "", "", "USD", "100", `,"invoice":{"entity":"invoices","id":"i1"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
@@ -1624,7 +1638,7 @@ func TestHeldDependenciesPreserveKnownPaymentTotals(t *testing.T) {
 					`{"id":"payer","display_name":"Grace","kind":"person"`+tc.payerExtra+`}`),
 				"matters":             jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
 				"invoices":            jsonl(fmt.Sprintf(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":%q%s}`, tc.invoiceCurrency, tc.invoiceExtra)),
-				"payments":            jsonl(fmt.Sprintf(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"payer"},"amount":{"minor_units":%q,"currency":"USD"}}`, tc.total)),
+				"payments":            jsonl(fmt.Sprintf(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"payer"},"amount":{"minor_units":%q,"currency":"USD"}%s}`, tc.total, tc.paymentExtra)),
 				"payment_allocations": jsonl(`{"id":"a1","payment":{"entity":"payments","id":"p1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}}`),
 			}}))
 			if hasFinding(preview, "reconciliation_mismatch", "payments", "p1") != tc.mismatch ||

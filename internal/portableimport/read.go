@@ -228,7 +228,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			// These records stay held, but their relationships
 			// are part of archive integrity.
 			switch entity.Entity {
-			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags":
+			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements":
 			default:
 				continue
 			}
@@ -249,6 +249,9 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	parsed.holdInconsistentDocumentVersions()
 	markDuplicateTrustReversals(parsed.open, parsed.held)
+	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
+		return parsedArchive{}, err
+	}
 	// A withheld field or another hold reason can mask a separate reference
 	// to a record that was never included in the archive.
 	for _, row := range parsed.held {
@@ -283,6 +286,45 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	return parsed, nil
 }
 
+func (p *parsedArchive) checkAllocationReversalCycles(ctx context.Context, lim limits) error {
+	// Reversals with an explicit target are held because this import slice
+	// cannot post them. Each allocation has at most one reversal target.
+	next := map[string]string{}
+	for _, row := range p.held {
+		if row.entity != "payment_allocations" {
+			continue
+		}
+		for _, dep := range row.deps {
+			if dep.entity == "payment_allocations" && dep.id != row.sourceID {
+				next[row.sourceID] = dep.id
+			}
+		}
+	}
+	for start := range next {
+		positions := map[string]int{}
+		var path []string
+		for id := start; next[id] != ""; id = next[id] {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if offset, seen := positions[id]; seen {
+				for _, member := range path[offset:] {
+					if err := p.addFinding(lim, Finding{Code: "invalid_dependency", Entity: "payment_allocations", SourceID: member}); err != nil {
+						return err
+					}
+				}
+				break
+			}
+			positions[id] = len(path)
+			path = append(path, id)
+		}
+		for _, id := range path {
+			delete(next, id)
+		}
+	}
+	return nil
+}
+
 func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim limits) error {
 	allocs := paymentAllocations{open: indexPaymentAllocations(p.open), held: indexPaymentAllocations(p.held)}
 	for _, row := range p.held {
@@ -295,7 +337,7 @@ func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim lim
 		switch row.entity {
 		case "payment_allocations", "invoice_lines", "trust_ledger":
 		case "payments":
-			if (row.holdCode != "withheld_required_reference" && row.holdCode != "dependency_held") || (!row.partial && row.amount == "") {
+			if !row.partial && row.amount == "" {
 				continue
 			}
 		default:
@@ -716,6 +758,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if slices.Contains(roles, "client") || presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
+	case "fee_agreements":
+		required["matter"] = "matters"
 	case "matters":
 		required["client"] = "contacts"
 	case "matter_parties":
@@ -741,6 +785,16 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if presentDocumentRef(fields["trust_entry"]) {
 			required["trust_entry"] = "trust_ledger"
+		}
+		var partial bool
+		if raw, supplied := fields["partial"]; !supplied || json.Unmarshal(raw, &partial) == nil {
+			row.partial = partial
+			if !partial {
+				var amount money
+				if _, err := decodeStrict(fields["amount"], &amount); err == nil {
+					row.amount, row.currency, _ = canonicalMoney(amount)
+				}
+			}
 		}
 	case "expenses":
 		required["matter"] = "matters"
@@ -1361,7 +1415,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFile(line)
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
-	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags":
+	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
