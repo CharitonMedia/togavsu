@@ -51,6 +51,8 @@ modules do not receive those events. Notification listing performs current
 authorization in keyset batches; a single record is read by ID and recipient.
 Native task creation uses the shared
 idempotency store; repeat submissions do not create another task or notice.
+Bulk acknowledgement applies the same current visibility rules as a single
+notice read, including matter-scoped notices that predate Pasu.
 Within the configured key retention period, a keyed bulk notice acknowledgement
 cannot acknowledge later arrivals on replay. Native creation and bulk reads
 store private, ID-only receipts so selective restore carries replay protection

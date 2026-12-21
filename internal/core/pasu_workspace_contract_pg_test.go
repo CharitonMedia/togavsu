@@ -14,6 +14,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
@@ -125,6 +126,77 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	got := d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+assigned, nil).json
 	if got["assignee_id"] != d.staffID || num(t, got, "version") != 2 {
 		t.Fatalf("forwarding changed the task: %v", got)
+	}
+}
+
+func TestPGPasuBulkAcknowledgementUsesCurrentMatterScope(t *testing.T) {
+	f := newFin(t, func(c *Config) { c.NoBackground = true })
+	matter, contact := f.matter("Synthetic notice matter", "pasu-bulk-notice@client.example", nil)
+	_, otherContact := f.matter("Synthetic different matter", "pasu-bulk-other@client.example", nil)
+	kit, who := testkit.EnrollUser(t, f.app.Identity, f.srv.URL, f.admin.kit(),
+		"Casey Notice", "pasu-bulk-notice@client.example", domain.ID(contact), domain.RoleClient)
+	recipient := wrapClient(kit)
+	send := func(title, matterID string) string {
+		t.Helper()
+		body := map[string]any{"user_id": who, "kind": "synthetic.legacy", "title": title, "link": "/"}
+		if matterID != "" {
+			body["matter_id"] = matterID
+		}
+		got := f.admin.must(http.StatusCreated, "POST", "/api/v1/notifications", body)
+		ids, ok := got.json["notification_ids"].([]any)
+		if !ok || len(ids) != 1 {
+			t.Fatalf("notification not filed: %s", got.body)
+		}
+		return ids[0].(string)
+	}
+	protected := send("Synthetic matter notice", matter)
+	ordinary := send("Synthetic firm notice", "")
+	recipient.must(http.StatusOK, "GET", "/api/v1/notifications/"+protected, nil)
+	switchContact := func(id string) {
+		t.Helper()
+		f.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+string(who), map[string]any{"linked_contact_id": id})
+	}
+	switchContact(otherContact)
+	recipient.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+protected, nil)
+	recipient.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+protected+"/read", nil)
+	bulk := func(key string) {
+		t.Helper()
+		r := recipient.do("POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", key)
+		if r.code != http.StatusNoContent || r.body != "" {
+			t.Fatalf("bulk acknowledgement: %d %s", r.code, r.body)
+		}
+	}
+	readAt := func(id string) int64 {
+		t.Helper()
+		var at int64
+		if err := f.app.Pool.QueryRow(`SELECT read_at FROM core.notifications WHERE id=$1`, id).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	const key = "synthetic-matter-scope"
+	bulk(key)
+	if readAt(protected) != 0 || readAt(ordinary) == 0 {
+		t.Fatal("bulk acknowledgement did not match the caller's current visibility")
+	}
+	var receipt string
+	if err := f.app.Pool.QueryRow(`SELECT response FROM core.core_idempotency
+		WHERE operation=$1 AND idem_key=$2`, pasuReadAllOperation, key).Scan(&receipt); err != nil {
+		t.Fatal(err)
+	}
+	var changed []pasuWriteReceipt
+	if err := json.Unmarshal([]byte(receipt), &changed); err != nil || len(changed) != 1 || changed[0].ID != domain.ID(ordinary) {
+		t.Fatalf("replay receipt did not name only the visible row: %v", err)
+	}
+	switchContact(contact)
+	recipient.must(http.StatusOK, "GET", "/api/v1/notifications/"+protected, nil)
+	bulk(key)
+	if readAt(protected) != 0 {
+		t.Fatal("restored access let a replay acknowledge a newly visible notice")
+	}
+	bulk("synthetic-matter-scope-fresh")
+	if readAt(protected) == 0 {
+		t.Fatal("a fresh acknowledgement could not read the now-visible notice")
 	}
 }
 

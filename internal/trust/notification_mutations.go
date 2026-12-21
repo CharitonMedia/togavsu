@@ -2,7 +2,8 @@ package trust
 
 import (
 	"context"
-	"encoding/json"
+	"slices"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
@@ -73,9 +74,8 @@ func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.
 	return out, err
 }
 
-// MarkAllRead acknowledges currently visible Pasu notices and preserves the
-// legacy behavior for other notification kinds. Each actual Pasu transition
-// is audited and appended once, atomically with the bulk write.
+// MarkAllRead acknowledges only the caller's currently visible notifications.
+// Each actual Pasu transition is audited and appended once in the same write.
 func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (int, error) {
 	ids, err := s.markAllReadIDs(ctx, who)
 	return len(ids), err
@@ -98,18 +98,8 @@ func (s *Service) markAllReadIDs(ctx context.Context, who domain.Principal) (ids
 }
 
 func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.Principal) ([]domain.ID, error) {
-	pasuIDs := []domain.ID{}
-	if s.PasuNoticesVisible != nil {
-		unread := false
-		visible, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread, pasuOnly: true})
-		if err != nil {
-			return nil, err
-		}
-		for _, n := range visible {
-			pasuIDs = append(pasuIDs, n.ID)
-		}
-	}
-	ids, err := json.Marshal(pasuIDs)
+	unread := false
+	visible, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread})
 	if err != nil {
 		return nil, err
 	}
@@ -117,22 +107,34 @@ func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.P
 		id   domain.ID
 		kind string
 	}
-	rows, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (changed, error) {
-		var c changed
-		err := row.Scan(&c.id, &c.kind)
-		return c, err
-	}, `UPDATE notifications SET read_at = $1, updated_at = $1
-			WHERE user_id = $2 AND read_at = 0 AND (kind <> $3 OR id::text IN (SELECT jsonb_array_elements_text($4::jsonb)))
-			RETURNING id, kind`, micro(s.now()), who.UserID, domain.PasuTaskNoticeKind, string(ids))
-	if err != nil {
-		return nil, err
-	}
-	idsChanged := make([]domain.ID, 0, len(rows))
-	for _, row := range rows {
-		idsChanged = append(idsChanged, row.id)
-		if row.kind == domain.PasuTaskNoticeKind {
-			if err := s.recordPasuNotificationChange(ctx, who, row.id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
-				return nil, err
+	at := micro(s.now())
+	idsChanged := make([]domain.ID, 0, len(visible))
+	// Only this authorized snapshot is updated. Bounded, bound-ID batches retain
+	// the owner and first-read predicates and require no database array operator.
+	for group := range slices.Chunk(visible, domain.APIMaxPageSize) {
+		args := make([]any, 0, 3+len(group))
+		args = append(args, at, at, who.UserID)
+		for _, n := range group {
+			args = append(args, n.ID)
+		}
+		keys := strings.TrimSuffix(strings.Repeat("?,", len(group)), ",")
+		query := db.Rebind(`UPDATE notifications SET read_at = ?, updated_at = ?
+			WHERE user_id = ? AND read_at = 0 AND id IN (`+keys+`)
+			RETURNING id, kind`, "postgres")
+		rows, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (changed, error) {
+			var c changed
+			err := row.Scan(&c.id, &c.kind)
+			return c, err
+		}, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			idsChanged = append(idsChanged, row.id)
+			if row.kind == domain.PasuTaskNoticeKind {
+				if err := s.recordPasuNotificationChange(ctx, who, row.id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -191,11 +192,10 @@ func (s *Service) UnreadCount(ctx context.Context, who domain.Principal) (int, e
 }
 
 type notificationSelection struct {
-	read     *bool
-	id       domain.ID
-	cursor   string
-	limit    *int // visible rows; nil means all matching rows
-	pasuOnly bool
+	read   *bool
+	id     domain.ID
+	cursor string
+	limit  *int // visible rows; nil means all matching rows
 }
 
 // ownNotification uses the primary key and recipient, without reading any other notices.
@@ -214,6 +214,9 @@ func (s *Service) ownNotification(ctx context.Context, who domain.Principal, id 
 }
 
 func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q notificationSelection) ([]Notification, error) {
+	// Visibility can consult settings, including the client matter access
+	// window. A notification mutation already holds its SQL connection.
+	ctx = db.SettingsReadInTx(ctx, s.db, audit.Tx(ctx, s.db))
 	// Scope, read state and cursor narrow the SQL first. Advance the raw keyset
 	// past hidden records without letting them count towards the visible limit.
 	batch := domain.APIPageSizeDefault
@@ -282,14 +285,13 @@ func (s *Service) notificationRows(ctx context.Context, user domain.ID, q notifi
 	if !q.id.IsZero() {
 		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+` WHERE id = $1 AND user_id = $2`, q.id, user)
 	}
-	where := ` WHERE user_id = $1 AND ($2::boolean IS NULL OR (read_at <> 0) = $2)
-		AND (NOT $3 OR kind = $4)`
+	where := ` WHERE user_id = $1 AND ($2::boolean IS NULL OR (read_at <> 0) = $2)`
 	if q.cursor == "" {
-		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` ORDER BY id DESC LIMIT $5`,
-			user, q.read, q.pasuOnly, domain.PasuTaskNoticeKind, batch)
+		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` ORDER BY id DESC LIMIT $3`,
+			user, q.read, batch)
 	}
-	return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` AND id < $5 ORDER BY id DESC LIMIT $6`,
-		user, q.read, q.pasuOnly, domain.PasuTaskNoticeKind, q.cursor, batch)
+	return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` AND id < $3 ORDER BY id DESC LIMIT $4`,
+		user, q.read, q.cursor, batch)
 }
 
 func scanNotification(row audit.RowScanner) (Notification, error) {
