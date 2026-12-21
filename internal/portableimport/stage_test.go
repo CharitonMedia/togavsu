@@ -514,8 +514,9 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		}
 		options.extra = map[string]string{renditionPath: documentBody}
 		preview = mustStage(t, NewStore(), buildArchive(t, options))
-		if !hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
-			t.Fatalf("excluded rendition bytes were accepted: %+v", preview.Findings)
+		if !hasFinding(preview, "unexpected_document_bytes", "file_renditions", "rend-1") ||
+			hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+			t.Fatalf("excluded rendition bytes were misclassified: %+v", preview.Findings)
 		}
 		options.exclusions = nil
 		options.extra = map[string]string{path: documentBody, renditionPath: documentBody + "x"}

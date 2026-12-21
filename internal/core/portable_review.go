@@ -1094,6 +1094,13 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "unexpected_document_bytes":
 			item.Problem = "The archive includes a rendition that should have been withheld."
 			item.FollowUp = "Check the source quarantine or exclusion before filing this copy."
+		case "unsupported_category":
+			switch finding.Entity {
+			case "documents", "modules", "other":
+				item.Stream = finding.Entity
+			}
+			item.Problem = "The source exporter omitted this requested category."
+			item.FollowUp = "Export it separately or add the missing records manually if needed."
 		case "source_offline":
 			item.Problem = "A requested contact source was unavailable when the archive was exported."
 			item.FollowUp = "Check that the source is available and export it again if those contacts are needed."

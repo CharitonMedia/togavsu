@@ -63,6 +63,7 @@ type parsedArchive struct {
 	open               map[string]*decoded
 	held               map[string]*decoded
 	findings           []Finding
+	manifestFindings   []Finding
 	moduleCount        int
 	tableCount         int
 	projectionBytes    int
@@ -1069,19 +1070,32 @@ func (p *parsedArchive) readManifest(ctx context.Context, member *zip.File, head
 
 func (p *parsedArchive) readManifestWarnings(raw json.RawMessage) {
 	var warnings []struct {
-		Code string `json:"code"`
+		Code   string `json:"code"`
+		Detail string `json:"detail"`
 	}
 	if json.Unmarshal(raw, &warnings) != nil {
 		return
 	}
 	seen := make(map[string]bool)
 	for _, warning := range warnings {
+		finding := Finding{Code: warning.Code, Entity: "contacts"}
 		switch warning.Code {
 		case "source_offline", "unavailable_identifier", "unavailable_contact_history":
-			if !seen[warning.Code] {
-				p.addFinding(Finding{Code: warning.Code, Entity: "contacts"})
-				seen[warning.Code] = true
+		case "unsupported_category":
+			switch warning.Detail {
+			case "documents", "modules", "other":
+				finding.Entity = warning.Detail
+			default:
+				continue
 			}
+		default:
+			continue
+		}
+		key := recordKey(finding.Entity, finding.Code)
+		if !seen[key] {
+			seen[key] = true
+			finding.Message = shapeMessage(finding.Code)
+			p.manifestFindings = append(p.manifestFindings, finding)
 		}
 	}
 }

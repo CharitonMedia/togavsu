@@ -131,10 +131,11 @@ func probeRequest() portableexport.ContactsRequest {
 func request(exportID string, contacts ...portableexport.Contact) portableexport.ContactsRequest {
 	return portableexport.ContactsRequest{
 		ExportID: exportID, ApplicationVersion: appVersion,
-		Source:    portableexport.SourceIdentity{System: sourceSystem, DatasetID: datasetID},
-		CreatedAt: time.Date(2026, 12, 18, 4, 15, 0, 0, time.UTC),
-		Gaps:      []portableexport.CoverageCode{portableexport.CoverageSourceOffline},
-		Contacts:  contacts,
+		Source:     portableexport.SourceIdentity{System: sourceSystem, DatasetID: datasetID},
+		CreatedAt:  time.Date(2026, 12, 18, 4, 15, 0, 0, time.UTC),
+		Categories: []string{"contacts", "documents", "modules"},
+		Gaps:       []portableexport.CoverageCode{portableexport.CoverageSourceOffline},
+		Contacts:   contacts,
 	}
 }
 
@@ -251,8 +252,18 @@ func assertReadyPreview(t *testing.T, preview portableimport.Preview, dispositio
 	if preview.ExportID != exportID || preview.ClaimedSourceSystem != sourceSystem || preview.ClaimedSourceDatasetID != datasetID {
 		t.Fatalf("identity export %s system %s dataset %s", preview.ExportID, preview.ClaimedSourceSystem, preview.ClaimedSourceDatasetID)
 	}
-	if preview.Completeness != "partial" || preview.DeclarationCheck != "passed" || preview.RecordShapeCheck != "passed" || preview.SchemaKeywords != "not_applied" || preview.ReviewBlocked || len(preview.Findings) != 0 {
+	if preview.Completeness != "partial" || preview.DeclarationCheck != "passed" || preview.RecordShapeCheck != "passed" || preview.SchemaKeywords != "not_applied" || preview.ReviewBlocked {
 		t.Fatalf("flags completeness %s declaration %s shape %s keywords %s blocked %v findings %#v", preview.Completeness, preview.DeclarationCheck, preview.RecordShapeCheck, preview.SchemaKeywords, preview.ReviewBlocked, preview.Findings)
+	}
+	want := map[string]string{"contacts": "source_offline", "documents": "unsupported_category", "modules": "unsupported_category"}
+	for _, finding := range preview.Findings {
+		if code, ok := want[finding.Entity]; !ok || code != finding.Code {
+			t.Fatalf("unexpected anomaly %+v", finding)
+		}
+		delete(want, finding.Entity)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing coverage anomalies %v", want)
 	}
 	if preview.IgnoredTabularViews != 1 || preview.ExcludedModuleMembers != 0 {
 		t.Fatalf("views %d modules %d", preview.IgnoredTabularViews, preview.ExcludedModuleMembers)

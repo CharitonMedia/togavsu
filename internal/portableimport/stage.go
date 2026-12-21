@@ -314,7 +314,7 @@ func appendFindings(existing []Finding, limit int, added ...Finding) []Finding {
 }
 
 func publicPreview(in parsedArchive, records map[string]storedRecord, readyDisposition string) Preview {
-	findings := make([]Finding, 0, len(in.findings)+len(in.held))
+	findings := make([]Finding, 0, len(in.findings)+len(in.held)+len(in.manifestFindings))
 	for _, finding := range in.findings {
 		if row := knownDependency(finding.Entity, finding.SourceID, in.open, in.held); row != nil {
 			finding.SourceRow = row.sourceRow
@@ -332,6 +332,12 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 			findings = append(findings, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, SourceRow: row.sourceRow, MissingDocumentBytes: row.holdCode == "missing_dependency" && row.missingDocumentBytes, Message: shapeMessage(row.holdCode)})
 		}
 	}
+	shape := recordShapePassed
+	blocked := len(findings) > 0
+	if blocked {
+		shape = recordShapeFindings
+	}
+	findings = append(findings, in.manifestFindings...)
 	sort.Slice(staged, func(i, j int) bool { return lessIdentity(staged[i].Identity, staged[j].Identity) })
 	sort.Slice(findings, func(i, j int) bool {
 		if findings[i].Code != findings[j].Code {
@@ -345,10 +351,6 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 		}
 		return findings[i].Message < findings[j].Message
 	})
-	shape := recordShapePassed
-	if len(findings) > 0 {
-		shape = recordShapeFindings
-	}
 	preview := Preview{
 		ClaimedSourceSystem: in.system, ClaimedSourceDatasetID: in.dataset,
 		SourceBinding: sourceBindingUnverified, ExportID: in.exportID, Completeness: in.completeness,
@@ -356,7 +358,7 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 		Coverage: append([]EntityCoverage(nil), in.coverage...), Records: staged, Findings: findings,
 		ExcludedModuleMembers: in.moduleCount, IgnoredTabularViews: in.tableCount,
 		ContentDigest: digestRecords(records), DomainWrites: int(0), CommitAllowed: false,
-		ReviewBlocked: len(findings) > 0, Authorization: authorizationNotEvaluated,
+		ReviewBlocked: blocked, Authorization: authorizationNotEvaluated,
 	}
 	if preview.Coverage == nil {
 		preview.Coverage = []EntityCoverage{}
@@ -384,6 +386,16 @@ func publicRecord(row *decoded, disposition string, exportIDs []string) StagedRe
 
 func shapeMessage(code string) string {
 	switch code {
+	case "source_offline":
+		return "a requested contact source was unavailable"
+	case "unavailable_identifier":
+		return "a contact identifier could not be exported"
+	case "unavailable_contact_history":
+		return "some contact history could not be exported"
+	case "unsupported_category":
+		return "the exporter omitted a requested category"
+	case "unexpected_document_bytes":
+		return "the archive includes a rendition marked for exclusion"
 	case "malformed_record":
 		return "record does not match the staged shape"
 	case "unsupported_field":
