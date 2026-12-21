@@ -320,6 +320,7 @@ class Stage1InventoryTest(unittest.TestCase):
         self.assertEqual(
             delta_ids,
             {
+                "custom-module-write-outcome",
                 "portable-contacts-zip",
                 "lawlab-second-round-search-mail",
                 "merge-matter-both-matters",

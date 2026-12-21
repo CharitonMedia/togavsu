@@ -24347,7 +24347,7 @@
       "post": {
         "operationId": "bulkCustomFieldValue",
         "summary": "Write custom field values in one batch",
-        "description": "Each item names a record. A bearer token needs the write scope for each item's record type, not all four. time_entry and expense items follow putTimeEntryCustomFields and putExpenseCustomFields, including the time replacement domain; matter and contact items stay on the core. Every item is authorized and routed before any write. When a module holds the time domain, the core writes no time_entry or expense values, and if that module is unavailable the whole batch is rejected, core items included. One inaccessible matter rejects the batch with not_found and writes nothing.",
+        "description": "Each item names a record. A bearer token needs the write scope for each item's record type, not all four. time_entry and expense items follow putTimeEntryCustomFields and putExpenseCustomFields, including the time replacement domain; matter and contact items stay on the core. Every item is authorized and routed before any write. When a module holds the time domain, the core writes no time_entry or expense values. If the module is unavailable during validation, the batch is rejected before writing. One inaccessible matter rejects the batch with not_found and writes nothing. If a module write may have succeeded, the batch returns conflict. Reusing its idempotency key does not send the module writes again.",
         "tags": [
           "Custom fields"
         ],
@@ -24507,7 +24507,8 @@
         ],
         "x-togavsu-error-codes": [
           "batch_rejected",
-          "not_found"
+          "not_found",
+          "conflict"
         ],
         "requestBody": {
           "required": true,

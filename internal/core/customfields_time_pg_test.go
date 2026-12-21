@@ -224,8 +224,16 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		t.Fatalf("a refused batch wrote the core item: %v", roomValue())
 	}
 
-	if r := bulk(item("matter", open, room, "4D"), item("time_entry", cut, phase, "z")); r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "complete response") {
-		t.Fatalf("truncated module response: %d %s", r.code, r.body)
+	beforeCut := len(mod.writes())
+	cutBatch := map[string]any{"items": []map[string]any{item("matter", open, room, "4D"), item("time_entry", cut, phase, "z")}}
+	for range 2 {
+		r := x.staff.do("POST", "/api/v1/custom-field-values:bulk", cutBatch, "Idempotency-Key", "module-reply-cut")
+		if r.code != http.StatusConflict || !strings.Contains(r.body, "may have saved") {
+			t.Fatalf("truncated module response: %d %s", r.code, r.body)
+		}
+	}
+	if count := len(mod.writes()); count != beforeCut+1 {
+		t.Fatalf("module write ran %d times across the original and retry", count-beforeCut)
 	}
 	if roomValue() != "2B" {
 		t.Fatalf("a truncated module response left the core item visible: %v", roomValue())

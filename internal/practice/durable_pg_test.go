@@ -558,6 +558,56 @@ func TestJoinedCommitRecoveryReloadsCommittedEdit(t *testing.T) {
 	}
 }
 
+func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matter, err := store.InsertMatter(ctx, domain.Matter{Meta: domain.Meta{ID: tid(91)}, Name: "Synthetic matter", Status: StatusOpen}, func([]string) (string, error) {
+		return "TEST-91", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	party := domain.MatterParty{Meta: domain.Meta{ID: tid(92)}, MatterID: matter.ID, ContactID: tid(93), Role: "client"}
+	if err := store.InsertContact(ctx, domain.Contact{Meta: domain.Meta{ID: party.ContactID}, Kind: KindPerson, FullName: "Synthetic client"}); err != nil {
+		t.Fatal(err)
+	}
+	rollback := errors.New("roll back synthetic grant")
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		if err := store.InsertParty(txCtx, party); err != nil {
+			return err
+		}
+		store.wmu.Lock()
+		err := store.recoverCommit(ctx, false, nil, "")
+		store.wmu.Unlock()
+		if err != nil {
+			return err
+		}
+		inside, err := store.clientMatterAccess(txCtx, party.ContactID, matter.ID, 30, time.Now())
+		if err != nil || !inside[matter.ID] {
+			t.Fatalf("joined transaction could not see its client grant: %v, %v", inside, err)
+		}
+		outside, err := store.clientMatterAccess(ctx, party.ContactID, "", 30, time.Now())
+		if err != nil || outside[matter.ID] {
+			t.Fatalf("open grant was visible outside the transaction: %v, %v", outside, err)
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	if err := store.InsertParty(ctx, party); err != nil {
+		t.Fatal(err)
+	}
+	committed, err := store.clientMatterAccess(ctx, party.ContactID, matter.ID, 30, time.Now())
+	if err != nil || !committed[matter.ID] {
+		t.Fatalf("committed grant was not visible: %v, %v", committed, err)
+	}
+}
+
 func TestCommitRecoverySkipsResolvedPendingWrite(t *testing.T) {
 	ctx := context.Background()
 	pool := requirePG(t)

@@ -207,6 +207,11 @@ func (s *Service) clientMatter(ctx context.Context, p domain.Principal, matterID
 	if err != nil || user.ContactID.IsZero() {
 		return false
 	}
+	if d, ok := s.db.(*Durable); ok {
+		days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
+		visible, err := d.clientMatterAccess(ctx, user.ContactID, matterID, days, s.clock())
+		return err == nil && visible[matterID]
+	}
 	for _, party := range s.db.Parties(matterID, user.ContactID) {
 		if party.Role == "client" {
 			return s.clientAccessOpen(ctx, matterID)
@@ -258,6 +263,13 @@ func (s *Service) batchViewFor(ctx context.Context, p domain.Principal) (*batchV
 	}
 	b := &batchView{user: p.UserID, client: map[domain.ID]bool{}}
 	if user, err := s.db.User(ctx, p.UserID); err == nil && !user.ContactID.IsZero() {
+		if d, ok := s.db.(*Durable); ok {
+			days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
+			if visible, err := d.clientMatterAccess(ctx, user.ContactID, "", days, s.clock()); err == nil {
+				b.client = visible
+			}
+			return b, true
+		}
 		for _, party := range s.db.Parties(domain.ID(""), user.ContactID) {
 			if party.Role != "client" {
 				continue

@@ -161,6 +161,34 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	return nil
 }
 
+// clientMatterAccess reads party grants and matter status in the same
+// PostgreSQL statement. Shared Memory can contain changes awaiting an outer
+// transaction's commit. Only that transaction may use those grants.
+func (d *Durable) clientMatterAccess(ctx context.Context, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]bool, error) {
+	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT DISTINCT matter.id, matter.body::jsonb->>'Status', matter.body::jsonb->>'ClosedOn'
+		FROM practice_records party
+		JOIN practice_records matter ON matter.kind = 'matter' AND matter.id = party.body::jsonb->>'MatterID'
+		WHERE party.kind = 'party' AND party.body::jsonb->>'Role' = 'client'
+		  AND party.body::jsonb->>'ContactID' = $1 AND ($2 = '' OR matter.id = $2)`, contact, matter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	visible := make(map[domain.ID]bool)
+	for rows.Next() {
+		var id domain.ID
+		var status, closedOn string
+		if err := rows.Scan(&id, &status, &closedOn); err != nil {
+			return nil, err
+		}
+		visible[id] = domain.ClientAccessActive(status, closedOn, days, now)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return visible, nil
+}
+
 func appendOnlyRecord(kind string) bool {
 	switch kind {
 	case "audit", "event", "close":

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -81,9 +82,25 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	out, err := a.Practice.Idempotent(r.Context(), p, r.Header.Get("Idempotency-Key"), "bulk_custom_field_values", body, func() (any, error) {
+	const op = "bulk_custom_field_values"
+	key := r.Header.Get("Idempotency-Key")
+	out, err := a.Practice.Idempotent(r.Context(), p, key, op, body, func() (any, error) {
+		for _, item := range body.Items {
+			if replaced != "" && (item.RecordType == practice.RecordTimeEntry || item.RecordType == practice.RecordExpense) {
+				raw, err := json.Marshal(body)
+				if err != nil {
+					return nil, err
+				}
+				return a.reserveCustomModuleBatch(r.Context(), p, key, raw, func() (any, error) {
+					return a.writeCustomBatch(r, p, body.Items, replaced)
+				})
+			}
+		}
 		return a.writeCustomBatch(r, p, body.Items, replaced)
 	})
+	if errors.Is(err, errCustomModuleOutcome) {
+		err = domain.Conflict(errCustomModuleOutcome.Error())
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -91,6 +108,51 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_, _ = w.Write(out)
+}
+
+var errCustomModuleOutcome = errors.New("A module may have saved values. Check the affected records before submitting another batch.")
+
+func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, key string, body []byte, write func() (any, error)) (any, error) {
+	if key == "" {
+		return write()
+	}
+	const op = "bulk_custom_field_values_module"
+	// Commit a receipt before the first module request. Losing the response,
+	// the core transaction, or this process must never send the batch again.
+	receipt, replay, err := a.idempotentTx(ctx, p, op, key, body, func(context.Context) (idemResult, error) {
+		return idemResult{Status: http.StatusConflict, Body: nil}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if replay {
+		if receipt.Status == http.StatusCreated {
+			return receipt.Body, nil
+		}
+		return nil, errCustomModuleOutcome
+	}
+	out, err := write()
+	after := context.WithoutCancel(ctx)
+	if err != nil {
+		if !errors.Is(err, errCustomModuleOutcome) {
+			if _, releaseErr := a.Pool.ExecContext(after, `DELETE FROM core_idempotency
+				WHERE actor=$1 AND operation=$2 AND idem_key=$3 AND request_hash=$4 AND status=$5`,
+				idempotencyActor(p), op, key, idemHash(body), http.StatusConflict); releaseErr != nil {
+				log.Printf("custom fields: could not release module batch receipt: %v", releaseErr)
+			}
+		}
+		return nil, err
+	}
+	response, err := json.Marshal(out)
+	if err != nil {
+		return nil, errCustomModuleOutcome
+	}
+	if _, err := a.Pool.ExecContext(after, `UPDATE core_idempotency SET status=$1,response=$2
+		WHERE actor=$3 AND operation=$4 AND idem_key=$5 AND request_hash=$6 AND status=$7`,
+		http.StatusCreated, string(response), idempotencyActor(p), op, key, idemHash(body), http.StatusConflict); err != nil {
+		log.Printf("custom fields: could not store module batch result: %v", err)
+	}
+	return out, nil
 }
 
 func rejected(i int, err error) error {
@@ -153,17 +215,26 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		}
 	}
 	var before func(context.Context) error
+	var moduleWrote bool
 	if len(forward) != 0 {
 		before = func(context.Context) error {
 			for _, i := range forward {
-				if err := a.forwardCustom(r, replaced, items[i], len(core) != 0); err != nil {
+				itemKey := ""
+				if key := r.Header.Get("Idempotency-Key"); key != "" {
+					itemKey = idemHash([]byte("bulk_custom_field_values/" + idempotencyActor(p) + "/" + strconv.Itoa(i) + "/" + key))
+				}
+				if err := a.forwardCustom(r, replaced, items[i], itemKey, len(core) != 0); err != nil {
 					return rejected(i, err)
 				}
+				moduleWrote = true
 			}
 			return nil
 		}
 	}
 	if err := a.Practice.SetRecordsCustomWithForwarding(ctx, p, core, before); err != nil {
+		if moduleWrote {
+			return nil, errCustomModuleOutcome
+		}
 		return nil, err
 	}
 	return map[string]any{"updated": len(items)}, nil
@@ -180,7 +251,7 @@ func forwardPath(it customBulkItem) string {
 
 // callCustomReplacement goes through the core's gates with the caller's
 // credentials and requires the replacement selected for this batch.
-func (a *App) callCustomReplacement(r *http.Request, module, method, path string, body []byte) (*httptest.ResponseRecorder, error) {
+func (a *App) callCustomReplacement(r *http.Request, module, method, path, key string, body []byte) (*httptest.ResponseRecorder, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
@@ -202,6 +273,12 @@ func (a *App) callCustomReplacement(r *http.Request, module, method, path string
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+		// Modules may not implement key replay. The proxy must not
+		// automatically resend a PUT after a connection error.
+		req.GetBody = nil
+	}
 	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
 	a.serveModule(rec, req)
 	if rec.aborted || rec.over {
@@ -214,7 +291,7 @@ func (a *App) callCustomReplacement(r *http.Request, module, method, path string
 // (getTimeEntry or getExpense) and writes nothing. A missing record is not_found; a
 // module that cannot answer rejects the batch.
 func (a *App) resolveForwarded(r *http.Request, module string, it customBulkItem) error {
-	rec, err := a.callCustomReplacement(r, module, http.MethodGet, forwardPath(it), nil)
+	rec, err := a.callCustomReplacement(r, module, http.MethodGet, forwardPath(it), "", nil)
 	if err != nil {
 		return err
 	}
@@ -228,7 +305,7 @@ func (a *App) resolveForwarded(r *http.Request, module string, it customBulkItem
 }
 
 // forwardCustom sends one time_entry or expense item to the module that replaces time.
-func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, reserved bool) error {
+func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, key string, reserved bool) error {
 	if reserved {
 		ctx, cancel := context.WithTimeout(r.Context(), a.settingSeconds(r.Context(), "modules.custom_field_write_seconds"))
 		defer cancel()
@@ -238,9 +315,12 @@ func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, r
 	if err != nil {
 		return err
 	}
-	rec, err := a.callCustomReplacement(r, module, http.MethodPut, forwardPath(it)+"/custom-fields", raw)
-	if err != nil {
+	if err := r.Context().Err(); err != nil {
 		return err
+	}
+	rec, err := a.callCustomReplacement(r, module, http.MethodPut, forwardPath(it)+"/custom-fields", key, raw)
+	if err != nil || rec.Code >= http.StatusInternalServerError {
+		return errCustomModuleOutcome
 	}
 	if rec.Code == http.StatusNotFound {
 		return domain.NotFound(it.RecordType)
