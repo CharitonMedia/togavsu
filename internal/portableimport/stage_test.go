@@ -1550,21 +1550,27 @@ func TestWithheldPaymentReferencesPreserveKnownMismatch(t *testing.T) {
 
 func TestWithheldAllocationPaymentIdentityDoesNotBlockOtherPayments(t *testing.T) {
 	for _, tc := range []struct {
-		name, paymentRef string
-		mismatch         bool
+		name, paymentRef, extra, invoiceCurrency string
+		paymentMismatch, allocationMismatch      bool
 	}{
-		{"explicitly withheld", `{"entity":"payments","withheld":true,"reason":"outside_scope"}`, false},
-		{"missing identity", `{"entity":"payments"}`, true},
+		{"explicitly withheld", `{"entity":"payments","withheld":true,"reason":"outside_scope"}`, "", "USD", false, false},
+		{"missing identity", `{"entity":"payments"}`, "", "USD", true, false},
+		{"withheld alongside an unsupported field", `{"entity":"payments","withheld":true,"reason":"outside_scope"}`, `,"reversal_of":{"entity":"payment_allocations","id":"a0"}`, "USD", false, false},
+		{"withheld with a known currency mismatch", `{"entity":"payments","withheld":true,"reason":"outside_scope"}`, "", "EUR", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-				"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
-				"matters":             jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
-				"invoices":            jsonl(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":"USD"}`),
-				"payments":            jsonl(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"partial":true}`),
-				"payment_allocations": jsonl(`{"id":"a1","payment":` + tc.paymentRef + `,"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}}`),
+				"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+				"matters":  jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+				"invoices": jsonl(fmt.Sprintf(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":%q}`, tc.invoiceCurrency)),
+				"payments": jsonl(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"partial":true}`),
+				"payment_allocations": jsonl(
+					`{"id":"a0","payment":{"entity":"payments","withheld":true,"reason":"outside_scope"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"},"amount":{"minor_units":"100","currency":"USD"}}`,
+					`{"id":"a1","payment":`+tc.paymentRef+`,"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}`+tc.extra+`}`,
+				),
 			}}))
-			if hasFinding(preview, "reconciliation_mismatch", "payments", "p1") != tc.mismatch {
+			if hasFinding(preview, "reconciliation_mismatch", "payments", "p1") != tc.paymentMismatch ||
+				hasFinding(preview, "reconciliation_mismatch", "payment_allocations", "a1") != tc.allocationMismatch {
 				t.Fatalf("unexpected findings for payment with separate allocation: %+v", preview.Findings)
 			}
 		})

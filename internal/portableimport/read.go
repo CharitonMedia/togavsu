@@ -85,10 +85,12 @@ type decoded struct {
 	canonicalDoc       bool
 	quarantined        bool
 	paymentID          string
+	paymentRefWithheld bool
 	invoiceID          string
 	accountID          string
 	clientID           string
 	trustReversal      bool
+	duplicateReversal  bool
 	currency           string
 	amount             string
 	partial            bool
@@ -246,6 +248,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		return parsedArchive{}, err
 	}
 	parsed.holdInconsistentDocumentVersions()
+	markDuplicateTrustReversals(parsed.open, parsed.held)
 	// A withheld field or another hold reason can mask a separate reference
 	// to a record that was never included in the archive.
 	for _, row := range parsed.held {
@@ -266,7 +269,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	if err := settle(ctx, parsed.open, parsed.held); err != nil {
 		return parsedArchive{}, err
 	}
-	if err := parsed.checkWithheldPaymentTotals(ctx, lim); err != nil {
+	if err := parsed.checkHeldFinancialIntegrity(ctx, lim); err != nil {
 		return parsedArchive{}, err
 	}
 	finishOpen(parsed.open)
@@ -280,11 +283,19 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	return parsed, nil
 }
 
-func (p *parsedArchive) checkWithheldPaymentTotals(ctx context.Context, lim limits) error {
+func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim limits) error {
 	allocs := paymentAllocations{open: indexPaymentAllocations(p.open), held: indexPaymentAllocations(p.held)}
 	for _, row := range p.held {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if row.entity == "payment_allocations" && row.holdCode != "reconciliation_mismatch" {
+			currency := knownInvoiceCurrency(row.invoiceID, p.open, p.held)
+			if conflictingKnownIDs(currency, row.currency) {
+				if err := p.addFinding(lim, Finding{Code: "reconciliation_mismatch", Entity: row.entity, SourceID: row.sourceID}); err != nil {
+					return err
+				}
+			}
 		}
 		if row.entity != "payments" || row.holdCode != "withheld_required_reference" || (!row.partial && row.amount == "") {
 			continue
@@ -832,6 +843,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			}
 			_, deps, code, _, _ = requiredRef(value, entity)
 		}
+		if row.entity == "payment_allocations" && name == "payment" {
+			row.paymentRefWithheld = code == "withheld_required_reference"
+		}
 		row.deps = append(row.deps, deps...)
 		if row.entity == "trust_ledger" && len(deps) != 0 {
 			switch name {
@@ -1001,7 +1015,7 @@ func indexPaymentAllocations(rows map[string]*decoded) map[string]*allocBucket {
 			continue
 		}
 		// A validated withheld payment identity cannot be assigned to a known payment.
-		if row.paymentID == "" && row.holdCode == "withheld_required_reference" {
+		if row.paymentRefWithheld {
 			continue
 		}
 		grouped[row.paymentID] = append(grouped[row.paymentID], row)
@@ -1087,8 +1101,32 @@ func dependencyReason(_ context.Context, row *decoded, open, held map[string]*de
 	return reason
 }
 
+func markDuplicateTrustReversals(groups ...map[string]*decoded) {
+	first := map[string]*decoded{}
+	for _, group := range groups {
+		for _, row := range group {
+			if !row.trustReversal {
+				continue
+			}
+			for _, dep := range row.deps {
+				if dep.entity != "trust_ledger" {
+					continue
+				}
+				if previous := first[dep.id]; previous != nil {
+					previous.duplicateReversal, row.duplicateReversal = true, true
+				} else {
+					first[dep.id] = row
+				}
+			}
+		}
+	}
+}
+
 func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) bool {
 	if row.entity == "trust_ledger" {
+		if row.duplicateReversal {
+			return true
+		}
 		for _, dep := range row.deps {
 			if dep.entity != "trust_ledger" {
 				continue
@@ -1219,17 +1257,23 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 func allocationCurrencyMismatch(ctx context.Context, payment *decoded, open, held map[string]*decoded, allocs []*decoded) bool {
 	noteAllocations(ctx, allocs)
 	for _, alloc := range allocs {
-		key := recordKey("invoices", alloc.invoiceID)
-		invoice := open[key]
-		if invoice == nil {
-			invoice = held[key]
+		currency := knownInvoiceCurrency(alloc.invoiceID, open, held)
+		if conflictingKnownIDs(currency, alloc.currency) || conflictingKnownIDs(currency, payment.currency) {
+			return true
 		}
-		if invoice == nil || invoice.currency == "" || invoice.currency == alloc.currency && (payment.currency == "" || payment.currency == invoice.currency) {
-			continue
-		}
-		return true
 	}
 	return false
+}
+
+func knownInvoiceCurrency(id string, open, held map[string]*decoded) string {
+	key := recordKey("invoices", id)
+	if invoice := open[key]; invoice != nil {
+		return invoice.currency
+	}
+	if invoice := held[key]; invoice != nil {
+		return invoice.currency
+	}
+	return ""
 }
 
 func spansMatters(row *decoded, open, held map[string]*decoded, groups ...[]*decoded) bool {
@@ -1600,6 +1644,7 @@ func decodeAllocation(line []byte) (*decoded, error) {
 		return body, err
 	}
 	body.paymentID = payment.ID
+	body.paymentRefWithheld = payment.Withheld
 	body.invoiceID = invoice.ID
 	body.amount = amount
 	body.currency = currency
@@ -1618,6 +1663,10 @@ func withHeldAllocationRefs(held *decoded, line []byte) *decoded {
 	if err == nil {
 		held.paymentID = canonicalReferenceID(fields["payment"], "payments")
 		held.invoiceID = canonicalReferenceID(fields["invoice"], "invoices")
+		var amount money
+		if _, err := decodeStrict(fields["amount"], &amount); err == nil {
+			_, held.currency, _ = canonicalMoney(amount)
+		}
 	}
 	return held
 }

@@ -356,6 +356,11 @@ func TestInvalidTrustReversalBlocksContactApproval(t *testing.T) {
 		entries []string
 	}{
 		{"self reversal", []string{entry}},
+		{"two reversals of the same deposit", []string{
+			first,
+			strings.Replace(first, `"id":"entry-1"`, `"id":"entry-3"`, 1),
+			strings.Replace(otherAccountDeposit, "trust-2", "trust-1", 1),
+		}},
 		{"two reversals", []string{first, second}},
 		{"reversal linked back by transfer", []string{first, strings.Replace(second, `"kind":"reversal"`, `"kind":"transfer"`, 1)}},
 		{"reversal names an entry on a different account", []string{first, otherAccountDeposit}},
