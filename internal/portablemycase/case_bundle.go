@@ -20,11 +20,7 @@ const (
 	caseFoldersMember   = "togavsu-case-folders.csv"
 	myCaseBundleMembers = 1 << 16
 	maxNativeCaseID     = 1<<8 - 1 // Maximum case ID length in bytes.
-	// maxCaseCSVRecord bounds one logical CSV record, including embedded
-	// newlines inside a quoted field, before encoding/csv allocates fields.
-	// It matches the repository's fixed 1 MiB record ceiling.
-	maxCaseCSVRecord = 1 << 20
-	maxCaseCSVFields = 1 << 8
+
 )
 
 // CaseDocument is an original from one exported case folder. RelativePath is
@@ -39,6 +35,8 @@ type CaseRow struct {
 	ID           string
 	Title        string
 	PracticeArea string
+	// BillingType is nil when the export has no Billing Type column.
+	BillingType *string
 	// OpenDate is the native Open Date cell, kept only when the cell already
 	// is the YYYY-MM-DD date the normal matter input accepts.
 	OpenDate string
@@ -217,58 +215,10 @@ func validNativeCaseID(id string) bool {
 		utf8.ValidString(id) && !strings.ContainsFunc(id, unicode.IsControl)
 }
 
-// checkCaseCSVRecords bounds each logical CSV record before encoding/csv can
-// allocate a field or field slice from an unbounded record. It tracks quoted
-// fields so a valid embedded newline remains part of the same record.
 func checkCaseCSVRecords(ctx context.Context, body []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	body = bytes.TrimPrefix(body, []byte("\ufeff"))
-	var recordBytes, separators int
-	var quoted, closingQuote bool
-	atFieldStart := true
-	for i, c := range body {
-		const cancellationInterval = 1 << 12
-		if i&(cancellationInterval-1) == int(0) {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
-		recordBytes++
-		if recordBytes > maxCaseCSVRecord {
-			return errors.New("MyCase CSV record exceeds size limit")
-		}
-		if quoted {
-			if c == '"' {
-				closingQuote = !closingQuote
-			} else if closingQuote {
-				quoted = false
-				closingQuote = false
-			} else {
-				continue
-			}
-		}
-		switch c {
-		case '"':
-			if atFieldStart {
-				quoted = true
-				atFieldStart = false
-			}
-		case ',':
-			separators++
-			if separators >= maxCaseCSVFields {
-				return errors.New("MyCase CSV record exceeds column limit")
-			}
-			atFieldStart = true
-		case '\n':
-			recordBytes, separators = int(0), int(0)
-			atFieldStart = true
-		default:
-			atFieldStart = false
-		}
-	}
-	return ctx.Err()
+	reader := &csvRecordReader{ctx: ctx, input: bytes.NewReader(bytes.TrimPrefix(body, []byte(utf8BOM)))}
+	_, err := io.Copy(io.Discard, reader)
+	return err
 }
 
 func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
@@ -292,11 +242,13 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 	openDateCol := slices.Index(headers, "Open Date")
 	closedCol := slices.Index(headers, "Case Closed")
 	closedDateCol := slices.Index(headers, "Closed Date")
+	billingCol := slices.Index(headers, "Billing Type")
 	if (titleCol >= int(0) && slices.Contains(headers[titleCol+1:], "Case/Matter Name")) ||
 		(areaCol >= int(0) && slices.Contains(headers[areaCol+1:], "Practice Area")) ||
 		(openDateCol >= int(0) && slices.Contains(headers[openDateCol+1:], "Open Date")) ||
 		(closedCol >= int(0) && slices.Contains(headers[closedCol+1:], "Case Closed")) ||
-		(closedDateCol >= int(0) && slices.Contains(headers[closedDateCol+1:], "Closed Date")) {
+		(closedDateCol >= int(0) && slices.Contains(headers[closedDateCol+1:], "Closed Date")) ||
+		(billingCol >= int(0) && slices.Contains(headers[billingCol+1:], "Billing Type")) {
 		return nil, errors.New("cases.csv repeats a matter column")
 	}
 	var out []CaseRow
@@ -325,6 +277,10 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 		}
 		if areaCol >= int(0) {
 			c.PracticeArea = strings.TrimSpace(row[areaCol])
+		}
+		if billingCol >= int(0) {
+			cell := strings.TrimSpace(row[billingCol])
+			c.BillingType = &cell
 		}
 		if openDateCol >= int(0) {
 			// The Open Date header is verified but the value encoding is not.

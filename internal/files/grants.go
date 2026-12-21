@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -368,11 +369,15 @@ func batchOf(ctx context.Context) *batch {
 // (the core's Idempotency-Key transaction for createPleading). Files created with the
 // returned context hold their after-commit work, Doc Tender's version callback, until
 // finish(nil), and finish(err) drops the bytes they stored instead, as bulkFile does
-// for its batch. Call finish once, after the enclosing transaction commits or fails.
+// for its batch. If commit returns an error, finish keeps the bytes because
+// the database may have committed. Call finish once after the transaction ends.
 func AfterCommit(ctx context.Context) (context.Context, func(err error)) {
 	b := &batch{}
 	after := ctx
 	return context.WithValue(ctx, batchKey{}, b), func(err error) {
+		if audit.CommitOutcomeUnknown(err) {
+			return
+		}
 		run := b.commit
 		if err != nil {
 			run = b.rollback
@@ -424,8 +429,10 @@ func (s *Service) PublishBatch(ctx context.Context, p domain.Principal, items []
 		return nil
 	})
 	if err != nil {
-		for _, f := range b.rollback {
-			f(after)
+		if !audit.CommitOutcomeUnknown(err) {
+			for _, f := range b.rollback {
+				f(after)
+			}
 		}
 		return nil, err
 	}

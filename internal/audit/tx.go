@@ -3,7 +3,20 @@ package audit
 import (
 	"context"
 	"database/sql"
+	"errors"
 )
+
+type commitError struct{ cause error }
+
+func (e *commitError) Error() string { return e.cause.Error() }
+func (e *commitError) Unwrap() error { return e.cause }
+
+// CommitOutcomeUnknown reports that a commit was attempted but returned an
+// error. Callers cannot safely infer rollback from that result alone.
+func CommitOutcomeUnknown(err error) bool {
+	var failure *commitError
+	return errors.As(err, &failure)
+}
 
 // Querier is the part of *sql.DB and *sql.Tx that stores use.
 type Querier interface {
@@ -60,7 +73,10 @@ func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return &commitError{cause: err}
+	}
+	return nil
 }
 
 // OnFinish registers f to run once the WithTx transaction tx has committed or rolled

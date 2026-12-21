@@ -1170,7 +1170,16 @@ func sumCounted(rows []*row, item *target, rep *report) (domain.Cents, bool, []s
 			ordered = append(ordered, effect)
 		}
 	}
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i].sourceID < ordered[j].sourceID })
+	sort.Slice(ordered, func(i, j int) bool {
+		left, right := ordered[i], ordered[j]
+		if left.sourceID != right.sourceID {
+			return left.sourceID < right.sourceID
+		}
+		if left.system != right.system {
+			return left.system < right.system
+		}
+		return left.dataset < right.dataset
+	})
 	for _, effect := range ordered {
 		next, err := total.Add(effect.amount)
 		if err != nil {

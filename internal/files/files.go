@@ -8,9 +8,11 @@ import (
 	"mime"
 	"path"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
@@ -21,6 +23,8 @@ import (
 // Tender, the drop folder, a module through the API) adds with its first version.
 type NewFile struct {
 	seal bool
+	// sourceSavedAt is supplied only by a verified portable original.
+	sourceSavedAt time.Time
 	// author and status are validated publication metadata; they never change access or the audit caller.
 	author           domain.ID
 	status           string
@@ -224,8 +228,10 @@ func longerThan(r io.Reader) bool {
 
 // dropObject deletes stored bytes; used to undo a put whose record did not commit.
 func (s *Service) dropObject(ctx context.Context, loc location) {
-	if raw, _, err := s.adapter(ctx, loc.Backend); err == nil {
-		_ = raw.Delete(context.WithoutCancel(ctx), loc.Key)
+	// Cleanup can outlive the request and the transaction that wrote the file.
+	cleanup := audit.Detach(context.WithoutCancel(ctx))
+	if raw, _, err := s.adapter(cleanup, loc.Backend); err == nil {
+		_ = raw.Delete(cleanup, loc.Key)
 	}
 }
 
@@ -320,6 +326,9 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 		Meta: vm, FileID: fm.ID, Number: int(zero) + 1, StorageBackendID: loc.Backend, StorageKey: string(vm.ID), SizeBytes: size,
 		SHA256: sha, MediaType: nf.MediaType, SavedBy: by, SavedAt: us(vm.CreatedAt), How: nf.How, Note: nf.Note,
 	}
+	if !nf.sourceSavedAt.IsZero() {
+		v.SavedAt = us(nf.sourceSavedAt)
+	}
 	var warnings []string
 	if nf.MatterID != "" {
 		if warnings, err = s.duplicateWarnings(ctx, p, nf.MatterID, sha); err != nil {
@@ -357,7 +366,9 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 		return nil
 	})
 	if err != nil {
-		s.dropObject(ctx, loc)
+		if !audit.CommitOutcomeUnknown(err) {
+			s.dropObject(ctx, loc)
+		}
 		return FileView{}, err
 	}
 	if b := batchOf(ctx); b != nil {

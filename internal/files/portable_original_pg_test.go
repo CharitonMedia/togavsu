@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/portabledocuments"
@@ -187,11 +190,13 @@ func TestPortableOriginalAccess(t *testing.T) {
 func TestPortableOriginalInterruptedWrite(t *testing.T) {
 	e := files.OpenTestEnv(t)
 	ctx := context.Background()
+	disableLocalBackendEncryption(t, e)
 	before := diskObjects(t, filepath.Join(e.Root(), "local"))
 	body := singleArchive(t, "file-1", "ver-1", "matter-1", "", "application/pdf", portableBody)
 	req := importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1"}, "Letter.pdf")
 	interrupted := errors.New("interrupted write")
 	files.SetPortableImportFault(func() error {
+		assertStagedOriginalsSealed(t, e, before, portableBody)
 		list, _, err := e.Service().List(context.Background(), e.Staff(), files.ListQuery{MatterID: e.OpenMatter()})
 		if err != nil || len(list) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
 			t.Errorf("uncommitted import was visible: %d %v", len(list), err)
@@ -218,6 +223,88 @@ func TestPortableOriginalInterruptedWrite(t *testing.T) {
 	}
 	if readVersion(t, e, e.Staff(), got.FileID, got.VersionID) != portableBody || countRows(t, e, `SELECT count(*) FROM files`) != 1 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 1 {
 		t.Fatal("retry did not leave exactly one original")
+	}
+}
+
+func disableLocalBackendEncryption(t *testing.T, e *files.TestEnv) {
+	t.Helper()
+	var id domain.ID
+	if err := e.Pool().QueryRow(`SELECT id FROM storage_backends WHERE kind = 'local_disk' AND is_default = 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	encrypt := false
+	if _, err := e.Service().UpdateBackend(context.Background(), e.Admin(), id, files.BackendWrite{Encryption: &encrypt}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertStagedOriginalsSealed(t *testing.T, e *files.TestEnv, before []string, originals ...string) {
+	t.Helper()
+	var seen int
+	for _, name := range diskObjects(t, filepath.Join(e.Root(), "local")) {
+		if slices.Contains(before, name) {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, original := range originals {
+			if bytes.Contains(raw, []byte(original)) {
+				t.Fatal("an uncommitted portable original was written in plaintext")
+			}
+		}
+		seen++
+	}
+	if seen != len(originals) {
+		t.Fatalf("found %d staged objects, want %d", seen, len(originals))
+	}
+}
+
+func TestPortableImportsKeepOriginalsWhenCommitReturnsAnError(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		versions int
+	}{
+		{"single original", 1},
+		{"version history", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := files.OpenTestEnv(t)
+			ctx := context.Background()
+			for _, query := range []string{
+				`CREATE FUNCTION test_fail_file_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN RAISE EXCEPTION 'synthetic commit failure'; END $$`,
+				`CREATE CONSTRAINT TRIGGER test_fail_file_commit AFTER INSERT ON files
+					DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_fail_file_commit()`,
+			} {
+				if _, err := e.Pool().ExecContext(ctx, query); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := filepath.Join(e.Root(), "local")
+			before := len(diskObjects(t, root))
+			body := singleArchive(t, "file-1", "ver-1", "matter-1", "", "application/pdf", portableBody)
+			if tc.versions == 2 {
+				body = historyArchive(t, "file-1", "matter-1", "", "ver-2", []historyPart{
+					{id: "ver-1", media: "application/pdf", body: portableBody},
+					{id: "ver-2", media: "application/pdf", body: portableChanged},
+				}, "")
+			}
+			req := importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{
+				InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-commit-error",
+			}, "Letter.pdf")
+			_, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
+			if !audit.CommitOutcomeUnknown(err) || !strings.Contains(err.Error(), "synthetic commit failure") {
+				t.Fatalf("expected commit error, got %v", err)
+			}
+			if got := len(diskObjects(t, root)) - before; got != tc.versions {
+				t.Fatalf("retained %d originals after commit error, want %d", got, tc.versions)
+			}
+			if countRows(t, e, `SELECT count(*) FROM files`) != 0 {
+				t.Fatal("synthetic transaction should have rolled back")
+			}
+		})
 	}
 }
 
@@ -248,6 +335,41 @@ func TestPortableOriginalStorageBoundary(t *testing.T) {
 		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
 		if err == nil {
 			t.Fatal("short original was stored")
+		}
+	})
+	t.Run("authorization lost after storing bytes", func(t *testing.T) {
+		in := base
+		in.Size = int64(len(payload))
+		in.SHA256 = hex.EncodeToString(sum[:])
+		denied := domain.Forbidden("test actor lost access")
+		in.AuthorizeCommit = func(txCtx context.Context) error {
+			if audit.Tx(txCtx, e.Pool()) == nil {
+				t.Fatal("authorization check ran outside the file transaction")
+			}
+			if slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) {
+				t.Fatal("authorization check ran before storing the original")
+			}
+			return denied
+		}
+		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
+		if !errors.Is(err, denied) {
+			t.Fatalf("authorization lost during import: %v", err)
+		}
+	})
+	t.Run("canceled after storing bytes", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		files.SetPortableImportFault(func() error {
+			cancel()
+			return context.Canceled
+		})
+		t.Cleanup(func() { files.SetPortableImportFault(nil) })
+		in := base
+		in.Size = int64(len(payload))
+		in.SHA256 = hex.EncodeToString(sum[:])
+		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled import: %v", err)
 		}
 	})
 	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) || countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
@@ -406,9 +528,12 @@ func assertOriginal(t *testing.T, e *files.TestEnv, got portabledocuments.Import
 	}
 	var number int
 	var digest, savedBy, how, media string
-	var size int64
-	if err := e.Pool().QueryRowContext(ctx, `SELECT number, sha256, size_bytes, saved_by, how, media_type FROM file_versions WHERE id = $1`, string(got.VersionID)).Scan(&number, &digest, &size, &savedBy, &how, &media); err != nil {
+	var size, savedAt int64
+	if err := e.Pool().QueryRowContext(ctx, `SELECT number, sha256, size_bytes, saved_by, how, media_type, saved_at FROM file_versions WHERE id = $1`, string(got.VersionID)).Scan(&number, &digest, &size, &savedBy, &how, &media, &savedAt); err != nil {
 		t.Fatal(err)
+	}
+	if got := time.UnixMicro(savedAt).UTC().Format(time.RFC3339Nano); got != portableSavedAt {
+		t.Fatalf("saved date %s, want %s", got, portableSavedAt)
 	}
 	if number != 1 || digest != got.SHA256 || size != int64(len(body)) || savedBy != string(actor.UserID) || how != "upload" || media != "application/pdf" {
 		t.Fatalf("version %d %s %d %s %s %s", number, digest, size, savedBy, how, media)

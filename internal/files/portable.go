@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -41,9 +42,13 @@ type PortableOriginal struct {
 	SourceFileID    string
 	SourceVersionID string
 	ArchiveSHA256   string
+	SourceSavedAt   time.Time
 	// MyCaseBundle reuses an original from the same case folder across
-	// split uploads and seals it before it reaches the storage backend.
+	// split uploads.
 	MyCaseBundle bool
+	// AuthorizeCommit optionally rechecks the initiating actor inside the
+	// file transaction after storage. An error rolls back the new original.
+	AuthorizeCommit func(context.Context) error
 }
 
 // PortableImported is the destination file for one source original.
@@ -131,8 +136,14 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	}()
 	view, err := s.create(ctx, p, NewFile{
 		Name: in.Name, MatterID: in.MatterID, FolderID: in.FolderID,
-		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm", seal: in.MyCaseBundle,
+		MediaType: in.MediaType, Source: "importer", How: "upload", Origin: "firm", seal: true,
+		sourceSavedAt: in.SourceSavedAt,
 	}, r, in.Size, in.SHA256, func(ctx context.Context, f fileRow, v domain.FileVersion) error {
+		if in.AuthorizeCommit != nil {
+			if err := in.AuthorizeCommit(ctx); err != nil {
+				return err
+			}
+		}
 		if v.Number != int(zero)+1 || v.SHA256 != in.SHA256 || v.SizeBytes != in.Size || f.MatterID != in.MatterID || f.Name != in.Name {
 			return ErrPortableConflict
 		}

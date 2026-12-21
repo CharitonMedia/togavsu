@@ -118,6 +118,45 @@ func TestDurableRepeatKeepsTheSealedBytes(t *testing.T) {
 	assertNoPlaintext(t, repo.root, raw)
 }
 
+func TestDurableLegacyPaymentStatusReportsOnlyAllocationMatch(t *testing.T) {
+	ctx := context.Background()
+	repo := newStagingRepo(t)
+	scope := testScope()
+	raw := paymentArchive(t, "10000", "6000", "4000")
+	if _, err := repo.Stage(ctx, scope, bytes.NewReader(raw), int64(len(raw))); err != nil {
+		t.Fatal(err)
+	}
+	body, err := repo.load(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range body.Preview.Records {
+		record := &body.Preview.Records[i]
+		if record.Identity.Entity == "payments" {
+			record.Reconciliation = "matched"
+		}
+	}
+	plain, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := seal(repo.key, scope, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(publishedPath(repo, scope), sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := repo.Resume(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payment := findRecord(t, resumed, "payments", "payment-1")
+	if payment.Reconciliation != "allocations_match" || payment.Posting != "blocked" {
+		t.Fatalf("legacy payment status: %+v", payment)
+	}
+}
+
 func TestDurableTamperWrongScopeAndKey(t *testing.T) {
 	repo := newStagingRepo(t)
 	scope := testScope()

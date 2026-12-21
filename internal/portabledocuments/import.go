@@ -9,6 +9,7 @@ import (
 	"math"
 	"mime"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -129,14 +130,15 @@ func Import(ctx context.Context, svc *files.Service, p domain.Principal, req Imp
 	if len(versions) == one {
 		version := versions[0]
 		size, ok := fitSize(version.SizeBytes)
-		if !ok {
+		savedAt, stampErr := time.Parse(time.RFC3339Nano, version.SavedAt)
+		if !ok || stampErr != nil {
 			return Imported{}, ErrRejected
 		}
 		stored, err := svc.ImportPortableOriginal(ctx, p, files.PortableOriginal{
 			Name: req.Review.DisplayName, MatterID: domain.ID(document.Matter.DestinationID), FolderID: domain.ID(document.Folder.DestinationID),
 			MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
 			InstallationID: req.Identity.InstallationID, SourceSystem: req.Identity.SourceSystem, DatasetID: req.Identity.DatasetID,
-			SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum,
+			SourceFileID: document.SourceID, SourceVersionID: version.SourceID, ArchiveSHA256: sum, SourceSavedAt: savedAt,
 		}, &originalStream{open: func() (io.ReadCloser, error) {
 			return prep.OpenOriginal(ctx, version.SourceID)
 		}})
@@ -355,7 +357,7 @@ func sameHistory(prep *Preparation, document DocumentPlan, versions []VersionPla
 	}
 	for i, version := range versions {
 		got := file.Versions[i]
-		if got.ID != version.SourceID || got.Number != version.Number || got.Original != OriginalVerified || got.SHA256 != version.SHA256 || got.SizeBytes != version.SizeBytes || got.MediaType != version.MediaType {
+		if got.ID != version.SourceID || got.Number != version.Number || got.Original != OriginalVerified || got.SHA256 != version.SHA256 || got.SizeBytes != version.SizeBytes || got.MediaType != version.MediaType || got.SavedAt != version.SavedAt {
 			return ErrRejected
 		}
 	}
@@ -367,12 +369,13 @@ func historyInput(document DocumentPlan, versions []VersionPlan, req ImportReque
 	for i, version := range versions {
 		size, ok := fitSize(version.SizeBytes)
 		number, numbered := fitNumber(version.Number)
-		if !ok || !numbered {
+		savedAt, stampErr := time.Parse(time.RFC3339Nano, version.SavedAt)
+		if !ok || !numbered || stampErr != nil {
 			return files.PortableHistory{}, ErrRejected
 		}
 		parts[i] = files.PortableHistoryVersion{
 			MediaType: version.MediaType, Size: size, SHA256: version.SHA256,
-			SourceVersionID: version.SourceID, SourceVersionNumber: number,
+			SourceVersionID: version.SourceID, SourceVersionNumber: number, SourceSavedAt: savedAt,
 		}
 	}
 	return files.PortableHistory{

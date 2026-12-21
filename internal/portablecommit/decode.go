@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
 
 const maxProjectionBytes = 1 << 20
@@ -123,7 +125,7 @@ func decodeProjection(sourceID string, raw []byte) (projection, error) {
 	if body.ID != sourceID {
 		return projection{}, ErrConflict
 	}
-	if strings.TrimSpace(body.FullName) != body.FullName || strings.TrimSpace(body.Kind) != body.Kind {
+	if !portabledata.ValidContactName(body.FullName) || strings.TrimSpace(body.Kind) != body.Kind {
 		return projection{}, ErrUnsupported
 	}
 	if err := onePrimary(emailFlags(body.Emails), phoneFlags(body.Phones), addressFlags(body.Addresses)); err != nil {

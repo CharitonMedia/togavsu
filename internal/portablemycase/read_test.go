@@ -667,3 +667,36 @@ func hasUnresolved(result Result, area, reason string, column int) bool {
 	}
 	return false
 }
+
+func TestStagedCSVRecordLimits(t *testing.T) {
+	ctx := context.Background()
+	header := "MyCase ID,First Name,Last Name\r\n"
+	// Commas, escaped quotes, and newlines inside a quoted name can span reads.
+	name := strings.Repeat("a", 5000) + strings.Repeat(",", maxCaseCSVFields) + "\r\n\"A\""
+	valid := header + "1,\"" + strings.ReplaceAll(name, "\"", "\"\"") + "\",Smith\r\n"
+	result, err := ReadContactsExport(ctx, strings.NewReader(valid))
+	if err != nil || len(result.Contacts) != 1 || result.Contacts[0].GivenName == nil ||
+		*result.Contacts[0].GivenName != strings.ReplaceAll(name, "\r\n", "\n") {
+		t.Fatalf("quoted record was not preserved: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		csv  string
+		want error
+	}{
+		{"wide header", strings.Repeat(",", maxCaseCSVFields), errCSVFieldCount},
+		{"wide row", valid + "2" + strings.Repeat(",", maxCaseCSVFields), errCSVFieldCount},
+		{"large quoted row", valid + "2,\"" + strings.Repeat("a\n", maxCaseCSVRecord/2) + "\"", errCSVRecordSize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := ReadContactsExport(ctx, strings.NewReader(tc.csv))
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if len(result.Contacts) != 0 {
+				t.Fatal("CSV limit returned a partial import")
+			}
+		})
+	}
+}

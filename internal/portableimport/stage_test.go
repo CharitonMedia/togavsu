@@ -181,7 +181,7 @@ func TestStageReconciliationMatchWithoutPosting(t *testing.T) {
 		t.Fatalf("findings %#v", preview.Findings)
 	}
 	payment := findRecord(t, preview, "payments", "payment-1")
-	if payment.Posting != "blocked" || payment.Reconciliation != "matched" || payment.PostingReason != "domain_commit_not_in_this_slice" || !strings.Contains(string(jobProjection(store, "payments", "payment-1")), `"minor_units":"10000"`) {
+	if payment.Posting != "blocked" || payment.Reconciliation != "allocations_match" || payment.PostingReason != "domain_commit_not_in_this_slice" || !strings.Contains(string(jobProjection(store, "payments", "payment-1")), `"minor_units":"10000"`) {
 		t.Fatalf("payment %+v", payment)
 	}
 	assertHidden(t, preview, `"minor_units":"10000"`)
@@ -1233,7 +1233,7 @@ func TestStageAllocationCurrencyMatchesInvoice(t *testing.T) {
 	preview := mustStage(t, store, raw)
 	payment := findRecord(t, preview, "payments", "payment-1")
 	allocation := findRecord(t, preview, "payment_allocations", "alloc-1")
-	if preview.CommitAllowed || !preview.ReviewBlocked || payment.Reconciliation == "matched" || payment.Disposition != "held" || allocation.Disposition != "held" {
+	if preview.CommitAllowed || !preview.ReviewBlocked || payment.Reconciliation == "allocations_match" || payment.Disposition != "held" || allocation.Disposition != "held" {
 		t.Fatalf("payment %+v allocation %+v blocked %v", payment, allocation, preview.ReviewBlocked)
 	}
 	if !hasFinding(preview, "reconciliation_mismatch", "payments", "payment-1") || !hasFinding(preview, "reconciliation_mismatch", "payment_allocations", "alloc-1") {
@@ -1325,7 +1325,7 @@ func TestStagePaymentsUseOnlyTheirAllocations(t *testing.T) {
 	}
 	for _, id := range []string{"payment-1", "payment-2"} {
 		payment := findRecord(t, preview, "payments", id)
-		if payment.Disposition != "inserted" || payment.Reconciliation != "matched" {
+		if payment.Disposition != "inserted" || payment.Reconciliation != "allocations_match" {
 			t.Fatalf("%s %+v", id, payment)
 		}
 	}
@@ -1345,7 +1345,7 @@ func TestStageHeldAllocationBlocksItsPayment(t *testing.T) {
 	}}))
 	payment := findRecord(t, preview, "payments", "payment-1")
 	heldAlloc := findRecord(t, preview, "payment_allocations", "alloc-2")
-	if preview.CommitAllowed || payment.Disposition != "held" || payment.Reconciliation == "matched" || heldAlloc.Disposition != "held" {
+	if preview.CommitAllowed || payment.Disposition != "held" || payment.Reconciliation == "allocations_match" || heldAlloc.Disposition != "held" {
 		t.Fatalf("payment %+v allocation %+v", payment, heldAlloc)
 	}
 	if !hasFinding(preview, "missing_dependency", "payment_allocations", "alloc-2") || jobProjection(store, "payments", "payment-1") != nil {
@@ -1380,7 +1380,7 @@ func checkStageMalformedAllocation(t *testing.T, paymentRef, amount, finding str
 		),
 	}}))
 	payment := findRecord(t, preview, "payments", "payment-1")
-	if payment.Disposition != "held" || payment.Reconciliation == "matched" || jobProjection(store, "payments", "payment-1") != nil {
+	if payment.Disposition != "held" || payment.Reconciliation == "allocations_match" || jobProjection(store, "payments", "payment-1") != nil {
 		t.Fatalf("payment with a malformed allocation was accepted: %+v", payment)
 	}
 	if !hasFinding(preview, finding, "payment_allocations", "alloc-2") {
@@ -1494,7 +1494,7 @@ func checkHeldAllocationStage(store *Store, raw []byte) error {
 		if record.Identity.Entity != "payments" && record.Identity.Entity != "payment_allocations" {
 			continue
 		}
-		if record.Disposition != "held" || record.Reconciliation == "matched" {
+		if record.Disposition != "held" || record.Reconciliation == "allocations_match" {
 			return fmt.Errorf("%s %s %+v", record.Identity.Entity, record.Identity.SourceID, record)
 		}
 	}

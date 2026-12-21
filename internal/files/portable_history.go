@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -21,6 +23,7 @@ type PortableHistoryVersion struct {
 	SHA256              string
 	SourceVersionID     string
 	SourceVersionNumber int64
+	SourceSavedAt       time.Time
 }
 
 // PortableHistory is a new matter file and every verified original in its
@@ -108,9 +111,9 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		return PortableHistoryImported{}, err
 	}
 	staged := make([]stagedOriginal, 0, len(in.Versions))
-	success := false
+	keepOriginals := false
 	defer func() {
-		if success {
+		if keepOriginals {
 			return
 		}
 		// Cancellation must not skip the delete. adapter reads the backend with
@@ -159,6 +162,9 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 				StorageBackendID: item.loc.Backend, StorageKey: string(item.meta.ID), SizeBytes: item.version.Size,
 				SHA256: item.sum, MediaType: item.version.MediaType, SavedBy: by, SavedAt: us(item.meta.CreatedAt), How: "upload",
 			}
+			if !item.version.SourceSavedAt.IsZero() {
+				rows[i].SavedAt = us(item.version.SourceSavedAt)
+			}
 			if rows[i].Number != i+int(zero)+1 || rows[i].SHA256 != item.version.SHA256 || rows[i].SizeBytes != item.version.Size {
 				return ErrPortableConflict
 			}
@@ -196,6 +202,7 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		return nil
 	})
 	if err != nil {
+		keepOriginals = audit.CommitOutcomeUnknown(err)
 		if portableUnique(err) {
 			again, found, loadErr := s.loadPortableHistory(ctx, in)
 			if loadErr != nil {
@@ -212,7 +219,7 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		}
 		return PortableHistoryImported{}, err
 	}
-	success = true
+	keepOriginals = true
 	// The file arrives with its current version. Earlier versions remain history.
 	current := rows[len(rows)-1]
 	if b := batchOf(ctx); b != nil {
@@ -238,7 +245,7 @@ func (s *Service) stageOriginal(ctx context.Context, key domain.ID, body io.Read
 	if body == nil {
 		return location{}, "", domain.Invalid("body", "the original is required")
 	}
-	loc, sum, err := s.storeBytes(ctx, key, body, size, want, false)
+	loc, sum, err := s.storeBytes(ctx, key, body, size, want, true)
 	cerr := body.Close()
 	if err != nil {
 		return location{}, "", err

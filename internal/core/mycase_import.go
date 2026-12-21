@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"mime"
 	"net/http"
 	"path"
@@ -27,7 +29,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 	if err := reviewAdmin(p); err != nil {
 		return result, err
 	}
-	if app.Pool == nil || app.Store == nil || app.Practice == nil || app.Audit == nil || app.docs == nil || app.docs.Files == nil {
+	if app.Pool == nil || app.Store == nil || app.Identity == nil || app.Practice == nil || app.Audit == nil || app.docs == nil || app.docs.Files == nil {
 		return result, reviewUnavailable()
 	}
 	ctx := r.Context()
@@ -85,11 +87,22 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			media = "application/octet-stream"
 		}
 		id := myCaseDigest([]byte(document.CaseID + "\x00" + document.RelativePath))
+		if err := app.Identity.StillHolds(ctx, p, domain.RoleAdmin); err != nil {
+			return result, err
+		}
+		var authorizationErr error
 		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, files.PortableOriginal{
 			Name: name, MatterID: matter, MediaType: media, Size: int64(len(document.Body)), SHA256: myCaseDigest(document.Body),
 			InstallationID: install, SourceSystem: "mycase", DatasetID: fileDataset,
 			SourceFileID: "doc-" + id, SourceVersionID: "ver-" + id, ArchiveSHA256: archiveDigest, MyCaseBundle: true,
+			AuthorizeCommit: func(ctx context.Context) error {
+				authorizationErr = app.lockMyCaseAdministrator(ctx, p)
+				return authorizationErr
+			},
 		}, bytes.NewReader(document.Body))
+		if authorizationErr != nil {
+			return result, authorizationErr
+		}
 		switch {
 		case err != nil:
 			result.FilesSkipped++
@@ -119,6 +132,9 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 		// Serialize creation of mappings for the dataset. File saves use the
 		// immutable case-to-matter IDs after this transaction commits.
 		if _, err := db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, "togavsu.mycase_import/"+dataset); err != nil {
+			return err
+		}
+		if err := app.Identity.StillHolds(ctx, p, domain.RoleAdmin); err != nil {
 			return err
 		}
 		rows, err := db.QueryContext(ctx, `SELECT case_id, matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset)
@@ -165,13 +181,25 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case needs a name and one matching active Togavsu practice area."})
 				continue
 			}
+			if c.ClosedRejected != "" {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case's closed status could not be read. The matter was skipped."})
+				continue
+			}
+			billing, supported := myCaseBillingType(c.BillingType)
+			if !supported {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case has a blank or unsupported Billing Type. The matter was skipped."})
+				continue
+			}
+			if c.BillingType == nil {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The export has no Billing Type column. The matter uses Togavsu's hourly default."})
+			}
 			if c.OpenDateRejected != "" {
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseOpenDateReason})
 			}
 			if warning := myCaseClosingDateWarning(c); warning != "" {
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: warning})
 			}
-			matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate})
+			matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate, BillingType: billing})
 			if err != nil {
 				return err
 			}
@@ -197,15 +225,50 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			mappings[c.ID] = matter.ID
 			result.MattersCreated++
 		}
-		return nil
+		return app.lockMyCaseAdministrator(ctx, p)
 	})
 	return mappings, err
 }
 
+// Keep the current role and active-state decision valid through commit.
+func (app *App) lockMyCaseAdministrator(ctx context.Context, p domain.Principal) error {
+	tx := audit.Tx(ctx, app.Pool)
+	if tx == nil {
+		return reviewUnavailable()
+	}
+	var actor domain.ID
+	err := tx.QueryRowContext(ctx, `SELECT id FROM core.users WHERE id = $1 FOR SHARE`, p.UserID).Scan(&actor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Forbidden("an active administrator is required")
+	}
+	if err != nil {
+		return err
+	}
+	return app.Identity.StillHolds(ctx, p, domain.RoleAdmin)
+}
+
+func myCaseBillingType(value *string) (string, bool) {
+	if value == nil {
+		return "", true
+	}
+	switch strings.ToLower(*value) {
+	case "hourly":
+		return practice.BillingHourly, true
+	case "flat fee":
+		return practice.BillingFlat, true
+	case "mixed":
+		return practice.BillingMixed, true
+	case "contingency":
+		return practice.BillingContingency, true
+	case "pro bono":
+		return practice.BillingProBono, true
+	default:
+		return "", false
+	}
+}
+
 func myCaseClosingDateWarning(c portablemycase.CaseRow) string {
 	switch {
-	case c.ClosedRejected != "":
-		return "The case's closed status could not be read. The imported matter is open."
 	case c.ClosedDateRejected != "":
 		return "The case's Closed Date is not a YYYY-MM-DD date, so the import did not use it."
 	case c.Closed && c.ClosedDate == "":
