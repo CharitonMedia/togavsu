@@ -123,13 +123,16 @@ for (const pg of plan.pages) {
     } else if (pg.action === "pasu-inference-phone") {
       await page.waitForSelector("[data-pasu-inference] .pasu-desktop-note", {visible: true});
       await page.waitForFunction(() => document.querySelector("[data-pasu-inference] [data-state]")?.textContent === "Named inference connections loaded.");
-      const phone = await page.$eval("[data-pasu-inference]", panel => ({
-        setupControls: [...panel.querySelectorAll("details, table :is(th,td):last-child")]
-          .some(control => control.getClientRects().length > 0),
-        reload: panel.querySelector("[data-reload]").getClientRects().length > 0,
-        tables: [...panel.querySelectorAll("table")].every(table => table.getClientRects().length > 0),
-      }));
-      if (phone.setupControls || !phone.reload || !phone.tables) {
+      const phone = await page.$eval("[data-pasu-inference]", panel => {
+        const visible = element => element && element.getClientRects().length > 0;
+        return {
+          setupControls: [...panel.querySelectorAll("summary, button:not([data-reload]), input, select")]
+            .some(visible),
+          reload: visible(panel.querySelector("[data-reload]")),
+          tables: [...panel.querySelectorAll("table")].filter(visible).length,
+        };
+      });
+      if (phone.setupControls || !phone.reload || phone.tables !== 2) {
         problems.push("Pasu phone settings must expose read-only tables and reload, not setup actions");
       }
     } else if (pg.action === "pasu-inference") {
