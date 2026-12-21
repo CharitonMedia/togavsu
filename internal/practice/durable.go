@@ -896,9 +896,8 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 		blockedByPending = !d.blocksJoinedWrite(tx) && ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)
 		if d.blocksJoinedWrite(tx) || blockedByPending {
 			startupErr = pendingWriteConflict()
-		} else if tx != nil && slices.ContainsFunc(d.pending, func(pending pendingPracticeWrite) bool { return pending.tx == tx }) {
-			// The caller may have rolled back a savepoint since its last write.
-			startupErr = d.recoverCommit(ctx, false, nil, "")
+		} else {
+			startupErr = d.refreshJoinedWrite(ctx, tx)
 		}
 	}
 	u := &unit{d: d, setupErr: startupErr, blockedByPending: blockedByPending}
@@ -1129,17 +1128,15 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 		}
 		if !auditOnly {
 			var unresolved []pendingPracticeWrite
-			for _, pending := range d.pending {
-				if pending.tx != owner {
-					// The owner may be using its connection. Its next unit or
-					// finish callback will reconcile its writes.
-					continue
-				}
+			for i, pending := range d.pending {
 				var inProgress bool
 				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(pg_xact_status($1::xid8) = 'in progress', false)`, pending.xid).Scan(&inProgress); err != nil {
 					return err
 				}
-				if inProgress {
+				if !inProgress {
+					continue
+				}
+				if pending.tx == owner {
 					current, err := readPendingRecords(ctx, pending)
 					if errors.Is(err, sql.ErrTxDone) {
 						// Its finish callback will reconcile whichever outcome won.
@@ -1147,16 +1144,18 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 					}
 					var state interface{ SQLState() string }
 					if errors.As(err, &state) && state.SQLState() == "25P02" {
-						// Keep tracking this transaction, but publish no overlay from
-						// the failed subtransaction before the caller rolls it back.
+						// The caller must roll back the failed subtransaction.
 						continue
 					}
 					if err != nil {
 						return err
 					}
 					pending.records = current
-					unresolved = append(unresolved, pending)
+					d.pending[i].records = current
 				}
+				// Preserve the last view of other unresolved writes without
+				// querying connections that may be in use by their owners.
+				unresolved = append(unresolved, pending)
 			}
 			return d.loadSnapshot(ctx, tx, unresolved)
 		}
@@ -1230,6 +1229,9 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 		if d.blocksJoinedWrite(tx) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
 			return pendingWriteConflict()
 		}
+		if err := d.refreshJoinedWrite(ctx, tx); err != nil {
+			return err
+		}
 	} else if u.setupErr != nil {
 		return u.setupErr
 	}
@@ -1251,6 +1253,15 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 		return nil
 	}
 	return d.commit(ctx, list, audits)
+}
+
+// refreshJoinedWrite revisits the transaction's rows before a new mutation,
+// since the caller may have rolled back to a savepoint.
+func (d *Durable) refreshJoinedWrite(ctx context.Context, tx *sql.Tx) error {
+	if tx == nil || !slices.ContainsFunc(d.pending, func(pending pendingPracticeWrite) bool { return pending.tx == tx }) {
+		return nil
+	}
+	return d.recoverCommit(ctx, false, nil, "")
 }
 
 // commit stores list and appends audits to audit_log in one transaction. The caller holds wmu.

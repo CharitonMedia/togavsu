@@ -781,6 +781,43 @@ func TestJoinedInvoiceMirrorReconcilesAfterSavepointRollback(t *testing.T) {
 	}
 }
 
+func TestDirectSaveHitUsesRunAfterSavepointRollback(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := Hit{ID: tid(111)}, Hit{ID: tid(112)}
+	run := ConflictRun{ID: tid(113), Hits: []Hit{first, second}}
+	if err := store.AppendRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	err = audit.WithTx(ctx, pool, func(ctx context.Context) error {
+		conn := audit.Conn(ctx, pool)
+		if _, err := conn.ExecContext(ctx, "SAVEPOINT decision"); err != nil {
+			return err
+		}
+		first.Decision = DecisionClear
+		if err := store.SaveHit(ctx, first); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, "ROLLBACK TO SAVEPOINT decision"); err != nil {
+			return err
+		}
+		second.Decision = DecisionEscalate
+		return store.SaveHit(ctx, second)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gotFirst, foundFirst := store.FindHit(first.ID)
+	_, gotSecond, foundSecond := store.FindHit(second.ID)
+	if !foundFirst || gotFirst.Decision != "" || !foundSecond || gotSecond.Decision != DecisionEscalate {
+		t.Fatalf("committed decisions after savepoint rollback: %q and %q", gotFirst.Decision, gotSecond.Decision)
+	}
+}
+
 func TestSealedNoGoHitIsPublishedAfterCommit(t *testing.T) {
 	ctx := context.Background()
 	store, err := OpenDurable(ctx, requirePG(t), nil)
