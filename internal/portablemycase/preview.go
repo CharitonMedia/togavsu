@@ -88,7 +88,10 @@ func (r Report) UploadProblem() string {
 	for _, finding := range r.Findings {
 		switch finding.Kind {
 		case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8:
-			return "The MyCase export contains an unreadable CSV or a row that does not match its header."
+			switch finding.Area {
+			case areaContacts, areaCompanies, areaMatters:
+				return "The MyCase export contains an unreadable CSV or a row that does not match its header."
+			}
 		case kindIDColumnMissing, kindIDMissing, kindIDRepeated:
 			return identityProblem
 		case kindMemberNotCSV:

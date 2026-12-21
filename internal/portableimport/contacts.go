@@ -317,7 +317,7 @@ func contactName(display, full *string) (string, string) {
 	case display != nil && full != nil && *display != *full:
 		return "", "contact name fields contradict"
 	case full != nil:
-		if !writerText(*full) {
+		if strings.TrimSpace(*full) == "" || strings.TrimSpace(*full) != *full || !writerText(*full) {
 			return "", "contact fields are invalid"
 		}
 		return *full, ""

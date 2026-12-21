@@ -103,6 +103,7 @@ type Offer struct {
 	Eligible         []string
 	Shown            []ShownContact
 	UnmappedContacts int
+	UnmappedFindings []portableimport.Finding
 	Current          bool
 	StoredState      string
 	StoredRevision   string
@@ -251,7 +252,7 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	if err != nil {
 		return Offer{}, err
 	}
-	shown, unmapped, err := s.eligibleShown(ctx, principal, bound)
+	shown, unmappedFindings, err := s.eligibleShown(ctx, principal, bound)
 	if err != nil {
 		return Offer{}, err
 	}
@@ -271,7 +272,8 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	}
 	offer.Eligible = eligible
 	offer.Shown = shown
-	offer.UnmappedContacts = unmapped
+	offer.UnmappedContacts = len(unmappedFindings)
+	offer.UnmappedFindings = unmappedFindings
 	if len(selected) == 0 {
 		offer.Current = true
 		return offer, nil
@@ -717,10 +719,10 @@ func (s *Service) boundPreview(ctx context.Context, sel Selection) (boundPreview
 // eligibleShown lists staged contacts that are new, ready, and free of unmapped
 // fields. A sensitive contact is omitted when the caller cannot write it.
 // The projection value of an identifier is not copied out.
-func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal, bound boundPreviewResult) ([]ShownContact, int, error) {
+func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal, bound boundPreviewResult) ([]ShownContact, []portableimport.Finding, error) {
 	stored, err := s.storedPrincipal(ctx, principal.UserID)
 	if err != nil {
-		return nil, 0, ErrUnavailable
+		return nil, nil, ErrUnavailable
 	}
 	mention := sensitiveReadable(stored)
 	findings := map[string]struct{}{}
@@ -730,7 +732,7 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		}
 	}
 	var shown []ShownContact
-	var unmappedCount int
+	var unmappedFindings []portableimport.Finding
 	for _, record := range bound.preview.Records {
 		if record.Identity.Entity != entityContacts || record.Disposition != dispositionReady {
 			continue
@@ -750,7 +752,7 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		if sensitive {
 			if err := s.guardSensitive(ctx, principal.UserID, true); err != nil {
 				if errors.Is(err, ErrUnavailable) {
-					return nil, 0, err
+					return nil, nil, err
 				}
 				continue
 			}
@@ -758,7 +760,9 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		if unmapped {
 			// The count follows the same visibility rules as the contact list.
 			if !sensitive || mention {
-				unmappedCount++
+				unmappedFindings = append(unmappedFindings, portableimport.Finding{
+					Code: "unsupported_field", Entity: entityContacts, SourceRow: record.SourceRow, SourceArea: record.SourceArea,
+				})
 			}
 			continue
 		}
@@ -775,7 +779,7 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		previous = contact.SourceID
 		out = append(out, contact)
 	}
-	return out, unmappedCount, nil
+	return out, unmappedFindings, nil
 }
 
 func shownContact(id, disposition string, projection []byte, mention bool) ShownContact {

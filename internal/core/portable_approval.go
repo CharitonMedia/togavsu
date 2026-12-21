@@ -262,6 +262,7 @@ func applyOffer(page dashboard.PortableReviewPage, offer portableapproval.Offer)
 		return page
 	}
 	page.ApprovalUnmappedCount = offer.UnmappedContacts
+	page.Anomalies = portableAnomalies(offer.UnmappedFindings)
 	if len(offer.Eligible) == 0 || offer.Revision == "" {
 		page.ApprovalState = dashboard.PortableApprovalStateEmpty
 		return page

@@ -320,7 +320,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	// A withheld field or another hold reason can mask a separate reference
 	// to a record that was never included in the archive.
-	for _, row := range parsed.held {
+	for _, row := range sortedDecoded(parsed.held) {
 		if err := ctx.Err(); err != nil {
 			return parsedArchive{}, err
 		}
@@ -362,7 +362,7 @@ func (p *parsedArchive) checkAllocationReversalCycles(ctx context.Context, lim l
 			}
 		}
 	}
-	for start := range next {
+	for _, start := range slices.Sorted(maps.Keys(next)) {
 		positions := map[string]int{}
 		var path []string
 		for id := start; next[id] != ""; id = next[id] {
@@ -700,19 +700,16 @@ func (p *parsedArchive) markExcessRefundTotals() {
 
 func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim limits) error {
 	allocs := paymentAllocations{open: indexPaymentAllocations(p.open), held: indexPaymentAllocations(p.held)}
-	for _, row := range p.held {
+	for _, row := range sortedDecoded(p.held) {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if row.holdCode == "reconciliation_mismatch" {
-			continue
 		}
 		switch row.entity {
 		case "payment_allocations", "invoice_lines", "trust_ledger", "payments":
 		default:
 			continue
 		}
-		if code := financialReason(ctx, row, p.open, p.held, allocs); code == "reconciliation_mismatch" {
+		if code := financialReason(ctx, row, p.open, p.held, allocs); code != row.holdCode && (code == "reconciliation_mismatch" || code == "unsupported_posting") {
 			p.addFinding(lim, Finding{Code: code, Entity: row.entity, SourceID: row.sourceID})
 		}
 	}
@@ -720,7 +717,7 @@ func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim lim
 }
 
 func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, checksums map[string]string, lim limits) error {
-	for id := range p.excludedRenditions {
+	for _, id := range slices.Sorted(maps.Keys(p.excludedRenditions)) {
 		if p.held[recordKey("file_renditions", id)] == nil {
 			p.addFinding(lim, Finding{Code: "missing_dependency", Entity: "file_renditions", SourceID: id})
 		}
@@ -816,7 +813,7 @@ func (p *parsedArchive) latestQuarantineMarks() map[string]*decoded {
 }
 
 func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.File, lim limits) error {
-	for id := range p.excludedVersions {
+	for _, id := range slices.Sorted(maps.Keys(p.excludedVersions)) {
 		key := recordKey("file_versions", id)
 		if p.open[key] == nil && p.held[key] == nil {
 			p.addFinding(lim, Finding{Code: "missing_dependency", Entity: "file_versions", SourceID: id})
@@ -824,7 +821,8 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 	}
 	latest := p.latestQuarantineMarks()
 	for _, rows := range []map[string]*decoded{p.held, p.open} {
-		for key, row := range rows {
+		for _, row := range sortedDecoded(rows) {
+			key := recordKey(row.entity, row.sourceID)
 			if row.entity != "file_versions" {
 				continue
 			}

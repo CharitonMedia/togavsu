@@ -180,6 +180,8 @@ func KnownArea(area string) bool {
 // MemberDiagnostic identifies actionable diagnostics without a CSV row.
 func MemberDiagnostic(kind string) string {
 	switch kind {
+	case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8, kindMemberNotCSV:
+		return "unreadable_csv"
 	case kindBytesAbsent, kindLedgerUnposted, kindMemberUnknown:
 		return kind
 	default:

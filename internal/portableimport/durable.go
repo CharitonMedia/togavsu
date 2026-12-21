@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -393,7 +394,14 @@ func (r *Repository) StageConverted(ctx context.Context, scope Scope, archive io
 			finding.SourceArea = location.Area
 		}
 	}
-	preview.Findings = appendFindings(preview.Findings, lim.findings, source.Findings...)
+	for i := range preview.Records {
+		record := &preview.Records[i]
+		if location, ok := source.Rows[record.Identity.SourceID]; ok {
+			record.SourceRow = location.Row
+			record.SourceArea = location.Area
+		}
+	}
+	preview.NativeFindings = source.Findings
 	stored, err := roundTripPreview(preview)
 	if err != nil {
 		return Preview{}, err
@@ -478,8 +486,12 @@ func (r *Repository) VerifiedPreview(ctx context.Context, scope Scope) (Preview,
 }
 
 func refreshStagedFindings(ctx context.Context, body *durableBody) error {
-	if !body.RequiredReferencesChecked {
-		// Older sealed previews may have skipped dependency checks on held rows.
+	var noSourceRow uint64
+	missingContactRows := slices.ContainsFunc(body.Preview.Records, func(record StagedRecord) bool {
+		return record.Identity.Entity == "contacts" && record.SourceRow == noSourceRow
+	})
+	if !body.RequiredReferencesChecked || missingContactRows {
+		// Older sealed previews may have skipped dependency checks or omitted row locations.
 		lim := NewStore().currentLimits()
 		parsed, err := readArchive(ctx, bytes.NewReader(body.Snapshot), int64(len(body.Snapshot)), lim)
 		if err != nil {
@@ -489,9 +501,21 @@ func refreshStagedFindings(ctx context.Context, body *durableBody) error {
 		if err != nil {
 			return err
 		}
-		body.Preview.Findings = current.Findings
-		body.Preview.RecordShapeCheck = current.RecordShapeCheck
-		body.Preview.ReviewBlocked = current.ReviewBlocked
+		if !body.RequiredReferencesChecked {
+			body.Preview.Findings = current.Findings
+			body.Preview.RecordShapeCheck = current.RecordShapeCheck
+			body.Preview.ReviewBlocked = current.ReviewBlocked
+		}
+		if missingContactRows {
+			for i := range body.Preview.Records {
+				record := &body.Preview.Records[i]
+				if record.Identity.Entity == "contacts" && record.SourceRow == noSourceRow {
+					if row := knownDependency(record.Identity.Entity, record.Identity.SourceID, parsed.open, parsed.held); row != nil {
+						record.SourceRow = row.sourceRow
+					}
+				}
+			}
+		}
 	}
 	return nil
 }

@@ -554,7 +554,8 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 			page.Unavailable = true
 			return page, nil
 		}
-		page.Anomalies = portableAnomalies(verified.Findings)
+		page.Anomalies = append(page.Anomalies, portableAnomalies(verified.Findings)...)
+		page.Anomalies = append(page.Anomalies, portableAnomalies(verified.NativeFindings)...)
 	}
 	return page, nil
 }
@@ -1045,6 +1046,9 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "native_conversion_gap":
 			item.Problem = "Some data from this MyCase row could not be mapped."
 			item.FollowUp = "Check the original row and enter any needed details manually."
+		case "unreadable_csv":
+			item.Problem = "Part of this MyCase CSV could not be read."
+			item.FollowUp = "Check the source CSV and enter any missing details manually."
 		case "bytes_absent":
 			item.Problem = "The MyCase backup has document records without the original files."
 			item.FollowUp = "Upload the original files manually if they are needed."
@@ -1184,7 +1188,7 @@ func myCaseSourceReview(report portablemycase.Report) portableimport.SourceRevie
 	seen := make(map[portableimport.Finding]bool)
 	var noRow int
 	recordGap := func(area string, row int, code string) {
-		if row > noRow {
+		if row > noRow && code == "" {
 			code = "native_conversion_gap"
 		}
 		if code == "" {

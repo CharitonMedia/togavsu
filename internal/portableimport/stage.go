@@ -106,6 +106,8 @@ func lessIdentity(a, b Identity) bool {
 // projection stays in the job and is not returned here.
 type StagedRecord struct {
 	Identity       Identity `json:"identity"`
+	SourceRow      uint64   `json:"source_row,omitempty"`
+	SourceArea     string   `json:"source_area,omitempty"`
 	Disposition    string   `json:"disposition"`
 	Posting        string   `json:"posting"`
 	PostingReason  string   `json:"posting_reason,omitempty"`
@@ -150,6 +152,7 @@ type Preview struct {
 	Coverage               []EntityCoverage `json:"coverage"`
 	Records                []StagedRecord   `json:"records"`
 	Findings               []Finding        `json:"findings"`
+	NativeFindings         []Finding        `json:"native_findings,omitempty"`
 	ExcludedModuleMembers  int              `json:"excluded_module_members"`
 	IgnoredTabularViews    int              `json:"ignored_tabular_views"`
 	ContentDigest          string           `json:"content_digest"`
@@ -367,7 +370,7 @@ func publicRecord(row *decoded, disposition string, exportIDs []string) StagedRe
 		ids = []string{}
 	}
 	return StagedRecord{
-		Identity: Identity{row.entity, row.sourceID}, Disposition: disposition,
+		Identity: Identity{row.entity, row.sourceID}, Disposition: disposition, SourceRow: row.sourceRow,
 		Posting: row.posting, PostingReason: row.postingReason, Reconciliation: row.reconciliation,
 		ExportIDs: ids,
 	}
