@@ -129,12 +129,12 @@ func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request, p do
 	}
 	in := body.input()
 	in.IdempotencyKey = r.Header.Get("Idempotency-Key")
-	row, err := h.Svc.CreateContact(r.Context(), p, in)
+	result, err := h.Svc.createContact(r.Context(), p, in)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	doc, err := h.createdContactDocument(r.Context(), p, row, in.IdempotencyKey != "")
+	doc, err := h.createdContactDocument(r.Context(), p, result, in.IdempotencyKey != "")
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -142,7 +142,22 @@ func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request, p do
 	writeJSON(w, http.StatusCreated, doc)
 }
 
-func (h *Handler) createdContactDocument(ctx context.Context, p domain.Principal, stored domain.Contact, keyed bool) (map[string]any, error) {
+func (h *Handler) createdContactDocument(ctx context.Context, p domain.Principal, result createdContact, keyed bool) (map[string]any, error) {
+	stored := result.Contact
+	if result.FieldsCaptured {
+		view := *h.Svc
+		if d, ok := view.db.(*Durable); ok {
+			snapshot, err := d.CommittedContactSnapshot(ctx)
+			if err != nil {
+				return nil, err
+			}
+			view.db = snapshot
+		}
+		if err := view.readableContact(ctx, p, stored.ID); err != nil {
+			return nil, err
+		}
+		return contactDoc(view.redactContact(ctx, p, stored), result.Fields), nil
+	}
 	if !keyed {
 		row, err := h.Svc.GetContact(ctx, p, stored.ID)
 		if err != nil {

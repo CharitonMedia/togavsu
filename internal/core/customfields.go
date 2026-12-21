@@ -239,7 +239,11 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		}
 		return nil
 	}
-	return response, a.Practice.SetRecordsCustomWithForwardingAndComplete(ctx, p, core, send, response, finish)
+	return response, a.ext.Modules.WithReplacementLifecycle(func() error {
+		return a.Settings.WithTimeRouting(func() error {
+			return a.Practice.SetRecordsCustomWithForwardingAndComplete(ctx, p, core, send, response, finish)
+		})
+	})
 }
 
 // forwardPath is the time domain's path for a forwarded item's record.

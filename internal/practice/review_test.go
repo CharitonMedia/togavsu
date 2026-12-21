@@ -1601,12 +1601,26 @@ func TestContactCustomFieldRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contact, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Rita", FamilyName: "Stone"})
+	in := ContactInput{Kind: KindPerson, GivenName: "Rita", FamilyName: "Stone", IdempotencyKey: "contact-with-original-fields",
+		Custom: []CustomInput{{DefinitionID: field.ID, Value: "Original"}}}
+	contact, err := svc.CreateContact(ctx, staff, in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.SetCustomFields(ctx, staff, RecordContact, contact.ID, domain.ID(""), []CustomInput{{DefinitionID: field.ID, Value: "R"}}); err != nil {
 		t.Fatal(err)
+	}
+	replay, err := svc.createContact(ctx, staff, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := testHandler(t, svc).createdContactDocument(ctx, staff, replay, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := doc["custom_fields"].([]map[string]string)
+	if replay.ID != contact.ID || len(fields) != 1 || fields[0]["value"] != "Original" {
+		t.Fatalf("creation replay lost its original fields: %+v", fields)
 	}
 	status, body := getAPI(t, svc, staff, "/api/v1/contacts/"+string(contact.ID))
 	if status != 200 || !strings.Contains(body, `"custom_fields"`) || !strings.Contains(body, "nickname") || !strings.Contains(body, `"value":"R"`) {
