@@ -338,6 +338,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			`{"id":"reopen-other-reconciliation","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-2"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-1"}}`,
 			`{"id":"reopen-other-account","action":"reopen","account":{"entity":"trust_accounts","id":"account-2"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`,
 			`{"id":"reopen-valid","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`,
+			`{"id":"reopen-same-version","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-1"}}`,
 		)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: report, extra: map[string]string{path: documentBody}}))
 		if !hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "signoff-1") ||
@@ -345,6 +346,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-other-reconciliation") ||
 			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-other-account") ||
 			hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-valid") ||
+			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-same-version") ||
 			hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "signoff-2") ||
 			findRecord(t, preview, "files", "file-1").Disposition != "inserted" {
 			t.Fatalf("report file and version mismatch was missed: %+v", preview.Findings)
@@ -1442,6 +1444,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"flag-client","scope":"client","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"client":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"flag-account","scope":"account","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"account":{"entity":"trust_accounts","id":"trust-1"}}`,
 			`{"id":"flag-missing-account","scope":"account","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"account":{"entity":"trust_accounts","id":"missing"}}`,
+			`{"id":"flag-missing-resolver","scope":"client","status":"resolved","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"client":{"entity":"contacts","id":"c1"},"resolved_by":null}`,
 		),
 		"payment_refunds": jsonl(
 			`{"id":"refund-missing","payment":{"entity":"payments","id":"missing"}}`,
@@ -1494,6 +1497,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-client") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-account") ||
 		!hasFinding(preview, "missing_dependency", "trust_flags", "flag-missing-account") ||
+		!hasFinding(preview, "missing_dependency", "trust_flags", "flag-missing-resolver") ||
 		!hasFinding(preview, "missing_dependency", "users", "client-missing-contact") ||
 		!hasFinding(preview, "missing_dependency", "users", "client-no-contact") ||
 		hasFinding(preview, "missing_dependency", "users", "client-withheld-contact") ||
@@ -1918,6 +1922,7 @@ func TestReversedTrustAndDirectInvoicePaymentIntegrity(t *testing.T) {
 			`{"id":"trust-allocated","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"direct","status":"completed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"direct-with-allocations","status":"completed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"direct-unapplied-excess","status":"completed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"},"unapplied":{"currency":"USD","minor_units":"200"}}`,
 		),
 		"payment_allocations": jsonl(
 			`{"id":"alloc-deposit","payment":{"entity":"payments","id":"trust-allocated"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
@@ -1933,8 +1938,27 @@ func TestReversedTrustAndDirectInvoicePaymentIntegrity(t *testing.T) {
 		hasFinding(preview, "reconciliation_mismatch", "payments", "transfer-withheld-invoice") ||
 		!hasFinding(preview, "invalid_dependency", "trust_ledger", "reversal") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "direct-with-allocations") ||
+		!hasFinding(preview, "reconciliation_mismatch", "payments", "direct-unapplied-excess") ||
 		hasFinding(preview, "reconciliation_mismatch", "payments", "direct") {
 		t.Fatalf("unexpected reversal and direct payment findings: %+v", preview.Findings)
+	}
+}
+
+func TestAllocationReversalRequiresMatchingPaymentAndInvoice(t *testing.T) {
+	original := &decoded{paymentID: "pay-1", invoiceID: "invoice-1"}
+	held := map[string]*decoded{recordKey("payment_allocations", "original"): original}
+	reversal := &decoded{
+		entity: "payment_allocations", sourceID: "reversal",
+		deps: []depRef{{entity: "payment_allocations", id: "original"}},
+	}
+	for _, tc := range []struct {
+		payment, invoice string
+		invalid          bool
+	}{{"pay-1", "invoice-1", false}, {"pay-2", "invoice-1", true}, {"pay-1", "invoice-2", true}} {
+		reversal.paymentID, reversal.invoiceID = tc.payment, tc.invoice
+		if got := invalidRequiredRelationship(reversal, nil, held); got != tc.invalid {
+			t.Errorf("reversal of %s/%s invalid = %t, want %t", tc.payment, tc.invoice, got, tc.invalid)
+		}
 	}
 }
 

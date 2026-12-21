@@ -91,6 +91,7 @@ type decoded struct {
 	accountID            string
 	clientID             string
 	reconciliationID     string
+	nextReconciliationID string
 	reconciliationSigned bool
 	trustKind            string
 	trustEntryID         string
@@ -981,7 +982,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				required[name] = entity
 			}
 		}
-		if presentDocumentRef(fields["resolved_by"]) {
+		var status string
+		_ = json.Unmarshal(fields["status"], &status)
+		if status == "resolved" || presentDocumentRef(fields["resolved_at"]) || presentDocumentRef(fields["resolved_by"]) {
 			required["resolved_by"] = "users"
 		}
 	case "trust_ledger":
@@ -1080,6 +1083,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				row.accountID = deps[0].id
 			case "reconciliation":
 				row.reconciliationID = deps[0].id
+			case "next_reconciliation":
+				row.nextReconciliationID = deps[0].id
 			case "report_file":
 				row.fileID = deps[0].id
 			case "report_version":
@@ -1447,7 +1452,17 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			conflictingKnownIDs(reversal.trustReversalOf, row.trustEntryID))
 	}
 	if row.entity == "payment_allocations" {
-		return slices.Contains(row.deps, depRef{entity: "payment_allocations", id: row.sourceID})
+		for _, dep := range row.deps {
+			if dep.entity != "payment_allocations" {
+				continue
+			}
+			original := knownDependency(dep.entity, dep.id, open, held)
+			if dep.id == row.sourceID || original != nil &&
+				(conflictingKnownIDs(row.paymentID, original.paymentID) || conflictingKnownIDs(row.invoiceID, original.invoiceID)) {
+				return true
+			}
+		}
+		return false
 	}
 	if row.entity == "payment_refunds" && row.refundStatus == "completed" && row.trustEntryID != "" {
 		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
@@ -1469,6 +1484,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			conflictingKnownIDs(entry.matterID, original.matterID) || conflictingKnownIDs(entry.clientID, original.clientID))
 	}
 	if row.entity == "trust_reconciliation_signoffs" {
+		if row.nextReconciliationID != "" && row.nextReconciliationID == row.reconciliationID {
+			return true
+		}
 		if row.fileID != "" && row.currentVersion != "" {
 			version := knownDependency("file_versions", row.currentVersion, open, held)
 			if version != nil && conflictingKnownIDs(row.fileID, version.fileID) {
@@ -1576,6 +1594,13 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	if row.invalidUnapplied {
 		return "reconciliation_mismatch", "unapplied payment amount is invalid"
 	}
+	if row.unappliedAmount != "" && row.amount != "" {
+		unapplied, _ := new(big.Int).SetString(row.unappliedAmount, decimalBase())
+		amount, _ := new(big.Int).SetString(row.amount, decimalBase())
+		if unapplied.Cmp(amount) > 0 {
+			return "reconciliation_mismatch", "unapplied amount exceeds the payment amount"
+		}
+	}
 	openAllocs := bucketItems(allocs.open[row.sourceID])
 	heldAllocs := bucketItems(allocs.held[row.sourceID])
 	noteAllocations(ctx, openAllocs)
@@ -1619,7 +1644,8 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		if entry == nil {
 			entry = held[key]
 		}
-		if entry != nil && row.paymentMethod == "internal_transfer" && row.paymentStatus == "completed" {
+		posted := row.paymentStatus == "completed" || row.paymentStatus == "reversed"
+		if entry != nil && row.paymentMethod == "internal_transfer" && posted {
 			if entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating" {
 				return "reconciliation_mismatch", "internal transfer does not reference a trust transfer"
 			}
@@ -1628,7 +1654,7 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 				return "reconciliation_mismatch", "trust transfer does not match the payment"
 			}
 		}
-		if entry != nil && row.paymentStatus == "completed" && row.paymentDestination == "trust" &&
+		if entry != nil && posted && row.paymentDestination == "trust" &&
 			entry.trustKind != "" && entry.trustKind != "deposit" {
 			return "reconciliation_mismatch", "trust receipt does not reference a deposit"
 		}
