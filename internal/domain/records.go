@@ -605,6 +605,13 @@ type AuditEntry struct {
 
 func (AuditEntry) TableName() string { return "audit_log" }
 
+// PasuInboxEventRecord and PasuInboxEventAction identify a recipient-only event.
+// A general event or module scope cannot grant access to it.
+const (
+	PasuInboxEventRecord = "pasu_inbox"
+	PasuInboxEventAction = "pasu_inbox.received"
+)
+
 // Event is one append-only timeline and activity-feed row.
 type Event struct {
 	Meta

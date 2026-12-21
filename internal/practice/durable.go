@@ -684,6 +684,15 @@ func (d *Durable) FileAttorneyOnly(ctx context.Context, id domain.ID) (bool, err
 	return only, err
 }
 
+// PasuInboxEventRecipient tests the native receipt for the already-authenticated
+// reader without revealing the recipient or loading task content.
+func (d *Durable) PasuInboxEventRecipient(ctx context.Context, eventRecordID, userID domain.ID) (bool, error) {
+	var yes bool
+	err := audit.Conn(ctx, d.db).QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM core.pasu_inbox WHERE id=$1 AND recipient_id=$2)`, eventRecordID, userID).Scan(&yes)
+	return yes, err
+}
+
 // ReadEvents reads the append-only stream all domains and modules publish.
 func (d *Durable) ReadEvents(ctx context.Context, matter domain.ID, since time.Time) ([]domain.Event, error) {
 	// An unprojected standalone practice store still owns its document event stream.
