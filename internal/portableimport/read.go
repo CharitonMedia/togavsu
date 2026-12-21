@@ -94,6 +94,7 @@ type decoded struct {
 	accountID                  string
 	matchGroupID               string
 	matchGroupWithheld         bool
+	matchMemberWithheld        bool
 	matchAction                string
 	clientID                   string
 	reconciliationID           string
@@ -182,7 +183,7 @@ func inspectHeldEntity(entity string) bool {
 	case "file_links", "file_renditions", "expenses", "fee_items", "payment_refunds", "users", "user_profiles", "practice_areas", "counties", "referral_sources", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews", "conflict_audit_records", "core.conflict_audit_records",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
-		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_categories", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
+		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "court_profiles", "doc_categories", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
 		return true
 	default:
 		return false
@@ -393,6 +394,8 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 func (p *parsedArchive) requireOriginalMatchGroups() {
 	type matchGroup struct {
 		account     string
+		members     map[depRef]struct{}
+		withheld    int
 		conflicting bool
 	}
 	groups := make(map[string]matchGroup)
@@ -401,6 +404,18 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 			continue
 		}
 		group := groups[row.matchGroupID]
+		if group.members == nil {
+			group.members = make(map[depRef]struct{})
+		}
+		for _, dep := range row.deps {
+			if (dep.entity == "trust_ledger" || dep.entity == "bank_statement_lines") &&
+				knownDependency(dep.entity, dep.id, p.open, p.held) != nil {
+				group.members[dep] = struct{}{}
+			}
+		}
+		if row.matchMemberWithheld {
+			group.withheld++
+		}
 		group.conflicting = group.conflicting || conflictingKnownIDs(group.account, row.accountID)
 		if group.account == "" {
 			group.account = row.accountID
@@ -412,7 +427,8 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 			continue
 		}
 		group, found := groups[row.matchGroupID]
-		if (row.matchAction == "unmatch" && !found) || group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
+		incomplete := p.completeness == "complete" && len(group.members)+group.withheld < 2
+		if incomplete || (row.matchAction == "unmatch" && !found) || group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
 			row.brokenRef = true
 		}
 	}
@@ -862,6 +878,15 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	canonical := false
 	valid := true
 	switch row.entity {
+	case "court_profiles":
+		switch string(bytes.TrimSpace(fields["verified"])) {
+		case "true", "1":
+			required["verified_by"] = "users"
+		default:
+			if presentDocumentRef(fields["verified_by"]) {
+				required["verified_by"] = "users"
+			}
+		}
 	case "users":
 		var roles []string
 		_ = json.Unmarshal(fields["roles"], &roles)
@@ -1172,11 +1197,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			}
 		}
 		// Offered and withdrawn plans do not establish that a charge occurred.
-		// LawPay records the down payment even when recurring setup fails.
+		// Processors record the down payment even when recurring setup fails.
 		chargedDownPayment := false
 		switch status {
 		case "active", "past_due", "completed", "cancelled", "setup_failed":
-			chargedDownPayment = p.completeness == "complete" && processor == "lawpay" && positiveDownPayment
+			chargedDownPayment = p.completeness == "complete" && processor != "" && positiveDownPayment
 		}
 		if chargedDownPayment || presentDocumentRef(fields["down_payment"]) {
 			required["down_payment"] = "payments"
@@ -1347,7 +1372,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			(row.entity == "invoices" && (name == "document_of_record_file" || name == "document_of_record_version")) ||
 			(row.entity == "payment_plans" && name == "down_payment") ||
 			(row.entity == "invoice_lines" && name == "fee_item") ||
-			(row.entity == "fee_items" && name == "practice_area") {
+			(row.entity == "fee_items" && name == "practice_area") ||
+			(row.entity == "court_profiles" && name == "verified_by") {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical && entity != "users")
 			if name == "file" {
@@ -1369,6 +1395,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentRefWithheld = code == "withheld_required_reference"
 		}
 		row.deps = append(row.deps, deps...)
+		if row.entity == "trust_matches" && name != "account" && code == "withheld_required_reference" {
+			row.matchMemberWithheld = true
+		}
 		if name == "account" && len(deps) != 0 {
 			switch row.entity {
 			case "trust_reconciliations", "bank_statement_imports", "bank_statement_lines", "trust_matches":

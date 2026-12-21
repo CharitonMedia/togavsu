@@ -2036,6 +2036,7 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		"bank_statement_imports": jsonl(`{"id":"statement","account":{"entity":"trust_accounts","id":"account-1"}}`),
 		"bank_statement_lines": jsonl(
 			`{"id":"line","account":{"entity":"trust_accounts","id":"account-1"},"import":{"entity":"bank_statement_imports","id":"statement"}}`,
+			`{"id":"counterpart","account":{"entity":"trust_accounts","id":"account-1"},"import":{"entity":"bank_statement_imports","id":"statement"}}`,
 			`{"id":"orphan","account":{"entity":"trust_accounts","id":"account-1"},"import":{"entity":"bank_statement_imports","id":"missing"}}`,
 			`{"id":"other-account","account":{"entity":"trust_accounts","id":"account-2"},"import":{"entity":"bank_statement_imports","id":"statement"}}`,
 		),
@@ -2046,9 +2047,14 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 			`{"id":"unmatch-member","action":"unmatch","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"orphan-unmatch","action":"unmatch","group_id":"missing-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
 			`{"id":"match","action":"match","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"match-counterpart","action":"match","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"counterpart"}}`,
+			`{"id":"incomplete-match","action":"match","group_id":"incomplete-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"duplicate-member","action":"match","group_id":"incomplete-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"incomplete-unmatch","action":"unmatch","group_id":"incomplete-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
 			`{"id":"unmatch","action":"unmatch","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
 			`{"id":"match-no-group","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"match-withheld-account","action":"match","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"match-withheld-member","action":"match","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"ledger":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"unmatch-withheld-account","action":"unmatch","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"cross-account-unmatch","action":"unmatch","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-2"}}`,
 		),
@@ -2066,6 +2072,8 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_matches", "orphan-unmatch") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "cross-account-unmatch") ||
 		hasFinding(preview, "missing_dependency", "trust_matches", "unmatch") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "incomplete-match") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "incomplete-unmatch") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "match-no-group") ||
 		hasFinding(preview, "missing_dependency", "trust_matches", "unmatch-withheld-account") ||
 		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
@@ -2411,11 +2419,13 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 			`{"id":"trust-plan","destination":"trust","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"charged-plan","destination":"trust","status":"active","processor":"lawpay","down_payment_cents":"1000","down_payment":null,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"setup-failed","destination":"operating","status":"setup_failed","processor":"lawpay","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"module-setup-failed","destination":"trust","status":"setup_failed","processor":"test-processor","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 		),
 	}
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
 	if !hasFinding(preview, "missing_dependency", "payment_plans", "operating-plan") ||
 		!hasFinding(preview, "missing_dependency", "payment_plans", "charged-plan") ||
+		!hasFinding(preview, "missing_dependency", "payment_plans", "module-setup-failed") ||
 		hasFinding(preview, "missing_dependency", "payment_plans", "trust-plan") {
 		t.Fatalf("incorrect plan invoice link requirements: %+v", preview.Findings)
 	}
@@ -2435,6 +2445,24 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 	}
 	if hasFinding(linked, "missing_dependency", "payment_plans", "operating-plan") {
 		t.Fatalf("linked operating plan was reported missing its invoice: %+v", linked.Findings)
+	}
+}
+
+func TestHeldCourtProfileVerificationActor(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"court_profiles": jsonl(
+			`{"id":"dangling","verified":true,"verified_by":{"entity":"users","id":"missing"}}`,
+			`{"id":"unattributed","verified":true}`,
+			`{"id":"withheld","verified":true,"verified_by":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"draft","verified":false}`,
+		),
+	}}))
+	if !hasFinding(preview, "unsupported_entity", "court_profiles", "") ||
+		!hasFinding(preview, "missing_dependency", "court_profiles", "dangling") ||
+		!hasFinding(preview, "missing_dependency", "court_profiles", "unattributed") ||
+		hasFinding(preview, "missing_dependency", "court_profiles", "withheld") ||
+		hasFinding(preview, "missing_dependency", "court_profiles", "draft") {
+		t.Fatalf("incorrect court profile verification findings: %+v", preview.Findings)
 	}
 }
 
