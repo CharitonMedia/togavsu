@@ -258,9 +258,6 @@ func (s *Store) apply(ctx context.Context, in parsedArchive, lim limits) (Previe
 		records = job.records
 		disposition = "inserted"
 	}
-	if err := in.checkFindingBudget(lim, nil); err != nil {
-		return Preview{}, err
-	}
 	preview := publicPreview(in, records, disposition)
 	preview.Findings = appendFindings(nil, lim.findings, preview.Findings...)
 	if built != nil {

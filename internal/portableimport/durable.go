@@ -383,9 +383,6 @@ func (r *Repository) StageConverted(ctx context.Context, scope Scope, archive io
 		return Preview{}, err
 	}
 	parsed.snapshotDigest = digest
-	if err := parsed.checkFindingBudget(lim, source.Findings); err != nil {
-		return Preview{}, err
-	}
 	preview, job, err := previewJob(parsed, lim)
 	if err != nil {
 		return Preview{}, err
@@ -404,6 +401,7 @@ func (r *Repository) StageConverted(ctx context.Context, scope Scope, archive io
 			record.SourceArea = location.Area
 		}
 	}
+	preview.Findings = retainedArchiveFindings(preview.Findings)
 	preview.NativeFindings = source.Findings
 	stored, err := roundTripPreview(preview)
 	if err != nil {
@@ -503,14 +501,25 @@ func refreshStagedFindings(ctx context.Context, body *durableBody) error {
 		if err != nil {
 			return err
 		}
-		if err := parsed.checkFindingBudget(lim, body.Preview.NativeFindings); err != nil {
-			return err
-		}
 		current, _, err := previewJob(parsed, lim)
 		if err != nil {
 			return err
 		}
 		if !body.RequiredReferencesChecked || truncated {
+			// Converted rows keep their source CSV location in the sealed records.
+			locations := make(map[Identity]StagedRecord)
+			for _, record := range body.Preview.Records {
+				if record.SourceArea != "" {
+					locations[record.Identity] = record
+				}
+			}
+			for i := range current.Findings {
+				finding := &current.Findings[i]
+				if record, ok := locations[Identity{Entity: finding.Entity, SourceID: finding.SourceID}]; ok {
+					finding.SourceArea = record.SourceArea
+					finding.SourceRow = record.SourceRow
+				}
+			}
 			body.Preview.Findings = current.Findings
 			body.Preview.RecordShapeCheck = current.RecordShapeCheck
 			body.Preview.ReviewBlocked = current.ReviewBlocked
@@ -1153,6 +1162,22 @@ func acknowledgePublication(dir string, preview Preview) (Preview, error) {
 	}
 	normalizePaymentStatus(&preview)
 	return preview, nil
+}
+
+// retainedArchiveFindings bounds the encrypted preview independently of its
+// projections. Verified reads rebuild overflow from the encrypted source archive.
+func retainedArchiveFindings(findings []Finding) []Finding {
+	const maxFindingBytes = 32 << 20
+	const findingFields = len(`{"code":"","entity":"","source_id":"","source_area":"","source_row":18446744073709551615,"missing_document_bytes":true,"message":""},`)
+	var total int
+	for i, finding := range findings {
+		total += findingFields + len(finding.Code) + len(finding.Entity) + 6*len(finding.SourceID) +
+			len(finding.SourceArea) + len(finding.Message)
+		if total > maxFindingBytes {
+			return append(findings[:i:i], Finding{Code: "findings_truncated"})
+		}
+	}
+	return findings
 }
 
 func previewJob(in parsedArchive, lim limits) (Preview, *stagingJob, error) {

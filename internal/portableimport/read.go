@@ -2065,31 +2065,6 @@ func (p *parsedArchive) noteUnreferenced(lim limits, documents map[string]struct
 	return nil
 }
 
-func (p *parsedArchive) checkFindingBudget(lim limits, native []Finding) error {
-	for _, findings := range [][]Finding{p.findings, native} {
-		for _, finding := range findings {
-			if err := p.addProjection(lim, findingBytes(finding.Code, finding.Entity, finding.SourceID, finding.SourceArea)); err != nil {
-				return err
-			}
-		}
-	}
-	for _, row := range p.held {
-		if row.holdCode == "" || row.holdCode == "unsupported_entity" {
-			continue
-		}
-		if err := p.addProjection(lim, findingBytes(row.holdCode, row.entity, row.sourceID, "")); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func findingBytes(code, entity, id, area string) int {
-	// JSON can escape a single ID byte into a six-byte sequence.
-	const fields = len(`{"code":"","entity":"","source_id":"","source_area":"","source_row":18446744073709551615,"missing_document_bytes":true,"message":""},`)
-	return fields + len(code) + len(entity) + 6*len(id) + len(area) + len(shapeMessage(code))
-}
-
 func (p *parsedArchive) addFinding(finding Finding) {
 	p.findings = append(p.findings, finding)
 }

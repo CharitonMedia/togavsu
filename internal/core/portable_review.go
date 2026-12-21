@@ -1014,7 +1014,11 @@ func paginatePortableAnomalies(page *dashboard.PortableReviewPage, requested str
 	const firstPage = 1 << 0
 	var total, none int
 	for _, group := range groups {
-		total += len(group)
+		for _, finding := range group {
+			if displayablePortableFinding(finding) {
+				total++
+			}
+		}
 	}
 	if total == none {
 		return
@@ -1023,20 +1027,24 @@ func paginatePortableAnomalies(page *dashboard.PortableReviewPage, requested str
 	last := (total-1)/pageSize + 1
 	number = min(max(number, firstPage), last)
 	offset := (number - 1) * pageSize
-	left := pageSize
+	window := make([]portableimport.Finding, 0, pageSize)
+groupsLoop:
 	for _, group := range groups {
-		if offset >= len(group) {
-			offset -= len(group)
-			continue
-		}
-		count := min(left, len(group)-offset)
-		page.Anomalies = append(page.Anomalies, portableAnomalies(group[offset:offset+count])...)
-		left -= count
-		offset = none
-		if left == none {
-			break
+		for _, finding := range group {
+			if !displayablePortableFinding(finding) {
+				continue
+			}
+			if offset > none {
+				offset--
+				continue
+			}
+			window = append(window, finding)
+			if len(window) == pageSize {
+				break groupsLoop
+			}
 		}
 	}
+	page.Anomalies = portableAnomalies(window)
 	if number != firstPage {
 		page.AnomalyPrevious = number - 1
 	}
@@ -1045,11 +1053,19 @@ func paginatePortableAnomalies(page *dashboard.PortableReviewPage, requested str
 	}
 }
 
+func displayablePortableFinding(finding portableimport.Finding) bool {
+	// Converted cases deliberately omit a title and have specific mapping findings.
+	return finding.Code != "malformed_record" || finding.Entity != "matters" || finding.SourceArea != "matters"
+}
+
 // portableAnomalies uses fixed descriptions. Archive-provided IDs, messages
 // and any unrecognized stream names stay in the encrypted staging record.
 func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAnomaly {
 	var anomalies []dashboard.PortableAnomaly
 	for _, finding := range findings {
+		if !displayablePortableFinding(finding) {
+			continue
+		}
 		item := dashboard.PortableAnomaly{Row: finding.SourceRow}
 		if portableimport.KnownSourceStream(finding.Entity) {
 			item.Stream = finding.Entity
@@ -1082,10 +1098,6 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 			item.Problem = "A financial record could not be verified for posting."
 			item.FollowUp = "Compare the record with the source ledger before posting it."
 		case "malformed_record":
-			if finding.Entity == "matters" && finding.SourceArea == "matters" {
-				// Converted cases deliberately omit a title. Their mapping gaps are listed separately.
-				continue
-			}
 			item.Problem = "A record has invalid or inconsistent source data."
 			item.FollowUp = "Check the source row and correct it if the record is needed."
 		case "withheld_required_reference":
@@ -1134,7 +1146,8 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 			item.Problem = "This importer does not map some source data."
 			item.FollowUp = "Decide whether to enter the data manually, import it through its module, or leave it out."
 		default:
-			continue
+			item.Problem = "A record needs review."
+			item.FollowUp = "Check the original export for the affected record."
 		}
 		anomalies = append(anomalies, item)
 	}

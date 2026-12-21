@@ -134,8 +134,19 @@ func TestPortableAnomalyPaginationKeepsLaterFindings(t *testing.T) {
 	for i := range findings {
 		findings[i] = portableimport.Finding{Code: "missing_dependency", Entity: "files", SourceRow: uint64(i + 1), MissingDocumentBytes: true}
 	}
+	// Converted matters contribute separate mapping findings. Their redundant
+	// shape findings must not consume a page of their own.
+	hidden := make([]portableimport.Finding, count)
+	for i := range hidden {
+		hidden[i] = portableimport.Finding{Code: "malformed_record", Entity: "matters", SourceArea: "matters"}
+	}
+	var first dashboard.PortableReviewPage
+	paginatePortableAnomalies(&first, "1", hidden, findings[:100], findings[100:])
+	if len(first.Anomalies) != count-1 || first.Anomalies[0].Row != 1 || first.AnomalyNext != 2 {
+		t.Fatalf("filtered findings took space on the first page: %+v", first)
+	}
 	var page dashboard.PortableReviewPage
-	paginatePortableAnomalies(&page, "2", findings[:100], findings[100:])
+	paginatePortableAnomalies(&page, "2", hidden, findings[:100], findings[100:])
 	if len(page.Anomalies) != 1 || page.Anomalies[0].Row != count || page.AnomalyPrevious != 1 || page.AnomalyNext != 0 ||
 		!strings.Contains(page.Anomalies[0].FollowUp, "upload it manually") {
 		t.Fatalf("unexpected second page: %+v", page)
