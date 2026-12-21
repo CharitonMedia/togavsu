@@ -63,7 +63,7 @@ commit 'Apache missing notice'
 if sh "$script" HEAD "$work/compose.yaml" "$work/missing-notice.zip" > "$work/missing-notice.log" 2>&1; then fail 'accepted Apache without NOTICE'; fi
 grep -Fq 'NOTICE is missing at HEAD' "$work/missing-notice.log" || fail 'missing Apache notice refusal'
 test ! -e "$work/missing-notice.zip"
-git revert --no-edit HEAD >/dev/null
+git -c user.name=Codex -c user.email=codex@agents.nemolegal.internal revert --no-edit HEAD >/dev/null
 # Local edits must not leak into the tagged archive.
 printf ':8080\n' > deploy/caddy/Caddyfile
 for ref in v1.0.0-alpha.1 "$revision"; do
