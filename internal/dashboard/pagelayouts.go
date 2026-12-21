@@ -3,7 +3,6 @@ package dashboard
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"html/template"
 	"maps"
 	"net/http"
@@ -25,7 +24,8 @@ const (
 	sideW = domain.PanelSideW
 	// unplaced puts a panel the saved layout does not name after the named ones, in
 	// the page's own order.
-	unplaced = domain.PanelUnplaced
+	unplaced      = domain.PanelUnplaced
+	panelNotFound = -1 // slices.IndexFunc sentinel, not a layout setting
 )
 
 type pageDef struct{ pagelayout.Page }
@@ -447,7 +447,7 @@ func (s *Service) CustomizePanel(ctx context.Context, p domain.Principal, page, 
 			return err
 		}
 		at := slices.IndexFunc(ws, func(w LayoutWidget) bool { return w.WidgetID == panel })
-		if at < 0 {
+		if at == panelNotFound {
 			for i, w := range def.standard() {
 				if w.WidgetID == panel {
 					w.Y = unplaced + i
@@ -457,7 +457,7 @@ func (s *Service) CustomizePanel(ctx context.Context, p domain.Principal, page, 
 				}
 			}
 		}
-		if at < 0 {
+		if at == panelNotFound {
 			return domain.NotFound("panel")
 		}
 		ws = cloneWidgets(ws)
