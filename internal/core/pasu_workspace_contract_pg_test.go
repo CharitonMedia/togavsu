@@ -885,7 +885,14 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	legacy := d.admin.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
 		"user_id": owner, "kind": "generic_notice", "title": "Synthetic legacy notice", "link": "/",
 	})
-	legacyID := str(t, legacy.json, "id")
+	legacyIDs, ok := legacy.json["notification_ids"].([]any)
+	if !ok || len(legacyIDs) != 1 {
+		t.Fatal("legacy notification creation did not return one ID")
+	}
+	legacyID, ok := legacyIDs[0].(string)
+	if !ok {
+		t.Fatal("legacy notification ID was not a string")
+	}
 	// Simulate a generic historical row that predates reservation of the kind.
 	if _, err := d.app.Pool.Exec("UPDATE core.notifications SET kind=$1 WHERE id=$2", domain.PasuTaskNoticeKind, legacyID); err != nil {
 		t.Fatal(err)
@@ -1188,11 +1195,17 @@ func TestPGPasuNotificationVisibleCursorSkipsHiddenBatches(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.app.Pool.Exec(`INSERT INTO core.notifications
-			(id,created_at,updated_at,created_by,user_id,kind,title,link,read_at)
-			VALUES ($1,$2,$2,$3,$4,$5,'Synthetic hidden target',$6,0)`,
-			id, domain.UnixMicroUTC(d.app.now()), domain.SystemUserID, d.attyID,
-			domain.PasuTaskNoticeKind, "/pasu?focus_task="+other+"&view=my"); err != nil {
+		if err := audit.WithTx(context.Background(), d.app.Pool, func(ctx context.Context) error {
+			_, err := audit.Conn(ctx, d.app.Pool).ExecContext(ctx, `INSERT INTO core.notifications
+				(id,created_at,updated_at,created_by,user_id,kind,title,link,read_at)
+				VALUES ($1,$2,$2,$3,$4,$5,'Synthetic hidden target',$6,0)`,
+				id, domain.UnixMicroUTC(d.app.now()), domain.SystemUserID, d.attyID,
+				domain.PasuTaskNoticeKind, "/pasu?focus_task="+other+"&view=my")
+			if err != nil {
+				return err
+			}
+			return d.app.Trust.RecordPasuNotificationCreated(ctx, id)
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
