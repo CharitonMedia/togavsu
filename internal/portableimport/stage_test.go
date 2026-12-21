@@ -2185,6 +2185,42 @@ func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
 	}
 }
 
+func TestInvoiceDocumentsAndPaymentPlanIdentities(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic Contact","archived":false}`),
+		"matters": jsonl(
+			`{"id":"m1","title":"First","client":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"m2","title":"Second","client":{"entity":"contacts","id":"c1"}}`,
+		),
+		"invoices": jsonl(
+			`{"id":"missing-file","matter":{"entity":"matters","id":"m1"},"document_of_record_file":{"entity":"files","id":"f1"}}`,
+			`{"id":"missing-version","matter":{"entity":"matters","id":"m1"},"document_of_record_version":{"entity":"file_versions","id":"v1"}}`,
+			`{"id":"void-invoice","status":"void","matter":{"entity":"matters","id":"m1"}}`,
+		),
+		"expenses":      jsonl(`{"id":"moved-expense","matter":{"entity":"matters","id":"m2"}}`),
+		"invoice_lines": jsonl(`{"id":"historical-line","invoice":{"entity":"invoices","id":"void-invoice"},"expense":{"entity":"expenses","id":"moved-expense"}}`),
+		"payment_plans": jsonl(
+			`{"id":"plan-a","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"},"down_payment":{"entity":"payments","id":"missing-payment"}}`,
+			`{"id":"plan-b","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+		),
+		"payments":                 jsonl(`{"id":"payment-b","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"payment_plan":{"entity":"payment_plans","id":"plan-b"},"amount":{"minor_units":"100","currency":"USD"}}`),
+		"payment_plan_occurrences": jsonl(`{"id":"occurrence-a","status":"paid","plan":{"entity":"payment_plans","id":"plan-a"},"payment":{"entity":"payments","id":"payment-b"}}`),
+	}}))
+	for _, want := range []struct{ code, entity, id string }{
+		{"missing_dependency", "invoices", "missing-file"},
+		{"missing_dependency", "invoices", "missing-version"},
+		{"missing_dependency", "payment_plans", "plan-a"},
+		{"invalid_dependency", "payment_plan_occurrences", "occurrence-a"},
+	} {
+		if !hasFinding(preview, want.code, want.entity, want.id) {
+			t.Fatalf("missing finding %+v: %+v", want, preview.Findings)
+		}
+	}
+	if hasFinding(preview, "invalid_dependency", "invoice_lines", "historical-line") {
+		t.Fatalf("void invoice rejected a subsequently moved expense: %+v", preview.Findings)
+	}
+}
+
 func TestDocTenderRenditionMustMatchTheResultVersion(t *testing.T) {
 	result := &decoded{entity: "doc_tender_results", currentVersion: "v1", deps: []depRef{{entity: "file_renditions", id: "markdown"}}}
 	rendition := &decoded{deps: []depRef{{entity: "file_versions", id: "v2"}}}
