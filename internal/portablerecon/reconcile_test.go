@@ -1076,6 +1076,10 @@ func TestDecodeContract(t *testing.T) {
 	if _, err := DecodeRequest(strings.NewReader(strings.Replace(body, `"amount_minor": "150000"`, `"amount_minor": 150000`, 1))); err == nil {
 		t.Fatal("numeric amount was accepted")
 	}
+	alias := strings.Replace(body, `"amount_minor": "150000"`, `"amount_minor": "150000", "AMOUNT_MINOR": "1"`, 1)
+	if _, err := DecodeRequest(strings.NewReader(alias)); err == nil {
+		t.Fatal("accepted a differently cased alias for an amount field")
+	}
 	dup := strings.Replace(body, `"completeness": "complete"`, `"completeness": "complete", "completeness": "partial"`, 1)
 	if _, err := DecodeRequest(strings.NewReader(dup)); err == nil {
 		t.Fatal("duplicate field was accepted")

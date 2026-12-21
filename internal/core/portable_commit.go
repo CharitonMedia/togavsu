@@ -20,6 +20,15 @@ import (
 func openPortableCommit(app *App, durable *practice.Durable) (*portablecommit.Service, error) {
 	review := &portableReviewAdmin{app: app}
 	evidence := &portablecommit.EvidencePolicy{
+		LockAdministrators: func(ctx context.Context, actor domain.Principal, approver domain.ID) error {
+			if err := app.lockImportAdministrator(ctx, actor); err != nil {
+				return err
+			}
+			if approver != actor.UserID {
+				return app.lockImportAdministrator(ctx, domain.Principal{UserID: approver})
+			}
+			return nil
+		},
 		OwnsJob: func(ctx context.Context, principal domain.Principal, selection portableapproval.Selection) bool {
 			scope, ok := review.ownedScope(ctx, principal, selection.JobID)
 			return ok && scope.Owner == selection.FirmID && review.installOwned(scope)

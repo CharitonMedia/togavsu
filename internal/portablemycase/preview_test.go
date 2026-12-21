@@ -35,15 +35,17 @@ func TestPreviewMarksUnmappedContactFields(t *testing.T) {
 	}
 }
 
-func TestPreviewIgnoresBlankPhoneCells(t *testing.T) {
-	const csv = "MyCase ID,First Name,Work Phone,Home Phone\nMC-1,Ada,,   \n"
+func TestPreviewIgnoresBlankUnmappedContactFields(t *testing.T) {
+	const csv = "MyCase ID,First Name,Work Phone,Home Phone,Archived\nMC-1,Ada,, ,\n"
 	archive, report, err := PreviewContactsExport(context.Background(), strings.NewReader(csv), previewMeta())
 	if err != nil {
 		t.Fatal(err)
 	}
-	contact := contactLine(t, archive, "contacts:MC-1")
-	if _, present := contact["unresolved_source_fields"]; present || hasGap(report, gapPhone, "MC-1") {
-		t.Fatalf("blank phone produced a mapping issue: %+v", report.Gaps)
+	if fields, ok := contactLine(t, archive, "contacts:MC-1")["unresolved_source_fields"]; ok {
+		t.Fatalf("blank source cells marked unresolved: %v", fields)
+	}
+	if hasGap(report, "phone_not_staged", "MC-1") || hasGap(report, "archived_not_staged", "MC-1") {
+		t.Fatalf("blank source cells reported as gaps: %+v", report.Gaps)
 	}
 }
 

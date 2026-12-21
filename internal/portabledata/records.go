@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -33,7 +34,10 @@ func VerifyCoreRecordStreams(ctx context.Context, input io.ReaderAt, size int64)
 	return verifyManifestHeader(ctx, input, size, &coreInventory{counts: make(map[string]int)})
 }
 
-func checkCoreMember(ctx context.Context, member *zip.File, output io.Writer) (int, error) {
+// ErrCoreRecordLimit means that the caller's aggregate record budget was exhausted.
+var ErrCoreRecordLimit = errors.New("portable core record limit exceeded")
+
+func checkCoreMember(ctx context.Context, member *zip.File, output io.Writer, remaining *int) (int, error) {
 	input, err := member.Open()
 	if err != nil {
 		return 0, err
@@ -42,8 +46,14 @@ func checkCoreMember(ctx context.Context, member *zip.File, output io.Writer) (i
 	lines := bufio.NewScanner(io.TeeReader(cancelableReader{ctx, input}, output))
 	lines.Buffer(nil, maxRecordLine+len("\r\n"))
 	seen := make(map[string]struct{})
-	var idBytes int
+	var idBytes, none int
 	for line := 0; lines.Scan(); line++ {
+		if remaining != nil {
+			if *remaining <= none {
+				return 0, ErrCoreRecordLimit
+			}
+			*remaining--
+		}
 		if len(lines.Bytes()) > maxRecordLine {
 			return 0, fmt.Errorf("line %d: record exceeds size limit", line+1)
 		}

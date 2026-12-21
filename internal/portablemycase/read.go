@@ -829,16 +829,13 @@ func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, col
 		column := columns[i]
 		validText := utf8.ValidString(value)
 		if !column.mapped || !validText {
-			switch column.field.field {
-			case fieldArchived:
-				contact.archivedUnmapped = true
-				company.archivedUnmapped = true
-			case fieldWorkPhone, fieldHomePhone, fieldMobile:
-				hasPhone := strings.TrimSpace(value) != ""
-				if column.field.mode == modeMap || hasPhone {
+			if strings.TrimSpace(value) != "" {
+				switch column.field.field {
+				case fieldArchived:
+					contact.archivedUnmapped = true
+					company.archivedUnmapped = true
+				case fieldWorkPhone, fieldHomePhone, fieldMobile:
 					contact.phonesUnmapped = true
-				}
-				if hasPhone {
 					company.phonesUnmapped = true
 				}
 			}

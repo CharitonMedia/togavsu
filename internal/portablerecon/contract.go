@@ -289,7 +289,11 @@ func consumeObject(dec *json.Decoder) error {
 			return err
 		}
 		key, ok := tok.(string)
-		if !ok {
+		// All fields in this contract use lowercase ASCII names. Reject
+		// aliases before encoding/json can match them case-insensitively.
+		if !ok || key == "" || strings.ContainsFunc(key, func(r rune) bool {
+			return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_'
+		}) {
 			return errors.New("invalid JSON field name")
 		}
 		if seen[key] {
