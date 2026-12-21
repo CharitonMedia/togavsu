@@ -67,7 +67,7 @@ The file stays downloadable the whole time. If a file holds text written to give
 
 ## Retraining the category model {#doc-tender-category-model}
 <!-- path: /admin/doc-tender | where: Administrative > Doc Tender > Categories | keywords: category model, laya, retrain, training file, training set, ai agent, prompt, graphics card, gpu, report, roll back -->
-The category model picks a category from the firm's list and says how sure it is. It writes nothing. Retrain it when it slips: staff keep fixing categories by hand, or the same kind of document lands in the wrong place week after week. Each category a person set counts three times in training.
+Laya is optional and off by default. For ordinary use, leave Category model address empty on the Doc Tender admin tab and select Categorizing model on the AI tab. To opt in to Laya, provide model files your firm is authorized to use, start it with `docker compose --profile laya up -d laya`, and set Category model address to `http://laya:8000`. The category model picks a category from the firm's list and says how sure it is. It writes nothing. Retrain it when it slips: staff keep fixing categories by hand, or the same kind of document lands in the wrong place week after week. Each category a person set counts three times in training.
 
 You need admin access, a terminal on the computer that runs Togavsu, opened in the Togavsu folder (the one with compose.yaml), and at least 50 categorized documents. The trainer stops if it has fewer. It knows the categories Togavsu ships with; documents in a category your firm added are skipped, and the categorizing model on the AI tab keeps deciding those.
 
@@ -140,7 +140,7 @@ Then restart only the category model:
 
 `docker compose up -d laya`
 
-The next document uses it. Files already categorized keep their category. To go back to the model that came with Togavsu, delete that line from .env and run `docker compose up -d laya` again.
+The next document uses it. Files already categorized keep their category. To go back, point that line at the previous authorized model folder and run `docker compose up -d laya` again; or clear Category model address in Admin to use the categorizing model instead.
 
 ### With a graphics card
 The standard build runs on the processor. With an NVIDIA card (the NVIDIA Container Toolkit on Linux, or GPU support for WSL 2 in Docker Desktop on Windows), put `-f compose.yaml -f deploy/laya/compose.gpu.yaml` after `docker compose` in every command above, and build once with:

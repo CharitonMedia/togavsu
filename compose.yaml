@@ -215,6 +215,7 @@ services:
   # ./laya-models, chosen with TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/<folder>
   # (help topic doc-tender-category-model).
   laya:
+    profiles: ["laya"]
     build:
       context: ./deploy/laya
       dockerfile: Dockerfile

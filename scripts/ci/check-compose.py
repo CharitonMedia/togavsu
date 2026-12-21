@@ -26,6 +26,7 @@ required = [
 ]
 required += [
     "  category_model:\n    internal: true",
+    '  laya:\n    profiles: ["laya"]\n',
     "    image: ${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}\n    user: \"65532:65532\"\n    networks: [category_model]\n",
     "        aliases: [togavsu-core-modules]\n      category_model: {}\n",
 ]

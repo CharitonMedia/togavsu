@@ -15,7 +15,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
-// The category model (Laya, a decision model that comes with Togavsu as the laya
+// The category model (Laya, an optional decision model available as the laya
 // service) picks a document's category from the text Doc Tender already read. When it
 // is at least doctender.review_confidence sure, its pick is applied; otherwise, or
 // when it cannot be reached, the language model picks (PRD 8.21 step 4).
