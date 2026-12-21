@@ -13,7 +13,7 @@ import (
 func TestContactsArchiveRoundTrip(t *testing.T) {
 	for _, contacts := range [][]ContactRecord{
 		nil,
-		{{ID: "0001", Kind: "person", FullName: "Synthetic \n名", Archived: true}},
+		{{ID: "0001", Kind: "person", FullName: "Synthetic 名", Archived: true}},
 	} {
 		var buffer bytes.Buffer
 		ctx := context.Background()
@@ -69,7 +69,7 @@ func TestContactsArchiveRoundTrip(t *testing.T) {
 func TestContactsArchiveRejectsDuplicateAndCanceledExport(t *testing.T) {
 	var buffer bytes.Buffer
 	created := time.Now().UTC()
-	contacts := []ContactRecord{{ID: "same"}, {ID: "same"}}
+	contacts := []ContactRecord{{ID: "same", Kind: "person", FullName: "Ada"}, {ID: "same", Kind: "person", FullName: "Grace"}}
 	if err := WriteContactsArchive(context.Background(), &buffer, "synthetic", "dev", created, ContactsArchiveSource{}, contacts); err == nil {
 		t.Fatal("accepted duplicate contact ID")
 	}
@@ -78,5 +78,15 @@ func TestContactsArchiveRejectsDuplicateAndCanceledExport(t *testing.T) {
 	cancel()
 	if err := WriteContactsArchive(ctx, &buffer, "synthetic", "dev", created, ContactsArchiveSource{}, nil); !errors.Is(err, context.Canceled) || buffer.Len() != 0 {
 		t.Fatalf("canceled write yielded %v and %d bytes", err, buffer.Len())
+	}
+}
+
+func TestContactsArchiveRejectsInvalidNames(t *testing.T) {
+	for _, name := range []string{"", "  Ada", "Ada\nLovelace"} {
+		contacts := []ContactRecord{{ID: "c1", Kind: "person", FullName: name}}
+		var buffer bytes.Buffer
+		if err := WriteContactsArchive(context.Background(), &buffer, "synthetic", "dev", time.Now(), ContactsArchiveSource{}, contacts); err == nil {
+			t.Errorf("archive accepted an invalid contact name %q", name)
+		}
 	}
 }

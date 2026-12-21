@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
 	"github.com/CharitonMedia/togavsu/internal/portableexport"
 )
 
@@ -25,8 +26,10 @@ func TestContactShapeCompatibility(t *testing.T) {
 			want: []string{`"full_name":"Ada Firm"`, `"archived":true`},
 		},
 		{
-			name: "empty canonical name", line: `{"id":"c1","kind":"person","full_name":""}`, disposition: "inserted",
-			want: []string{`"full_name":""`},
+			name: "empty canonical name", line: `{"id":"c1","kind":"person","full_name":""}`, disposition: "held", code: "malformed_record",
+		},
+		{
+			name: "padded canonical name", line: `{"id":"c1","kind":"person","full_name":" Ada "}`, disposition: "held", code: "malformed_record",
 		},
 		{
 			name: "canonical tab and whitespace", line: `{"id":"c1","kind":"person","full_name":"Ada\tLovelace","given_name":"  Ada  ","middle_name":" \t ","source":"   "}`, disposition: "inserted",
@@ -249,5 +252,18 @@ func TestContactsWriterPreservesTabsAndWhitespace(t *testing.T) {
 	}
 	if strings.Contains(previewJSON(t, preview), "Lovelace") || strings.Contains(previewJSON(t, preview), "ada.tab@example.test") {
 		t.Fatal("preview published contact text")
+	}
+}
+
+func TestStageContactFromDownloadArchive(t *testing.T) {
+	var archive bytes.Buffer
+	ctx := context.Background()
+	contacts := []portabledata.ContactRecord{{ID: "c1", Kind: "person", FullName: "Synthetic 名"}}
+	if err := portabledata.WriteContactsArchive(ctx, &archive, "synthetic", "dev", time.Now(), portabledata.ContactsArchiveSource{}, contacts); err != nil {
+		t.Fatal(err)
+	}
+	preview := mustStage(t, NewStore(), archive.Bytes())
+	if findRecord(t, preview, "contacts", "c1").Disposition != "inserted" {
+		t.Fatalf("downloaded contact did not stage: %+v", preview.Findings)
 	}
 }

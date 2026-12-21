@@ -271,12 +271,12 @@ func contactName(display, full *string) (string, string) {
 	case display != nil && full != nil && *display != *full:
 		return "", "contact name fields contradict"
 	case full != nil:
-		if !writerText(*full) {
+		if !portabledata.ValidContactName(*full) {
 			return "", "contact fields are invalid"
 		}
 		return *full, ""
 	default:
-		if strings.TrimSpace(*display) == "" || !validText(*display, false) {
+		if !portabledata.ValidContactName(*display) || !validText(*display, false) {
 			return "", "contact fields are invalid"
 		}
 		return *display, ""
