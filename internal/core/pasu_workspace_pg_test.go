@@ -1,11 +1,14 @@
 package core
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 )
@@ -142,53 +145,148 @@ func TestPGPasuWorkspaceHandoffLayoutAndNotifications(t *testing.T) {
 	if stale := peer.do("POST", "/pasu/actions/move", url.Values{"view": {"firm"}, "task_id": {task}, "version": {"2"}, "new_state": {"done"}}); stale.code != http.StatusConflict {
 		t.Fatalf("stale board write %d", stale.code)
 	}
-	const layoutPath = "/api/v1/me/layout?page=pasu"
-	peerBefore := peer.must(http.StatusOK, "GET", layoutPath, nil).body
-	adminBefore := d.admin.must(http.StatusOK, "GET", layoutPath, nil).body
-	prefs := func(c *client, w, h, order, lbl string) {
-		boardForm(t, c, "preferences", "firm", url.Values{"panel": {"firm-board"}, "width": {w}, "height": {h}, "default_columns": {order}, "default_label_open": {lbl}})
+	low := d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "Synthetic low priority companion", "matter_id": matter, "assignee_id": d.staffID, "priority": "low",
+	})
+	lowCard := `data-task-id="` + str(t, low.json, "id") + `"`
+	const (
+		layoutPath = "/api/v1/me/layout?page=pasu"
+		setupsPath = "/api/v1/me/layouts?page=pasu"
+		rolePath   = "/api/v1/role-layouts/staff?page=pasu"
+		firmView   = "/pasu?view=firm"
+		panelID    = "firm-board"
+	)
+	working := func(c *client) []dashboard.LayoutWidget {
+		t.Helper()
+		response := c.must(http.StatusOK, "GET", layoutPath, nil)
+		var layout dashboard.Layout
+		if err := json.Unmarshal([]byte(response.body), &layout); err != nil || layout.Page != "pasu" || len(layout.Widgets) == 0 {
+			t.Fatalf("invalid Pasu working layout: %v, %s", err, response.body)
+		}
+		// GET uses a fresh request timestamp. Compare only the saved panels,
+		// not the response envelope.
+		return layout.Widgets
 	}
-	prefs(d.staff, "5", "3", "done,open,waived", "Needs action")
-	compact := d.staff.must(http.StatusOK, "GET", layoutPath, nil).body
-	d.staff.must(http.StatusSeeOther, "POST", "/pages/pasu/layouts", url.Values{"name": {"Compact firm"}, "back": {"/pasu?view=firm"}})
-	prefs(d.staff, "7", "4", "open,waived,done", "New work")
-	d.staff.must(http.StatusSeeOther, "POST", "/pages/pasu/layouts", url.Values{"name": {"Wide firm"}, "back": {"/pasu?view=firm"}})
-	list := items(t, d.staff.must(http.StatusOK, "GET", "/api/v1/me/layouts?page=pasu", nil))
-	var compactID string
-	for _, x := range list {
-		if x["name"] == "Compact firm" {
-			compactID = str(t, x, "id")
+	assertWorking := func(c *client, want []dashboard.LayoutWidget) {
+		t.Helper()
+		if got := working(c); !reflect.DeepEqual(got, want) {
+			t.Fatalf("working panels changed: got %+v, want %+v", got, want)
 		}
 	}
-	if compactID == "" {
-		t.Fatalf("missing named setup: %v", list)
+	filteredCards := func(c *client, high, low bool, label string) {
+		t.Helper()
+		body := c.must(http.StatusOK, "GET", firmView, nil).body
+		if strings.Contains(body, boardID) != high || strings.Contains(body, lowCard) != low ||
+			(label != "" && !strings.Contains(body, label)) {
+			t.Fatalf("actual firm board cards/labels did not follow saved preferences: high=%v low=%v label=%q", high, low, label)
+		}
 	}
-	d.staff.must(http.StatusOK, "POST", "/api/v1/me/layouts/"+compactID+"/apply?page=pasu", nil)
-	if got := d.staff.must(http.StatusOK, "GET", layoutPath, nil).body; !strings.Contains(got, "Needs action") || !strings.Contains(compact, "Needs action") {
-		t.Fatal("saved filter-only presentation did not return on apply")
+	withPanel := func(widgets []dashboard.LayoutWidget, w, h int, priority, label string) []dashboard.LayoutWidget {
+		t.Helper()
+		out := append([]dashboard.LayoutWidget(nil), widgets...)
+		for i := range out {
+			if out[i].WidgetID == panelID {
+				out[i].W, out[i].H = w, h
+				out[i].Filters = map[string]string{"priority": priority, "label_open": label}
+				return out
+			}
+		}
+		t.Fatal("firm-board panel missing from layout")
+		return nil
 	}
-	peer.must(http.StatusNotFound, "POST", "/api/v1/me/layouts/"+compactID+"/apply?page=pasu", nil)
-	d.admin.must(http.StatusOK, "GET", "/pasu?view=firm&member="+d.staffID, nil)
-	if got := d.admin.must(http.StatusOK, "GET", layoutPath, nil).body; got != adminBefore {
-		t.Fatal("admin inspection changed its own layout")
+	prefs := func(c *client, w, h, order, label, priority string) {
+		t.Helper()
+		boardForm(t, c, "preferences", "firm", url.Values{
+			"panel": {panelID}, "width": {w}, "height": {h}, "default_columns": {order},
+			"default_label_open": {label}, "default_priority": {priority},
+		})
 	}
-	if got := peer.must(http.StatusOK, "GET", layoutPath, nil).body; got != peerBefore {
-		t.Fatal("another person's layout changed")
+	save := func(c *client, name string) string {
+		t.Helper()
+		c.must(http.StatusSeeOther, "POST", "/pages/pasu/layouts", url.Values{"name": {name}, "back": {firmView}})
+		for _, setup := range items(t, c.must(http.StatusOK, "GET", setupsPath, nil)) {
+			if setup["name"] == name {
+				return str(t, setup, "id")
+			}
+		}
+		t.Fatalf("missing saved setup %q", name)
+		return ""
 	}
-	prefs(peer, "4", "2", "waived,open,done", "Peer only")
-	if got := d.staff.must(http.StatusOK, "GET", layoutPath, nil).body; strings.Contains(got, "Peer only") {
-		t.Fatal("peer's independent layout leaked")
+	layoutAction := func(id, op string) string {
+		return "/api/v1/me/layouts/" + id + "/" + op + "?page=pasu"
 	}
+	peerBefore, adminBefore := working(peer), working(d.admin)
+	filteredCards(d.staff, true, true, "")
+	prefs(d.staff, "5", "3", "done,open,waived", "Needs action", "low")
+	compact := working(d.staff)
+	filteredCards(d.staff, false, true, "Needs action")
+	compactID := save(d.staff, "Compact firm")
+	prefs(d.staff, "7", "4", "open,waived,done", "New work", "high")
+	wide := working(d.staff)
+	filteredCards(d.staff, true, false, "New work")
+	wideID := save(d.staff, "Wide firm")
+	d.staff.must(http.StatusOK, "POST", layoutAction(compactID, "apply"), nil)
+	assertWorking(d.staff, compact)
+	filteredCards(d.staff, false, true, "Needs action")
+	peer.must(http.StatusNotFound, "POST", layoutAction(compactID, "apply"), nil)
+	assertWorking(peer, peerBefore)
+	filteredCards(peer, true, true, "")
+
+	// Create a named preset without setting the peer's working layout, then
+	// choose it as that user's default. The unqualified board read must use it.
+	peerDefault := withPanel(peerBefore, 4, 2, "high", "Peer only")
+	peerSetup := peer.must(http.StatusCreated, "POST", setupsPath, map[string]any{"name": "Peer default", "widgets": peerDefault}).json
+	peerSetupID := str(t, peerSetup, "id")
+	setDefault := peer.must(http.StatusOK, "POST", layoutAction(peerSetupID, "default"), nil).json
+	if setDefault["default"] != true {
+		t.Fatalf("peer preset was not marked default: %v", setDefault)
+	}
+	assertWorking(peer, peerDefault)
+	filteredCards(peer, true, false, "Peer only")
+	assertWorking(d.staff, compact)
+
+	roleDefault := withPanel(peerBefore, 6, 2, "low", "Role triage")
+	d.admin.must(http.StatusOK, "PUT", rolePath, map[string]any{"role": "staff", "page": "pasu", "widgets": roleDefault})
+	peer.must(http.StatusForbidden, "PUT", rolePath, map[string]any{"widgets": peerDefault})
+	d.staff.must(http.StatusOK, "POST", layoutAction(wideID, "apply"), nil)
+	assertWorking(d.staff, wide)
+	filteredCards(d.staff, true, false, "New work")
+	options := items(t, d.staff.must(http.StatusOK, "GET", "/api/v1/me/layout-reset-options?page=pasu", nil))
+	var roleID string
+	for _, option := range options {
+		if option["name"] == "Role default (Staff)" {
+			roleID = str(t, option, "id")
+		}
+	}
+	if roleID != string(dashboard.RoleOptionID) {
+		t.Fatalf("Pasu role default was not offered as a reset: %v", options)
+	}
+	d.staff.must(http.StatusSeeOther, "POST", "/pages/pasu/reset", url.Values{"layout_id": {roleID}, "back": {firmView}})
+	assertWorking(d.staff, roleDefault)
+	filteredCards(d.staff, false, true, "Role triage")
+	assertWorking(peer, peerDefault)
+	filteredCards(peer, true, false, "Peer only")
+
+	// Inspect a real subject, but never write or inherit their preferences.
+	assertBoard(d.admin, firmView+"&member="+d.staffID, true)
+	assertWorking(d.admin, adminBefore)
+	assertWorking(d.staff, roleDefault)
+	assertWorking(peer, peerDefault)
+	d.staff.must(http.StatusOK, "POST", layoutAction(compactID, "apply"), nil)
+
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": false})
-	if got := d.staff.must(http.StatusOK, "GET", layoutPath, nil).body; !strings.Contains(got, "Needs action") {
-		t.Fatal("turning off board discarded preset")
+	d.staff.must(http.StatusForbidden, "GET", firmView, nil)
+	assertWorking(d.staff, compact)
+	assertWorking(peer, peerDefault)
+	if setups := items(t, d.staff.must(http.StatusOK, "GET", setupsPath, nil)); len(setups) != 2 {
+		t.Fatalf("turning off the board discarded named presets: %v", setups)
 	}
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": true})
 	d.restart()
-	rendered := d.staff.must(http.StatusOK, "GET", "/pasu?view=firm", nil).body
-	if !strings.Contains(rendered, "Needs action") || !strings.Contains(rendered, boardID) {
-		t.Fatal("re-enabled native board lost its preset or shared task")
-	}
+	assertWorking(d.staff, compact)
+	assertWorking(peer, peerDefault)
+	filteredCards(d.staff, false, true, "Needs action")
+	filteredCards(peer, true, false, "Peer only")
 	if got := d.staff.must(http.StatusOK, "GET", taskPath, nil).json; num(t, got, "version") != 3 || got["state"] != "open" {
 		t.Fatalf("layout operations modified canonical task: %v", got)
 	}

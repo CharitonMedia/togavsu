@@ -242,10 +242,25 @@ def _pasu_tasks(api: Contract) -> None:
     event_scope = {"event_read_scopes": read}
     edit = [*write, *read]
     api.add("get", tasks, operation_id="listPasuTasks", summary="List canonical Pasu tasks",
-            description="Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter_id narrows either view.",
+            description="Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter, state, lane, priority and assignment narrow either view. Only a firm admin can specify an assignee in the firm view.",
             scopes=read, paginate=True, query=["matter_id"], extra_parameters=[{
                 "in": "query", "name": "scope", "required": False, "schema": {"enum": ["firm", "mine"]},
                 "description": "Task view filter; defaults to firm.",
+            }, {
+                "in": "query", "name": "state", "required": False, "schema": {"enum": ["open", "done", "waived"]},
+                "description": "Filter by canonical task state.",
+            }, {
+                "in": "query", "name": "priority", "required": False, "schema": {"enum": ["low", "normal", "high", "urgent"]},
+                "description": "Filter by canonical task priority.",
+            }, {
+                "in": "query", "name": "lane", "required": False, "schema": {"type": "string", "maxLength": 80},
+                "description": "Filter by canonical lane.",
+            }, {
+                "in": "query", "name": "assignment", "required": False, "schema": {"enum": ["assigned", "unassigned"]},
+                "description": "Filter by whether a task has an assignee.",
+            }, {
+                "in": "query", "name": "assignee_id", "required": False, "schema": {"$ref": "#/components/schemas/Uuid"},
+                "description": "Filter the firm board by one assignee (firm admin only).",
             }], response_schema=_page("PasuTask"), writes=False, **opts)
     api.add("post", tasks, operation_id="createPasuTask", summary="Create a canonical Pasu task",
             description="Creates one task in an authorized matter or in the general office. An initial assignee must be an active firm staff user.",
@@ -279,6 +294,13 @@ def _pasu_tasks(api: Contract) -> None:
             scopes=["pasu_inbox:write"], body="PasuInboxSend", response="PasuInboxItem", success="201",
             events=["pasu_inbox.received"], extra_access={"event_read_scopes": []},
             extra_responses={"200": {"description": "Replay of the original handoff", "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
+            }}}, **opts)
+    api.add("post", inbox + "/{inbox_id}/delegate", operation_id="delegatePasuInboxHandoff", summary="Forward an owned Pasu handoff",
+            description="Only the named inbox recipient may forward to another active firm user. Creates a new receipt for the same canonical task without changing its assignee or the original receipt. Reusing the original request_key returns the same forwarded receipt.",
+            scopes=["pasu_inbox:write"], body="PasuInboxDelegate", response="PasuInboxItem", success="201",
+            events=["pasu_inbox.received"], extra_access={"event_read_scopes": []},
+            extra_responses={"200": {"description": "Replay of the forwarded handoff", "content": {
                 "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
             }}}, **opts)
     api.add("post", inbox + "/{inbox_id}/accept", operation_id="acceptPasuInboxHandoff", summary="Accept a Pasu task handoff",

@@ -5,7 +5,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 
 const [planName, out] = process.argv.slice(2);
-const {base, task, cookies} = JSON.parse(fs.readFileSync(planName, "utf8"));
+const {base, task, oldMatter, cookies} = JSON.parse(fs.readFileSync(planName, "utf8"));
 const require = createRequire(path.join(process.env.PUPPETEER_CORE, "package.json"));
 const puppeteer = require("puppeteer-core");
 const browser = await puppeteer.launch({
@@ -49,6 +49,13 @@ try {
         rec.tapTarget = hit;
         await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.tap(button)]);
       } else {
+        const picker = 'select#pasu-filter-matter';
+        const missing = await page.$eval(picker, (node, id) => ![...node.options].some(option => option.value === id), oldMatter);
+        assert.ok(missing, "the older matter must begin beyond the picker cap");
+        await page.type('.matter-pick:has(#pasu-filter-matter) input[type="search"]', "Hidden beyond picker cap");
+        await page.waitForFunction((css, id) => [...document.querySelector(css).options].some(option => option.value === id),
+          {}, picker, oldMatter);
+        rec.foundMatterBeyondCap = true;
         await page.focus(state);
         await page.keyboard.press("ArrowDown");
         assert.equal(await page.$eval(state, node => node.value), "done");
@@ -64,6 +71,14 @@ try {
       rec.final = new URL(page.url()).pathname;
       await page.screenshot({path: path.join(out, mobile ? "pasu-mobile.png" : "pasu-desktop.png"), fullPage: true});
       reports.push(rec);
+    } catch (err) {
+      try {
+        const pages = await context.pages();
+        if (pages.length) await pages.at(-1).screenshot({
+          path: path.join(out, mobile ? "pasu-mobile-failed.png" : "pasu-desktop-failed.png"), fullPage: true,
+        });
+      } catch {}
+      throw err;
     } finally {
       await context.close();
     }

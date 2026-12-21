@@ -250,22 +250,61 @@ func (s *Service) CanReplayInbox(ctx context.Context, p domain.Principal, saved 
 	return err
 }
 
+// OwnInboxItem resolves one addressed notification for the authenticated recipient only.
+func (s *Service) OwnInboxItem(ctx context.Context, p domain.Principal, raw domain.ID) (InboxItem, error) {
+	if err := authorize(p, inboxRead); err != nil {
+		return InboxItem{}, err
+	}
+	return s.addressedInboxItem(ctx, p, raw)
+}
+
+func (s *Service) addressedInboxItem(ctx context.Context, p domain.Principal, raw domain.ID) (InboxItem, error) {
+	id, err := idFor("inbox_id", raw)
+	if err != nil {
+		return InboxItem{}, domain.NotFound("inbox item")
+	}
+	item, err := scanInbox(s.q(ctx).QueryRowContext(ctx, "SELECT "+inboxColumns+
+		" FROM pasu_inbox WHERE id=$1 AND recipient_id=$2", id, p.UserID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return InboxItem{}, domain.NotFound("inbox item")
+	}
+	return item, err
+}
+
+// CanReplayDelegation binds a transport receipt to the original owned handoff.
+func (s *Service) CanReplayDelegation(ctx context.Context, p domain.Principal, source, task domain.ID) error {
+	if err := authorize(p, inboxWrite); err != nil {
+		return err
+	}
+	if err := s.gate(ctx); err != nil {
+		return err
+	}
+	item, err := s.addressedInboxItem(ctx, p, source)
+	if err != nil {
+		return err
+	}
+	if item.TaskID != task {
+		return domain.NotFound("inbox item")
+	}
+	return nil
+}
+
 // Delegate forwards an owned handoff to another active staff recipient. The
 // original receipt stays intact and the canonical task is never duplicated.
 func (s *Service) Delegate(ctx context.Context, p domain.Principal, raw, to domain.ID, key string) (InboxItem, bool, error) {
 	if err := authorize(p, inboxWrite); err != nil {
 		return InboxItem{}, false, err
 	}
-	id, err := idFor("inbox_id", raw)
+	item, err := s.addressedInboxItem(ctx, p, raw)
 	if err != nil {
-		return InboxItem{}, false, domain.NotFound("inbox item")
-	}
-	var task domain.ID
-	if err := s.q(ctx).QueryRowContext(ctx, `SELECT task_id FROM pasu_inbox WHERE id=$1 AND recipient_id=$2`,
-		id, p.UserID).Scan(&task); errors.Is(err, sql.ErrNoRows) {
-		return InboxItem{}, false, domain.NotFound("inbox item")
-	} else if err != nil {
 		return InboxItem{}, false, err
 	}
-	return s.Send(ctx, p, Handoff{TaskID: task, RecipientID: to, RequestKey: key})
+	recipient, err := idFor("recipient_id", to)
+	if err != nil {
+		return InboxItem{}, false, err
+	}
+	if recipient == p.UserID {
+		return InboxItem{}, false, domain.Invalid("recipient_id", "Choose another staff recipient.")
+	}
+	return s.Send(ctx, p, Handoff{TaskID: item.TaskID, RecipientID: recipient, RequestKey: key})
 }

@@ -4,6 +4,11 @@
   {{range .Tabs}}<a href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
 </nav>
 {{if .Inspecting}}<p class="notice" role="status">Viewing {{.MemberName}} as an admin. Their tasks and layout preferences cannot be changed from this inspection.</p>{{end}}
+{{if .Focused}}<section class="card" aria-label="Pasu notification item">
+  <h2>From your notifications</h2>
+  {{if eq .Selection.Tab "inbox"}}{{template "pasu-inbox" .}}{{else}}{{template "pasu-board" .}}{{end}}
+</section>
+{{else}}
 {{if and .Admin .Members}}
 <form class="pasu-filter card" method="get" action="/pasu" aria-label="Inspect another workspace">
   <input type="hidden" name="view" value="{{.Selection.Tab}}">
@@ -23,6 +28,7 @@
   {{$hidden := .Hidden}}{{if $hidden}}<ul>{{range $i,$p := $hidden}}<li>{{$p.Title}} {{template "pasu-panel-op" ($.Cell $p $i $hidden).Controls.Show}}</li>{{end}}</ul>
   {{else}}<p>No hidden panels in this view.</p>{{end}}
 </section>{{end}}
+{{end}}
 {{end}}
 
 {{define "pasu-panel-op"}}
@@ -67,26 +73,32 @@
 {{define "pasu-form-base"}}
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="view" value="{{.Selection.Tab}}">
+{{if .Selection.Task}}<input type="hidden" name="focus_task" value="{{.Selection.Task}}">{{end}}
+{{if .Selection.Receipt}}<input type="hidden" name="focus_receipt" value="{{.Selection.Receipt}}">{{end}}
 {{if .Selection.UseFilters}}<input type="hidden" name="filters" value="1">{{end}}
 {{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
 {{if .Selection.Matter}}<input type="hidden" name="matter_id" value="{{.Selection.Matter}}">{{end}}
+{{if .Selection.UseFilters}}
 {{if .Selection.State}}<input type="hidden" name="state" value="{{.Selection.State}}">{{end}}
 {{if .Selection.Priority}}<input type="hidden" name="priority" value="{{.Selection.Priority}}">{{end}}
 {{if .Selection.Lane}}<input type="hidden" name="lane" value="{{.Selection.Lane}}">{{end}}
 {{if .Selection.Assignment}}<input type="hidden" name="assignment" value="{{.Selection.Assignment}}">{{end}}
+{{end}}
 {{if .Selection.Cursor}}<input type="hidden" name="cursor" value="{{.Selection.Cursor}}">{{end}}
 {{end}}
 
 {{define "pasu-board"}}{{$v:=.}}
+{{if not .Focused}}
 <form class="pasu-filter" method="get" action="/pasu" aria-label="Filter tasks">
   <input type="hidden" name="view" value="{{.Selection.Tab}}">
   <input type="hidden" name="filters" value="1">
   {{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
-  <label>Matter
-    <select name="matter_id"><option value="">All matters and office</option>
+  <label for="pasu-filter-matter">Matter</label>
+  <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup">
+    <select id="pasu-filter-matter" name="matter_id"><option value="">All matters and office</option>
       {{range .Matters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
     </select>
-  </label>
+  </span>
   <label>State <select name="state"><option value="">Any state</option>
     {{range .Options}}<option value="{{.ID}}"{{if eq $v.Selection.State .ID}} selected{{end}}>{{.Label}}</option>{{end}}
   </select></label>
@@ -108,9 +120,10 @@
 <details class="pasu-new"><summary>New task</summary>
   <form class="pasu-filter" method="post" action="/pasu/actions/create">{{template "pasu-form-base" .}}
     <label>Task name <input name="title" maxlength="250" required></label>
-    <label>Link to matter <select name="task_matter_id"><option value="">General office</option>
+    <label for="pasu-new-matter">Link to matter</label>
+    <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup?pickable=true"><select id="pasu-new-matter" name="task_matter_id"><option value="">General office</option>
       {{range .Matters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
-    </select></label>
+    </select></span>
     <label>Assign to <select name="assignee_id"><option value="">{{if eq .Selection.Tab "my"}}Me{{else}}Unassigned{{end}}</option>
       {{range .Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
     </select></label>
@@ -120,6 +133,7 @@
     <button type="submit">Create task</button>
   </form>
 </details>
+{{end}}
 {{end}}
 <div class="pasu-columns">
 {{range .Columns}}

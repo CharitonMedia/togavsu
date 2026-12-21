@@ -69,6 +69,7 @@ func (a *App) pasuTaskRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/pasu/inbox", a.pasuInboxList)
 	m.HandleFunc("POST /api/v1/pasu/inbox", a.pasuInboxSend)
 	m.HandleFunc("POST /api/v1/pasu/inbox/{inbox_id}/accept", a.pasuInboxAccept)
+	m.HandleFunc("POST /api/v1/pasu/inbox/{inbox_id}/delegate", a.pasuInboxDelegate)
 }
 
 func pasuID(r *http.Request, key string) domain.ID { return domain.ID(r.PathValue(key)) }
@@ -129,6 +130,9 @@ func pasuWrite[T any](a *App, w http.ResponseWriter, r *http.Request, p domain.P
 			err = a.PasuTasks.CanReplayComment(r.Context(), p, v.TaskID)
 		case pasutasks.InboxItem:
 			err = a.PasuTasks.CanReplayInbox(r.Context(), p, v, op == "acceptPasuInboxHandoff")
+			if err == nil && op == "delegatePasuInboxHandoff" {
+				err = a.PasuTasks.CanReplayDelegation(r.Context(), p, pasuID(r, "inbox_id"), v.TaskID)
+			}
 		default:
 			err = domain.NotFound("receipt")
 		}
@@ -213,7 +217,9 @@ func (a *App) pasuTaskList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	f := pasutasks.TaskQuery{Cursor: domain.ID(q.Get("cursor")), Limit: size}
+	f := pasutasks.TaskQuery{Cursor: domain.ID(q.Get("cursor")), Limit: size,
+		State: q.Get("state"), Priority: q.Get("priority"), Assignment: q.Get("assignment"),
+		Lane: q.Get("lane"), Assignee: optionalPasuID(q.Get("assignee_id"))}
 	switch q.Get("scope") {
 	case "", "firm":
 	case "mine":
@@ -434,5 +440,28 @@ func (a *App) pasuInboxAccept(w http.ResponseWriter, r *http.Request) {
 	pasuWrite(a, w, r, p, "acceptPasuInboxHandoff", in, func(ctx context.Context) (int, pasutasks.InboxItem, error) {
 		value, err := a.PasuTasks.Accept(ctx, p, pasuID(r, "inbox_id"), in.Version)
 		return http.StatusOK, value, err
+	})
+}
+
+func (a *App) pasuInboxDelegate(w http.ResponseWriter, r *http.Request) {
+	p, err := a.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var in struct {
+		RecipientID domain.ID `json:"recipient_id"`
+		RequestKey  string    `json:"request_key"`
+	}
+	if _, err := decodePasu(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	pasuWrite(a, w, r, p, "delegatePasuInboxHandoff", in, func(ctx context.Context) (int, pasutasks.InboxItem, error) {
+		item, created, err := a.PasuTasks.Delegate(ctx, p, pasuID(r, "inbox_id"), in.RecipientID, in.RequestKey)
+		if created {
+			return http.StatusCreated, item, err
+		}
+		return http.StatusOK, item, err
 	})
 }

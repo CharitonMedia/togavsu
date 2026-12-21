@@ -25,13 +25,18 @@ Pasu uses the main shell and the shared layout registry; it creates no separate
 record store, user identity, migration or React bundle. Firm and personal rows
 use the canonical task service, and filters are applied before cursor pagination.
 Moving a card or accepting an Inbox item works with the existing task version.
+REST and MCP expose the same task filters and receipt-owned forwarding, with
+server-side role and receipt checks. Native matter pickers search beyond the
+initial page through the existing authorized lookup.
 Admin inspection is bounded to the selected board or receipt owner's view; it
 does not switch credentials, mutate another person's layout, or allow acceptance
 as another user. Fresh assignment and handoff notices are in-app only, addressed
 to the appropriate active user, committed in the same transaction, and never
 reissued on request replay, a no-op assignment, or a failed write. Viewing Inbox
 does not acknowledge a task; accepting does. Opening its notice acknowledges only
-the notice through the shell's existing notification controls.
+the notice through the shell's existing notification controls. Its deep link
+opens only the currently accessible assigned task or addressed receipt, even
+when the item falls outside the active layout or filters.
 
 The layout engine keeps independent working setups, named presets, user and role
 defaults, panel order/dimensions, bounded presentation filters, and column names
@@ -43,12 +48,13 @@ history is introduced by this stage.
 
 ## Validation
 
-Mounted fixtures are named TestPGPasuWorkspaceSwitchesAndRoles and
-TestPGPasuWorkspaceHandoffLayoutAndNotifications. They use synthetic staff and
+Mounted fixtures are named TestPGPasuWorkspaceSwitchesAndRoles,
+TestPGPasuWorkspaceHandoffLayoutAndNotifications and
+TestPGPasuBoardContractAndFocusedNotifications. They use synthetic staff and
 cover all eight combinations, native nav and route authorization, independent
 preset application, no foreign preference mutation, versioned actions, recipient
-scope and idempotent notices. The hosted image cases also run
-TestPasuWorkspaceBrowser and retain desktop/mobile screenshots and pasu-qc.json;
+scope and idempotent notices. The hosted UI visual QC runs
+TestPasuWorkspaceBrowser and archives desktop/mobile screenshots and pasu-qc.json;
 the touch test proves the actual pointer hit target stays above fixed navigation
 before submitting. No product checks were run on a user's machine. Exact hosted
 execution and independent review are required before readiness.

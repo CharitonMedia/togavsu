@@ -464,7 +464,13 @@ func (s *Service) Create(ctx context.Context, p domain.Principal, d Draft) (Task
 		if err := s.auditTaskFields(ctx, p, Task{}, t); err != nil {
 			return err
 		}
-		return s.taskEvent(ctx, p, t, "pasu_task.created", "Pasu task created")
+		if err := s.taskEvent(ctx, p, t, "pasu_task.created", "Pasu task created"); err != nil {
+			return err
+		}
+		if s.Notify != nil && assignee != nil && *assignee != p.UserID {
+			return s.Notify(ctx, Notice{TaskID: t.ID, Recipient: *assignee})
+		}
+		return nil
 	})
 	return t, err
 }

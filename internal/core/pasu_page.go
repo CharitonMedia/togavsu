@@ -96,10 +96,10 @@ func (u *UI) pasuNotice(ctx context.Context, notice pasutasks.Notice) error {
 	if err != nil {
 		return err
 	}
-	sel := pasuSelection{Tab: pasuMy}
+	sel := pasuSelection{Tab: pasuMy, Task: string(notice.TaskID)}
 	title := "A Pasu task was assigned to you"
 	if !notice.ReceiptID.IsZero() {
-		sel.Tab = pasuInbox
+		sel.Tab, sel.Task, sel.Receipt = pasuInbox, "", string(notice.ReceiptID)
 		title = "A Pasu task was sent to your inbox"
 	}
 	// Notification is generic and always addressed. The linked page rechecks current
@@ -115,18 +115,20 @@ type pasuSelection struct {
 	UseFilters                                                bool
 	Tab                                                       string
 	Member, Matter, Cursor, State, Priority, Lane, Assignment string
+	Task, Receipt                                             string
 }
 
 func readPasuSelection(v url.Values) pasuSelection {
 	return pasuSelection{UseFilters: v.Get("filters") == "1", Tab: v.Get("view"), Member: v.Get("member"), Matter: v.Get("matter_id"),
 		Cursor: v.Get("cursor"), State: v.Get("state"), Priority: v.Get("priority"),
-		Lane: v.Get("lane"), Assignment: v.Get("assignment")}
+		Lane: v.Get("lane"), Assignment: v.Get("assignment"), Task: v.Get("focus_task"), Receipt: v.Get("focus_receipt")}
 }
 
 func (s pasuSelection) path() string {
 	q := url.Values{}
 	for k, v := range map[string]string{"view": s.Tab, "member": s.Member, "matter_id": s.Matter,
-		"cursor": s.Cursor, "state": s.State, "priority": s.Priority, "lane": s.Lane, "assignment": s.Assignment} {
+		"cursor": s.Cursor, "state": s.State, "priority": s.Priority, "lane": s.Lane, "assignment": s.Assignment,
+		"focus_task": s.Task, "focus_receipt": s.Receipt} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -197,7 +199,7 @@ type pasuWorkspace struct {
 	Receipts                                 []pasuReceipt
 	Options                                  []pasuOption
 	CSRF, Back, Next, MemberName, MatterName string
-	Inspecting, Admin, CanChange             bool
+	Inspecting, Admin, CanChange, Focused    bool
 }
 
 func (v pasuWorkspace) Cell(p pagelayout.Placed, n int, col []pagelayout.Placed) pasuCell {
@@ -256,6 +258,13 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 	v := pasuWorkspace{Selection: sel, CSRF: csrfOf(r), Back: sel.path(), Admin: p.HasRole(domain.RoleAdmin),
 		Inspecting: sel.Member != "" && sel.Member != string(p.UserID), Options: pasuBoardOptions()}
 	v.CanChange = !v.Inspecting && sw.Boards
+	v.Focused = sel.Task != "" || sel.Receipt != ""
+	if v.Focused && (sel.Member != "" ||
+		!(sel.Tab == pasuMy && sel.Task != "" && sel.Receipt == "" ||
+			sel.Tab == pasuInbox && sel.Receipt != "" && sel.Task == "")) {
+		pasuError(w, r, domain.NotFound("notification item"))
+		return
+	}
 	for _, tab := range page.Tabs {
 		link := pasuSelection{Tab: tab.ID}
 		if tab.ID == pasuMy || tab.ID == pasuFirm || tab.ID == pasuInbox {
@@ -390,7 +399,40 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		}
 		return item
 	}
+	if v.Selection.Task != "" {
+		t, err := u.App.PasuTasks.Get(ctx, p, domain.ID(v.Selection.Task))
+		if err != nil {
+			return err
+		}
+		if t.AssigneeID == nil || *t.AssigneeID != p.UserID {
+			return domain.NotFound("assigned task")
+		}
+		for _, option := range v.Options {
+			col := pasuColumn{State: option.ID, Label: option.Label}
+			if option.ID == t.State {
+				col.Cards = append(col.Cards, card(t))
+			}
+			v.Columns = append(v.Columns, col)
+		}
+		return nil
+	}
 	if v.Selection.Tab == pasuInbox {
+		if v.Selection.Receipt != "" {
+			one, err := u.App.PasuTasks.OwnInboxItem(ctx, p, domain.ID(v.Selection.Receipt))
+			if err != nil {
+				return err
+			}
+			task, err := u.App.PasuTasks.Get(ctx, p, one.TaskID)
+			if err != nil {
+				return err
+			}
+			name := names[one.SenderID]
+			if name == "" {
+				name = "Firm staff"
+			}
+			v.Receipts = append(v.Receipts, pasuReceipt{InboxItem: one, Card: card(task), Sender: name})
+			return nil
+		}
 		if !v.Layout.Visible("inbox-items") {
 			return nil
 		}
@@ -552,6 +594,13 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		pasuError(w, r, err)
 		return
 	}
+	if action == "preferences" {
+		// Apply the new defaults, rather than freezing the previous filters.
+		sel = pasuSelection{Tab: sel.Tab, Matter: sel.Matter}
+	}
+	if action == "assign" {
+		sel.Task = "" // reassignment can move this item out of My Board
+	}
 	target, err := url.Parse(sel.path())
 	if err != nil {
 		pasuError(w, r, err)
@@ -562,7 +611,7 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 	if action == "preferences" {
 		q.Set("edit", "1")
 	}
-	if r.PostForm.Get("filters") != "" {
+	if action != "preferences" && r.PostForm.Get("filters") == "1" {
 		q.Set("filters", "1")
 	}
 	target.RawQuery = q.Encode()

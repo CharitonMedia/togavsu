@@ -45583,7 +45583,7 @@
       "get": {
         "operationId": "listPasuTasks",
         "summary": "List canonical Pasu tasks",
-        "description": "Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter_id narrows either view.",
+        "description": "Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter, state, lane, priority and assignment narrow either view. Only a firm admin can specify an assignee in the firm view.",
         "tags": [
           "Pasu"
         ],
@@ -45629,6 +45629,64 @@
               ]
             },
             "description": "Task view filter; defaults to firm."
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "done",
+                "waived"
+              ]
+            },
+            "description": "Filter by canonical task state."
+          },
+          {
+            "in": "query",
+            "name": "priority",
+            "required": false,
+            "schema": {
+              "enum": [
+                "low",
+                "normal",
+                "high",
+                "urgent"
+              ]
+            },
+            "description": "Filter by canonical task priority."
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "Filter by canonical lane."
+          },
+          {
+            "in": "query",
+            "name": "assignment",
+            "required": false,
+            "schema": {
+              "enum": [
+                "assigned",
+                "unassigned"
+              ]
+            },
+            "description": "Filter by whether a task has an assignee."
+          },
+          {
+            "in": "query",
+            "name": "assignee_id",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Filter the firm board by one assignee (firm admin only)."
           }
         ],
         "responses": {
@@ -46849,6 +46907,144 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PasuInboxSend"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pasu/inbox/{inbox_id}/delegate": {
+      "post": {
+        "operationId": "delegatePasuInboxHandoff",
+        "summary": "Forward an owned Pasu handoff",
+        "description": "Only the named inbox recipient may forward to another active firm user. Creates a new receipt for the same canonical task without changing its assignee or the original receipt. Reusing the original request_key returns the same forwarded receipt.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter inbox_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasuInboxItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "200": {
+            "description": "Replay of the forwarded handoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasuInboxItem"
+                }
+              }
+            }
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-tasks"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_inbox:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_inbox.received"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "delegatePasuInboxHandoff",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasuInboxDelegate"
               }
             }
           }
@@ -109248,6 +109444,26 @@
           "created_at",
           "accepted_at",
           "accepted_task_version"
+        ]
+      },
+      "PasuInboxDelegate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recipient_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "request_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "recipient_id",
+          "request_key"
         ]
       },
       "PasuInboxSend": {

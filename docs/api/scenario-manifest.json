@@ -132,6 +132,7 @@
     "decideModulePermissions",
     "declineCourtCalendarProposal",
     "deferCourtCalendarProposal",
+    "delegatePasuInboxHandoff",
     "deleteActivityType",
     "deleteBackup",
     "deleteBackupDestination",

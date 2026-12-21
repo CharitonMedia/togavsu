@@ -10,14 +10,17 @@ import (
 	"testing"
 )
 
-// TestPasuWorkspaceBrowser is selected by the hosted browser image cases.
+// TestPasuWorkspaceBrowser is selected by the hosted UI visual QC job.
 // It uses a synthetic local app, and writes only synthetic screenshots.
 func TestPasuWorkspaceBrowser(t *testing.T) {
 	out := os.Getenv("TOGAVSU_QC_DIR")
 	if out == "" || os.Getenv("CHROME") == "" || os.Getenv("PUPPETEER_CORE") == "" {
-		t.Skip("run this case in the hosted browser image")
+		t.Skip("run this case in hosted UI visual QC")
 	}
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	oldMatter, _ := d.matter("Hidden beyond picker cap", "", map[string]any{"opened_on": "2022-04-05"})
+	d.matter("Newer matter in picker", "", map[string]any{"opened_on": "2026-04-05"})
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.max_page_size", map[string]any{"value": 1})
 	task := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
 		"title": "Synthetic accessible board card", "assignee_id": d.staffID,
 	}).json, "id")
@@ -29,7 +32,7 @@ func TestPasuWorkspaceBrowser(t *testing.T) {
 	for _, c := range d.staff.http.Jar.Cookies(u) {
 		cookies = append(cookies, map[string]string{"name": c.Name, "value": c.Value})
 	}
-	plan := map[string]any{"base": d.srv.URL, "task": task, "cookies": cookies}
+	plan := map[string]any{"base": d.srv.URL, "task": task, "oldMatter": oldMatter, "cookies": cookies}
 	raw, err := json.Marshal(plan)
 	if err != nil {
 		t.Fatal(err)

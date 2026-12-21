@@ -14096,6 +14096,41 @@
       }
     },
     {
+      "name": "delegatePasuInboxHandoff",
+      "method": "POST",
+      "path": "/api/v1/pasu/inbox/{inbox_id}/delegate",
+      "features": [
+        "pasu-tasks"
+      ],
+      "scopes": [
+        "pasu_inbox:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "acceptPasuInboxHandoff",
       "method": "POST",
       "path": "/api/v1/pasu/inbox/{inbox_id}/accept",

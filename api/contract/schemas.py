@@ -4932,6 +4932,9 @@ SCHEMAS.update({
         "id": _uuid(), "task_id": _uuid(), "sender_id": _uuid(), "recipient_id": _uuid(),
         "created_at": _dt(), "accepted_at": _null(_dt()), "accepted_task_version": _null(_pasu_version),
     }, ["id", "task_id", "sender_id", "recipient_id", "created_at", "accepted_at", "accepted_task_version"]),
+    "PasuInboxDelegate": _obj({
+        "recipient_id": _uuid(), "request_key": {"type": "string", "minLength": 1, "maxLength": 100},
+    }, ["recipient_id", "request_key"]),
     "PasuInboxSend": _obj({
         "task_id": _uuid(), "recipient_id": _uuid(), "request_key": {"type": "string", "minLength": 1, "maxLength": 100},
     }, ["task_id", "recipient_id", "request_key"]),

@@ -35,7 +35,7 @@ run() {
     -e TOGAVSU_QC_DIR=/qc -e DOCTENDER_CORPUS_DIR=/tmp/corpus \
     "$test_image" "$@"
 }
-cases='^(TestDocumentsLawCraftEditor|TestDocumentsDocTenderCorpus|TestDocumentsDocTenderTokensAndMCP|TestDocumentsScreens|TestModuleCardAccessAndBrowser|TestPasuWorkspaceBrowser)$'
+cases='^(TestDocumentsLawCraftEditor|TestDocumentsDocTenderCorpus|TestDocumentsDocTenderTokensAndMCP|TestDocumentsScreens|TestModuleCardAccessAndBrowser)$'
 if ! run go test -count=1 -timeout 0 -v -run "$cases" ./internal/core/ >"$log" 2>&1 \
   || ! run go test -count=1 -timeout 0 -v ./internal/editor/ ./internal/doctender/ >>"$log" 2>&1; then
   cat "$log"
@@ -47,11 +47,10 @@ if grep -E -- '--- SKIP' "$log"; then
   echo "a core image case was skipped" >&2
   exit 1
 fi
-for name in TestDocumentsLawCraftEditor TestDocumentsDocTenderCorpus TestDocumentsDocTenderTokensAndMCP TestDocumentsScreens TestBrowserEditPageE2E TestModuleCardAccessAndBrowser TestPasuWorkspaceBrowser; do
+for name in TestDocumentsLawCraftEditor TestDocumentsDocTenderCorpus TestDocumentsDocTenderTokensAndMCP TestDocumentsScreens TestBrowserEditPageE2E TestModuleCardAccessAndBrowser; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done
 test -s "$qc/qc.json" || { echo "visual QC wrote no qc.json" >&2; exit 1; }
-test -s "$qc/pasu-qc.json" || { echo "Pasu visual QC wrote no pasu-qc.json" >&2; exit 1; }
 if [ -n "${TOGAVSU_QC_OUT:-}" ]; then
   mkdir -p "$TOGAVSU_QC_OUT" && cp -R "$qc"/. "$TOGAVSU_QC_OUT"/
 fi

@@ -324,6 +324,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-tasks | `POST` | `/api/v1/pasu/tasks/{task_id}/comments` | `commentOnPasuTask` | required:commentOnPasuTask | admin, attorney, staff | pasu_tasks:write |
 | pasu-tasks | `GET` | `/api/v1/pasu/inbox` | `listPasuInbox` | required:listPasuInbox | admin, attorney, staff | pasu_inbox:read |
 | pasu-tasks | `POST` | `/api/v1/pasu/inbox` | `sendPasuInboxHandoff` | required:sendPasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
+| pasu-tasks | `POST` | `/api/v1/pasu/inbox/{inbox_id}/delegate` | `delegatePasuInboxHandoff` | required:delegatePasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
 | pasu-tasks | `POST` | `/api/v1/pasu/inbox/{inbox_id}/accept` | `acceptPasuInboxHandoff` | required:acceptPasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
 | files | `GET` | `/api/v1/files` | `listFile` | required:listFile | admin, attorney, staff, accountant, client | files:read |
 | files, file-uploads | `POST` | `/api/v1/files` | `publishFile` | required:publishFile | admin, attorney, staff, client | files:write |
@@ -578,4 +579,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 572.
+Operations: 573.
