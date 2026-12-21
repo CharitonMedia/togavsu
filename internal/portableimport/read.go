@@ -86,6 +86,8 @@ type decoded struct {
 	duplicateVersionNumber     bool
 	canonicalDoc               bool
 	quarantined                bool
+	quarantineMark             *bool
+	quarantineMarkedAt         time.Time
 	paymentID                  string
 	paymentRefWithheld         bool
 	allocationReversal         bool
@@ -732,6 +734,7 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		number        uint64
 	}
 	seen := map[renditionSlot]*renditionMember{}
+	latestMarks := p.latestQuarantineMarks()
 	for _, row := range p.held {
 		if row.entity != "file_renditions" {
 			continue
@@ -764,7 +767,11 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 			continue
 		}
 		_, parentExcluded := p.excludedVersions[versionID]
-		wantBytes := !p.excludeDocuments && !excluded && !parentExcluded && !version.quarantined
+		quarantined := version.quarantined
+		if mark := latestMarks[versionID]; mark != nil {
+			quarantined = *mark.quarantineMark
+		}
+		wantBytes := !p.excludeDocuments && !excluded && !parentExcluded && !quarantined
 		if version.fileID == "" && version.fileRefWithheld && !wantBytes {
 			// The parent version exists and the bytes are explicitly
 			// excluded. Without a file ID no member can be claimed.
@@ -794,6 +801,26 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		row.member = path
 	}
 	return nil
+}
+
+func (p *parsedArchive) latestQuarantineMarks() map[string]*decoded {
+	latest := make(map[string]*decoded)
+	for _, mark := range p.held {
+		if mark.entity != "file_quarantine_marks" || mark.quarantineMark == nil {
+			continue
+		}
+		for _, dep := range mark.deps {
+			if dep.entity != "file_versions" {
+				continue
+			}
+			previous := latest[dep.id]
+			if previous == nil || mark.quarantineMarkedAt.After(previous.quarantineMarkedAt) ||
+				(mark.quarantineMarkedAt.Equal(previous.quarantineMarkedAt) && mark.sourceID > previous.sourceID) {
+				latest[dep.id] = mark
+			}
+		}
+	}
+	return latest
 }
 
 func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.File) error {
@@ -839,6 +866,7 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 		number uint64
 	}
 	versions := map[versionKey]*decoded{}
+	highest := map[string]*decoded{}
 	invalid := map[*decoded]string{}
 	for _, records := range []map[string]*decoded{p.held, p.open} {
 		for _, row := range records {
@@ -863,6 +891,9 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 			if row.versionNumber == nil {
 				continue
 			}
+			if previous := highest[row.fileID]; previous == nil || *row.versionNumber > *previous.versionNumber {
+				highest[row.fileID] = row
+			}
 			key := versionKey{file: row.fileID, number: *row.versionNumber}
 			if first := versions[key]; first != nil {
 				first.duplicateVersionNumber, row.duplicateVersionNumber = true, true
@@ -874,6 +905,17 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 			} else {
 				versions[key] = row
 			}
+		}
+	}
+	for fileID, latest := range highest {
+		file := knownDependency("files", fileID, p.open, p.held)
+		if file == nil || file.currentVersion == "" {
+			continue
+		}
+		current := knownDependency("file_versions", file.currentVersion, p.open, p.held)
+		if current != nil && current.versionNumber != nil && *current.versionNumber < *latest.versionNumber {
+			file.brokenRef = true
+			invalid[file] = "current file version is older than an included version"
 		}
 	}
 	for row, message := range invalid {
@@ -1202,7 +1244,16 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "trust_ledger_details":
 		required["trust_entry"] = "trust_ledger"
-	case "file_quarantine_marks", "doc_tender_units":
+	case "file_quarantine_marks":
+		required["file_version"] = "file_versions"
+		_ = json.Unmarshal(fields["quarantined"], &row.quarantineMark)
+		if json.Unmarshal(fields["created_at"], &row.quarantineMarkedAt) != nil {
+			var micros int64
+			if json.Unmarshal(fields["created_at"], &micros) == nil && micros != int64(0) {
+				row.quarantineMarkedAt = time.UnixMicro(micros)
+			}
+		}
+	case "doc_tender_units":
 		required["file_version"] = "file_versions"
 	case "doc_tender_results":
 		required["file_version"] = "file_versions"
@@ -2116,14 +2167,15 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 			return true
 		}
 	}
-	if row.entity == "payments" && postedPayment(row) {
+	if row.entity == "payments" {
 		entry := originalPaymentTrustEntry(row, open, held)
-		transfer := row.paymentMethod == "internal_transfer" ||
-			(entry != nil && (entry.trustKind == "transfer" || entry.trustKind == "transfer_to_operating"))
-		if transfer && row.invoiceID == "" && !row.invoiceWithheld {
+		ledgerTransfer := entry != nil && (entry.trustKind == "transfer" || entry.trustKind == "transfer_to_operating")
+		transfer := ledgerTransfer || row.paymentMethod == "internal_transfer"
+		posted := postedPayment(row) || ledgerTransfer
+		if posted && transfer && row.invoiceID == "" && !row.invoiceWithheld {
 			return true
 		}
-		if row.trustEntryID == "" && !row.trustEntryWithheld &&
+		if posted && row.trustEntryID == "" && !row.trustEntryWithheld &&
 			(isTrustPayment(row, open, held) || (transfer && !row.syncedFlatFee)) {
 			return true
 		}

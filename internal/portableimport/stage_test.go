@@ -709,6 +709,19 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatal("namespaced exclusion held an unrelated document")
 		}
 	})
+	t.Run("newer quarantine mark excludes rendition bytes", func(t *testing.T) {
+		marked := mapsClone(streams)
+		marked["file_quarantine_marks"] = jsonl(
+			`{"id":"later","file_version":{"entity":"file_versions","id":"ver-1"},"created_at":"2026-01-03T00:00:00Z","quarantined":true}`,
+			`{"id":"earlier","file_version":{"entity":"file_versions","id":"ver-1"},"created_at":"2026-01-02T00:00:00Z","quarantined":false}`,
+		)
+		marked["file_renditions"] = jsonl(fmt.Sprintf(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"ver-1"},"size_bytes":%d,"sha256":"%x"}`, len(documentBody), sum))
+		rendition := "documents/file-1/ver-1/renditions/rend-1"
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: marked, extra: map[string]string{path: documentBody, rendition: documentBody}}))
+		if !hasFinding(preview, "unreferenced_document", "", "") {
+			t.Fatalf("quarantined rendition bytes were accepted: %+v", preview.Findings)
+		}
+	})
 	t.Run("malformed canonical version requires current version", func(t *testing.T) {
 		badStreams := mapsClone(streams)
 		badStreams["files"] = jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"}}`)
@@ -2332,6 +2345,20 @@ func TestTrustEvidenceCannotBeReusedOrPredateItsDeposit(t *testing.T) {
 	}
 }
 
+func TestCurrentVersionMustBeLatestIncludedVersion(t *testing.T) {
+	firstNumber, latestNumber := uint64(1), uint64(2)
+	file := &decoded{entity: "files", sourceID: "file", currentVersion: "first"}
+	archive := parsedArchive{open: map[string]*decoded{
+		recordKey("files", "file"):           file,
+		recordKey("file_versions", "first"):  {entity: "file_versions", fileID: "file", versionNumber: &firstNumber, canonicalDoc: true},
+		recordKey("file_versions", "latest"): {entity: "file_versions", fileID: "file", versionNumber: &latestNumber, canonicalDoc: true},
+	}, held: make(map[string]*decoded)}
+	archive.holdInconsistentDocumentVersions()
+	if archive.held[recordKey("files", "file")] != file || file.holdCode != "malformed_record" {
+		t.Fatal("file pointing to an older version was accepted")
+	}
+}
+
 func TestDuplicateVersionNumbersBlockEvenWhenOriginalsAreWithheld(t *testing.T) {
 	number := uint64(1)
 	first := &decoded{entity: "file_versions", sourceID: "v1", fileID: "f1", versionNumber: &number, holdCode: "withheld_required_reference"}
@@ -2666,6 +2693,10 @@ func TestInferredTrustTransferAndDepositInvoiceRules(t *testing.T) {
 	transfer := &decoded{entity: "payments", paymentStatus: "completed", paymentDestination: "operating", trustEntryID: "transfer", partial: true}
 	if !absentRequiredRecord(transfer, open, nil) {
 		t.Fatal("known trust transfer accepted without an invoice")
+	}
+	transfer.paymentStatus = ""
+	if !absentRequiredRecord(transfer, open, nil) {
+		t.Fatal("the transfer ledger entry establishes that its invoice is required")
 	}
 	transfer.invoiceWithheld = true
 	if absentRequiredRecord(transfer, open, nil) {
