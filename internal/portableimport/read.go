@@ -93,6 +93,7 @@ type decoded struct {
 	invoiceWithheld            bool
 	accountID                  string
 	matchGroupID               string
+	matchGroupWithheld         bool
 	matchAction                string
 	clientID                   string
 	reconciliationID           string
@@ -177,7 +178,7 @@ func supportedEntity(name string) bool {
 
 func inspectHeldEntity(entity string) bool {
 	switch entity {
-	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "user_profiles", "practice_areas", "counties", "referral_sources", "deadlines", "note_tags", "fee_agreements",
+	case "file_links", "file_renditions", "expenses", "fee_items", "payment_refunds", "users", "user_profiles", "practice_areas", "counties", "referral_sources", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
 		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_categories", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
@@ -389,9 +390,6 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 }
 
 func (p *parsedArchive) requireOriginalMatchGroups() {
-	if p.completeness != "complete" {
-		return
-	}
 	type groupKey struct{ account, group string }
 	matched := make(map[groupKey]bool)
 	for _, row := range p.held {
@@ -402,7 +400,7 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 	}
 	for _, row := range p.held {
 		if row.entity == "trust_matches" && row.matchAction == "unmatch" &&
-			!matched[groupKey{row.accountID, row.matchGroupID}] {
+			!row.matchGroupWithheld && !matched[groupKey{row.accountID, row.matchGroupID}] {
 			row.brokenRef = true
 		}
 	}
@@ -877,6 +875,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if raw := fields["group_id"]; presentDocumentRef(raw) {
 			if json.Unmarshal(raw, &row.matchGroupID) != nil || !validID(row.matchGroupID) {
 				row.matchGroupID = ""
+				_, _, code, _, _ := documentRef(raw, "trust_matches", false)
+				row.matchGroupWithheld = code == "withheld_required_reference"
 			}
 		}
 		var haveMember, multipleMembers bool
@@ -992,10 +992,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "invoices":
 		required["matter"] = "matters"
 		_ = json.Unmarshal(fields["status"], &row.invoiceStatus)
-		for name, entity := range map[string]string{"document_of_record_file": "files", "document_of_record_version": "file_versions"} {
-			if presentDocumentRef(fields[name]) {
-				required[name] = entity
-			}
+		if presentDocumentRef(fields["document_of_record_file"]) || presentDocumentRef(fields["document_of_record_version"]) {
+			required["document_of_record_file"] = "files"
+			required["document_of_record_version"] = "file_versions"
 		}
 	case "payments":
 		required["contact"] = "contacts"
@@ -1097,6 +1096,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if presentDocumentRef(fields["expense"]) {
 			required["expense"] = "expenses"
+		}
+		if presentDocumentRef(fields["fee_item"]) {
+			required["fee_item"] = "fee_items"
 		}
 	case "calendar_events":
 		if presentDocumentRef(fields["matter"]) {
@@ -1307,7 +1309,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			(row.entity == "payments" && (name == "replenishment_request" || name == "payment_plan")) ||
 			(row.entity == "file_renditions" && name == "made_by") ||
 			(row.entity == "invoices" && (name == "document_of_record_file" || name == "document_of_record_version")) ||
-			(row.entity == "payment_plans" && name == "down_payment") {
+			(row.entity == "payment_plans" && name == "down_payment") ||
+			(row.entity == "invoice_lines" && name == "fee_item") {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical && entity != "users")
 			if name == "file" {

@@ -2290,6 +2290,16 @@ func TestInvoiceSourceAndOperatingTransferEvidence(t *testing.T) {
 	}
 }
 
+func TestPartialArchiveDoesNotExcuseAnOrphanedUnmatch(t *testing.T) {
+	orphan := &decoded{entity: "trust_matches", matchAction: "unmatch", matchGroupID: "missing", accountID: "a"}
+	withheld := &decoded{entity: "trust_matches", matchAction: "unmatch", matchGroupWithheld: true, accountID: "a"}
+	parsed := parsedArchive{completeness: "partial", held: map[string]*decoded{"orphan": orphan, "withheld": withheld}}
+	parsed.requireOriginalMatchGroups()
+	if !orphan.brokenRef || withheld.brokenRef {
+		t.Fatalf("unexpected unmatch decisions: orphan=%t withheld=%t", orphan.brokenRef, withheld.brokenRef)
+	}
+}
+
 func TestContradictoryBillingRelationships(t *testing.T) {
 	held := map[string]*decoded{
 		recordKey("payment_plans", "plan"):           {planDestination: "trust", matterID: "m1"},
@@ -2318,9 +2328,11 @@ func TestInvoiceDocumentsAndPaymentPlanIdentities(t *testing.T) {
 		"invoices": jsonl(
 			`{"id":"missing-file","matter":{"entity":"matters","id":"m1"},"document_of_record_file":{"entity":"files","id":"f1"}}`,
 			`{"id":"missing-version","matter":{"entity":"matters","id":"m1"},"document_of_record_version":{"entity":"file_versions","id":"v1"}}`,
+			`{"id":"unpinned","matter":{"entity":"matters","id":"m1"},"document_of_record_file":{"entity":"files","id":"record-file"}}`,
 			`{"id":"void-invoice","status":"void","matter":{"entity":"matters","id":"m1"}}`,
 		),
 		"expenses":      jsonl(`{"id":"moved-expense","matter":{"entity":"matters","id":"m2"}}`),
+		"files":         jsonl(`{"id":"record-file","name":"Invoice PDF","matter":{"entity":"matters","id":"m1"}}`),
 		"invoice_lines": jsonl(`{"id":"historical-line","invoice":{"entity":"invoices","id":"void-invoice"},"expense":{"entity":"expenses","id":"moved-expense"}}`),
 		"payment_plans": jsonl(
 			`{"id":"plan-a","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"},"down_payment":{"entity":"payments","id":"missing-payment"}}`,
@@ -2332,6 +2344,7 @@ func TestInvoiceDocumentsAndPaymentPlanIdentities(t *testing.T) {
 	for _, want := range []struct{ code, entity, id string }{
 		{"missing_dependency", "invoices", "missing-file"},
 		{"missing_dependency", "invoices", "missing-version"},
+		{"missing_dependency", "invoices", "unpinned"},
 		{"missing_dependency", "payment_plans", "plan-a"},
 		{"invalid_dependency", "payment_plan_occurrences", "occurrence-a"},
 	} {
