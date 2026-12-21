@@ -169,7 +169,7 @@ func inspectHeldEntity(entity string) bool {
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
-		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_tender_results", "doc_tender_exceptions", "doc_tender_groups", "doc_tender_group_members":
+		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
 		return true
 	default:
 		return false
@@ -816,7 +816,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "trust_ledger_details":
 		required["trust_entry"] = "trust_ledger"
-	case "file_quarantine_marks", "doc_tender_results":
+	case "file_quarantine_marks", "doc_tender_results", "doc_tender_units":
 		required["file_version"] = "file_versions"
 	case "doc_tender_exceptions":
 		required["file"] = "files"
@@ -1107,9 +1107,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		entity := required[name]
 		var deps []depRef
 		var code string
-		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") ||
+		if row.entity == "files" || row.entity == "file_versions" || row.entity == "folders" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") ||
 			(row.entity == "trust_reconciliation_signoffs" && (name == "report_file" || name == "report_version")) ||
-			row.entity == "file_quarantine_marks" || row.entity == "doc_tender_results" || row.entity == "doc_tender_exceptions" ||
+			row.entity == "file_quarantine_marks" || row.entity == "doc_tender_results" || row.entity == "doc_tender_exceptions" || row.entity == "doc_tender_units" ||
 			(row.entity == "doc_tender_group_members" && name == "file") ||
 			(row.entity == "file_renditions" && name == "made_by") {
 			var ref refProjection
@@ -1206,7 +1206,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if name == "matter" && len(deps) != 0 {
 			switch row.entity {
-			case "time_entries", "expenses", "fee_agreements", "files", "payment_plans", "trust_flags":
+			case "time_entries", "expenses", "fee_agreements", "files", "folders", "payment_plans", "trust_flags":
 				row.matterID = deps[0].id
 			}
 		}
@@ -1634,7 +1634,10 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			}
 			original := knownDependency(dep.entity, dep.id, open, held)
 			if dep.id == row.sourceID || original != nil &&
-				(conflictingKnownIDs(row.paymentID, original.paymentID) || conflictingKnownIDs(row.invoiceID, original.invoiceID)) {
+				(conflictingKnownIDs(row.paymentID, original.paymentID) ||
+					conflictingKnownIDs(row.invoiceID, original.invoiceID) ||
+					conflictingKnownIDs(row.currency, original.currency) ||
+					(row.amount != "" && original.amount != "" && !oppositeMinorUnits(row.amount, original.amount))) {
 				return true
 			}
 		}
@@ -1690,15 +1693,19 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		return false
 	}
-	if row.entity != "files" || row.currentVersion == "" {
+	if row.entity != "files" {
 		return false
 	}
-	key := recordKey("file_versions", row.currentVersion)
-	version := open[key]
-	if version == nil {
-		version = held[key]
+	for _, dep := range row.deps {
+		if dep.entity == "folders" {
+			folder := knownDependency(dep.entity, dep.id, open, held)
+			if folder != nil && conflictingKnownIDs(row.matterID, folder.matterID) {
+				return true
+			}
+		}
 	}
-	return version != nil && version.fileID != "" && version.fileID != row.sourceID
+	version := knownDependency("file_versions", row.currentVersion, open, held)
+	return version != nil && conflictingKnownIDs(version.fileID, row.sourceID)
 }
 
 func knownDependency(entity, id string, open, held map[string]*decoded) *decoded {

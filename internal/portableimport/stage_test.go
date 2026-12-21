@@ -429,6 +429,16 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("mixed file and version shapes were not held: %+v", preview.Findings)
 		}
 	})
+	t.Run("folder on another matter", func(t *testing.T) {
+		withFolder := mapsClone(streams)
+		withFolder["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
+		withFolder["matters"] += jsonl(`{"id":"other-matter","title":"Other matter","client":{"entity":"contacts","id":"c1"}}`)
+		withFolder["folders"] = jsonl(`{"id":"folder-1","matter":{"entity":"matters","id":"other-matter"}}`)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: withFolder, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "invalid_dependency", "files", "file-1") {
+			t.Fatalf("cross-matter folder was accepted: %+v", preview.Findings)
+		}
+	})
 	t.Run("unsupported folder metadata", func(t *testing.T) {
 		badStreams := mapsClone(streams)
 		badStreams["files"] = strings.Replace(files, `{"withheld":"outside_scope"}`, `{"entity":"folders","id":"folder-1"}`, 1)
@@ -2027,9 +2037,11 @@ func TestHeldDocTenderRecordsCheckFileReferences(t *testing.T) {
 		"doc_tender_exceptions":    jsonl(`{"id":"exception","file":{"entity":"files","id":"missing-file"}}`),
 		"doc_tender_groups":        jsonl(`{"id":"group"}`),
 		"doc_tender_group_members": jsonl(`{"id":"member","group":{"entity":"doc_tender_groups","id":"group"},"file":{"entity":"files","id":"missing-file"}}`),
+		"doc_tender_units":         jsonl(`{"id":"unit","file_version":{"entity":"file_versions","id":"missing-version"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "doc_tender_results", "result") ||
 		!hasFinding(preview, "missing_dependency", "doc_tender_exceptions", "exception") ||
+		!hasFinding(preview, "missing_dependency", "doc_tender_units", "unit") ||
 		!hasFinding(preview, "missing_dependency", "doc_tender_group_members", "member") {
 		t.Fatalf("missing Doc Tender references were ignored: %+v", preview.Findings)
 	}
@@ -2104,6 +2116,16 @@ func TestAllocationReversalRequiresMatchingPaymentAndInvoice(t *testing.T) {
 		if got := invalidRequiredRelationship(reversal, nil, held); got != tc.invalid {
 			t.Errorf("reversal of %s/%s invalid = %t, want %t", tc.payment, tc.invoice, got, tc.invalid)
 		}
+	}
+	original.amount, original.currency = "100", "USD"
+	reversal.paymentID, reversal.invoiceID, reversal.currency = original.paymentID, original.invoiceID, original.currency
+	reversal.amount = "100"
+	if !invalidRequiredRelationship(reversal, nil, held) {
+		t.Fatal("a positive reversal increased the original allocation")
+	}
+	reversal.amount = "-100"
+	if invalidRequiredRelationship(reversal, nil, held) {
+		t.Fatal("an equal and opposite reversal was rejected")
 	}
 }
 
