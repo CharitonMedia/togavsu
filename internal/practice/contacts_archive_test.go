@@ -695,6 +695,12 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 	if _, err := svc.decideConflict(ctx, admin, tid(98), DecisionClear, "competing decision"); !isCode(err, domain.CodeConflict) {
 		t.Errorf("competing conflict decision admitted during No-Go: %v", err)
 	}
+	if err := store.Transact(ctx, svc, func(ctx context.Context, local *Service) error {
+		_, err := local.decideConflict(ctx, admin, tid(98), DecisionEscalate, "competing private decision")
+		return err
+	}); !isCode(err, domain.CodeConflict) {
+		t.Errorf("private transaction admitted a competing conflict decision during No-Go: %v", err)
+	}
 	if err := audit.WithTx(ctx, pool, func(txCtx context.Context) error {
 		_, err := svc.CreateContact(txCtx, admin, ContactInput{Kind: KindPerson, FullName: "Joined contact"})
 		return err

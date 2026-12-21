@@ -792,6 +792,38 @@ func TestJoinedInvoiceMirrorReconcilesAfterSavepointRollback(t *testing.T) {
 	}
 }
 
+func TestIdemClaimDoesNotReplayRolledBackSavepoint(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "savepoint-replay"
+	rec := idemRecord{Actor: tid(9), Op: "test-savepoint", Body: []byte(`{"ok":true}`)}
+	if err := audit.WithTx(ctx, pool, func(ctx context.Context) error {
+		conn := audit.Conn(ctx, pool)
+		if _, err := conn.ExecContext(ctx, "SAVEPOINT original_claim"); err != nil {
+			return err
+		}
+		if _, replay, err := store.IdemClaim(ctx, key, rec); err != nil || replay {
+			t.Fatalf("first claim replayed = %t, error = %v", replay, err)
+		}
+		if err := store.IdemComplete(ctx, key, rec); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, "ROLLBACK TO SAVEPOINT original_claim"); err != nil {
+			return err
+		}
+		if _, replay, err := store.IdemClaim(ctx, key, rec); err != nil || replay {
+			t.Fatalf("claim after rollback replayed = %t, error = %v", replay, err)
+		}
+		return store.IdemComplete(ctx, key, rec)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDirectSaveHitUsesRunAfterSavepointRollback(t *testing.T) {
 	ctx := context.Background()
 	pool := requirePG(t)

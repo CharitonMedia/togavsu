@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -496,11 +497,47 @@ func matchCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitted [
 			return false
 		}
 		actual, err := practice.CustomInputs([]map[string]any{confirmed})
-		if err != nil || strings.TrimSpace(actual[0].Value) != strings.TrimSpace(expected[0].Value) {
+		if err != nil {
+			return false
+		}
+		want, got := strings.TrimSpace(expected[0].Value), strings.TrimSpace(actual[0].Value)
+		if want != got && !equalCustomNumbers(field, confirmed, want, got) {
 			return false
 		}
 	}
 	return true
+}
+
+func equalCustomNumbers(submitted, confirmed map[string]any, want, got string) bool {
+	numeric := false
+	for _, key := range []string{"value", "number", "money_cents"} {
+		_, sentNumber := submitted[key].(json.Number)
+		_, returnedNumber := confirmed[key].(json.Number)
+		numeric = numeric || sentNumber || returnedNumber
+	}
+	if !numeric {
+		return false
+	}
+	wanted, ok := exactCustomNumber(want)
+	if !ok {
+		return false
+	}
+	actual, ok := exactCustomNumber(got)
+	var equal int
+	return ok && wanted.Cmp(actual) == equal
+}
+
+func exactCustomNumber(value string) (*big.Rat, bool) {
+	if !json.Valid([]byte(value)) {
+		return nil, false
+	}
+	if exponent := strings.IndexAny(value, "eE"); exponent != -1 {
+		// Bound exponent expansion before constructing the exact rational.
+		if _, err := strconv.ParseInt(value[exponent+1:], 10, 16); err != nil {
+			return nil, false
+		}
+	}
+	return new(big.Rat).SetString(value)
 }
 
 // forwardCustom sends one time_entry or expense item to the module that replaces time.

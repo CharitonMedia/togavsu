@@ -294,6 +294,9 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				if !ok {
 					return domain.NotFound("conflict hit")
 				}
+				if current.Decision != DecisionNoGo || current.ReviewID != hit.ReviewID {
+					return pendingWriteConflict()
+				}
 				current.NoGo = &result
 				if store, ok := s.db.(*Durable); ok {
 					return store.stageSealedNoGo(ctx, run, current)
@@ -310,6 +313,10 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				if found && current.NoGo != nil && current.NoGo.Success && current.NoGo.AuditRecordID == result.AuditRecordID {
 					return s.redactHit(ctx, p, current), nil
 				}
+			}
+			_, current, found := s.db.FindHit(hitID)
+			if !found || current.Decision != DecisionNoGo || current.ReviewID != hit.ReviewID {
+				return hit, pendingWriteConflict()
 			}
 			// Refund or delivery may have happened after the request was cancelled.
 			persistCtx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())

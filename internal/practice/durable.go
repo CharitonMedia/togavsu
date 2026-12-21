@@ -1030,7 +1030,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		d.wmu.Lock()
 	}
 	defer d.wmu.Unlock()
-	private := &Durable{db: d.db, ledger: d.ledger, users: d.users, project: d.project, pending: d.pending}
+	private := &Durable{db: d.db, ledger: d.ledger, users: d.users, project: d.project, pending: d.pending, noGoHit: d.noGoHit}
 	if err := private.load(ctx); err != nil {
 		return err
 	}
@@ -1775,6 +1775,11 @@ func (d *Durable) IdemClaim(ctx context.Context, key string, rec idemRecord) (id
 		return idemRecord{}, false, u.setupErr
 	}
 	tx := audit.Tx(ctx, d.db)
+	if u == nil {
+		if err := d.refreshJoinedWrite(ctx, tx); err != nil {
+			return idemRecord{}, false, err
+		}
+	}
 	if d.hasForeignRecord(tx, "idem", key) {
 		return idemRecord{}, false, pendingWriteConflict()
 	}

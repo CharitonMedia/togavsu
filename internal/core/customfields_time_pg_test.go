@@ -194,6 +194,11 @@ func TestCustomModuleConfirmationDistinguishesLargeIntegers(t *testing.T) {
 	if confirmedCustomRecord(rec, "expected", submitted) {
 		t.Fatal("a different integer was accepted as confirmation of the submitted value")
 	}
+	rec = httptest.NewRecorder()
+	_, _ = rec.WriteString(`{"id":"expected","custom_fields":[{"definition_id":"` + definition + `","key":"amount","value":9007199254740992.0}]}`)
+	if !confirmedCustomRecord(rec, "expected", submitted) {
+		t.Fatal("an equivalent numeric spelling was rejected")
+	}
 }
 
 func TestCustomModulePreflightRejectsContradictoryFieldIdentities(t *testing.T) {
