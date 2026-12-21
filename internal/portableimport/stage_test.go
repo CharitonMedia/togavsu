@@ -1398,6 +1398,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"entry-missing-user","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"missing"}}`,
 			`{"id":"entry-withheld-user","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"entry-mismatched-currency","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"entry-unsupported-currency","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"},"unsupported":true}`,
 		),
 		"payment_refunds": jsonl(
 			`{"id":"refund-missing","payment":{"entity":"payments","id":"missing"}}`,
@@ -1447,6 +1448,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "users", "client-no-contact") ||
 		hasFinding(preview, "missing_dependency", "users", "client-withheld-contact") ||
 		!hasFinding(preview, "invalid_dependency", "payment_allocations", "alloc-self") ||
+		!hasFinding(preview, "reconciliation_mismatch", "trust_ledger", "entry-unsupported-currency") ||
 		!hasFinding(preview, "reconciliation_mismatch", "trust_ledger", "entry-mismatched-currency") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-1") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-no-contact") ||
@@ -1528,7 +1530,17 @@ func TestHeldBillingAndDeadlineReferences(t *testing.T) {
 			`{"id":"line-time","invoice":{"entity":"invoices","id":"i1"},"kind":"time","time_entry":{"entity":"time_entries","id":"missing"}}`,
 			`{"id":"line-expense","invoice":{"entity":"invoices","id":"i1"},"kind":"expense","expense":{"entity":"expenses","id":"missing"}}`,
 			`{"id":"line-historical","invoice":{"entity":"invoices","id":"i1"},"kind":"time","time_entry":null}`,
+			`{"id":"line-currency","invoice":{"entity":"invoices","id":"i1"},"kind":"time","amount":{"minor_units":"100","currency":"EUR"}}`,
 			`{"id":"line-withheld","invoice":{"entity":"invoices","id":"i1"},"kind":"expense","expense":{"entity":"expenses","withheld":true,"reason":"outside_scope"}}`,
+		),
+		"calendar_events": jsonl(`{"id":"event-1","matter":{"entity":"matters","id":"m1"}}`),
+		"calendar_event_attendees": jsonl(
+			`{"id":"attendee-missing","event":{"entity":"calendar_events","id":"missing"},"user":{"entity":"users","id":"user-1"}}`,
+			`{"id":"attendee-resolved","event":{"entity":"calendar_events","id":"event-1"},"user":{"entity":"users","id":"user-1"}}`,
+		),
+		"trust_replenishment_requests": jsonl(
+			`{"id":"request-missing","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"missing"}}`,
+			`{"id":"request-resolved","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"}}`,
 		),
 		"fee_agreements": jsonl(
 			`{"id":"fee-missing","matter":{"entity":"matters","id":"missing"}}`,
@@ -1551,6 +1563,11 @@ func TestHeldBillingAndDeadlineReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "invoice_lines", "line-expense") ||
 		hasFinding(preview, "missing_dependency", "invoice_lines", "line-historical") ||
 		hasFinding(preview, "missing_dependency", "invoice_lines", "line-withheld") ||
+		!hasFinding(preview, "reconciliation_mismatch", "invoice_lines", "line-currency") ||
+		!hasFinding(preview, "missing_dependency", "calendar_event_attendees", "attendee-missing") ||
+		hasFinding(preview, "missing_dependency", "calendar_event_attendees", "attendee-resolved") ||
+		!hasFinding(preview, "missing_dependency", "trust_replenishment_requests", "request-missing") ||
+		hasFinding(preview, "missing_dependency", "trust_replenishment_requests", "request-resolved") ||
 		!hasFinding(preview, "missing_dependency", "fee_agreements", "fee-missing") ||
 		hasFinding(preview, "missing_dependency", "fee_agreements", "fee-resolved") ||
 		!hasFinding(preview, "invalid_dependency", "payment_allocations", "cycle-a") ||

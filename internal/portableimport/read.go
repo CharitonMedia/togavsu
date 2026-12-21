@@ -228,7 +228,8 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			// These records stay held, but their relationships
 			// are part of archive integrity.
 			switch entity.Entity {
-			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements":
+			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
+				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests":
 			default:
 				continue
 			}
@@ -822,6 +823,17 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["expense"]) {
 			required["expense"] = "expenses"
 		}
+	case "calendar_events":
+		if presentDocumentRef(fields["matter"]) {
+			required["matter"] = "matters"
+		}
+	case "calendar_event_attendees":
+		required["event"], required["user"] = "calendar_events", "users"
+	case "trust_replenishment_requests":
+		required["matter"], required["client"] = "matters", "contacts"
+		if presentDocumentRef(fields["invoice"]) {
+			required["invoice"] = "invoices"
+		}
 	case "deadlines":
 		required["matter"] = "matters"
 		var status string
@@ -882,6 +894,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			required["current_version"] = "file_versions"
 		}
 	}
+	if row.entity == "invoice_lines" || row.entity == "trust_ledger" {
+		var amount money
+		if _, err := decodeStrict(fields["amount"], &amount); err == nil {
+			_, row.currency, _ = canonicalMoney(amount)
+		}
+	}
 	for name, entity := range required {
 		var deps []depRef
 		var code string
@@ -907,6 +925,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentRefWithheld = code == "withheld_required_reference"
 		}
 		row.deps = append(row.deps, deps...)
+		if row.entity == "invoice_lines" && name == "invoice" && len(deps) != 0 {
+			row.invoiceID = deps[0].id
+		}
 		if row.entity == "trust_ledger" && len(deps) != 0 {
 			switch name {
 			case "account":
@@ -1415,7 +1436,8 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFile(line)
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
-	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements":
+	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
+		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
