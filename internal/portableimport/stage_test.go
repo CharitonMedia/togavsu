@@ -666,15 +666,18 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("excluded version bytes were accepted: %+v", preview.Findings)
 		}
 	})
-	t.Run("exclusion names a missing version", func(t *testing.T) {
-		raw := buildArchive(t, archiveOptions{
-			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
-			exclusions: json.RawMessage(`[{"entity":"file_versions","id":"missing","reason":"quarantine"}]`),
+	for _, entity := range []string{"file_versions", "file_renditions"} {
+		t.Run("exclusion names a missing "+entity+" record", func(t *testing.T) {
+			raw := buildArchive(t, archiveOptions{
+				streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
+				exclusions: json.RawMessage(fmt.Sprintf(`[{"entity":%q,"id":"missing","reason":"quarantine"}]`, entity)),
+			})
+			preview := mustStage(t, NewStore(), raw)
+			if !hasFinding(preview, "missing_dependency", entity, "missing") {
+				t.Fatalf("dangling exclusion was not reported: %+v", preview.Findings)
+			}
 		})
-		if _, err := stage(t, NewStore(), raw); err == nil || !strings.Contains(err.Error(), "exclusion references a missing file version") {
-			t.Fatalf("dangling exclusion was accepted: %v", err)
-		}
-	})
+	}
 	for _, tc := range []struct{ name, completeness, exclusions, message string }{
 		{"null exclusion list", "partial", `null`, "invalid manifest exclusions"},
 		{"exclusion without scope", "partial", `[{"id":"ver-1","reason":"quarantine"}]`, "requires an entity or source"},
@@ -726,6 +729,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 	t.Run("invalid quarantine marks cannot release an original", func(t *testing.T) {
 		for _, mark := range []string{
 			`{"id":"undated","file_version":{"entity":"file_versions","id":"ver-1"},"quarantined":false}`,
+			`{"id":" padded ","file_version":{"entity":"file_versions","id":"ver-1"},"created_at":"2026-01-03T00:00:00Z","quarantined":false}`,
 			`{"id":"malformed","file_version":{"entity":"file_versions","id":"ver-1"},"created_at":"2026-01-03T00:00:00Z","quarantined":"false"}`,
 		} {
 			marked := mapsClone(streams)

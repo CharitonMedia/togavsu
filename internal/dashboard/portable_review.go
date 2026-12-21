@@ -157,6 +157,7 @@ type PortableApprovalContact struct {
 }
 
 type PortableAnomaly struct {
+	Native   bool
 	Stream   string
 	Row      uint64
 	Problem  string

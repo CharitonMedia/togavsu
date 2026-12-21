@@ -304,10 +304,10 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			return parsedArchive{}, err
 		}
 	}
-	if err := parsed.holdExcludedDocumentVersions(members); err != nil {
+	if err := parsed.holdExcludedDocumentVersions(members, lim); err != nil {
 		return parsedArchive{}, err
 	}
-	if err := parsed.checkHeldRenditionMembers(members, checksums); err != nil {
+	if err := parsed.checkHeldRenditionMembers(members, checksums, lim); err != nil {
 		return parsedArchive{}, err
 	}
 	parsed.holdInconsistentDocumentVersions()
@@ -731,10 +731,12 @@ func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim lim
 	return nil
 }
 
-func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, checksums map[string]string) error {
+func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, checksums map[string]string, lim limits) error {
 	for id := range p.excludedRenditions {
 		if p.held[recordKey("file_renditions", id)] == nil {
-			return errors.New("document exclusion references a missing rendition")
+			if err := p.addFinding(lim, Finding{Code: "missing_dependency", Entity: "file_renditions", SourceID: id}); err != nil {
+				return err
+			}
 		}
 	}
 	type renditionSlot struct {
@@ -810,7 +812,7 @@ func (p *parsedArchive) latestQuarantineMarks() map[string]*decoded {
 	latest := make(map[string]*decoded)
 	for _, mark := range p.held {
 		if mark.entity != "file_quarantine_marks" || mark.quarantineMark == nil ||
-			mark.quarantineMarkedAt.IsZero() || mark.brokenRef {
+			mark.quarantineMarkedAt.IsZero() || mark.brokenRef || mark.holdCode != "unsupported_entity" {
 			continue
 		}
 		for _, dep := range mark.deps {
@@ -827,11 +829,13 @@ func (p *parsedArchive) latestQuarantineMarks() map[string]*decoded {
 	return latest
 }
 
-func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.File) error {
+func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.File, lim limits) error {
 	for id := range p.excludedVersions {
 		key := recordKey("file_versions", id)
 		if p.open[key] == nil && p.held[key] == nil {
-			return errors.New("document exclusion references a missing file version")
+			if err := p.addFinding(lim, Finding{Code: "missing_dependency", Entity: "file_versions", SourceID: id}); err != nil {
+				return err
+			}
 		}
 	}
 	latest := p.latestQuarantineMarks()

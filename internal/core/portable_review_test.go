@@ -520,6 +520,21 @@ func TestNativeMyCaseUploadsEnterEncryptedReview(t *testing.T) {
 	}
 }
 
+func TestNativeMyCaseReviewIncludesUnmappedPhoneRow(t *testing.T) {
+	upload := portableUpload{
+		format: "mycase_contacts", datasetID: "synthetic-dataset",
+		body: []byte("MyCase ID,First Name,Work Phone\nMC-1,Ada,555-0101\n"),
+	}
+	_, source, err := upload.canonicalArchive(context.Background(), "job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := portableAnomalies(source.Findings)
+	if len(items) != 1 || items[0].Stream != "MyCase contacts CSV" || items[0].Row != 1 {
+		t.Fatalf("unmapped phone source location missing: %+v", items)
+	}
+}
+
 func TestNativeMyCaseUploadRejectsRowsLostInConversion(t *testing.T) {
 	for _, badRow := range []string{"MC-2\n", "\"Unclosed CSV\n"} {
 		raw := "MyCase ID,First Name\nMC-1,Ada\n" + badRow

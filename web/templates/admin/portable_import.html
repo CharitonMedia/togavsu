@@ -91,7 +91,7 @@
 <table>
 <thead><tr><th scope="col">Source record</th><th scope="col">Problem</th><th scope="col">Possible follow-up</th></tr></thead>
 <tbody>
-{{range .Anomalies}}<tr><td>{{if .Stream}}<code>{{.Stream}}</code>{{if .Row}}, row {{.Row}}{{end}}{{else}}No source location recorded{{end}}</td><td>{{.Problem}}</td><td>{{.FollowUp}}</td></tr>{{end}}
+{{range .Anomalies}}<tr><td>{{if .Stream}}<code>{{.Stream}}</code>{{if .Row}}, {{if .Native}}data {{end}}row {{.Row}}{{end}}{{else}}No source location recorded{{end}}</td><td>{{.Problem}}</td><td>{{.FollowUp}}</td></tr>{{end}}
 </tbody>
 </table>
 </section>

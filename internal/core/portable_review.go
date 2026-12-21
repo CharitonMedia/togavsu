@@ -549,9 +549,12 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 	page = a.decorateApproval(r.Context(), p, scope, page)
 	if page.ApprovalState == dashboard.PortableApprovalStateOpen || page.ApprovalState == dashboard.PortableApprovalStateEmpty {
 		verified, err := repo.VerifiedPreview(r.Context(), scope)
-		if err == nil {
-			page.Anomalies = portableAnomalies(verified.Findings)
+		if err != nil {
+			page = publicReview(job, preview)
+			page.Unavailable = true
+			return page, nil
 		}
+		page.Anomalies = portableAnomalies(verified.Findings)
 	}
 	return page, nil
 }
@@ -572,7 +575,7 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if err != nil {
 		return "", reviewRejected()
 	}
-	archive, sourceRows, err := upload.canonicalArchive(r.Context(), job)
+	archive, source, err := upload.canonicalArchive(r.Context(), job)
 	if err != nil {
 		return "", err
 	}
@@ -595,7 +598,7 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if err := a.recordTransition(r.Context(), p, job, "stage_requested"); err != nil {
 		return "", err
 	}
-	preview, err := repo.StageWithSourceRows(r.Context(), scope, bytes.NewReader(archive), int64(len(archive)), sourceRows)
+	preview, err := repo.StageConverted(r.Context(), scope, bytes.NewReader(archive), int64(len(archive)), source)
 	if err != nil {
 		cancelFailedPortableUpload(r.Context(), repo, scope)
 		return "", stageFailure(err)
@@ -1014,8 +1017,9 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 			item.Stream = finding.Entity
 		}
 		switch finding.SourceArea {
-		case "contacts", "companies", "matters":
+		case "contacts", "companies", "matters", "documents", "account_activity", "trust_activity":
 			item.Stream = "MyCase " + finding.SourceArea + " CSV"
+			item.Native = true
 		}
 		switch finding.Code {
 		case "missing_dependency":
@@ -1039,6 +1043,12 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "withheld_required_reference":
 			item.Problem = "The archive marks a related record as withheld."
 			item.FollowUp = "Skip this if the omission was intentional, or export the related record if it is needed."
+		case "native_conversion_gap":
+			item.Problem = "Some data from this MyCase row could not be mapped."
+			item.FollowUp = "Check the original row and enter any needed details manually."
+		case "conversion_findings_truncated":
+			item.Problem = "More MyCase anomalies were found than this review can show."
+			item.FollowUp = "Check the source export for other rows that may need follow-up."
 		case "unsupported_field", "unsupported_entity", "module_data_excluded":
 			item.Problem = "This importer does not map some source data."
 			item.FollowUp = "Decide whether to enter the data manually, import it through its module, or leave it out."
@@ -1118,12 +1128,12 @@ func readPortableUpload(r *http.Request, max int64) (portableUpload, error) {
 	return portableUpload{body: archive, format: fields["source_format"], datasetID: fields["source_dataset_id"]}, nil
 }
 
-func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byte, map[string]portableimport.SourceLocation, error) {
+func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byte, portableimport.SourceReview, error) {
 	if u.format == "" || u.format == "portable_zip" {
-		return u.body, nil, nil
+		return u.body, portableimport.SourceReview{}, nil
 	}
 	if !sourceLabel(u.datasetID) || !utf8.ValidString(u.datasetID) || strings.ContainsFunc(u.datasetID, unicode.IsControl) {
-		return nil, nil, domain.Invalid("source_dataset_id", "Enter a valid source dataset ID for this MyCase upload.")
+		return nil, portableimport.SourceReview{}, domain.Invalid("source_dataset_id", "Enter a valid source dataset ID for this MyCase upload.")
 	}
 	// These source claims do not establish provenance. Evidence review and
 	// confirmation are still required after the converted archive is staged.
@@ -1144,22 +1154,50 @@ func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byt
 	case "mycase_backup":
 		archive, report, err = portablemycase.PreviewBackup(ctx, input, input.Size(), meta)
 	default:
-		return nil, nil, reviewRejected()
+		return nil, portableimport.SourceReview{}, reviewRejected()
 	}
 	if err != nil {
-		return nil, nil, reviewRejected()
+		return nil, portableimport.SourceReview{}, reviewRejected()
 	}
 	if problem := report.UploadProblem(); problem != "" {
-		return nil, nil, domain.Invalid("archive", problem+" Correct the export and try again.")
+		return nil, portableimport.SourceReview{}, domain.Invalid("archive", problem+" Correct the export and try again.")
 	}
 	if len(archive) > portableArchiveMax {
-		return nil, nil, reviewTooLarge()
+		return nil, portableimport.SourceReview{}, reviewTooLarge()
 	}
-	sourceRows := make(map[string]portableimport.SourceLocation, len(report.Records))
+	return archive, myCaseSourceReview(report), nil
+}
+
+func myCaseSourceReview(report portablemycase.Report) portableimport.SourceReview {
+	source := portableimport.SourceReview{Rows: make(map[string]portableimport.SourceLocation, len(report.Records))}
 	for _, record := range report.Records {
-		sourceRows[record.CanonicalID] = portableimport.SourceLocation{Area: record.Area, Row: uint64(record.Row)}
+		source.Rows[record.CanonicalID] = portableimport.SourceLocation{Area: record.Area, Row: uint64(record.Row)}
 	}
-	return archive, sourceRows, nil
+	seen := make(map[portableimport.SourceLocation]bool)
+	var noRow int
+	recordGap := func(area string, row int) {
+		if row <= noRow {
+			return
+		}
+		location := portableimport.SourceLocation{Area: area, Row: uint64(row)}
+		if seen[location] {
+			return
+		}
+		seen[location] = true
+		source.Findings = append(source.Findings, portableimport.Finding{
+			Code: "native_conversion_gap", SourceArea: location.Area, SourceRow: location.Row,
+		})
+	}
+	for _, gap := range report.Gaps {
+		recordGap(gap.Area, gap.Row)
+	}
+	for _, finding := range report.Findings {
+		recordGap(finding.Area, finding.Row)
+	}
+	for _, unresolved := range report.Unresolved {
+		recordGap(unresolved.Area, unresolved.Row)
+	}
+	return source
 }
 
 func discardPart(part *multipart.Part) error {

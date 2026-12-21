@@ -310,7 +310,7 @@ func parseInstallID(raw []byte) (string, error) {
 // missing key, or a corrupt published file leaves the published preview
 // unchanged.
 func (r *Repository) Stage(ctx context.Context, scope Scope, archive io.ReaderAt, size int64) (Preview, error) {
-	return r.StageWithSourceRows(ctx, scope, archive, size, nil)
+	return r.StageConverted(ctx, scope, archive, size, SourceReview{})
 }
 
 // SourceLocation identifies an original row in a converted upload.
@@ -319,8 +319,14 @@ type SourceLocation struct {
 	Row  uint64
 }
 
-// StageWithSourceRows records original locations on findings before sealing the preview.
-func (r *Repository) StageWithSourceRows(ctx context.Context, scope Scope, archive io.ReaderAt, size int64, sourceRows map[string]SourceLocation) (Preview, error) {
+// SourceReview carries diagnostics produced by a native import adapter.
+type SourceReview struct {
+	Rows     map[string]SourceLocation
+	Findings []Finding
+}
+
+// StageConverted seals the preview with original source locations and conversion findings.
+func (r *Repository) StageConverted(ctx context.Context, scope Scope, archive io.ReaderAt, size int64, source SourceReview) (Preview, error) {
 	if err := r.available(); err != nil {
 		return Preview{}, err
 	}
@@ -382,10 +388,20 @@ func (r *Repository) StageWithSourceRows(ctx context.Context, scope Scope, archi
 	}
 	for i := range preview.Findings {
 		finding := &preview.Findings[i]
-		if location, ok := sourceRows[finding.SourceID]; ok {
+		if location, ok := source.Rows[finding.SourceID]; ok {
 			finding.SourceRow = location.Row
 			finding.SourceArea = location.Area
 		}
+	}
+	remaining := lim.findings - len(preview.Findings)
+	if len(source.Findings) > remaining {
+		var none int
+		if remaining > none {
+			preview.Findings = append(preview.Findings, source.Findings[:remaining-1]...)
+		}
+		preview.Findings = append(preview.Findings, Finding{Code: "conversion_findings_truncated"})
+	} else {
+		preview.Findings = append(preview.Findings, source.Findings...)
 	}
 	stored, err := roundTripPreview(preview)
 	if err != nil {
