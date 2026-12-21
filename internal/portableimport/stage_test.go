@@ -2491,6 +2491,7 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 			`{"id":"setup-failed","destination":"operating","status":"setup_failed","processor":"lawpay","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"module-setup-failed","destination":"trust","status":"setup_failed","processor":"test-processor","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"missing-canceller","destination":"trust","status":"cancelled","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"},"cancelled_by":{"entity":"users","id":"missing"}}`,
+			`{"id":"absent-canceller","destination":"trust","status":"cancelled","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"withheld-canceller","destination":"trust","status":"cancelled","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"},"cancelled_by":{"withheld":"outside_scope"}}`,
 		),
 	}
@@ -2500,6 +2501,7 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "payment_plans", "charged-default-processor") ||
 		!hasFinding(preview, "missing_dependency", "payment_plans", "module-setup-failed") ||
 		!hasFinding(preview, "missing_dependency", "payment_plans", "missing-canceller") ||
+		!hasFinding(preview, "missing_dependency", "payment_plans", "absent-canceller") ||
 		hasFinding(preview, "missing_dependency", "payment_plans", "withheld-canceller") ||
 		hasFinding(preview, "missing_dependency", "payment_plans", "trust-plan") {
 		t.Fatalf("incorrect plan invoice link requirements: %+v", preview.Findings)

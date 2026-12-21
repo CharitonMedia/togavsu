@@ -115,6 +115,7 @@ type decoded struct {
 	invoiceStatus              string
 	planDestination            string
 	planProcessor              string
+	planDownPayment            string
 	paymentStatus              string
 	postedOccurrence           bool
 	duplicatePlanPayment       bool
@@ -1022,7 +1023,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 			return err
 		}
 		// Recovered financial values also stay resident even without a projection.
-		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) + len(row.planProcessor) + len(row.matchGroupID) + len(row.matchAction) +
+		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) + len(row.planProcessor) + len(row.planDownPayment) + len(row.matchGroupID) + len(row.matchAction) +
 			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustEffectiveDate) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
 		if err := p.addProjection(lim, financialBytes); err != nil {
 			return err
@@ -1425,14 +1426,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "trust_flat_fee_applications":
 		required["trust_entry"], required["matter"] = "trust_ledger", "matters"
 	case "payment_plans":
-		if presentDocumentRef(fields["cancelled_by"]) {
-			required["cancelled_by"] = "users"
-		}
 		_ = json.Unmarshal(fields["destination"], &row.planDestination)
 		_ = json.Unmarshal(fields["processor"], &row.planProcessor)
 		required["matter"], required["payer_contact"] = "matters", "contacts"
 		var status string
 		_ = json.Unmarshal(fields["status"], &status)
+		if status == "cancelled" || presentDocumentRef(fields["cancelled_by"]) {
+			required["cancelled_by"] = "users"
+		}
 		var positiveDownPayment bool
 		if raw := bytes.TrimSpace(fields["down_payment_cents"]); presentDocumentRef(raw) {
 			minorUnits := string(raw)
@@ -1442,6 +1443,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			if !minorPattern.MatchString(minorUnits) || strings.HasPrefix(minorUnits, "-") {
 				valid = false
 			} else {
+				row.planDownPayment = minorUnits
 				positiveDownPayment = minorUnits != "0"
 			}
 		}
@@ -2014,6 +2016,20 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 			return true
 		}
 	}
+	if row.entity == "payments" && row.paymentDestination == "" && row.trustEntryID == "" && !row.trustEntryWithheld &&
+		(row.paymentStatus == "completed" || row.paymentStatus == "reversed") {
+		for _, dep := range row.deps {
+			switch dep.entity {
+			case "trust_replenishment_requests":
+				return true
+			case "payment_plans":
+				plan := knownDependency(dep.entity, dep.id, open, held)
+				if plan != nil && plan.planDestination == "trust" {
+					return true
+				}
+			}
+		}
+	}
 	if row.entity == "payment_refunds" && row.refundStatus == "completed" &&
 		row.trustEntryID == "" && !row.trustEntryWithheld {
 		payment := knownDependency("payments", row.paymentID, open, held)
@@ -2024,7 +2040,7 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 			return true
 		}
 		if payment.paymentDestination == "" {
-			entry := knownDependency("trust_ledger", payment.trustEntryID, open, held)
+			entry := originalPaymentTrustEntry(payment, open, held)
 			return entry != nil && entry.trustKind == "deposit"
 		}
 	}
@@ -2241,6 +2257,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			if payment != nil && (invalidPlanPaymentEvidence(payment) ||
 				conflictingKnownIDs(row.matterID, payment.matterID) || conflictingKnownIDs(row.clientID, payment.clientID) ||
 				conflictingKnownIDs(row.planDestination, payment.paymentDestination) ||
+				(!payment.partial && conflictingKnownIDs(row.planDownPayment, payment.amount)) ||
 				paymentNamesAnotherPlan(payment, row.sourceID)) {
 				return true
 			}
