@@ -366,7 +366,9 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 		return nil
 	})
 	if err != nil {
-		s.dropObject(ctx, loc)
+		if !audit.CommitOutcomeUnknown(err) {
+			s.dropObject(ctx, loc)
+		}
 		return FileView{}, err
 	}
 	if b := batchOf(ctx); b != nil {
