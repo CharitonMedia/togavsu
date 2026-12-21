@@ -1005,9 +1005,10 @@ func publicReview(job string, preview portableimport.Preview) dashboard.Portable
 // and any unrecognized stream names stay in the encrypted staging record.
 func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAnomaly {
 	var anomalies []dashboard.PortableAnomaly
+	var noSourceRow uint64
 	for _, finding := range findings {
 		item := dashboard.PortableAnomaly{Row: finding.SourceRow}
-		if finding.SourceRow != 0 {
+		if finding.SourceRow != noSourceRow {
 			// Only reader-recognized streams are assigned record positions.
 			item.Stream = finding.Entity
 		}
