@@ -2605,6 +2605,28 @@ func TestCompletedRefundTotalAndCurrency(t *testing.T) {
 	}
 }
 
+func TestPlanRejectsUnattributedAndReusedPayments(t *testing.T) {
+	payment := &decoded{entity: "payments", paymentStatus: "completed", paymentDestination: "operating"}
+	plan := &decoded{entity: "payment_plans", sourceID: "plan", matterID: "matter", planDestination: "operating", deps: []depRef{{"payments", "payment"}}}
+	first := &decoded{entity: "payment_plan_occurrences", postedOccurrence: true, deps: []depRef{{"payment_plans", "plan"}, {"payments", "payment"}}}
+	second := &decoded{entity: "payment_plan_occurrences", postedOccurrence: true, deps: first.deps}
+	archive := parsedArchive{
+		open: map[string]*decoded{recordKey("payments", "payment"): payment},
+		held: map[string]*decoded{recordKey("payment_plans", "plan"): plan, "first": first, "second": second},
+	}
+	if !invalidRequiredRelationship(plan, archive.open, archive.held) {
+		t.Fatal("contact-only payment was accepted as a down payment")
+	}
+	payment.matterID = "matter"
+	if invalidRequiredRelationship(plan, archive.open, archive.held) {
+		t.Fatal("down payment with matching matter was rejected")
+	}
+	archive.markDuplicateOccurrencePayments()
+	if !invalidRequiredRelationship(first, archive.open, archive.held) || !invalidRequiredRelationship(second, archive.open, archive.held) {
+		t.Fatal("two installments were allowed to reuse one payment")
+	}
+}
+
 func TestOperatingPlanAllocationRequiresSelectedInvoice(t *testing.T) {
 	allocation := &decoded{entity: "payment_allocations", paymentID: "payment", invoiceID: "other"}
 	archive := parsedArchive{completeness: "complete",

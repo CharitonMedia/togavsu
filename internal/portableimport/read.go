@@ -117,6 +117,7 @@ type decoded struct {
 	planProcessor              string
 	paymentStatus              string
 	postedOccurrence           bool
+	duplicateOccurrencePayment bool
 	paymentDestination         string
 	paymentMethod              string
 	refundStatus               string
@@ -299,6 +300,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	parsed.requireOperatingPlanInvoices()
 	parsed.requireOriginalMatchGroups()
 	parsed.markDuplicateSignoffEvents()
+	parsed.markDuplicateOccurrencePayments()
 	parsed.markExcessRefundTotals()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
@@ -555,6 +557,25 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 		if incomplete || repeatedUnmatch || (row.matchAction == "unmatch" && !found) ||
 			group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
 			row.brokenRef = true
+		}
+	}
+}
+
+func (p *parsedArchive) markDuplicateOccurrencePayments() {
+	firstByPayment := make(map[string]*decoded)
+	for _, row := range p.held {
+		if row.entity != "payment_plan_occurrences" || !row.postedOccurrence {
+			continue
+		}
+		for _, dep := range row.deps {
+			if dep.entity != "payments" {
+				continue
+			}
+			if first := firstByPayment[dep.id]; first != nil {
+				first.duplicateOccurrencePayment, row.duplicateOccurrencePayment = true, true
+			} else {
+				firstByPayment[dep.id] = row
+			}
 		}
 	}
 }
@@ -2161,8 +2182,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		// A completed charge can be reversed later without erasing the history
 		// that the installment was paid. A withheld plan cannot hide a known failure.
-		if row.postedOccurrence && target != nil && (cannotSupportPostedBilling(target.paymentStatus) ||
-			(target.matterID == "" && !target.paymentMatterWithheld)) {
+		if row.duplicateOccurrencePayment || (row.postedOccurrence && invalidPlanPaymentEvidence(target)) {
 			return true
 		}
 		if plan == nil {
@@ -2187,7 +2207,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				continue
 			}
 			payment := knownDependency(dep.entity, dep.id, open, held)
-			if payment != nil && (cannotSupportPostedBilling(payment.paymentStatus) ||
+			if payment != nil && (invalidPlanPaymentEvidence(payment) ||
 				conflictingKnownIDs(row.matterID, payment.matterID) || conflictingKnownIDs(row.clientID, payment.clientID) ||
 				conflictingKnownIDs(row.planDestination, payment.paymentDestination) ||
 				paymentNamesAnotherPlan(payment, row.sourceID)) {
@@ -2431,6 +2451,11 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 
 func cannotSupportPostedBilling(status string) bool {
 	return status != "" && status != "completed" && status != "reversed"
+}
+
+func invalidPlanPaymentEvidence(payment *decoded) bool {
+	return payment != nil && (cannotSupportPostedBilling(payment.paymentStatus) ||
+		(payment.matterID == "" && !payment.paymentMatterWithheld))
 }
 
 func paymentNamesAnotherPlan(payment *decoded, planID string) bool {
