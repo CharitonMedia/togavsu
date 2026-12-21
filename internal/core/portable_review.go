@@ -1124,6 +1124,7 @@ func archiveReadError(err error) error {
 func stageFailure(err error) error {
 	switch err.Error() {
 	case "portable import archive limit exceeded",
+		"portable import decoded archive limit exceeded",
 		"portable import record limit exceeded",
 		"portable import finding limit exceeded",
 		"portable import projection limit exceeded",

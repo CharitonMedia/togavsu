@@ -83,7 +83,7 @@ func verifyIntegrity(ctx context.Context, input io.ReaderAt, size int64, manifes
 		}
 		switch {
 		case core != nil && path.Dir(name) == "data" && path.Ext(name) == ".jsonl":
-			core.counts[name], err = checkCoreMember(ctx, member, output)
+			core.counts[name], err = checkCoreMember(ctx, member, output, core.remaining)
 		case core != nil && core.schemas != nil && path.Dir(name) == "schemas" && strings.HasSuffix(name, ".schema.json"):
 			err = checkCoreSchema(ctx, member, output)
 			core.schemas[name] = struct{}{}

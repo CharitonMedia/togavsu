@@ -21,6 +21,14 @@ func VerifyCoreSchemas(ctx context.Context, input io.ReaderAt, size int64) (Mani
 	})
 }
 
+// VerifyCoreSchemasWithRecordLimit stops before decoding more than maxRecords
+// JSONL records across the archive.
+func VerifyCoreSchemasWithRecordLimit(ctx context.Context, input io.ReaderAt, size int64, maxRecords int) (ManifestHeader, error) {
+	return verifyCoreInventory(ctx, input, size, &coreInventory{
+		counts: make(map[string]int), schemas: make(map[string]struct{}), remaining: &maxRecords,
+	})
+}
+
 func checkCoreSchema(ctx context.Context, member *zip.File, output io.Writer) error {
 	if member.UncompressedSize64 > maxCoreSchemaBytes {
 		return fmt.Errorf("schema exceeds %d bytes", maxCoreSchemaBytes)

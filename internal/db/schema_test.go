@@ -493,6 +493,20 @@ func TestPostgresMigrationConnectionIsolation(t *testing.T) {
 	}
 }
 
+func TestRecognizedMigrationGapsCanBeAppliedTogether(t *testing.T) {
+	spec := ApplySpec{Owner: CoreOwner, Migrations: []Migration{
+		{Version: 2440}, {Version: 2441}, {Version: 2460}, {Version: 2461}, {Version: 2470},
+	}}
+	applied := map[int]bool{2441: true, 2461: true, 2470: true}
+	if !pendingReusedVersion(spec, applied) {
+		t.Fatal("expected both reused migrations to be accepted together")
+	}
+	spec.Migrations = append(spec.Migrations, Migration{Version: 2430})
+	if pendingReusedVersion(spec, applied) {
+		t.Fatal("an unrelated migration gap was accepted")
+	}
+}
+
 func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(nil); err != nil {
 		t.Fatal(err)

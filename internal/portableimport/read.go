@@ -159,15 +159,18 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	if err := ctx.Err(); err != nil {
 		return parsedArchive{}, err
 	}
-	header, err := portabledata.VerifyCoreSchemas(ctx, archive, size)
+	members, err := zipMembers(archive, size, lim)
+	if err != nil {
+		return parsedArchive{}, err
+	}
+	header, err := portabledata.VerifyCoreSchemasWithRecordLimit(ctx, archive, size, lim.records)
+	if errors.Is(err, portabledata.ErrCoreRecordLimit) {
+		return parsedArchive{}, errors.New("portable import record limit exceeded")
+	}
 	if err != nil {
 		return parsedArchive{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return parsedArchive{}, err
-	}
-	members, err := zipMembers(archive, size, lim)
-	if err != nil {
 		return parsedArchive{}, err
 	}
 	parsed := parsedArchive{open: map[string]*decoded{}, held: map[string]*decoded{}}
@@ -1884,8 +1887,15 @@ func zipMembers(archive io.ReaderAt, size int64, lim limits) (map[string]*zip.Fi
 	if len(reader.File) > lim.members {
 		return nil, fmt.Errorf("portable import member limit exceeded")
 	}
+	// Check decoded size before checksum and schema verification open any members.
+	const maxDecodedArchiveBytes = 256 << 20
+	var decodedBytes uint64
 	members := make(map[string]*zip.File, len(reader.File))
 	for _, member := range reader.File {
+		if member.UncompressedSize64 > maxDecodedArchiveBytes-decodedBytes {
+			return nil, errors.New("portable import decoded archive limit exceeded")
+		}
+		decodedBytes += member.UncompressedSize64
 		if members[member.Name] != nil {
 			return nil, fmt.Errorf("duplicate archive member %q", member.Name)
 		}
