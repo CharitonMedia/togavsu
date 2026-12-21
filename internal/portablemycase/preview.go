@@ -84,8 +84,20 @@ type Report struct {
 // UploadProblem explains why a diagnostic preview cannot be staged for approval.
 // Report text stays fixed and never includes source values or file names.
 func (r Report) UploadProblem() string {
+	return r.uploadProblem(false)
+}
+
+// BackupUploadProblem checks whether contact data can be safely staged from a backup.
+func (r Report) BackupUploadProblem() string {
+	return r.uploadProblem(true)
+}
+
+func (r Report) uploadProblem(backup bool) string {
 	const identityProblem = "MyCase records must have usable, unique source IDs."
 	for _, finding := range r.Findings {
+		if backup && finding.Area == areaMatters {
+			continue
+		}
 		switch finding.Kind {
 		case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8:
 			switch finding.Area {
@@ -109,6 +121,9 @@ func (r Report) UploadProblem() string {
 		}
 	}
 	for _, gap := range r.Gaps {
+		if backup && gap.Area == areaMatters {
+			continue
+		}
 		switch gap.Code {
 		case gapCollision, gapMalformed, gapUnusable:
 			return identityProblem

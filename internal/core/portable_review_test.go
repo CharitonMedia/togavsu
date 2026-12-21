@@ -595,6 +595,37 @@ func TestNativeMyCaseCasesRejectUnreadableID(t *testing.T) {
 	}
 }
 
+func TestNativeMyCaseBackupKeepsContactsWithMalformedCaseRow(t *testing.T) {
+	var backup bytes.Buffer
+	writer := zip.NewWriter(&backup)
+	for _, member := range []struct{ name, content string }{
+		{"people.csv", "MyCase ID,First Name\nMC-1,Ada\n"},
+		{"cases.csv", "MyCase ID,Open Date\nMC-2\n"},
+	} {
+		file, err := writer.Create(member.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(file, member.content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: backup.Bytes()}
+	archive, source, err := upload.canonicalArchive(context.Background(), "job")
+	if err != nil || len(archive) == 0 || len(source.Rows) != 1 {
+		t.Fatalf("malformed case row prevented contact staging: %v", err)
+	}
+	for _, finding := range source.Findings {
+		if finding.Code == "unreadable_csv" && finding.SourceArea == "matters" && finding.SourceRow == 1 {
+			return
+		}
+	}
+	t.Fatalf("missing case anomaly: %+v", source.Findings)
+}
+
 func TestNativeMyCaseBackupRejectsUnrelatedZIP(t *testing.T) {
 	for _, tc := range []struct {
 		name, message string

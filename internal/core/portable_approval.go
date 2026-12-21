@@ -143,7 +143,10 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 			release()
 			return dashboard.PortableReviewPage{}, nil, approvalFailure(err)
 		}
-		return a.withContactCommit(applyOffer(page, offer)), release, nil
+		anomalies := page.Anomalies
+		page = a.withContactCommit(applyOffer(page, offer))
+		page.Anomalies = anomalies
+		return page, release, nil
 	}
 	sel.Revision = r.PostFormValue("revision")
 	offer, err := a.approval().Offer(r.Context(), p, sel)

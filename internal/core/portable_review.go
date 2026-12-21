@@ -1171,7 +1171,11 @@ func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byt
 	if err != nil {
 		return nil, portableimport.SourceReview{}, reviewRejected()
 	}
-	if problem := report.UploadProblem(); problem != "" {
+	problem := report.UploadProblem()
+	if u.format == "mycase_backup" {
+		problem = report.BackupUploadProblem()
+	}
+	if problem != "" {
 		return nil, portableimport.SourceReview{}, domain.Invalid("archive", problem+" Correct the export and try again.")
 	}
 	if len(archive) > portableArchiveMax {

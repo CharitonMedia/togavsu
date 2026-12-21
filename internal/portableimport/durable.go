@@ -490,7 +490,10 @@ func refreshStagedFindings(ctx context.Context, body *durableBody) error {
 	missingContactRows := slices.ContainsFunc(body.Preview.Records, func(record StagedRecord) bool {
 		return record.Identity.Entity == "contacts" && record.SourceRow == noSourceRow
 	})
-	if !body.RequiredReferencesChecked || missingContactRows {
+	truncated := slices.ContainsFunc(body.Preview.Findings, func(finding Finding) bool {
+		return finding.Code == "findings_truncated"
+	})
+	if !body.RequiredReferencesChecked || missingContactRows || truncated {
 		// Older sealed previews may have skipped dependency checks or omitted row locations.
 		lim := NewStore().currentLimits()
 		parsed, err := readArchive(ctx, bytes.NewReader(body.Snapshot), int64(len(body.Snapshot)), lim)
@@ -501,7 +504,7 @@ func refreshStagedFindings(ctx context.Context, body *durableBody) error {
 		if err != nil {
 			return err
 		}
-		if !body.RequiredReferencesChecked {
+		if !body.RequiredReferencesChecked || truncated {
 			body.Preview.Findings = current.Findings
 			body.Preview.RecordShapeCheck = current.RecordShapeCheck
 			body.Preview.ReviewBlocked = current.ReviewBlocked
@@ -1151,7 +1154,7 @@ func previewJob(in parsedArchive, lim limits) (Preview, *stagingJob, error) {
 	if err != nil {
 		return Preview{}, nil, err
 	}
-	preview := publicPreview(in, job.records, "inserted", lim.findings)
+	preview := publicPreview(in, job.records, "inserted")
 	return preview, job, nil
 }
 
