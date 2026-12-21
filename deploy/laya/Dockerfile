@@ -13,6 +13,7 @@ RUN useradd --uid 65532 --no-create-home --shell /usr/sbin/nologin laya \
  && chown 65532:65532 /var/lib/togavsu-laya
 
 COPY server.py train.py question.json /opt/laya/
+COPY LICENSE NOTICE /usr/share/licenses/togavsu/
 
 ENV LAYA_MODEL_DIR=/opt/laya/model \
     LAYA_DEVICE=auto \

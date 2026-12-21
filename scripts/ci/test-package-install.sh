@@ -45,6 +45,25 @@ services:
 volumes:
   appsecrets:
 YAML
+# Apache revisions include the tagged grant and notices; historic tags are unchanged.
+printf 'Apache License fixture\n' > LICENSE
+printf 'Notice fixture\n' > NOTICE
+printf 'Summary fixture\n' > LICENSE-SUMMARY.md
+git add LICENSE NOTICE LICENSE-SUMMARY.md
+commit 'Apache fixture'
+sh "$script" HEAD "$work/compose.yaml" "$work/install-apache.zip" > /dev/null
+python3 - "$work/install-apache.zip" <<'PYZIP'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for name, content in [('LICENSE', b'Apache License fixture\n'), ('NOTICE', b'Notice fixture\n'), ('LICENSE-SUMMARY.md', b'Summary fixture\n')]:
+        assert z.read('togavsu/' + name) == content
+PYZIP
+git rm -q NOTICE
+commit 'Apache missing notice'
+if sh "$script" HEAD "$work/compose.yaml" "$work/missing-notice.zip" > "$work/missing-notice.log" 2>&1; then fail 'accepted Apache without NOTICE'; fi
+grep -Fq 'NOTICE is missing at HEAD' "$work/missing-notice.log" || fail 'missing Apache notice refusal'
+test ! -e "$work/missing-notice.zip"
+git -c user.name=Codex -c user.email=codex@agents.nemolegal.internal revert --no-edit HEAD >/dev/null
 # Local edits must not leak into the tagged archive.
 printf ':8080\n' > deploy/caddy/Caddyfile
 for ref in v1.0.0-alpha.1 "$revision"; do
@@ -78,6 +97,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     names = {entry.filename for entry in archive.infolist()}
 assert not any('/trust/' in n for n in names), names
 assert 'togavsu/deploy/release/module-key.pub' in names, names
+assert 'togavsu/NOTICE' not in names, names
 PY
 echo "PASS package-install: tag and commit zips hold compose.yaml, its mounted deploy files, the release keys and the trust scripts, from the tag only; older tags package without them"
 

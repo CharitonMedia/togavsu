@@ -8,7 +8,7 @@ Status: approved scope, ready to build. Every decision below is final for this b
 
 Togavsu is a ground-up practice management system for solo and small law firms. This PRD covers the core only: the minimum usable practice management, plus the module interface everything else plugs into.
 
-The core ships as signed Docker images that a firm installs with Docker Desktop. It's free to download, self-install and modify. Togavsu is source-available, not open source.
+The core ships as signed Docker images that a firm installs with Docker Desktop. It's free to download, self-install and modify. The original core and public module SDK are open source under Apache-2.0 (December 20, 2026 licensing decision).
 
 Core scope, in one line: contacts, matters, time with invoicing, trust balances, calendar and deadlines, files and storage, the document editor, Doc Tender, the database, the starting dashboards, the admin dashboard, LawPay card payments (section 8.23), and the module runtime.
 
@@ -32,7 +32,7 @@ Out of core scope (modules, interface only): document templates and assembly, di
 
 ## 3. License and distribution
 
-- **Code license:** a source-available license modeled on the Business Source License 1.1. Additional Use Grant: any firm may download, install, run and modify Togavsu for its own practice at no charge. Anyone hosting Togavsu commercially, or serving it to other firms, needs a commercial license: $500 per year plus $2 per seat per month for every seat the host serves. No change-date conversion; the source stays under these terms. The build places this text in LICENSE and a plain-English summary in LICENSE-SUMMARY.md.
+- **Code license:** Apache-2.0 for original core and public module SDK code, including commercial hosting. Independent modules and third-party components retain their own licenses. Keep applicable notices. See LICENSE and LICENSE-SUMMARY.md.
 - **Paid modules:** allowed. Module authors set their own license and price.
 - **No license enforcement in code.** The core has no license keys and no phone-home for licensing. The admin dashboard shows the active seat count so a host can bill from it.
 - **One install per firm.** The core is single-tenant. A commercial host runs one stack per firm.
