@@ -87,11 +87,11 @@
 {{if .Anomalies}}
 <section class="card" aria-labelledby="import-anomalies">
 <h2 id="import-anomalies">Import anomalies</h2>
-<p>You can import eligible contacts now. Use the list to decide which source records to correct, complete manually, or leave as they are.</p>
+<p>Use the list to decide which source records to correct, complete manually, or leave as they are.</p>
 <table>
 <thead><tr><th scope="col">Source record</th><th scope="col">Problem</th><th scope="col">Possible follow-up</th></tr></thead>
 <tbody>
-{{range .Anomalies}}<tr><td>{{if .Row}}<code>{{.Stream}}</code>, row {{.Row}}{{else}}No source row recorded{{end}}</td><td>{{.Problem}}</td><td>{{.FollowUp}}</td></tr>{{end}}
+{{range .Anomalies}}<tr><td>{{if .Stream}}<code>{{.Stream}}</code>{{if .Row}}, row {{.Row}}{{end}}{{else}}No source location recorded{{end}}</td><td>{{.Problem}}</td><td>{{.FollowUp}}</td></tr>{{end}}
 </tbody>
 </table>
 </section>

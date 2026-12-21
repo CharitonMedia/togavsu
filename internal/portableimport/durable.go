@@ -310,6 +310,17 @@ func parseInstallID(raw []byte) (string, error) {
 // missing key, or a corrupt published file leaves the published preview
 // unchanged.
 func (r *Repository) Stage(ctx context.Context, scope Scope, archive io.ReaderAt, size int64) (Preview, error) {
+	return r.StageWithSourceRows(ctx, scope, archive, size, nil)
+}
+
+// SourceLocation identifies an original row in a converted upload.
+type SourceLocation struct {
+	Area string
+	Row  uint64
+}
+
+// StageWithSourceRows records original locations on findings before sealing the preview.
+func (r *Repository) StageWithSourceRows(ctx context.Context, scope Scope, archive io.ReaderAt, size int64, sourceRows map[string]SourceLocation) (Preview, error) {
 	if err := r.available(); err != nil {
 		return Preview{}, err
 	}
@@ -369,6 +380,13 @@ func (r *Repository) Stage(ctx context.Context, scope Scope, archive io.ReaderAt
 	if err != nil {
 		return Preview{}, err
 	}
+	for i := range preview.Findings {
+		finding := &preview.Findings[i]
+		if location, ok := sourceRows[finding.SourceID]; ok {
+			finding.SourceRow = location.Row
+			finding.SourceArea = location.Area
+		}
+	}
 	stored, err := roundTripPreview(preview)
 	if err != nil {
 		return Preview{}, err
@@ -427,20 +445,8 @@ func (r *Repository) StagedContacts(ctx context.Context, scope Scope) (Preview, 
 	if err != nil {
 		return Preview{}, "", nil, err
 	}
-	if !body.RequiredReferencesChecked {
-		// Older sealed previews may have skipped dependency checks on held rows.
-		lim := NewStore().currentLimits()
-		parsed, err := readArchive(ctx, bytes.NewReader(body.Snapshot), int64(len(body.Snapshot)), lim)
-		if err != nil {
-			return Preview{}, "", nil, err
-		}
-		current, _, err := previewJob(parsed, lim)
-		if err != nil {
-			return Preview{}, "", nil, err
-		}
-		body.Preview.Findings = current.Findings
-		body.Preview.RecordShapeCheck = current.RecordShapeCheck
-		body.Preview.ReviewBlocked = current.ReviewBlocked
+	if err := refreshStagedFindings(ctx, &body); err != nil {
+		return Preview{}, "", nil, err
 	}
 	projections := make(map[string][]byte, len(body.Records))
 	for _, row := range body.Records {
@@ -450,6 +456,37 @@ func (r *Repository) StagedContacts(ctx context.Context, scope Scope) (Preview, 
 		projections[row.SourceID] = append([]byte(nil), row.Projection...)
 	}
 	return body.Preview, body.SnapshotDigest, projections, nil
+}
+
+// VerifiedPreview returns staged findings with dependency checks applied to older uploads.
+func (r *Repository) VerifiedPreview(ctx context.Context, scope Scope) (Preview, error) {
+	body, err := r.load(ctx, scope)
+	if err != nil {
+		return Preview{}, err
+	}
+	if err := refreshStagedFindings(ctx, &body); err != nil {
+		return Preview{}, err
+	}
+	return body.Preview, nil
+}
+
+func refreshStagedFindings(ctx context.Context, body *durableBody) error {
+	if !body.RequiredReferencesChecked {
+		// Older sealed previews may have skipped dependency checks on held rows.
+		lim := NewStore().currentLimits()
+		parsed, err := readArchive(ctx, bytes.NewReader(body.Snapshot), int64(len(body.Snapshot)), lim)
+		if err != nil {
+			return err
+		}
+		current, _, err := previewJob(parsed, lim)
+		if err != nil {
+			return err
+		}
+		body.Preview.Findings = current.Findings
+		body.Preview.RecordShapeCheck = current.RecordShapeCheck
+		body.Preview.ReviewBlocked = current.ReviewBlocked
+	}
+	return nil
 }
 
 // ContactSnapshot returns the published preview and every contact projection

@@ -132,10 +132,14 @@ func TestPortableAnomaliesDescribeActionsWithoutSourceValues(t *testing.T) {
 	findings := []portableimport.Finding{
 		{Code: "missing_dependency", Entity: "file_versions", SourceRow: 7, SourceID: reviewSecretID, Message: reviewSecretWho},
 		{Code: "unreferenced_document", Entity: reviewSecretAlt},
+		{Code: "unsupported_entity", Entity: "users"},
+		{Code: "malformed_record", Entity: "contacts", SourceArea: "companies", SourceRow: 3},
 	}
 	items := portableAnomalies(findings)
-	if len(items) != 2 || items[0].Stream != "file_versions" || items[0].Row != 7 ||
-		items[0].FollowUp == "" || items[1].Stream != "" || !strings.Contains(items[1].FollowUp, "Upload") {
+	if len(items) != 4 || items[0].Stream != "file_versions" || items[0].Row != 7 ||
+		items[0].FollowUp == "" || items[1].Stream != "" || !strings.Contains(items[1].FollowUp, "Upload") ||
+		items[2].Stream != "users" || items[2].Row != 0 ||
+		items[3].Stream != "MyCase companies CSV" || items[3].Row != 3 {
 		t.Fatalf("unexpected anomaly list: %+v", items)
 	}
 	raw, err := json.Marshal(items)
@@ -520,7 +524,7 @@ func TestNativeMyCaseUploadRejectsRowsLostInConversion(t *testing.T) {
 	for _, badRow := range []string{"MC-2\n", "\"Unclosed CSV\n"} {
 		raw := "MyCase ID,First Name\nMC-1,Ada\n" + badRow
 		upload := portableUpload{format: "mycase_contacts", datasetID: "synthetic-dataset", body: []byte(raw)}
-		archive, err := upload.canonicalArchive(context.Background(), "job")
+		archive, _, err := upload.canonicalArchive(context.Background(), "job")
 		if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "does not match its header") {
 			t.Fatalf("damaged CSV produced a preview: %d bytes, error %v", len(archive), err)
 		}
@@ -544,7 +548,7 @@ func TestNativeMyCaseUploadRejectsAmbiguousIdentitiesAndNames(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upload := portableUpload{format: "mycase_contacts", datasetID: "synthetic-dataset", body: []byte(tc.csv)}
-			archive, err := upload.canonicalArchive(context.Background(), "job")
+			archive, _, err := upload.canonicalArchive(context.Background(), "job")
 			if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("invalid CSV produced a preview: %d bytes, error %v", len(archive), err)
 			}
@@ -560,7 +564,7 @@ func TestNativeMyCaseBackupRejectsInvalidCompanyNames(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			backup := singleMyCaseZIP(t, "companies.csv", "MyCase ID,Company\nMC-1,"+tc.cell+"\nMC-2,Valid Ltd\n")
 			upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: backup}
-			archive, err := upload.canonicalArchive(context.Background(), "job")
+			archive, _, err := upload.canonicalArchive(context.Background(), "job")
 			if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), tc.problem) {
 				t.Fatalf("invalid company name produced a preview: %d bytes, error %v", len(archive), err)
 			}
@@ -570,7 +574,7 @@ func TestNativeMyCaseBackupRejectsInvalidCompanyNames(t *testing.T) {
 
 func TestNativeMyCaseCasesRejectUnreadableID(t *testing.T) {
 	upload := portableUpload{format: "mycase_cases", datasetID: "synthetic-dataset", body: []byte("MyCase ID,Open Date\nMC-1,01/01/2026\n\xff,01/02/2026\n")}
-	archive, err := upload.canonicalArchive(context.Background(), "job")
+	archive, _, err := upload.canonicalArchive(context.Background(), "job")
 	if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), "usable, unique source IDs") {
 		t.Fatalf("unreadable ID produced a preview: %d bytes, error %v", len(archive), err)
 	}
@@ -586,7 +590,7 @@ func TestNativeMyCaseBackupRejectsUnrelatedZIP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upload := portableUpload{format: "mycase_backup", datasetID: "synthetic-dataset", body: tc.body}
-			archive, err := upload.canonicalArchive(context.Background(), "job")
+			archive, _, err := upload.canonicalArchive(context.Background(), "job")
 			if len(archive) != 0 || err == nil || !strings.Contains(err.Error(), tc.message) {
 				t.Fatalf("unrelated ZIP produced a preview: %d bytes, error %v", len(archive), err)
 			}
@@ -613,7 +617,7 @@ func singleMyCaseZIP(t *testing.T, name, contents string) []byte {
 
 func TestNativeMyCaseUploadRejectsMissingDataset(t *testing.T) {
 	upload := portableUpload{format: "mycase_contacts", body: []byte("MyCase ID,First Name\nMC-1,Ada\n")}
-	if archive, err := upload.canonicalArchive(context.Background(), "job"); err == nil || len(archive) != 0 {
+	if archive, _, err := upload.canonicalArchive(context.Background(), "job"); err == nil || len(archive) != 0 {
 		t.Fatalf("missing dataset created an archive: %d bytes, error %v", len(archive), err)
 	}
 }

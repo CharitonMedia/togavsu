@@ -116,11 +116,12 @@ type StagedRecord struct {
 // Finding is one record-shape exception. Messages are fixed and do not include
 // archive paths or unrecognized source text.
 type Finding struct {
-	Code      string `json:"code"`
-	Entity    string `json:"entity,omitempty"`
-	SourceID  string `json:"source_id,omitempty"`
-	SourceRow uint64 `json:"source_row,omitempty"`
-	Message   string `json:"message"`
+	Code       string `json:"code"`
+	Entity     string `json:"entity,omitempty"`
+	SourceID   string `json:"source_id,omitempty"`
+	SourceRow  uint64 `json:"source_row,omitempty"`
+	SourceArea string `json:"source_area,omitempty"`
+	Message    string `json:"message"`
 }
 
 // EntityCoverage is the declared stream compared with what this slice could stage.

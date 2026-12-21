@@ -171,10 +171,14 @@ func archiveContactLine(t *testing.T, raw []byte) string {
 func TestCommitKeepsAnomaliesAndImportsValidContacts(t *testing.T) {
 	ctx := context.Background()
 	w := openWorld(t)
-	const invalid = `{"id":"bad-contact","kind":"person","full_name":"Synthetic incomplete","archived":null}`
+	const invalid = `{"id":"bad-contact","kind":"person","full_name":" "}`
 	raw := archive(t, "job-1", richLine(sourceID, secretName, ""), invalid)
 	w.addArchive(t, "job-1", raw)
 	sel := w.approve(t, sourceID)
+	offer, err := w.approval.Offer(ctx, w.admin, sel)
+	if err != nil || len(offer.Eligible) != 1 || offer.Eligible[0] != sourceID {
+		t.Fatalf("expected only the valid contact to be eligible: %+v, %v", offer, err)
+	}
 	result, err := w.commit.Commit(ctx, w.admin, sel)
 	if err != nil || len(result.Contacts) != 1 || result.Contacts[0].SourceID != sourceID {
 		t.Fatalf("valid contact commit failed: %+v, %v", result, err)

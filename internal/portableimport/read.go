@@ -208,6 +208,11 @@ func inspectHeldEntity(entity string) bool {
 	}
 }
 
+// KnownSourceStream reports whether the core reader recognizes a record stream.
+func KnownSourceStream(entity string) bool {
+	return supportedEntity(entity) || inspectHeldEntity(entity)
+}
+
 func recordKey(entity, id string) string {
 	return entity + "\x00" + id
 }
@@ -3100,8 +3105,11 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 			return nil, err
 		}
 		var id string
-		if err := json.Unmarshal(fields["id"], &id); err != nil || !validID(id) {
+		if err := json.Unmarshal(fields["id"], &id); err != nil {
 			return nil, errors.New("record ID is invalid")
+		}
+		if !validID(id) {
+			return heldRow(entity, id, "malformed_record", "record identity is invalid"), nil
 		}
 		return heldRow(entity, id, "unsupported_entity", "core entity is not staged"), nil
 	}
