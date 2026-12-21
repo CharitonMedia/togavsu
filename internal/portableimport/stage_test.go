@@ -2223,9 +2223,33 @@ func TestTrustEvidenceCannotBeReusedOrPredateItsDeposit(t *testing.T) {
 	if !invalidRequiredRelationship(firstRefund, nil, nil) || !invalidRequiredRelationship(secondRefund, nil, nil) {
 		t.Fatal("shared refund entry did not invalidate both refunds")
 	}
+	first.paymentStatus, second.paymentStatus = "reversed", "reversed"
+	first.trustEntryID, second.trustEntryID = "original-first", "original-second"
+	first.reversalEntryID, second.reversalEntryID = "same-reversal", "same-reversal"
+	first.duplicateBillingTrustEntry, second.duplicateBillingTrustEntry = false, false
+	markDuplicateBillingTrustEntries(open, held)
+	if !first.duplicateBillingTrustEntry || !second.duplicateBillingTrustEntry {
+		t.Fatal("shared reversal did not invalidate both payments")
+	}
 	reversal.trustEffectiveDate = deposit.trustEffectiveDate
 	if invalidRequiredRelationship(reversal, open, held) {
 		t.Fatal("same-day reversal failed")
+	}
+}
+
+func TestDuplicateVersionNumbersBlockEvenWhenOriginalsAreWithheld(t *testing.T) {
+	number := uint64(1)
+	first := &decoded{entity: "file_versions", sourceID: "v1", fileID: "f1", versionNumber: &number, holdCode: "withheld_required_reference"}
+	second := &decoded{entity: "file_versions", sourceID: "v2", fileID: "f1", versionNumber: &number, holdCode: "withheld_required_reference"}
+	parsed := parsedArchive{held: map[string]*decoded{
+		recordKey("file_versions", "v1"): first,
+		recordKey("file_versions", "v2"): second,
+	}}
+	parsed.holdInconsistentDocumentVersions()
+	for _, row := range []*decoded{first, second} {
+		if !invalidRequiredRelationship(row, nil, parsed.held) {
+			t.Fatalf("duplicate version number was masked by the withheld original on %s", row.sourceID)
+		}
 	}
 }
 
@@ -2290,15 +2314,18 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 		"payment_plans": jsonl(
 			`{"id":"operating-plan","destination":"operating","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"trust-plan","destination":"trust","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"charged-plan","destination":"trust","status":"active","processor":"lawpay","down_payment_cents":1000,"down_payment":null,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 		),
 	}
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
 	if !hasFinding(preview, "missing_dependency", "payment_plans", "operating-plan") ||
+		!hasFinding(preview, "missing_dependency", "payment_plans", "charged-plan") ||
 		hasFinding(preview, "missing_dependency", "payment_plans", "trust-plan") {
 		t.Fatalf("incorrect plan invoice link requirements: %+v", preview.Findings)
 	}
 	partial := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams, completeness: "partial"}))
-	if hasFinding(partial, "missing_dependency", "payment_plans", "operating-plan") {
+	if hasFinding(partial, "missing_dependency", "payment_plans", "operating-plan") ||
+		hasFinding(partial, "missing_dependency", "payment_plans", "charged-plan") {
 		t.Fatalf("partial archive required omitted invoice links: %+v", partial.Findings)
 	}
 	streams["invoices"] = jsonl(`{"id":"inv","number":"101","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`)

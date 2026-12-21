@@ -83,6 +83,7 @@ type decoded struct {
 	currentVersion             string
 	currentRefProvided         bool
 	versionNumber              *uint64
+	duplicateVersionNumber     bool
 	canonicalDoc               bool
 	quarantined                bool
 	paymentID                  string
@@ -551,6 +552,7 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 			}
 			key := versionKey{file: row.fileID, number: *row.versionNumber}
 			if first := versions[key]; first != nil {
+				first.duplicateVersionNumber, row.duplicateVersionNumber = true, true
 				invalid[first] = "file version number is duplicated"
 				invalid[row] = "file version number is duplicated"
 				if file != nil {
@@ -1097,7 +1099,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "payment_plans":
 		_ = json.Unmarshal(fields["destination"], &row.planDestination)
 		required["matter"], required["payer_contact"] = "matters", "contacts"
-		if presentDocumentRef(fields["down_payment"]) {
+		var status, processor string
+		var downPaymentCents, zeroCents int64
+		_ = json.Unmarshal(fields["status"], &status)
+		_ = json.Unmarshal(fields["processor"], &processor)
+		_ = json.Unmarshal(fields["down_payment_cents"], &downPaymentCents)
+		chargedDownPayment := p.completeness == "complete" && status == "active" &&
+			processor == "lawpay" && row.planDestination == "trust" && downPaymentCents > zeroCents
+		if chargedDownPayment || presentDocumentRef(fields["down_payment"]) {
 			required["down_payment"] = "payments"
 		}
 	case "payment_plan_invoices":
@@ -1682,20 +1691,28 @@ func markDuplicateBillingTrustEntries(groups ...map[string]*decoded) {
 		for _, payment := range group {
 			postedPayment := payment.entity == "payments" && (payment.paymentStatus == "completed" || payment.paymentStatus == "reversed")
 			postedRefund := payment.entity == "payment_refunds" && payment.refundStatus == "completed"
-			if payment.trustEntryID == "" || (!postedPayment && !postedRefund) {
+			if !postedPayment && !postedRefund {
 				continue
 			}
-			if other := first[payment.trustEntryID]; other != nil {
-				other.duplicateBillingTrustEntry = true
-				payment.duplicateBillingTrustEntry = true
-			} else {
-				first[payment.trustEntryID] = payment
+			for _, entryID := range []string{payment.trustEntryID, payment.reversalEntryID} {
+				if entryID == "" {
+					continue
+				}
+				if other := first[entryID]; other != nil && other != payment {
+					other.duplicateBillingTrustEntry = true
+					payment.duplicateBillingTrustEntry = true
+				} else {
+					first[entryID] = payment
+				}
 			}
 		}
 	}
 }
 
 func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) bool {
+	if row.duplicateVersionNumber {
+		return true
+	}
 	if row.entity == "file_renditions" {
 		return row.rendition != nil && row.rendition.Duplicate
 	}
