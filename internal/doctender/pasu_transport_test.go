@@ -124,6 +124,7 @@ func TestPasuDiscoveryRejectsMissingShapeAndSecretIdentifiers(t *testing.T) {
 		{"empty object", "{}", false},
 		{"error object", `{"error":{"message":"synthetic error body"}}`, false},
 		{"null array", `{"data":null}`, false},
+		{"trailing value", `{"data":[]}{}`, false},
 		{"malformed model", `{"data":[{}]}`, false},
 		{"echo", `{"data":[{"id":"private-` + key + `"},{"id":"public-model"}]}`, false},
 		{"valid model", `{"data":[{"id":"public-model"}]}`, true},

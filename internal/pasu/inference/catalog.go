@@ -114,7 +114,7 @@ func (c *Catalog) Refresh(ctx context.Context, id string, revision uint64, now f
 	}
 	if err == nil && old.revision == revision {
 		models := make(map[string]bool, len(ids))
-		if !complete && old.revision == revision {
+		if !complete {
 			for model := range old.models {
 				models[model] = true
 			}
@@ -123,9 +123,9 @@ func (c *Catalog) Refresh(ctx context.Context, id string, revision uint64, now f
 			models[model] = true
 		}
 		old.models = models
-		// A successful partial list confirms presence only. It cannot
-		// preserve prior negative conclusions from a complete inventory.
-		old.complete = complete
+		// A partial list confirms presence only. Preserve the previous
+		// full inventory conclusions until the provider supplies contrary evidence.
+		old.complete = complete || old.complete
 		c.byID[id] = old
 	}
 	close(flight.done)

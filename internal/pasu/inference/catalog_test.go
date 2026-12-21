@@ -63,8 +63,8 @@ func TestCatalogCoalescesAndKeepsMostRecentConnectionRevision(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if got := catalog.Availability(Key{ConnectionID: "one", ConnectionRevision: 2, Model: "later-page"}); got != ModelUnknown {
-			t.Fatalf("a partial response confirmed an absent model: %s", got)
+		if got := catalog.Availability(Key{ConnectionID: "one", ConnectionRevision: 2, Model: "later-page"}); got != ModelUnavailable {
+			t.Fatalf("partial response discarded the last complete inventory: %s", got)
 		}
 	})
 }

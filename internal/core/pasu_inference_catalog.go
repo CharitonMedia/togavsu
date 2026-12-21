@@ -37,22 +37,16 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 		return nil, err
 	}
 	ids, err := a.pasuModelCatalog.Refresh(ctx, c.ID, c.Revision, a.now, func() ([]string, bool, error) {
-		found, complete, err := transport.DiscoverCatalog(ctx, c, credential)
-		if err != nil {
-			return nil, false, err
-		}
+		found, complete, discoveryErr := transport.DiscoverCatalog(ctx, c, credential)
 		if err := check(); err != nil {
 			return nil, false, err
 		}
-		return found, complete, nil
+		return found, complete, discoveryErr
 	})
-	if err != nil {
-		return nil, err
+	if checkErr := check(); checkErr != nil {
+		return nil, checkErr
 	}
-	if err := check(); err != nil {
-		return nil, err
-	}
-	return ids, nil
+	return ids, err
 }
 
 func (a *App) pasuCatalogCaller(ctx context.Context, actor domain.Principal, operation inference.Operation, authorize pasuCatalogAccess) error {

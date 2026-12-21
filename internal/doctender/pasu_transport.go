@@ -330,7 +330,7 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 		p.reply.Model = attribution.Model
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
 	} else {
-		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, domain.PasuInferenceReplyMaxBytes), resp.Body}
+		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)), resp.Body}
 		transferred = true
 	}
 	return resp, nil
@@ -474,7 +474,8 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 		HasMore bool                   `json:"has_more"`
 		Next    string                 `json:"next"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Data == nil ||
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || len(raw) > domain.PasuInferenceReplyMaxBytes || json.Unmarshal(raw, &out) != nil || out.Data == nil ||
 		pasuProviderError(out.Error) {
 		if caller.Err() != nil {
 			return nil, false, caller.Err()
