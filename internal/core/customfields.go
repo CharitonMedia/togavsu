@@ -119,12 +119,12 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 				if p.ModuleID != "" && p.ModuleID != replaced {
 					return nil, domain.Forbidden("The delegated viewer context belongs to another module.")
 				}
-				return a.reserveCustomModuleBatch(r.Context(), p, key, raw, func() (any, error) {
-					return a.writeCustomBatch(r, p, body.Items, replaced, nil)
+				return a.reserveCustomModuleBatch(r.Context(), p, key, raw, func(reserve func() error) (any, error) {
+					return a.writeCustomBatch(r, p, body.Items, replaced, nil, reserve)
 				})
 			}
 		}
-		return a.writeCustomBatch(r, p, body.Items, replaced, finish)
+		return a.writeCustomBatch(r, p, body.Items, replaced, finish, nil)
 	})
 	if errors.Is(err, errCustomModuleOutcome) {
 		err = domain.Conflict(errCustomModuleOutcome.Error())
@@ -150,22 +150,35 @@ func customModuleBatchActor(p domain.Principal) domain.Principal {
 
 var errCustomModuleOutcome = errors.New("A module may have saved values. Check the affected records before submitting another batch.")
 
-func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, key string, body []byte, write func() (any, error)) (any, error) {
+var errCustomModuleReplay = errors.New("module batch receipt already exists")
+
+func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, key string, body []byte, write func(func() error) (any, error)) (any, error) {
 	if key == "" {
-		return write()
+		return write(nil)
 	}
-	// Commit a receipt before the first module request. Losing the response,
-	// the core transaction, or this process must never send the batch again.
-	receipt, replay, err := a.idempotentTx(ctx, customModuleBatchActor(p), customModuleBatchOp, key, body, func(context.Context) (idemResult, error) {
-		return idemResult{Status: http.StatusConflict, Body: nil}, nil
+	var receipt idemResult
+	var reserved bool
+	out, err := write(func() error {
+		// Reserve only once preflight and local admission have succeeded.
+		result, replay, err := a.idempotentTx(ctx, customModuleBatchActor(p), customModuleBatchOp, key, body, func(context.Context) (idemResult, error) {
+			return idemResult{Status: http.StatusConflict, Body: nil}, nil
+		})
+		if err != nil {
+			return err
+		}
+		if replay {
+			receipt = result
+			return errCustomModuleReplay
+		}
+		reserved = true
+		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	if replay {
+	if errors.Is(err, errCustomModuleReplay) {
 		return customModuleBatchReplay(receipt)
 	}
-	out, err := write()
+	if !reserved {
+		return out, err
+	}
 	after := context.WithoutCancel(ctx)
 	if err != nil {
 		if !errors.Is(err, errCustomModuleOutcome) {
@@ -205,7 +218,7 @@ func rejected(i int, err error) error {
 	return &domain.APIError{Code: domain.CodeBatchRejected, Field: fmt.Sprintf("items[%d]", i), Message: "batch rejected: " + api.Message}
 }
 
-func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []customBulkItem, replaced string, finish func(context.Context, any) error) (any, error) {
+func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []customBulkItem, replaced string, finish func(context.Context, any) error, reserve func() error) (any, error) {
 	ctx := r.Context()
 	var core []practice.CustomWrite
 	var forward []int
@@ -273,6 +286,14 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	var moduleWrote bool
 	if len(forward) != 0 {
 		before = func(context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if reserve != nil {
+				if err := reserve(); err != nil {
+					return err
+				}
+			}
 			for _, i := range forward {
 				itemKey := ""
 				if key := r.Header.Get("Idempotency-Key"); key != "" {

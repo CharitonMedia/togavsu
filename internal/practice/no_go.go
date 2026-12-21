@@ -70,20 +70,29 @@ type NoGoAudit struct {
 
 func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter domain.ID, conflictType, reason string) NoGoResult {
 	result := NoGoResult{Errors: []string{}}
-	m, err := s.db.Matter(ctx, matter)
+	store := s.db
+	if durable, ok := store.(*Durable); ok {
+		snapshot, err := durable.loadCommittedContactSnapshot(ctx)
+		if err != nil {
+			result.Errors = append(result.Errors, err.Error())
+			return result
+		}
+		store = snapshot
+	}
+	m, err := store.Matter(ctx, matter)
 	if err != nil {
 		result.Errors = append(result.Errors, err.Error())
 		return result
 	}
 	var contact domain.Contact
-	for _, party := range s.db.Parties(matter, "") {
+	for _, party := range store.Parties(matter, "") {
 		if party.Role == "client" {
-			contact, err = s.db.Contact(ctx, party.ContactID)
+			contact, err = store.Contact(ctx, party.ContactID)
 			break
 		}
 	}
 	email := ""
-	for _, v := range s.db.Emails(contact.ID) {
+	for _, v := range store.Emails(contact.ID) {
 		if v.EffectiveTo == "" {
 			email = v.Email
 			if v.Primary {
