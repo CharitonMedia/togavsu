@@ -186,6 +186,12 @@ The signed runtime has no trained model files. If your firm already uses Laya, a
    Look for `"ok": true` and the name of your model. If the check fails, leave the address unset for a new install or restore your previous working runtime.
 5. In **Administrative > Doc Tender**, set **Category model address** to `http://laya:8000`. Set **Categorizing model** under **Administrative > AI** for files the optional runtime can't classify. Clear the address to use the selected AI model for all categories not decided by a rule.
 
+### Use another internal decision service
+
+A compatible service can run under a Compose alias starting with `laya`, such as `http://laya-decision:8000`. Togavsu also accepts loopback addresses and private IP addresses with HTTPS. Public addresses aren't accepted. Use the base address with no path, credentials, or query string.
+
+The service receives `POST /v1/categorize` with JSON fields `name` and `text`. Return HTTP 200 and JSON with a firm `category` key and a numeric `confidence` from 0 to 1. The `model` and `device` fields are optional. An unavailable service, an unknown category or a confidence below the firm's cutoff sends the decision to the categorizing model selected on the AI tab. Use an endpoint your firm authorizes to read document text.
+
 ### Module network limits on existing installs
 
 A nightly core update can arrive before you've updated the install's Compose files and supervisor. The core still starts. Existing modules keep the access they have now. Until you finish the steps below, module network limits stay off and every admin sees a notice about it.

@@ -25,7 +25,7 @@ func TestPGDecisionModelUpgradeKeepsExistingRoute(t *testing.T) {
 		{name: "previous implicit default", setup: true, kept: true, want: legacy},
 		{name: "previous stored default", setup: true, saved: ptrDecisionURL(legacy), want: legacy},
 		{name: "previously turned off", setup: true, saved: ptrDecisionURL("")},
-		{name: "previous compatible service", setup: true, saved: ptrDecisionURL("http://decision:9000"), want: "http://decision:9000"},
+		{name: "previous compatible service", setup: true, saved: ptrDecisionURL("http://laya-decision:9000"), want: "http://laya-decision:9000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plain, pool, ms, dsn := smtpSecurityUpgradeDB(t)

@@ -576,7 +576,7 @@ func TestBearerScopesMCPAndSettings(t *testing.T) {
 
 	t.Run("decision model settings require an administrator on every surface", func(t *testing.T) {
 		const key = "doctender.laya_url"
-		const endpoint = "http://decision:8000"
+		const endpoint = "http://laya-decision:8000"
 		staff, _ := enrollUser(t, app, srv.URL, admin, "Taylor", "taylor@firm.example", domain.RoleStaff)
 		tool := toolName(t, "PATCH", "/api/v1/settings/{setting_key}")
 		for setting, value := range map[string]string{key: endpoint, "ai.categorizing_model": "chosen-category-model"} {
