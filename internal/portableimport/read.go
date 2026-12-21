@@ -103,6 +103,7 @@ type decoded struct {
 	duplicateSignoffEvent      bool
 	invalidPlanInvoice         bool
 	paymentMatterWithheld      bool
+	trustPlanPayment           bool
 	invalidLineSource          bool
 	excessRefundTotal          bool
 	trustKind                  string
@@ -302,6 +303,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	parsed.requireOriginalMatchGroups()
 	parsed.markDuplicateSignoffEvents()
 	parsed.markDuplicatePlanPayments()
+	parsed.markTrustPlanPayments()
 	parsed.markExcessRefundTotals()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
@@ -558,6 +560,39 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 		if incomplete || repeatedUnmatch || (row.matchAction == "unmatch" && !found) ||
 			group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
 			row.brokenRef = true
+		}
+	}
+}
+
+func (p *parsedArchive) markTrustPlanPayments() {
+	for _, row := range p.held {
+		switch row.entity {
+		case "payment_plans":
+			if row.planDestination != "trust" {
+				continue
+			}
+		case "payment_plan_occurrences":
+			if !row.postedOccurrence {
+				continue
+			}
+			var plan *decoded
+			for _, dep := range row.deps {
+				if dep.entity == "payment_plans" {
+					plan = knownDependency(dep.entity, dep.id, p.open, p.held)
+				}
+			}
+			if plan == nil || plan.planDestination != "trust" {
+				continue
+			}
+		default:
+			continue
+		}
+		for _, dep := range row.deps {
+			if dep.entity == "payments" {
+				if payment := knownDependency(dep.entity, dep.id, p.open, p.held); payment != nil {
+					payment.trustPlanPayment = true
+				}
+			}
 		}
 	}
 }
@@ -2002,6 +2037,33 @@ func originalPaymentTrustEntry(row *decoded, open, held map[string]*decoded) *de
 	return knownDependency("trust_ledger", id, open, held)
 }
 
+func isTrustPayment(row *decoded, open, held map[string]*decoded) bool {
+	if row == nil {
+		return false
+	}
+	if row.paymentDestination != "" {
+		return row.paymentDestination == "trust"
+	}
+	if row.trustPlanPayment {
+		return true
+	}
+	if entry := originalPaymentTrustEntry(row, open, held); entry != nil && entry.trustKind == "deposit" {
+		return true
+	}
+	for _, dep := range row.deps {
+		switch dep.entity {
+		case "trust_replenishment_requests":
+			return true
+		case "payment_plans":
+			plan := knownDependency(dep.entity, dep.id, open, held)
+			if plan != nil && plan.planDestination == "trust" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 	for _, dep := range row.deps {
 		key := recordKey(dep.entity, dep.id)
@@ -2016,33 +2078,13 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 			return true
 		}
 	}
-	if row.entity == "payments" && row.paymentDestination == "" && row.trustEntryID == "" && !row.trustEntryWithheld &&
-		(row.paymentStatus == "completed" || row.paymentStatus == "reversed") {
-		for _, dep := range row.deps {
-			switch dep.entity {
-			case "trust_replenishment_requests":
-				return true
-			case "payment_plans":
-				plan := knownDependency(dep.entity, dep.id, open, held)
-				if plan != nil && plan.planDestination == "trust" {
-					return true
-				}
-			}
-		}
+	if row.entity == "payments" && row.trustEntryID == "" && !row.trustEntryWithheld &&
+		(row.paymentStatus == "completed" || row.paymentStatus == "reversed") && isTrustPayment(row, open, held) {
+		return true
 	}
 	if row.entity == "payment_refunds" && row.refundStatus == "completed" &&
 		row.trustEntryID == "" && !row.trustEntryWithheld {
-		payment := knownDependency("payments", row.paymentID, open, held)
-		if payment == nil {
-			return false
-		}
-		if payment.paymentDestination == "trust" {
-			return true
-		}
-		if payment.paymentDestination == "" {
-			entry := originalPaymentTrustEntry(payment, open, held)
-			return entry != nil && entry.trustKind == "deposit"
-		}
+		return isTrustPayment(knownDependency("payments", row.paymentID, open, held), open, held)
 	}
 	return false
 }
@@ -2409,12 +2451,20 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			conflictingKnownIDs(entry.matterID, original.matterID) || conflictingKnownIDs(entry.clientID, original.clientID))
 	}
 	if row.entity == "file_links" {
-		var first string
+		var first, matter string
 		for _, dep := range row.deps {
 			if first != "" && dep.id == first {
 				return true
 			}
 			first = dep.id
+			if file := knownDependency(dep.entity, dep.id, open, held); file != nil {
+				if conflictingKnownIDs(matter, file.matterID) {
+					return true
+				}
+				if matter == "" {
+					matter = file.matterID
+				}
+			}
 		}
 		return false
 	}
@@ -2635,8 +2685,7 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "trust deposit does not match the payment"
 		}
 	}
-	trustReceipt := row.paymentDestination == "trust" ||
-		(row.paymentDestination == "" && entry != nil && entry.trustKind == "deposit")
+	trustReceipt := isTrustPayment(row, open, held)
 	if trustReceipt && (row.invoiceID != "" || row.invoiceWithheld ||
 		len(openAllocs) != 0 || len(heldAllocs) != 0) {
 		return "reconciliation_mismatch", "trust deposits do not pay invoices directly"

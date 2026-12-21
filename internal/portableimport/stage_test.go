@@ -2694,6 +2694,39 @@ func TestDocTenderChecksRenditionFileWhenVersionIsWithheld(t *testing.T) {
 	}
 }
 
+func TestTrustPlanAndRefundRequireSeparateLedgerReferences(t *testing.T) {
+	payment := &decoded{entity: "payments", paymentStatus: "completed", partial: true}
+	refund := &decoded{entity: "payment_refunds", refundStatus: "completed", paymentID: "payment"}
+	archive := parsedArchive{held: map[string]*decoded{
+		recordKey("payments", "payment"):   payment,
+		recordKey("payment_plans", "plan"): {entity: "payment_plans", planDestination: "trust", deps: []depRef{{"payments", "payment"}}},
+	}}
+	archive.markTrustPlanPayments()
+	if !absentRequiredRecord(payment, archive.open, archive.held) {
+		t.Fatal("trust down payment accepted without ledger evidence")
+	}
+	payment.trustEntryWithheld = true
+	if absentRequiredRecord(payment, archive.open, archive.held) || !absentRequiredRecord(refund, archive.open, archive.held) {
+		t.Fatal("payment withholding should neither require its entry nor waive refund evidence")
+	}
+	payment.trustPlanPayment = false
+	payment.deps = []depRef{{"trust_replenishment_requests", "request"}}
+	if !absentRequiredRecord(refund, archive.open, archive.held) {
+		t.Fatal("completed refund accepted without evidence for a trust replenishment payment")
+	}
+}
+
+func TestFileLinksRequireMatchingKnownMatters(t *testing.T) {
+	link := &decoded{entity: "file_links", deps: []depRef{{"files", "a"}, {"files", "b"}}}
+	held := map[string]*decoded{
+		recordKey("files", "a"): {matterID: "m1"},
+		recordKey("files", "b"): {matterID: "m2"},
+	}
+	if !invalidRequiredRelationship(link, nil, held) {
+		t.Fatal("cross-matter file link was accepted")
+	}
+}
+
 func TestOperatingPlanAllocationRequiresSelectedInvoice(t *testing.T) {
 	allocation := &decoded{entity: "payment_allocations", paymentID: "payment", invoiceID: "other"}
 	archive := parsedArchive{completeness: "complete",
