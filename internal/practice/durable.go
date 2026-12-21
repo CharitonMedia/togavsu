@@ -1171,7 +1171,10 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
 		tx := audit.Tx(ctx, d.db)
-		if d.blocksJoinedWrite(tx) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
+		isBillingMirror := canFinishWhilePending && len(planned) != 0 && !slices.ContainsFunc(planned, func(row record) bool {
+			return row.kind != "invoice" && row.kind != "trust"
+		})
+		if (!isBillingMirror && d.blocksJoinedWrite(tx)) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
 			return pendingWriteConflict()
 		}
 	} else if u.setupErr != nil {
@@ -1304,29 +1307,16 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 	d.pending = append(d.pending, pendingPracticeWrite{tx: tx, xid: xid, records: list})
 	var zero int64
 	d.pendingSnapshots.Add(zero + 1)
-	audit.OnFinishResult(ctx, tx, func(after context.Context, commitAcknowledged bool) {
+	audit.OnFinishResult(ctx, tx, func(after context.Context, _ bool) {
 		defer d.pendingSnapshots.Add(zero - 1)
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
-		var accessChanged bool
 		d.pending = slices.DeleteFunc(d.pending, func(item pendingPracticeWrite) bool {
-			if item.tx != tx {
-				return false
-			}
-			accessChanged = slices.ContainsFunc(item.records, func(rec pendingPracticeRecord) bool {
-				switch rec.kind {
-				case "matter", "party", "email", "contact", "address", "phone":
-					return true
-				default:
-					return false
-				}
-			})
-			return true
+			return item.tx == tx
 		})
-		if !commitAcknowledged || accessChanged {
-			if err := d.recoverCommit(after, false, nil, xid); err != nil {
-				stopUnstored(fmt.Errorf("practice: cannot reconcile a finished joined transaction: %w", err))
-			}
+		// Even an acknowledged outer commit can have rolled back a savepoint.
+		if err := d.recoverCommit(after, false, nil, xid); err != nil {
+			stopUnstored(fmt.Errorf("practice: cannot reconcile a finished joined transaction: %w", err))
 		}
 	})
 	return nil
@@ -1534,12 +1524,14 @@ func (d *Durable) InsertReview(ctx context.Context, row domain.ConflictReview) e
 	return simple(ctx, d, func() error { return d.Memory.InsertReview(ctx, row) }, put("review", row.ID, row))
 }
 func (d *Durable) PutInvoice(ctx context.Context, row domain.Invoice) error {
+	mirror := put("invoice", row.ID, row)
 	return d.writeUnit(ctx, func() error { return d.Memory.PutInvoice(ctx, row) },
-		func() []record { return []record{put("invoice", row.ID, row)} }, nil, true)
+		func() []record { return []record{mirror} }, nil, true, mirror)
 }
 func (d *Durable) PutTrust(ctx context.Context, row domain.TrustBalance) error {
+	mirror := put("trust", row.ID, row)
 	return d.writeUnit(ctx, func() error { return d.Memory.PutTrust(ctx, row) },
-		func() []record { return []record{put("trust", row.ID, row)} }, nil, true)
+		func() []record { return []record{mirror} }, nil, true, mirror)
 }
 func (d *Durable) PutTime(ctx context.Context, row domain.TimeEntry) error {
 	return simple(ctx, d, func() error { return d.Memory.PutTime(ctx, row) }, put("time", row.ID, row))

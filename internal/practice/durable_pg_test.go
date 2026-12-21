@@ -725,6 +725,35 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 	}
 }
 
+func TestJoinedInvoiceMirrorReconcilesAfterSavepointRollback(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoice := domain.Invoice{Meta: domain.Meta{ID: tid(107)}, Number: "SAVEPOINT"}
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		conn := audit.Conn(txCtx, pool)
+		if _, err := conn.ExecContext(txCtx, "SAVEPOINT invoice_mirror"); err != nil {
+			return err
+		}
+		if err := store.PutInvoice(txCtx, invoice); err != nil {
+			return err
+		}
+		_, err := conn.ExecContext(txCtx, "ROLLBACK TO SAVEPOINT invoice_mirror")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, current := range store.Invoices() {
+		if current.ID == invoice.ID {
+			t.Fatal("acknowledged outer commit published an invoice rolled back to a savepoint")
+		}
+	}
+}
+
 func TestCommitRecoverySkipsResolvedPendingWrite(t *testing.T) {
 	ctx := context.Background()
 	pool := requirePG(t)

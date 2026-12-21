@@ -232,6 +232,9 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				}
 				defer release()
 			}
+			if _, prior, ok := s.db.FindHit(hitID); ok && prior.NoGo != nil && prior.NoGo.OutcomeUnknown {
+				return Hit{}, domain.Conflict("The prior No-Go outcome is unresolved. Check its audit record before retrying.")
+			}
 			prepared, err := s.prepareNoGo(ctx, run.MatterID)
 			if err != nil {
 				return Hit{}, err

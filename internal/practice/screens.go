@@ -124,6 +124,10 @@ func (h *Handler) decisionPost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if hit.NoGo != nil && hit.NoGo.OutcomeUnknown {
+		writeErr(w, domain.Conflict("The No-Go outcome could not be confirmed. Check audit record "+string(hit.NoGo.AuditRecordID)+" before retrying."))
+		return
+	}
 	if hit.NoGo != nil && !hit.NoGo.Success {
 		writeErr(w, domain.Conflict("No-Go sequence failed: "+strings.Join(hit.NoGo.Errors, "; ")))
 		return
