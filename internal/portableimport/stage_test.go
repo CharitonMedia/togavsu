@@ -2701,7 +2701,7 @@ func TestTrustPlanAndRefundRequireSeparateLedgerReferences(t *testing.T) {
 		recordKey("payments", "payment"):   payment,
 		recordKey("payment_plans", "plan"): {entity: "payment_plans", planDestination: "trust", deps: []depRef{{"payments", "payment"}}},
 	}}
-	archive.markPostedPlanPayments()
+	archive.markPostedPayments()
 	if !absentRequiredRecord(payment, archive.open, archive.held) {
 		t.Fatal("trust down payment accepted without ledger evidence")
 	}
@@ -2713,6 +2713,24 @@ func TestTrustPlanAndRefundRequireSeparateLedgerReferences(t *testing.T) {
 	payment.deps = []depRef{{"trust_replenishment_requests", "request"}}
 	if !absentRequiredRecord(refund, archive.open, archive.held) {
 		t.Fatal("completed refund accepted without evidence for a trust replenishment payment")
+	}
+}
+
+func TestCompletedRefundRequiresOriginalTrustDepositReference(t *testing.T) {
+	payment := &decoded{entity: "payments", paymentDestination: "trust", partial: true}
+	refund := &decoded{entity: "payment_refunds", refundStatus: "pending", paymentID: "payment", trustEntryWithheld: true}
+	archive := parsedArchive{held: map[string]*decoded{
+		recordKey("payments", "payment"):       payment,
+		recordKey("payment_refunds", "refund"): refund,
+	}}
+	archive.markPostedPayments()
+	if absentRequiredRecord(payment, nil, archive.held) {
+		t.Fatal("pending refund should not establish that the payment posted")
+	}
+	refund.refundStatus = "completed"
+	archive.markPostedPayments()
+	if !absentRequiredRecord(payment, nil, archive.held) || absentRequiredRecord(refund, nil, archive.held) {
+		t.Fatal("completed refund requires the payment's own trust deposit reference")
 	}
 }
 
@@ -2781,7 +2799,7 @@ func TestOperatingPlanAllocationRequiresSelectedInvoice(t *testing.T) {
 }
 
 func TestPostedTransferRequiresEvidenceWithoutExplicitStatus(t *testing.T) {
-	payment := &decoded{entity: "payments", paymentMethod: "internal_transfer", postedPlanPayment: true, partial: true}
+	payment := &decoded{entity: "payments", paymentMethod: "internal_transfer", postedByRelatedRecord: true, partial: true}
 	if !absentRequiredRecord(payment, nil, nil) {
 		t.Fatal("posted transfer accepted without invoice or ledger evidence")
 	}
@@ -2804,7 +2822,7 @@ func TestPaidOccurrencesEstablishPostedOwnershipEvenWithWithholding(t *testing.T
 		"first-occurrence":              {entity: "payment_plan_occurrences", postedOccurrence: true, deps: []depRef{{"payments", "first"}}},
 		"second-occurrence":             {entity: "payment_plan_occurrences", postedOccurrence: true, deps: []depRef{{"payments", "second"}}},
 	}}
-	archive.markPostedPlanPayments()
+	archive.markPostedPayments()
 	if !absentRequiredRecord(first, archive.open, archive.held) {
 		t.Fatal("withheld plan masked a posted trust payment with no ledger entry")
 	}
@@ -2887,6 +2905,17 @@ func TestRefundAccountMustMatchPaymentWithWithheldLedgerEntry(t *testing.T) {
 	entry.amount = "-100"
 	if invalidRequiredRelationship(refund, nil, held) {
 		t.Fatal("matching refund amount was rejected")
+	}
+	payment.trustEntryID = "deposit"
+	payment.trustEntryWithheld = false
+	held[recordKey("trust_ledger", "deposit")] = &decoded{trustKind: "deposit", trustEffectiveDate: "2026-01-02"}
+	entry.trustEffectiveDate = "2026-01-01"
+	if !invalidRequiredRelationship(refund, nil, held) {
+		t.Fatal("refund that predates the original deposit was accepted")
+	}
+	entry.trustEffectiveDate = "2026-01-02"
+	if invalidRequiredRelationship(refund, nil, held) {
+		t.Fatal("refund on the original deposit date was rejected")
 	}
 	payment.paymentDestination = "operating"
 	if !invalidRequiredRelationship(refund, nil, held) {
