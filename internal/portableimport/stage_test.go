@@ -1608,10 +1608,12 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"entry-mismatched-currency","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"entry-held-account-currency","account":{"entity":"trust_accounts","id":"trust-held"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"entry-unsupported-currency","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"},"unsupported":true}`,
+			`{"id":"flat-fee-transfer","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"transfer_to_operating","amount":{"minor_units":"-50","currency":"USD"},"effective_date":"2026-01-01","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 		),
 		"trust_flat_fee_applications": jsonl(
 			`{"id":"flat-fee-missing","trust_entry":{"entity":"trust_ledger","id":"missing"},"matter":{"entity":"matters","id":"m1"}}`,
 			`{"id":"flat-fee-deposit","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"matter":{"entity":"matters","id":"m1"}}`,
+			`{"id":"flat-fee-wrong-amount","trust_entry":{"entity":"trust_ledger","id":"flat-fee-transfer"},"matter":{"entity":"matters","id":"m1"},"amount":{"minor_units":"100","currency":"USD"}}`,
 		),
 		"trust_flags": jsonl(
 			`{"id":"flag-missing-entry","trust_entry":{"entity":"trust_ledger","id":"missing"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"}}`,
@@ -1669,6 +1671,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_flat_fee_applications", "flat-fee-missing") ||
 		!hasFinding(preview, "missing_dependency", "trust_flags", "flag-missing-entry") ||
 		!hasFinding(preview, "invalid_dependency", "trust_flat_fee_applications", "flat-fee-deposit") ||
+		!hasFinding(preview, "invalid_dependency", "trust_flat_fee_applications", "flat-fee-wrong-amount") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-resolved") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-client") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-account") ||
@@ -2343,16 +2346,21 @@ func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
 }
 
 func TestTrustEvidenceCannotBeReusedOrPredateItsDeposit(t *testing.T) {
-	deposit := &decoded{entity: "trust_ledger", sourceID: "deposit", amount: "100", trustEffectiveDate: "2026-05-02"}
+	deposit := &decoded{entity: "trust_ledger", sourceID: "deposit", trustKind: "deposit", amount: "100", trustEffectiveDate: "2026-05-02"}
 	reversal := &decoded{entity: "trust_ledger", sourceID: "reversal", amount: "-100", trustReversal: true,
 		trustEffectiveDate: "2026-05-01", deps: []depRef{{"trust_ledger", "deposit"}}}
-	first := &decoded{entity: "payments", sourceID: "first", paymentStatus: "completed", trustEntryID: "deposit"}
-	second := &decoded{entity: "payments", sourceID: "second", paymentStatus: "completed", trustEntryID: "deposit"}
+	first := &decoded{entity: "payments", sourceID: "first", paymentDestination: "trust", trustEntryID: "deposit"}
+	second := &decoded{entity: "payments", sourceID: "second", paymentDestination: "trust", trustEntryID: "deposit"}
 	open := map[string]*decoded{recordKey("trust_ledger", "deposit"): deposit, recordKey("payments", "first"): first}
 	held := map[string]*decoded{recordKey("payments", "second"): second}
 	markDuplicateBillingTrustEntries(open, held)
 	if !invalidRequiredRelationship(first, open, held) || !invalidRequiredRelationship(second, open, held) {
 		t.Fatal("shared trust deposit did not invalidate both payments")
+	}
+	operating := &decoded{entity: "payments", paymentDestination: "operating", paymentMethod: "cash",
+		trustEntryID: "deposit", amount: "100", partial: true}
+	if code, _ := paymentReason(context.Background(), operating, open, held, paymentAllocations{}); code != "reconciliation_mismatch" {
+		t.Fatal("an operating payment with no explicit status accepted a trust deposit")
 	}
 	if !invalidRequiredRelationship(reversal, open, held) {
 		t.Fatal("reversal before its deposit passed")

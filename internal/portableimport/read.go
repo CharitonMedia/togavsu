@@ -1744,7 +1744,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 			required["current_version"] = "file_versions"
 		}
 	}
-	if row.entity == "invoice_lines" || row.entity == "trust_ledger" || row.entity == "payment_refunds" {
+	switch row.entity {
+	case "invoice_lines", "trust_ledger", "payment_refunds", "trust_flat_fee_applications":
 		var amount money
 		if _, err := decodeStrict(fields["amount"], &amount); err == nil {
 			row.amount, row.currency, _ = canonicalMoney(amount)
@@ -2155,7 +2156,8 @@ func trustTransferEntry(entry *decoded) bool {
 }
 
 func postedPayment(row, entry *decoded) bool {
-	return row.postedByRelatedRecord || row.paymentStatus == "completed" || row.paymentStatus == "reversed" || trustTransferEntry(entry)
+	return row.postedByRelatedRecord || row.paymentStatus == "completed" || row.paymentStatus == "reversed" ||
+		trustTransferEntry(entry) || (entry != nil && entry.trustKind == "deposit")
 }
 
 func isTrustPayment(row *decoded, open, held map[string]*decoded) bool {
@@ -2491,7 +2493,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 	if row.entity == "trust_flat_fee_applications" {
 		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
 		return row.duplicateBillingTrustEntry || (entry != nil && (conflictingKnownIDs(row.matterID, entry.matterID) ||
-			entry.trustKind != "" && entry.trustKind != "transfer_to_operating" && entry.trustKind != "transfer"))
+			(entry.trustKind != "" && !trustTransferEntry(entry)) || conflictingKnownIDs(row.currency, entry.currency) ||
+			(row.amount != "" && entry.amount != "" && !oppositeMinorUnits(row.amount, entry.amount))))
 	}
 	if row.entity == "payments" && row.paymentDestination == "operating" &&
 		(row.accountID != "" || row.trustAccountWithheld) && conflictingKnownIDs(row.paymentMethod, "internal_transfer") {
