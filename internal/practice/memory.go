@@ -250,14 +250,8 @@ func (m *Memory) ClientEmailRows(matter domain.ID) [][]domain.ContactEmail {
 	defer m.mu.Unlock()
 	index := m.children()
 	parties := pick(m.parties, index.partiesByMatter[matter])
-	slices.SortStableFunc(parties, func(a, b domain.MatterParty) int {
-		if a.Primary && !b.Primary {
-			return -1
-		}
-		if b.Primary && !a.Primary {
-			return 1
-		}
-		return 0
+	sort.SliceStable(parties, func(i, j int) bool {
+		return parties[i].Primary && !parties[j].Primary
 	})
 	var rows [][]domain.ContactEmail
 	for _, party := range parties {
