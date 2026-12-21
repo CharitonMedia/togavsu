@@ -91,6 +91,8 @@ type decoded struct {
 	clientID           string
 	trustKind          string
 	trustEntryID       string
+	trustEntryWithheld bool
+	paymentStatus      string
 	trustReversal      bool
 	duplicateReversal  bool
 	currency           string
@@ -231,7 +233,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			// are part of archive integrity.
 			switch entity.Entity {
 			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags":
+				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications":
 			default:
 				continue
 			}
@@ -792,6 +794,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["trust_entry"]) {
 			required["trust_entry"] = "trust_ledger"
 		}
+		_ = json.Unmarshal(fields["status"], &row.paymentStatus)
 		var partial bool
 		if raw, supplied := fields["partial"]; !supplied || json.Unmarshal(raw, &partial) == nil {
 			row.partial = partial
@@ -851,6 +854,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["reversal_of"]) {
 			required["reversal_of"] = "payment_allocations"
 		}
+	case "trust_flat_fee_applications":
+		required["trust_entry"], required["matter"] = "trust_ledger", "matters"
 	case "trust_flags":
 		required["trust_entry"], required["matter"], required["client"] = "trust_ledger", "matters", "contacts"
 		if presentDocumentRef(fields["resolved_by"]) {
@@ -942,12 +947,21 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentRefWithheld = code == "withheld_required_reference"
 		}
 		row.deps = append(row.deps, deps...)
-		if row.entity == "payments" && len(deps) != 0 {
-			switch name {
-			case "invoice":
-				row.invoiceID = deps[0].id
-			case "trust_entry":
-				row.trustEntryID = deps[0].id
+		if row.entity == "payments" {
+			if name == "trust_entry" {
+				row.trustEntryWithheld = code == "withheld_required_reference"
+			}
+			if len(deps) != 0 {
+				switch name {
+				case "invoice":
+					row.invoiceID = deps[0].id
+				case "trust_entry":
+					row.trustEntryID = deps[0].id
+				case "matter":
+					row.matterID = deps[0].id
+				case "contact":
+					row.clientID = deps[0].id
+				}
 			}
 		}
 		if row.entity == "invoice_lines" && name == "invoice" && len(deps) != 0 {
@@ -1350,16 +1364,30 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "a payment allocation is not ready"
 		}
 	}
-	if row.trustEntryID != "" && row.invoiceID == "" && len(openAllocs) == 0 && len(heldAllocs) == 0 {
+	var entry *decoded
+	if row.trustEntryID != "" {
 		key := recordKey("trust_ledger", row.trustEntryID)
-		entry := open[key]
+		entry = open[key]
 		if entry == nil {
 			entry = held[key]
 		}
-		if entry != nil && entry.trustKind == "deposit" {
-			if conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount) {
-				return "reconciliation_mismatch", "trust deposit does not match the payment"
+		if entry != nil && (conflictingKnownIDs(entry.matterID, row.matterID) || conflictingKnownIDs(entry.clientID, row.clientID)) {
+			return "reconciliation_mismatch", "trust entry ownership does not match the payment"
+		}
+	}
+	if len(openAllocs) == 0 && len(heldAllocs) == 0 {
+		if row.invoiceID == "" {
+			if entry != nil && entry.trustKind == "deposit" {
+				if conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount) {
+					return "reconciliation_mismatch", "trust deposit does not match the payment"
+				}
+				return "", ""
 			}
+			if row.trustEntryWithheld {
+				return "withheld_required_reference", "payment trust entry is withheld"
+			}
+		}
+		if row.paymentStatus == "pending" || row.paymentStatus == "failed" {
 			return "", ""
 		}
 	}
@@ -1475,7 +1503,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags":
+		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
@@ -1714,6 +1742,7 @@ func decodePayment(line []byte) (*decoded, error) {
 	}
 	body.partial = row.Partial
 	body.matterID = matter.ID
+	body.clientID = contact.ID
 	if row.Partial && row.Amount != nil {
 		body.holdCode = "partial_payment_discloses_total"
 		body.holdMessage = "partial payment includes an amount and that amount was not staged"

@@ -1401,6 +1401,10 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"entry-held-account-currency","account":{"entity":"trust_accounts","id":"trust-held"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"entry-unsupported-currency","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"},"unsupported":true}`,
 		),
+		"trust_flat_fee_applications": jsonl(
+			`{"id":"flat-fee-missing","trust_entry":{"entity":"trust_ledger","id":"missing"},"matter":{"entity":"matters","id":"m1"}}`,
+			`{"id":"flat-fee-resolved","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"matter":{"entity":"matters","id":"m1"}}`,
+		),
 		"trust_flags": jsonl(
 			`{"id":"flag-missing-entry","trust_entry":{"entity":"trust_ledger","id":"missing"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"flag-resolved","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"}}`,
@@ -1449,6 +1453,8 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_ledger", "entry-missing-user") ||
 		!hasFinding(preview, "withheld_required_reference", "trust_ledger", "entry-withheld-user") ||
 		hasFinding(preview, "missing_dependency", "trust_ledger", "entry-withheld-user") ||
+		!hasFinding(preview, "missing_dependency", "trust_flat_fee_applications", "flat-fee-missing") ||
+		hasFinding(preview, "missing_dependency", "trust_flat_fee_applications", "flat-fee-resolved") ||
 		!hasFinding(preview, "missing_dependency", "trust_flags", "flag-missing-entry") ||
 		hasFinding(preview, "missing_dependency", "trust_flags", "flag-resolved") ||
 		!hasFinding(preview, "missing_dependency", "users", "client-missing-contact") ||
@@ -1685,18 +1691,30 @@ func TestHeldDependenciesPreserveKnownPaymentTotals(t *testing.T) {
 }
 
 func TestTrustDepositPaymentDoesNotRequireInvoiceAllocations(t *testing.T) {
-	for _, total := range []string{"100", "200"} {
-		t.Run(total, func(t *testing.T) {
+	const deposit = `,"trust_entry":{"entity":"trust_ledger","id":"entry-1"},"destination":"trust"`
+	for _, tc := range []struct {
+		name, matter, client, total, extra string
+		mismatch                           bool
+	}{
+		{"matching trust deposit", "m1", "c1", "100", deposit, false},
+		{"different amount", "m1", "c1", "200", deposit, true},
+		{"different payer", "m1", "c2", "100", deposit, true},
+		{"different matter", "m2", "c1", "100", deposit, true},
+		{"withheld trust deposit", "m1", "c1", "100", `,"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"destination":"trust"`, false},
+		{"pending without allocations", "m1", "c1", "100", `,"status":"pending"`, false},
+		{"failed without allocations", "m1", "c1", "100", `,"status":"failed"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-				"contacts":       jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
-				"matters":        jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+				"contacts":       jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`, `{"id":"c2","display_name":"Grace","kind":"person"}`),
+				"matters":        jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`, `{"id":"m2","title":"Other synthetic matter","client":{"entity":"contacts","id":"c1"}}`),
 				"users":          jsonl(`{"id":"user-1"}`),
 				"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
 				"trust_ledger":   jsonl(`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"user-1"},"amount":{"minor_units":"100","currency":"USD"},"effective_date":"2026-01-01","kind":"deposit"}`),
-				"payments":       jsonl(fmt.Sprintf(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"entry-1"},"destination":"trust","amount":{"minor_units":%q,"currency":"USD"}}`, total)),
+				"payments":       jsonl(fmt.Sprintf(`{"id":"p1","matter":{"entity":"matters","id":%q},"contact":{"entity":"contacts","id":%q},"amount":{"minor_units":%q,"currency":"USD"}%s}`, tc.matter, tc.client, tc.total, tc.extra)),
 			}}))
-			if hasFinding(preview, "reconciliation_mismatch", "payments", "p1") != (total == "200") {
-				t.Fatalf("unexpected reconciliation at %s minor units: %+v", total, preview.Findings)
+			if hasFinding(preview, "reconciliation_mismatch", "payments", "p1") != tc.mismatch {
+				t.Fatalf("unexpected reconciliation at %s minor units: %+v", tc.total, preview.Findings)
 			}
 		})
 	}
