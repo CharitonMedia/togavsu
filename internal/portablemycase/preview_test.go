@@ -392,10 +392,7 @@ func TestPreviewCasesAndContactsHoldMissingAndAmbiguousLinks(t *testing.T) {
 	})
 	assertMatterIDOnly(t, preview, "matters:MC-7101")
 	assertMatterIDOnly(t, preview, "matters:MC-8802")
-	assertArchiveHides(t, preview, "MC-8805")
-	if gapCount(report, gapMalformed, "  MC-8805") != 1 {
-		t.Fatalf("expected a malformed source row for the omitted case: %+v", report.Gaps)
-	}
+	assertMatterIDOnly(t, preview, "matters:  MC-8805")
 	assertNoArchiveMember(t, preview, "data/matter_parties.jsonl")
 	assertArchiveHides(t, preview,
 		"Unverified Shop", "Synthetic Area", "Missing Case", "Dup Area", "Padded Area",
@@ -403,7 +400,7 @@ func TestPreviewCasesAndContactsHoldMissingAndAmbiguousLinks(t *testing.T) {
 		"MC-7102", "MC-8803", "Nobody", "Left", "Right", "West",
 		"lead_attorney", "originating_attorney", "opened_on", "practice_area", "matter_parties",
 	)
-	for _, id := range []string{"MC-7101", "MC-8802"} {
+	for _, id := range []string{"MC-7101", "MC-8802", "  MC-8805"} {
 		for _, code := range []string{gapTitle, gapClient, gapParty} {
 			if gapCount(report, code, id) != 1 {
 				t.Fatalf("gap %s for %s count %d in %+v", code, id, gapCount(report, code, id), report.Gaps)
@@ -431,10 +428,9 @@ func TestPreviewCasesAndContactsHoldMissingAndAmbiguousLinks(t *testing.T) {
 	if contact.Disposition != "inserted" || contact.Posting != "not_applicable" {
 		t.Fatalf("contact %+v", contact)
 	}
-	for _, id := range []string{"matters:MC-7101", "matters:MC-8802"} {
+	for _, id := range []string{"matters:MC-7101", "matters:MC-8802", "matters:  MC-8805"} {
 		matter := findStagedEntity(t, first, "matters", id)
-		if matter.Disposition != "held" || matter.Posting != "not_applicable" || !hasStagedFinding(first, "malformed_record", "matters", id) ||
-			hasStagedFinding(first, "missing_dependency", "matters", id) {
+		if matter.Disposition != "held" || matter.Posting != "not_applicable" || !hasStagedFinding(first, "malformed_record", "matters", id) {
 			t.Fatalf("matter %s %+v findings %+v", id, matter, first.Findings)
 		}
 	}
@@ -517,22 +513,6 @@ func TestPreviewCasesExportHoldsAmbiguousAttorneyHeaders(t *testing.T) {
 	rerun := findStagedEntity(t, second, "matters", "matters:MC-9004")
 	if second.ContentDigest != first.ContentDigest || rerun.Disposition != "held" || len(second.Records) != len(first.Records) {
 		t.Fatalf("rerun digest %q then %q record %+v", first.ContentDigest, second.ContentDigest, rerun)
-	}
-}
-
-func TestBackupPreviewReportsOversizedCaseIDAlongsideValidContact(t *testing.T) {
-	name := "Ada"
-	oversized := strings.Repeat("x", maxPreviewID+1)
-	archive, report, err := BuildPreview(context.Background(), Result{
-		Completeness: completenessPartial,
-		Contacts:     []Contact{{SourceID: "MC-1", GivenName: &name, Row: 2}},
-		Matters:      []Matter{{SourceID: oversized, Row: 3}},
-	}, previewMeta())
-	if err != nil || len(archive) == 0 {
-		t.Fatalf("invalid case ID prevented staging: %v", err)
-	}
-	if len(report.Records) != 1 || report.Records[0].CanonicalID != "contacts:MC-1" || !hasGap(report, gapMalformed, oversized) {
-		t.Fatalf("expected a staged contact and a case ID anomaly: %+v", report)
 	}
 }
 
@@ -666,9 +646,7 @@ func contactLine(t *testing.T, archive []byte, id string) map[string]any {
 func assertMatterIDOnly(t *testing.T, archive []byte, id string) {
 	t.Helper()
 	line := jsonLine(t, archive, previewMatters, id)
-	client, ok := line["client"].(map[string]any)
-	if len(line) != 2 || line["id"] != id || !ok || len(client) != 3 ||
-		client["entity"] != "contacts" || client["withheld"] != true || client["reason"] != gapClient {
+	if len(line) != 1 || line["id"] != id {
 		t.Fatalf("matter %s %+v", id, line)
 	}
 }

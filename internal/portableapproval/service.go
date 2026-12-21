@@ -104,7 +104,6 @@ type Offer struct {
 	Eligible         []string
 	Shown            []ShownContact
 	UnmappedContacts int
-	UnmappedFindings []portableimport.Finding
 	Current          bool
 	StoredState      string
 	StoredRevision   string
@@ -232,6 +231,9 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 		return Offer{}, err
 	}
 	defer release()
+	if err := s.checkDestinationFields(ctx); err != nil {
+		return Offer{}, err
+	}
 	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
 		if len(sel.SourceIDs) != 0 || (!errors.Is(err, ErrStale) && !errors.Is(err, ErrDenied)) {
@@ -250,14 +252,8 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	if err != nil {
 		return Offer{}, err
 	}
-	shown, unmappedFindings, err := s.eligibleShown(ctx, principal, bound)
+	shown, unmapped, err := s.eligibleShown(ctx, principal, bound)
 	if err != nil {
-		return Offer{}, err
-	}
-	if err := s.checkDestinationFields(ctx); err != nil {
-		if errors.Is(err, ErrRequiredCustomFields) {
-			return Offer{UnmappedContacts: len(unmappedFindings), UnmappedFindings: unmappedFindings}, err
-		}
 		return Offer{}, err
 	}
 	eligible := make([]string, len(shown))
@@ -276,8 +272,7 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	}
 	offer.Eligible = eligible
 	offer.Shown = shown
-	offer.UnmappedContacts = len(unmappedFindings)
-	offer.UnmappedFindings = unmappedFindings
+	offer.UnmappedContacts = unmapped
 	if len(selected) == 0 {
 		offer.Current = true
 		return offer, nil
@@ -723,10 +718,13 @@ func (s *Service) boundPreview(ctx context.Context, sel Selection) (boundPreview
 // eligibleShown lists staged contacts that are new, ready, and free of unmapped
 // fields. A sensitive contact is omitted when the caller cannot write it.
 // The projection value of an identifier is not copied out.
-func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal, bound boundPreviewResult) ([]ShownContact, []portableimport.Finding, error) {
+func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal, bound boundPreviewResult) ([]ShownContact, int, error) {
+	if archiveIntegrityBlocked(bound.preview) {
+		return nil, 0, nil
+	}
 	stored, err := s.storedPrincipal(ctx, principal.UserID)
 	if err != nil {
-		return nil, nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
 	mention := sensitiveReadable(stored)
 	findings := map[string]struct{}{}
@@ -736,7 +734,7 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		}
 	}
 	var shown []ShownContact
-	var unmappedFindings []portableimport.Finding
+	var unmappedCount int
 	for _, record := range bound.preview.Records {
 		if record.Identity.Entity != entityContacts || record.Disposition != dispositionReady {
 			continue
@@ -756,7 +754,7 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		if sensitive {
 			if err := s.guardSensitive(ctx, principal.UserID, true); err != nil {
 				if errors.Is(err, ErrUnavailable) {
-					return nil, nil, err
+					return nil, 0, err
 				}
 				continue
 			}
@@ -764,9 +762,7 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		if unmapped {
 			// The count follows the same visibility rules as the contact list.
 			if !sensitive || mention {
-				unmappedFindings = append(unmappedFindings, portableimport.Finding{
-					Code: "unsupported_field", Entity: entityContacts, SourceRow: record.SourceRow, SourceArea: record.SourceArea,
-				})
+				unmappedCount++
 			}
 			continue
 		}
@@ -783,7 +779,7 @@ func (s *Service) eligibleShown(ctx context.Context, principal domain.Principal,
 		previous = contact.SourceID
 		out = append(out, contact)
 	}
-	return out, unmappedFindings, nil
+	return out, unmappedCount, nil
 }
 
 func shownContact(id, disposition string, projection []byte, mention bool) ShownContact {
@@ -827,7 +823,28 @@ func subsetIDs(ids, eligible []string) bool {
 	return true
 }
 
+// Archive integrity failures prevent approval of every record in the upload.
+// An unsupported projection can still leave an independent contact eligible.
+func archiveIntegrityBlocked(preview portableimport.Preview) bool {
+	for _, finding := range preview.Findings {
+		switch finding.Code {
+		case "checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document":
+			return true
+		case "malformed_record":
+			// Staged previews use this code when a quarantined version
+			// includes bytes, alongside other invalid file-version shapes.
+			if finding.Entity == "file_versions" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func readyContacts(preview portableimport.Preview, projections map[string][]byte, ids []string) ([]portableimport.ApprovedContact, bool, error) {
+	if archiveIntegrityBlocked(preview) {
+		return nil, false, Denial{Reason: ReasonRejected}
+	}
 	staged := map[string]portableimport.StagedRecord{}
 	for _, record := range preview.Records {
 		if record.Identity.Entity == entityContacts {

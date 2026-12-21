@@ -1193,19 +1193,6 @@ func (m *Memory) LatestClose(matter domain.ID) (CloseRecord, bool) {
 	return found, ok
 }
 
-func (m *Memory) EarliestKnownCloseDate(matter domain.ID) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var earliest string
-	for _, row := range m.closes {
-		if row.MatterID == matter && row.ClosedOn != "" && validDate(row.ClosedOn) &&
-			(earliest == "" || row.ClosedOn < earliest) {
-			earliest = row.ClosedOn
-		}
-	}
-	return earliest
-}
-
 func (m *Memory) AppendRun(ctx context.Context, row ConflictRun) error {
 	if err := ready(ctx); err != nil {
 		return err

@@ -98,7 +98,6 @@ type Store interface {
 	MatterMarkers(matter domain.ID) []MatterMarker
 	AppendClose(ctx context.Context, row CloseRecord) error
 	LatestClose(matter domain.ID) (CloseRecord, bool)
-	EarliestKnownCloseDate(matter domain.ID) string
 	AppendRun(ctx context.Context, row ConflictRun) error
 	Runs(matter domain.ID) []ConflictRun
 	FindHit(id domain.ID) (ConflictRun, Hit, bool)

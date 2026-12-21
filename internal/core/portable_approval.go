@@ -169,46 +169,46 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 	return dashboard.PortableReviewPage{}, release, nil
 }
 
-func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) (dashboard.PortableReviewPage, []portableimport.Finding) {
+func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
 	approval := a.approval()
 	if !a.installOwned(scope) || approval == nil {
-		return page, nil
+		return page
 	}
 	if page.EvidenceState == dashboard.PortableEvidenceStale {
 		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
-		return page, nil
+		return page
 	}
 	if page.EvidenceState != dashboard.PortableEvidenceConfirmed {
-		return page, nil
+		return page
 	}
 	sel, err := a.approvalSelection(ctx, p, scope)
 	if err != nil {
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
-		return page, nil
+		return page
 	}
 	if err := a.checkSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
 		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
 		page.ApprovalState = dashboard.PortableApprovalStateStale
-		return page, nil
+		return page
 	}
 	offer, err := approval.Offer(ctx, p, sel)
 	if errors.Is(err, portableapproval.ErrRequiredCustomFields) {
 		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
 		page.ApprovalState = dashboard.PortableApprovalStateRequiredCustomFields
-		return page, offer.UnmappedFindings
+		return page
 	}
 	if err != nil {
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
-		return page, nil
+		return page
 	}
 	page = a.withContactCommit(applyOffer(page, offer))
 	if !page.ContactCommit {
-		return page, offer.UnmappedFindings
+		return page
 	}
 	stored, found, err := a.repo().ContactApproval(ctx, scope)
 	if err != nil || !found || stored.Revision != page.ApprovalStoredRevision {
 		page.ContactCommit = false
-		return page, offer.UnmappedFindings
+		return page
 	}
 	sel.Revision = stored.Revision
 	for _, row := range stored.Contacts {
@@ -217,7 +217,7 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 	status, err := a.commit().PriorImports(ctx, p, sel)
 	if err != nil {
 		page.ContactCommit = false
-		return page, offer.UnmappedFindings
+		return page
 	}
 	page.ContactHasNew = status.HasNew
 	if !status.LastImport.IsZero() {
@@ -225,7 +225,7 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		page.ContactDuplicateSnapshot = status.Snapshot
 		page.ContactLastImportDate = status.LastImport.UTC().Format("2006-01-02")
 	}
-	return page, offer.UnmappedFindings
+	return page
 }
 
 func (a *portableReviewAdmin) approvalSelection(ctx context.Context, p domain.Principal, scope portableimport.Scope) (portableapproval.Selection, error) {

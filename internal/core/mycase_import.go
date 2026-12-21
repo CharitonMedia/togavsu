@@ -91,7 +91,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			return result, err
 		}
 		var authorizationErr error
-		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, files.PortableOriginal{
+		original := files.PortableOriginal{
 			Name: name, MatterID: matter, MediaType: media, Size: int64(len(document.Body)), SHA256: myCaseDigest(document.Body),
 			InstallationID: install, SourceSystem: "mycase", DatasetID: fileDataset,
 			SourceFileID: "doc-" + id, SourceVersionID: "ver-" + id, ArchiveSHA256: archiveDigest, MyCaseBundle: true,
@@ -99,11 +99,25 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 				authorizationErr = app.lockImportAdministrator(ctx, p)
 				return authorizationErr
 			},
-		}, bytes.NewReader(document.Body))
+		}
+		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, original, bytes.NewReader(document.Body))
+		if authorizationErr == nil && errors.Is(err, files.ErrPortableConflict) {
+			// A later export can contain different bytes at the same path.
+			// Save that original separately and leave the first file intact.
+			copyID := myCaseDigest(id + "\x00" + original.SHA256 + "\x00" + string(matter))
+			original.SourceFileID, original.SourceVersionID = "doc-"+copyID, "ver-"+copyID
+			saved, err = app.docs.Files.ImportPortableOriginal(ctx, p, original, bytes.NewReader(document.Body))
+		}
 		if authorizationErr != nil {
 			return result, authorizationErr
 		}
 		switch {
+		case audit.CommitOutcomeUnknown(err):
+			result.FilesUnconfirmed++
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "The filing outcome could not be confirmed. Check the linked matter before adding this document manually."})
+		case errors.Is(err, files.ErrPortableConflict):
+			result.FilesSkipped++
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "This MyCase file conflicts with a previously filed version or destination. Compare them before filing another copy."})
 		case err != nil:
 			result.FilesSkipped++
 			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "Could not file this original."})
@@ -170,8 +184,6 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			}
 		}
 		for _, c := range cases {
-			// Once a mapping exists, only the MyCase ID and dataset choose
-			// the destination. Case metadata does not affect filing.
 			if !mappings[c.ID].IsZero() {
 				result.MattersReused++
 				continue
@@ -232,6 +244,9 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 
 // Keep the current role and active-state decision valid through commit.
 func (app *App) lockImportAdministrator(ctx context.Context, p domain.Principal) error {
+	if app.Identity == nil {
+		return reviewUnavailable()
+	}
 	tx := audit.Tx(ctx, app.Pool)
 	if tx == nil {
 		return reviewUnavailable()

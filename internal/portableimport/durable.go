@@ -16,7 +16,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -123,11 +122,10 @@ type Repository struct {
 }
 
 type durableBody struct {
-	SnapshotDigest            string          `json:"snapshot_digest"`
-	Snapshot                  []byte          `json:"snapshot"`
-	Preview                   Preview         `json:"preview"`
-	Records                   []durableRecord `json:"records"`
-	RequiredReferencesChecked bool            `json:"required_references_checked,omitempty"`
+	SnapshotDigest string          `json:"snapshot_digest"`
+	Snapshot       []byte          `json:"snapshot"`
+	Preview        Preview         `json:"preview"`
+	Records        []durableRecord `json:"records"`
 }
 
 type durableRecord struct {
@@ -311,23 +309,6 @@ func parseInstallID(raw []byte) (string, error) {
 // missing key, or a corrupt published file leaves the published preview
 // unchanged.
 func (r *Repository) Stage(ctx context.Context, scope Scope, archive io.ReaderAt, size int64) (Preview, error) {
-	return r.StageConverted(ctx, scope, archive, size, SourceReview{})
-}
-
-// SourceLocation identifies an original row in a converted upload.
-type SourceLocation struct {
-	Area string
-	Row  uint64
-}
-
-// SourceReview carries diagnostics produced by a native import adapter.
-type SourceReview struct {
-	Rows     map[string]SourceLocation
-	Findings []Finding
-}
-
-// StageConverted seals the preview with original source locations and conversion findings.
-func (r *Repository) StageConverted(ctx context.Context, scope Scope, archive io.ReaderAt, size int64, source SourceReview) (Preview, error) {
 	if err := r.available(); err != nil {
 		return Preview{}, err
 	}
@@ -387,22 +368,6 @@ func (r *Repository) StageConverted(ctx context.Context, scope Scope, archive io
 	if err != nil {
 		return Preview{}, err
 	}
-	for i := range preview.Findings {
-		finding := &preview.Findings[i]
-		if location, ok := source.Rows[finding.SourceID]; ok {
-			finding.SourceRow = location.Row
-			finding.SourceArea = location.Area
-		}
-	}
-	for i := range preview.Records {
-		record := &preview.Records[i]
-		if location, ok := source.Rows[record.Identity.SourceID]; ok {
-			record.SourceRow = location.Row
-			record.SourceArea = location.Area
-		}
-	}
-	preview.Findings = retainedArchiveFindings(preview.Findings)
-	preview.NativeFindings = source.Findings
 	stored, err := roundTripPreview(preview)
 	if err != nil {
 		return Preview{}, err
@@ -410,7 +375,6 @@ func (r *Repository) StageConverted(ctx context.Context, scope Scope, archive io
 	sealedBody := durableBody{
 		SnapshotDigest: digest, Snapshot: append([]byte(nil), snapshot...),
 		Preview: stored, Records: recordsFromJob(job),
-		RequiredReferencesChecked: true,
 	}
 	if err := verifyBody(sealedBody); err != nil {
 		return Preview{}, err
@@ -461,9 +425,6 @@ func (r *Repository) StagedContacts(ctx context.Context, scope Scope) (Preview, 
 	if err != nil {
 		return Preview{}, "", nil, err
 	}
-	if err := refreshStagedFindings(ctx, &body); err != nil {
-		return Preview{}, "", nil, err
-	}
 	projections := make(map[string][]byte, len(body.Records))
 	for _, row := range body.Records {
 		if row.Entity != "contacts" {
@@ -472,85 +433,6 @@ func (r *Repository) StagedContacts(ctx context.Context, scope Scope) (Preview, 
 		projections[row.SourceID] = append([]byte(nil), row.Projection...)
 	}
 	return body.Preview, body.SnapshotDigest, projections, nil
-}
-
-// VerifiedPreview returns staged findings with dependency checks applied to older uploads.
-func (r *Repository) VerifiedPreview(ctx context.Context, scope Scope) (Preview, error) {
-	body, err := r.load(ctx, scope)
-	if err != nil {
-		return Preview{}, err
-	}
-	if err := refreshStagedFindings(ctx, &body); err != nil {
-		return Preview{}, err
-	}
-	return body.Preview, nil
-}
-
-func refreshStagedFindings(ctx context.Context, body *durableBody) error {
-	var noSourceRow uint64
-	native := body.Preview.ClaimedSourceSystem == "mycase"
-	missingContactRows := !native && slices.ContainsFunc(body.Preview.Records, func(record StagedRecord) bool {
-		return record.Identity.Entity == "contacts" && record.SourceRow == noSourceRow
-	})
-	truncated := slices.ContainsFunc(body.Preview.Findings, func(finding Finding) bool {
-		return finding.Code == "findings_truncated"
-	})
-	if !body.RequiredReferencesChecked || missingContactRows || truncated {
-		// Older sealed previews may have skipped dependency checks or omitted row locations.
-		lim := NewStore().currentLimits()
-		parsed, err := readArchive(ctx, bytes.NewReader(body.Snapshot), int64(len(body.Snapshot)), lim)
-		if errors.Is(err, errProjectionLimit) {
-			// The sealed snapshot and accepted projections are already verified.
-			// A newer reader's diagnostic expansion must not revoke those projections.
-			body.Preview.Findings = append(body.Preview.Findings, Finding{Code: "diagnostic_refresh_limit"})
-			return nil
-		}
-		if errors.Is(err, errRenditionExclusion) {
-			// A sealed older upload can contain rendition exclusions its reader ignored.
-			body.Preview.Findings = append(body.Preview.Findings, Finding{Code: "diagnostic_rendition_exclusion", Entity: "file_renditions"})
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		current, _, err := previewJob(parsed, lim)
-		if err != nil {
-			return err
-		}
-		if !body.RequiredReferencesChecked || truncated {
-			// Converted rows keep their source CSV location in the sealed records.
-			locations := make(map[Identity]StagedRecord)
-			for _, record := range body.Preview.Records {
-				if record.SourceArea != "" {
-					locations[record.Identity] = record
-				}
-			}
-			for i := range current.Findings {
-				finding := &current.Findings[i]
-				if record, ok := locations[Identity{Entity: finding.Entity, SourceID: finding.SourceID}]; ok {
-					finding.SourceArea = record.SourceArea
-					finding.SourceRow = record.SourceRow
-				} else if native {
-					// Canonical JSONL order can differ from the source CSV.
-					finding.SourceRow = noSourceRow
-				}
-			}
-			body.Preview.Findings = current.Findings
-			body.Preview.RecordShapeCheck = current.RecordShapeCheck
-			body.Preview.ReviewBlocked = current.ReviewBlocked
-		}
-		if missingContactRows {
-			for i := range body.Preview.Records {
-				record := &body.Preview.Records[i]
-				if record.Identity.Entity == "contacts" && record.SourceRow == noSourceRow {
-					if row := knownDependency(record.Identity.Entity, record.Identity.SourceID, parsed.open, parsed.held); row != nil {
-						record.SourceRow = row.sourceRow
-					}
-				}
-			}
-		}
-	}
-	return nil
 }
 
 // ContactSnapshot returns the published preview and every contact projection
@@ -1179,28 +1061,15 @@ func acknowledgePublication(dir string, preview Preview) (Preview, error) {
 	return preview, nil
 }
 
-// retainedArchiveFindings bounds the encrypted preview independently of its
-// projections. Verified reads rebuild overflow from the encrypted source archive.
-func retainedArchiveFindings(findings []Finding) []Finding {
-	const maxFindingBytes = 32 << 20
-	const findingFields = len(`{"code":"","entity":"","source_id":"","source_area":"","source_row":18446744073709551615,"missing_document_bytes":true,"message":""},`)
-	var total int
-	for i, finding := range findings {
-		total += findingFields + len(finding.Code) + len(finding.Entity) + 6*len(finding.SourceID) +
-			len(finding.SourceArea) + len(finding.Message)
-		if total > maxFindingBytes {
-			return append(findings[:i:i], Finding{Code: "findings_truncated"})
-		}
-	}
-	return findings
-}
-
 func previewJob(in parsedArchive, lim limits) (Preview, *stagingJob, error) {
 	job, err := newJob(in, lim)
 	if err != nil {
 		return Preview{}, nil, err
 	}
 	preview := publicPreview(in, job.records, "inserted")
+	if len(preview.Findings) > lim.findings {
+		return Preview{}, nil, fmt.Errorf("portable import finding limit exceeded")
+	}
 	return preview, job, nil
 }
 

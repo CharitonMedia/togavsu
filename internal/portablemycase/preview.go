@@ -84,26 +84,11 @@ type Report struct {
 // UploadProblem explains why a diagnostic preview cannot be staged for approval.
 // Report text stays fixed and never includes source values or file names.
 func (r Report) UploadProblem() string {
-	return r.uploadProblem(false)
-}
-
-// BackupUploadProblem checks whether contact data can be safely staged from a backup.
-func (r Report) BackupUploadProblem() string {
-	return r.uploadProblem(true)
-}
-
-func (r Report) uploadProblem(backup bool) string {
 	const identityProblem = "MyCase records must have usable, unique source IDs."
 	for _, finding := range r.Findings {
-		if backup && finding.Area == areaMatters {
-			continue
-		}
 		switch finding.Kind {
 		case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8:
-			switch finding.Area {
-			case areaContacts, areaCompanies, areaMatters:
-				return "The MyCase export contains an unreadable CSV or a row that does not match its header."
-			}
+			return "The MyCase export contains an unreadable CSV or a row that does not match its header."
 		case kindIDColumnMissing, kindIDMissing, kindIDRepeated:
 			return identityProblem
 		case kindMemberNotCSV:
@@ -121,9 +106,6 @@ func (r Report) uploadProblem(backup bool) string {
 		}
 	}
 	for _, gap := range r.Gaps {
-		if backup && gap.Area == areaMatters {
-			continue
-		}
 		switch gap.Code {
 		case gapCollision, gapMalformed, gapUnusable:
 			return identityProblem
@@ -150,14 +132,7 @@ type canonicalContact struct {
 }
 
 type canonicalMatter struct {
-	ID     string             `json:"id"`
-	Client withheldMatterLink `json:"client"`
-}
-
-type withheldMatterLink struct {
-	Entity   string `json:"entity"`
-	Withheld bool   `json:"withheld"`
-	Reason   string `json:"reason"`
+	ID string `json:"id"`
 }
 
 type previewDraft struct {
@@ -183,8 +158,8 @@ func PreviewContactsExport(ctx context.Context, input io.Reader, meta PreviewMet
 }
 
 // PreviewCasesExport reads a MyCase cases CSV and builds a partial canonical
-// archive. A case is staged by MyCase ID with its unverified client link
-// explicitly withheld.
+// archive. A case is staged by MyCase ID only. The confirmed cases export does
+// not establish a party link.
 func PreviewCasesExport(ctx context.Context, input io.Reader, meta PreviewMeta) ([]byte, Report, error) {
 	result, err := ReadCasesExport(ctx, input)
 	if err != nil {
@@ -495,7 +470,7 @@ func selectDrafts(drafts []previewDraft) ([][]byte, []RecordRef, []Gap, error) {
 func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 	counts := make(map[string]int, len(drafts))
 	for _, draft := range drafts {
-		if !stageableSourceID(draft.ref.Area, draft.ref.SourceID) {
+		if strings.TrimSpace(draft.ref.SourceID) == "" {
 			continue
 		}
 		counts[draft.id]++
@@ -504,8 +479,11 @@ func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 	kept := make([]matterDraft, 0, len(drafts))
 	var accepted, idBytes int
 	for _, draft := range drafts {
-		if !stageableSourceID(draft.ref.Area, draft.ref.SourceID) {
+		if strings.TrimSpace(draft.ref.SourceID) == "" {
 			gaps = append(gaps, draft.gaps...)
+			if !hasGapCode(draft.gaps, gapUnusable) {
+				gaps = append(gaps, Gap{Code: gapUnusable, Area: draft.ref.Area, Row: draft.ref.Row, SourceID: draft.ref.SourceID})
+			}
 			continue
 		}
 		if counts[draft.id] > one {
@@ -525,9 +503,7 @@ func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 	lines := make([][]byte, 0, len(kept))
 	refs := make([]RecordRef, 0, len(kept))
 	for _, draft := range kept {
-		line, err := encodeJSONLine(canonicalMatter{
-			ID: draft.id, Client: withheldMatterLink{Entity: "contacts", Withheld: true, Reason: gapClient},
-		})
+		line, err := encodeJSONLine(canonicalMatter{ID: draft.id})
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -604,7 +580,7 @@ type previewWarning struct {
 func previewWarnings(report Report) []previewWarning {
 	partial := "Only mapped MyCase contact and company fields are in the contacts stream."
 	if matterRecords(report) {
-		partial = "Mapped MyCase contact and company fields are in the contacts stream. Matters carry their MyCase IDs and withheld client references."
+		partial = "Mapped MyCase contact and company fields are in the contacts stream. Matters are staged by MyCase ID only."
 	}
 	seen := map[string]string{"mycase_partial": partial}
 	details := map[string]string{
@@ -759,7 +735,7 @@ The archive format identifier is togavsu-portable-data. That identifier names th
 Source system and dataset fields in manifest.json are caller-supplied claims and are not verified.
 A canonical contact id is the MyCase area, a colon, and the MyCase ID, so a person and a company can share a MyCase ID.
 A person's full name joins the nonempty mapped given, middle, and family parts with one space. A company full name comes from the mapped company cell. Full names have surrounding whitespace removed. A missing or blank full name is omitted. Phone text and archived text are not copied.
-A canonical matter ID consists of matters, a colon, and the MyCase ID. The archive marks the client reference as withheld. Open dates, practice areas, and attorney fields remain unresolved.
+A canonical matter id is matters, a colon, and the MyCase ID. The confirmed cases export maps that id only. Open date, practice area, and attorney headers stay unresolved, so this archive does not establish a party link and does not add a client role, date, destination status, access grant, or matter wall.
 A kept matter names a missing title, a missing client, and an unestablished party link as separate warnings. Each warning is one fixed reason and does not repeat a source cell.
 Records outside contacts, companies, and matters are not canonical records.
 Completeness is partial. This archive does not post or approve domain records.
@@ -767,4 +743,4 @@ Completeness is partial. This archive does not post or approve domain records.
 
 const contactsPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string"},"full_name":{"type":"string"},"given_name":{"type":"string"},"middle_name":{"type":"string"},"family_name":{"type":"string"},"unresolved_source_fields":{"type":"array","items":{"enum":["archived","phones"]},"minItems":1,"uniqueItems":true}},"additionalProperties":false}`
 
-const mattersPreviewSchema = `{"type":"object","required":["id","client"],"properties":{"id":{"type":"string","minLength":1},"client":{"type":"object","required":["entity","withheld","reason"],"properties":{"entity":{"const":"contacts"},"withheld":{"const":true},"reason":{"type":"string"}},"additionalProperties":false}},"additionalProperties":false}`
+const mattersPreviewSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string","minLength":1}},"additionalProperties":false}`

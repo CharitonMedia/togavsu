@@ -61,46 +61,4 @@ func TestCloseImportedMatterRequiresSourceTimeline(t *testing.T) {
 	if err != nil || closedUnknown.Status != StatusClosed || closedUnknown.ClosedOn != "" {
 		t.Fatalf("undated close: status %q date %q error %v", closedUnknown.Status, closedUnknown.ClosedOn, err)
 	}
-
-	historical, err := svc.CreateImportedMatter(ctx, admin, MatterInput{Name: "Historical matter without opening date", PracticeAreaID: area})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const closedOn = "2025-01-12"
-	if _, _, err := svc.CloseImportedMatter(ctx, admin, historical.ID, closedOn); err != nil {
-		t.Fatal(err)
-	}
-	name := "Renamed historical matter"
-	edited, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{Name: &name})
-	if err != nil || edited.Name != name || edited.ClosedOn != closedOn || edited.OpenedOn != "" {
-		t.Fatalf("editing a closed imported matter changed its history: %+v, %v", edited, err)
-	}
-	later := "2025-02-01"
-	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{OpenedOn: &later}); !isCode(err, domain.CodeValidation) {
-		t.Fatalf("opening date after close was not rejected: %v", err)
-	}
-	if _, err := svc.ReopenMatter(ctx, admin, historical.ID, "Reopened for additional work"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := svc.CloseImportedMatter(ctx, admin, historical.ID, "2026-01-12"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{OpenedOn: &later}); !isCode(err, domain.CodeValidation) {
-		t.Fatalf("opening date after an earlier historical close was accepted: %v", err)
-	}
-	edited, err = svc.db.Matter(ctx, historical.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Simulate a date recorded by an earlier version before this validation.
-	edited.OpenedOn = later
-	if err := svc.db.UpdateMatter(ctx, edited); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{Name: &name}); err != nil {
-		t.Fatalf("an unrelated edit of a legacy matter was rejected: %v", err)
-	}
-	if _, err := svc.PatchMatter(ctx, admin, historical.ID, MatterPatch{OpenedOn: &later}); !isCode(err, domain.CodeValidation) {
-		t.Fatalf("explicit resubmission of an invalid date was accepted: %v", err)
-	}
 }

@@ -674,15 +674,10 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	}
 	opened := in.OpenedOn
 	if opened == "" {
-		opened = prev.OpenedOn
-		if create {
+		if prev.OpenedOn != "" {
+			opened = prev.OpenedOn
+		} else {
 			opened = s.clock().Format("2006-01-02")
-		}
-	}
-	if !create && in.OpenedOn != "" {
-		earliest := s.db.EarliestKnownCloseDate(prev.ID)
-		if (prev.ClosedOn != "" && opened > prev.ClosedOn) || (earliest != "" && opened > earliest) {
-			return domain.Matter{}, domain.Invalid("opened_on", "The opening date follows a recorded closing date.")
 		}
 	}
 	row := domain.Matter{

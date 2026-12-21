@@ -53,40 +53,6 @@ func TestDurableReplayAfterReopen(t *testing.T) {
 	assertNoPlaintext(t, repo.root, raw)
 }
 
-func TestStagedContactsRechecksLegacyReferenceFindings(t *testing.T) {
-	ctx := context.Background()
-	repo := newStagingRepo(t)
-	scope := testScope()
-	raw := buildArchive(t, archiveOptions{streams: map[string]string{
-		"contacts":       jsonl(`{"id":"contact-1","kind":"person","full_name":"Synthetic Contact","archived":false}`),
-		"matter_parties": jsonl(`{"id":"party-1","role":"client","contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"matter":{"entity":"matters","id":"missing"}}`),
-	}})
-	if _, err := repo.Stage(ctx, scope, bytes.NewReader(raw), int64(len(raw))); err != nil {
-		t.Fatal(err)
-	}
-	body, err := repo.load(ctx, scope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body.RequiredReferencesChecked = false
-	body.Preview.Findings = []Finding{{Code: "withheld_required_reference", Entity: "matter_parties", SourceID: "party-1"}}
-	plain, err := json.Marshal(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sealed, err := seal(repo.key, scope, plain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(publishedPath(repo, scope), sealed, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	preview, _, _, err := repo.StagedContacts(ctx, scope)
-	if err != nil || !hasFinding(preview, "missing_dependency", "matter_parties", "party-1") {
-		t.Fatalf("legacy integrity findings %+v, err %v", preview.Findings, err)
-	}
-}
-
 func TestDurableRepeatKeepsTheSealedBytes(t *testing.T) {
 	repo := newStagingRepo(t)
 	scope := testScope()

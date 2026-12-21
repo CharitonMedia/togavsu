@@ -43,7 +43,7 @@ func (s *Service) PatchMatter(ctx context.Context, p domain.Principal, id domain
 	in := MatterInput{
 		Name: prev.Name, PracticeAreaID: prev.PracticeAreaID, Stage: prev.Stage,
 		CaseNumber: prev.CaseNumber, Court: prev.Court, CountyID: prev.CountyID, ClientPosition: prev.ClientPosition,
-		StatuteOfLimitations: prev.StatuteOfLimitations, BillingType: prev.BillingType,
+		OpenedOn: prev.OpenedOn, StatuteOfLimitations: prev.StatuteOfLimitations, BillingType: prev.BillingType,
 		FlatFeeCents: prev.FlatFeeCents, MatterRateCents: prev.MatterRateCents,
 		ResponsibleAttorneyID: prev.ResponsibleAttorneyID, AssignedStaffID: prev.AssignedStaffID,
 		ReferralSourceID: prev.ReferralSourceID,

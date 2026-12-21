@@ -14,7 +14,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -295,7 +294,7 @@ func TestOfferListsOnlyEligibleNewContacts(t *testing.T) {
 	}
 }
 
-func TestUnrelatedArchiveAnomaliesAllowContactApproval(t *testing.T) {
+func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
 	selection := fx.selection("c-ready")
@@ -304,201 +303,20 @@ func TestUnrelatedArchiveAnomaliesAllowContactApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, bound)
-	if err != nil || len(shown) != 1 || len(unmapped) != 0 {
+	if err != nil || len(shown) != 1 || unmapped != 0 {
 		t.Fatalf("baseline shown %v err %v", shown, err)
 	}
-	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document", "malformed_record", "missing_dependency", "invalid_dependency"} {
+	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document", "malformed_record"} {
 		t.Run(code, func(t *testing.T) {
-			withAnomaly := bound
-			withAnomaly.preview.Findings = []portableimport.Finding{{Code: code, Entity: "file_versions", SourceID: "unrelated"}}
-			shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, withAnomaly)
-			if err != nil || len(shown) != 1 || len(unmapped) != 0 {
+			blocked := bound
+			blocked.preview.Findings = []portableimport.Finding{{Code: code, Entity: "file_versions", SourceID: "unrelated"}}
+			shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, blocked)
+			if err != nil || len(shown) != 0 || unmapped != 0 {
 				t.Fatalf("shown %v err %v", shown, err)
 			}
-			if _, err := fx.approval.deriveFrom(ctx, selection, withAnomaly); err != nil {
-				t.Fatalf("unrelated anomaly prevented approval: %v", err)
-			}
-		})
-	}
-}
-
-func verifyArchiveAnomaly(t *testing.T, fx *fixture, entity string, want bool) {
-	t.Helper()
-	bound, err := fx.approval.boundPreview(context.Background(), fx.selection())
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := slices.ContainsFunc(bound.preview.Findings, func(finding portableimport.Finding) bool {
-		return finding.Entity == entity && (finding.Code == "missing_dependency" || finding.Code == "invalid_dependency" || finding.Code == "reconciliation_mismatch")
-	})
-	if found != want {
-		t.Fatalf("blocking reference anomaly on %s = %t, want %t; findings: %+v", entity, found, want, bound.preview.Findings)
-	}
-}
-
-func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
-	for _, tc := range []struct {
-		name, fields string
-		eligible     bool
-	}{
-		{"absent required matter", `,"matter":{"entity":"matters","id":"missing"}`, false},
-		{"broken reference with unsupported field", `,"matter":{"entity":"matters","id":"missing"},"primary":true`, false},
-		{"reference with a noncanonical key", `,"matter":{"entity":"matters","ID":"missing"}`, false},
-		{"omitted required reference", "", false},
-		{"explicitly withheld matter", `,"matter":{"entity":"matters","withheld":true,"reason":"outside_scope"}`, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			party := fmt.Sprintf(`{"id":"party-1","contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"role":"client"%s}`, tc.fields)
-			raw := archiveWithStreams(t, "export-1", map[string][]string{"matter_parties": {party}}, contactLine("c-ready", secretName, ""))
-			fx := newFixture(t, raw)
-			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-			if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
-				t.Fatalf("eligible contacts %v, error %v", offer.Eligible, err)
-			}
-			verifyArchiveAnomaly(t, fx, "matter_parties", !tc.eligible)
-		})
-	}
-}
-
-func TestInvalidTrustReversalIsReportedWithoutBlockingContactApproval(t *testing.T) {
-	const entry = `{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"reversal","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`
-	const otherAccountDeposit = `{"id":"entry-2","account":{"entity":"trust_accounts","id":"trust-2"},"amount":{"minor_units":"100","currency":"USD"},"kind":"deposit","effective_date":"2020-01-14"}`
-	first := strings.Replace(entry, `"id":"entry-1"}}`, `"id":"entry-2"}}`, 1)
-	second := strings.Replace(entry, `"id":"entry-1"`, `"id":"entry-2"`, 1)
-	for _, tc := range []struct {
-		name    string
-		entries []string
-	}{
-		{"self reversal", []string{entry}},
-		{"two reversals of the same deposit", []string{
-			first,
-			strings.Replace(first, `"id":"entry-1"`, `"id":"entry-3"`, 1),
-			strings.Replace(otherAccountDeposit, "trust-2", "trust-1", 1),
-		}},
-		{"two reversals", []string{first, second}},
-		{"reversal linked back by transfer", []string{first, strings.Replace(second, `"kind":"reversal"`, `"kind":"transfer"`, 1)}},
-		{"reversal names an entry on a different account", []string{first, otherAccountDeposit}},
-		{"reversal names a transfer on a different account", []string{first, strings.Replace(otherAccountDeposit, `"kind":"deposit"`, `"kind":"transfer"`, 1)}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			entries := make([]string, len(tc.entries))
-			for i, entry := range tc.entries {
-				entries[i] = strings.TrimSuffix(entry, "}") + `,"client":{"entity":"contacts","id":"c-ready"},"matter":{"entity":"matters","id":"matter-1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`
-			}
-			raw := archiveWithStreams(t, "export-1", map[string][]string{
-				"matters":        {`{"id":"matter-1","title":"Synthetic matter","client":{"entity":"contacts","id":"c-ready"}}`},
-				"trust_accounts": {`{"id":"trust-1","name":"IOLTA","currency":"USD"}`, `{"id":"trust-2","name":"Separate IOLTA","currency":"USD"}`},
-				"trust_ledger":   entries,
-			}, contactLine("c-ready", secretName, ""))
-			fx := newFixture(t, raw)
-			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-			if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
-				t.Fatalf("invalid reversal blocked an independent contact: %v, error %v", offer.Eligible, err)
-			}
-			verifyArchiveAnomaly(t, fx, "trust_ledger", true)
-		})
-	}
-}
-
-func TestFinancialOwnershipRequiresReferencesOrWithholding(t *testing.T) {
-	const expense = `{"id":"expense-1"`
-	const ledger = `{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"deposit","effective_date":"2020-01-15"`
-	const withheldMatter = `,"matter":{"entity":"matters","withheld":true,"reason":"outside_scope"}`
-	const withheldClient = `,"client":{"entity":"contacts","withheld":true,"reason":"outside_scope"}`
-	for _, tc := range []struct {
-		name, entity, row string
-		eligible          bool
-	}{
-		{"expense omitted matter", "expenses", expense + "}", false},
-		{"expense null matter", "expenses", expense + `,"matter":null}`, false},
-		{"expense withheld matter", "expenses", expense + withheldMatter + "}", true},
-		{"trust entry omitted matter", "trust_ledger", ledger + withheldClient + "}", false},
-		{"trust entry null client", "trust_ledger", ledger + withheldMatter + `,"client":null}`, false},
-		{"trust entry withheld ownership", "trust_ledger", ledger + withheldMatter + withheldClient + `,"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			raw := archiveWithStreams(t, "export-1", map[string][]string{
-				"trust_accounts": {`{"id":"trust-1","name":"IOLTA","currency":"USD"}`},
-				tc.entity:        {tc.row},
-			}, contactLine("c-ready", secretName, ""))
-			fx := newFixture(t, raw)
-			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-			if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
-				t.Fatalf("eligible contacts %v, error %v", offer.Eligible, err)
-			}
-			verifyArchiveAnomaly(t, fx, tc.entity, !tc.eligible)
-		})
-	}
-}
-
-func TestMalformedContactFieldCollectionBlocksOnlyThatContact(t *testing.T) {
-	const linked = `{"id":"c-link","kind":"person","full_name":"Synthetic linked contact","archived":false,"custom_fields":{"type":"contact","value":"contact-missing"}}`
-	fx := newFixture(t, archive(t, "export-1", linked, contactLine("c-ready", secretName, "")))
-	offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-	if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
-		t.Fatalf("malformed contact affected the wrong contact: %v, error %v", offer.Eligible, err)
-	}
-}
-func TestContactLinkRequiresExistingTargetOrWithholding(t *testing.T) {
-	for _, tc := range []struct {
-		name, link string
-		eligible   bool
-	}{
-		{"absent contact", `"value":"contact-missing"`, false},
-		{"absent contact with duplicate metadata", `"value":"contact-missing","label":"Duplicate"`, false},
-		{"omitted target", `"withheld":null`, false},
-		{"null target", `"value":null`, false},
-		{"empty target", `"value":""`, false},
-		{"invalid target shape", `"value":123`, false},
-		{"withheld contact", `"withheld":{"reason":"outside_scope"}`, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			linked := fmt.Sprintf(`{"id":"c-link","kind":"person","full_name":"Synthetic linked contact","archived":false,"custom_fields":[{"definition_id":"related","key":"related","label":"Related contact","type":"contact",%s}]}`, tc.link)
-			fx := newFixture(t, archive(t, "export-1", linked, contactLine("c-ready", secretName, "")))
-			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-			if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
-				t.Fatalf("eligible contacts %v, error %v", offer.Eligible, err)
-			}
-			verifyArchiveAnomaly(t, fx, "contacts", !tc.eligible)
-			if !tc.eligible && slices.Contains(offer.Eligible, "c-link") {
-				t.Fatal("contact with a broken source link was eligible")
-			}
-		})
-	}
-}
-
-func TestNestedCustomContactLinkRequiresTargetOrWithholding(t *testing.T) {
-	for _, tc := range []struct {
-		name, link string
-		eligible   bool
-	}{
-		{"missing target", `"value":"missing"`, false},
-		{"withheld target", `"withheld":{"reason":"outside_scope"}`, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			field := fmt.Sprintf(`{"definition_id":"related","key":"related","label":"Related contact","type":"contact",%s}`, tc.link)
-			const matter = `{"id":"matter-1","title":"Synthetic matter","client":{"entity":"contacts","id":"c-ready"}`
-			streamsByEntity := map[string]map[string][]string{
-				"matters": {"matters": {matter + `,"custom_fields":[` + field + `]}`}},
-				"time_entries": {
-					"matters":      {matter + "}"},
-					"time_entries": {`{"id":"time-1","matter":{"entity":"matters","id":"matter-1"},"work_date":"2026-01-01","minutes":30,"description":"Synthetic time","user":{"entity":"users","withheld":true,"reason":"outside_scope"},"custom_fields":[` + field + `]}`},
-				},
-				"expenses": {
-					"matters":  {matter + "}"},
-					"expenses": {`{"id":"expense-1","matter":{"entity":"matters","id":"matter-1"},"custom_fields":[` + field + `]}`},
-				},
-			}
-			for entity, streams := range streamsByEntity {
-				t.Run(entity, func(t *testing.T) {
-					raw := archiveWithStreams(t, "export-1", streams, contactLine("c-ready", secretName, ""))
-					fx := newFixture(t, raw)
-					offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-					if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
-						t.Fatalf("eligible contacts %v, error %v", offer.Eligible, err)
-					}
-					verifyArchiveAnomaly(t, fx, entity, !tc.eligible)
-				})
+			_, err = fx.approval.deriveFrom(ctx, selection, blocked)
+			if !errors.Is(err, ErrDenied) {
+				t.Fatalf("expected approval denial, got %v", err)
 			}
 		})
 	}
@@ -1836,11 +1654,6 @@ func contactLine(id, name, mode string) string {
 
 func archive(t *testing.T, exportID string, lines ...string) []byte {
 	t.Helper()
-	return archiveWithStreams(t, exportID, nil, lines...)
-}
-
-func archiveWithStreams(t *testing.T, exportID string, streams map[string][]string, lines ...string) []byte {
-	t.Helper()
 	const schema = `{
   "type": "object",
   "required": ["id", "kind", "full_name", "archived"],
@@ -1851,15 +1664,11 @@ func archiveWithStreams(t *testing.T, exportID string, streams map[string][]stri
     "archived": {"type": "boolean"}
   }
 }`
-	entities := []map[string]any{{"name": "contacts", "count": len(lines), "schema": "schemas/contacts.schema.json"}}
-	for name, rows := range streams {
-		entities = append(entities, map[string]any{"name": name, "count": len(rows), "schema": "schemas/" + name + ".schema.json"})
-	}
 	manifest, err := json.Marshal(map[string]any{
 		"format": "togavsu-portable-data", "format_version": 1, "export_id": exportID,
 		"application_version": "dev", "created_at": "2026-12-16T15:30:00Z", "completeness": "partial",
 		"source_system": verifiedSys, "source_dataset_id": verifiedSet,
-		"entities": entities,
+		"entities": []map[string]any{{"name": "contacts", "count": len(lines), "schema": "schemas/contacts.schema.json"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1870,10 +1679,6 @@ func archiveWithStreams(t *testing.T, exportID string, streams map[string][]stri
 		{"README.txt", "Synthetic portable archive\n"},
 		{"schemas/contacts.schema.json", schema},
 		{"data/contacts.jsonl", body},
-	}
-	for name, rows := range streams {
-		members = append(members, struct{ name, contents string }{"schemas/" + name + ".schema.json", `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`},
-			struct{ name, contents string }{"data/" + name + ".jsonl", strings.Join(rows, "\n") + "\n"})
 	}
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)

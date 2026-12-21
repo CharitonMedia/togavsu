@@ -10,10 +10,12 @@ import (
 	"io"
 	"sort"
 	"sync"
+
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
 
 // MaxProjectionBytes bounds the normalized record bytes and per-record export IDs for one upload.
-const MaxProjectionBytes = 32 << 20
+const MaxProjectionBytes = portabledata.MaxProjectionBytes
 
 const (
 	defaultMaxRecords      = 256 << 10
@@ -110,8 +112,6 @@ const allocationsMatch = "allocations_match"
 // archive match its payment amount. Independent reconciliation is pending.
 type StagedRecord struct {
 	Identity       Identity `json:"identity"`
-	SourceRow      uint64   `json:"source_row,omitempty"`
-	SourceArea     string   `json:"source_area,omitempty"`
 	Disposition    string   `json:"disposition"`
 	Posting        string   `json:"posting"`
 	PostingReason  string   `json:"posting_reason,omitempty"`
@@ -122,13 +122,10 @@ type StagedRecord struct {
 // Finding is one record-shape exception. Messages are fixed and do not include
 // archive paths or unrecognized source text.
 type Finding struct {
-	Code                 string `json:"code"`
-	MissingDocumentBytes bool   `json:"missing_document_bytes,omitempty"`
-	Entity               string `json:"entity,omitempty"`
-	SourceID             string `json:"source_id,omitempty"`
-	SourceRow            uint64 `json:"source_row,omitempty"`
-	SourceArea           string `json:"source_area,omitempty"`
-	Message              string `json:"message"`
+	Code     string `json:"code"`
+	Entity   string `json:"entity,omitempty"`
+	SourceID string `json:"source_id,omitempty"`
+	Message  string `json:"message"`
 }
 
 // EntityCoverage is the declared stream compared with what this slice could stage.
@@ -157,7 +154,6 @@ type Preview struct {
 	Coverage               []EntityCoverage `json:"coverage"`
 	Records                []StagedRecord   `json:"records"`
 	Findings               []Finding        `json:"findings"`
-	NativeFindings         []Finding        `json:"native_findings,omitempty"`
 	ExcludedModuleMembers  int              `json:"excluded_module_members"`
 	IgnoredTabularViews    int              `json:"ignored_tabular_views"`
 	ContentDigest          string           `json:"content_digest"`
@@ -259,7 +255,9 @@ func (s *Store) apply(ctx context.Context, in parsedArchive, lim limits) (Previe
 		disposition = "inserted"
 	}
 	preview := publicPreview(in, records, disposition)
-	preview.Findings = appendFindings(make([]Finding, 0), lim.findings, preview.Findings...)
+	if len(preview.Findings) > lim.findings {
+		return Preview{}, fmt.Errorf("portable import finding limit exceeded")
+	}
 	if built != nil {
 		if err := ctx.Err(); err != nil {
 			return Preview{}, err
@@ -296,31 +294,10 @@ func newJob(in parsedArchive, lim limits) (*stagingJob, error) {
 	}, nil
 }
 
-// appendFindings bounds diagnostics independently of record eligibility.
-func appendFindings(existing []Finding, limit int, added ...Finding) []Finding {
-	var none int
-	if limit <= none {
-		return existing
-	}
-	remaining := limit - len(existing)
-	if len(added) <= remaining {
-		return append(existing, added...)
-	}
-	if remaining > none {
-		existing = append(existing, added[:remaining]...)
-	}
-	existing[len(existing)-1] = Finding{Code: "findings_truncated"}
-	return existing
-}
-
 func publicPreview(in parsedArchive, records map[string]storedRecord, readyDisposition string) Preview {
-	findings := make([]Finding, 0, len(in.findings)+len(in.held)+len(in.manifestFindings))
+	findings := make([]Finding, 0, len(in.findings)+len(in.held))
 	for _, finding := range in.findings {
-		if row := knownDependency(finding.Entity, finding.SourceID, in.open, in.held); row != nil {
-			finding.SourceRow = row.sourceRow
-		}
-		finding.Message = shapeMessage(finding.Code)
-		findings = append(findings, finding)
+		findings = append(findings, Finding{Code: finding.Code, Entity: finding.Entity, SourceID: finding.SourceID, Message: shapeMessage(finding.Code)})
 	}
 	staged := make([]StagedRecord, 0, len(in.open)+len(in.held))
 	for _, row := range sortedDecoded(in.open) {
@@ -328,16 +305,10 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 	}
 	for _, row := range sortedDecoded(in.held) {
 		staged = append(staged, publicRecord(row, "held", []string{in.exportID}))
-		if row.holdCode != "" && row.holdCode != "unsupported_entity" {
-			findings = append(findings, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, SourceRow: row.sourceRow, MissingDocumentBytes: row.holdCode == "missing_dependency" && row.missingDocumentBytes, Message: shapeMessage(row.holdCode)})
+		if row.holdCode != "" {
+			findings = append(findings, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, Message: shapeMessage(row.holdCode)})
 		}
 	}
-	shape := recordShapePassed
-	blocked := len(findings) > 0
-	if blocked {
-		shape = recordShapeFindings
-	}
-	findings = append(findings, in.manifestFindings...)
 	sort.Slice(staged, func(i, j int) bool { return lessIdentity(staged[i].Identity, staged[j].Identity) })
 	sort.Slice(findings, func(i, j int) bool {
 		if findings[i].Code != findings[j].Code {
@@ -351,6 +322,10 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 		}
 		return findings[i].Message < findings[j].Message
 	})
+	shape := recordShapePassed
+	if len(findings) > 0 {
+		shape = recordShapeFindings
+	}
 	preview := Preview{
 		ClaimedSourceSystem: in.system, ClaimedSourceDatasetID: in.dataset,
 		SourceBinding: sourceBindingUnverified, ExportID: in.exportID, Completeness: in.completeness,
@@ -358,7 +333,7 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 		Coverage: append([]EntityCoverage(nil), in.coverage...), Records: staged, Findings: findings,
 		ExcludedModuleMembers: in.moduleCount, IgnoredTabularViews: in.tableCount,
 		ContentDigest: digestRecords(records), DomainWrites: int(0), CommitAllowed: false,
-		ReviewBlocked: blocked, Authorization: authorizationNotEvaluated,
+		ReviewBlocked: len(findings) > 0, Authorization: authorizationNotEvaluated,
 	}
 	if preview.Coverage == nil {
 		preview.Coverage = []EntityCoverage{}
@@ -378,7 +353,7 @@ func publicRecord(row *decoded, disposition string, exportIDs []string) StagedRe
 		ids = []string{}
 	}
 	return StagedRecord{
-		Identity: Identity{row.entity, row.sourceID}, Disposition: disposition, SourceRow: row.sourceRow,
+		Identity: Identity{row.entity, row.sourceID}, Disposition: disposition,
 		Posting: row.posting, PostingReason: row.postingReason, Reconciliation: row.reconciliation,
 		ExportIDs: ids,
 	}
@@ -386,24 +361,6 @@ func publicRecord(row *decoded, disposition string, exportIDs []string) StagedRe
 
 func shapeMessage(code string) string {
 	switch code {
-	case "source_offline":
-		return "a requested contact source was unavailable"
-	case "unavailable_identifier":
-		return "a contact identifier could not be exported"
-	case "unavailable_contact_history":
-		return "some contact history could not be exported"
-	case "unsupported_category":
-		return "the exporter omitted a requested category"
-	case "basic_contacts_only":
-		return "the contacts download omits related records and document bytes"
-	case "omitted_dependency":
-		return "the export does not contain matter-party relationships"
-	case "unreconciled_source":
-		return "the exporter did not reconcile practice records"
-	case "stale_current_version":
-		return "the file points to an older version even though a newer version is present"
-	case "unexpected_document_bytes":
-		return "the archive includes document bytes marked for exclusion or quarantine"
 	case "malformed_record":
 		return "record does not match the staged shape"
 	case "unsupported_field":
@@ -412,18 +369,12 @@ func shapeMessage(code string) string {
 		return "core entity is not staged"
 	case "missing_dependency":
 		return "a required dependency is missing"
-	case "invalid_dependency":
-		return "a required dependency does not match the referring record"
-	case "dependency_held":
-		return "a required dependency is staged but unavailable"
 	case "withheld_required_reference":
 		return "a required reference is withheld"
 	case "checksum_mismatch":
 		return "file version checksum does not match"
 	case "size_mismatch":
 		return "file version size does not match"
-	case "invalid_refund_amount":
-		return "a completed refund lacks a valid positive amount"
 	case "reconciliation_mismatch":
 		return "financial records do not reconcile"
 	case "unsupported_posting":

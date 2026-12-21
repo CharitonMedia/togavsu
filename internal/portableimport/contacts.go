@@ -147,12 +147,15 @@ type stagedField struct {
 	Withheld     *contactWithheld `json:"withheld,omitempty"`
 }
 
-func decodeContact(line []byte) (*decoded, error) {
+func decodeContact(line []byte, requireArchived bool) (*decoded, error) {
 	var row contactInput
 	if field, err := decodeStrict(line, &row); err != nil {
 		return heldDecode("contacts", line, field, err)
 	}
 	body, message := normalizeContact(row)
+	if message == "" && requireArchived && row.Archived == nil {
+		message = "the contact schema requires a boolean archive status"
+	}
 	if message != "" {
 		id := ""
 		if row.ID != nil {
@@ -162,50 +165,6 @@ func decodeContact(line []byte) (*decoded, error) {
 	}
 	id, _ := body["id"].(string)
 	return accepted("contacts", id, body, nil, false)
-}
-
-func contactLinkDependencies(line []byte) ([]depRef, bool) {
-	fields, err := portabledata.ReadJSONObject(line, "contact record")
-	if err != nil || fields["custom_fields"] == nil {
-		return nil, true
-	}
-	var rows []json.RawMessage
-	if err := json.Unmarshal(fields["custom_fields"], &rows); err != nil {
-		return nil, false
-	}
-	var deps []depRef
-	valid := true
-	for _, raw := range rows {
-		field, err := portabledata.ReadJSONObject(raw, "contact custom field")
-		if err != nil {
-			// With duplicate or unreadable fields we cannot establish
-			// whether a required contact reference was supplied.
-			valid = false
-			continue
-		}
-		var kind string
-		if json.Unmarshal(field["type"], &kind) != nil || kind != "contact" {
-			continue
-		}
-		var target *string
-		valueErr := json.Unmarshal(field["value"], &target)
-		var withheld *contactWithheld
-		if raw, present := field["withheld"]; present {
-			if _, err := decodeStrict(raw, &withheld); err != nil {
-				valid = false
-				continue
-			}
-		}
-		switch {
-		case valueErr == nil && target != nil && writerID(*target) && withheld == nil:
-			deps = append(deps, depRef{entity: "contacts", id: *target})
-		case (field["value"] == nil || (valueErr == nil && target == nil)) && withheld != nil && withheldReason(withheld.Reason):
-			// An explicitly withheld value has no target to resolve.
-		default:
-			valid = false
-		}
-	}
-	return deps, valid
 }
 
 func normalizeContact(row contactInput) (map[string]any, string) {

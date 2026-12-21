@@ -167,43 +167,6 @@ type memberSpec struct {
 	kind areaKind
 }
 
-// KnownArea reports whether the backup reader recognizes the source area.
-func KnownArea(area string) bool {
-	for _, member := range backupMembers {
-		if member.spec.area == area {
-			return true
-		}
-	}
-	return false
-}
-
-// ReviewDiagnostic maps source diagnostics to fixed review messages.
-func ReviewDiagnostic(kind, field string) string {
-	if kind == kindCellNotUTF8 && field == fieldSourceID {
-		return "native_identity_invalid"
-	}
-	switch kind {
-	case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8, kindMemberNotCSV:
-		return "unreadable_csv"
-	case kindAreaAbsent:
-		return "native_area_absent"
-	case kindFormulaPrefix:
-		return "native_formula_prefix"
-	case kindIDColumnMissing:
-		return "native_identity_column_missing"
-	case kindIDMissing, gapUnusable:
-		return "native_identity_missing"
-	case kindIDRepeated, gapCollision:
-		return "native_identity_duplicate"
-	case gapMalformed:
-		return "native_identity_invalid"
-	case gapTitle, gapClient, gapParty, kindBytesAbsent, kindLedgerUnposted, kindMemberUnknown:
-		return kind
-	default:
-		return ""
-	}
-}
-
 type columnMode int
 
 const (
@@ -869,9 +832,6 @@ func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, col
 					sawMatter = true
 				}
 			}
-			continue
-		}
-		if strings.TrimSpace(value) == "" {
 			continue
 		}
 		reason := column.reason

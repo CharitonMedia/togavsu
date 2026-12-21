@@ -546,19 +546,7 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 		return page, nil
 	}
 	page = a.decorateSource(r.Context(), p, scope, page)
-	page, unmapped := a.decorateApproval(r.Context(), p, scope, page)
-	if page.EvidenceState == dashboard.PortableEvidenceConfirmed &&
-		(page.ApprovalState == dashboard.PortableApprovalStateOpen || page.ApprovalState == dashboard.PortableApprovalStateEmpty ||
-			page.ApprovalState == dashboard.PortableApprovalStateRequiredCustomFields) {
-		verified, err := repo.VerifiedPreview(r.Context(), scope)
-		if err != nil {
-			page = publicReview(job, preview)
-			page.Unavailable = true
-			return page, nil
-		}
-		paginatePortableAnomalies(&page, r.URL.Query().Get("anomaly_page"), unmapped, verified.Findings, verified.NativeFindings)
-	}
-	return page, nil
+	return a.decorateApproval(r.Context(), p, scope, page), nil
 }
 
 func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string, error) {
@@ -577,7 +565,7 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if err != nil {
 		return "", reviewRejected()
 	}
-	archive, source, err := upload.canonicalArchive(r.Context(), job)
+	archive, err := upload.canonicalArchive(r.Context(), job)
 	if err != nil {
 		return "", err
 	}
@@ -600,7 +588,7 @@ func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string
 	if err := a.recordTransition(r.Context(), p, job, "stage_requested"); err != nil {
 		return "", err
 	}
-	preview, err := repo.StageConverted(r.Context(), scope, bytes.NewReader(archive), int64(len(archive)), source)
+	preview, err := repo.Stage(r.Context(), scope, bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
 		cancelFailedPortableUpload(r.Context(), repo, scope)
 		return "", stageFailure(err)
@@ -1009,206 +997,6 @@ func publicReview(job string, preview portableimport.Preview) dashboard.Portable
 	return page
 }
 
-func paginatePortableAnomalies(page *dashboard.PortableReviewPage, requested string, groups ...[]portableimport.Finding) {
-	const pageSize = 1 << 7
-	const firstPage = 1 << 0
-	var total, none int
-	for _, group := range groups {
-		for _, finding := range group {
-			if displayablePortableFinding(finding) {
-				total++
-			}
-		}
-	}
-	if total == none {
-		return
-	}
-	number, _ := strconv.Atoi(requested)
-	last := (total-1)/pageSize + 1
-	number = min(max(number, firstPage), last)
-	offset := (number - 1) * pageSize
-	window := make([]portableimport.Finding, 0, pageSize)
-groupsLoop:
-	for _, group := range groups {
-		for _, finding := range group {
-			if !displayablePortableFinding(finding) {
-				continue
-			}
-			if offset > none {
-				offset--
-				continue
-			}
-			window = append(window, finding)
-			if len(window) == pageSize {
-				break groupsLoop
-			}
-		}
-	}
-	page.Anomalies = portableAnomalies(window)
-	if number != firstPage {
-		page.AnomalyPrevious = number - 1
-	}
-	if number < last {
-		page.AnomalyNext = number + 1
-	}
-}
-
-func displayablePortableFinding(finding portableimport.Finding) bool {
-	// Converted cases deliberately omit a title and have specific mapping findings.
-	return finding.Code != "malformed_record" || finding.Entity != "matters" || finding.SourceArea != "matters"
-}
-
-// portableAnomalies uses fixed descriptions. Archive-provided IDs, messages
-// and any unrecognized stream names stay in the encrypted staging record.
-func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAnomaly {
-	var anomalies []dashboard.PortableAnomaly
-	for _, finding := range findings {
-		if !displayablePortableFinding(finding) {
-			continue
-		}
-		item := dashboard.PortableAnomaly{Row: finding.SourceRow}
-		if portableimport.KnownSourceStream(finding.Entity) {
-			item.Stream = finding.Entity
-		}
-		if portablemycase.KnownArea(finding.SourceArea) {
-			item.Stream = "MyCase " + finding.SourceArea + " CSV"
-			item.Native = true
-		}
-		code := finding.Code
-		if finding.MissingDocumentBytes {
-			code = "missing_document_bytes"
-		}
-		switch code {
-		case "missing_dependency":
-			item.Problem = "A related record is missing from the archive."
-			item.FollowUp = "Find the related record in the source and add the link manually if it is needed."
-		case "invalid_dependency":
-			item.Problem = "A related record conflicts with this record."
-			item.FollowUp = "Check which relationship is correct before adding or changing a link."
-		case "dependency_held":
-			item.Problem = "A related record could not be staged for import."
-			item.FollowUp = "Review the related record before linking it."
-		case "missing_document_bytes":
-			item.Problem = "A document record is present, but its file is missing from the archive."
-			item.FollowUp = "Find the file in the source and upload it manually if it is needed."
-		case "unexpected_document_bytes":
-			item.Problem = "The archive includes document bytes marked for exclusion or quarantine."
-			item.FollowUp = "Check the source quarantine or exclusion before filing this copy."
-		case "unsupported_category":
-			switch finding.Entity {
-			case "documents", "modules", "other":
-				item.Stream = finding.Entity
-			}
-			item.Problem = "The source exporter omitted this requested category."
-			item.FollowUp = "Export it separately or add the missing records manually if needed."
-		case "basic_contacts_only":
-			item.Problem = "This contacts download includes basic contact details. Related records and document files were omitted."
-			item.FollowUp = "Export or add any related records and documents you need separately."
-		case "omitted_dependency":
-			item.Problem = "This export omits the links between matters and their parties."
-			item.FollowUp = "Check the source matters and add any party links you need."
-		case "unreconciled_source":
-			if finding.Entity == "practice_records" {
-				item.Stream = "Practice records"
-			}
-			item.Problem = "The exporter did not reconcile these practice records against the source."
-			item.FollowUp = "Compare the imported records with the source before relying on their completeness."
-		case "stale_current_version":
-			item.Problem = "The file points to an older version even though the archive contains a newer one."
-			item.FollowUp = "Compare the versions with the source and confirm which one should be current."
-		case "source_offline":
-			item.Problem = "A requested contact source was unavailable when the archive was exported."
-			item.FollowUp = "Check that the source is available and export it again if those contacts are needed."
-		case "unavailable_identifier":
-			item.Problem = "The archive omits a contact identifier that could not be exported."
-			item.FollowUp = "Check the identifier in the source system if it is needed."
-		case "unavailable_contact_history":
-			item.Problem = "Some contact history could not be read when the archive was exported."
-			item.FollowUp = "Check the source contact history for details that need to be entered manually."
-		case "invalid_refund_amount":
-			item.Problem = "A completed refund lacks a valid amount."
-			item.FollowUp = "Check the refund amount in the source ledger before posting it."
-		case "refund_with_full_reversal":
-			item.Problem = "The source records both a refund and a full reversal for one trust deposit."
-			item.FollowUp = "Compare both transactions with the source ledger before posting either one."
-		case "checksum_mismatch", "size_mismatch", "unreferenced_document":
-			item.Problem = "The document could not be matched to a verified original."
-			item.FollowUp = "Check the source file. Upload a verified copy manually if the document is needed."
-		case "reconciliation_mismatch", "unsupported_posting", "partial_payment_discloses_total":
-			item.Problem = "A financial record could not be verified for posting."
-			item.FollowUp = "Compare the record with the source ledger before posting it."
-		case "malformed_record":
-			item.Problem = "A record has invalid or inconsistent source data."
-			item.FollowUp = "Check the source row and correct it if the record is needed."
-		case "withheld_required_reference":
-			item.Problem = "The archive marks a related record as withheld."
-			item.FollowUp = "Skip this if the omission was intentional, or export the related record if it is needed."
-		case "invalid_statement_date":
-			item.Problem = "A trust reconciliation statement date is invalid."
-			item.FollowUp = "Check the statement date against the source ledger."
-		case "diagnostic_rendition_exclusion":
-			item.Problem = "This older upload contains invalid or repeated document rendition exclusions."
-			item.FollowUp = "Check the document exclusions in the source export."
-		case "diagnostic_refresh_limit":
-			item.Problem = "This older upload is too large to check again for additional anomalies."
-			item.FollowUp = "Use the original export to review any rows that are missing from this list."
-		case "native_formula_prefix":
-			item.Problem = "A source cell begins with a character that spreadsheet programs can interpret as a formula."
-			item.FollowUp = "Check the original cell and confirm the value is intended."
-		case "native_area_absent":
-			item.Problem = "The MyCase backup did not include this data area."
-			item.FollowUp = "Check the source export and import the missing data separately if it is needed."
-		case "native_identity_column_missing":
-			item.Problem = "The MyCase CSV has no source ID column. Its records could not be staged."
-			item.FollowUp = "Export the affected records with their MyCase IDs."
-		case "native_identity_missing":
-			item.Problem = "This MyCase record was omitted because its source ID is missing."
-			item.FollowUp = "Find the record in MyCase and export it with its ID or enter it manually."
-		case "native_identity_duplicate":
-			item.Problem = "This MyCase record was omitted because its source ID appears more than once."
-			item.FollowUp = "Check the rows with the repeated ID and export the correct record."
-		case "native_identity_invalid":
-			item.Problem = "This MyCase record was omitted because its source ID is invalid."
-			item.FollowUp = "Check the ID in MyCase and export the record again or enter it manually."
-		case "matter_title_unavailable":
-			item.Problem = "The MyCase case title was not mapped."
-			item.FollowUp = "Use the original case to enter the matter title."
-		case "matter_client_unavailable":
-			item.Problem = "The MyCase case could not be linked to a client."
-			item.FollowUp = "Find the client in the original case and link the contact manually."
-		case "party_link_unestablished":
-			item.Problem = "The MyCase case party relationships were not mapped."
-			item.FollowUp = "Check the original case and add any needed parties to the matter."
-		case "native_conversion_gap":
-			item.Problem = "Some data from this MyCase row could not be mapped."
-			item.FollowUp = "Check the original row and enter any needed details manually."
-		case "unreadable_csv":
-			item.Problem = "Part of this MyCase CSV could not be read."
-			item.FollowUp = "Check the source CSV and enter any missing details manually."
-		case "bytes_absent":
-			item.Problem = "The MyCase backup has document records without the original files."
-			item.FollowUp = "Upload the original files manually if they are needed."
-		case "ledger_not_posted":
-			item.Problem = "This importer did not post the MyCase financial activity."
-			item.FollowUp = "Compare the records with the source ledger before posting them."
-		case "member_unrecognized":
-			item.Problem = "The MyCase backup includes a member this importer does not recognize."
-			item.FollowUp = "Review the backup for data that needs to be imported separately."
-		case "findings_truncated":
-			item.Problem = "More anomalies were found than this review can show."
-			item.FollowUp = "Check the source export for other rows that may need follow-up."
-		case "unsupported_field", "unsupported_entity", "module_data_excluded":
-			item.Problem = "This importer does not map some source data."
-			item.FollowUp = "Decide whether to enter the data manually, import it through its module, or leave it out."
-		default:
-			item.Problem = "A record needs review."
-			item.FollowUp = "Check the original export for the affected record."
-		}
-		anomalies = append(anomalies, item)
-	}
-	return anomalies
-}
-
 func allow(value string, ok ...string) string {
 	for _, candidate := range ok {
 		if value == candidate {
@@ -1277,12 +1065,12 @@ func readPortableUpload(r *http.Request, max int64) (portableUpload, error) {
 	return portableUpload{body: archive, format: fields["source_format"], datasetID: fields["source_dataset_id"]}, nil
 }
 
-func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byte, portableimport.SourceReview, error) {
+func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byte, error) {
 	if u.format == "" || u.format == "portable_zip" {
-		return u.body, portableimport.SourceReview{}, nil
+		return u.body, nil
 	}
 	if !sourceLabel(u.datasetID) || !utf8.ValidString(u.datasetID) || strings.ContainsFunc(u.datasetID, unicode.IsControl) {
-		return nil, portableimport.SourceReview{}, domain.Invalid("source_dataset_id", "Enter a valid source dataset ID for this MyCase upload.")
+		return nil, domain.Invalid("source_dataset_id", "Enter a valid source dataset ID for this MyCase upload.")
 	}
 	// These source claims do not establish provenance. Evidence review and
 	// confirmation are still required after the converted archive is staged.
@@ -1303,54 +1091,18 @@ func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byt
 	case "mycase_backup":
 		archive, report, err = portablemycase.PreviewBackup(ctx, input, input.Size(), meta)
 	default:
-		return nil, portableimport.SourceReview{}, reviewRejected()
+		return nil, reviewRejected()
 	}
 	if err != nil {
-		return nil, portableimport.SourceReview{}, reviewRejected()
+		return nil, reviewRejected()
 	}
-	problem := report.UploadProblem()
-	if u.format == "mycase_backup" {
-		problem = report.BackupUploadProblem()
-	}
-	if problem != "" {
-		return nil, portableimport.SourceReview{}, domain.Invalid("archive", problem+" Correct the export and try again.")
+	if problem := report.UploadProblem(); problem != "" {
+		return nil, domain.Invalid("archive", problem+" Correct the export and try again.")
 	}
 	if len(archive) > portableArchiveMax {
-		return nil, portableimport.SourceReview{}, reviewTooLarge()
+		return nil, reviewTooLarge()
 	}
-	return archive, myCaseSourceReview(report), nil
-}
-
-func myCaseSourceReview(report portablemycase.Report) portableimport.SourceReview {
-	source := portableimport.SourceReview{Rows: make(map[string]portableimport.SourceLocation, len(report.Records))}
-	for _, record := range report.Records {
-		source.Rows[record.CanonicalID] = portableimport.SourceLocation{Area: record.Area, Row: uint64(record.Row)}
-	}
-	seen := make(map[portableimport.Finding]bool)
-	var noRow int
-	recordGap := func(area string, row int, code string) {
-		if row > noRow && code == "" {
-			code = "native_conversion_gap"
-		}
-		if code == "" {
-			return
-		}
-		finding := portableimport.Finding{Code: code, SourceArea: area, SourceRow: uint64(max(row, noRow))}
-		if !seen[finding] {
-			seen[finding] = true
-			source.Findings = append(source.Findings, finding)
-		}
-	}
-	for _, gap := range report.Gaps {
-		recordGap(gap.Area, gap.Row, portablemycase.ReviewDiagnostic(gap.Code, gap.Field))
-	}
-	for _, finding := range report.Findings {
-		recordGap(finding.Area, finding.Row, portablemycase.ReviewDiagnostic(finding.Kind, finding.Field))
-	}
-	for _, unresolved := range report.Unresolved {
-		recordGap(unresolved.Area, unresolved.Row, "")
-	}
-	return source
+	return archive, nil
 }
 
 func discardPart(part *multipart.Part) error {
