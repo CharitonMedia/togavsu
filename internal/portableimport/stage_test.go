@@ -2167,7 +2167,12 @@ func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
 			`{"id":"no-actor","status":"resolved","file":{"entity":"files","id":"f1"},"resolved_by":null}`,
 			`{"id":"automatic","status":"resolved","file":{"entity":"files","id":"f1"},"resolution":"auto: provider recovered"}`,
 		),
-		"doc_tender_results":           jsonl(`{"id":"result","file_version":{"entity":"file_versions","withheld":true,"reason":"outside_scope"},"matter":{"entity":"matters","id":"missing-matter"}}`),
+		"doc_tender_results": jsonl(
+			`{"id":"result","file_version":{"entity":"file_versions","withheld":true,"reason":"outside_scope"},"matter":{"entity":"matters","id":"missing-matter"}}`,
+			`{"id":"unknown-category","file_version":{"entity":"file_versions","withheld":true,"reason":"outside_scope"},"category":{"entity":"doc_categories","id":"missing"}}`,
+			`{"id":"known-category","file_version":{"entity":"file_versions","withheld":true,"reason":"outside_scope"},"category":{"entity":"doc_categories","id":"report"}}`,
+		),
+		"doc_categories":               jsonl(`{"id":"report"}`),
 		"payment_plans":                jsonl(`{"id":"plan","matter":{"entity":"matters","id":"m2"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
 		"trust_replenishment_requests": jsonl(`{"id":"request","matter":{"entity":"matters","id":"m2"},"client":{"entity":"contacts","id":"c1"}}`),
 		"payments": jsonl(
@@ -2181,6 +2186,7 @@ func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
 		{"missing_dependency", "doc_tender_exceptions", "exception"},
 		{"missing_dependency", "doc_tender_exceptions", "no-actor"},
 		{"missing_dependency", "doc_tender_results", "result"},
+		{"missing_dependency", "doc_tender_results", "unknown-category"},
 		{"invalid_dependency", "payments", "plan-payment"},
 		{"invalid_dependency", "payments", "trust-payment"},
 	} {
@@ -2188,8 +2194,32 @@ func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
 			t.Fatalf("missing finding %+v: %+v", want, preview.Findings)
 		}
 	}
+	if hasFinding(preview, "missing_dependency", "doc_tender_results", "known-category") {
+		t.Fatalf("an existing category was reported missing: %+v", preview.Findings)
+	}
 	if hasFinding(preview, "missing_dependency", "doc_tender_exceptions", "automatic") {
 		t.Fatalf("an automatic resolution required a user: %+v", preview.Findings)
+	}
+}
+
+func TestTrustEvidenceCannotBeReusedOrPredateItsDeposit(t *testing.T) {
+	deposit := &decoded{entity: "trust_ledger", sourceID: "deposit", amount: "100", trustEffectiveDate: "2026-05-02"}
+	reversal := &decoded{entity: "trust_ledger", sourceID: "reversal", amount: "-100", trustReversal: true,
+		trustEffectiveDate: "2026-05-01", deps: []depRef{{"trust_ledger", "deposit"}}}
+	first := &decoded{entity: "payments", sourceID: "first", paymentStatus: "completed", trustEntryID: "deposit"}
+	second := &decoded{entity: "payments", sourceID: "second", paymentStatus: "completed", trustEntryID: "deposit"}
+	open := map[string]*decoded{recordKey("trust_ledger", "deposit"): deposit, recordKey("payments", "first"): first}
+	held := map[string]*decoded{recordKey("payments", "second"): second}
+	markDuplicateTrustPayments(open, held)
+	if !invalidRequiredRelationship(first, open, held) || !invalidRequiredRelationship(second, open, held) {
+		t.Fatal("shared trust deposit did not invalidate both payments")
+	}
+	if !invalidRequiredRelationship(reversal, open, held) {
+		t.Fatal("reversal before its deposit passed")
+	}
+	reversal.trustEffectiveDate = deposit.trustEffectiveDate
+	if invalidRequiredRelationship(reversal, open, held) {
+		t.Fatal("same-day reversal failed")
 	}
 }
 

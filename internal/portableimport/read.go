@@ -69,54 +69,56 @@ type parsedArchive struct {
 }
 
 type decoded struct {
-	entity               string
-	sourceID             string
-	projection           []byte
-	deps                 []depRef
-	brokenRef            bool
-	posting              string
-	postingReason        string
-	reconciliation       string
-	matterID             string
-	fileID               string
-	fileRefWithheld      bool
-	currentVersion       string
-	currentRefProvided   bool
-	versionNumber        *uint64
-	canonicalDoc         bool
-	quarantined          bool
-	paymentID            string
-	paymentRefWithheld   bool
-	allocationReversal   bool
-	invoiceID            string
-	invoiceWithheld      bool
-	accountID            string
-	clientID             string
-	reconciliationID     string
-	nextReconciliationID string
-	reconciliationSigned bool
-	trustKind            string
-	trustEntryID         string
-	reversalEntryID      string
-	trustReversalOf      string
-	trustEntryWithheld   bool
-	invoiceStatus        string
-	planDestination      string
-	paymentStatus        string
-	paymentDestination   string
-	paymentMethod        string
-	refundStatus         string
-	unappliedAmount      string
-	invalidUnapplied     bool
-	trustReversal        bool
-	duplicateReversal    bool
-	currency             string
-	amount               string
-	partial              bool
-	member               string
-	rendition            *renditionMember
-	holdCode             string
-	holdMessage          string
+	entity                string
+	sourceID              string
+	projection            []byte
+	deps                  []depRef
+	brokenRef             bool
+	posting               string
+	postingReason         string
+	reconciliation        string
+	matterID              string
+	fileID                string
+	fileRefWithheld       bool
+	currentVersion        string
+	currentRefProvided    bool
+	versionNumber         *uint64
+	canonicalDoc          bool
+	quarantined           bool
+	paymentID             string
+	paymentRefWithheld    bool
+	allocationReversal    bool
+	invoiceID             string
+	invoiceWithheld       bool
+	accountID             string
+	clientID              string
+	reconciliationID      string
+	nextReconciliationID  string
+	reconciliationSigned  bool
+	trustKind             string
+	trustEntryID          string
+	duplicateTrustPayment bool
+	trustEffectiveDate    string
+	reversalEntryID       string
+	trustReversalOf       string
+	trustEntryWithheld    bool
+	invoiceStatus         string
+	planDestination       string
+	paymentStatus         string
+	paymentDestination    string
+	paymentMethod         string
+	refundStatus          string
+	unappliedAmount       string
+	invalidUnapplied      bool
+	trustReversal         bool
+	duplicateReversal     bool
+	currency              string
+	amount                string
+	partial               bool
+	member                string
+	rendition             *renditionMember
+	holdCode              string
+	holdMessage           string
 }
 
 type renditionMember struct {
@@ -175,7 +177,7 @@ func inspectHeldEntity(entity string) bool {
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "user_profiles", "practice_areas", "counties", "referral_sources", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
-		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
+		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_categories", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
 		return true
 	default:
 		return false
@@ -281,6 +283,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	parsed.holdInconsistentDocumentVersions()
 	markDuplicateReversals(parsed.open, parsed.held)
+	markDuplicateTrustPayments(parsed.open, parsed.held)
 	parsed.requireOperatingPlanInvoices()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
@@ -755,7 +758,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		}
 		// Recovered financial values also stay resident even without a projection.
 		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) +
-			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
+			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustEffectiveDate) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
 		if err := p.addProjection(lim, financialBytes); err != nil {
 			return err
 		}
@@ -870,6 +873,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["file_version"] = "file_versions"
 	case "doc_tender_results":
 		required["file_version"] = "file_versions"
+		// Older results can carry the category name as plain text.
+		var category string
+		if raw := fields["category"]; presentDocumentRef(raw) && json.Unmarshal(raw, &category) != nil {
+			required["category"] = "doc_categories"
+		}
 		for name, entity := range map[string]string{"file": "files", "matter": "matters", "suggested_matter": "matters", "markdown_rendition": "file_renditions"} {
 			if presentDocumentRef(fields[name]) {
 				required[name] = entity
@@ -1147,6 +1155,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		_ = json.Unmarshal(fields["kind"], &kind)
 		row.trustKind = kind
 		row.trustReversal = kind == "reversal"
+		var effectiveDate string
+		if json.Unmarshal(fields["effective_date"], &effectiveDate) == nil && validDate(effectiveDate) {
+			row.trustEffectiveDate = effectiveDate
+		}
 		if row.trustReversal || presentDocumentRef(fields["reversal_of"]) {
 			required["reversal_of"] = "trust_ledger"
 		}
@@ -1660,6 +1672,24 @@ func markDuplicateReversals(groups ...map[string]*decoded) {
 	}
 }
 
+func markDuplicateTrustPayments(groups ...map[string]*decoded) {
+	first := make(map[string]*decoded)
+	for _, group := range groups {
+		for _, payment := range group {
+			if payment.entity != "payments" || payment.trustEntryID == "" ||
+				(payment.paymentStatus != "completed" && payment.paymentStatus != "reversed") {
+				continue
+			}
+			if other := first[payment.trustEntryID]; other != nil {
+				other.duplicateTrustPayment = true
+				payment.duplicateTrustPayment = true
+			} else {
+				first[payment.trustEntryID] = payment
+			}
+		}
+	}
+}
+
 func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) bool {
 	if row.entity == "file_renditions" {
 		return row.rendition != nil && row.rendition.Duplicate
@@ -1681,6 +1711,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				target = held[key]
 			}
 			if target != nil && (target.trustReversal ||
+				(row.trustEffectiveDate != "" && target.trustEffectiveDate != "" && row.trustEffectiveDate < target.trustEffectiveDate) ||
 				conflictingKnownIDs(row.accountID, target.accountID) ||
 				conflictingKnownIDs(row.clientID, target.clientID) ||
 				conflictingKnownIDs(row.matterID, target.matterID) ||
@@ -1715,6 +1746,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return false
 	}
 	if row.entity == "payments" {
+		if row.duplicateTrustPayment {
+			return true
+		}
 		for _, dep := range row.deps {
 			switch dep.entity {
 			case "payment_plans", "trust_replenishment_requests":
