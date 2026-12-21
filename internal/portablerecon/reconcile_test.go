@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -637,6 +638,22 @@ func reverseEffects(req Request) Request {
 	}
 	req.Effects = effects
 	return req
+}
+
+func TestCountedTrustTotalUsesFullSourceIdentity(t *testing.T) {
+	bucket := &target{}
+	first := row{system: "source", dataset: "alpha", sourceID: "first", trust: true, placed: true, bucket: bucket, amountOK: true, amount: math.MaxInt64}
+	debit := first
+	debit.sourceID, debit.amount = "shared", -1
+	credit := debit
+	credit.dataset, credit.amount = "beta", 1
+	for _, effects := range [][]*row{{&first, &debit, &credit}, {&first, &credit, &debit}} {
+		var rep report
+		total, ok, _ := sumCounted(effects, bucket, &rep)
+		if !ok || total != math.MaxInt64 {
+			t.Fatalf("got total %v, ok %t, report %+v", total, ok, rep)
+		}
+	}
 }
 
 func TestSameIDDifferentDatasets(t *testing.T) {
