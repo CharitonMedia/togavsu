@@ -166,6 +166,11 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 	// back the purge, lock and audit together, as in lib/no-go.ts.
 	ctx, done := s.unit(ctx)
 	err = func() error {
+		// Refund and delivery may have overlapped an ordinary matter edit.
+		m, err := s.db.Matter(ctx, matter)
+		if err != nil {
+			return err
+		}
 		m.IntakeDOB, m.OpposingParty, m.SituationBrief = nil, nil, nil
 		m.IntakeFlags = []string{}
 		m.Status = StatusConflictNoGo

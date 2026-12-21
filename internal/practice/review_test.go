@@ -106,8 +106,15 @@ func TestClientSeesOnlySharedMatterItems(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.GetMatter(ctx, client, matter.ID); err != nil {
+	clientView, err := svc.GetMatter(ctx, client, matter.ID)
+	if err != nil || clientView.Matter.ID != matter.ID {
 		t.Fatal("client should read their matter", err)
+	}
+	if len(clientView.Parties) != 0 || len(clientView.CustomFields) != 0 || clientView.Close != nil {
+		t.Fatalf("client service view included private matter details: %+v", clientView)
+	}
+	if _, err := svc.ExportMattersCSV(ctx, client); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("client service call could export matters: %v", err)
 	}
 	staffMatters, err := svc.NeedsCaseNumber(ctx, staff)
 	if err != nil || len(staffMatters) != 1 || staffMatters[0].ID != matter.ID {

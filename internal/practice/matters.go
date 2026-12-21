@@ -106,8 +106,7 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 		if err := local.gateMatterShared(ctx, p, id, domain.ActionRead, policy.client[id]); err != nil {
 			return MatterView{}, err
 		}
-		view := views[id]
-		return s.matterViewWithParties(ctx, p, view.Matter, view.Parties)
+		return clientMatterView(views[id].Matter), nil
 	}
 	if err := s.gateMatter(ctx, p, id, domain.ActionRead); err != nil {
 		return MatterView{}, err
@@ -116,7 +115,18 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 	if err != nil {
 		return MatterView{}, missing(err, "matter")
 	}
+	if ClientOnly(p) {
+		return clientMatterView(row), nil
+	}
 	return s.matterView(ctx, p, row)
+}
+
+func clientMatterView(row domain.Matter) MatterView {
+	return MatterView{Matter: domain.Matter{
+		Meta: domain.Meta{ID: row.ID}, Number: row.Number, Name: row.Name, Status: row.Status,
+		PracticeAreaID: row.PracticeAreaID, OpenedOn: row.OpenedOn, ClosedOn: row.ClosedOn,
+		ResponsibleAttorneyID: row.ResponsibleAttorneyID,
+	}}
 }
 
 func (s *Service) committedClientMatterViews(ctx context.Context, p domain.Principal, id domain.ID) (map[domain.ID]MatterView, *batchView, error) {
@@ -218,12 +228,10 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 			return out, true, nil
 		}
 		view := MatterView{Matter: row}
-		if !q.Bare {
-			if policy != nil {
-				view, err = s.matterViewWithParties(ctx, p, row, committed[row.ID].Parties)
-			} else {
-				view, err = s.matterView(ctx, p, row)
-			}
+		if ClientOnly(p) {
+			view = clientMatterView(row)
+		} else if !q.Bare {
+			view, err = s.matterView(ctx, p, row)
 			if err != nil {
 				return nil, false, err
 			}

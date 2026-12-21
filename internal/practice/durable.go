@@ -787,7 +787,7 @@ func (d *Durable) reserveNoGo(ctx context.Context) (func(), error) {
 	}
 	d.wmu.Lock()
 	defer d.wmu.Unlock()
-	if d.mixedCustomBatch != nil || len(d.pending) != 0 {
+	if d.mixedCustomBatch != nil || len(d.pending) != 0 || d.noGoInFlight != int(0) {
 		return nil, pendingWriteConflict()
 	}
 	d.noGoInFlight++
@@ -1062,7 +1062,8 @@ func lockJoinedPracticeCommit(ctx context.Context, tx audit.Querier, xid string)
 // recoverCommit takes a fresh snapshot after the relevant transaction resolves.
 // The caller holds the in-process mutation lock.
 func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit, finishedXID string) error {
-	recovery := audit.Detach(context.WithoutCancel(ctx))
+	recovery, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), time.Minute)
+	defer cancel()
 	return d.withResolvedPracticeCommit(recovery, false, func(ctx context.Context, tx audit.Querier) error {
 		if finishedXID != "" {
 			if err := lockJoinedPracticeCommit(ctx, tx, finishedXID); err != nil {
