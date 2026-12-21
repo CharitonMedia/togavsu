@@ -75,14 +75,10 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		matter, linked := mappings[document.CaseID]
+		matter := mappings[document.CaseID]
 		if matter.IsZero() {
 			result.FilesSkipped++
-			reason := "No matter is linked to this MyCase ID."
-			if linked {
-				reason = "The linked matter needs review before this file can be added."
-			}
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: reason})
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "No matter is linked to this MyCase ID."})
 			continue
 		}
 		name := path.Base(document.RelativePath)
@@ -95,7 +91,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			return result, err
 		}
 		var authorizationErr error
-		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, files.PortableOriginal{
+		original := files.PortableOriginal{
 			Name: name, MatterID: matter, MediaType: media, Size: int64(len(document.Body)), SHA256: myCaseDigest(document.Body),
 			InstallationID: install, SourceSystem: "mycase", DatasetID: fileDataset,
 			SourceFileID: "doc-" + id, SourceVersionID: "ver-" + id, ArchiveSHA256: archiveDigest, MyCaseBundle: true,
@@ -103,7 +99,15 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 				authorizationErr = app.lockImportAdministrator(ctx, p)
 				return authorizationErr
 			},
-		}, bytes.NewReader(document.Body))
+		}
+		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, original, bytes.NewReader(document.Body))
+		if authorizationErr == nil && errors.Is(err, files.ErrPortableSourceBytesChanged) {
+			// A later export can contain different bytes at the same path.
+			// Save that original separately and leave the first file intact.
+			copyID := myCaseDigest([]byte(id + "\x00" + original.SHA256 + "\x00" + string(matter)))
+			original.SourceFileID, original.SourceVersionID = "doc-"+copyID, "ver-"+copyID
+			saved, err = app.docs.Files.ImportPortableOriginal(ctx, p, original, bytes.NewReader(document.Body))
+		}
 		if authorizationErr != nil {
 			return result, authorizationErr
 		}
@@ -172,34 +176,15 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			return err
 		}
 		byName := make(map[string]domain.ID)
-		areaNames := make(map[domain.ID]string, len(areas))
 		ambiguous := make(map[string]bool)
 		for _, area := range areas {
-			areaNames[area.ID] = area.Name
 			if area.Active {
 				ambiguous[area.Name] = !byName[area.Name].IsZero()
 				byName[area.Name] = area.ID
 			}
 		}
 		for _, c := range cases {
-			if id := mappings[c.ID]; !id.IsZero() {
-				view, err := service.GetMatter(ctx, p, id)
-				if err != nil {
-					return err
-				}
-				if c.Title != "" && !strings.EqualFold(strings.TrimSpace(c.Title), view.Matter.Name) ||
-					c.PracticeArea != "" && !strings.EqualFold(c.PracticeArea, areaNames[view.Matter.PracticeAreaID]) {
-					mappings[c.ID] = domain.ID("")
-					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case name or practice area differs from the linked matter. Verify the destination and upload these files manually if needed."})
-					continue
-				}
-				billing, billingKnown := myCaseBillingType(c.BillingType)
-				if c.BillingType != nil && billingKnown && billing != view.Matter.BillingType ||
-					c.Closed && view.Matter.Status != practice.StatusClosed {
-					mappings[c.ID] = domain.ID("")
-					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The source billing type or closed status differs from the linked matter. Verify the destination before filing these documents."})
-					continue
-				}
+			if !mappings[c.ID].IsZero() {
 				result.MattersReused++
 				continue
 			}

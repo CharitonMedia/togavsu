@@ -62,13 +62,14 @@ func TestDirectMyCaseImportFilesIntoMatchingMatter(t *testing.T) {
 		}
 	}
 
-	// Conflicting source metadata must be reviewed before filing more originals.
+	// Updated case metadata does not prevent copying files to the saved matter.
 	changed := postMyCaseBundle(t, d, dataset, [][2]string{
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Case Closed,Open Date,Closed Date\n7001,Renamed Case,Unknown Area,TRUE,bad date,also bad\n"},
 		{"7001/Third.txt", "filed using the saved case ID"},
+		{"7001/Correspondence/Letter.txt", "another original at the same path"},
 	})
-	if changed.code != http.StatusOK || !strings.Contains(changed.body, "Documents filed: 0.") || !strings.Contains(changed.body, "differs from the linked matter") ||
-		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 4 {
+	if changed.code != http.StatusOK || !strings.Contains(changed.body, "Existing matters reused: 1. Documents filed: 2.") ||
+		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 6 {
 		t.Fatalf("matching ID with different metadata: %d %s %s", changed.code, changed.loc, changed.body)
 	}
 	var name, state string
