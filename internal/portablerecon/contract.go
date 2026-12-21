@@ -292,6 +292,11 @@ func consumeObject(dec *json.Decoder) error {
 		if !ok {
 			return errors.New("invalid JSON field name")
 		}
+		// Request fields use lowercase ASCII. Check the spelling before Go's
+		// decoder can match a noncanonical name to a struct field.
+		if !canonicalFieldName(key) {
+			return fmt.Errorf("invalid JSON field name %q", key)
+		}
 		if seen[key] {
 			return fmt.Errorf("duplicate JSON field %s", key)
 		}
@@ -308,6 +313,18 @@ func consumeObject(dec *json.Decoder) error {
 		return errors.New("JSON object did not close")
 	}
 	return nil
+}
+
+func canonicalFieldName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, char := range name {
+		if (char < 'a' || char > 'z') && (char < '0' || char > '9') && char != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func consumeArray(dec *json.Decoder) error {

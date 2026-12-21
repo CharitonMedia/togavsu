@@ -1080,6 +1080,23 @@ func TestDecodeContract(t *testing.T) {
 	if _, err := DecodeRequest(strings.NewReader(dup)); err == nil {
 		t.Fatal("duplicate field was accepted")
 	}
+	for _, tc := range []struct {
+		name, canonical, alternate string
+	}{
+		{"request", `"completeness":`, `"Completeness":`},
+		{"nested amount", `"amount_minor":`, `"Amount_Minor":`},
+		{"Unicode case folding", `"source_id":`, `"\u017fource_id":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			altered := strings.Replace(body, tc.canonical, tc.alternate, 1)
+			if altered == body {
+				t.Fatal("fixture does not contain the field")
+			}
+			if _, err := DecodeRequest(strings.NewReader(altered)); err == nil {
+				t.Fatal("noncanonical field name was accepted")
+			}
+		})
+	}
 	res := run(t, load(t, "match.json"))
 	encoded, err := json.Marshal(res)
 	if err != nil {
