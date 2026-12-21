@@ -58,6 +58,47 @@ func TestNoGoPersistsRefundOutcomeAfterRequestCancellation(t *testing.T) {
 	}
 }
 
+func TestAnotherAttorneyCanRetryNoGoAfterAuditConfirmsRollback(t *testing.T) {
+	ctx := context.Background()
+	f := newContactFixture(t)
+	contact, err := f.svc.CreateContact(ctx, f.admin, ContactInput{Kind: KindPerson, FullName: "Synthetic client"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddEmail(ctx, f.admin, contact.ID, "home", "synthetic@example.test", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddParty(ctx, f.admin, f.matter.ID, PartyInput{ContactID: contact.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	hitID, reviewID, auditID := tid(51), tid(52), tid(53)
+	original := domain.ConflictReview{Meta: domain.Meta{ID: reviewID}, MatterID: f.matter.ID, DecidedBy: tid(54), Reason: "Original reason"}
+	if err := f.db.InsertReview(ctx, original); err != nil {
+		t.Fatal(err)
+	}
+	hit := Hit{ID: hitID, Decision: DecisionNoGo, ReviewID: reviewID, Reason: original.Reason,
+		NoGo: &NoGoResult{OutcomeUnknown: true, AuditRecordID: auditID}}
+	if err := f.db.AppendRun(ctx, ConflictRun{ID: tid(50), MatterID: f.matter.ID, Hits: []Hit{hit}}); err != nil {
+		t.Fatal(err)
+	}
+	sent := false
+	f.svc.SetNoGo(NoGoDeps{
+		AuditRecords: func(context.Context, domain.ID) ([]NoGoAuditRecord, error) { return nil, nil },
+		Payment:      func(context.Context, domain.ID) (*NoGoPayment, error) { return nil, nil },
+		SendEmail:    func(context.Context, string, string, string) error { sent = true; return nil },
+		LockPortal:   func(context.Context, domain.ID) (bool, error) { return false, nil },
+		SealAudit:    func(context.Context, domain.Meta, NoGoAudit) error { return nil },
+	})
+	result, err := f.svc.DecideConflict(ctx, f.attorney, hitID, DecisionNoGo, "Replacement reason")
+	if err != nil || result.NoGo == nil || !result.NoGo.Success || !sent {
+		t.Fatalf("replacement decision was not completed: %+v, %v", result.NoGo, err)
+	}
+	review, ok := f.db.ConflictReview(result.ReviewID)
+	if !ok || review.DecidedBy != f.attorney.UserID || review.Reason != "Replacement reason" {
+		t.Fatalf("unexpected replacement review: %+v", review)
+	}
+}
+
 func TestNoGoUsesEarliestReviewOrMatterCreation(t *testing.T) {
 	ctx := context.Background()
 	mem := NewMemory()

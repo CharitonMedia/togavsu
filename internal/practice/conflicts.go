@@ -233,13 +233,10 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				defer release()
 			}
 			_, prior, found := s.db.FindHit(hitID)
-			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && (prior.NoGo.Success || prior.NoGo.OutcomeUnknown) {
-				review, ok := s.db.ConflictReview(prior.ReviewID)
-				if !ok || review.DecidedBy != actorID(p) || review.Reason != strings.TrimSpace(reason) {
-					return Hit{}, domain.Conflict("The recorded No-Go has a different decision maker or reason.")
-				}
-			}
 			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.Success {
+				if err := s.checkNoGoReplay(p, prior, reason); err != nil {
+					return Hit{}, err
+				}
 				payment, err := s.noGo.Payment(ctx, run.MatterID)
 				if err != nil {
 					return Hit{}, err
@@ -249,7 +246,7 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				}
 			}
 			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.OutcomeUnknown {
-				if s.noGo.AuditRecords == nil {
+				if s.noGo.AuditRecords == nil || prior.NoGo.AuditRecordID.IsZero() {
 					return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
 				}
 				verifyCtx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
@@ -259,8 +256,12 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 					return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
 				}
 				for _, record := range records {
-					if record.ID != prior.NoGo.AuditRecordID || record.SealedAt == nil {
+					if record.ID != prior.NoGo.AuditRecordID {
 						continue
+					}
+					if record.SealedAt == nil {
+						cancel()
+						return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
 					}
 					result := *prior.NoGo
 					result.OutcomeUnknown, result.Success = false, true
@@ -268,7 +269,13 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 					prior.NoGo = &result
 					err := s.db.SaveHit(verifyCtx, prior)
 					cancel()
-					return s.redactHit(ctx, p, prior), err
+					if err != nil {
+						return Hit{}, err
+					}
+					if err := s.checkNoGoReplay(p, prior, reason); err != nil {
+						return Hit{}, err
+					}
+					return s.redactHit(ctx, p, prior), nil
 				}
 				cancel()
 			}
@@ -328,6 +335,14 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 		}
 	}
 	return hit, err
+}
+
+func (s *Service) checkNoGoReplay(p domain.Principal, hit Hit, reason string) error {
+	review, ok := s.db.ConflictReview(hit.ReviewID)
+	if !ok || review.DecidedBy != actorID(p) || review.Reason != strings.TrimSpace(reason) {
+		return domain.Conflict("The recorded No-Go has a different decision maker or reason.")
+	}
+	return nil
 }
 
 func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (_ Hit, err error) {
