@@ -48,6 +48,7 @@ var NotificationKinds = []struct{ Kind, Label string }{
 	{"court_calendar", "Court dates to review"},
 	{"replenishment", "Replenishment requests"},
 	{"matter_assignment", "Matter assignment"},
+	{domain.PasuTaskNoticeKind, "Pasu tasks"},
 	{"update_failure", "Update failures"},
 	{"module_alert", "Module alerts"}, {"module_egress_denied", "Blocked module connections"},
 }
@@ -460,7 +461,7 @@ func NotifyRows(stored string) []NotifyRow {
 		out = append(out, NotifyRow{
 			Kind: k.Kind, Label: k.Label,
 			InApp: contains(f.InApp, k.Kind), Email: contains(f.Email, k.Kind),
-			EmailRequired: contains(f.EmailLocked, k.Kind),
+			EmailRequired: k.Kind != domain.PasuTaskNoticeKind && contains(f.EmailLocked, k.Kind),
 		})
 	}
 	return out
@@ -497,7 +498,7 @@ func ParseNotificationsForm(form url.Values) (string, error) {
 		if form.Get(k.Kind+".in_app") == "on" {
 			f.InApp = append(f.InApp, k.Kind)
 		}
-		if k.Kind == "trust_flag" || form.Get(k.Kind+".email") == "on" {
+		if k.Kind == "trust_flag" || (k.Kind != domain.PasuTaskNoticeKind && form.Get(k.Kind+".email") == "on") {
 			f.Email = append(f.Email, k.Kind)
 		}
 	}

@@ -112004,6 +112004,7 @@
           "deadline_reminder",
           "replenishment",
           "matter_assignment",
+          "pasu_task",
           "update_failure",
           "module_alert",
           "module_egress_denied"

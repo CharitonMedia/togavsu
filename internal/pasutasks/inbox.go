@@ -148,7 +148,13 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 		if err := s.record(ctx, p, "pasu_inbox", item.ID, "sent", "", "true"); err != nil {
 			return err
 		}
-		return s.event(ctx, p, domain.PasuInboxEventRecord, item.ID, t.MatterID, domain.PasuInboxEventAction, "Pasu task handed off")
+		if err := s.event(ctx, p, domain.PasuInboxEventRecord, item.ID, t.MatterID, domain.PasuInboxEventAction, "Pasu task handed off"); err != nil {
+			return err
+		}
+		if s.Notify != nil && recipient != p.UserID {
+			return s.Notify(ctx, Notice{Recipient: recipient, TaskID: taskID, ReceiptID: item.ID})
+		}
+		return nil
 	})
 	if err != nil {
 		return InboxItem{}, false, err
@@ -242,4 +248,24 @@ func (s *Service) CanReplayInbox(ctx context.Context, p domain.Principal, saved 
 	}
 	_, err = s.accessibleTask(ctx, p, saved.TaskID, inboxWrite)
 	return err
+}
+
+// Delegate forwards an owned handoff to another active staff recipient. The
+// original receipt stays intact and the canonical task is never duplicated.
+func (s *Service) Delegate(ctx context.Context, p domain.Principal, raw, to domain.ID, key string) (InboxItem, bool, error) {
+	if err := authorize(p, inboxWrite); err != nil {
+		return InboxItem{}, false, err
+	}
+	id, err := idFor("inbox_id", raw)
+	if err != nil {
+		return InboxItem{}, false, domain.NotFound("inbox item")
+	}
+	var task domain.ID
+	if err := s.q(ctx).QueryRowContext(ctx, `SELECT task_id FROM pasu_inbox WHERE id=$1 AND recipient_id=$2`,
+		id, p.UserID).Scan(&task); errors.Is(err, sql.ErrNoRows) {
+		return InboxItem{}, false, domain.NotFound("inbox item")
+	} else if err != nil {
+		return InboxItem{}, false, err
+	}
+	return s.Send(ctx, p, Handoff{TaskID: task, RecipientID: to, RequestKey: key})
 }

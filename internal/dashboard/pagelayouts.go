@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -28,6 +29,42 @@ const (
 )
 
 type pageDef struct{ pagelayout.Page }
+
+func (d pageDef) allowsRole(role domain.Role) bool {
+	return (!d.Admin || role == domain.RoleAdmin) &&
+		(len(d.Roles) == 0 || slices.Contains(d.Roles, role))
+}
+
+func (d pageDef) allowsViewer(p domain.Principal) bool {
+	if d.Admin && !p.HasRole(domain.RoleAdmin) {
+		return false
+	}
+	// Opt-in core pages belong to people, not module or job principals. A
+	// delegated staff role alone must not make a private core page discoverable.
+	if len(d.Roles) != 0 && !pagelayout.IsModulePage(d.ID) &&
+		(p.UserID.IsZero() || p.ModuleID != "" || (p.Source != domain.SourceUI && p.Source != domain.SourceAPIToken)) {
+		return false
+	}
+	for _, role := range d.Roles {
+		if p.HasRole(role) {
+			return true
+		}
+	}
+	return len(d.Roles) == 0
+}
+
+func (d pageDef) startingRole(p domain.Principal) domain.Role {
+	for _, role := range allStaff {
+		if d.allowsRole(role) && p.HasRole(role) {
+			return role
+		}
+	}
+	return domain.RoleClient
+}
+
+func panelPreferences(w LayoutWidget) pagelayout.PanelPreferences {
+	return pagelayout.PanelPreferences{Width: w.W, Height: w.H, Filters: maps.Clone(w.Filters)}
+}
 
 // has reports a panel the page declares. The matter page also accepts a module panel,
 // because installed modules add those per request. Every other page, including a module
@@ -99,7 +136,15 @@ func (s *Service) RegisterPage(pg pagelayout.Page) error {
 	if !pagelayout.ValidPageID(pg.ID) || pg.ID == HomePage {
 		return domain.Invalid("page", "page id must be a slug other than home")
 	}
-	core := pagelayout.Page{ID: pg.ID, Title: pg.Title, Tabs: pg.Tabs, Admin: pg.Admin}
+	var roles []domain.Role
+	for _, role := range pg.Roles {
+		if !slices.Contains(allStaff, role) || (pg.Admin && role != domain.RoleAdmin) || slices.Contains(roles, role) {
+			return domain.Invalid("roles", "layout roles must be unique permitted staff roles")
+		}
+		roles = append(roles, role)
+	}
+	core := pagelayout.Page{ID: pg.ID, Title: pg.Title, Tabs: slices.Clone(pg.Tabs), Admin: pg.Admin,
+		Roles: roles, ValidatePanel: pg.ValidatePanel}
 	for _, p := range pg.Panels {
 		if p.Module == "" && !pagelayout.IsModulePanel(p.ID) {
 			core.Panels = append(core.Panels, p)
@@ -117,7 +162,9 @@ func (s *Service) Pages() []pagelayout.Page {
 	defer s.pages.mu.RUnlock()
 	var out []pagelayout.Page
 	for _, d := range s.pages.pages {
-		out = append(out, d.Page)
+		pg := d.Page
+		pg.Tabs, pg.Panels, pg.Roles = slices.Clone(pg.Tabs), slices.Clone(pg.Panels), slices.Clone(pg.Roles)
+		out = append(out, pg)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -128,7 +175,7 @@ func (s *Service) Pages() []pagelayout.Page {
 func (s *Service) PagesFor(p domain.Principal) []pagelayout.Page {
 	var out []pagelayout.Page
 	for _, pg := range s.Pages() {
-		if !pg.Admin || p.HasRole(domain.RoleAdmin) {
+		if (pageDef{pg}).allowsViewer(p) {
 			out = append(out, pg)
 		}
 	}
@@ -180,10 +227,12 @@ func layoutPages(pages []pagelayout.Page) []LayoutPage {
 // included) as p's working layout of the page has them. Panels the layout does not
 // name, such as one a module added since, take their declared place after the rest.
 func (s *Service) Arrange(ctx context.Context, p domain.Principal, pg pagelayout.Page) ([]pagelayout.Placed, error) {
-	if _, ok := s.pages.get(pg.ID); !ok {
+	def, ok := s.pages.get(pg.ID)
+	if !ok {
 		if err := s.RegisterPage(pg); err != nil {
 			return nil, err
 		}
+		def, _ = s.pages.get(pg.ID)
 	}
 	ws, err := s.WorkingOn(ctx, p, pg.ID)
 	if err != nil {
@@ -200,8 +249,14 @@ func (s *Service) Arrange(ctx context.Context, p domain.Principal, pg pagelayout
 	rows := make([]row, 0, len(pg.Panels))
 	for i, panel := range pg.Panels {
 		r := row{Placed: pagelayout.Placed{Panel: panel}, y: unplaced + i, i: i}
-		if w, ok := saved[panel.ID]; ok {
+		w, ok := saved[panel.ID]
+		if ok {
 			r.Side, r.Hidden, r.y = isSide(w), w.Hidden, w.Y
+		} else {
+			w = place(panel.ID, panel.Side, panel.Hidden, r.y)
+		}
+		if def.ValidatePanel != nil {
+			r.PanelPreferences = panelPreferences(w)
 		}
 		rows = append(rows, r)
 	}
@@ -325,6 +380,12 @@ func (s *Service) movePanelLocked(ctx context.Context, p domain.Principal, page,
 				}
 			}
 			ws[at] = place(panel, side, cur.Hidden, last+1)
+			if def.ValidatePanel != nil {
+				// Keep presentation preferences; only narrow to the destination's
+				// width when the old panel cannot fit there.
+				ws[at].W = min(ws[at].W, cur.W)
+				ws[at].H, ws[at].Filters = cur.H, cur.Filters
+			}
 		}
 	case PanelUp, PanelDown:
 		tab := def.tabOf(panel)
@@ -367,6 +428,43 @@ func (s *Service) movePanelLocked(ctx context.Context, p domain.Principal, page,
 			_, err := s.PutWorkingOn(ctx, p, page, ws)
 			return err
 		})
+}
+
+// CustomizePanel saves only one panel's width, height and presentation filters,
+// leaving its place, visibility, and other panels alone. The current viewer owns
+// the working arrangement; there is no subject parameter to change another user's.
+func (s *Service) CustomizePanel(ctx context.Context, p domain.Principal, page, panel string, prefs pagelayout.PanelPreferences) error {
+	if err := s.pageOK(p, page); err != nil {
+		return err
+	}
+	def, ok := s.pages.get(page)
+	if !ok || def.ValidatePanel == nil || !def.has(panel) {
+		return domain.NotFound("panel")
+	}
+	return s.withLayoutLock(ctx, func(ctx context.Context) error {
+		ws, err := s.WorkingOn(ctx, p, page)
+		if err != nil {
+			return err
+		}
+		at := slices.IndexFunc(ws, func(w LayoutWidget) bool { return w.WidgetID == panel })
+		if at < 0 {
+			for i, w := range def.standard() {
+				if w.WidgetID == panel {
+					w.Y = unplaced + i
+					at = len(ws)
+					ws = append(ws, w)
+					break
+				}
+			}
+		}
+		if at < 0 {
+			return domain.NotFound("panel")
+		}
+		ws = cloneWidgets(ws)
+		ws[at].W, ws[at].H, ws[at].Filters = prefs.Width, prefs.Height, maps.Clone(prefs.Filters)
+		_, err = s.PutWorkingOn(ctx, p, page, ws)
+		return err
+	})
 }
 
 // --- The setup bar a page draws (pagelayout.Layouts) ---
@@ -423,12 +521,11 @@ func (h *Handler) bar(r *http.Request, p domain.Principal, page, back string) (l
 	if page == HomePage {
 		b.Base, b.Noun, b.Home = "/home", "layout", true
 	} else if b.Editing && p.HasRole(domain.RoleAdmin) {
-		roles := allStaff
-		if def, _ := h.Svc.pages.get(page); def.Admin {
-			roles = []domain.Role{domain.RoleAdmin}
-		}
-		for _, role := range roles {
-			b.RoleTargets = append(b.RoleTargets, roleTarget{Role: string(role), Label: capitalize(string(role))})
+		def, _ := h.Svc.pages.get(page)
+		for _, role := range allStaff {
+			if def.allowsRole(role) {
+				b.RoleTargets = append(b.RoleTargets, roleTarget{Role: string(role), Label: capitalize(string(role))})
+			}
 		}
 	}
 	if h.CSRF != nil {
@@ -444,15 +541,22 @@ func sameArrangement(a, b []LayoutWidget) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	key := func(ws []LayoutWidget) []string {
-		out := make([]string, len(ws))
-		for i, w := range ws {
-			out[i] = fmt.Sprintf("%s|%d|%d|%d|%d|%t", w.WidgetID, w.X, w.Y, w.W, w.H, w.Hidden)
-		}
-		sort.Strings(out)
-		return out
+	byID := make(map[string]LayoutWidget, len(b))
+	for _, w := range b {
+		byID[w.WidgetID] = w
 	}
-	return slices.Equal(key(a), key(b))
+	if len(byID) != len(b) {
+		return false
+	}
+	for _, w := range a {
+		other, ok := byID[w.WidgetID]
+		if !ok || w.X != other.X || w.Y != other.Y || w.W != other.W || w.H != other.H ||
+			w.Hidden != other.Hidden || !maps.Equal(w.Filters, other.Filters) {
+			return false
+		}
+		delete(byID, w.WidgetID)
+	}
+	return true
 }
 
 // Current is the name of the setup the page shows now, or "" for unsaved changes.

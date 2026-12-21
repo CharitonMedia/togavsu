@@ -1,6 +1,6 @@
 # PASU-04: Firm board, personal boards and inbox
 
-Status: planning draft; implementation pending.
+Status: native implementation on the existing staged branch; exact hosted verification and independent review required.
 
 Target: build/pasu in Togavsu core.
 
@@ -19,5 +19,36 @@ Two synthetic staff accounts can hand off, accept, reassign and view the same ta
 
 Two staff accounts independently customize/persist/reset layouts and defaults, including column/filter/panel changes and switching presets; the shared task ID/status stays canonical, peers' layouts stay unchanged. Test sidebar near top, enabled tabs with all switch combinations, accessible responsive UI and admin viewing.
 
+## Implementation
+
+Pasu uses the main shell and the shared layout registry; it creates no separate
+record store, user identity, migration or React bundle. Firm and personal rows
+use the canonical task service, and filters are applied before cursor pagination.
+Moving a card or accepting an Inbox item works with the existing task version.
+Admin inspection is bounded to the selected board or receipt owner's view; it
+does not switch credentials, mutate another person's layout, or allow acceptance
+as another user. Fresh assignment and handoff notices are in-app only, addressed
+to the appropriate active user, committed in the same transaction, and never
+reissued on request replay, a no-op assignment, or a failed write. Viewing Inbox
+does not acknowledge a task; accepting does. Opening its notice acknowledges only
+the notice through the shell's existing notification controls.
+
+The layout engine keeps independent working setups, named presets, user and role
+defaults, panel order/dimensions, bounded presentation filters, and column names
+and order. Layout saves do not grant record authority or alter canonical state.
+When a surface is turned off, its page panels and tabs disappear without deleting
+saved preferences. Conventional staff task access stays independent. Bots and
+Chat each honor their own switch, but no runtime worker, model call, or chat
+history is introduced by this stage.
+
 ## Validation
-No implementation or tests have been performed. Before ready for review, provide actual test commands and results, failure paths, UI QC where applicable, exact revision, simplification/debt review and pending checks. Do not merge a planning-only draft as completed functionality.
+
+Mounted fixtures are named TestPGPasuWorkspaceSwitchesAndRoles and
+TestPGPasuWorkspaceHandoffLayoutAndNotifications. They use synthetic staff and
+cover all eight combinations, native nav and route authorization, independent
+preset application, no foreign preference mutation, versioned actions, recipient
+scope and idempotent notices. The hosted image cases also run
+TestPasuWorkspaceBrowser and retain desktop/mobile screenshots and pasu-qc.json;
+the touch test proves the actual pointer hit target stays above fixed navigation
+before submitting. No product checks were run on a user's machine. Exact hosted
+execution and independent review are required before readiness.

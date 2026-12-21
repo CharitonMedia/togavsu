@@ -244,7 +244,7 @@ func (s *Service) writeMySettings(ctx context.Context, p domain.Principal, in Me
 // NotificationKinds are the core kinds in the grid, in display order.
 var NotificationKinds = []struct{ Kind, Label string }{
 	{"trust_flag", "Trust flags"}, {"deadline_reminder", "Deadline reminders"}, {"court_calendar", "Court dates to review"}, {"replenishment", "Replenishment requests"},
-	{"matter_assignment", "Matter assignment"}, {"update_failure", "Update failures"}, {"module_alert", "Module alerts"}, {"module_egress_denied", "Blocked module connections"},
+	{"matter_assignment", "Matter assignment"}, {domain.PasuTaskNoticeKind, "Pasu tasks"}, {"update_failure", "Update failures"}, {"module_alert", "Module alerts"}, {"module_egress_denied", "Blocked module connections"},
 }
 
 type firmChannels struct {
@@ -292,7 +292,9 @@ func (s *Service) NotificationPrefs(ctx context.Context, p domain.Principal) ([]
 		if m, ok := byKind[k.Kind]; ok {
 			row.InApp, row.Email = m.InApp, m.Email
 		}
-		if row.EmailRequired {
+		if k.Kind == domain.PasuTaskNoticeKind {
+			row.Email, row.EmailRequired = false, false
+		} else if row.EmailRequired {
 			row.Email = true
 		}
 		out = append(out, row)
@@ -343,7 +345,10 @@ func (s *Service) PutNotificationPrefs(ctx context.Context, p domain.Principal, 
 			return nil, domain.Invalid(field+".kind", "unknown or repeated notification kind")
 		}
 		seen[r.Kind] = true
-		if has(f.EmailLocked, r.Kind) && !r.Email {
+		if r.Kind == domain.PasuTaskNoticeKind {
+			r.Email = false
+		}
+		if r.Kind != domain.PasuTaskNoticeKind && has(f.EmailLocked, r.Kind) && !r.Email {
 			return nil, domain.Invalid(field+".email", "the trust below-zero email can't be turned off")
 		}
 		store = append(store, NotificationPref{Kind: r.Kind, InApp: r.InApp, Email: r.Email})
@@ -353,6 +358,21 @@ func (s *Service) PutNotificationPrefs(ctx context.Context, p domain.Principal, 
 		return nil, err
 	}
 	return s.NotificationPrefs(ctx, p)
+}
+
+// WantsCoreInApp reads core notification preferences without consulting
+// external modules. Transactional senders reuse the same database connection.
+func (s *Service) WantsCoreInApp(ctx context.Context, user domain.ID, kind string) (bool, error) {
+	rows, err := s.d.Store.NotificationPrefs(ctx, user)
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.Kind == kind {
+			return row.InApp, nil
+		}
+	}
+	return has(s.firmChannels(ctx).InApp, kind), nil
 }
 
 // Wants reports whether user wants kind on channel ("in_app" or "email"). Senders in

@@ -197,9 +197,12 @@ func DefaultMarkers() []string {
 // last, on the fallback model, after 1 hour.
 const DefaultRetrySchedule = `["0s","1m0s","10m0s","1h0m0s"]`
 
+// PasuTaskNoticeKind is a native in-app-only workspace notification.
+const PasuTaskNoticeKind = "pasu_task"
+
 // DefaultNotificationPrefs is the firm channel grid: every kind in-app, and email for the named kinds.
 // The trust-flag email cannot be turned off.
-const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","court_calendar","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","court_calendar","replenishment","matter_assignment","update_failure","module_alert","module_egress_denied"]}`
+const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","court_calendar","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","court_calendar","replenishment","matter_assignment","pasu_task","update_failure","module_alert","module_egress_denied"]}`
 
 // HighTierCategories are the categories that need two agreeing models.
 func HighTierCategories() []string {

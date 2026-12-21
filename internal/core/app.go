@@ -544,6 +544,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.UI = ui
+	if err := wirePasuPage(ui); err != nil {
+		return fail(err)
+	}
 	if err := ext.openModules(app, cfg, ui, now); err != nil {
 		return fail(err)
 	}

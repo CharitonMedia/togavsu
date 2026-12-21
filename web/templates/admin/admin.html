@@ -77,7 +77,7 @@
       <div class="notify-grid" role="table">
         <div class="notify-head" role="row"><span role="columnheader">Kind</span><span role="columnheader">Email</span><span role="columnheader">In app</span></div>
         {{range .Notify}}<div class="notify-row" role="row"><span role="cell">{{.Label}}</span>
-          <span role="cell">{{if .EmailRequired}}<input type="checkbox" name="{{$key}}:{{.Kind}}.email" checked disabled aria-label="{{.Label}} email"><input type="hidden" name="{{$key}}:{{.Kind}}.email" value="on">{{else}}<input type="checkbox" name="{{$key}}:{{.Kind}}.email"{{if .Email}} checked{{end}} aria-label="{{.Label}} email">{{end}}</span>
+          <span role="cell">{{if eq .Kind "pasu_task"}}<span class="muted">In-app only</span>{{else if .EmailRequired}}<input type="checkbox" name="{{$key}}:{{.Kind}}.email" checked disabled aria-label="{{.Label}} email"><input type="hidden" name="{{$key}}:{{.Kind}}.email" value="on">{{else}}<input type="checkbox" name="{{$key}}:{{.Kind}}.email"{{if .Email}} checked{{end}} aria-label="{{.Label}} email">{{end}}</span>
           <span role="cell"><input type="checkbox" name="{{$key}}:{{.Kind}}.in_app"{{if .InApp}} checked{{end}} aria-label="{{.Label}} in app"></span></div>{{end}}
       </div>
     {{else if eq .Plain "colors"}}
