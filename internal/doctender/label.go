@@ -411,26 +411,30 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		if a, err := s.askLaya(ctx, w.file.Name, c.Body); err != nil {
 			note = "category model not used: " + err.Error()
 		} else {
-			a.Category = strings.TrimSpace(a.Category)
-			out.Laya = &CategoryAnswer{Category: a.Category, Confidence: a.Confidence}
 			// Every model call is on the AI call log, the category model's too (no tokens, no cost).
 			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: layaModel(a)}, Route{}, w.file.ID, w.job.MatterID); err != nil {
 				return unitWork{}, err
 			}
-			min, err := s.threshold(ctx)
-			if err != nil {
-				return unitWork{}, err
+			if a.Confidence < float64(zero) || a.Confidence > float64(one) {
+				note = "category model confidence must be between 0 and 1"
+			} else {
+				a.Category = strings.TrimSpace(a.Category)
+				out.Laya = &CategoryAnswer{Category: a.Category, Confidence: a.Confidence}
+				min, err := s.threshold(ctx)
+				if err != nil {
+					return unitWork{}, err
+				}
+				model := "laya"
+				if a.Model != "" {
+					model = "laya/" + a.Model
+				}
+				if _, ok := byKey[a.Category]; ok && a.Confidence >= min {
+					out.Answer, out.How = *out.Laya, "laya"
+					return unitWork{Method: "categorizing", Model: model, Passed: true, CheckMethod: "category_model",
+						CheckResult: fmt.Sprintf("category model chose %s at %.3f", a.Category, a.Confidence), Text: jsonText(out)}, nil
+				}
+				note = fmt.Sprintf("category model chose %s at %.3f, below %.3f or not active", a.Category, a.Confidence, min)
 			}
-			model := "laya"
-			if a.Model != "" {
-				model = "laya/" + a.Model
-			}
-			if _, ok := byKey[a.Category]; ok && a.Confidence >= min {
-				out.Answer, out.How = *out.Laya, "laya"
-				return unitWork{Method: "categorizing", Model: model, Passed: true, CheckMethod: "category_model",
-					CheckResult: fmt.Sprintf("category model chose %s at %.3f", a.Category, a.Confidence), Text: jsonText(out)}, nil
-			}
-			note = fmt.Sprintf("category model chose %s at %.3f, below %.3f or not active", a.Category, a.Confidence, min)
 		}
 		resp, err := s.d.Models.Call(ctx, Request{Task: TaskCategorizing, Check: fallback, System: categoryPrompt(cats), JSON: true,
 			Parts: []Part{{Text: quoted(c.Body)}}, FileID: w.file.ID, MatterID: w.job.MatterID})

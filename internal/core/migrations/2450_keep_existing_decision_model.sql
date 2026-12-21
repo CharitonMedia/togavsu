@@ -25,6 +25,17 @@ SELECT substr(id, 1, 15) || substr(gen_random_uuid()::text, 16), created_at, cre
 FROM kept;
 
 -- +goose Down
--- The kept route was the old default too. Don't delete a setting the admin may
--- have edited since the upgrade, and don't rewrite the append-only audit log.
-SELECT 1;
+-- Older code supplies this same default when there is no stored row. Only remove
+-- the migration's unchanged row; keep admin writes and the append-only audit log.
+DELETE FROM settings s
+WHERE s.key = 'doctender.laya_url' AND s.value = 'http://laya:8000'
+  AND s.created_by = '019b76da-a800-7000-8000-000000000001'
+  AND s.updated_at = s.created_at
+  AND EXISTS (
+    SELECT 1 FROM audit_log a
+    WHERE a.source = 'system' AND a.actor_id = s.created_by AND a.created_at = s.created_at
+      AND a.entity = 'setting' AND a.field = s.key
+      AND a.entity_id = encode(sha256(convert_to('setting:' || s.key, 'UTF8')), 'hex')
+      AND a.old_value = s.value AND a.new_value = s.value
+      AND a.reason = 'migration 2450: keep the existing Doc Tender decision route'
+  );

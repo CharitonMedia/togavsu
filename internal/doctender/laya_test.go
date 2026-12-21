@@ -187,6 +187,11 @@ func TestLanguageModelDecidesWhenTheCategoryModelIsUnsure(t *testing.T) {
 			if e.laya.count() != 1 || e.ai.callCount("categorizing:") != 1 {
 				t.Fatalf("category model %d calls, language model %d", e.laya.count(), e.ai.callCount("categorizing:"))
 			}
+			for _, provider := range []string{"laya", ProviderOpenAI} {
+				if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", provider, TaskCategorizing, string(f.ID)); n != 1 {
+					t.Fatalf("provider %s: expected one logged call, got %d", provider, n)
+				}
+			}
 		})
 	}
 }

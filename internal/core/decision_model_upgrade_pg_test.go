@@ -21,10 +21,12 @@ func TestPGDecisionModelUpgradeKeepsExistingRoute(t *testing.T) {
 	for _, tc := range []struct {
 		name, want  string
 		setup, kept bool
+		editAfter   bool
 		saved       *string
 	}{
 		{name: "fresh install"},
 		{name: "previous implicit default", setup: true, kept: true, want: legacy},
+		{name: "administrator edits after upgrade", setup: true, kept: true, editAfter: true, want: legacy},
 		{name: "previous stored default", setup: true, saved: ptrDecisionURL(legacy), want: legacy},
 		{name: "previously turned off", setup: true, saved: ptrDecisionURL("")},
 		{name: "previous compatible service", setup: true, saved: ptrDecisionURL("http://laya-decision:9000"), want: "http://laya-decision:9000"},
@@ -98,6 +100,24 @@ WHERE entity = 'setting' AND entity_id = $1 AND source = 'system' AND old_value 
 					if err != nil || !stamp.Equal(time.UnixMicro(micros).Truncate(time.Millisecond)) {
 						t.Fatalf("record ID timestamp %v does not match created_at %d: %v", stamp, micros, err)
 					}
+				}
+				const replacement = "http://laya-replacement:8000"
+				if tc.editAfter {
+					exec("UPDATE settings SET value = $1, updated_at = updated_at + 1 WHERE key = $2", replacement, key)
+				}
+				if err := RevertSealed(ctx, dsn, testkit.AdminURL(t), []int{version}, nil); err != nil {
+					t.Fatal(err)
+				}
+				var retained string
+				if err := pool.QueryRowContext(ctx, "SELECT coalesce(max(value), '') FROM settings WHERE key = $1", key).Scan(&retained); err != nil {
+					t.Fatal(err)
+				}
+				if tc.editAfter && retained != replacement || !tc.editAfter && retained != "" {
+					t.Fatalf("after rollback, retained address = %q, edited = %t", retained, tc.editAfter)
+				}
+				if err := pool.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE entity = 'setting' AND entity_id = $1 AND source = 'system'",
+					audit.SettingEntityID(key)).Scan(&n); err != nil || n != 1 {
+					t.Fatalf("after rollback, migration audit rows = %d: %v", n, err)
 				}
 			}
 		})
