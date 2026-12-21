@@ -59541,7 +59541,7 @@
       "post": {
         "operationId": "markNotificationRead",
         "summary": "Mark a notification read",
-        "description": "The caller can mark only their own notifications.",
+        "description": "The caller can mark only their own notifications. The first acknowledgement of a Pasu notice emits a recipient-only notification.read event after current source-record checks.",
         "tags": [
           "Shell"
         ],
@@ -59632,6 +59632,7 @@
           "admin_sees_others": false,
           "inherits": "source_record",
           "attorney_only": "redacted",
+          "event_read_scopes": [],
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none"
@@ -59684,7 +59685,7 @@
       "post": {
         "operationId": "markAllNotificationsRead",
         "summary": "Mark all notifications read",
-        "description": "Clears the caller's unread count. The count covers only the caller's own rows, filtered before paging.",
+        "description": "Clears the caller's unread count. The count covers only authorized owned rows, filtered before paging. Each changed Pasu notice emits one recipient-only notification.read event.",
         "tags": [
           "Shell"
         ],
@@ -59759,6 +59760,7 @@
           "admin_sees_others": false,
           "inherits": "source_record",
           "attorney_only": "redacted",
+          "event_read_scopes": [],
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none"

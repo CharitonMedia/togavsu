@@ -44,9 +44,12 @@ opening and acknowledging notices revalidate recipient authority, the board
 switch and the current task or inbox scope. The bell previews unread notices;
 full history can page through currently authorized notices even at cap one.
 The default in-app list includes Pasu; an existing explicit firm channel list
-continues to take precedence. Creation of a notice records only the system
-notification ID and a generic created marker in its transaction, with no
-recipient, link, matter or handoff fields. Native task creation uses the shared
+continues to take precedence. Notice creation and the first acknowledgement
+atomically write a minimal audit and a recipient-only lifecycle event. The event
+names its actor and notification only, without a link, matter, title or handoff;
+modules do not receive those events. Notification listing performs current
+authorization in keyset batches; a single record is read by ID and recipient.
+Native task creation uses the shared
 idempotency store; repeat submissions do not create another task or notice.
 
 The layout engine keeps independent working setups, named presets, user and role

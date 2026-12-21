@@ -610,6 +610,11 @@ func (AuditEntry) TableName() string { return "audit_log" }
 const (
 	PasuInboxEventRecord = "pasu_inbox"
 	PasuInboxEventAction = "pasu_inbox.received"
+	// PasuNoticeEventRecord identifies lifecycle events only the current notice
+	// recipient can read. It is never delivered to modules.
+	PasuNoticeEventRecord  = "pasu_notification"
+	PasuNoticeCreatedEvent = "notification.created"
+	PasuNoticeReadEvent    = "notification.read"
 )
 
 // Event is one append-only timeline and activity-feed row.

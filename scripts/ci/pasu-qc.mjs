@@ -53,26 +53,21 @@ async function centerControl(page, selector) {
 async function formClick(page, selector) {
   const before = await centerControl(page, selector);
   assert.ok(before.action && !before.invalid.length, `Control cannot navigate: ${selector} ${JSON.stringify(before)}`);
-  const requests = [];
-  const record = req => {
-    if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
-      requests.push(req.method() + " " + new URL(req.url()).pathname);
-    }
-  };
-  page.on("request", record);
+  const matches = req => req.method() === before.method && new URL(req.url()).pathname === before.action;
   try {
+    // The shell can update history after a real form response. That is not a
+    // Puppeteer main-frame navigation and waitForNavigation may return null.
+    // Observe the actual HTTP action and let each caller assert the new DOM.
     const [res] = await Promise.all([
-      page.waitForNavigation({waitUntil: "networkidle0"}),
+      page.waitForResponse(response => matches(response.request())),
       page.mouse.click(before.x, before.y),
     ]);
-    assert.equal(res?.status(), 200);
-    assert.ok(requests.includes(before.method + " " + before.action), "expected native navigation did not occur");
+    assert.ok(res.status() >= 200 && res.status() < 400, "server refused the expected browser request");
+    await page.waitForNetworkIdle();
     assert.ok(!new URL(page.url()).searchParams.has("error"), "server refused the form");
   } catch (err) {
     const after = await controlSnapshot(page, selector).catch(() => "control no longer present");
-    throw new Error(`Navigation failed for ${selector}: ${JSON.stringify({before, after, requests, url: page.url()})}`, {cause: err});
-  } finally {
-    page.off("request", record);
+    throw new Error(`Navigation failed for ${selector}: ${JSON.stringify({before, after, url: page.url()})}`, {cause: err});
   }
 }
 
@@ -118,6 +113,7 @@ async function verifyNarrowBoard(page, width, column, image) {
   await formClick(page, preferences + ' button[type="submit"]');
   await page.waitForSelector(boardSelector, {visible: true});
   await formClick(page, "#edit-done");
+  await page.waitForSelector("#edit-layout", {visible: true});
 
   const geometry = await boardGeometry(page);
   assert.equal(geometry.tracks, 1, JSON.stringify(geometry));
@@ -265,7 +261,9 @@ try {
     assert.equal(response.status(), 200);
     rec.main = await verifyNarrowBoard(page, 4, "main", "pasu-desktop-narrow.png");
     await formClick(page, "#edit-layout");
+    await page.waitForSelector("#edit-done", {visible: true});
     await formClick(page, board + ' form[action="/pages/pasu/panels/my-board/side"] button');
+    await page.waitForSelector(".pasu-side > " + board, {visible: true});
     rec.side = await verifyNarrowBoard(page, 3, "side", "pasu-desktop-side.png");
     assert.deepEqual(rec.console, []);
     assert.deepEqual(rec.failures, []);

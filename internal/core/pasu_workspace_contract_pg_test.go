@@ -185,6 +185,51 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	})
 	readOnly.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
 	check(d.admin, true, true)
+	inboxEventReader := d.token(map[string]any{"name": "Synthetic inbox event access",
+		"scopes": []string{"events:read", "notifications:read", "pasu_inbox:read"}})
+	eventsNoDomain := d.token(map[string]any{"name": "Synthetic events without Pasu access",
+		"scopes": []string{"events:read", "notifications:read"}})
+	eventsNoNotice := d.token(map[string]any{"name": "Synthetic events without notification access",
+		"scopes": []string{"events:read", "pasu_inbox:read"}})
+	eventCount := func(c *client, id, action string) int {
+		t.Helper()
+		found := 0
+		for _, ev := range items(t, c.must(http.StatusOK, "GET", "/api/v1/events", nil)) {
+			if ev["record_id"] == id && ev["action"] == action && ev["record_type"] == domain.PasuNoticeEventRecord {
+				found++
+				if ev["matter_id"] != nil && ev["matter_id"] != "" {
+					t.Fatal("private notification event names a matter")
+				}
+			}
+		}
+		return found
+	}
+	if eventCount(inboxEventReader, noteID, domain.PasuNoticeCreatedEvent) != 1 ||
+		eventCount(eventsNoDomain, noteID, domain.PasuNoticeCreatedEvent) != 0 ||
+		eventCount(eventsNoNotice, noteID, domain.PasuNoticeCreatedEvent) != 0 ||
+		eventCount(d.staff, noteID, domain.PasuNoticeCreatedEvent) != 0 {
+		t.Fatal("creation event did not follow the private notification's live owner and scopes")
+	}
+	d.admin.must(http.StatusOK, "POST", "/api/v1/notifications/"+noteID+"/read", nil)
+	d.admin.must(http.StatusOK, "POST", "/api/v1/notifications/"+noteID+"/read", nil)
+	var taskNoteID string
+	if err := d.app.Pool.QueryRow("SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2", owner, "%"+task+"%").Scan(&taskNoteID); err != nil {
+		t.Fatal(err)
+	}
+	d.admin.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
+	d.admin.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
+	check(d.admin, false, false)
+	for _, id := range []string{noteID, taskNoteID} {
+		if eventCount(d.admin, id, domain.PasuNoticeReadEvent) != 1 || eventCount(d.staff, id, domain.PasuNoticeReadEvent) != 0 {
+			t.Fatal("single or bulk acknowledgement emitted the wrong number of visible private read events")
+		}
+		var reads int
+		if err := d.app.Pool.QueryRow(`SELECT count(*) FROM core.audit_log
+			WHERE entity='notification' AND entity_id=$1 AND reason='notification.read'
+			AND actor_id=$2 AND field='read' AND new_value='true'`, id, owner).Scan(&reads); err != nil || reads != 1 {
+			t.Fatalf("single or bulk notification audit did not attribute exactly one change: %d %v", reads, err)
+		}
+	}
 
 	// Closed tasks stay inspectable, but a historical receipt cannot be accepted or delegated.
 	d.staff.must(http.StatusOK, "PATCH", pasuTaskPath+"/"+task, map[string]any{"version": 1, "state": "done"})
@@ -323,4 +368,46 @@ func TestPGPasuHistoricalMatterFiltersCannotFileNewTasksAcrossInterfaces(t *test
 			t.Fatalf("native refusal lost or added a historical task: %v", rows)
 		}
 	}
+}
+
+func TestPGPasuNotificationVisibleCursorSkipsHiddenBatches(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	newTask := func(owner, title string) string {
+		return str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+			"title": title, "assignee_id": owner,
+		}).json, "id")
+	}
+	old := newTask(d.attyID, "Synthetic older authorized task")
+	time.Sleep(2 * time.Millisecond)
+	recent := newTask(d.attyID, "Synthetic newer authorized task")
+	other := newTask(d.staffID, "Synthetic no longer yours")
+	time.Sleep(2 * time.Millisecond)
+	// These are historical rows for the reader, but their task is no longer
+	// assigned to that reader. Seed enough raw rows to cross a keyset batch.
+	for range domain.APIPageSizeDefault + 5 {
+		id, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.app.Pool.Exec(`INSERT INTO core.notifications
+			(id,created_at,updated_at,created_by,user_id,kind,title,link,read_at)
+			VALUES ($1,$2,$2,$3,$4,$5,'Synthetic hidden target',$6,0)`,
+			id, domain.UnixMicroUTC(d.app.now()), domain.SystemUserID, d.attyID,
+			domain.PasuTaskNoticeKind, "/pasu?focus_task="+other+"&view=my"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.max_page_size", map[string]any{"value": 1})
+	first := d.atty.must(http.StatusOK, "GET", "/api/v1/notifications?read=false", nil)
+	firstRows := items(t, first)
+	if len(firstRows) != 1 || !strings.Contains(first.body, recent) || strings.Contains(first.body, "Synthetic hidden target") {
+		t.Fatal("hidden keyset rows displaced the first authorized notice")
+	}
+	cursor := str(t, first.json, "page", "next_cursor")
+	second := d.atty.must(http.StatusOK, "GET", "/api/v1/notifications?read=false&cursor="+url.QueryEscape(cursor), nil)
+	secondRows := items(t, second)
+	if len(secondRows) != 1 || !strings.Contains(second.body, old) || strings.Contains(second.body, "Synthetic hidden target") {
+		t.Fatal("visible cursor failed to find the older authorized notice")
+	}
+	d.staff.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+str(t, secondRows[0], "id"), nil)
 }

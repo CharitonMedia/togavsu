@@ -31,6 +31,18 @@ func (a *App) openPasuTasks() {
 		VerifyArtifact:   a.verifyPasuArtifact,
 	}
 	a.Practice.SetPasuAudit(a.PasuTasks.CanReadAudit, a.PasuTasks.CanReadArtifactAudit)
+	a.Practice.SetPasuNoticeEventReadable(a.pasuNoticeEventReadable)
+}
+
+// pasuNoticeEventReadable has no admin or module bypass. A token needs both
+// notification and source-record access in addition to the outer event route.
+func (a *App) pasuNoticeEventReadable(ctx context.Context, p domain.Principal, id domain.ID) bool {
+	if pasutasks.RequireStaff(p) != nil ||
+		(p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "notifications:read")) {
+		return false
+	}
+	notice, err := a.Trust.Notification(ctx, p, id)
+	return err == nil && notice.Kind == domain.PasuTaskNoticeKind
 }
 
 // requireNewPasuMatter is called after the canonical service has authorized

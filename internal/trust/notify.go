@@ -3,16 +3,15 @@ package trust
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/smtp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -169,39 +168,15 @@ func (s *Service) Notifications(ctx context.Context, who domain.Principal, read 
 	if err != nil {
 		return Page[Notification]{}, err
 	}
-	rows, err := s.notifications(ctx, who, read)
+	rows, err := s.ownNotifications(ctx, who, notificationSelection{read: read, cursor: cursor, limit: limit + 1})
 	if err != nil {
 		return Page[Notification]{}, err
 	}
-	var start int
-	if cursor != "" {
-		start = len(rows)
-		for i, n := range rows {
-			if string(n.ID) < cursor {
-				start = i
-				break
-			}
-		}
-	}
-	page := Page[Notification]{Limit: limit, Items: []Notification{}}
-	end := start + limit
-	if end < len(rows) {
-		page.Items, page.NextCursor = rows[start:end], string(rows[end-1].ID)
-	} else if start < len(rows) {
-		page.Items = rows[start:]
+	page := Page[Notification]{Limit: limit, Items: rows}
+	if len(rows) > limit {
+		page.Items, page.NextCursor = rows[:limit], string(rows[limit-1].ID)
 	}
 	return page, nil
-}
-
-// notifications is the caller's visible notifications, newest first, filtered by read
-// state when read is set.
-func (s *Service) notifications(ctx context.Context, who domain.Principal, read *bool) ([]Notification, error) {
-	all, err := s.ownNotifications(ctx, who, read)
-	if err != nil {
-		return nil, err
-	}
-	slices.Reverse(all)
-	return all, nil
 }
 
 // UnreadCount is the bell count: the caller's own unread notifications they may see.
@@ -210,126 +185,125 @@ func (s *Service) UnreadCount(ctx context.Context, who domain.Principal) (int, e
 		return 0, domain.Unauthenticated("sign in is required")
 	}
 	unread := false
-	rows, err := s.notifications(ctx, who, &unread)
+	rows, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread})
 	return len(rows), err
 }
 
-func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, read *bool) ([]Notification, error) {
-	// Filter read state before revalidating access, so the normal shell bell
-	// does not resolve every already-read historical notification.
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at
-		FROM notifications WHERE user_id = $1 AND ($2::boolean IS NULL OR (read_at <> 0) = $2) ORDER BY id`, string(who.UserID), read)
-	if err != nil {
-		return nil, err
-	}
-	var all []Notification
-	for rows.Next() {
-		var n Notification
-		var created, updated, read int64
-		var matter *string
-		if err := rows.Scan(&n.ID, &created, &n.CreatedBy, &updated, &n.UserID, &n.Kind, &n.Title, &n.Link, &matter, &read); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		n.CreatedAt, n.UpdatedAt = fromMicro(created), fromMicro(updated)
-		if read != int64(0) {
-			t := fromMicro(read)
-			n.ReadAt = &t
-		}
-		if matter != nil {
-			n.matterID = domain.ID(*matter)
-		}
-		all = append(all, n)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	// A notification about a matter the caller may not read is absent. Trust kinds use the
-	// trust read rule, so an accountant keeps a trust flag notification it was sent.
-	r := &readable{s: s, who: who, seen: map[domain.ID]bool{}}
-	var out []Notification
-	for _, n := range all {
-		if n.Kind == domain.PasuTaskNoticeKind {
-			if s.PasuNoticeVisible == nil {
-				continue
-			}
-			ok, err := s.PasuNoticeVisible(ctx, who, n.Link)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
-		}
-		if !n.matterID.IsZero() {
-			ok, err := r.ok(ctx, n.matterID)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
-		}
-		out = append(out, n)
-	}
-	return out, nil
+type notificationSelection struct {
+	read     *bool
+	id       domain.ID
+	cursor   string
+	limit    int // visible rows; zero means all matching rows
+	pasuOnly bool
 }
 
-// MarkRead marks one of the caller's notifications read. Another user's id is not found.
-func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.ID) (Notification, error) {
-	all, err := s.ownNotifications(ctx, who, nil)
+// ownNotification uses the primary key and recipient, without reading any other notices.
+func (s *Service) ownNotification(ctx context.Context, who domain.Principal, id domain.ID) (Notification, error) {
+	if id.IsZero() {
+		return Notification{}, domain.NotFound("notification")
+	}
+	rows, err := s.ownNotifications(ctx, who, notificationSelection{id: id})
 	if err != nil {
 		return Notification{}, err
 	}
-	for _, n := range all {
-		if n.ID != id {
-			continue
-		}
-		if n.ReadAt == nil {
-			now := s.now()
-			if _, err := s.db.ExecContext(ctx, `UPDATE notifications SET read_at = $1, updated_at = $1 WHERE id = $2 AND user_id = $3`, micro(now), string(id), string(who.UserID)); err != nil {
-				return Notification{}, err
-			}
-			n.ReadAt, n.UpdatedAt = &now, now
-		}
-		return n, nil
+	if len(rows) == 0 {
+		return Notification{}, domain.NotFound("notification")
 	}
-	return Notification{}, domain.NotFound("notification")
+	return rows[0], nil
 }
 
-// MarkAllRead clears the caller's unread count and returns how many it marked.
-func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (int, error) {
-	if who.UserID.IsZero() {
-		return 0, domain.Unauthenticated("sign in is required")
-	}
-	// Preserve existing non-Pasu behavior. Private Pasu notices count and change
-	// only if the caller could open them under current Pasu permissions.
-	pasuIDs := []domain.ID{}
-	if s.PasuNoticeVisible != nil {
-		unread := false
-		visible, err := s.ownNotifications(ctx, who, &unread)
+func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q notificationSelection) ([]Notification, error) {
+	// Scope, read state and cursor narrow the SQL first. Advance the raw keyset
+	// past hidden records without letting them count towards the visible limit.
+	batch := max(domain.APIPageSizeDefault, min(q.limit, domain.APIMaxPageSize))
+	rd := &readable{s: s, who: who, seen: map[domain.ID]bool{}}
+	var pasuChecker func([]string) (map[string]bool, error)
+	var pasuPrepared bool
+	out := []Notification{}
+	for {
+		raw, err := s.notificationRows(ctx, who.UserID, q, batch)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		for _, n := range visible {
-			if n.Kind == domain.PasuTaskNoticeKind && n.ReadAt == nil {
-				pasuIDs = append(pasuIDs, n.ID)
+		if len(raw) == 0 {
+			return out, nil
+		}
+		var links []string
+		if s.PasuNoticesVisible != nil {
+			for _, n := range raw {
+				if n.Kind == domain.PasuTaskNoticeKind {
+					links = append(links, n.Link)
+				}
 			}
 		}
+		var allowed map[string]bool
+		if len(links) > 0 {
+			if !pasuPrepared {
+				pasuChecker = s.PasuNoticesVisible(ctx, who)
+				pasuPrepared = true
+			}
+			if pasuChecker != nil {
+				allowed, err = pasuChecker(links)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		for _, n := range raw {
+			if n.Kind == domain.PasuTaskNoticeKind && !allowed[n.Link] {
+				continue
+			}
+			// Preserve trust matter access, including accountant notices.
+			ok, err := rd.ok(ctx, n.matterID)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				out = append(out, n)
+				if q.limit > 0 && len(out) == q.limit {
+					return out, nil
+				}
+			}
+		}
+		if len(raw) < batch || !q.id.IsZero() {
+			return out, nil
+		}
+		q.cursor = string(raw[len(raw)-1].ID)
 	}
-	ids, err := json.Marshal(pasuIDs)
-	if err != nil {
-		return 0, err
+}
+
+func (s *Service) notificationRows(ctx context.Context, user domain.ID, q notificationSelection, batch int) ([]Notification, error) {
+	const selectRows = `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at
+		FROM notifications`
+	if !q.id.IsZero() {
+		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+` WHERE id = $1 AND user_id = $2`, q.id, user)
 	}
-	now := micro(s.now())
-	res, err := s.db.ExecContext(ctx, `UPDATE notifications SET read_at = $1, updated_at = $1
-		WHERE user_id = $2 AND read_at = 0 AND (kind <> $3 OR id::text IN (SELECT jsonb_array_elements_text($4::jsonb)))`,
-		now, string(who.UserID), domain.PasuTaskNoticeKind, string(ids))
-	if err != nil {
-		return 0, err
+	where := ` WHERE user_id = $1 AND ($2::boolean IS NULL OR (read_at <> 0) = $2)
+		AND (NOT $3 OR kind = $4)`
+	if q.cursor == "" {
+		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` ORDER BY id DESC LIMIT $5`,
+			user, q.read, q.pasuOnly, domain.PasuTaskNoticeKind, batch)
 	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` AND id < $5 ORDER BY id DESC LIMIT $6`,
+		user, q.read, q.pasuOnly, domain.PasuTaskNoticeKind, q.cursor, batch)
+}
+
+func scanNotification(row audit.RowScanner) (Notification, error) {
+	var n Notification
+	var created, updated, read int64
+	var matter *string
+	if err := row.Scan(&n.ID, &created, &n.CreatedBy, &updated, &n.UserID, &n.Kind, &n.Title, &n.Link, &matter, &read); err != nil {
+		return Notification{}, err
+	}
+	n.CreatedAt, n.UpdatedAt = fromMicro(created), fromMicro(updated)
+	if read != 0 {
+		t := fromMicro(read)
+		n.ReadAt = &t
+	}
+	if matter != nil {
+		n.matterID = domain.ID(*matter)
+	}
+	return n, nil
 }
 
 // Sender delivers one system mail.
@@ -549,16 +523,7 @@ func (s *Service) Notification(ctx context.Context, who domain.Principal, id dom
 	if who.UserID.IsZero() {
 		return Notification{}, domain.Unauthenticated("sign in is required")
 	}
-	all, err := s.ownNotifications(ctx, who, nil)
-	if err != nil {
-		return Notification{}, err
-	}
-	for _, n := range all {
-		if n.ID == id {
-			return n, nil
-		}
-	}
-	return Notification{}, domain.NotFound("notification")
+	return s.ownNotification(ctx, who, id)
 }
 
 // DeleteNotification removes one of the caller's own notifications from their list. It

@@ -113,51 +113,7 @@ func (u *UI) pasuNotice(ctx context.Context, notice pasutasks.Notice) error {
 	if err != nil {
 		return err
 	}
-	// Generic audit readers can verify the system created a notification, but
-	// cannot infer the notification kind, recipient, assignment or handoff.
-	_, err = a.Audit.Record(ctx, domain.Principal{Source: domain.SourceSystem}, audit.Change{
-		Entity: "notification", EntityID: id, Field: "created", New: "true", Reason: "notification.created",
-	})
-	return err
-}
-
-// pasuNoticeVisible is the shared notification consumer guard. Ownership alone
-// does not expose record IDs to former staff, unrelated scopes or module callers.
-func (a *App) pasuNoticeVisible(ctx context.Context, p domain.Principal, link string) (bool, error) {
-	if pasutasks.RequireStaff(p) != nil {
-		return false, nil
-	}
-	on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
-	if err != nil || !on {
-		return false, nil
-	}
-	u, err := url.Parse(link)
-	if err != nil || u.IsAbs() || u.Host != "" || u.Path != pasuPath {
-		return false, nil
-	}
-	sel := readPasuSelection(u.Query())
-	switch {
-	case sel.Tab == pasuMy && sel.Member == "" && sel.Task != "" && sel.Receipt == "":
-		item, err := a.PasuTasks.Get(ctx, p, domain.ID(sel.Task))
-		return visiblePasuNotice(err, item.AssigneeID != nil && *item.AssigneeID == p.UserID)
-	case sel.Tab == pasuInbox && sel.Member == "" && sel.Receipt != "" && sel.Task == "":
-		_, err := a.PasuTasks.OwnInboxItem(ctx, p, domain.ID(sel.Receipt))
-		return visiblePasuNotice(err, true)
-	default:
-		return false, nil
-	}
-}
-
-func visiblePasuNotice(err error, owned bool) (bool, error) {
-	if err != nil {
-		switch status(err) {
-		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-			return false, nil
-		default:
-			return false, err
-		}
-	}
-	return owned, nil
+	return a.Trust.RecordPasuNotificationCreated(ctx, id)
 }
 
 type pasuSelection struct {

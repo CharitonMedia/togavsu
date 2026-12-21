@@ -98,9 +98,9 @@ type Service struct {
 	// dashboard prefs are up. Nil skips the check (DeclaredKind) or email (EmailWanted).
 	DeclaredKind DeclaredModuleKind
 	EmailWanted  NotificationEmailWanted
-	// PasuNoticeVisible revalidates a core-only notice through its canonical service.
-	// A nil callback hides these notices.
-	PasuNoticeVisible func(context.Context, domain.Principal, string) (bool, error)
+	// PasuNoticesVisible prepares a canonical visibility checker per consumption.
+	// A nil factory or checker hides these core-only notices.
+	PasuNoticesVisible func(context.Context, domain.Principal) func([]string) (map[string]bool, error)
 	// FirmDomain is the firm's public host for absolute links in module mail (CORE-04).
 	FirmDomain string
 	// MailSender delivers one outbox row immediately after queue for sendModuleMail
