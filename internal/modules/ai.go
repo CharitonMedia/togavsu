@@ -354,7 +354,7 @@ ORDER BY created_at DESC, id DESC LIMIT $9`, q.Module, q.Task, q.Provider, strin
 					last.CostMicroUSD -= prior.CostMicroUSD
 				}
 			}
-			if c.FellBack {
+			if c.FellBack && fbProvider != "" {
 				c.Attempts = append(c.Attempts, prior)
 			}
 			c.Attempts = append(c.Attempts, last)

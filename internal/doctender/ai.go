@@ -500,9 +500,10 @@ func (r *Router) Call(ctx context.Context, req Request) (Response, error) {
 			if resp.Provider == "" {
 				return r.rejectCategoryCall(ctx, req, primary, Route{}, err)
 			}
+			resp.FellBack = true
 			previous := Route{}
 			if primary.Provider != "" {
-				resp.FellBack, previous = true, rt
+				previous = rt
 				resp.previousUsage = &primary
 			}
 			return r.rejectCategoryCall(ctx, req, resp, previous, err)
@@ -510,7 +511,6 @@ func (r *Router) Call(ctx context.Context, req Request) (Response, error) {
 		resp.FellBack = true
 		if req.validAnswer != nil {
 			if primary.Provider == "" {
-				resp.FellBack = false
 				return r.finishCall(ctx, req, resp, Route{})
 			}
 			resp.previousUsage = &primary

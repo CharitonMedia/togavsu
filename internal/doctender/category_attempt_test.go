@@ -37,6 +37,7 @@ func TestCategorizingAuditAttemptMatrix(t *testing.T) {
 		provider                         string
 		failed, fellBack, wantErr        bool
 		validatorOff, canceled           bool
+		noPrimaryAttempt                 bool
 	}{
 		{name: "primary setup error", preflight: "ai.timeout", primaryHTTP: 200, wantErr: true},
 		{name: "already canceled before transport", primaryHTTP: 200, canceled: true, wantErr: true},
@@ -46,6 +47,7 @@ func TestCategorizingAuditAttemptMatrix(t *testing.T) {
 		{name: "secondary succeeds", primaryHTTP: 503, secondaryHTTP: 200, text: approved, sent: 2, provider: ProviderCompatible, fellBack: true},
 		{name: "both providers fail", primaryHTTP: 503, secondaryHTTP: 502, sent: 2, provider: ProviderCompatible, failed: true, fellBack: true, wantErr: true},
 		{name: "secondary setup error", preflight: "ai.compatible_api_key", primaryHTTP: 503, secondaryHTTP: 200, sent: 1, provider: ProviderOpenAI, failed: true, wantErr: true},
+		{name: "primary setup fails before a real fallback", preflight: "ai.compatible_api_key", secondaryHTTP: 200, text: approved, sent: 1, provider: ProviderOpenAI, fellBack: true, noPrimaryAttempt: true},
 		{name: "other requests retain behavior", primaryHTTP: 503, sent: 1, wantErr: true, validatorOff: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,11 +78,19 @@ func TestCategorizingAuditAttemptMatrix(t *testing.T) {
 				settings.values["ai.secondary_provider"] = ProviderCompatible
 				settings.values["ai.secondary_strong_model"] = "synthetic-secondary"
 			}
+			if tc.noPrimaryAttempt {
+				settings.values["ai.primary_provider"] = ProviderCompatible
+				settings.values["ai.secondary_provider"] = ProviderOpenAI
+			}
 			var logs []Response
 			var previous []Route
+			primaryURL, secondaryURL := server.URL+"/primary", server.URL+"/secondary"
+			if tc.noPrimaryAttempt {
+				primaryURL, secondaryURL = secondaryURL, primaryURL
+			}
 			router := &Router{
 				Settings: settings, BaseURLs: map[string]string{
-					ProviderOpenAI: server.URL + "/primary", ProviderCompatible: server.URL + "/secondary",
+					ProviderOpenAI: primaryURL, ProviderCompatible: secondaryURL,
 				},
 				Log: func(_ context.Context, _ string, resp Response, fallback Route, _, _ domain.ID) error {
 					logs = append(logs, resp)
@@ -116,7 +126,7 @@ func TestCategorizingAuditAttemptMatrix(t *testing.T) {
 			if row.Provider != tc.provider || row.Failed != tc.failed || row.FellBack != tc.fellBack {
 				t.Fatalf("unexpected attempt result: %+v", row)
 			}
-			if tc.fellBack != (previous[0].Provider == ProviderOpenAI) {
+			if (tc.fellBack && !tc.noPrimaryAttempt) != (previous[0].Provider == ProviderOpenAI) {
 				t.Fatalf("unexpected earlier attempt: %+v", previous[0])
 			}
 			if tc.text != "" && (row.PromptTokens != 8 || row.CompletionTokens != 5) {
@@ -194,5 +204,29 @@ func TestPGCategoryAuditSurvivesWorkerCancellationAfterReceipt(t *testing.T) {
 	}
 	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?"+failedDecisionOutcome, ProviderOpenAI, TaskCategorizing, string(file.ID)); n != 1 {
 		t.Fatalf("expected one failed audit attempt after worker cancellation, got %d", n)
+	}
+}
+
+func TestPGSuccessfulLayaAuditSurvivesWorkerCancellation(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	file := e.upload(e.staff, e.open, "synthetic-laya-canceled.txt", "text/plain", []byte(motion))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"category":"court_filing","confidence":0.8}`)
+	}))
+	defer srv.Close()
+	e.set("doctender.laya_url", srv.URL)
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	answer, err := e.svc.askLaya(ctx, file.Name, "synthetic")
+	if err != nil || !answer.attempted || answer.Category != "court_filing" {
+		t.Fatalf("expected a valid optional categorizer reply: %v", err)
+	}
+	cancel()
+	if err := e.svc.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: layaModel(answer)}, Route{}, file.ID, e.open); err != nil {
+		t.Fatalf("successful Laya attempt was not recorded after cancellation: %v", err)
+	}
+	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", "laya", TaskCategorizing, string(file.ID)); n != 1 {
+		t.Fatalf("expected one successful Laya attempt after worker cancellation, got %d", n)
 	}
 }
