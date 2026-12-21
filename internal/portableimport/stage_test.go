@@ -2049,12 +2049,14 @@ func TestHeldContactChannelsAndTrustReconciliationsCheckReferences(t *testing.T)
 			`{"id":"signoff-no-report","action":"signoff","reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"account":{"entity":"trust_accounts","id":"account-1"}}`,
 			`{"id":"signoff-unknown-action","action":"unknown","reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"account":{"entity":"trust_accounts","id":"account-1"}}`,
 			`{"id":"signoff-withheld-report","action":"signoff","reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"account":{"entity":"trust_accounts","id":"account-1"},"report_file":{"withheld":"outside_scope"},"report_version":{"withheld":"outside_scope"}}`,
+			`{"id":"signoff-missing-signer","action":"signoff","reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"account":{"entity":"trust_accounts","id":"account-1"},"report_file":{"withheld":"outside_scope"},"report_version":{"withheld":"outside_scope"},"signed_by":{"entity":"users","id":"missing-signer"}}`,
 			`{"id":"reopen-no-evidence","action":"reopen","reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"account":{"entity":"trust_accounts","id":"account-1"}}`,
 		),
 		"payment_plan_invoices": jsonl(`{"id":"plan-invoice","plan":{"entity":"payment_plans","id":"missing"},"invoice":{"entity":"invoices","id":"missing"}}`),
 		"trust_flag_parts":      jsonl(`{"id":"flag-part","flag":{"entity":"trust_flags","id":"missing"},"matter":{"entity":"matters","id":"missing"}}`),
 		"trust_reconciliations": jsonl(
 			`{"id":"recon-missing","account":{"entity":"trust_accounts","id":"missing"}}`,
+			fmt.Sprintf(`{"id":"recon-invalid-date","account":{"entity":"trust_accounts","id":"account-1"},"statement_on":%q}`, strings.Repeat("1", 1<<10)),
 			`{"id":"recon-1","account":{"entity":"trust_accounts","id":"account-1"}}`,
 		),
 	}}))
@@ -2071,6 +2073,8 @@ func TestHeldContactChannelsAndTrustReconciliationsCheckReferences(t *testing.T)
 		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "reopen-no-evidence") ||
 		hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-withheld-report") ||
 		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-missing") ||
+		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-missing-signer") ||
+		!hasFinding(preview, "missing_dependency", "trust_reconciliations", "recon-invalid-date") ||
 		!hasFinding(preview, "missing_dependency", "payment_plan_invoices", "plan-invoice") ||
 		!hasFinding(preview, "missing_dependency", "trust_flag_parts", "flag-part") ||
 		!hasFinding(preview, "missing_dependency", "trust_reconciliations", "recon-missing") {
@@ -2850,17 +2854,18 @@ func TestPaidTrustInstallmentValidatesLedgerEvidenceInArchive(t *testing.T) {
 		"payment_plans": jsonl(`{"id":"plan","destination":"trust","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
 		"payment_plan_occurrences": jsonl(
 			`{"id":"occ-missing","status":"paid","plan":{"entity":"payment_plans","id":"plan"},"payment":{"entity":"payments","id":"missing-ledger"}}`,
-			`{"id":"occ-withheld","status":"paid","plan":{"entity":"payment_plans","id":"plan"},"payment":{"entity":"payments","id":"withheld-ledger"}}`,
+			`{"id":"occ-withheld","status":"paid","plan":{"entity":"payment_plans","id":"plan"},"payment":{"entity":"payments","id":"withheld-ledger"},"amount_cents":200}`,
 			`{"id":"occ-wrong","status":"paid","plan":{"entity":"payment_plans","id":"plan"},"payment":{"entity":"payments","id":"wrong-ledger"}}`,
 		),
 		"payments": jsonl(
 			`{"id":"missing-ledger","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"}}`,
-			`{"id":"withheld-ledger","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"withheld-ledger","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"amount":{"minor_units":"100","currency":"USD"}}`,
 			`{"id":"wrong-ledger","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"withdrawal"}}`,
 		),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "payments", "missing-ledger") ||
 		hasFinding(preview, "missing_dependency", "payments", "withheld-ledger") ||
+		!hasFinding(preview, "invalid_dependency", "payment_plan_occurrences", "occ-withheld") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "wrong-ledger") {
 		t.Fatalf("unexpected trust installment checks: %+v", preview.Findings)
 	}

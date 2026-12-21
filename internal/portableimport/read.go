@@ -1144,7 +1144,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		}
 		// Recovered financial values also stay resident even without a projection.
 		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) + len(row.planProcessor) + len(row.planDownPayment) + len(row.matchGroupID) + len(row.matchAction) +
-			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustEffectiveDate) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
+			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustEffectiveDate) + len(row.statementOn) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
 		if err := p.addProjection(lim, financialBytes); err != nil {
 			return err
 		}
@@ -1239,9 +1239,6 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 		required["contact"] = "contacts"
 	case "trust_reconciliations", "bank_statement_imports", "bank_csv_mappings":
 		required["account"] = "trust_accounts"
-		if row.entity == "trust_reconciliations" {
-			_ = json.Unmarshal(fields["statement_on"], &row.statementOn)
-		}
 	case "bank_statement_lines":
 		required["account"], required["import"] = "trust_accounts", "bank_statement_imports"
 	case "trust_matches":
@@ -1621,8 +1618,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 			required["payment"] = "payments"
 		}
 	case "trust_reconciliation_signoffs":
-		_ = json.Unmarshal(fields["statement_on"], &row.statementOn)
 		required["account"], required["reconciliation"] = "trust_accounts", "trust_reconciliations"
+		for _, name := range []string{"signed_by", "reopened_by"} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = "users"
+			}
+		}
 		for name, entity := range map[string]string{"report_file": "files", "report_version": "file_versions", "signoff": "trust_reconciliation_signoffs", "next_reconciliation": "trust_reconciliations"} {
 			if presentDocumentRef(fields[name]) {
 				required[name] = entity
@@ -1751,11 +1752,32 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 			required["current_version"] = "file_versions"
 		}
 	}
+	if (row.entity == "trust_reconciliations" || row.entity == "trust_reconciliation_signoffs") &&
+		presentDocumentRef(fields["statement_on"]) {
+		var statementOn string
+		if json.Unmarshal(fields["statement_on"], &statementOn) != nil || !validDate(statementOn) {
+			valid = false
+		} else {
+			row.statementOn = statementOn
+		}
+	}
 	switch row.entity {
-	case "invoice_lines", "trust_ledger", "payment_refunds", "trust_flat_fee_applications":
+	case "invoice_lines", "trust_ledger", "payment_refunds", "trust_flat_fee_applications", "payment_plan_occurrences":
 		var amount money
 		if _, err := decodeStrict(fields["amount"], &amount); err == nil {
 			row.amount, row.currency, _ = canonicalMoney(amount)
+		}
+	}
+	if row.entity == "payment_plan_occurrences" && presentDocumentRef(fields["amount_cents"]) {
+		raw := bytes.TrimSpace(fields["amount_cents"])
+		cents := string(raw)
+		if bytes.HasPrefix(raw, []byte(`"`)) && json.Unmarshal(raw, &cents) != nil {
+			valid = false
+		}
+		if !minorPattern.MatchString(cents) || strings.HasPrefix(cents, "-") || conflictingKnownIDs(cents, row.amount) {
+			valid = false
+		} else {
+			row.amount = cents
 		}
 	}
 	if row.entity == "invoices" || row.entity == "trust_accounts" {
@@ -1769,7 +1791,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 		var deps []depRef
 		var code string
 		if row.entity == "conflict_audit_records" || row.entity == "core.conflict_audit_records" ||
-			(row.entity == "payment_plans" && entity == "users") {
+			((row.entity == "payment_plans" || row.entity == "trust_reconciliation_signoffs") && entity == "users") {
 			var id string
 			if json.Unmarshal(fields[name], &id) == nil && validID(id) {
 				deps = []depRef{{entity: entity, id: id}}
@@ -2414,7 +2436,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		// A completed charge can be reversed later without erasing the history
 		// that the installment was paid. A withheld plan cannot hide a known failure.
-		if row.duplicatePlanPayment || (row.postedOccurrence && invalidPlanPaymentEvidence(target)) {
+		if row.duplicatePlanPayment || (row.postedOccurrence && (invalidPlanPaymentEvidence(target) ||
+			(target != nil && (conflictingKnownIDs(row.amount, target.amount) || conflictingKnownIDs(row.currency, target.currency))))) {
 			return true
 		}
 		if plan == nil {
