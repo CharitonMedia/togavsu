@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"sort"
 	"strconv"
 	"sync"
@@ -629,7 +630,10 @@ func (s *Service) Resync(ctx context.Context) error {
 	for _, m := range s.d.Practice.Matters() {
 		if m.BillingType == billingFlat {
 			if err := s.SyncFlatFee(ctx, m.ID); err != nil {
-				return err
+				if !errors.Is(err, errFlatFeeNeedsReview) {
+					return err
+				}
+				log.Printf("billing: matter %s: %v", m.ID, err)
 			}
 		}
 	}

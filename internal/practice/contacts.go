@@ -14,52 +14,52 @@ func (s *Service) CreateContact(ctx context.Context, p domain.Principal, in Cont
 	return result.Contact, err
 }
 
-type createdContact struct {
+type contactCreationResult struct {
 	domain.Contact
 	Fields         []ShownField
 	FieldsCaptured bool
 }
 
-func (s *Service) createContact(ctx context.Context, p domain.Principal, in ContactInput) (_ createdContact, err error) {
+func (s *Service) createContact(ctx context.Context, p domain.Principal, in ContactInput) (_ contactCreationResult, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
-		return createdContact{}, err
+		return contactCreationResult{}, err
 	}
-	var replay createdContact
+	var replay contactCreationResult
 	hit, hold, err := s.idemBegin(ctx, p, in.IdempotencyKey, "create_contact", "", in, &replay)
 	if err != nil {
-		return createdContact{}, err
+		return contactCreationResult{}, err
 	}
 	defer hold.abort()
 	if hit {
 		return replay, nil
 	}
 	if err := s.requireCustom(ctx, p, RecordContact, domain.ID(""), domain.ID(""), in.Custom); err != nil {
-		return createdContact{}, err
+		return contactCreationResult{}, err
 	}
 	row, err := s.buildContact(ctx, p, domain.Contact{}, in, true)
 	if err != nil {
-		return createdContact{}, err
+		return contactCreationResult{}, err
 	}
 	if err := s.db.InsertContact(ctx, row); err != nil {
-		return createdContact{}, conflict(err)
+		return contactCreationResult{}, conflict(err)
 	}
 	if err := s.saveCustom(ctx, p, RecordContact, row.ID, domain.ID(""), in.Custom); err != nil {
-		return createdContact{}, err
+		return contactCreationResult{}, err
 	}
 	if err := s.record(ctx, p, contactChanges(domain.Contact{}, row, "contact.created", "Created contact "+row.FullName)); err != nil {
-		return createdContact{}, err
+		return contactCreationResult{}, err
 	}
-	result := createdContact{Contact: row}
+	result := contactCreationResult{Contact: row}
 	if hold != nil {
 		result.Fields, err = s.shownFields(ctx, p, RecordContact, row.ID, domain.ID(""))
 		if err != nil {
-			return createdContact{}, err
+			return contactCreationResult{}, err
 		}
 		result.FieldsCaptured = true
 		if err := hold.finish(ctx, result); err != nil {
-			return createdContact{}, err
+			return contactCreationResult{}, err
 		}
 	}
 	return result, nil

@@ -142,7 +142,7 @@ func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request, p do
 	writeJSON(w, http.StatusCreated, doc)
 }
 
-func (h *Handler) createdContactDocument(ctx context.Context, p domain.Principal, result createdContact, keyed bool) (map[string]any, error) {
+func (h *Handler) createdContactDocument(ctx context.Context, p domain.Principal, result contactCreationResult, keyed bool) (map[string]any, error) {
 	stored := result.Contact
 	if result.FieldsCaptured {
 		view := *h.Svc

@@ -188,6 +188,8 @@ func (s *Service) syncFlatFee(t *txn, m domain.Matter) error {
 	return s.creditFee(t, m, credit)
 }
 
+var errFlatFeeNeedsReview = domain.Conflict("refunded flat-fee credit needs manual reconciliation")
+
 type flatFeeCredit struct {
 	EntryID   domain.ID
 	ClientID  domain.ID
@@ -238,7 +240,7 @@ func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []fla
 			}
 		} else if payment.TrustSynced {
 			if positive(int64(payment.RefundedCents)) {
-				return domain.Conflict("A refunded fee payment needs manual reconciliation before its trust credit can be rebuilt.")
+				return errFlatFeeNeedsReview
 			}
 			// Rebuild older aggregate credits and credits whose payer disagrees with the ledger.
 			if err := s.unsettle(t, payment, "", "match flat-fee credit to the trust ledger"); err != nil {
@@ -305,7 +307,7 @@ func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications
 	}
 	if positive(int64(remaining)) {
 		if positive(int64(payment.RefundedCents)) {
-			return domain.Conflict("A refunded historical fee payment needs manual reconciliation before its trust credits can be rebuilt.")
+			return errFlatFeeNeedsReview
 		}
 		return s.unsettle(t, payment, "", "match flat-fee credit to active trust applications")
 	}

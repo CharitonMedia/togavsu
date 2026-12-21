@@ -80,6 +80,11 @@ func (s *Service) Replacement(ctx context.Context, d string) (string, error) {
 	return s.replacement(ctx, d, false)
 }
 
+// ReplacementBatchContext bounds a forwarded batch by the module recovery deadline.
+func ReplacementBatchContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, moduleRecoveryTimeout())
+}
+
 // ReplacementForWrite requires the selected handler to be resolved before a
 // caller decides where to commit data.
 // WithReplacementLifecycle holds module enablement stable during a local domain write.

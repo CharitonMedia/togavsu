@@ -241,7 +241,9 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	}
 	return response, a.ext.Modules.WithReplacementLifecycle(func() error {
 		return a.Settings.WithTimeRouting(func() error {
-			return a.Practice.SetRecordsCustomWithForwardingAndComplete(ctx, p, core, send, response, finish)
+			batchCtx, cancel := modules.ReplacementBatchContext(ctx)
+			defer cancel()
+			return a.Practice.SetRecordsCustomWithForwardingAndComplete(batchCtx, p, core, send, response, finish)
 		})
 	})
 }
