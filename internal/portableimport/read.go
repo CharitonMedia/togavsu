@@ -101,7 +101,7 @@ type decoded struct {
 	trustReversalOf      string
 	trustEntryWithheld   bool
 	invoiceStatus        string
-	operatingPlan        bool
+	planDestination      string
 	paymentStatus        string
 	paymentDestination   string
 	paymentMethod        string
@@ -375,7 +375,7 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 		}
 	}
 	for _, row := range p.held {
-		if row.entity == "payment_plans" && row.operatingPlan && !linked[row.sourceID] {
+		if row.entity == "payment_plans" && row.planDestination == "operating" && !linked[row.sourceID] {
 			row.brokenRef = true
 		}
 	}
@@ -754,7 +754,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 			return err
 		}
 		// Recovered financial values also stay resident even without a projection.
-		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) +
+		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) +
 			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
 		if err := p.addProjection(lim, financialBytes); err != nil {
 			return err
@@ -877,10 +877,15 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "doc_tender_exceptions":
 		required["file"] = "files"
-		for name, entity := range map[string]string{"file_version": "file_versions", "resolved_by": "users"} {
-			if presentDocumentRef(fields[name]) {
-				required[name] = entity
-			}
+		if presentDocumentRef(fields["file_version"]) {
+			required["file_version"] = "file_versions"
+		}
+		var status, resolution string
+		_ = json.Unmarshal(fields["status"], &status)
+		_ = json.Unmarshal(fields["resolution"], &resolution)
+		// The worker emits automatic resolutions with no resolving user.
+		if presentDocumentRef(fields["resolved_by"]) || (status == "resolved" && !strings.HasPrefix(resolution, "auto: ")) {
+			required["resolved_by"] = "users"
 		}
 	case "doc_tender_group_members":
 		required["group"], required["file"] = "doc_tender_groups", "files"
@@ -1082,9 +1087,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "trust_flat_fee_applications":
 		required["trust_entry"], required["matter"] = "trust_ledger", "matters"
 	case "payment_plans":
-		var destination string
-		_ = json.Unmarshal(fields["destination"], &destination)
-		row.operatingPlan = destination == "operating"
+		_ = json.Unmarshal(fields["destination"], &row.planDestination)
 		required["matter"], required["payer_contact"] = "matters", "contacts"
 		if presentDocumentRef(fields["down_payment"]) {
 			required["down_payment"] = "payments"
@@ -1716,7 +1719,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			switch dep.entity {
 			case "payment_plans", "trust_replenishment_requests":
 				target := knownDependency(dep.entity, dep.id, open, held)
-				if target != nil && (conflictingKnownIDs(row.matterID, target.matterID) || conflictingKnownIDs(row.clientID, target.clientID)) {
+				if target != nil && (conflictingKnownIDs(row.matterID, target.matterID) ||
+					conflictingKnownIDs(row.clientID, target.clientID) ||
+					conflictingKnownIDs(row.paymentDestination, target.planDestination)) {
 					return true
 				}
 			}
@@ -1732,11 +1737,15 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				target = knownDependency(dep.entity, dep.id, open, held)
 			}
 		}
-		if plan == nil || target == nil {
+		if plan == nil {
 			return false
 		}
-		return conflictingKnownIDs(plan.matterID, target.matterID) || conflictingKnownIDs(plan.clientID, target.clientID) ||
-			(row.entity == "payment_plan_occurrences" && paymentNamesAnotherPlan(target, plan.sourceID))
+		if row.entity == "payment_plan_invoices" && plan.planDestination == "trust" {
+			return true
+		}
+		return target != nil && (conflictingKnownIDs(plan.matterID, target.matterID) ||
+			conflictingKnownIDs(plan.clientID, target.clientID) || conflictingKnownIDs(plan.planDestination, target.paymentDestination) ||
+			(row.entity == "payment_plan_occurrences" && paymentNamesAnotherPlan(target, plan.sourceID)))
 	}
 	if row.entity == "payment_plans" {
 		for _, dep := range row.deps {
@@ -1745,8 +1754,17 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			}
 			payment := knownDependency(dep.entity, dep.id, open, held)
 			if payment != nil && (conflictingKnownIDs(row.matterID, payment.matterID) ||
-				conflictingKnownIDs(row.clientID, payment.clientID) || paymentNamesAnotherPlan(payment, row.sourceID)) {
+				conflictingKnownIDs(row.clientID, payment.clientID) || conflictingKnownIDs(row.planDestination, payment.paymentDestination) ||
+				paymentNamesAnotherPlan(payment, row.sourceID)) {
 				return true
+			}
+		}
+	}
+	if row.entity == "trust_replenishment_requests" {
+		for _, dep := range row.deps {
+			if dep.entity == "invoices" {
+				invoice := knownDependency(dep.entity, dep.id, open, held)
+				return invoice != nil && conflictingKnownIDs(row.matterID, invoice.matterID)
 			}
 		}
 	}
@@ -1825,7 +1843,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			}
 			original := knownDependency(dep.entity, dep.id, open, held)
 			if dep.id == row.sourceID || original != nil &&
-				(conflictingKnownIDs(row.paymentID, original.paymentID) ||
+				(original.allocationReversal || conflictingKnownIDs(row.paymentID, original.paymentID) ||
 					conflictingKnownIDs(row.invoiceID, original.invoiceID) ||
 					conflictingKnownIDs(row.currency, original.currency) ||
 					(row.amount != "" && original.amount != "" && !oppositeMinorUnits(row.amount, original.amount))) {

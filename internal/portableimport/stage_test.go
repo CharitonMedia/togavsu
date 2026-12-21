@@ -2160,9 +2160,13 @@ func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
 			`{"id":"m1","title":"First","client":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"m2","title":"Second","client":{"entity":"contacts","id":"c1"}}`,
 		),
-		"files":                        jsonl(`{"id":"f1","name":"Synthetic","matter":{"entity":"matters","id":"m1"}}`),
-		"file_links":                   jsonl(`{"id":"link","from_file":{"entity":"files","id":"f1"},"to_file":{"entity":"files","id":"f1"},"kind":"conversion_of"}`),
-		"doc_tender_exceptions":        jsonl(`{"id":"exception","status":"resolved","file":{"entity":"files","id":"f1"},"resolved_by":{"entity":"users","id":"missing-user"}}`),
+		"files":      jsonl(`{"id":"f1","name":"Synthetic","matter":{"entity":"matters","id":"m1"}}`),
+		"file_links": jsonl(`{"id":"link","from_file":{"entity":"files","id":"f1"},"to_file":{"entity":"files","id":"f1"},"kind":"conversion_of"}`),
+		"doc_tender_exceptions": jsonl(
+			`{"id":"exception","status":"resolved","file":{"entity":"files","id":"f1"},"resolved_by":{"entity":"users","id":"missing-user"}}`,
+			`{"id":"no-actor","status":"resolved","file":{"entity":"files","id":"f1"},"resolved_by":null}`,
+			`{"id":"automatic","status":"resolved","file":{"entity":"files","id":"f1"},"resolution":"auto: provider recovered"}`,
+		),
 		"doc_tender_results":           jsonl(`{"id":"result","file_version":{"entity":"file_versions","withheld":true,"reason":"outside_scope"},"matter":{"entity":"matters","id":"missing-matter"}}`),
 		"payment_plans":                jsonl(`{"id":"plan","matter":{"entity":"matters","id":"m2"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
 		"trust_replenishment_requests": jsonl(`{"id":"request","matter":{"entity":"matters","id":"m2"},"client":{"entity":"contacts","id":"c1"}}`),
@@ -2175,12 +2179,34 @@ func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
 	for _, want := range []struct{ code, entity, id string }{
 		{"invalid_dependency", "file_links", "link"},
 		{"missing_dependency", "doc_tender_exceptions", "exception"},
+		{"missing_dependency", "doc_tender_exceptions", "no-actor"},
 		{"missing_dependency", "doc_tender_results", "result"},
 		{"invalid_dependency", "payments", "plan-payment"},
 		{"invalid_dependency", "payments", "trust-payment"},
 	} {
 		if !hasFinding(preview, want.code, want.entity, want.id) {
 			t.Fatalf("missing finding %+v: %+v", want, preview.Findings)
+		}
+	}
+	if hasFinding(preview, "missing_dependency", "doc_tender_exceptions", "automatic") {
+		t.Fatalf("an automatic resolution required a user: %+v", preview.Findings)
+	}
+}
+
+func TestContradictoryBillingRelationships(t *testing.T) {
+	held := map[string]*decoded{
+		recordKey("payment_plans", "plan"):           {planDestination: "trust", matterID: "m1"},
+		recordKey("invoices", "invoice"):             {matterID: "m1"},
+		recordKey("payment_allocations", "reversal"): {allocationReversal: true, amount: "-100"},
+	}
+	for _, row := range []*decoded{
+		{entity: "payment_plan_invoices", deps: []depRef{{"payment_plans", "plan"}, {"invoices", "invoice"}}},
+		{entity: "payments", paymentDestination: "operating", matterID: "m1", deps: []depRef{{"payment_plans", "plan"}}},
+		{entity: "trust_replenishment_requests", matterID: "m2", deps: []depRef{{"invoices", "invoice"}}},
+		{entity: "payment_allocations", amount: "100", deps: []depRef{{"payment_allocations", "reversal"}}},
+	} {
+		if !invalidRequiredRelationship(row, nil, held) {
+			t.Fatalf("accepted contradictory relationship for %s", row.entity)
 		}
 	}
 }
