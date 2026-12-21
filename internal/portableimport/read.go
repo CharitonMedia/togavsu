@@ -101,7 +101,8 @@ type decoded struct {
 	nextReconciliationID       string
 	reconciliationSigned       bool
 	duplicateSignoffEvent      bool
-	invalidPlanAllocation      bool
+	invalidPlanInvoice         bool
+	paymentMatterWithheld      bool
 	invalidLineSource          bool
 	excessRefundTotal          bool
 	trustKind                  string
@@ -438,25 +439,30 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 	}
 	for _, rows := range []map[string]*decoded{p.open, p.held} {
 		for _, row := range rows {
-			if row.entity != "payment_allocations" || row.invoiceID == "" {
+			if (row.entity != "payment_allocations" && row.entity != "payments") || row.invoiceID == "" {
 				continue
 			}
-			planID := paymentPlans[row.paymentID]
-			if payment := knownDependency("payments", row.paymentID, p.open, p.held); payment != nil {
+			paymentID, payment := row.sourceID, row
+			if row.entity == "payment_allocations" {
+				paymentID = row.paymentID
+				payment = knownDependency("payments", paymentID, p.open, p.held)
+			}
+			planID := paymentPlans[paymentID]
+			if payment != nil {
 				for _, dep := range payment.deps {
 					if dep.entity == "payment_plans" {
 						planID = dep.id
 					}
 				}
 			}
-			if ambiguousPlans[row.paymentID] {
-				row.invalidPlanAllocation = true
+			if ambiguousPlans[paymentID] {
+				row.invalidPlanInvoice = true
 				continue
 			}
 			plan := knownDependency("payment_plans", planID, p.open, p.held)
 			links := linked[planID]
 			if plan != nil && plan.planDestination == "operating" && links != nil && !links.withheld && !links.ids[row.invoiceID] {
-				row.invalidPlanAllocation = true
+				row.invalidPlanInvoice = true
 			}
 		}
 	}
@@ -1313,7 +1319,13 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				}
 			} else if raw := fields["unapplied_cents"]; presentDocumentRef(raw) {
 				supplied = true
-				amount = money{MinorUnits: string(bytes.TrimSpace(raw)), Currency: row.currency}
+				minorUnits := string(bytes.TrimSpace(raw))
+				if strings.HasPrefix(minorUnits, `"`) {
+					if err := json.Unmarshal(raw, &minorUnits); err != nil {
+						row.invalidUnapplied = true
+					}
+				}
+				amount = money{MinorUnits: minorUnits, Currency: row.currency}
 			}
 			if supplied {
 				value, currency, err := canonicalMoney(amount)
@@ -1680,6 +1692,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			if name == "trust_entry" {
 				row.trustEntryWithheld = code == "withheld_required_reference"
 			}
+			if name == "matter" {
+				row.paymentMatterWithheld = code == "withheld_required_reference"
+			}
 			if name == "invoice" {
 				row.invoiceWithheld = code == "withheld_required_reference"
 			}
@@ -2032,7 +2047,17 @@ func markDuplicateBillingTrustEntries(groups ...map[string]*decoded) {
 			if !postedPayment && !postedRefund {
 				continue
 			}
-			for _, entryID := range []string{payment.trustEntryID, payment.reversalEntryID} {
+			originalID := payment.trustEntryID
+			if postedPayment && originalID == "" && payment.reversalEntryID != "" {
+				for _, records := range groups {
+					reversal := records[recordKey("trust_ledger", payment.reversalEntryID)]
+					if reversal != nil {
+						originalID = reversal.trustReversalOf
+						break
+					}
+				}
+			}
+			for _, entryID := range []string{originalID, payment.reversalEntryID} {
 				if entryID == "" {
 					continue
 				}
@@ -2106,7 +2131,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return false
 	}
 	if row.entity == "payments" {
-		if row.duplicateBillingTrustEntry {
+		if row.duplicateBillingTrustEntry || row.invalidPlanInvoice {
 			return true
 		}
 		for _, dep := range row.deps {
@@ -2136,7 +2161,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		// A completed charge can be reversed later without erasing the history
 		// that the installment was paid. A withheld plan cannot hide a known failure.
-		if row.postedOccurrence && target != nil && cannotSupportPostedBilling(target.paymentStatus) {
+		if row.postedOccurrence && target != nil && (cannotSupportPostedBilling(target.paymentStatus) ||
+			(target.matterID == "" && !target.paymentMatterWithheld)) {
 			return true
 		}
 		if plan == nil {
@@ -2269,7 +2295,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			(original.amount != "" && reversal.amount != "" && !oppositeMinorUnits(original.amount, reversal.amount))
 	}
 	if row.entity == "payment_allocations" {
-		if row.duplicateReversal || row.invalidPlanAllocation {
+		if row.duplicateReversal || row.invalidPlanInvoice {
 			return true
 		}
 		for _, dep := range row.deps {
@@ -2973,6 +2999,7 @@ func decodePayment(line []byte) (*decoded, error) {
 	}
 	body.partial = row.Partial
 	body.matterID = matter.ID
+	body.paymentMatterWithheld = code == "withheld_required_reference"
 	body.clientID = contact.ID
 	if row.Partial && row.Amount != nil {
 		body.holdCode = "partial_payment_discloses_total"

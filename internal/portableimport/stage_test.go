@@ -1911,7 +1911,7 @@ func TestTimerAndOperatingPaymentIntegrity(t *testing.T) {
 			`{"id":"reversed-transfer","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"status":"reversed","method":"internal_transfer","destination":"operating","amount":{"minor_units":"100","currency":"USD"}}`,
 			`{"id":"synced-non-flat-fee","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"status":"reversed","method":"internal_transfer","destination":"operating","trust_synced":true,"amount":{"minor_units":"100","currency":"USD"}}`,
 			`{"id":"unallocated","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"operating","amount":{"minor_units":"100","currency":"USD"}}`,
-			`{"id":"excess","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"operating","unapplied_cents":50,"amount":{"minor_units":"150","currency":"USD"}}`,
+			`{"id":"excess","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"operating","unapplied_cents":"50","amount":{"minor_units":"150","currency":"USD"}}`,
 		),
 		"payment_allocations": jsonl(
 			`{"id":"applied-transfer","payment":{"entity":"payments","id":"transfer"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}}`,
