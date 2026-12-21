@@ -578,8 +578,13 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 		counterparts := len(group.members) + group.withheld - 1
 		incomplete := p.completeness == "complete" && counterparts <= int(0)
 		repeatedUnmatch := row.matchAction == "unmatch" && unmatches[row.matchGroupID]-1 > int(0)
-		if incomplete || repeatedUnmatch || (row.matchAction == "unmatch" && !found) ||
-			group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
+		if repeatedUnmatch || group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
+			if row.holdCode != "invalid_dependency" && !invalidRequiredRelationship(row, p.open, p.held) {
+				p.addFinding(Finding{Code: "invalid_dependency", Entity: row.entity, SourceID: row.sourceID})
+			}
+			continue
+		}
+		if incomplete || (row.matchAction == "unmatch" && !found) {
 			row.brokenRef = true
 		}
 	}

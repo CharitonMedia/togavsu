@@ -187,6 +187,8 @@ func ReviewDiagnostic(kind, field string) string {
 		return "unreadable_csv"
 	case kindAreaAbsent:
 		return "native_area_absent"
+	case kindFormulaPrefix:
+		return "native_formula_prefix"
 	case kindIDColumnMissing:
 		return "native_identity_column_missing"
 	case kindIDMissing, gapUnusable:

@@ -2242,16 +2242,16 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_matches", "two-members") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "unmatch-member") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "orphan-unmatch") ||
-		!hasFinding(preview, "missing_dependency", "trust_matches", "cross-account-unmatch") ||
+		!hasFinding(preview, "invalid_dependency", "trust_matches", "cross-account-unmatch") ||
 		hasFinding(preview, "missing_dependency", "trust_matches", "unmatch") ||
-		!hasFinding(preview, "missing_dependency", "trust_matches", "incomplete-match") ||
-		!hasFinding(preview, "missing_dependency", "trust_matches", "incomplete-unmatch") ||
-		!hasFinding(preview, "missing_dependency", "trust_matches", "mixed-1") ||
-		!hasFinding(preview, "missing_dependency", "trust_matches", "mixed-2") ||
+		!hasFinding(preview, "invalid_dependency", "trust_matches", "incomplete-match") ||
+		!hasFinding(preview, "invalid_dependency", "trust_matches", "incomplete-unmatch") ||
+		!hasFinding(preview, "invalid_dependency", "trust_matches", "mixed-1") ||
+		!hasFinding(preview, "invalid_dependency", "trust_matches", "mixed-2") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "match-no-group") ||
-		!hasFinding(preview, "missing_dependency", "trust_matches", "unmatch-withheld-account") ||
-		!hasFinding(preview, "missing_dependency", "trust_matches", "duplicate-unmatch-a") ||
-		!hasFinding(preview, "missing_dependency", "trust_matches", "duplicate-line-a") ||
+		!hasFinding(preview, "invalid_dependency", "trust_matches", "unmatch-withheld-account") ||
+		!hasFinding(preview, "invalid_dependency", "trust_matches", "duplicate-unmatch-a") ||
+		!hasFinding(preview, "invalid_dependency", "trust_matches", "duplicate-line-a") ||
 		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
 		!hasFinding(preview, "missing_dependency", "trust_evergreen", "evergreen") ||
 		!hasFinding(preview, "missing_dependency", "bank_csv_mappings", "mapping") ||

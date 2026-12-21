@@ -1146,6 +1146,9 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "diagnostic_refresh_limit":
 			item.Problem = "This older upload is too large to check again for additional anomalies."
 			item.FollowUp = "Use the original export to review any rows that are missing from this list."
+		case "native_formula_prefix":
+			item.Problem = "A source cell begins with a character that spreadsheet programs can interpret as a formula."
+			item.FollowUp = "Check the original cell and confirm the value is intended."
 		case "native_area_absent":
 			item.Problem = "The MyCase backup did not include this data area."
 			item.FollowUp = "Check the source export and import the missing data separately if it is needed."
@@ -1336,9 +1339,7 @@ func myCaseSourceReview(report portablemycase.Report) portableimport.SourceRevie
 		recordGap(gap.Area, gap.Row, portablemycase.ReviewDiagnostic(gap.Code, gap.Field))
 	}
 	for _, finding := range report.Findings {
-		if finding.Kind != "formula_prefix" {
-			recordGap(finding.Area, finding.Row, portablemycase.ReviewDiagnostic(finding.Kind, finding.Field))
-		}
+		recordGap(finding.Area, finding.Row, portablemycase.ReviewDiagnostic(finding.Kind, finding.Field))
 	}
 	for _, unresolved := range report.Unresolved {
 		recordGap(unresolved.Area, unresolved.Row, "")
