@@ -1899,6 +1899,7 @@ func TestTimerAndOperatingPaymentIntegrity(t *testing.T) {
 		"timers": jsonl(
 			`{"id":"timer-missing","user":{"entity":"users","id":"missing"}}`,
 			`{"id":"timer-resolved","user":{"entity":"users","id":"user-1"},"matter":null}`,
+			`{"id":"timer-unknown-activity","user":{"entity":"users","id":"user-1"},"activity_type":{"entity":"activity_types","id":"missing"}}`,
 			`{"id":"timer-stopped","stopped_at":"2026-01-01T01:00:00Z","user":{"entity":"users","id":"user-1"},"matter":null}`,
 		),
 		"invoices": jsonl(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":"USD"}`),
@@ -1920,6 +1921,7 @@ func TestTimerAndOperatingPaymentIntegrity(t *testing.T) {
 	}}))
 	if !hasFinding(preview, "missing_dependency", "timers", "timer-missing") ||
 		hasFinding(preview, "missing_dependency", "timers", "timer-resolved") ||
+		!hasFinding(preview, "missing_dependency", "timers", "timer-unknown-activity") ||
 		!hasFinding(preview, "missing_dependency", "timers", "timer-stopped") ||
 		!hasFinding(preview, "missing_dependency", "payments", "trust-missing-ledger") ||
 		hasFinding(preview, "missing_dependency", "payments", "trust-withheld-ledger") ||
@@ -2600,6 +2602,34 @@ func TestCompletedRefundTotalAndCurrency(t *testing.T) {
 		if !invalidRequiredRelationship(row, archive.open, archive.held) {
 			t.Fatalf("accepted invalid refund: %+v", row)
 		}
+	}
+}
+
+func TestOperatingPlanAllocationRequiresSelectedInvoice(t *testing.T) {
+	allocation := &decoded{entity: "payment_allocations", paymentID: "payment", invoiceID: "other"}
+	archive := parsedArchive{completeness: "complete",
+		open: map[string]*decoded{
+			recordKey("payments", "payment"): {deps: []depRef{{"payment_plans", "plan"}}},
+			"allocation":                     allocation,
+		},
+		held: map[string]*decoded{
+			recordKey("payment_plans", "plan"): {entity: "payment_plans", sourceID: "plan", planDestination: "operating"},
+			"link":                             {entity: "payment_plan_invoices", deps: []depRef{{"payment_plans", "plan"}, {"invoices", "selected"}}},
+		},
+	}
+	archive.requireOperatingPlanInvoices()
+	if !invalidRequiredRelationship(allocation, archive.open, archive.held) {
+		t.Fatal("plan payment could be allocated to an unselected invoice")
+	}
+}
+
+func TestReconciliationRejectsDuplicateSignoffs(t *testing.T) {
+	first := &decoded{entity: "trust_reconciliation_signoffs", reconciliationSigned: true, reconciliationID: "recon"}
+	second := &decoded{entity: "trust_reconciliation_signoffs", reconciliationSigned: true, reconciliationID: "recon"}
+	archive := parsedArchive{held: map[string]*decoded{"first": first, "second": second}}
+	archive.markDuplicateSignoffEvents()
+	if !first.duplicateSignoffEvent || !second.duplicateSignoffEvent {
+		t.Fatal("duplicate signoffs were accepted")
 	}
 }
 

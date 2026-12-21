@@ -100,7 +100,8 @@ type decoded struct {
 	reconciliationID           string
 	nextReconciliationID       string
 	reconciliationSigned       bool
-	duplicateReopen            bool
+	duplicateSignoffEvent      bool
+	invalidPlanAllocation      bool
 	invalidLineSource          bool
 	excessRefundTotal          bool
 	trustKind                  string
@@ -296,7 +297,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	markDuplicateBillingTrustEntries(parsed.open, parsed.held)
 	parsed.requireOperatingPlanInvoices()
 	parsed.requireOriginalMatchGroups()
-	parsed.markDuplicateReopens()
+	parsed.markDuplicateSignoffEvents()
 	parsed.markExcessRefundTotals()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
@@ -378,21 +379,85 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 	if p.completeness != "complete" {
 		return
 	}
-	// Plan-invoice links are inspected for integrity but not staged for posting.
-	linked := make(map[string]bool)
+	type invoiceLinks struct {
+		ids      map[string]bool
+		withheld bool
+	}
+	linked := make(map[string]*invoiceLinks)
+	paymentPlans := make(map[string]string)
+	ambiguousPlans := make(map[string]bool)
 	for _, row := range p.held {
-		if row.entity != "payment_plan_invoices" {
-			continue
-		}
-		for _, dep := range row.deps {
-			if dep.entity == "payment_plans" {
-				linked[dep.id] = true
+		switch row.entity {
+		case "payment_plan_invoices":
+			var planID, invoiceID string
+			for _, dep := range row.deps {
+				switch dep.entity {
+				case "payment_plans":
+					planID = dep.id
+				case "invoices":
+					invoiceID = dep.id
+				}
+			}
+			if planID == "" || row.brokenRef {
+				continue
+			}
+			links := linked[planID]
+			if links == nil {
+				links = &invoiceLinks{ids: make(map[string]bool)}
+				linked[planID] = links
+			}
+			if invoiceID != "" {
+				links.ids[invoiceID] = true
+			} else {
+				links.withheld = true
+			}
+		case "payment_plans", "payment_plan_occurrences":
+			planID := row.sourceID
+			if row.entity == "payment_plan_occurrences" {
+				planID = ""
+				for _, dep := range row.deps {
+					if dep.entity == "payment_plans" {
+						planID = dep.id
+					}
+				}
+			}
+			if planID != "" {
+				for _, dep := range row.deps {
+					if dep.entity == "payments" {
+						ambiguousPlans[dep.id] = ambiguousPlans[dep.id] || conflictingKnownIDs(paymentPlans[dep.id], planID)
+						paymentPlans[dep.id] = planID
+					}
+				}
 			}
 		}
 	}
 	for _, row := range p.held {
-		if row.entity == "payment_plans" && row.planDestination == "operating" && !linked[row.sourceID] {
+		if row.entity == "payment_plans" && row.planDestination == "operating" && linked[row.sourceID] == nil {
 			row.brokenRef = true
+		}
+	}
+	for _, rows := range []map[string]*decoded{p.open, p.held} {
+		for _, row := range rows {
+			if row.entity != "payment_allocations" || row.invoiceID == "" {
+				continue
+			}
+			planID := paymentPlans[row.paymentID]
+			if payment := knownDependency("payments", row.paymentID, p.open, p.held); payment != nil {
+				for _, dep := range payment.deps {
+					if dep.entity == "payment_plans" {
+						planID = dep.id
+					}
+				}
+			}
+			if ambiguousPlans[row.paymentID] {
+				row.invalidPlanAllocation = true
+				continue
+			}
+			plan := knownDependency("payment_plans", planID, p.open, p.held)
+			links := linked[planID]
+			if plan != nil && plan.planDestination == "operating" && links != nil && !links.withheld && !links.ids[row.invoiceID] {
+				row.invalidPlanAllocation = true
+			}
 		}
 	}
 }
@@ -443,6 +508,36 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 		}
 		groups[row.matchGroupID] = group
 	}
+	if p.completeness == "complete" {
+		ended := make(map[string]bool)
+		for _, row := range p.held {
+			if row.entity == "trust_matches" && row.matchAction == "unmatch" && !row.brokenRef {
+				group, found := groups[row.matchGroupID]
+				if found && !conflictingKnownIDs(row.accountID, group.account) {
+					ended[row.matchGroupID] = true
+				}
+			}
+		}
+		owners := make(map[depRef]string)
+		conflicts := make(map[string]bool)
+		for id, group := range groups {
+			if ended[id] || group.conflicting || len(group.members)+group.withheld-1 <= int(0) {
+				continue
+			}
+			for member := range group.members {
+				if owner := owners[member]; owner != "" {
+					conflicts[id], conflicts[owner] = true, true
+				} else {
+					owners[member] = id
+				}
+			}
+		}
+		for id := range conflicts {
+			group := groups[id]
+			group.conflicting = true
+			groups[id] = group
+		}
+	}
 	for _, row := range p.held {
 		if row.entity != "trust_matches" || row.matchGroupWithheld {
 			continue
@@ -458,22 +553,29 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 	}
 }
 
-func (p *parsedArchive) markDuplicateReopens() {
-	bySignoff := make(map[string]*decoded)
+func (p *parsedArchive) markDuplicateSignoffEvents() {
+	seen := make(map[depRef]*decoded)
 	for _, row := range p.held {
-		if row.entity != "trust_reconciliation_signoffs" || row.reconciliationSigned || row.brokenRef ||
+		if row.entity != "trust_reconciliation_signoffs" || row.brokenRef ||
 			invalidRequiredRelationship(row, p.open, p.held) {
 			continue
 		}
-		for _, dep := range row.deps {
-			if dep.entity != "trust_reconciliation_signoffs" {
-				continue
+		key := depRef{entity: "trust_reconciliations", id: row.reconciliationID}
+		if !row.reconciliationSigned {
+			key = depRef{}
+			for _, dep := range row.deps {
+				if dep.entity == "trust_reconciliation_signoffs" {
+					key = dep
+				}
 			}
-			if first := bySignoff[dep.id]; first != nil {
-				first.duplicateReopen, row.duplicateReopen = true, true
-			} else {
-				bySignoff[dep.id] = row
-			}
+		}
+		if key.id == "" {
+			continue
+		}
+		if first := seen[key]; first != nil {
+			first.duplicateSignoffEvent, row.duplicateSignoffEvent = true, true
+		} else {
+			seen[key] = row
 		}
 	}
 }
@@ -1115,6 +1217,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "timers":
 		required["user"] = "users"
+		if presentDocumentRef(fields["activity_type"]) {
+			required["activity_type"] = "activity_types"
+		}
 		stopped := false
 		switch string(bytes.TrimSpace(fields["stopped_at"])) {
 		case "", "null", "0", `"0"`, `""`:
@@ -2164,7 +2269,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			(original.amount != "" && reversal.amount != "" && !oppositeMinorUnits(original.amount, reversal.amount))
 	}
 	if row.entity == "payment_allocations" {
-		if row.duplicateReversal {
+		if row.duplicateReversal || row.invalidPlanAllocation {
 			return true
 		}
 		for _, dep := range row.deps {
@@ -2248,7 +2353,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return false
 	}
 	if row.entity == "trust_reconciliation_signoffs" {
-		if row.duplicateReopen {
+		if row.duplicateSignoffEvent {
 			return true
 		}
 		if row.nextReconciliationID != "" && row.nextReconciliationID == row.reconciliationID {
