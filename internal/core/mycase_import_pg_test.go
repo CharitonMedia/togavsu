@@ -81,6 +81,43 @@ func TestDirectMyCaseImportFilesIntoMatchingMatter(t *testing.T) {
 	}
 }
 
+func TestDirectMyCaseImportLinksClientAndExportsMatter(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	contact := str(t, d.admin.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{
+		"kind": "person", "given_name": "Avery", "family_name": "Example",
+	}).json, "id")
+	const dataset = "synthetic-mycase-client"
+	entries := [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Example Estate,Probate\n"},
+		{"togavsu-case-clients.csv", "MyCase ID,Togavsu Contact ID\n7001," + contact + "\n"},
+		{"togavsu-case-folders.csv", "MyCase ID,Folder\n7001,Example Estate\n"},
+		{"7001/Letter.txt", "original letter"},
+		{"Example Estate/Letter.txt", "different letter with the same name"},
+	}
+	for range 2 {
+		response := postMyCaseBundle(t, d, dataset, entries)
+		if response.code != http.StatusOK || strings.Contains(response.body, "A client could not be linked") {
+			t.Fatalf("MyCase import = %d %s", response.code, response.body)
+		}
+	}
+	var matter string
+	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.count(`SELECT count(*) FROM core.matter_parties WHERE matter_id = $1 AND contact_id = $2 AND role = 'client'`, matter, contact); got != 1 {
+		t.Fatalf("client relationships = %d, want 1", got)
+	}
+	response := d.admin.must(http.StatusOK, "GET", "/practice/matters/"+matter+"/files/download.zip", nil)
+	archive, err := zip.NewReader(strings.NewReader(response.body), int64(len(response.body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archive.File) != 3 || archive.File[0].Name != "matter.json" ||
+		!strings.HasSuffix(archive.File[1].Name, "/Letter.txt") || !strings.HasSuffix(archive.File[2].Name, "/Letter.txt") {
+		t.Fatalf("unexpected matter ZIP entries: %v", archive.File)
+	}
+}
+
 // The native Open Date cell the bundle reader kept reaches the matter
 // unchanged through the normal create input.
 func TestDirectMyCaseImportKeepsPlainOpenDate(t *testing.T) {

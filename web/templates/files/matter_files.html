@@ -1,5 +1,6 @@
 {{define "matter_files.html"}}
 <p class="crumbs"><a href="/practice/matters/{{.MatterID}}">Matter {{.MatterNumber}}</a> · Files{{if eq .MatterStatus "closed"}} · <span class="tag">closed</span>{{end}}</p>
+<p><a class="button" href="/practice/matters/{{.MatterID}}/files/download.zip">Download matter ZIP</a></p>
 {{.Layout.Tools}}
 {{template "doc-grid" .}}
 {{end}}

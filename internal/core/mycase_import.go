@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -58,7 +60,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 	if err != nil {
 		return result, domain.Invalid("archive", "The MyCase ZIP could not be read. Check cases.csv, the folder paths, and the upload size.")
 	}
-	if len(bundle.Cases) == 0 && len(bundle.Documents) == 0 && bundle.Unmatched == int(0) {
+	if len(bundle.Cases) == 0 && len(bundle.Documents) == 0 && bundle.Unmatched == int(0) && len(bundle.ClientLinks) == 0 && !bundle.InvalidClientLinks {
 		return result, domain.Invalid("archive", "The MyCase ZIP has no cases or documents.")
 	}
 	dataset := upload.datasetID
@@ -86,7 +88,11 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		if media == "" {
 			media = "application/octet-stream"
 		}
-		id := myCaseDigest([]byte(document.CaseID + "\x00" + document.RelativePath))
+		sourcePath := document.CaseID + "\x00" + document.RelativePath
+		if document.AlternatePath != "" {
+			sourcePath += "\x00" + document.AlternatePath
+		}
+		id := myCaseDigest([]byte(sourcePath))
 		if err := app.Identity.StillHolds(ctx, p, domain.RoleAdmin); err != nil {
 			return result, err
 		}
@@ -136,7 +142,49 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			}
 		}
 	}
+	if bundle.InvalidClientLinks {
+		result.Issues = append(result.Issues, dashboard.MyCaseIssue{Reason: "Some client mappings could not be read. Check togavsu-case-clients.csv."})
+	}
+	for _, caseID := range slices.Sorted(maps.Keys(bundle.ClientLinks)) {
+		matter := mappings[caseID]
+		if matter.IsZero() {
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: caseID, Reason: "The client could not be linked because this case has no saved matter mapping."})
+			continue
+		}
+		for _, raw := range bundle.ClientLinks[caseID] {
+			if err := app.linkMyCaseClient(ctx, p, matter, raw); err != nil {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: caseID, Reason: "A client could not be linked. Check the Togavsu contact ID and the matter's clients."})
+			}
+		}
+	}
 	return result, nil
+}
+
+func (app *App) linkMyCaseClient(ctx context.Context, p domain.Principal, matter domain.ID, raw string) error {
+	contact, err := domain.ParseID(raw)
+	if err != nil {
+		return err
+	}
+	return app.Store.Transact(ctx, app.Practice, func(ctx context.Context, service *practice.Service) error {
+		if err := app.lockImportAdministrator(ctx, p); err != nil {
+			return err
+		}
+		parties, err := service.ListParties(ctx, p, matter)
+		if err != nil {
+			return err
+		}
+		primary := true
+		for _, party := range parties {
+			if party.Role == "client" {
+				if party.ContactID == contact {
+					return nil
+				}
+				primary = primary && !party.Primary
+			}
+		}
+		_, err = service.AddParty(ctx, p, matter, practice.PartyInput{ContactID: contact, Role: "client", Primary: primary})
+		return err
+	})
 }
 
 func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dataset string, cases []portablemycase.CaseRow, result *dashboard.MyCaseResult) (map[string]domain.ID, error) {

@@ -18,6 +18,7 @@ import (
 const (
 	caseExportMember    = "cases.csv"
 	caseFoldersMember   = "togavsu-case-folders.csv"
+	caseClientsMember   = "togavsu-case-clients.csv"
 	myCaseBundleMembers = 1 << 16
 	maxNativeCaseID     = 1<<8 - 1 // Maximum case ID length in bytes.
 
@@ -29,6 +30,8 @@ type CaseDocument struct {
 	CaseID       string
 	RelativePath string
 	Body         []byte
+	// AlternatePath separates two members resolving to the same case path.
+	AlternatePath string
 }
 
 type CaseRow struct {
@@ -63,9 +66,11 @@ type CaseRow struct {
 }
 
 type CaseBundle struct {
-	Cases     []CaseRow
-	Documents []CaseDocument
-	Unmatched int
+	Cases              []CaseRow
+	Documents          []CaseDocument
+	Unmatched          int
+	ClientLinks        map[string][]string
+	InvalidClientLinks bool
 }
 
 // ReadCaseBundle reads an export ZIP with optional cases.csv and document
@@ -81,7 +86,7 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 		return CaseBundle{}, errors.New("invalid MyCase ZIP")
 	}
 	seen := make(map[string]bool, len(reader.File))
-	var cases, list []byte
+	var cases, list, clients []byte
 	type original struct {
 		name string
 		body []byte
@@ -116,11 +121,16 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 			cases = body
 		case caseFoldersMember:
 			list = body
+		case caseClientsMember:
+			clients = body
 		default:
 			originals = append(originals, original{name, body})
 		}
 	}
 	var bundle CaseBundle
+	if clients != nil {
+		bundle.ClientLinks, bundle.InvalidClientLinks = readCaseClients(ctx, clients)
+	}
 	if cases != nil {
 		bundle.Cases, err = readCaseRows(ctx, cases)
 		if err != nil {
@@ -131,7 +141,8 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 	if err != nil {
 		return CaseBundle{}, err
 	}
-	casesWithPath := make(map[[2]string]bool)
+	slices.SortFunc(originals, func(left, right original) int { return strings.Compare(left.name, right.name) })
+	casePaths := make(map[[2]string]bool)
 	for _, file := range originals {
 		folder, relative, ok := strings.Cut(file.name, "/")
 		caseID := folder
@@ -143,13 +154,43 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 			continue
 		}
 		key := [2]string{caseID, relative}
-		if casesWithPath[key] {
-			return CaseBundle{}, errors.New("repeated MyCase document path")
+		document := CaseDocument{CaseID: caseID, RelativePath: relative, Body: file.body}
+		if casePaths[key] {
+			document.AlternatePath = file.name
 		}
-		casesWithPath[key] = true
-		bundle.Documents = append(bundle.Documents, CaseDocument{caseID, relative, file.body})
+		casePaths[key] = true
+		bundle.Documents = append(bundle.Documents, document)
 	}
 	return bundle, nil
+}
+
+// readCaseClients reads explicit client mappings supplied by the operator.
+// A malformed row is reported without interrupting document transfer.
+func readCaseClients(ctx context.Context, body []byte) (map[string][]string, bool) {
+	if err := checkCaseCSVRecords(ctx, body); err != nil || !utf8.Valid(body) {
+		return nil, true
+	}
+	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte(utf8BOM))))
+	header, err := reader.Read()
+	if err != nil || !slices.Equal(header, []string{"MyCase ID", "Togavsu Contact ID"}) {
+		return nil, true
+	}
+	links := make(map[string][]string)
+	invalid := false
+	for {
+		if ctx.Err() != nil {
+			return nil, true
+		}
+		row, err := reader.Read()
+		if err == io.EOF {
+			return links, invalid
+		}
+		if err != nil || !validNativeCaseID(row[0]) || !validNativeCaseID(row[1]) {
+			invalid = true
+			continue
+		}
+		links[row[0]] = append(links[row[0]], row[1])
+	}
 }
 
 func safeCasePath(name string) bool {

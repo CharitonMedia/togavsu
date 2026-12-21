@@ -23,10 +23,11 @@ import (
 // cookie writes and the route's token scopes (files:read, files:write). Every access
 // decision is made again in the service.
 type Handler struct {
-	Svc       *Service
-	Principal func(*http.Request) (domain.Principal, error)
-	Templates *template.Template
-	FS        fs.FS
+	Svc                 *Service
+	Principal           func(*http.Request) (domain.Principal, error)
+	MatterArchiveRecord func(context.Context, domain.Principal, domain.ID) (map[string]any, error)
+	Templates           *template.Template
+	FS                  fs.FS
 	// Background runs long work, such as a storage move, after the response.
 	Background func(func())
 	// BackgroundContext, when set, is the context that work runs under, so the core can
@@ -253,6 +254,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	if h.Templates != nil {
 		m.HandleFunc("GET /files/static/{name}", h.static)
 		m.HandleFunc("GET /practice/matters/{matter_id}/files", h.matterPage)
+		m.HandleFunc("GET /practice/matters/{matter_id}/files/download.zip", h.matterArchive)
 		m.HandleFunc("GET /files/{file_id}", h.filePage)
 		m.HandleFunc("GET /files/admin/storage", h.storagePage)
 	}
@@ -563,6 +565,33 @@ func (h *Handler) archive(w http.ResponseWriter, r *http.Request) {
 	if in.FolderID != nil {
 		req.FolderID = *in.FolderID
 	}
+	h.serveArchive(w, r, p, req)
+}
+
+func (h *Handler) matterArchive(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.who(w, r)
+	if !ok {
+		return
+	}
+	matter := pathID(r, "matter_id")
+	req := ArchiveRequest{MatterID: matter}
+	if h.MatterArchiveRecord != nil {
+		record, err := h.MatterArchiveRecord(r.Context(), p, matter)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		req.matterRecord, err = json.MarshalIndent(record, "", "  ")
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	h.serveArchive(w, r, p, req)
+}
+
+func (h *Handler) serveArchive(w http.ResponseWriter, r *http.Request, p domain.Principal, req ArchiveRequest) {
 	pw := &pendingWriter{w: w}
 	if err := h.Svc.Archive(r.Context(), p, req, pw); err != nil {
 		if !pw.started {

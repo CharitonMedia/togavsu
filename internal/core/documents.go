@@ -359,6 +359,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		return err
 	}
 	d.filesH = fh
+	fh.MatterArchiveRecord = svc.MatterArchiveRecord
 	fh.BackgroundContext = d.bgCtx
 	fh.Background = func(f func()) { spawn(&d.bg, f) }
 	fh.DocStatus = func(ctx context.Context, p domain.Principal, id domain.ID) (files.DocStatus, error) {

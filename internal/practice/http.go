@@ -1184,21 +1184,21 @@ func (h *Handler) matterItemsFor(ctx context.Context, p domain.Principal, rows [
 
 func (h *Handler) matterItemFor(ctx context.Context, p domain.Principal, view MatterView) map[string]any {
 	if ClientOnly(p) {
-		return h.matterClientItem(ctx, view)
+		return h.Svc.matterClientItem(ctx, view)
 	}
 	return matterItem(view)
 }
 
 // matterClientItem is the MatterClient allowlist (CORE-11).
-func (h *Handler) matterClientItem(ctx context.Context, view MatterView) map[string]any {
+func (s *Service) matterClientItem(ctx context.Context, view MatterView) map[string]any {
 	row := view.Matter
 	areaName := ""
-	if area, err := h.Svc.db.Area(ctx, row.PracticeAreaID); err == nil {
+	if area, err := s.db.Area(ctx, row.PracticeAreaID); err == nil {
 		areaName = area.Name
 	}
 	attorneyName := ""
 	if !row.ResponsibleAttorneyID.IsZero() {
-		if u, err := h.Svc.db.User(ctx, row.ResponsibleAttorneyID); err == nil {
+		if u, err := s.db.User(ctx, row.ResponsibleAttorneyID); err == nil {
 			attorneyName = u.Name
 		}
 	}
@@ -1211,6 +1211,27 @@ func (h *Handler) matterClientItem(ctx context.Context, view MatterView) map[str
 		"practice_area_name": areaName, "opened_on": row.OpenedOn, "closed_on": closed,
 		"responsible_attorney_name": attorneyName,
 	}
+}
+
+// MatterArchiveRecord uses the same matter fields the signed-in requester can
+// see in the normal API. Client downloads keep the client field allowlist.
+func (s *Service) MatterArchiveRecord(ctx context.Context, p domain.Principal, id domain.ID) (map[string]any, error) {
+	view, err := s.GetMatter(ctx, p, id)
+	if err != nil {
+		return nil, err
+	}
+	if ClientOnly(p) {
+		return s.matterClientItem(ctx, view), nil
+	}
+	item := matterItem(view)
+	parties := make([]PartyLine, 0, len(view.PartyLines))
+	for _, party := range view.PartyLines {
+		if s.readableContact(ctx, p, party.ContactID) == nil {
+			parties = append(parties, party)
+		}
+	}
+	item["parties"] = parties
+	return item, nil
 }
 
 func matterItem(view MatterView) map[string]any {

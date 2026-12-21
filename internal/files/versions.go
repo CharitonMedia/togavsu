@@ -548,13 +548,14 @@ func (s *Service) Links(ctx context.Context, p domain.Principal, fileID domain.I
 	return out, nil
 }
 
-// ArchiveRequest selects files for createFileArchive: exactly one of FileIDs, FolderID
-// or Entries (CORE-21).
+// ArchiveRequest selects files by file, folder, matter, or explicit entry (CORE-21).
 type ArchiveRequest struct {
 	FileIDs           []domain.ID
 	FolderID          domain.ID
+	MatterID          domain.ID
 	Entries           []ArchiveEntry
 	ConfirmQuarantine bool
+	matterRecord      []byte
 }
 
 // ArchiveEntry names one version or rendition and the relative zip path it writes to.
@@ -583,7 +584,28 @@ func (s *Service) Archive(ctx context.Context, p domain.Principal, req ArchiveRe
 	if err != nil {
 		return err
 	}
+	if req.MatterID != "" {
+		if err := s.tx(ctx, func(ctx context.Context) error {
+			for _, member := range members {
+				if err := s.logDownload(ctx, p, member.file, member.what); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
 	zw := zip.NewWriter(w)
+	if len(req.matterRecord) != 0 {
+		entry, err := zw.Create("matter.json")
+		if err != nil {
+			return err
+		}
+		if _, err := entry.Write(req.matterRecord); err != nil {
+			return err
+		}
+	}
 	for _, m := range members {
 		body, err := s.open(ctx, m.obj)
 		if err != nil {
@@ -597,8 +619,10 @@ func (s *Service) Archive(ctx context.Context, p domain.Principal, req ArchiveRe
 		if err != nil {
 			return err
 		}
-		if err := s.logDownload(ctx, p, m.file, m.what); err != nil {
-			return err
+		if req.MatterID == "" {
+			if err := s.logDownload(ctx, p, m.file, m.what); err != nil {
+				return err
+			}
 		}
 	}
 	return zw.Close()
@@ -607,6 +631,7 @@ func (s *Service) Archive(ctx context.Context, p domain.Principal, req ArchiveRe
 func (s *Service) resolveArchive(ctx context.Context, p domain.Principal, req ArchiveRequest) ([]archiveMember, error) {
 	hasFiles := len(req.FileIDs) > 0
 	hasFolder := req.FolderID != ""
+	hasMatter := req.MatterID != ""
 	hasEntries := len(req.Entries) > 0
 	n := 0
 	if hasFiles {
@@ -615,30 +640,39 @@ func (s *Service) resolveArchive(ctx context.Context, p domain.Principal, req Ar
 	if hasFolder {
 		n++
 	}
+	if hasMatter {
+		n++
+	}
 	if hasEntries {
 		n++
 	}
 	if n != 1 {
-		return nil, domain.Invalid("body", "set exactly one of file_ids, folder_id, or entries")
+		return nil, domain.Invalid("body", "set exactly one archive selection")
 	}
 	if hasEntries {
 		return s.resolveArchiveEntries(ctx, p, req.Entries, req.ConfirmQuarantine)
 	}
 	var rows []fileRow
-	if hasFolder {
-		fd, err := s.st.getFolder(ctx, req.FolderID)
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, domain.NotFound("folder")
+	if hasMatter || hasFolder {
+		query := fileQuery{MatterID: req.MatterID}
+		if hasFolder {
+			fd, err := s.st.getFolder(ctx, req.FolderID)
+			if errors.Is(err, repository.ErrNotFound) {
+				return nil, domain.NotFound("folder")
+			}
+			if err != nil {
+				return nil, err
+			}
+			f := string(req.FolderID)
+			query = fileQuery{MatterID: fd.MatterID, Folder: &f}
 		}
-		if err != nil {
+		if err := s.matterReadable(ctx, p, query.MatterID); err != nil {
+			if hasFolder {
+				return nil, domain.NotFound("folder")
+			}
 			return nil, err
 		}
-		// A folder is matter information: the same check as Folders and GetFolder.
-		if err := s.matterReadable(ctx, p, fd.MatterID); err != nil {
-			return nil, domain.NotFound("folder")
-		}
-		f := string(req.FolderID)
-		listed, err := s.st.listFiles(ctx, fileQuery{MatterID: fd.MatterID, Folder: &f})
+		listed, err := s.st.listFiles(ctx, query)
 		if err != nil {
 			return nil, err
 		}
@@ -666,7 +700,7 @@ func (s *Service) resolveArchive(ctx context.Context, p domain.Principal, req Ar
 		}
 		rows = append(rows, f)
 	}
-	if len(rows) == 0 {
+	if len(rows) == 0 && !hasMatter {
 		return nil, domain.Invalid("file_ids", "select at least one file or a folder")
 	}
 	used := map[string]int{}
@@ -684,10 +718,15 @@ func (s *Service) resolveArchive(ctx context.Context, p domain.Principal, req Ar
 			return nil, ErrQuarantined
 		}
 		name := f.Name
-		if n := used[strings.ToLower(name)]; n > int(zero) {
-			name = strings.TrimSuffix(f.Name, path.Ext(f.Name)) + fmt.Sprintf("-%d", n+1) + path.Ext(f.Name)
+		if hasMatter {
+			// Keep names unique even when imported originals share a filename.
+			name = path.Join("documents", string(f.ID), f.Name)
+		} else {
+			if n := used[strings.ToLower(name)]; n > int(zero) {
+				name = strings.TrimSuffix(f.Name, path.Ext(f.Name)) + fmt.Sprintf("-%d", n+1) + path.Ext(f.Name)
+			}
+			used[strings.ToLower(f.Name)]++
 		}
-		used[strings.ToLower(f.Name)]++
 		out = append(out, archiveMember{file: f, name: name, obj: versionObject(v), what: "archive"})
 	}
 	return out, nil

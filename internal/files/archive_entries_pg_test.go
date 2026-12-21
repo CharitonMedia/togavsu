@@ -6,12 +6,49 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
+
+func TestPGMatterArchiveOnlyIncludesVisibleDocuments(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	first := e.create(e.staff, NewFile{Name: "letter.pdf", MatterID: e.open, SharedWithClient: true}, "first letter")
+	second := e.create(e.staff, NewFile{Name: "letter.pdf", MatterID: e.open, SharedWithClient: true}, "second letter")
+	e.create(e.attorney, NewFile{Name: "private.pdf", MatterID: e.open, AttorneyOnly: true}, "private memo")
+
+	var out bytes.Buffer
+	if err := e.svc.Archive(ctx, e.client, ArchiveRequest{MatterID: e.open}, &out); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(zr.File) != 2 {
+		t.Fatalf("matter ZIP contains %d files, want two shared letters", len(zr.File))
+	}
+	for id, want := range map[domain.ID]string{first.ID: "first letter", second.ID: "second letter"} {
+		name := path.Join("documents", string(id), "letter.pdf")
+		f, err := zr.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(f)
+		_ = f.Close()
+		if err != nil || string(data) != want {
+			t.Fatalf("%s = %q, %v", name, data, err)
+		}
+	}
+	var denied bytes.Buffer
+	if err := e.svc.Archive(ctx, e.client, ArchiveRequest{MatterID: e.closed}, &denied); !isCode(err, domain.CodeNotFound) || denied.Len() != 0 {
+		t.Fatalf("another matter's ZIP = %v, %d bytes", err, denied.Len())
+	}
+}
 
 // TestPGArchiveEntries streams named version and rendition members after every check
 // succeeds, and refuses bad paths or a hidden file before any zip byte (CORE-21).
