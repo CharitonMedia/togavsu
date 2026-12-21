@@ -846,6 +846,7 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 				}
 				continue
 			}
+			row.missingDocumentBytes = false
 			if members[path] != nil {
 				if row.holdCode != "" && row.holdCode != "malformed_record" {
 					p.addFinding(Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID})
@@ -1143,8 +1144,10 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		case "time_entries", "trust_ledger":
 			checkRequiredActor(row, line, "user")
 		}
-		// Each serialized staged record carries the export ID alongside its projection.
-		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes); err != nil {
+		// The decoded row and its lookup key each retain the source identity.
+		// The preview and stored projection also serialize the identities.
+		identityBytes := (len(row.entity) + len(row.sourceID)) * 4
+		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes+identityBytes); err != nil {
 			return err
 		}
 		// Recovered financial values also stay resident even without a projection.
@@ -2043,6 +2046,31 @@ func (p *parsedArchive) noteUnreferenced(lim limits, documents map[string]struct
 		}
 	}
 	return nil
+}
+
+func (p *parsedArchive) checkFindingBudget(lim limits, native []Finding) error {
+	for _, findings := range [][]Finding{p.findings, native} {
+		for _, finding := range findings {
+			if err := p.addProjection(lim, findingBytes(finding.Code, finding.Entity, finding.SourceID, finding.SourceArea)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, row := range p.held {
+		if row.holdCode == "" || row.holdCode == "unsupported_entity" {
+			continue
+		}
+		if err := p.addProjection(lim, findingBytes(row.holdCode, row.entity, row.sourceID, "")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func findingBytes(code, entity, id, area string) int {
+	// JSON can escape a single ID byte into a six-byte sequence.
+	const fields = len(`{"code":"","entity":"","source_id":"","source_area":"","source_row":18446744073709551615,"missing_document_bytes":true,"message":""},`)
+	return fields + len(code) + len(entity) + 6*len(id) + len(area) + len(shapeMessage(code))
 }
 
 func (p *parsedArchive) addFinding(finding Finding) {

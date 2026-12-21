@@ -383,6 +383,9 @@ func (r *Repository) StageConverted(ctx context.Context, scope Scope, archive io
 		return Preview{}, err
 	}
 	parsed.snapshotDigest = digest
+	if err := parsed.checkFindingBudget(lim, source.Findings); err != nil {
+		return Preview{}, err
+	}
 	preview, job, err := previewJob(parsed, lim)
 	if err != nil {
 		return Preview{}, err
@@ -498,6 +501,9 @@ func refreshStagedFindings(ctx context.Context, body *durableBody) error {
 		lim := NewStore().currentLimits()
 		parsed, err := readArchive(ctx, bytes.NewReader(body.Snapshot), int64(len(body.Snapshot)), lim)
 		if err != nil {
+			return err
+		}
+		if err := parsed.checkFindingBudget(lim, body.Preview.NativeFindings); err != nil {
 			return err
 		}
 		current, _, err := previewJob(parsed, lim)

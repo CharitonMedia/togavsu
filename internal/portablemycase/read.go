@@ -177,11 +177,19 @@ func KnownArea(area string) bool {
 	return false
 }
 
-// MemberDiagnostic identifies actionable diagnostics without a CSV row.
-func MemberDiagnostic(kind string) string {
+// ReviewDiagnostic maps source diagnostics to fixed review messages.
+func ReviewDiagnostic(kind string) string {
 	switch kind {
 	case kindNoHeader, kindMalformed, kindRowWidth, kindParseStopped, kindHeaderNotUTF8, kindMemberNotCSV:
 		return "unreadable_csv"
+	case kindIDColumnMissing:
+		return "native_identity_column_missing"
+	case kindIDMissing, gapUnusable:
+		return "native_identity_missing"
+	case kindIDRepeated, gapCollision:
+		return "native_identity_duplicate"
+	case gapMalformed:
+		return "native_identity_invalid"
 	case kindBytesAbsent, kindLedgerUnposted, kindMemberUnknown:
 		return kind
 	default:

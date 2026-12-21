@@ -1087,6 +1087,18 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "withheld_required_reference":
 			item.Problem = "The archive marks a related record as withheld."
 			item.FollowUp = "Skip this if the omission was intentional, or export the related record if it is needed."
+		case "native_identity_column_missing":
+			item.Problem = "The MyCase CSV has no source ID column. Its records could not be staged."
+			item.FollowUp = "Export the affected records with their MyCase IDs."
+		case "native_identity_missing":
+			item.Problem = "This MyCase record was omitted because its source ID is missing."
+			item.FollowUp = "Find the record in MyCase and export it with its ID or enter it manually."
+		case "native_identity_duplicate":
+			item.Problem = "This MyCase record was omitted because its source ID appears more than once."
+			item.FollowUp = "Check the rows with the repeated ID and export the correct record."
+		case "native_identity_invalid":
+			item.Problem = "This MyCase record was omitted because its source ID is invalid."
+			item.FollowUp = "Check the ID in MyCase and export the record again or enter it manually."
 		case "native_conversion_gap":
 			item.Problem = "Some data from this MyCase row could not be mapped."
 			item.FollowUp = "Check the original row and enter any needed details manually."
@@ -1249,10 +1261,10 @@ func myCaseSourceReview(report portablemycase.Report) portableimport.SourceRevie
 		}
 	}
 	for _, gap := range report.Gaps {
-		recordGap(gap.Area, gap.Row, "")
+		recordGap(gap.Area, gap.Row, portablemycase.ReviewDiagnostic(gap.Code))
 	}
 	for _, finding := range report.Findings {
-		recordGap(finding.Area, finding.Row, portablemycase.MemberDiagnostic(finding.Kind))
+		recordGap(finding.Area, finding.Row, portablemycase.ReviewDiagnostic(finding.Kind))
 	}
 	for _, unresolved := range report.Unresolved {
 		recordGap(unresolved.Area, unresolved.Row, "")

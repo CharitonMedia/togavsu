@@ -232,9 +232,6 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 		return Offer{}, err
 	}
 	defer release()
-	if err := s.checkDestinationFields(ctx); err != nil {
-		return Offer{}, err
-	}
 	bound, err := s.boundPreview(ctx, sel)
 	if err != nil {
 		if len(sel.SourceIDs) != 0 || (!errors.Is(err, ErrStale) && !errors.Is(err, ErrDenied)) {
@@ -255,6 +252,12 @@ func (s *Service) Offer(ctx context.Context, principal domain.Principal, sel Sel
 	}
 	shown, unmappedFindings, err := s.eligibleShown(ctx, principal, bound)
 	if err != nil {
+		return Offer{}, err
+	}
+	if err := s.checkDestinationFields(ctx); err != nil {
+		if errors.Is(err, ErrRequiredCustomFields) {
+			return Offer{UnmappedContacts: len(unmappedFindings), UnmappedFindings: unmappedFindings}, err
+		}
 		return Offer{}, err
 	}
 	eligible := make([]string, len(shown))

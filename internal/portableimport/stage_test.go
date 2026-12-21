@@ -1066,6 +1066,16 @@ func TestStageLimits(t *testing.T) {
 			t.Fatalf("err %v stored %d", err, jobCount(store))
 		}
 	})
+	t.Run("held stream identities count against the projection budget", func(t *testing.T) {
+		store := NewStore()
+		store.maxProjectionBytes = 300
+		raw := buildArchive(t, archiveOptions{streams: map[string]string{
+			"users": jsonl(fmt.Sprintf(`{"id":%q}`, " "+strings.Repeat("x", 200))),
+		}})
+		if _, err := stage(t, store, raw); err == nil || !strings.Contains(err.Error(), "projection limit") {
+			t.Fatalf("expected held identity to exceed the staging budget, got %v", err)
+		}
+	})
 	t.Run("projection includes repeated export IDs", func(t *testing.T) {
 		const first = `{"id":"c1","display_name":"Ada","kind":"person"}`
 		const second = `{"id":"c2","display_name":"Grace","kind":"person"}`
