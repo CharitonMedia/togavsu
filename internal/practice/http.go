@@ -1220,7 +1220,7 @@ func (s *Service) MatterArchiveRecord(ctx context.Context, p domain.Principal, i
 	if err != nil {
 		return nil, err
 	}
-	if ClientOnly(p) {
+	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
 		return s.matterClientItem(ctx, view), nil
 	}
 	item := matterItem(view)

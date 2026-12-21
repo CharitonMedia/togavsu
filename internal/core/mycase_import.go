@@ -107,7 +107,8 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			},
 		}
 		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, original, bytes.NewReader(document.Body))
-		if authorizationErr == nil && errors.Is(err, files.ErrPortableSourceBytesChanged) {
+		changedSource := errors.Is(err, files.ErrPortableSourceBytesChanged)
+		if authorizationErr == nil && changedSource {
 			// A later export can contain different bytes at the same path.
 			// Save that original separately and leave the first file intact.
 			copyID := myCaseDigest([]byte(id + "\x00" + original.SHA256 + "\x00" + string(matter)))
@@ -131,6 +132,9 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			result.FilesAlreadyFiled++
 		default:
 			result.FilesFiled++
+			if changedSource || document.AlternatePath != "" {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "Another document used this source path. Both files were kept."})
+			}
 			// A filed original can still carry a warning: identical content
 			// already filed on this matter. The file counts as filed; the
 			// first warning is the issue for the operator. The file service

@@ -152,7 +152,7 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 		return CaseBundle{}, err
 	}
 	slices.SortFunc(originals, func(left, right original) int {
-		if order := strings.Compare(left.name, right.name); order != 0 {
+		if order := strings.Compare(left.name, right.name); order != int(0) {
 			return order
 		}
 		return bytes.Compare(left.body, right.body)
@@ -213,13 +213,15 @@ func readCaseClients(ctx context.Context, body []byte, companies bool, links map
 	}
 	first, middle, last, company := slices.Index(header, "First Name"), slices.Index(header, "Middle Name"), slices.Index(header, "Last Name"), slices.Index(header, "Company")
 	valid := true
+	identities := make(map[string]CaseClient)
+	conflicts := make(map[string]bool)
 	for {
 		if ctx.Err() != nil {
 			return false
 		}
 		row, err := reader.Read()
 		if err == io.EOF {
-			return valid
+			break
 		}
 		if err != nil || !validNativeCaseID(row[id]) {
 			valid = false
@@ -235,6 +237,12 @@ func readCaseClients(ctx context.Context, body []byte, companies bool, links map
 		if companies {
 			client = CaseClient{SourceID: areaCompanies + ":" + row[id], Company: cell(company)}
 		}
+		if first, found := identities[client.SourceID]; found && first != client {
+			conflicts[client.SourceID] = true
+			valid = false
+			continue
+		}
+		identities[client.SourceID] = client
 		seen := make(map[string]bool)
 		for _, column := range columns {
 			for token := range strings.SplitSeq(row[column], ",") {
@@ -246,6 +254,15 @@ func readCaseClients(ctx context.Context, body []byte, companies bool, links map
 			}
 		}
 	}
+	if len(conflicts) > int(0) {
+		for caseID, clients := range links {
+			links[caseID] = slices.DeleteFunc(clients, func(client CaseClient) bool { return conflicts[client.SourceID] })
+			if len(links[caseID]) == 0 {
+				delete(links, caseID)
+			}
+		}
+	}
+	return valid
 }
 
 func safeCasePath(name string) bool {

@@ -34,6 +34,19 @@ func readBundle(t *testing.T, archive *bytes.Reader) CaseBundle {
 	return bundle
 }
 
+func TestReadCaseBundleReportsConflictingClientIDsAndKeepsDocuments(t *testing.T) {
+	bundle := readBundle(t, caseZip(t, [][2]string{
+		{"people.csv", "MyCase ID,First Name,Last Name,Case Link IDs\n901,Avery,Example,7001\n901,Alex,Example,7002\n902,Sam,Example,7002\n"},
+		{"7001/Letter.txt", "first original"},
+	}))
+	if !bundle.InvalidClientLinks || len(bundle.Documents) != 1 || len(bundle.ClientLinks["7001"]) != 0 {
+		t.Fatalf("conflicting client stopped the file transfer or kept an ambiguous link: %+v", bundle)
+	}
+	if got := bundle.ClientLinks["7002"]; len(got) != 1 || got[0].SourceID != "contacts:902" {
+		t.Fatalf("remaining client links = %+v", got)
+	}
+}
+
 // A folder listed in togavsu-case-folders.csv belongs to the mapped MyCase ID,
 // never to the folder's own name.
 func TestReadCaseBundleListedFolderTakesMappedID(t *testing.T) {
