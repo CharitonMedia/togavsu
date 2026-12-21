@@ -420,6 +420,96 @@ func TestArchiveContactCannotPersistPendingRename(t *testing.T) {
 	}
 }
 
+func TestIndependentConflictCheckUsesStoredContactName(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(9), domain.RoleAdmin, domain.RoleAttorney)
+	putUser(t, store.Memory, admin, "Export Admin")
+	area := makeArea(t, svc, admin, "Probate")
+	matter, err := makeMatterErr(svc, admin, area, "Conflict check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Avery Chapman"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollback := errors.New("roll back the pending rename")
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		if _, err := svc.UpdateContact(txCtx, admin, contact.ID, ContactInput{Kind: KindPerson, FullName: "Morgan Fisher"}); err != nil {
+			return err
+		}
+		store.wmu.Lock()
+		err := store.recoverCommit(ctx, false, nil, "")
+		store.wmu.Unlock()
+		if err != nil {
+			return err
+		}
+		run, err := svc.RunConflictCheck(ctx, admin, matter.ID, contact.FullName)
+		if err != nil {
+			return err
+		}
+		for _, hit := range run.Hits {
+			if hit.MatchedID == contact.ID && hit.Name == contact.FullName {
+				return rollback
+			}
+		}
+		t.Errorf("conflict check omitted the stored contact: %+v", run.Hits)
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatalf("rename returned %v, want rollback", err)
+	}
+}
+
+func TestIndependentRetryCannotReplayUncommittedContact(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(9), domain.RoleAdmin)
+	putUser(t, store.Memory, admin, "Export Admin")
+	input := ContactInput{Kind: KindPerson, FullName: "Test contact", IdempotencyKey: "joined-contact"}
+	rollback := errors.New("roll back the contact")
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		if _, err := svc.CreateContact(txCtx, admin, input); err != nil {
+			return err
+		}
+		store.wmu.Lock()
+		err := store.recoverCommit(ctx, false, nil, "")
+		store.wmu.Unlock()
+		if err != nil {
+			return err
+		}
+		_, err = svc.CreateContact(ctx, admin, input)
+		var conflict *domain.APIError
+		if !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
+			t.Errorf("independent replay returned %v, want conflict", err)
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatalf("joined create returned %v, want rollback", err)
+	}
+	if _, err := svc.CreateContact(ctx, admin, input); err != nil {
+		t.Fatalf("key was not released on rollback: %v", err)
+	}
+}
+
 func TestContactsZIPBufferLimit(t *testing.T) {
 	archive := contactsZIPBuffer{limit: 4}
 	if n, err := archive.Write([]byte("1234")); n != 4 || err != nil {

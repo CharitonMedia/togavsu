@@ -361,9 +361,10 @@ func (m *Memory) restore(kind, id string, raw []byte) error {
 
 // unit collects the rows of one service mutation until it commits.
 type unit struct {
-	d      *Durable
-	recs   []record
-	audits []domain.AuditEntry
+	setupErr error
+	d        *Durable
+	recs     []record
+	audits   []domain.AuditEntry
 	// pre runs inside the unit's commit transaction before its rows are written (InTx).
 	pre []func(context.Context) error
 }
@@ -376,6 +377,25 @@ func (d *Durable) unitOf(ctx context.Context) *unit {
 		return nil
 	}
 	return u
+}
+
+// A mutation may read records it will not write. While it holds wmu, give it
+// the committed view plus its own joined writes, then restore the live view.
+func (d *Durable) prepareMutation(ctx context.Context) (bool, error) {
+	tx := audit.Tx(ctx, d.db)
+	var own []pendingPracticeWrite
+	foreign := false
+	for _, pending := range d.pending {
+		if pending.tx == tx {
+			own = append(own, pending)
+		} else {
+			foreign = true
+		}
+	}
+	if !foreign {
+		return false, nil
+	}
+	return true, d.loadSnapshot(ctx, d.db, own)
 }
 
 // Begin starts a unit of work for one service mutation. Store writes made with the
@@ -391,11 +411,18 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 		noteMutationWait()
 		d.wmu.Lock()
 	}
-	u := &unit{d: d}
+	var isolated bool
+	if startupErr == nil {
+		isolated, startupErr = d.prepareMutation(ctx)
+	}
+	u := &unit{d: d, setupErr: startupErr}
 	return context.WithValue(ctx, unitKey{}, u), func(err error) error {
 		defer d.wmu.Unlock()
-		if err == nil {
-			err = startupErr
+		if isolated && startupErr == nil {
+			defer d.reload(ctx)
+		}
+		if startupErr != nil {
+			return startupErr
 		}
 		if err != nil {
 			if len(u.recs) > 0 || len(u.audits) > 0 {
@@ -423,6 +450,9 @@ func (d *Durable) Pool() *sql.DB {
 // in a transaction of its own.
 func (d *Durable) InTx(ctx context.Context, fn func(context.Context) error) error {
 	if u := d.unitOf(ctx); u != nil {
+		if u.setupErr != nil {
+			return u.setupErr
+		}
 		u.pre = append(u.pre, fn)
 		return nil
 	}
@@ -503,7 +533,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		d.wmu.Lock()
 	}
 	defer d.wmu.Unlock()
-	private := &Durable{db: d.db, ledger: d.ledger, users: d.users, project: d.project}
+	private := &Durable{db: d.db, ledger: d.ledger, users: d.users, project: d.project, pending: d.pending}
 	if err := private.load(ctx); err != nil {
 		return err
 	}
@@ -670,6 +700,15 @@ func (d *Durable) write(ctx context.Context, op func() error, recs func() []reco
 		}
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
+		isolated, err := d.prepareMutation(ctx)
+		if err != nil {
+			return err
+		}
+		if isolated {
+			defer d.reload(ctx)
+		}
+	} else if u.setupErr != nil {
+		return u.setupErr
 	}
 	if err := op(); err != nil {
 		return err
@@ -1106,7 +1145,21 @@ func (d *Durable) DeleteMatterMarker(ctx context.Context, matter domain.ID, labe
 	return out, err
 }
 
-// IdemClaim keeps reservations in Memory only; a crash releases them on the next load.
+// An unresolved joined response belongs to its own transaction. Other
+// requests must wait for that outcome even if their view omits the response.
+func (d *Durable) IdemClaim(ctx context.Context, key string, rec idemRecord) (idemRecord, bool, error) {
+	if u := d.unitOf(ctx); u == nil {
+		d.wmu.Lock()
+		defer d.wmu.Unlock()
+	} else if u.setupErr != nil {
+		return idemRecord{}, false, u.setupErr
+	}
+	if d.overlapsPending(audit.Tx(ctx, d.db), []record{{kind: "idem", id: key}}) {
+		return idemRecord{}, false, domain.Conflict("idempotency key is in progress")
+	}
+	return d.Memory.IdemClaim(ctx, key, rec)
+}
+
 func (d *Durable) IdemComplete(ctx context.Context, key string, rec idemRecord) error {
 	return d.write(ctx, func() error { return d.Memory.IdemComplete(ctx, key, rec) }, func() []record {
 		stored, ok := d.Memory.IdemGet(key)
