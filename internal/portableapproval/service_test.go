@@ -362,14 +362,49 @@ func TestInvalidTrustReversalBlocksContactApproval(t *testing.T) {
 		{"reversal names a transfer on a different account", []string{first, strings.Replace(otherAccountDeposit, `"kind":"deposit"`, `"kind":"transfer"`, 1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			entries := make([]string, len(tc.entries))
+			for i, entry := range tc.entries {
+				entries[i] = strings.TrimSuffix(entry, "}") + `,"client":{"entity":"contacts","id":"c-ready"},"matter":{"entity":"matters","id":"matter-1"}}`
+			}
 			raw := archiveWithStreams(t, "export-1", map[string][]string{
+				"matters":        {`{"id":"matter-1","title":"Synthetic matter","client":{"entity":"contacts","id":"c-ready"}}`},
 				"trust_accounts": {`{"id":"trust-1","name":"IOLTA","currency":"USD"}`, `{"id":"trust-2","name":"Separate IOLTA","currency":"USD"}`},
-				"trust_ledger":   tc.entries,
+				"trust_ledger":   entries,
 			}, contactLine("c-ready", secretName, ""))
 			fx := newFixture(t, raw)
 			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
 			if err != nil || len(offer.Eligible) != 0 {
 				t.Fatalf("invalid reversal left eligible contacts: %v, error %v", offer.Eligible, err)
+			}
+		})
+	}
+}
+
+func TestFinancialOwnershipRequiresReferencesOrWithholding(t *testing.T) {
+	const expense = `{"id":"expense-1"`
+	const ledger = `{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"deposit","effective_date":"2020-01-15"`
+	const withheldMatter = `,"matter":{"entity":"matters","withheld":true,"reason":"outside_scope"}`
+	const withheldClient = `,"client":{"entity":"contacts","withheld":true,"reason":"outside_scope"}`
+	for _, tc := range []struct {
+		name, entity, row string
+		eligible          bool
+	}{
+		{"expense omitted matter", "expenses", expense + "}", false},
+		{"expense null matter", "expenses", expense + `,"matter":null}`, false},
+		{"expense withheld matter", "expenses", expense + withheldMatter + "}", true},
+		{"trust entry omitted matter", "trust_ledger", ledger + withheldClient + "}", false},
+		{"trust entry null client", "trust_ledger", ledger + withheldMatter + `,"client":null}`, false},
+		{"trust entry withheld ownership", "trust_ledger", ledger + withheldMatter + withheldClient + "}", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := archiveWithStreams(t, "export-1", map[string][]string{
+				"trust_accounts": {`{"id":"trust-1","name":"IOLTA","currency":"USD"}`},
+				tc.entity:        {tc.row},
+			}, contactLine("c-ready", secretName, ""))
+			fx := newFixture(t, raw)
+			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
+			if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
+				t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
 			}
 		})
 	}

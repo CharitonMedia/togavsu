@@ -587,7 +587,15 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 				}
 			}
 		}
-		if row.holdCode != "" && row.projection == nil {
+		if entity == "trust_ledger" {
+			// Check the complete ownership contract, even when the ledger
+			// record's shape can be staged.
+			row.deps = nil
+			row.brokenRef = !p.recoverRequiredReferences(row, line, members) || row.brokenRef
+			if row.brokenRef && row.holdCode == "" {
+				row.holdCode = "missing_dependency"
+			}
+		} else if row.holdCode != "" && row.projection == nil {
 			row.brokenRef = !p.recoverRequiredReferences(row, line, members) || row.brokenRef
 		}
 		// Each serialized staged record carries the export ID alongside its projection.
@@ -657,9 +665,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			required["contact"] = "contacts"
 		}
 	case "expenses":
-		if presentDocumentRef(fields["matter"]) {
-			required["matter"] = "matters"
-		}
+		required["matter"] = "matters"
 		if presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
@@ -668,13 +674,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "payment_allocations":
 		required["payment"], required["invoice"] = "payments", "invoices"
 	case "trust_ledger":
-		required["account"] = "trust_accounts"
-		if presentDocumentRef(fields["matter"]) {
-			required["matter"] = "matters"
-		}
-		if presentDocumentRef(fields["client"]) {
-			required["client"] = "contacts"
-		}
+		required["account"], required["matter"], required["client"] = "trust_accounts", "matters", "contacts"
 		var kind string
 		_ = json.Unmarshal(fields["kind"], &kind)
 		row.trustReversal = kind == "reversal"
@@ -753,6 +753,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			case "matter":
 				row.matterID = deps[0].id
 			}
+		}
+		if row.entity == "trust_ledger" && (name == "matter" || name == "client") &&
+			code == "withheld_required_reference" && row.holdCode == "" {
+			row.holdCode = code
 		}
 		if code == "malformed_record" {
 			valid = false
@@ -1553,6 +1557,8 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 	var row struct {
 		ID            string `json:"id"`
 		Account       ref    `json:"account"`
+		Matter        ref    `json:"matter"`
+		Client        ref    `json:"client"`
 		Amount        money  `json:"amount"`
 		Kind          string `json:"kind"`
 		EffectiveDate string `json:"effective_date"`

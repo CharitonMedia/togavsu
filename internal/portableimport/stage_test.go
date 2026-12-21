@@ -1440,8 +1440,8 @@ func coreArchive(t *testing.T, exportID string) []byte {
 			"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"6000","currency":"USD"}}`),
 			"trust_accounts":      jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
 			"trust_ledger": jsonl(
-				`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"10000","currency":"USD"},"kind":"deposit","effective_date":"2020-01-15"}`,
-				`{"id":"entry-2","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"-1000","currency":"USD"},"kind":"reversal","effective_date":"2020-02-01","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`,
+				`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"client":{"entity":"contacts","id":"contact-1"},"matter":{"entity":"matters","id":"matter-1"},"amount":{"minor_units":"10000","currency":"USD"},"kind":"deposit","effective_date":"2020-01-15"}`,
+				`{"id":"entry-2","account":{"entity":"trust_accounts","id":"trust-1"},"client":{"entity":"contacts","id":"contact-1"},"matter":{"entity":"matters","id":"matter-1"},"amount":{"minor_units":"-1000","currency":"USD"},"kind":"reversal","effective_date":"2020-02-01","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`,
 			),
 			"files":         jsonl(`{"id":"file-1","name":"retainer.pdf","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"}}`),
 			"file_versions": jsonl(fmt.Sprintf(`{"id":"ver-1","file":{"entity":"files","id":"file-1"},"sha256":%q,"size":%d,"mime":"application/pdf"}`, hash, len(documentBody))),
