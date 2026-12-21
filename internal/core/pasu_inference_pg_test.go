@@ -112,3 +112,34 @@ func TestPasuAttestationAttributesCurrentAdmin(t *testing.T) {
 		t.Fatal("unverified claimant retained in evidence")
 	}
 }
+
+func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
+	var namedCalls atomic.Int32
+	named := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		namedCalls.Add(1)
+		http.Error(w, "legacy requests must not use the Pasu route", http.StatusServiceUnavailable)
+	}))
+	defer named.Close()
+	legacy := NewProvider()
+	defer legacy.Close()
+	d := newDocs(t, func(c *Config) {
+		c.ProviderURLs = map[string]string{"openai": legacy.URL()}
+		c.NoBackground = true
+	})
+	d.useProvider()
+	const endpoint = "/api/v1/ai/connections"
+	connection := pasuConnectionView{ID: "separate", Revision: 1, Provider: inference.Local,
+		EndpointID: "separate-endpoint", BaseURL: named.URL + "/v1", AccountID: "separate-account",
+		Mode: "local", Enabled: true}
+	route := inference.Key{ConnectionID: connection.ID, ConnectionRevision: 1, Model: "different-model", Operation: inference.Chat}
+	d.admin.must(http.StatusOK, "PUT", endpoint, map[string]any{"expected_revision": 1, "revision": 2,
+		"connections": []pasuConnectionView{connection},
+		"approvals":   []inference.Approval{{Route: route, Revision: 1, Approved: true, AllowGeneral: true}},
+	})
+	matter, _ := d.matter("Synthetic legacy routing isolation", "", nil)
+	file := str(t, d.upload(d.staff, matter, "legacy-motion.txt", "text/plain", []byte(motionText), nil), "id")
+	d.drain()
+	if status := d.dtStatus(d.atty, file); status["status"] != "published" || namedCalls.Load() != 0 {
+		t.Fatalf("legacy Doc Tender changed: status %v, requests to unrelated named connection %d", status, namedCalls.Load())
+	}
+}

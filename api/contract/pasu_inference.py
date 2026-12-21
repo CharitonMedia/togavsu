@@ -7,7 +7,7 @@ _REV = {"type": "integer", "minimum": 1}
 _BOOL = {"type": "boolean"}
 _STAMP = {"type": "string", "format": "date-time"}
 _PROVIDER = {"type": "string", "enum": ["openai", "anthropic", "openai_compatible", "local"]}
-_OPERATION = {"type": "string", "enum": ["chat", "bot_stage", "legacy_task"]}
+_OPERATION = {"type": "string", "enum": ["chat", "bot_stage"]}
 _KEY = _obj({"connection_id": _TEXT, "connection_revision": _REV, "model": _TEXT, "operation": _OPERATION})
 _CONDITIONS = _obj({
     "private_processing": _BOOL,

@@ -1,6 +1,6 @@
 # PASU-05: Shared inference connection manager and privacy policy
 
-Status: planning draft; implementation pending.
+Status: implemented candidate under integration; exact hosted product acceptance pending.
 
 Target: build/pasu in Togavsu core.
 
@@ -19,5 +19,14 @@ Fake providers and approved synthetic route: multiple connections, status, cance
 
 Synthetic two-model resume and route denial test: approved route succeeds using validated checkpoint, unknown or revoked route fails closed, receipts identify actual model, no content/secrets in metadata logs.
 
+## Implementation boundary and evidence
+
+- New Pasu callers share `App.callPasuInference`: each explicit primary or fallback attempt checks the current authenticated scope and grant supplied by its owning service, exact named route and its evidence, then prepares credentials against the same accepted policy revision. Hosted fake cases check no outbound call for denied or revoked routes and record the actual route used. Chat and bot services own effect/state audit and will consume these receipts in PASU-06/07; no parallel invoice/usage ledger is introduced.
+- Legacy Doc Tender, category and module AI configuration and automatic fallback paths are unchanged. The Pasu gateway reuses the existing text/vision wire formats without invoking legacy route selection, health fallback or module access. This is not a migration or claim of one universal runtime for existing installations. Existing module AI hosted regressions and a concurrent Pasu registry/legacy Doc Tender synthetic fixture are kept.
+- Settings rows are reserved implementation state outside the generic settings API catalog, use the existing native field-key sealer, and are updated with optimistic registry revisions under the native transaction lock. Only redacted revision/actor metadata goes to the audit table. Separate named credential rows are bound to a connection revision and removed on disconnect or rotation. The existing backup field-key checker recognizes sealed rows; strict restore with Pasu-specific rows and a wrong-key negative remains to be confirmed during integrated acceptance.
+- The admin AI tab provides explicit connect/save, model discovery/check, privacy-evidence attestation, route approval/revoke and disconnect. Discovery uses no prompt, does not grant permission or change a marker, and never runs merely from opening the page. Implemented providers are the existing OpenAI and Anthropic API formats and approved OpenAI-compatible public/private endpoints. No provider-native login, token extraction, subscription entitlement, automatic privacy verification, or public gateway-vendor certificate is implemented.
+- Single-dispatch transport blocks redirects and implicit proxy use, validates all discovered public peers before connecting, dials only those vetted IPs, uses ordinary HTTPS verification, and keeps local explicitly configured numeric private addresses separate. No provider error-body or credentials are returned. Synthetic tests use fake servers; no live provider or production activity is authorized by this PR.
+
 ## Validation
-No implementation or tests have been performed. Before ready for review, provide actual test commands and results, failure paths, UI QC where applicable, exact revision, simplification/debt review and pending checks. Do not merge a planning-only draft as completed functionality.
+
+Go formatting and Git whitespace checks; static JavaScript and Python parse. Go/Postgres suites, exact REST/OpenAPI/MCP, mounted UI/console, backup/restore, independent review and approved end-to-end gate evidence must be recorded before marking ready. Confirm task/window versions and preserve accepted base settings. Do not merge a planning-only or partially verified candidate.

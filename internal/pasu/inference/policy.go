@@ -24,9 +24,8 @@ const (
 type Operation string
 
 const (
-	Chat       Operation = "chat"
-	BotStage   Operation = "bot_stage"
-	LegacyTask Operation = "legacy_task"
+	Chat     Operation = "chat"
+	BotStage Operation = "bot_stage"
 )
 
 type DataClass string
@@ -157,7 +156,7 @@ func modelID(s string) bool {
 }
 
 func knownOperation(op Operation) bool {
-	return op == Chat || op == BotStage || op == LegacyTask
+	return op == Chat || op == BotStage
 }
 
 func (c Connection) valid() bool {
