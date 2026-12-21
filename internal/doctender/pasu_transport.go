@@ -166,6 +166,7 @@ type pasuRoundTripper struct {
 	networkDeadline bool
 	written         atomic.Bool
 	capture         bool
+	replyRead       bool
 	reply           pasuWireReply
 }
 
@@ -313,6 +314,7 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 		if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
 			return nil, inference.ErrProvider
 		}
+		p.replyRead = true
 		if json.Unmarshal(raw, &p.reply) == nil {
 			p.reply.valid = true
 		}
@@ -355,6 +357,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	} else {
 		ans, err = r.chat(ctx, base, "", route, req)
 	}
+	facts, validUsage := wire.facts()
 	if err != nil {
 		if ctx.Err() != nil {
 			if wire.networkDeadline {
@@ -370,14 +373,17 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		case wire.started && !wire.written.Load() && wire.status == zero:
 			// An ambiguous partial write is not automatically replayed.
 			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
-		case errors.Is(err, inference.ErrRetryableProvider), wire.status == http.StatusRequestTimeout,
-			wire.status == http.StatusTooManyRequests, wire.status >= http.StatusInternalServerError:
-			return Response{}, PasuAttemptFacts{}, inference.ErrRetryableProvider
+		case wire.reply.valid && (!validUsage || facts.ModelReported && !facts.ModelMatched):
+			return Response{}, facts, inference.ErrProvider
+		case !wire.started && errors.Is(err, inference.ErrRetryableProvider):
+			return Response{}, facts, inference.ErrRetryableProvider
+		case wire.replyRead && (wire.status == http.StatusRequestTimeout ||
+			wire.status == http.StatusTooManyRequests || wire.status >= http.StatusInternalServerError):
+			return Response{}, facts, inference.ErrRetryableProvider
 		default:
-			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
+			return Response{}, facts, inference.ErrProvider
 		}
 	}
-	facts, validUsage := wire.facts()
 	if !validUsage || facts.ModelReported && !facts.ModelMatched {
 		return Response{}, facts, inference.ErrProvider
 	}

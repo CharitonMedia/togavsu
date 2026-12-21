@@ -86,16 +86,27 @@ func TestPasuTransportPublicDNSIsPinnedAndPrivateAnswersAreRefused(t *testing.T)
 }
 
 func TestPasuTransportRawFailureIsNotPropagated(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte("synthetic-upstream-body-with-privileged-content"))
-	}))
-	defer server.Close()
-	tr := PasuTransport{Timeout: time.Second}
-	d := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "synthetic"}
-	_, _, err := tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic prompt"}}})
-	if !errors.Is(err, inference.ErrRetryableProvider) || strings.Contains(err.Error(), "privileged-content") {
-		t.Fatalf("raw failure: %v", err)
+	for _, tc := range []struct {
+		name, body string
+		want       error
+	}{
+		{"plain transient failure", "synthetic-upstream-body-with-privileged-content", inference.ErrRetryableProvider},
+		{"mismatched model", `{"model":"other","usage":{"prompt_tokens":3,"completion_tokens":1}}`, inference.ErrProvider},
+		{"invalid usage", `{"model":"synthetic","usage":{"prompt_tokens":-1}}`, inference.ErrProvider},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			tr := PasuTransport{Timeout: time.Second}
+			d := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "synthetic"}
+			_, _, err := tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic prompt"}}})
+			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), "privileged-content") {
+				t.Fatalf("raw failure: %v", err)
+			}
+		})
 	}
 }
 

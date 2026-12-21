@@ -176,7 +176,7 @@ func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credenti
 		}
 		k := desired.Approvals[i].Route
 		prev := oldEvidence[k]
-		if prev != nil && *e == *prev {
+		if e.Equal(prev) {
 			continue
 		}
 		if prev != nil && e.Revision <= prev.Revision {
@@ -191,6 +191,13 @@ func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credenti
 		}
 	}
 	return desired, keys, desired.Validate()
+}
+
+func (a *App) pasuStillAdmin(ctx context.Context, actor domain.Principal) error {
+	if err := a.Identity.StillHolds(ctx, actor, domain.RoleAdmin, "ai:admin"); err != nil {
+		return inference.ErrDenied
+	}
+	return nil
 }
 
 func (a *App) changePasuConnections(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +243,11 @@ func (a *App) changePasuConnections(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return idemResult{}, pasuInferenceErr(err)
 		}
+		// The idempotency and registry transaction locks have already been
+		// acquired. Do not use the roles captured before waiting on them.
+		if err := a.pasuStillAdmin(ctx, actor); err != nil {
+			return idemResult{}, pasuInferenceErr(err)
+		}
 		if old.Revision != input.ExpectedRevision {
 			return idemResult{}, pasuInferenceErr(inference.ErrStale)
 		}
@@ -249,11 +261,18 @@ func (a *App) changePasuConnections(w http.ResponseWriter, r *http.Request) {
 		if err := a.publish(ctx, actor, "setting.updated", "setting", domain.ID("pasu.ai_connections"), "Updated Pasu inference configuration"); err != nil {
 			return idemResult{}, err
 		}
+		if err := a.pasuStillAdmin(ctx, actor); err != nil {
+			return idemResult{}, pasuInferenceErr(err)
+		}
 		committed = next
 		return idemResult{Status: http.StatusOK, Body: next.Revision}, nil
 	})
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if err := a.pasuStillAdmin(r.Context(), actor); err != nil {
+		writeErr(w, pasuInferenceErr(err))
 		return
 	}
 	if replay {
@@ -270,6 +289,10 @@ func (a *App) changePasuConnections(w http.ResponseWriter, r *http.Request) {
 		}
 		committed, err = store.Current(r.Context())
 		if err != nil {
+			writeErr(w, pasuInferenceErr(err))
+			return
+		}
+		if err := a.pasuStillAdmin(r.Context(), actor); err != nil {
 			writeErr(w, pasuInferenceErr(err))
 			return
 		}
@@ -323,13 +346,7 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, pasuInferenceErr(r.Context().Err()))
 		return
 	}
-	stillAdmin := func(ctx context.Context) error {
-		if err := a.Identity.StillHolds(ctx, actor, domain.RoleAdmin, "ai:admin"); err != nil {
-			return inference.ErrDenied
-		}
-		return nil
-	}
-	if err := stillAdmin(r.Context()); err != nil {
+	if err := a.pasuStillAdmin(r.Context(), actor); err != nil {
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}
@@ -345,7 +362,7 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		if err := stillAdmin(ctx); err != nil {
+		if err := a.pasuStillAdmin(ctx, actor); err != nil {
 			writeErr(w, pasuInferenceErr(err))
 			return
 		}
@@ -357,7 +374,7 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 	// revision on the established connection, before any credential is sent.
 	// No database transaction is held over the actual provider request.
 	ids, err := transport.Discover(ctx, c, func(ctx context.Context) (string, error) {
-		if err := stillAdmin(ctx); err != nil {
+		if err := a.pasuStillAdmin(ctx, actor); err != nil {
 			return "", err
 		}
 		var secret string
@@ -374,7 +391,7 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}
-	if err := stillAdmin(ctx); err != nil {
+	if err := a.pasuStillAdmin(ctx, actor); err != nil {
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}
@@ -478,9 +495,11 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 			if d.Connection.Provider == inference.Compatible {
 				p = doctender.ProviderCompatible
 			}
-			ledger = append(ledger, doctender.PasuLoggedAttempt{
-				Route: doctender.Route{Provider: p, Model: d.Model}, Outcome: outcomeID, Facts: facts, Succeeded: err == nil,
-			})
+			if !errors.Is(err, inference.ErrDenied) && !errors.Is(err, inference.ErrConfig) {
+				ledger = append(ledger, doctender.PasuLoggedAttempt{
+					Route: doctender.Route{Provider: p, Model: d.Model}, Outcome: outcomeID, Facts: facts, Succeeded: err == nil,
+				})
+			}
 			// Preserve the outcome regardless of what later accounting or
 			// a separately authorized fallback does.
 			if logErr := a.recordPasuAttempt(auditCtx, actor, outcomeID, d.Receipt, facts, err == nil); logErr != nil {
@@ -500,8 +519,8 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 		defer finish()
 		last := ledger[len(ledger)-1]
 		var earlier *doctender.PasuLoggedAttempt
-		if len(ledger) > 1 {
-			earlier = &ledger[0]
+		if prior := ledger[:len(ledger)-1]; len(prior) != 0 {
+			earlier = &prior[0]
 		}
 		if logErr := a.DocTender.RecordPasuAICall(auditCtx, actor, "pasu."+string(req.Primary.Operation), last, earlier, prompt.FileID, prompt.MatterID); logErr != nil && err == nil {
 			err = inference.ErrProvider

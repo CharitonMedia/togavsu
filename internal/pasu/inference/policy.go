@@ -134,6 +134,17 @@ type Evidence struct {
 	Conditions  Conditions `json:"conditions"`
 }
 
+// Equal compares evidence by instant rather than time zone representation.
+func (e *Evidence) Equal(other *Evidence) bool {
+	if e == nil || other == nil {
+		return e == other
+	}
+	a, b := *e, *other
+	a.CheckedAt, a.EffectiveAt, a.ExpiresAt = a.CheckedAt.UTC(), a.EffectiveAt.UTC(), a.ExpiresAt.UTC()
+	b.CheckedAt, b.EffectiveAt, b.ExpiresAt = b.CheckedAt.UTC(), b.EffectiveAt.UTC(), b.ExpiresAt.UTC()
+	return a == b
+}
+
 func (e Evidence) validShape() bool {
 	training := e.Conditions.Training
 	retention := e.Conditions.Retention
@@ -405,8 +416,7 @@ func ValidateChange(principal domain.Principal, old, next Registry) error {
 		before := approvals[after.Route]
 		a, b := before, after
 		a.Evidence, b.Evidence = nil, nil
-		sameEvidence := before.Evidence == nil && after.Evidence == nil ||
-			before.Evidence != nil && after.Evidence != nil && *before.Evidence == *after.Evidence
+		sameEvidence := before.Evidence.Equal(after.Evidence)
 		if (a != b || !sameEvidence) && !nextRevision(before.Revision, after.Revision) {
 			return ErrConfig
 		}

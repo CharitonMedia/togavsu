@@ -287,3 +287,18 @@ func TestEvidenceJSONRequiresExplicitNonNullPolicyConditions(t *testing.T) {
 		t.Fatalf("explicit false exclusion should be accepted: %v", err)
 	}
 }
+
+func TestEvidenceEqualityUsesInstants(t *testing.T) {
+	r, _, _, _ := fixture()
+	old := r.Approvals[0].Evidence
+	other := *old
+	zone := time.FixedZone("offset", 5*60*60+30*60)
+	other.CheckedAt, other.EffectiveAt, other.ExpiresAt = old.CheckedAt.In(zone), old.EffectiveAt.In(zone), old.ExpiresAt.In(zone)
+	if !old.Equal(&other) {
+		t.Fatal("time zone representation changed the same evidence")
+	}
+	other.ExpiresAt = other.ExpiresAt.Add(time.Second)
+	if old.Equal(&other) {
+		t.Fatal("different expiry instant was treated as unchanged")
+	}
+}
