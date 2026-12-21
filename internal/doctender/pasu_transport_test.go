@@ -298,3 +298,46 @@ func TestPasuDiscoverySeparatesProviderTimeoutFromCallerCancellation(t *testing.
 		t.Fatalf("caller cancellation: %v", err)
 	}
 }
+
+func TestPasuTransportRefusesCredentialInCompletion(t *testing.T) {
+	const key = "synthetic-private-provider-credential"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"model":"fixture","choices":[{"message":{"content":"echo ` + key + `"}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}`))
+	}))
+	defer server.Close()
+	tr := PasuTransport{Timeout: time.Second}
+	dispatch := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1", CredentialRef: "fixture"}, Model: "fixture"}
+	ans, facts, err := tr.Call(t.Context(), dispatch, func(context.Context) (string, error) { return key, nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
+	if !errors.Is(err, inference.ErrProvider) || ans.Text != "" || !facts.UsageReported {
+		t.Fatal("credential-bearing completion was not rejected with safe accounting")
+	}
+}
+
+func TestPasuDiscoveryReadsDocumentedAnthropicCursor(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/v1/models" {
+			t.Error("model listing changed endpoint")
+		}
+		switch r.URL.Query().Get("after_id") {
+		case "":
+			_, _ = w.Write([]byte(`{"data":[{"id":"first"}],"has_more":true,"last_id":"first"}`))
+		case "first":
+			_, _ = w.Write([]byte(`{"data":[{"id":"second"}],"has_more":false,"last_id":"second"}`))
+		default:
+			t.Error("unexpected model cursor")
+		}
+	}))
+	defer server.Close()
+	wire := &pasuRoundTripper{}
+	ctx := t.Context()
+	ids, complete, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
+	if err != nil || !complete || strings.Join(ids, ",") != "first,second" || requests.Load() != 2 {
+		t.Fatalf("expected complete two-page inventory: %v %v %v", ids, complete, err)
+	}
+	ids, complete, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
+	if err != nil || complete || strings.Join(ids, ",") != "first" || requests.Load() != 3 {
+		t.Fatalf("unknown provider pagination should stay partial: %v %v %v", ids, complete, err)
+	}
+}

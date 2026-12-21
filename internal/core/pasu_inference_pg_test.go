@@ -124,7 +124,18 @@ func TestPGPasuNamedConnections(t *testing.T) {
 	if got := f.app.pasuModelCatalog.Availability(checked); got != inference.ModelUnavailable {
 		t.Fatalf("confirmed catalog did not mark a missing model: %s", got)
 	}
+	// A newly opened store has no process-local catalog state.
+	reopened, err := f.app.inferenceStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reopened.CatalogAvailability(t.Context(), checked); err != nil || got != inference.ModelUnavailable {
+		t.Fatalf("reopened core store lost confirmed unavailability: %s, %v", got, err)
+	}
 	checked.ConnectionRevision++
+	if got, err := reopened.CatalogAvailability(t.Context(), checked); err != nil || got != inference.ModelUnknown {
+		t.Fatalf("reopened core store reused an old catalog: %s, %v", got, err)
+	}
 	if got := f.app.pasuModelCatalog.Availability(checked); got != inference.ModelUnknown {
 		t.Fatalf("a new revision inherited an old catalog: %s", got)
 	}
@@ -483,5 +494,52 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	if err := f.app.Pool.QueryRow("SELECT new_value FROM audit_log WHERE entity='pasu_ai_attempt' AND field='outcome' ORDER BY created_at DESC LIMIT 1").Scan(&outcome); err != nil ||
 		!strings.Contains(outcome, `"wire_state":"request_written"`) || strings.Contains(outcome, "synthetic stage packet") {
 		t.Fatalf("missing or unsafe timeout receipt: %v", err)
+	}
+}
+
+func TestPGPasuModelRecordEditRetainsOldAndNewTerms(t *testing.T) {
+	f := newFin(t)
+	const path = "/api/v1/ai/connections"
+	c := pasuConnectionView{ID: "history-fixture", Revision: 1, Provider: inference.Local, EndpointID: "unused-endpoint", BaseURL: "http://127.0.0.1:19091/v1",
+		AccountID: "private-history-account", Mode: "local", Enabled: true, HasCredential: true}
+	route := inference.Key{ConnectionID: c.ID, ConnectionRevision: c.Revision, Model: "fixture-model", Operation: inference.Chat}
+	now := f.app.now().UTC().Truncate(time.Second)
+	e := &inference.Evidence{Route: route, EndpointID: c.EndpointID, AccountID: c.AccountID, Revision: 1,
+		ReferenceID: "synthetic-private-reference", EffectiveAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour),
+		Conditions: inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}}
+	approval := inference.Approval{Route: route, Revision: 1, Approved: true, AllowGeneral: true, Evidence: e}
+	body := func(revision int) map[string]any {
+		return map[string]any{"expected_revision": revision - 1, "revision": revision, "connections": []pasuConnectionView{c},
+			"approvals": []inference.Approval{approval}}
+	}
+	first := body(2)
+	first["credentials"] = map[string]string{c.ID: "fixture-secret-history"}
+	f.admin.must(http.StatusOK, "PUT", path, first)
+	e.Revision++
+	e.Conditions = inference.Conditions{Training: "not_allowed", Retention: "limited", RetentionDays: 7, Exclusion: true}
+	approval.Revision++
+	f.admin.must(http.StatusOK, "PUT", path, body(3))
+	var before, after string
+	err := f.app.Pool.QueryRow(`SELECT old_value,new_value FROM audit_log
+		WHERE entity='setting' AND entity_id='pasu.private.inference.registry' AND new_value::jsonb->>'revision'='3'`).Scan(&before, &after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for field, values := range map[string][2]string{
+		"training": {"unknown", "not_allowed"}, "retention": {"unknown", "limited"},
+	} {
+		if !strings.Contains(before, `"`+field+`":"`+values[0]+`"`) || !strings.Contains(after, `"`+field+`":"`+values[1]+`"`) {
+			t.Fatalf("old and new %s not recorded", field)
+		}
+	}
+	if !strings.Contains(before, `"exclusion":false`) || !strings.Contains(after, `"exclusion":true`) ||
+		!strings.Contains(after, `"retention_days":7`) || !strings.Contains(before, e.EffectiveAt.Format(time.RFC3339)) ||
+		!strings.Contains(after, e.EffectiveAt.Format(time.RFC3339)) {
+		t.Fatal("audit omitted contract terms or changed effective date")
+	}
+	for _, private := range []string{c.AccountID, c.EndpointID, c.BaseURL, e.ReferenceID, "fixture-secret-history"} {
+		if strings.Contains(before, private) || strings.Contains(after, private) {
+			t.Fatal("private contract or connection details leaked into the audit")
+		}
 	}
 }

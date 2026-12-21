@@ -397,7 +397,7 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 	// Credential preparation checks current admin status and the same named
 	// revision on the established connection, before any credential is sent.
 	// No database transaction is held over the actual provider request.
-	ids, err := a.refreshPasuInventory(ctx, transport, c, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
+	ids, err := a.refreshPasuInventory(ctx, transport, c, actor.UserID, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
 		return locked.CheckConnection(ctx, actor, c.ID, c.Revision, func(v inference.Connection, k string) error {
 			if v != c {
 				return inference.ErrDenied
@@ -463,9 +463,23 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 	if authorize == nil || actor.UserID.IsZero() || a.DocTender == nil || audit.Tx(ctx, a.Pool) != nil {
 		return doctender.Response{}, nil, inference.ErrConfig
 	}
-	grant := func(ctx context.Context, k inference.Key, class inference.DataClass) error {
-		if a.pasuModelCatalog.Availability(k) == inference.ModelUnavailable {
+	store, err := a.inferenceStore()
+	if err != nil {
+		return doctender.Response{}, nil, inference.ErrConfig
+	}
+	checkModel := func(ctx context.Context, s *inference.Store, k inference.Key) error {
+		status, err := s.CatalogAvailability(ctx, k)
+		if err != nil {
+			return err
+		}
+		if status == inference.ModelUnavailable {
 			return inference.ErrDenied
+		}
+		return nil
+	}
+	grant := func(ctx context.Context, k inference.Key, class inference.DataClass) error {
+		if err := checkModel(ctx, store, k); err != nil {
+			return err
 		}
 		surface, err := pasuInferenceSurface(k.Operation)
 		if err != nil {
@@ -475,10 +489,6 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 			return err
 		}
 		return authorize(ctx, k, class)
-	}
-	store, err := a.inferenceStore()
-	if err != nil {
-		return doctender.Response{}, nil, inference.ErrConfig
 	}
 	transport, err := a.pasuTransport(ctx)
 	if err != nil {
@@ -512,12 +522,9 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 					if err := pasu.Require(ctx, a.Settings, surface); err != nil {
 						return inference.ErrDenied
 					}
-					if a.pasuModelCatalog.Availability(selected) == inference.ModelUnavailable {
-						return inference.ErrDenied
-					}
 					return locked.WithCredential(ctx, d, func(secret string) error {
-						if a.pasuModelCatalog.Availability(selected) == inference.ModelUnavailable {
-							return inference.ErrDenied
+						if err := checkModel(ctx, locked, selected); err != nil {
+							return err
 						}
 						key = secret
 						return nil
@@ -529,8 +536,8 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 				if err != nil {
 					return "", inference.ErrConfig
 				}
-				if a.pasuModelCatalog.Availability(selected) == inference.ModelUnavailable {
-					return "", inference.ErrDenied
+				if err := checkModel(ctx, store, selected); err != nil {
+					return "", err
 				}
 				return key, nil
 			}, func(ctx context.Context) error {

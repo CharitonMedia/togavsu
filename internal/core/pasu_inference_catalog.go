@@ -22,7 +22,7 @@ type pasuApprovedModel struct {
 // refreshPasuInventory gives admin checks and workspace pickers the same
 // metadata path. Authorize before joining an in-flight request and again after
 // it returns. Do not publish or return results for a revoked connection.
-func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.PasuTransport, c inference.Connection,
+func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.PasuTransport, c inference.Connection, actor domain.ID,
 	read func(context.Context, *inference.Store, func(string) error) error,
 ) ([]string, error) {
 	credential := func(ctx context.Context) (string, error) {
@@ -38,10 +38,19 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 	}
 	ids, err := a.pasuModelCatalog.Refresh(ctx, c.ID, c.Revision, a.now, func() ([]string, bool, error) {
 		found, complete, discoveryErr := transport.DiscoverCatalog(ctx, c, credential)
-		if err := check(); err != nil {
+		err := a.withPasuConnectionRecord(ctx, func(ctx context.Context, locked *inference.Store) error {
+			if err := read(ctx, locked, func(string) error { return nil }); err != nil {
+				return err
+			}
+			if discoveryErr != nil {
+				return discoveryErr
+			}
+			return locked.RememberCatalog(ctx, actor, c, found, complete)
+		})
+		if err != nil {
 			return nil, false, err
 		}
-		return found, complete, discoveryErr
+		return found, complete, nil
 	})
 	if checkErr := check(); checkErr != nil {
 		return nil, checkErr
@@ -86,9 +95,31 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 		if _, _, err := registry.Evaluate(k, class, a.now()); err != nil || authorize(ctx, k, class) != nil {
 			continue
 		}
-		models = append(models, pasuApprovedModel{Key: k, Availability: a.pasuModelCatalog.Availability(k)})
+		availability, err := store.CatalogAvailability(ctx, k)
+		if err != nil {
+			return nil, err
+		}
+		models = append(models, pasuApprovedModel{Key: k, Availability: availability})
 	}
-	return models, nil
+	// Scope checks may have waited. Do not return a projection computed
+	// against a superseded registry or a surface that was switched off.
+	current, err := store.Current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.pasuCatalogCaller(ctx, actor, operation, authorize); err != nil {
+		return nil, err
+	}
+	if current.Revision != registry.Revision {
+		return nil, inference.ErrStale
+	}
+	valid := models[:0]
+	for _, model := range models {
+		if _, _, err := current.Evaluate(model.Key, class, a.now()); err == nil {
+			valid = append(valid, model)
+		}
+	}
+	return valid, nil
 }
 
 // refreshPasuApprovedModelsForRoute lets the owning workspace refresh one
@@ -117,7 +148,7 @@ func (a *App) refreshPasuApprovedModelsForRoute(ctx context.Context, actor domai
 		return err
 	}
 	d := inference.Dispatch{Connection: connection, Model: k.Model, Operation: k.Operation, Class: class, Receipt: receipt}
-	_, err = a.refreshPasuInventory(ctx, transport, connection, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
+	_, err = a.refreshPasuInventory(ctx, transport, connection, actor.UserID, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
 		if err := authorize(ctx, k, class); err != nil {
 			return inference.ErrDenied
 		}

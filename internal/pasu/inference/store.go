@@ -32,7 +32,7 @@ func NewStore(rows settings.Store, key []byte, now func() time.Time) (*Store, er
 		return nil, ErrConfig
 	}
 	sealed, err := settings.NewSealingStore(rows, key, func(k string) bool {
-		return k == registryRow || strings.HasPrefix(k, credentialPrefix)
+		return k == registryRow || strings.HasPrefix(k, credentialPrefix) || strings.HasPrefix(k, catalogPrefix)
 	})
 	if err != nil {
 		return nil, err
