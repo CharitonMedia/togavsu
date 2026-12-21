@@ -323,7 +323,7 @@ func TestPGPasuServiceRequiresOperationScopes(t *testing.T) {
 	svc := d.app.PasuTasks
 	writer := apiActor("pasu_tasks:write")
 	reader := apiActor("pasu_tasks:read")
-	draft := pasutasks.Draft{Title: "Synthetic scope test"}
+	draft := pasutasks.Draft{Title: "Synthetic scope test", AssigneeID: &writer.UserID}
 	task, err := svc.Create(ctx, writer, draft)
 	if err != nil {
 		t.Fatalf("create should accept write scope without read: %v", err)
@@ -372,8 +372,8 @@ func TestPGPasuServiceRequiresOperationScopes(t *testing.T) {
 	_, err = svc.Accept(ctx, apiActor("pasu_inbox:read"), item.ID, 1)
 	mustDeny("accept", err)
 	accepted, err := svc.Accept(ctx, inboxWriter, item.ID, 1)
-	if err != nil || accepted.AcceptedAt == nil {
-		t.Fatalf("authorized recipient could not accept: %+v %v", accepted, err)
+	if err != nil || accepted.AcceptedAt == nil || accepted.AcceptedTaskVersion == nil || *accepted.AcceptedTaskVersion != 2 {
+		t.Fatalf("authorized recipient already assigned to the task still needs a first acceptance receipt: %+v %v", accepted, err)
 	}
 	if err := svc.CanReplayInbox(ctx, inboxWriter, accepted, true); err != nil {
 		t.Fatalf("same recipient couldn't replay accepted receipt: %v", err)
