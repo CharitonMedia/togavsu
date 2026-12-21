@@ -3,7 +3,8 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 work=$(mktemp -d)
-name=togavsu-laya-fixture-${work##*.}
+suffix=${work##*.}
+name=togavsu-laya-fixture-${suffix,,}
 image=$name:local
 cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || :
