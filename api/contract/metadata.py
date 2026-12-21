@@ -286,6 +286,19 @@ _OPERATIONS = (
     'supervisor; PRD 6 "Updates without restarts" covers update records.'
 )
 CORE_EXTENSION_EXCLUSIONS = {
+    "PasuTask": (
+        "pasu_tasks",
+        "Pasu PRD, PASU-03. Native tasks retain their own authorization and canonical identity; not a module-view extension target.",
+    ),
+    "PasuTaskComment": (
+        "pasu_task_comments",
+        "Pasu PRD, PASU-03. Private native task comments inherit task access and are not attached through a module-view extension.",
+    ),
+    "PasuInboxItem": (
+        "pasu_inbox",
+        "Pasu PRD, PASU-03. Addressed inbox receipts have recipient isolation and must not be combined with module-view records.",
+    ),
+
     "Session": ("sessions", _CREDENTIAL),
     "ApiToken": ("api_tokens", _CREDENTIAL),
     "Setting": ("settings", _SETTINGS + " Rows are keyed by setting key and have no record id."),
