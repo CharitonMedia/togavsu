@@ -888,6 +888,7 @@ func (h *Handler) searchPage(w http.ResponseWriter, r *http.Request, p domain.Pr
 }
 
 type notificationView struct {
+	CanInspectPasuHistory bool
 	NotificationPage
 	UnreadOnly    bool
 	Older, Newest string
@@ -902,7 +903,7 @@ func (h *Handler) notificationsPage(w http.ResponseWriter, r *http.Request, p do
 	query := r.URL.Query()
 	cursor, unread := query.Get("cursor"), query.Get("unread") == "1"
 	page, err := h.Svc.Notifications(r.Context(), p, unread, cursor)
-	v := notificationView{NotificationPage: page, UnreadOnly: unread}
+	v := notificationView{NotificationPage: page, UnreadOnly: unread, CanInspectPasuHistory: p.HasRole(domain.RoleAdmin)}
 	if cursor != "" {
 		v.Newest = notificationPageURL(unread, "")
 	}

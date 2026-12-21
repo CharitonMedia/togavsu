@@ -47135,7 +47135,8 @@
           "events_on_failure": "none"
         },
         "x-togavsu-events": [
-          "pasu_task.assigned"
+          "pasu_task.assigned",
+          "pasu_inbox.accepted"
         ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
@@ -59408,7 +59409,7 @@
       "delete": {
         "operationId": "deleteNotification",
         "summary": "Delete a notification",
-        "description": "Deletes the notification.",
+        "description": "Dismisses a native Pasu notice without removing its history or firm events. Deletes an ordinary notice from the caller's list. Only the recipient can dismiss or delete.",
         "tags": [
           "Shell"
         ],
@@ -59541,7 +59542,7 @@
       "post": {
         "operationId": "markNotificationRead",
         "summary": "Mark a notification read",
-        "description": "The caller can mark only their own notifications. The first acknowledgement of a Pasu notice emits a recipient-only notification.read event after current source-record checks.",
+        "description": "The caller can mark only their own notifications. The first acknowledgement of a Pasu notice appends a notification.read event to firm history. Changing the live task does not remove the notice.",
         "tags": [
           "Shell"
         ],
@@ -110606,6 +110607,9 @@
       "pasu_tasks:read"
     ],
     "pasu_inbox.received": [],
+    "pasu_inbox.accepted": [
+      "pasu_tasks:read"
+    ],
     "file.created": [
       "files:read"
     ],
@@ -114186,6 +114190,7 @@
     "notification.deleted",
     "notification.read",
     "notification_preferences.updated",
+    "pasu_inbox.accepted",
     "pasu_inbox.received",
     "pasu_task.assigned",
     "pasu_task.comment_added",

@@ -91,6 +91,13 @@ type view struct {
 	Repls                      []Replenishment
 	Recons                     []Reconciliation
 	Notes                      []Notification
+	PasuNoticeHistory          *Notification
+	PasuHistoricalSource       string
+	PasuHistoryEvents          []pasuHistoryEvent
+	PasuCurrentLink            string
+	FirmPasuHistory            bool
+	CanInspectPasuHistory      bool
+	OlderPasuNotices           string
 	Fee                        FlatFee
 	Evergreen                  string
 	MatterBalance              int64
@@ -138,6 +145,8 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /trust/matters/{matter_id}/evergreen", h.evergreenPost)
 	mux.HandleFunc("POST /trust/matters/{matter_id}/flat-fee", h.flatFeePost)
 	mux.HandleFunc("GET /trust/notifications", h.notesPage)
+	mux.HandleFunc("GET /trust/notifications/pasu-history", h.firmPasuNotesPage)
+	mux.HandleFunc("GET /trust/notifications/{notification_id}/history", h.pasuNoticeHistoryPage)
 	mux.HandleFunc("POST /trust/notifications/read-all", h.readAllPost)
 	mux.HandleFunc("POST /trust/notifications/{notification_id}/open", h.openPost)
 }
@@ -620,7 +629,8 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice"), Zone: h.Svc.zone(r.Context())}
+	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice"),
+		Zone: h.Svc.zone(r.Context()), CanInspectPasuHistory: canInspectPasuHistory(p)}
 	if c, err := r.Cookie(csrfCookie); err == nil {
 		v.CSRF = c.Value
 	}
@@ -654,6 +664,9 @@ func (h *Handler) openPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	to := n.Link
+	if n.nativePasu {
+		to = n.PasuHistoryPath()
+	}
 	if !strings.HasPrefix(to, "/") || strings.HasPrefix(to, "//") || strings.HasPrefix(to, "/\\") {
 		to = "/trust/notifications"
 	}

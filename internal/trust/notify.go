@@ -440,13 +440,17 @@ func nativeFinancialNotice(kind string) bool {
 	}
 }
 
+// Missing creation history does not make a reserved native kind generic.
+const nativePasuNoticeSQL = `(n.kind = '` + domain.PasuTaskNoticeKind + `' AND NOT EXISTS (
+	SELECT 1 FROM audit_log a WHERE a.entity='notification' AND a.entity_id=n.id
+		AND a.field='title' AND a.old_value='' AND a.new_value<>''
+		AND a.reason='notification.created'))`
+
+const notificationColumns = `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at,` +
+	nativePasuNoticeSQL + ` FROM notifications n`
+
 func (s *Service) notificationRows(ctx context.Context, user domain.ID, q notificationSelection, batch int) ([]Notification, error) {
-	const selectRows = `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at,
-		n.kind = '` + domain.PasuTaskNoticeKind + `' AND NOT EXISTS (
-			SELECT 1 FROM audit_log a WHERE a.entity='notification' AND a.entity_id=n.id
-				AND a.field='title' AND a.old_value='' AND a.new_value<>''
-				AND a.reason='notification.created'
-		) FROM notifications n`
+	const selectRows = notificationColumns
 	if !q.id.IsZero() {
 		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+` WHERE id = $1 AND user_id = $2`, q.id, user)
 	}
@@ -700,34 +704,46 @@ func (s *Service) Notification(ctx context.Context, who domain.Principal, id dom
 	return s.ownNotification(ctx, who, id, false)
 }
 
-// DeleteNotification removes one of the caller's own notifications from their list. It
-// is the recipient's inbox, not a record of the firm, so it is the one row here a user
-// may delete; the deletion is audited.
+// DeleteNotification removes ordinary notices. For a native Pasu notice it
+// dismisses the bell alert without deleting the historical notice or its events.
 func (s *Service) DeleteNotification(ctx context.Context, who domain.Principal, id domain.ID) error {
 	_, err := s.tx(ctx, func(ctx context.Context) error {
 		n, err := s.ownNotification(ctx, who, id, true)
 		if err != nil {
 			return err
 		}
-		var deleted domain.ID
+		var found domain.ID
+		if n.nativePasu {
+			if err := s.q(ctx).QueryRowContext(ctx, `SELECT id FROM notifications
+				WHERE id=$1 AND user_id=$2 FOR UPDATE`, n.ID, who.UserID).Scan(&found); err != nil {
+				return err
+			}
+			var dismissed bool
+			if err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
+				WHERE entity='notification' AND entity_id=$1 AND field='removed' AND new_value='true')`, n.ID).Scan(&dismissed); err != nil || dismissed {
+				return err
+			}
+			if _, err := s.q(ctx).ExecContext(ctx, `UPDATE notifications SET read_at=$1,updated_at=$1
+				WHERE id=$2 AND user_id=$3 AND read_at=0`, micro(s.now()), n.ID, who.UserID); err != nil {
+				return err
+			}
+			recordType := domain.PasuNoticeEventRecord
+			if s.PasuNoticeDeletionRecord != nil {
+				switch kind := s.PasuNoticeDeletionRecord(n.Link); kind {
+				case domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord:
+					recordType = kind
+				}
+			}
+			return s.recordPasuNotificationChange(ctx, who, found, recordType, "removed", domain.PasuNoticeDeletedEvent, "Notification dismissed")
+		}
 		if err := s.q(ctx).QueryRowContext(ctx, `DELETE FROM notifications WHERE id = $1 AND user_id = $2 RETURNING id`,
-			n.ID, who.UserID).Scan(&deleted); err != nil {
+			n.ID, who.UserID).Scan(&found); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return domain.NotFound("notification")
 			}
 			return err
 		}
-		if n.nativePasu {
-			if s.PasuNoticeDeletionRecord == nil {
-				return errors.New("trust: missing native notice deletion classifier")
-			}
-			recordType := s.PasuNoticeDeletionRecord(n.Link)
-			if recordType != domain.PasuTaskNoticeDeletionRecord && recordType != domain.PasuInboxNoticeDeletionRecord {
-				return errors.New("trust: invalid native notice deletion class")
-			}
-			return s.recordPasuNotificationChange(ctx, who, deleted, recordType, "removed", domain.PasuNoticeDeletedEvent, "Notification deleted")
-		}
-		return s.record(ctx, who, "notification", deleted, "title", n.Title, "", "notification.deleted")
+		return s.record(ctx, who, "notification", found, "title", n.Title, "", "notification.deleted")
 	})
 	return err
 }

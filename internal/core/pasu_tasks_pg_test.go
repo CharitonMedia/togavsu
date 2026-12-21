@@ -257,11 +257,13 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 		if strings.Count(recipient, domain.PasuInboxEventAction) != 1 || !strings.Contains(recipient, id) {
 			t.Fatalf("recipient should see the one durable handoff event in %s: %s", feed, recipient)
 		}
-		for _, caller := range []*client{d.atty, d.admin} {
-			other := caller.must(http.StatusOK, "GET", feed, nil).body
-			if strings.Contains(other, domain.PasuInboxEventAction) || strings.Contains(other, id) {
-				t.Fatalf("feed disclosed another user's handoff in %s: %s", feed, other)
-			}
+		other := d.atty.must(http.StatusOK, "GET", feed, nil).body
+		if strings.Contains(other, domain.PasuInboxEventAction) || strings.Contains(other, id) {
+			t.Fatalf("feed disclosed another user's handoff in %s: %s", feed, other)
+		}
+		admin := d.admin.must(http.StatusOK, "GET", feed, nil).body
+		if strings.Count(admin, domain.PasuInboxEventAction) != 1 || !strings.Contains(admin, id) {
+			t.Fatalf("administrator could not inspect the firm handoff in %s", feed)
 		}
 	}
 	if scopes, known, err := api.CoreEventReadScopes(domain.PasuInboxEventAction); err != nil || !known || len(scopes) != 0 {
@@ -304,6 +306,11 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 		}
 	}
 	inboxMetadata(true)
+	var acceptanceEvents int
+	if err := d.app.Pool.QueryRow(`SELECT count(*) FROM core.events WHERE action='pasu_inbox.accepted'
+		AND record_id=$1 AND actor_id=$2`, id, d.staffID).Scan(&acceptanceEvents); err != nil || acceptanceEvents != 1 {
+		t.Fatalf("acceptance did not record exactly one event: %d %v", acceptanceEvents, err)
+	}
 	d.atty.must(http.StatusConflict, "POST", secondAccept, map[string]any{"version": 1})
 	if got := d.atty.must(http.StatusOK, "POST", pasuInboxPath, body); got.json["accepted_at"] != nil || got.json["accepted_task_version"] != nil || got.json["id"] != id {
 		t.Fatalf("sender retry exposed private recipient acceptance: %s", got.body)

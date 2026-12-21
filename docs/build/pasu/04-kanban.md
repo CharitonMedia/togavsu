@@ -1,6 +1,6 @@
 # PASU-04: Firm board, personal boards and inbox
 
-Status: native implementation on the existing staged branch; exact hosted verification and independent review required.
+Status: native implementation is staged; historical notice behavior below is required for acceptance and not yet verified.
 
 Target: build/pasu in Togavsu core.
 
@@ -8,7 +8,7 @@ Target: build/pasu in Togavsu core.
 PASU-02, PASU-03
 
 ## Scope
-Create native Pasu navigation, firm and user boards, matter-linked card views, personal inbox with accept/delegate/direct assign, notifications, filters and accessible move controls. Admin view all boards/inboxes. Apply existing core roles and private inbox visibility; no matter walls. Use underlying canonical service, not copied rows; task list stays available when board off.
+Create native Pasu navigation, firm and user boards, matter-linked card views, personal inbox with accept/delegate/direct assign, notifications, filters and accessible move controls. Admin view all boards/inboxes. Use existing core role and matter rules for live records. The recipient retains their historical notice; administrators can inspect all Pasu history. Use underlying canonical service, not copied rows; task list stays available when board off.
 
 
 Place Pasu immediately below Home in default native sidebar. Single Pasu page with My Board, Firm Board, Inbox, Bots and Chat surfaces as enabled. Reuse centralized user-page layout/panel registry, existing preset and default mechanisms (user and role defaults), not a separate layout engine. Support per-user panel order/size/visibility, presets, columns mapping to canonical states, filters, preferred firm view and bot activity. Layout is presentation only; admin views all boards/inboxes without changing another user's preferences.
@@ -31,48 +31,34 @@ initial page through the existing authorized lookup. Filters include readable
 historical matters. Canonical creation (native, REST and MCP) uses the practice
 pickable policy and locks the current matter before refusing closed, archived,
 or Conflict No-Go records. Retained tasks remain readable.
-Admin inspection is bounded to the selected board or receipt owner's view; it
-does not switch credentials, mutate another person's layout, or allow acceptance
-as another user. Fresh assignment and handoff notices are in-app only, addressed
-to the appropriate active user, committed in the same transaction, and never
-reissued on request replay, a no-op assignment, or a failed write. Viewing Inbox
-does not acknowledge a task; accepting does. Opening its notice acknowledges only
-the notice through the shell's existing notification controls. Its deep link
-opens only the currently accessible assigned task or addressed receipt, even
-when the item falls outside the active layout or filters. Listing, counting,
-opening and acknowledging notices revalidate recipient authority, the board
-switch and the current task or inbox scope. The bell previews unread notices;
-full history can page through currently authorized notices even at cap one.
-The default in-app list includes Pasu; an existing explicit firm channel list
-continues to take precedence. Notice creation, first acknowledgement and
-deletion atomically write a minimal audit and a recipient-only lifecycle event. The event
-names its actor and notification only, without a link, matter, title or handoff;
-modules do not receive those events. Notification listing performs current
-authorization in keyset batches; a single record is read by ID and recipient.
-Native task creation uses the shared
-idempotency store; repeat submissions do not create another task or notice.
-Bulk acknowledgement applies the same current visibility rules as a single
-notice read, including matter-scoped notices that predate Pasu. Notice
-mutations hold shared locks on canonical Pasu task sources through commit,
-so a concurrently reassigned task is rechecked before acknowledging its notice.
-Notice mutations hold and revalidate the recipient's active identity and
-authenticated roles; a client acknowledgement cannot span two linked
-contacts. Native task actions also recheck the board switch after using
-the canonical service, before committing any action, notice or receipt.
-Legacy ordinary matter notices use matter access, not broader accountant
-trust permissions. The named native financial notices retain the
-accepted notification policy. Their originating billing and payer rules
-are unchanged; this stage adds no billing reachability. Generic
-creation has a distinct structured title audit even for bearer calls.
-Client identity, access window, party membership and matter status come
-from one committed query per authorized batch. The board switch orders
-notice mutations and new handoffs across the browser, REST and MCP
-after source locking, including when the setting still uses its default.
-Within the configured key retention period, a keyed bulk notice acknowledgement
-cannot acknowledge later arrivals on replay. Native creation and bulk reads
-store private, ID-only receipts so selective restore carries replay protection
-with the task or all the changed notice rows. Those receipts are never sent
-to API or browser clients.
+### Durable notice and firm history
+
+- Administrators may inspect all Pasu boards, tasks, Inbox items, notices, and
+  related firm events. Inspection does not impersonate a recipient, change
+  someone else's read state, or accept a handoff on their behalf.
+- Assignment and handoff notices are delivered to the appropriate recipient's
+  bell. Delivery is not a separate permission boundary for administrators.
+  For the active recipient, the existing notice and its historical link
+  remain readable after moves, reassignment, completion, archiving, or a
+  change in live board availability. Clearing an alert must not erase its
+  historical entry.
+- Open the historical notice by its own stable ID, independent of a live card
+  or receipt lookup. Show what was recorded at the time, with the reason,
+  time and related record where available. Reuse existing retained evidence;
+  older entries with only a generic notice must not be presented as full
+  historical task snapshots. A separately offered link to the current item
+  still enforces its current permissions and may show newer content only to
+  users authorized for it.
+- Pasu actions append actor, timestamp, action and safe record references to the
+  existing firm's event log. Do not copy sensitive contents into that log.
+  Corrections, acknowledgement and dismissal add events rather than replacing
+  the original. Administrators can inspect events after the live item or
+  notice display state changes. Existing notice and task audit provenance
+  remains useful after backup recovery.
+- Legacy ordinary matter and native financial notifications retain their
+  accepted access and behavior. Keyed bulk acknowledgement retains bounded,
+  private, ID-only receipts; a replay does not acknowledge newer arrivals.
+  The existing unkeyed mark-all behavior remains unchanged.
 
 The layout engine keeps independent working setups, named presets, user and role
 defaults, panel order/dimensions, bounded presentation filters, and column names
@@ -97,8 +83,8 @@ different interface or retried through an OFF switch.
 | Native/REST/MCP Send and Delegate | Early Inbox gate and scoped source/recipient; shared gate after task and active recipient locks, before fresh receipt, audit, event or notice | No fresh handoff; existing sender-key and transport replay behavior is not changed |
 | Native/REST/MCP Accept | Task and owned-receipt locks first; existing accepted replay remains a read; fresh assignment and active recipient check, then shared gate before committing the acceptance tuple | A blocked fresh acceptance rolls back assignment, version, audit, events and acceptance; recorded authorized replays never reassign |
 | Conventional task REST/MCP | Existing staff/matter/version checks; not an Inbox admission or a native board action | Authorized task/list/comment/link operations remain available; they do not produce Pasu notices while OFF |
-| Read paths | Board/inbox views and Pasu notices respect the live switch plus current ownership/matter scope; canonical retained Inbox reads keep the existing authorized history contract | No disabled board UI or private notice/event; only supported authorized historical and conventional reads |
-| Notice mutations and retries | Current recipient and source locks, then shared gate for new Pasu acknowledgement or deletion; matched key replay has no effect | Pending Pasu acknowledgement or deletion is rejected or omits hidden rows; ordinary authorized notices remain independent |
+| Read paths | Live board and Inbox use current authorization; stable notice history is readable by its recipient and administrators | No live board UI; retained notice and firm event history remain available |
+| Notice mutations and retries | Recipient-only read/dismiss state never removes the original notice or core event; matched key replay has no effect | Read/dismiss of historical notices remains independent of the board switch |
 | Presentation and sibling tabs | Native preferences are the viewer's own layout; the role-scoped layout registry grants no task authority. Bots/Chat keep independent switches and do not execute in this stage | Preserve layouts and presets; disabled panels hide; no canonical effect or sibling runtime |
 
 ## Validation
@@ -107,6 +93,7 @@ Mounted fixtures are named TestPGPasuWorkspaceSwitchesAndRoles,
 TestPGPasuWorkspaceHandoffLayoutAndNotifications,
 TestPGPasuBoardContractAndFocusedNotifications and
 TestPGPasuHistoricalMatterFiltersCannotFileNewTasksAcrossInterfaces.
+Historical acceptance must cover reassignment, completion, archive or disable, administrator inspection without impersonation, recipient isolation, and append-only event metadata.
 They use synthetic staff and
 cover all eight combinations, native nav and route authorization, independent
 preset application, no foreign preference mutation, versioned actions, recipient

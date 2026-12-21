@@ -2,10 +2,31 @@
 {{template "trust-layout" .}}
 
 {{define "panel-notes-actions"}}
-<form method="post" action="/trust/notifications/read-all"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Mark all read</button></form>
+{{if or .PasuNoticeHistory .FirmPasuHistory}}<a href="/trust/notifications">My notices</a>
+{{else}}<form method="post" action="/trust/notifications/read-all"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Mark all read</button></form>{{end}}
+{{if .CanInspectPasuHistory}} <a href="/trust/notifications/pasu-history">Firm Pasu notice history</a>{{end}}
 {{end}}
 
 {{define "panel-notes-list"}}
+{{if .PasuNoticeHistory}}
+<article>
+  <h2>{{.PasuNoticeHistory.Title}}</h2>
+  <p>Original notice · {{date .PasuNoticeHistory.CreatedAt .Zone}}</p>
+  <p>Recipient: {{.PasuNoticeHistory.UserID}}</p>
+  <p>This is the notice as recorded. It does not include newer task or matter contents.</p>
+  {{if .PasuHistoricalSource}}<p>Original item reference: <code>{{.PasuHistoricalSource}}</code></p>{{end}}
+  {{if .PasuCurrentLink}}<p><a href="{{.PasuCurrentLink}}">Open current item, if still available</a></p>{{end}}
+  <h3>Recorded actions</h3>
+  <ul>{{range .PasuHistoryEvents}}<li>{{.Label}} · {{date .At $.Zone}} · {{.Actor}}</li>{{else}}<li>No action history is available for this notice.</li>{{end}}</ul>
+</article>
+{{else if .FirmPasuHistory}}
+<ul class="notes">
+{{range .Notes}}
+<li><a href="{{.PasuHistoryPath}}">{{.Title}}</a> <small>{{date .CreatedAt $.Zone}} · Recipient: {{.UserID}}</small></li>
+{{else}}<li>No Pasu notices.</li>{{end}}
+</ul>
+{{if .OlderPasuNotices}}<a href="{{.OlderPasuNotices}}">Older Pasu notices</a>{{end}}
+{{else}}
 <ul class="notes">
 {{range .Notes}}
 <li class="{{if .ReadAt}}read{{else}}unread{{end}}">
@@ -15,4 +36,5 @@
 </li>
 {{else}}<li>No notifications.</li>{{end}}
 </ul>
+{{end}}
 {{end}}

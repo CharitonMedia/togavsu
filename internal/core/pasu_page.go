@@ -251,6 +251,20 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sw := pasu.ReadSurfaces(r.Context(), u.App.Settings)
 	sel := readPasuSelection(r.URL.Query())
+	if r.URL.Query().Get("live") != "1" && sel.Member == "" &&
+		(sel.Tab == pasuMy && sel.Task != "" && sel.Receipt == "" ||
+			sel.Tab == pasuInbox && sel.Receipt != "" && sel.Task == "") {
+		original := (pasuSelection{Tab: sel.Tab, Task: sel.Task, Receipt: sel.Receipt}).path()
+		history, err := u.App.Trust.HistoricalPasuLink(r.Context(), p, original)
+		if err != nil {
+			pasuError(w, r, err)
+			return
+		}
+		if history != "" {
+			http.Redirect(w, r, history, http.StatusSeeOther)
+			return
+		}
+	}
 	var page = pasuPageDefinition()
 	page.Tabs = slices.DeleteFunc(page.Tabs, func(t pagelayout.Tab) bool { return !pasuTabEnabled(sw, t.ID) })
 	page.Panels = slices.DeleteFunc(page.Panels, func(p pagelayout.Panel) bool { return !pasuTabEnabled(sw, p.Tab) })

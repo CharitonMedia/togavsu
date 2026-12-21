@@ -252,7 +252,10 @@ func (s *Service) Accept(ctx context.Context, p domain.Principal, raw domain.ID,
 		if err != nil {
 			return err
 		}
-		return s.record(ctx, p, "pasu_inbox", item.ID, "accepted", "", "true")
+		if err := s.record(ctx, p, "pasu_inbox", item.ID, "accepted", "", "true"); err != nil {
+			return err
+		}
+		return s.event(ctx, p, domain.PasuInboxEventRecord, item.ID, t.MatterID, "pasu_inbox.accepted", "Pasu handoff accepted")
 	})
 	if err != nil {
 		return InboxItem{}, err

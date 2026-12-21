@@ -414,7 +414,11 @@ func (c CoreServices) Notifier() Notifier {
 }
 
 func fromTrust(n trust.Notification) Notification {
-	return Notification{ID: n.ID, Kind: n.Kind, Title: n.Title, Link: n.Link, At: n.CreatedAt, ReadAt: n.ReadAt}
+	link := n.Link
+	if history := n.PasuHistoryPath(); history != "" {
+		link = history
+	}
+	return Notification{ID: n.ID, Kind: n.Kind, Title: n.Title, Link: link, At: n.CreatedAt, ReadAt: n.ReadAt}
 }
 
 func (n trustNotifier) UnreadCount(ctx context.Context, p domain.Principal) (int, error) {
