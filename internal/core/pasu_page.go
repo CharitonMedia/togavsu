@@ -394,14 +394,21 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		if err != nil {
 			return err
 		}
-		retained := map[domain.ID]bool{}
+		assignees, err := u.App.PasuTasks.RetainedAssignees(ctx, p)
+		if err != nil {
+			return err
+		}
+		retainedBoards, retainedInboxes := map[domain.ID]bool{}, map[domain.ID]bool{}
+		for _, id := range assignees {
+			retainedBoards[id] = true
+		}
 		if v.Selection.Tab == pasuInbox {
 			recipients, err := u.App.PasuTasks.RetainedInboxRecipients(ctx, p)
 			if err != nil {
 				return err
 			}
 			for _, recipient := range recipients {
-				retained[recipient] = true
+				retainedInboxes[recipient] = true
 			}
 		}
 		for _, user := range users {
@@ -411,15 +418,23 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 			roles, err := domain.ParseRoles(user.Roles)
 			staff := err == nil && (slices.Contains(roles, domain.RoleStaff) ||
 				slices.Contains(roles, domain.RoleAdmin) || slices.Contains(roles, domain.RoleAttorney))
-			if !staff && !retained[user.ID] {
+			board, inbox := retainedBoards[user.ID], retainedInboxes[user.ID]
+			if staff || board || inbox {
+				names[user.ID] = user.Name
+			}
+			if !staff && !board && !(v.Selection.Tab == pasuInbox && inbox) {
 				continue
 			}
 			label := user.Name
-			names[user.ID] = label
-			if !staff {
+			switch {
+			case !staff && v.Selection.Tab == pasuInbox && inbox:
 				label += " (retained inbox)"
-				v.InboxOnlyMember = v.InboxOnlyMember || v.Selection.Member == string(user.ID)
-			} else if !user.Active {
+				if !board && v.Selection.Member == string(user.ID) {
+					v.InboxOnlyMember = true
+				}
+			case !staff:
+				label += " (retained board)"
+			case !user.Active:
 				label += " (inactive)"
 			}
 			v.Members = append(v.Members, pasuOption{string(user.ID), label})
@@ -427,7 +442,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 	}
 	if v.Selection.Member != "" {
 		v.MemberName = names[domain.ID(v.Selection.Member)]
-		if v.MemberName == "" {
+		if !slices.ContainsFunc(v.Members, func(member pasuOption) bool { return member.ID == v.Selection.Member }) || v.MemberName == "" {
 			return domain.NotFound("staff member")
 		}
 	}

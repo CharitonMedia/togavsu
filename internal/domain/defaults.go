@@ -1,8 +1,11 @@
 package domain
 
 import (
-	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
+	"encoding/json"
+	"slices"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
 )
 
 // Named product defaults. Settings and seed read these so the literal lives in one place.
@@ -310,3 +313,28 @@ const (
 	ModuleLayoutIDMaxLen  = 32
 	ModuleLayoutTitleMax  = 80
 )
+
+// NotificationChannels represents firm defaults, including an explicit Pasu
+// opt-out that old stored channel lists could not express.
+type NotificationChannels struct {
+	Email             []string `json:"email"`
+	EmailLocked       []string `json:"email_locked"`
+	InApp             []string `json:"in_app"`
+	PasuInAppDisabled bool     `json:"pasu_in_app_disabled,omitempty"`
+}
+
+func ParseNotificationChannels(value string) NotificationChannels {
+	var channels NotificationChannels
+	if err := json.Unmarshal([]byte(value), &channels); err != nil {
+		channels = NotificationChannels{}
+		_ = json.Unmarshal([]byte(DefaultNotificationPrefs), &channels)
+	}
+	return channels
+}
+
+func (c NotificationChannels) InAppEnabled(kind string) bool {
+	if kind == PasuTaskNoticeKind {
+		return !c.PasuInAppDisabled
+	}
+	return slices.Contains(c.InApp, kind)
+}

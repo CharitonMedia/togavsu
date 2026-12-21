@@ -322,8 +322,8 @@ def _pasu_tasks(api: Contract) -> None:
                 "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
             }}}, **opts)
     api.add("post", inbox + "/{inbox_id}/accept", operation_id="acceptPasuInboxHandoff", summary="Accept a Pasu task handoff",
-            description="Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted.",
-            scopes=["pasu_inbox:write"], body="PasuTaskVersion", response="PasuInboxItem", events=["pasu_task.assigned", "pasu_inbox.accepted"], extra_access={"event_read_scopes": ["pasu_inbox:read"]}, **opts)
+            description="Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted. The handoff acceptance event is visible only to its recipient and never delivered to modules.",
+            scopes=["pasu_inbox:write"], body="PasuTaskVersion", response="PasuInboxItem", events=["pasu_task.assigned", "pasu_inbox.accepted"], extra_access={"event_read_scopes": ["pasu_tasks:read"]}, **opts)
 
 
 def _platform(api: Contract) -> None:

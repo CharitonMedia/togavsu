@@ -252,6 +252,22 @@ func TestNotificationsPlainRoundTrip(t *testing.T) {
 			t.Fatalf("trust flag email must stay on: %+v", r)
 		}
 	}
+	form.Del(domain.PasuTaskNoticeKind + ".in_app")
+	disabled, err := settings.ParseNotificationsForm(form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range settings.NotifyRows(disabled) {
+		if r.Kind == domain.PasuTaskNoticeKind && r.InApp {
+			t.Fatal("clearing the Pasu checkbox did not persist an explicit opt-out")
+		}
+	}
+	const legacy = `{"in_app":["deadline_reminder"],"email":["trust_flag"]}`
+	for _, r := range settings.NotifyRows(legacy) {
+		if (r.Kind == domain.PasuTaskNoticeKind || r.Kind == "deadline_reminder") != r.InApp {
+			t.Fatalf("legacy defaults changed unexpectedly: %+v", r)
+		}
+	}
 	summary := settings.FormatNotificationsPlain(stored)
 	if summary == "" || summary == "None" {
 		t.Fatalf("summary: %q", summary)

@@ -274,6 +274,22 @@ func paged[T any](rows []T, limit int, id func(T) domain.ID) Page[T] {
 	return Page[T]{Data: rows, Page: PageInfo{Limit: limit, NextCursor: next}}
 }
 
+// RetainedAssignees returns members with existing canonical work, regardless of
+// their eligibility to receive new assignments. Only firm admins may inspect it.
+func (s *Service) RetainedAssignees(ctx context.Context, p domain.Principal) ([]domain.ID, error) {
+	if err := authorize(p, taskRead); err != nil {
+		return nil, err
+	}
+	if !p.HasRole(domain.RoleAdmin) {
+		return nil, domain.Forbidden("Only an admin can inspect retained staff boards.")
+	}
+	return audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
+		var id domain.ID
+		err := r.Scan(&id)
+		return id, err
+	}, "SELECT DISTINCT assignee_id FROM pasu_tasks WHERE assignee_id IS NOT NULL ORDER BY assignee_id")
+}
+
 func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Page[Task], error) {
 	if err := authorize(p, taskRead); err != nil {
 		return Page[Task]{}, err

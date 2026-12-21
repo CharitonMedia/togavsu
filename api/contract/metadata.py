@@ -1417,6 +1417,9 @@ def _event_scope_choice(event: str, groups: list[set[str]]) -> list[str]:
     When the remaining emitters disagree, keep the read scope named by the event's own
     resource when one of them published it. Otherwise the event stays undeliverable.
     """
+    # Inbox receipt and acceptance are recipient-only, not module webhooks.
+    if event in ("pasu_inbox.received", "pasu_inbox.accepted"):
+        return []
     nonempty = [group for group in groups if group]
     if not nonempty:
         return []

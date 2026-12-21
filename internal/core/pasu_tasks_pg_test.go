@@ -269,8 +269,10 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 			}
 		}
 	}
-	if scopes, known, err := api.CoreEventReadScopes(domain.PasuInboxEventAction); err != nil || !known || len(scopes) != 0 {
-		t.Fatalf("recipient-only event must be absent from module delivery: %v %t %v", scopes, known, err)
+	for _, event := range []string{domain.PasuInboxEventAction, "pasu_inbox.accepted"} {
+		if scopes, known, err := api.CoreEventReadScopes(event); err != nil || !known || len(scopes) != 0 {
+			t.Fatalf("recipient-only event %s must be absent from module delivery: %v %t %v", event, scopes, known, err)
+		}
 	}
 
 	d.atty.must(http.StatusNotFound, "GET", pasuInboxPath+"?recipient_id="+d.staffID, nil)

@@ -247,12 +247,6 @@ var NotificationKinds = []struct{ Kind, Label string }{
 	{"matter_assignment", "Matter assignment"}, {domain.PasuTaskNoticeKind, "Pasu tasks"}, {"update_failure", "Update failures"}, {"module_alert", "Module alerts"}, {"module_egress_denied", "Blocked module connections"},
 }
 
-type firmChannels struct {
-	Email       []string `json:"email"`
-	EmailLocked []string `json:"email_locked"`
-	InApp       []string `json:"in_app"`
-}
-
 func has(list []string, v string) bool {
 	for _, x := range list {
 		if x == v {
@@ -262,12 +256,8 @@ func has(list []string, v string) bool {
 	return false
 }
 
-func (s *Service) firmChannels(ctx context.Context) firmChannels {
-	var f firmChannels
-	if err := json.Unmarshal([]byte(s.setting(ctx, "notifications.defaults")), &f); err != nil {
-		_ = json.Unmarshal([]byte(domain.DefaultNotificationPrefs), &f)
-	}
-	return f
+func (s *Service) firmChannels(ctx context.Context) domain.NotificationChannels {
+	return domain.ParseNotificationChannels(s.setting(ctx, "notifications.defaults"))
 }
 
 // NotificationPrefs is p's grid: the firm defaults with p's choices on top. A locked
@@ -288,7 +278,7 @@ func (s *Service) NotificationPrefs(ctx context.Context, p domain.Principal) ([]
 	}
 	var out []NotificationPref
 	for _, k := range NotificationKinds {
-		row := NotificationPref{Kind: k.Kind, InApp: has(f.InApp, k.Kind), Email: has(f.Email, k.Kind), EmailRequired: has(f.EmailLocked, k.Kind)}
+		row := NotificationPref{Kind: k.Kind, InApp: f.InAppEnabled(k.Kind), Email: has(f.Email, k.Kind), EmailRequired: has(f.EmailLocked, k.Kind)}
 		if m, ok := byKind[k.Kind]; ok {
 			row.InApp, row.Email = m.InApp, m.Email
 		}
@@ -372,7 +362,7 @@ func (s *Service) WantsCoreInApp(ctx context.Context, user domain.ID, kind strin
 			return row.InApp, nil
 		}
 	}
-	return has(s.firmChannels(ctx).InApp, kind), nil
+	return s.firmChannels(ctx).InAppEnabled(kind), nil
 }
 
 // Wants reports whether user wants kind on channel ("in_app" or "email"). Senders in

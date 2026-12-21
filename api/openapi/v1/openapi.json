@@ -47309,7 +47309,7 @@
       "post": {
         "operationId": "acceptPasuInboxHandoff",
         "summary": "Accept a Pasu task handoff",
-        "description": "Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted.",
+        "description": "Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted. The handoff acceptance event is visible only to its recipient and never delivered to modules.",
         "tags": [
           "Pasu"
         ],
@@ -47383,7 +47383,7 @@
           "public": false,
           "client": "deny",
           "event_read_scopes": [
-            "pasu_inbox:read"
+            "pasu_tasks:read"
           ],
           "events_on": "commit",
           "events_on_failure": "none"
@@ -110908,9 +110908,7 @@
       "pasu_tasks:read"
     ],
     "pasu_inbox.received": [],
-    "pasu_inbox.accepted": [
-      "pasu_inbox:read"
-    ],
+    "pasu_inbox.accepted": [],
     "file.created": [
       "files:read"
     ],

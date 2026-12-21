@@ -435,12 +435,6 @@ func parsePlainDelay(line string) (string, error) {
 	return ParseDurationPlain(parts[0], parts[1])
 }
 
-type notifyChannels struct {
-	Email       []string `json:"email"`
-	EmailLocked []string `json:"email_locked"`
-	InApp       []string `json:"in_app"`
-}
-
 // NotifyRow is one plain notifications grid row for the admin template.
 type NotifyRow struct {
 	Kind          string
@@ -452,15 +446,12 @@ type NotifyRow struct {
 
 // NotifyRows builds the checkbox grid from a stored notifications.defaults value.
 func NotifyRows(stored string) []NotifyRow {
-	var f notifyChannels
-	if err := json.Unmarshal([]byte(stored), &f); err != nil {
-		_ = json.Unmarshal([]byte(domain.DefaultNotificationPrefs), &f)
-	}
+	f := domain.ParseNotificationChannels(stored)
 	out := make([]NotifyRow, 0, len(NotificationKinds))
 	for _, k := range NotificationKinds {
 		out = append(out, NotifyRow{
 			Kind: k.Kind, Label: k.Label,
-			InApp: contains(f.InApp, k.Kind), Email: contains(f.Email, k.Kind),
+			InApp: f.InAppEnabled(k.Kind), Email: k.Kind != domain.PasuTaskNoticeKind && contains(f.Email, k.Kind),
 			EmailRequired: k.Kind != domain.PasuTaskNoticeKind && contains(f.EmailLocked, k.Kind),
 		})
 	}
@@ -492,8 +483,10 @@ func FormatNotificationsPlain(stored string) string {
 
 // ParseNotificationsForm builds the stored JSON from the admin checkbox grid.
 func ParseNotificationsForm(form url.Values) (string, error) {
-	var f notifyChannels
-	f.EmailLocked = []string{"trust_flag"}
+	f := domain.NotificationChannels{
+		EmailLocked:       []string{"trust_flag"},
+		PasuInAppDisabled: form.Get(domain.PasuTaskNoticeKind+".in_app") != "on",
+	}
 	for _, k := range NotificationKinds {
 		if form.Get(k.Kind+".in_app") == "on" {
 			f.InApp = append(f.InApp, k.Kind)

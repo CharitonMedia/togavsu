@@ -721,6 +721,43 @@ func TestPGPasuNoticeLifecycleStaysOutOfSubscribedModule(t *testing.T) {
 	}
 }
 
+func TestPGPasuLegacyFirmNoticeDefaultsAndExplicitOptOut(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const route = "/api/v1/settings/notifications.defaults"
+	const legacy = `{"email":["trust_flag"],"email_locked":["trust_flag"],"in_app":["deadline_reminder"]}`
+	const disabled = `{"email":["trust_flag"],"email_locked":["trust_flag"],"in_app":["deadline_reminder"],"pasu_in_app_disabled":true}`
+	makeTask := func(title string) string {
+		return str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+			"title": title, "assignee_id": d.attyID,
+		}).json, "id")
+	}
+	d.admin.must(http.StatusOK, "PATCH", route, map[string]any{"value": legacy})
+	original := makeTask("Synthetic legacy firm settings")
+	list := func() string { return d.atty.must(http.StatusOK, "GET", "/api/v1/pasu/notices", nil).body }
+	noticeCount := func(task string) int {
+		var count int
+		err := d.app.Pool.QueryRowContext(t.Context(), `SELECT count(*) FROM core.notifications
+			WHERE user_id=$1 AND kind=$2 AND link LIKE $3`, d.attyID, domain.PasuTaskNoticeKind, "%"+task+"%").Scan(&count)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if noticeCount(original) != 1 {
+		t.Fatal("legacy defaults silently prevented the new Pasu notice")
+	}
+	var originalNotice domain.ID
+	if err := d.app.Pool.QueryRowContext(t.Context(), `SELECT id FROM core.notifications
+		WHERE user_id=$1 AND kind=$2 AND link LIKE $3`, d.attyID, domain.PasuTaskNoticeKind, "%"+original+"%").Scan(&originalNotice); err != nil {
+		t.Fatal(err)
+	}
+	d.admin.must(http.StatusOK, "PATCH", route, map[string]any{"value": disabled})
+	quiet := makeTask("Synthetic explicit firm notice opt-out")
+	if noticeCount(quiet) != 0 || !strings.Contains(list(), string(originalNotice)) {
+		t.Fatal("explicit opt-out did not suppress future notices without erasing history")
+	}
+}
+
 func TestPGPasuOrdinaryNoticeDoesNotInheritAccountantTrustAccess(t *testing.T) {
 	f := newDocs(t, func(c *Config) { c.NoBackground = true })
 	matter, contact := f.matter("Synthetic notice scope classification", "pasu-classify@client.example", nil)
@@ -1300,6 +1337,13 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 		t.Fatal("admin could not read the retained inbox without assuming recipient powers")
 	}
 	d.staff.must(http.StatusForbidden, "GET", inspectionURL, nil)
+	boardURL := "/pasu?view=my&member=" + d.attyID
+	board := d.admin.must(http.StatusOK, "GET", boardURL, nil).body
+	if !strings.Contains(board, "retained board") || !strings.Contains(board, `data-task-id="`+assigned+`"`) ||
+		strings.Contains(board, "/pasu/actions/assign") {
+		t.Fatal("admin could not inspect the retained board without assuming the assignee's powers")
+	}
+	d.staff.must(http.StatusForbidden, "GET", boardURL, nil)
 	card := d.staff.must(http.StatusOK, "GET", "/pasu?view=firm", nil).body
 	current := regexp.MustCompile(`value="([0-9a-f-]+)" selected>Keep current assignee \(unavailable\)`).FindStringSubmatch(card)
 	if len(current) != 2 || current[1] != d.attyID {
