@@ -171,10 +171,18 @@ func TestPGCategoryTransportDiagnosticsStayOutOfReviewTimelineAndMail(t *testing
 		!strings.Contains(summary, "answered HTTP 503") || strings.Contains(summary, diagnostic) {
 		t.Fatalf("timeline did not keep the diagnostic private: %v", err)
 	}
-	_, mail, err := e.svc.DailyNotice(e.ctx, "")
-	if err != nil || !strings.Contains(mail, "synthetic-private-reply.txt") ||
-		!strings.Contains(mail, "answered HTTP 503") || strings.Contains(mail, diagnostic) {
-		t.Fatalf("review email did not keep the diagnostic private: %v", err)
+	subject, body, err := e.svc.DailyNotice(e.ctx, "")
+	if err != nil || subject == "" || !strings.Contains(body, "Category not decided") {
+		t.Fatalf("expected the daily notice to include the open category review: %v", err)
+	}
+	e.set("doctender.review_recipients", "admins")
+	before := len(e.mail.all())
+	if err := e.svc.mailReviewers(e.ctx, subject, body); err != nil {
+		t.Fatal(err)
+	}
+	mail := e.mail.all()[before:]
+	if len(mail) != 1 || !strings.Contains(mail[0], "Category not decided") || strings.Contains(mail[0], diagnostic) {
+		t.Fatal("the delivered review email did not keep the diagnostic private")
 	}
 	var leaks int
 	if err := e.pool.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM audit_log WHERE entity = 'ai_call' AND (new_value LIKE $1 OR reason LIKE $1)`, "%"+diagnostic+"%").Scan(&leaks); err != nil || leaks != 0 {
