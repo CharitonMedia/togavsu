@@ -1105,43 +1105,34 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	if allocs.held[""] != nil {
 		return "reconciliation_mismatch", "a held allocation could not be linked to a payment"
 	}
-	if len(heldAllocs) != 0 {
-		for _, allocation := range heldAllocs {
-			if allocation.holdCode != "withheld_required_reference" || allocation.brokenRef ||
-				absentRequiredRecord(allocation, open, held) || invalidRequiredRelationship(allocation, open, held) {
-				return "reconciliation_mismatch", "a payment allocation is not ready"
+	for _, allocation := range heldAllocs {
+		if allocation.holdCode != "withheld_required_reference" || allocation.brokenRef ||
+			absentRequiredRecord(allocation, open, held) || invalidRequiredRelationship(allocation, open, held) {
+			return "reconciliation_mismatch", "a payment allocation is not ready"
+		}
+	}
+	if !row.partial {
+		// A withheld invoice leaves the allocation's own money available.
+		total := new(big.Int)
+		for _, group := range [][]*decoded{openAllocs, heldAllocs} {
+			noteAllocations(ctx, group)
+			for _, alloc := range group {
+				if alloc.currency != row.currency {
+					return "reconciliation_mismatch", "allocation currency does not match the payment"
+				}
+				amount, ok := new(big.Int).SetString(alloc.amount, decimalBase())
+				if !ok {
+					return "reconciliation_mismatch", "allocation amount is invalid"
+				}
+				total.Add(total, amount)
 			}
 		}
-		return "withheld_required_reference", "a payment allocation has a withheld reference"
-	}
-	if row.partial {
-		return "", ""
-	}
-	total := new(big.Int)
-	currency := ""
-	var count int
-	noteAllocations(ctx, openAllocs)
-	for _, alloc := range openAllocs {
-		if currency == "" {
-			currency = alloc.currency
-		} else if currency != alloc.currency {
-			return "reconciliation_mismatch", "allocation currencies do not match"
-		}
-		amount, ok := new(big.Int).SetString(alloc.amount, decimalBase())
-		if !ok {
-			return "reconciliation_mismatch", "allocation amount is invalid"
-		}
-		total.Add(total, amount)
-		count++
-	}
-	if count == int(0) {
-		if row.amount != "0" {
+		if total.String() != row.amount {
 			return "reconciliation_mismatch", "allocations do not equal the payment amount"
 		}
-		return "", ""
 	}
-	if currency != row.currency || total.String() != row.amount {
-		return "reconciliation_mismatch", "allocations do not equal the payment amount"
+	if len(heldAllocs) != 0 {
+		return "withheld_required_reference", "a payment allocation has a withheld reference"
 	}
 	return "", ""
 }

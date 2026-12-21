@@ -1433,18 +1433,31 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 	}
 }
 
-func TestWithheldAllocationHoldsPaymentWithoutReconciliationMismatch(t *testing.T) {
-	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
-		"matters":             jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
-		"payments":            jsonl(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"partial":true}`),
-		"payment_allocations": jsonl(`{"id":"a1","payment":{"entity":"payments","id":"p1"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"},"amount":{"minor_units":"100","currency":"USD"}}`),
-	}}))
-	if !hasFinding(preview, "withheld_required_reference", "payment_allocations", "a1") ||
-		!hasFinding(preview, "withheld_required_reference", "payments", "p1") ||
-		hasFinding(preview, "reconciliation_mismatch", "payments", "p1") ||
-		findRecord(t, preview, "payments", "p1").Disposition != "held" {
-		t.Fatalf("withheld allocation did not hold the payment cleanly: %+v", preview.Findings)
+func TestWithheldAllocationKeepsKnownPaymentTotalsChecked(t *testing.T) {
+	const withheld = "withheld_required_reference"
+	const mismatch = "reconciliation_mismatch"
+	for _, tc := range []struct {
+		name, payment, want string
+	}{
+		{"partial payment", `"partial":true`, withheld},
+		{"matching full payment", `"amount":{"minor_units":"100","currency":"USD"}`, withheld},
+		{"different amount", `"amount":{"minor_units":"200","currency":"USD"}`, mismatch},
+		{"different currency", `"amount":{"minor_units":"100","currency":"EUR"}`, mismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+				"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+				"matters":             jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+				"payments":            jsonl(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},` + tc.payment + `}`),
+				"payment_allocations": jsonl(`{"id":"a1","payment":{"entity":"payments","id":"p1"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"},"amount":{"minor_units":"100","currency":"USD"}}`),
+			}}))
+			if !hasFinding(preview, withheld, "payment_allocations", "a1") ||
+				!hasFinding(preview, tc.want, "payments", "p1") ||
+				hasFinding(preview, mismatch, "payments", "p1") != (tc.want == mismatch) ||
+				findRecord(t, preview, "payments", "p1").Disposition != "held" {
+				t.Fatalf("expected %s for payment with withheld allocation: %+v", tc.want, preview.Findings)
+			}
+		})
 	}
 }
 
