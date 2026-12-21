@@ -64,6 +64,11 @@ RUN apt-get update \
 # owner, so the non-root core can write upload staging and the local-disk file store.
 RUN install -d -o 65532 -g 65532 -m 0700 /var/lib/togavsu-core
 COPY --from=build /out/core /usr/local/bin/core
+COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
+COPY third-party/ /usr/share/licenses/togavsu/third-party/
+COPY --from=build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
+COPY web/static/thirdparty/*-LICENSE.txt /usr/share/licenses/togavsu/web/
+COPY --from=editor /lawcraft/LICENSE-MIT /lawcraft/LICENSE-APACHE /lawcraft/NOTICE /usr/share/licenses/togavsu/third-party/lawcraft/
 # The core binary embeds the Noto fonts invoice and report PDFs print with
 # (internal/pdffont). The SIL Open Font License asks every copy to carry its terms and
 # the fonts' copyright notice, so the image ships the full text beside the binary.

@@ -99,6 +99,12 @@ jobs:
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
+      - name: Check binary distribution license hold
+        run: |
+          if [ -f deploy/release/LICENSE-DISTRIBUTION-HOLD ]; then
+            cat deploy/release/LICENSE-DISTRIBUTION-HOLD >&2
+            exit 1
+          fi
       - name: Refuse to replace recorded digests
         # Fail closed: only gh's "release not found" counts as no release yet. Any other
         # lookup failure (auth, API, network) stops before an image tag is pushed.

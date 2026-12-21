@@ -41,6 +41,14 @@ optional = ['deploy/trust/trust-local-certificate.ps1', 'deploy/trust/trust-loca
 def git(*args):
     return subprocess.run(['git', *args], check=True, capture_output=True).stdout
 
+# New Apache revisions carry the original-code grant and notices. Older
+# archives must remain reproducible, so only add these where NOTICE exists.
+try:
+    apache = bool(git('ls-tree', ref, '--', 'NOTICE').strip())
+except subprocess.CalledProcessError:
+    apache = False
+if apache:
+    paths += ['LICENSE', 'NOTICE', 'LICENSE-SUMMARY.md']
 files = []
 for path in paths + optional:
     try:

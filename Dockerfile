@@ -55,5 +55,7 @@ RUN chmod 644 /usr/share/togavsu/cosign.pub
 RUN install -d -o 65532 -g 65532 -m 0770 /var/lib/togavsu-mail \
     && test "$(stat -c '%u:%g %a' /var/lib/togavsu-mail)" = "65532:65532 770"
 COPY --from=supervisor-build /out/supervisor /usr/local/bin/supervisor
+COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
+COPY --from=supervisor-build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
 ENTRYPOINT ["/usr/local/bin/supervisor"]
 CMD ["serve"]
