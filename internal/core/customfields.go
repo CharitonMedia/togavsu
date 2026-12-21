@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -146,16 +145,10 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		}
 		core = append(core, practice.CustomWrite{Target: t, Values: values})
 	}
-	forwardRequest := r
-	if len(forward) != 0 {
-		forwardCtx, cancel := customBatchForwardingContext(ctx)
-		defer cancel()
-		forwardRequest = r.WithContext(forwardCtx)
-	}
 	// Resolve every forwarded record on the module before the first module write, so an
 	// unavailable replacement or a missing record rejects the batch with nothing written.
 	for _, i := range forward {
-		if err := a.resolveForwarded(forwardRequest, replaced, items[i]); err != nil {
+		if err := a.resolveForwarded(r, replaced, items[i]); err != nil {
 			return nil, rejected(i, err)
 		}
 	}
@@ -163,7 +156,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	if len(forward) != 0 {
 		before = func(context.Context) error {
 			for _, i := range forward {
-				if err := a.forwardCustom(forwardRequest, replaced, items[i]); err != nil {
+				if err := a.forwardCustom(r, replaced, items[i], len(core) != 0); err != nil {
 					return rejected(i, err)
 				}
 			}
@@ -174,12 +167,6 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		return nil, err
 	}
 	return map[string]any{"updated": len(items)}, nil
-}
-
-// Bound the time local validation inputs can be reserved for a stalled
-// replacement. The bot tool-call limit applies separately to MCP calls.
-func customBatchForwardingContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, time.Minute)
 }
 
 // forwardPath is the time domain's path for a forwarded item's record.
@@ -241,7 +228,12 @@ func (a *App) resolveForwarded(r *http.Request, module string, it customBulkItem
 }
 
 // forwardCustom sends one time_entry or expense item to the module that replaces time.
-func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem) error {
+func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, reserved bool) error {
+	if reserved {
+		ctx, cancel := context.WithTimeout(r.Context(), a.settingSeconds(r.Context(), "modules.custom_field_write_seconds"))
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	raw, err := json.Marshal(map[string]any{"values": it.Values})
 	if err != nil {
 		return err

@@ -42,6 +42,7 @@ type Durable struct {
 	seq              int64
 	pending          []pendingPracticeWrite
 	mixedCustomBatch *mixedCustomReservation
+	noGoInFlight     int
 	// project mirrors referenced rows into their section 5 tables (project.go).
 	project bool
 }
@@ -410,7 +411,7 @@ func (d *Durable) reserveMixedCustomBatch(ctx context.Context, items []CustomWri
 	if err := ctx.Err(); err != nil {
 		return ctx, nil, err
 	}
-	if d.mixedCustomBatch != nil || len(d.pending) != 0 {
+	if d.mixedCustomBatch != nil || d.noGoInFlight != int(0) || len(d.pending) != 0 {
 		return ctx, nil, pendingWriteConflict()
 	}
 	reservation := &mixedCustomReservation{targets: map[domain.ID]struct{}{}, contacts: map[domain.ID]struct{}{}}
@@ -435,6 +436,22 @@ func (d *Durable) reserveMixedCustomBatch(ctx context.Context, items []CustomWri
 	return context.WithValue(ctx, mixedCustomReservationKey{}, reservation), func() {
 		d.wmu.Lock()
 		d.mixedCustomBatch = nil
+		d.wmu.Unlock()
+	}, nil
+}
+
+// No-Go must be able to finish its sealing hook after refunding and notifying
+// the client. It and mixed-batch forwarding cannot hold admission together.
+func (d *Durable) reserveNoGo() (func(), error) {
+	d.wmu.Lock()
+	defer d.wmu.Unlock()
+	if d.mixedCustomBatch != nil {
+		return nil, pendingWriteConflict()
+	}
+	d.noGoInFlight++
+	return func() {
+		d.wmu.Lock()
+		d.noGoInFlight--
 		d.wmu.Unlock()
 	}, nil
 }

@@ -658,7 +658,26 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 		t.Fatal(err)
 	}
 	items[0].Values = []CustomInput{{DefinitionID: field.ID, Value: "accepted"}}
+	releaseNoGo, err := store.reserveNoGo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	forwarded = false
 	err = svc.SetRecordsCustomWithForwarding(ctx, admin, items, func(context.Context) error {
+		forwarded = true
+		return nil
+	})
+	releaseNoGo()
+	var conflict *domain.APIError
+	if forwarded || !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
+		t.Fatalf("mixed batch during No-Go forwarded = %t, error %v", forwarded, err)
+	}
+	err = svc.SetRecordsCustomWithForwarding(ctx, admin, items, func(context.Context) error {
+		release, err := store.reserveNoGo()
+		if err == nil {
+			release()
+			t.Fatal("No-Go was admitted while mixed forwarding was in progress")
+		}
 		edited := matter
 		edited.PracticeAreaID = otherArea
 		var conflict *domain.APIError
@@ -668,7 +687,7 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 		if _, err := svc.RetireField(ctx, admin, field.ID); !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
 			t.Errorf("competing field retirement returned %v, want conflict", err)
 		}
-		_, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Unrelated contact"})
+		_, err = svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Unrelated contact"})
 		return err
 	})
 	if err != nil {

@@ -230,6 +230,7 @@ These names extend the same catalog requirement without changing keys or default
 | `modules.tool_list_seconds` | Bot tool list wait |
 | `modules.tool_call_limit` | Limit bot module calls |
 | `modules.tool_call_seconds` | Bot call wait |
+| `modules.custom_field_write_seconds` | Mixed custom field write wait |
 | `modules.staff_banner_order` | Staff banner order |
 
 ## Payments tab additions
