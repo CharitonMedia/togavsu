@@ -27,7 +27,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 	if err := reviewAdmin(p); err != nil {
 		return result, err
 	}
-	if app.Pool == nil || app.Store == nil || app.Practice == nil || app.Audit == nil || app.docs == nil || app.docs.Files == nil {
+	if app.Pool == nil || app.Store == nil || app.Identity == nil || app.Practice == nil || app.Audit == nil || app.docs == nil || app.docs.Files == nil {
 		return result, reviewUnavailable()
 	}
 	ctx := r.Context()
@@ -85,6 +85,9 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			media = "application/octet-stream"
 		}
 		id := myCaseDigest([]byte(document.CaseID + "\x00" + document.RelativePath))
+		if err := app.Identity.StillHolds(ctx, p, domain.RoleAdmin); err != nil {
+			return result, err
+		}
 		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, files.PortableOriginal{
 			Name: name, MatterID: matter, MediaType: media, Size: int64(len(document.Body)), SHA256: myCaseDigest(document.Body),
 			InstallationID: install, SourceSystem: "mycase", DatasetID: fileDataset,
@@ -119,6 +122,9 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 		// Serialize creation of mappings for the dataset. File saves use the
 		// immutable case-to-matter IDs after this transaction commits.
 		if _, err := db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, "togavsu.mycase_import/"+dataset); err != nil {
+			return err
+		}
+		if err := app.Identity.StillHolds(ctx, p, domain.RoleAdmin); err != nil {
 			return err
 		}
 		rows, err := db.QueryContext(ctx, `SELECT case_id, matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset)
@@ -209,7 +215,7 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			mappings[c.ID] = matter.ID
 			result.MattersCreated++
 		}
-		return nil
+		return app.Identity.StillHolds(ctx, p, domain.RoleAdmin)
 	})
 	return mappings, err
 }
