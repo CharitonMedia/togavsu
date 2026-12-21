@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -136,6 +137,39 @@ func TestPGPasuNamedConnections(t *testing.T) {
 	}
 }
 
+func TestPGPasuDiscoveryRechecksCapturedRevokedAdminToken(t *testing.T) {
+	var wire atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		wire.Add(1)
+		_, _ = io.WriteString(w, "{\"data\":[{\"id\":\"synthetic-model\"}]}")
+	}))
+	defer provider.Close()
+	f := newFin(t)
+	const base = "/api/v1/ai/connections"
+	connection := pasuConnectionView{ID: "queued", Revision: 1, Provider: inference.Local, EndpointID: "fixture",
+		BaseURL: provider.URL + "/v1", AccountID: "synthetic", Mode: "local", Enabled: true, HasCredential: true}
+	f.admin.must(http.StatusOK, "PUT", base, map[string]any{
+		"expected_revision": 1, "revision": 2, "connections": []pasuConnectionView{connection},
+		"approvals": []inference.Approval{}, "credentials": map[string]string{"queued": "synthetic-bearer"},
+	})
+	token := f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{
+		"name": "synthetic discovery admin", "scopes": []string{"ai:admin"},
+	})
+	r := httptest.NewRequest(http.MethodPost, base+"/check", strings.NewReader("{\"connection_id\":\"queued\",\"revision\":1}"))
+	r.Header.Set("Authorization", "Bearer "+str(t, token.json, "secret"))
+	r = memoCaller(r)
+	actor, err := f.app.admin(r)
+	if err != nil || actor.TokenID.IsZero() {
+		t.Fatalf("fixture did not capture an authenticated admin: %v", err)
+	}
+	f.admin.must(http.StatusNoContent, "DELETE", "/api/v1/api-tokens/"+string(actor.TokenID), nil)
+	rec := httptest.NewRecorder()
+	f.app.checkPasuConnection(rec, r)
+	if rec.Code != http.StatusForbidden || wire.Load() != 0 {
+		t.Fatalf("authorization captured earlier outlived token revocation: status %d, provider requests %d", rec.Code, wire.Load())
+	}
+}
+
 func TestPasuAttestationAttributesCurrentAdmin(t *testing.T) {
 	now := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
 	a := domain.Principal{UserID: domain.ID("synthetic-admin"), Roles: []domain.Role{domain.RoleAdmin}}
@@ -208,10 +242,16 @@ func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 
 func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	var primaryCalls, secondaryCalls atomic.Int32
-	var revokeWhilePrimary, omitUsage, pricedPrimary atomic.Bool
+	var revokeWhilePrimary, omitUsage, pricedPrimary, stallPrimary atomic.Bool
 	var revoked atomic.Bool
-	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	stalled := make(chan struct{})
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, incoming *http.Request) {
 		primaryCalls.Add(1)
+		if stallPrimary.Load() {
+			_, _ = io.Copy(io.Discard, incoming.Body)
+			<-stalled
+			return
+		}
 		if pricedPrimary.Load() {
 			_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"\"}}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}"))
 			return
@@ -222,6 +262,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		http.Error(w, "synthetic provider-only diagnostic", http.StatusServiceUnavailable)
 	}))
 	defer first.Close()
+	defer close(stalled)
 	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		secondaryCalls.Add(1)
 		if omitUsage.Load() {
@@ -370,5 +411,17 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	}
 	if !known || !unknown || !combined {
 		t.Fatal("mounted AI call history did not distinguish reported and unknown usage")
+	}
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.timeout", map[string]any{"value": "1s"})
+	priorCalls, laterCalls := primaryCalls.Load(), secondaryCalls.Load()
+	stallPrimary.Store(true)
+	_, attempts, err = f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
+	if !errors.Is(err, inference.ErrProvider) || len(attempts) != 1 || primaryCalls.Load() != priorCalls+1 || secondaryCalls.Load() != laterCalls {
+		t.Fatalf("written request with no response silently fell back: %v (%d/%d calls)", err, primaryCalls.Load(), secondaryCalls.Load())
+	}
+	var outcome string
+	if err := f.app.Pool.QueryRow("SELECT new_value FROM audit_log WHERE entity='pasu_ai_attempt' AND field='outcome' ORDER BY created_at DESC LIMIT 1").Scan(&outcome); err != nil ||
+		!strings.Contains(outcome, `"wire_state":"request_written"`) || strings.Contains(outcome, "synthetic stage packet") {
+		t.Fatalf("missing or unsafe timeout receipt: %v", err)
 	}
 }

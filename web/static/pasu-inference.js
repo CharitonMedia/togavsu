@@ -37,11 +37,17 @@
 
   function show(message) { title.textContent = message; }
 
+  function setBusy(next) {
+    busy = next;
+    root.setAttribute("aria-busy", String(next));
+    root.querySelectorAll("button").forEach(function (control) { control.disabled = next; });
+  }
+
   async function run(fn) {
     if (busy) return;
-    busy = true;
+    setBusy(true);
     try { await fn(); } catch (e) { show(e.message || "Inference settings could not be loaded."); }
-    finally { busy = false; }
+    finally { setBusy(false); }
   }
 
   function appendCell(row, text) {
@@ -54,6 +60,7 @@
   function button(cell, label, handler) {
     var el = document.createElement("button");
     el.type = "button";
+    el.disabled = busy;
     el.textContent = label;
     el.addEventListener("click", function () { run(handler); });
     cell.appendChild(el);

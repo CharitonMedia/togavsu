@@ -83203,7 +83203,8 @@
                   "properties": {
                     "revision": {
                       "type": "integer",
-                      "minimum": 1
+                      "minimum": 1,
+                      "maximum": 9007199254740991
                     },
                     "connections": {
                       "type": "array",
@@ -83217,7 +83218,8 @@
                           },
                           "revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "provider": {
                             "type": "string",
@@ -83283,7 +83285,8 @@
                               },
                               "connection_revision": {
                                 "type": "integer",
-                                "minimum": 1
+                                "minimum": 1,
+                                "maximum": 9007199254740991
                               },
                               "model": {
                                 "type": "string",
@@ -83306,7 +83309,8 @@
                           },
                           "revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "approved": {
                             "type": "boolean"
@@ -83331,7 +83335,8 @@
                                   },
                                   "connection_revision": {
                                     "type": "integer",
-                                    "minimum": 1
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991
                                   },
                                   "model": {
                                     "type": "string",
@@ -83362,7 +83367,8 @@
                               },
                               "revision": {
                                 "type": "integer",
-                                "minimum": 1
+                                "minimum": 1,
+                                "maximum": 9007199254740991
                               },
                               "source": {
                                 "type": "string",
@@ -83464,7 +83470,8 @@
                           },
                           "connection_revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "model": {
                             "type": "string",
@@ -83496,11 +83503,13 @@
                           },
                           "policy_revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "approval_revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "marker": {
                             "type": "string",
@@ -83514,7 +83523,8 @@
                           },
                           "evidence_revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "evidence_ref": {
                             "type": "string",
@@ -83626,7 +83636,7 @@
       "put": {
         "operationId": "putPasuAiConnections",
         "summary": "Update named AI connections",
-        "description": "Atomically replaces the specified registry revision. Writes sealed credentials and admin audit metadata without echoing any key. A keyed replay rehydrates an unchanged current revision; if another edit superseded it, reload the current configuration instead.",
+        "description": "Atomically replaces the specified registry revision. New entities start at revision one; changes advance their current revision by one. Writes sealed credentials and admin audit metadata without echoing any key. A keyed replay rehydrates an unchanged current revision; if another edit superseded it, reload the current configuration instead.",
         "tags": [
           "AI"
         ],
@@ -83654,7 +83664,8 @@
                   "properties": {
                     "revision": {
                       "type": "integer",
-                      "minimum": 1
+                      "minimum": 1,
+                      "maximum": 9007199254740991
                     },
                     "connections": {
                       "type": "array",
@@ -83668,7 +83679,8 @@
                           },
                           "revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "provider": {
                             "type": "string",
@@ -83734,7 +83746,8 @@
                               },
                               "connection_revision": {
                                 "type": "integer",
-                                "minimum": 1
+                                "minimum": 1,
+                                "maximum": 9007199254740991
                               },
                               "model": {
                                 "type": "string",
@@ -83757,7 +83770,8 @@
                           },
                           "revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "approved": {
                             "type": "boolean"
@@ -83782,7 +83796,8 @@
                                   },
                                   "connection_revision": {
                                     "type": "integer",
-                                    "minimum": 1
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991
                                   },
                                   "model": {
                                     "type": "string",
@@ -83813,7 +83828,8 @@
                               },
                               "revision": {
                                 "type": "integer",
-                                "minimum": 1
+                                "minimum": 1,
+                                "maximum": 9007199254740991
                               },
                               "source": {
                                 "type": "string",
@@ -83915,7 +83931,8 @@
                           },
                           "connection_revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "model": {
                             "type": "string",
@@ -83947,11 +83964,13 @@
                           },
                           "policy_revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "approval_revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "marker": {
                             "type": "string",
@@ -83965,7 +83984,8 @@
                           },
                           "evidence_revision": {
                             "type": "integer",
-                            "minimum": 1
+                            "minimum": 1,
+                            "maximum": 9007199254740991
                           },
                           "evidence_ref": {
                             "type": "string",
@@ -84099,7 +84119,8 @@
                 "properties": {
                   "revision": {
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 9007199254740991
                   },
                   "connections": {
                     "type": "array",
@@ -84113,7 +84134,8 @@
                         },
                         "revision": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 1,
+                          "maximum": 9007199254740991
                         },
                         "provider": {
                           "type": "string",
@@ -84179,7 +84201,8 @@
                             },
                             "connection_revision": {
                               "type": "integer",
-                              "minimum": 1
+                              "minimum": 1,
+                              "maximum": 9007199254740991
                             },
                             "model": {
                               "type": "string",
@@ -84202,7 +84225,8 @@
                         },
                         "revision": {
                           "type": "integer",
-                          "minimum": 1
+                          "minimum": 1,
+                          "maximum": 9007199254740991
                         },
                         "approved": {
                           "type": "boolean"
@@ -84227,7 +84251,8 @@
                                 },
                                 "connection_revision": {
                                   "type": "integer",
-                                  "minimum": 1
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
                                 },
                                 "model": {
                                   "type": "string",
@@ -84258,7 +84283,8 @@
                             },
                             "revision": {
                               "type": "integer",
-                              "minimum": 1
+                              "minimum": 1,
+                              "maximum": 9007199254740991
                             },
                             "source": {
                               "type": "string",
@@ -84350,7 +84376,8 @@
                   },
                   "expected_revision": {
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 9007199254740991
                   },
                   "credentials": {
                     "type": "object",
@@ -84409,7 +84436,8 @@
                     },
                     "revision": {
                       "type": "integer",
-                      "minimum": 1
+                      "minimum": 1,
+                      "maximum": 9007199254740991
                     },
                     "models": {
                       "type": "array",
@@ -84519,7 +84547,8 @@
                   },
                   "revision": {
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 1,
+                    "maximum": 9007199254740991
                   }
                 },
                 "required": [

@@ -386,7 +386,13 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		ans.PromptTokens, ans.CompletionTokens = zero, zero
 	}
 	if strings.TrimSpace(ans.Text) == "" {
-		return Response{}, PasuAttemptFacts{}, inference.ErrRetryableProvider
+		// A definitive empty provider reply can use a separately approved
+		// fallback if its actual usage is accounted for. Without counters,
+		// do not assume that a completed request cost nothing.
+		if facts.UsageReported {
+			return Response{}, facts, inference.ErrRetryableProvider
+		}
+		return Response{}, facts, inference.ErrProvider
 	}
 	ans.Provider, ans.Model = provider, d.Model
 	return ans, facts, nil

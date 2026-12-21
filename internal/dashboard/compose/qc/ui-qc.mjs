@@ -157,27 +157,45 @@ for (const pg of plan.pages) {
 
       const route = panel + " [data-route]";
       await click(panel + " details:nth-of-type(2) summary", "open approval form");
+      await page.waitForSelector(panel + " details[open] [data-route]", {visible:true, timeout:20000});
       await page.type(route + ' [name="model"]', "old-model");
       await page.type(route + ' [name="reference_id"]', "old-evidence");
-      await click(route + ' [name="allow_protected"]', "set draft protected approval");
+      await click(route + " [data-pasu-protected]", "set draft protected approval");
       await page.select(route + ' [name="operation"]', "bot_stage");
       if (await page.$eval(route, form => form.elements.reference_id.value || form.elements.allow_protected.checked)) {
         problems.push("Pasu operation change retained another route's privacy attestation");
       }
       await page.type(route + ' [name="reference_id"]', "old-bot-evidence");
-      await click(route + ' [name="allow_protected"]', "set draft protected bot approval");
+      await click(route + " [data-pasu-protected]", "set draft protected bot approval");
       await page.type(route + ' [name="model"]', "-changed");
       if (await page.$eval(route, form => form.elements.reference_id.value || form.elements.allow_protected.checked)) {
         problems.push("Pasu model change retained another route's privacy attestation");
       }
       await page.type(route + ' [name="reference_id"]', "draft-evidence");
-      await click(route + ' [name="allow_protected"]', "set draft protected approval before reload");
+      await click(route + " [data-pasu-protected]", "set draft protected approval before reload");
       const reload = panel + " [data-reload]";
       await page.focus(reload);
       await page.keyboard.press("Enter");
       await status("Named inference connections loaded.");
       if (await page.$eval(route, form => form.elements.model.value || form.elements.reference_id.value || form.elements.allow_protected.checked)) {
         problems.push("Pasu reload retained a draft privacy attestation");
+      }
+      await page.type(route + ' [name="model"]', "qc-local-model");
+      await page.type(route + ' [name="reference_id"]', "qc-private-evidence");
+      await page.$eval(route + ' [name="expires_at"]', field => { field.value = "2099-01-01T12:00"; });
+      await click(route + " [data-pasu-private]", "attest local private processing");
+      await click(route + " [data-pasu-protected]", "permit protected fixture traffic");
+      page.once("dialog", dialog => { void dialog.accept(); });
+      await click(route + ' [type="submit"]', "save evidence-backed approval");
+      await status("Saved route approval. Check the effective marker below.");
+      const marker = panel + " [data-markers] tr:first-child";
+      if (await page.$eval(marker, row => !row.textContent.includes("Local / private infrastructure"))) {
+        problems.push("Pasu evidence-backed Local approval did not display the private marker");
+      }
+      await click(marker + " button", "revoke the exact approved route");
+      await status("Revoked approval for qc-local-model.");
+      if (await page.$eval(marker, row => !row.textContent.includes("Blocked / unverified"))) {
+        problems.push("Pasu revoked approval still displayed an approved marker");
       }
       page.once("dialog", dialog => { void dialog.accept(); });
       await click(firstRow + " button:nth-of-type(3)", "disconnect the stored fixture");

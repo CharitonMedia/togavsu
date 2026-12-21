@@ -3,7 +3,7 @@
 from contract.schemas import _obj
 
 _TEXT = {"type": "string", "minLength": 1}
-_REV = {"type": "integer", "minimum": 1}
+_REV = {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
 _BOOL = {"type": "boolean"}
 _STAMP = {"type": "string", "format": "date-time"}
 _PROVIDER = {"type": "string", "enum": ["openai", "anthropic", "openai_compatible", "local"]}
@@ -59,7 +59,7 @@ def add_pasu_inference_routes(api) -> None:
             response_schema=_VIEW, writes=False, **common)
     api.add("put", "/api/v1/ai/connections", operation_id="putPasuAiConnections",
             summary="Update named AI connections",
-            description="Atomically replaces the specified registry revision. Writes sealed credentials and admin audit metadata without echoing any key. A keyed replay rehydrates an unchanged current revision; if another edit superseded it, reload the current configuration instead.",
+            description="Atomically replaces the specified registry revision. New entities start at revision one; changes advance their current revision by one. Writes sealed credentials and admin audit metadata without echoing any key. A keyed replay rehydrates an unchanged current revision; if another edit superseded it, reload the current configuration instead.",
             body_schema=_WRITE, response_schema=_VIEW, events=["setting.updated"], **common)
     api.add("post", "/api/v1/ai/connections/check", operation_id="checkPasuAiConnection",
             summary="Check a named AI connection and discover models",

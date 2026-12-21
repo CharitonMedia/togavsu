@@ -54,6 +54,10 @@ func TestRouteEvidenceIsExactAndCurrent(t *testing.T) {
 		{"training contradicts zero retention", func(r *Registry, _, _ Key, _ time.Time) { r.Approvals[0].Evidence.Conditions.Training = "allowed" }, Unknown},
 		{"no training not ZDR", func(r *Registry, _, _ Key, _ time.Time) { r.Approvals[0].Evidence.Conditions.Retention = "applies" }, NoTraining},
 		{"unknown retention is not zero", func(r *Registry, _, _ Key, _ time.Time) { r.Approvals[0].Evidence.Conditions.Retention = "unknown" }, NoTraining},
+		{"vendor relabeled as compatible is not private", func(r *Registry, _, _ Key, _ time.Time) {
+			r.Connections[0].BaseURL = "https://api.openai.com/v1"
+			r.Approvals[0].Evidence.Conditions = Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}
+		}, Unknown},
 		{"local approval isn't a zero-retention claim", func(r *Registry, _, _ Key, _ time.Time) {
 			r.Connections[0].Provider = Local
 			r.Connections[0].Mode = "local"
@@ -158,6 +162,25 @@ func TestGatewayNeverFallsBackOnPreflightOrCancellation(t *testing.T) {
 	_, err = g.Call(context.Background(), req)
 	if count != 1 || !errors.Is(err, ErrDenied) {
 		t.Fatalf("denied primary fell back: %d err=%v", count, err)
+	}
+}
+
+func TestPasuRegistryCannotSkipOrExhaustRevisions(t *testing.T) {
+	admin := domain.Principal{UserID: domain.ID("synthetic-admin"), Roles: []domain.Role{domain.RoleAdmin}}
+	for _, edit := range []func(*Registry){
+		func(r *Registry) { r.Revision = maxClientRevision },
+		func(r *Registry) { r.Revision = ^uint64(0) },
+		func(r *Registry) { r.Approvals[0].Revision += 2 },
+		func(r *Registry) { r.Approvals[0].Revision++; r.Approvals[0].Evidence.Revision += 2 },
+		func(r *Registry) { r.Connections[0].Revision += 2; r.Approvals = r.Approvals[1:] },
+	} {
+		old, _, _, _ := fixture()
+		next, _, _, _ := fixture()
+		next.Revision++
+		edit(&next)
+		if err := ValidateChange(admin, old, next); !errors.Is(err, ErrConfig) {
+			t.Fatal("configuration advanced over the next revocation-capable revision")
+		}
 	}
 }
 

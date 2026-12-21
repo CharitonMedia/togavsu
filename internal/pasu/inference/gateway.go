@@ -50,6 +50,7 @@ type Gateway struct {
 
 // Call delegates only approved named attempts to Send. It never consults a
 // separate default or secondary setting after this decision.
+// An ambiguous write or sent-without-response must not be classified as retryable.
 func (g Gateway) Call(ctx context.Context, req Request) (Result, error) {
 	var res Result
 	if g.Current == nil || g.CheckGrant == nil || g.Send == nil || g.Now == nil {

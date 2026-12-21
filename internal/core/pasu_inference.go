@@ -323,6 +323,16 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, pasuInferenceErr(r.Context().Err()))
 		return
 	}
+	stillAdmin := func(ctx context.Context) error {
+		if err := a.Identity.StillHolds(ctx, actor, domain.RoleAdmin, "ai:admin"); err != nil {
+			return inference.ErrDenied
+		}
+		return nil
+	}
+	if err := stillAdmin(r.Context()); err != nil {
+		writeErr(w, pasuInferenceErr(err))
+		return
+	}
 	var c inference.Connection
 	if err := store.CheckConnection(r.Context(), actor, input.ConnectionID, input.Revision, func(v inference.Connection, _ string) error { c = v; return nil }); err != nil {
 		writeErr(w, pasuInferenceErr(err))
@@ -335,13 +345,21 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
+		if err := stillAdmin(ctx); err != nil {
+			writeErr(w, pasuInferenceErr(err))
+			return
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, replay.Status, replay.Body)
 		return
 	}
-	// Credential preparation checks the same configured revision after DNS.
+	// Credential preparation checks current admin status and the same named
+	// revision on the established connection, before any credential is sent.
 	// No database transaction is held over the actual provider request.
 	ids, err := transport.Discover(ctx, c, func(ctx context.Context) (string, error) {
+		if err := stillAdmin(ctx); err != nil {
+			return "", err
+		}
 		var secret string
 		err := store.CheckConnection(ctx, actor, c.ID, c.Revision, func(v inference.Connection, k string) error {
 			if v != c {
@@ -353,6 +371,10 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 		return secret, err
 	})
 	if err != nil && !errors.Is(err, inference.ErrProvider) {
+		writeErr(w, pasuInferenceErr(err))
+		return
+	}
+	if err := stillAdmin(ctx); err != nil {
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}

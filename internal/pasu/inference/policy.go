@@ -33,7 +33,17 @@ const (
 	BotStage Operation = "bot_stage"
 )
 
-const noRevision = uint64(0)
+const (
+	noRevision        = uint64(0)
+	initialRevision   = uint64(1)
+	maxClientRevision = uint64(1<<53 - 1)
+)
+
+func validRevision(rev uint64) bool { return rev > noRevision && rev <= maxClientRevision }
+
+func nextRevision(before, after uint64) bool {
+	return validRevision(after) && (before == noRevision && after == initialRevision || validRevision(before) && after == before+initialRevision)
+}
 
 type DataClass string
 
@@ -127,8 +137,8 @@ type Evidence struct {
 func (e Evidence) validShape() bool {
 	training := e.Conditions.Training
 	retention := e.Conditions.Retention
-	return opaque(e.Route.ConnectionID) && e.Route.ConnectionRevision != noRevision && ValidModelID(e.Route.Model) && knownOperation(e.Route.Operation) &&
-		e.Revision != noRevision && opaque(e.EndpointID) && opaque(e.AccountID) && opaque(e.ReferenceID) &&
+	return opaque(e.Route.ConnectionID) && validRevision(e.Route.ConnectionRevision) && ValidModelID(e.Route.Model) && knownOperation(e.Route.Operation) &&
+		validRevision(e.Revision) && opaque(e.EndpointID) && opaque(e.AccountID) && opaque(e.ReferenceID) &&
 		!e.EffectiveAt.IsZero() && !e.ExpiresAt.IsZero() && e.ExpiresAt.After(e.EffectiveAt) &&
 		(training == "allowed" || training == "not_allowed" || training == "unknown") &&
 		(retention == "zero" || retention == "limited" || retention == "applies" || retention == "unknown")
@@ -233,7 +243,7 @@ func LocalIP(ip netip.Addr) bool {
 }
 
 func (c Connection) valid() bool {
-	if !opaque(c.ID) || len(c.ID) > domain.PasuConnectionNameMaxBytes || c.Revision == noRevision || !opaque(c.EndpointID) || !opaque(c.AccountID) {
+	if !opaque(c.ID) || len(c.ID) > domain.PasuConnectionNameMaxBytes || !validRevision(c.Revision) || !opaque(c.EndpointID) || !opaque(c.AccountID) {
 		return false
 	}
 	u, err := url.Parse(c.BaseURL)
@@ -267,7 +277,7 @@ func (c Connection) valid() bool {
 // Validate rejects a malformed registry or duplicate identity. Old/mismatched
 // evidence is not valid permission; Evaluate converts it to Unknown.
 func (r Registry) Validate() error {
-	if r.Revision == noRevision {
+	if !validRevision(r.Revision) {
 		return ErrConfig
 	}
 	connections := make(map[string]Connection, len(r.Connections))
@@ -281,7 +291,7 @@ func (r Registry) Validate() error {
 	for _, a := range r.Approvals {
 		k := a.Route
 		if connections[k.ConnectionID].Revision != k.ConnectionRevision || k.ConnectionRevision == noRevision ||
-			a.Revision == noRevision || !ValidModelID(k.Model) || !knownOperation(k.Operation) || a.Evidence != nil && !a.Evidence.validShape() {
+			!validRevision(a.Revision) || !ValidModelID(k.Model) || !knownOperation(k.Operation) || a.Evidence != nil && !a.Evidence.validShape() {
 			return ErrConfig
 		}
 		if _, exists := routes[k]; exists {
@@ -312,7 +322,9 @@ func (e *Evidence) marker(now time.Time, k Key, c Connection) Marker {
 		return Unknown
 	}
 	if v.PrivateProcessing {
-		if c.Provider != Local && c.Provider != Compatible {
+		// Only the numeric Local adapter can assert private infrastructure;
+		// an Internet endpoint does not become private via its provider label.
+		if c.Provider != Local {
 			return Unknown
 		}
 		return Private
@@ -372,33 +384,38 @@ func ValidateChange(principal domain.Principal, old, next Registry) error {
 	if principal.UserID.IsZero() || !principal.HasRole(domain.RoleAdmin) {
 		return ErrDenied
 	}
-	if next.Revision <= old.Revision || next.Validate() != nil {
+	if !nextRevision(old.Revision, next.Revision) || next.Validate() != nil {
 		return ErrConfig
 	}
+	connections := make(map[string]Connection, len(old.Connections))
 	for _, before := range old.Connections {
-		for _, after := range next.Connections {
-			if before.ID != after.ID {
-				continue
-			}
-			if after.Revision < before.Revision ||
-				after.Revision == before.Revision && before != after {
-				return ErrConfig
-			}
+		connections[before.ID] = before
+	}
+	for _, after := range next.Connections {
+		before := connections[after.ID]
+		if before != after && !nextRevision(before.Revision, after.Revision) {
+			return ErrConfig
 		}
 	}
+	approvals := make(map[Key]Approval, len(old.Approvals))
 	for _, before := range old.Approvals {
-		for _, after := range next.Approvals {
-			if before.Route != after.Route {
-				continue
+		approvals[before.Route] = before
+	}
+	for _, after := range next.Approvals {
+		before := approvals[after.Route]
+		a, b := before, after
+		a.Evidence, b.Evidence = nil, nil
+		sameEvidence := before.Evidence == nil && after.Evidence == nil ||
+			before.Evidence != nil && after.Evidence != nil && *before.Evidence == *after.Evidence
+		if (a != b || !sameEvidence) && !nextRevision(before.Revision, after.Revision) {
+			return ErrConfig
+		}
+		if after.Evidence != nil && !sameEvidence {
+			var oldRev uint64
+			if before.Evidence != nil {
+				oldRev = before.Evidence.Revision
 			}
-			if after.Revision < before.Revision {
-				return ErrConfig
-			}
-			a, b := before, after
-			a.Evidence, b.Evidence = nil, nil
-			sameEvidence := before.Evidence == nil && after.Evidence == nil ||
-				before.Evidence != nil && after.Evidence != nil && *before.Evidence == *after.Evidence
-			if after.Revision == before.Revision && (a != b || !sameEvidence) {
+			if !nextRevision(oldRev, after.Evidence.Revision) {
 				return ErrConfig
 			}
 		}
