@@ -456,7 +456,7 @@ func (e *env) form(h *Handler, p domain.Principal, path, body string) *httptest.
 // no cloud key, and labeling and categorizing run on it. A local address left behind
 // while a keyless cloud provider is still primary starts nothing.
 func TestLocalModelAloneStartsDocTender(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvWithLaya(t, false)
 	e.set("ai.openai_api_key", "")
 	e.set("ai.local_base_url", e.ai.srv.URL)
 	// The fake endpoint checks a bearer key; a real local model may need none.

@@ -287,6 +287,11 @@ func (glyphReader) Read(_ context.Context, img []byte) (string, error) {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWithLaya(t, true)
+}
+
+func newEnvWithLaya(t *testing.T, enableLaya bool) *env {
+	t.Helper()
 	ctx := context.Background()
 	pool := testDB(t)
 	e := &env{t: t, ctx: ctx, pool: pool, mail: &mailbox{}, notes: &notices{}, clock: &clock{t: time.Date(2026, 11, 10, 15, 0, 0, 0, time.UTC)}}
@@ -368,7 +373,9 @@ VALUES (?,?,?,?,?,?,?,?,'',?,'','','','','','','hourly',0,0,?)`, m, at, at, sys,
 	e.set("ai.primary_fast_model", "gpt-test-fast")
 	e.set("ai.speech_to_text_model", "whisper-test")
 	e.laya = newFakeLaya(t)
-	e.set("doctender.laya_url", e.laya.srv.URL)
+	if enableLaya {
+		e.set("doctender.laya_url", e.laya.srv.URL)
+	}
 	e.router = &Router{Settings: reg, BaseURLs: map[string]string{ProviderOpenAI: e.ai.srv.URL, ProviderAnthropic: e.ai.srv.URL}}
 	e.extra = map[string]string{}
 	e.deps = Deps{Pool: pool, Files: e.files, Settings: overlay{reg: reg, extra: e.extra}, Models: e.router, Matters: e.dir, MatterViews: e.dir, Mail: e.mail, Notify: e.notes, Audit: aud,

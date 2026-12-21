@@ -3,7 +3,7 @@
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 source "$(dirname -- "$0")/lib-release.sh"
-[[ $# -le 1 ]] || release_fail "usage: LAYA_MODEL_DIR=<Laya model folder> local-dry-run.sh [module sources directory] (or MODULES_DIR)"
+[[ $# -le 1 ]] || release_fail "usage: local-dry-run.sh [module sources directory] (or MODULES_DIR)"
 docker=${DOCKER:-docker}
 if ! command -v "$docker" >/dev/null || ! "$docker" info >/dev/null 2>&1; then
   echo "SKIP local release dry run: Docker is unavailable; run on a Docker machine"
@@ -12,11 +12,6 @@ fi
 modules_dir=${1:-${MODULES_DIR:-}}
 [[ -n $modules_dir && -d $modules_dir ]] || release_fail "supply a module sources directory or MODULES_DIR"
 modules_dir=$(cd -- "$modules_dir" && pwd)
-# The Laya model files, laid out as deploy/release/laya-model.sha256 lists them. The dry
-# run serves them as the laya-model-v4 release assets the release workflow downloads.
-laya_model=${LAYA_MODEL_DIR:-}
-[[ -n $laya_model && -d $laya_model ]] || release_fail "set LAYA_MODEL_DIR to the folder holding the Laya model files"
-laya_model=$(cd -- "$laya_model" && pwd)
 release_require "$COSIGN_BIN" python3 jq tar curl go
 release_work
 regname=zz-alpha-dry-registry-$$
@@ -102,16 +97,6 @@ build_push() { # image, tag, context, dockerfile
   jq -n --arg name "$name" --arg digest "$digest" --arg reg "$REGISTRY" \
     '{name:$name,ref:($reg+"/"+$name+"@"+$digest),digest:$digest}'
 }
-# Fetch and check the Laya model the way release.yml does, from local release assets.
-laya_assets=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/laya-model-v4
-mkdir -p "$laya_assets"
-release_data laya "$release_root/deploy/release/laya-model.sha256" > "$work/laya-files"
-while read -r path asset; do
-  cp -- "$laya_model/$path" "$laya_assets/$asset"
-done < "$work/laya-files"
-# The worktree copy may hold a developer's model folder; the release always fetches fresh.
-rm -rf -- "$work/core-source/deploy/laya/model" "$work/core-source/deploy/laya/model.sha256"
-env -u WORKDIR bash "$release_root/scripts/release/fetch-laya-model.sh" "$work/core-source/deploy/laya"
 for spec in 'togavsu-core deploy/core.Dockerfile .' 'togavsu-supervisor Dockerfile .' 'togavsu-laya Dockerfile deploy/laya'; do
   read -r name dockerfile context <<< "$spec"
   build_push "$name" "$tag" "$work/core-source/$context" "$dockerfile" > "$work/image.json"

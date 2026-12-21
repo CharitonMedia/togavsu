@@ -109734,7 +109734,7 @@
       "default": "0.955",
       "secret": false,
       "locked": false,
-      "help": "Below this, the language model picks the category. Default 0.955. The category model that ships with Togavsu picks first; when it's less sure than this, the language model decides."
+      "help": "Below this, the language model picks the category. Default 0.955. When an optional decision model is configured, it picks first; below this confidence the admin-selected categorizing model decides."
     },
     {
       "key": "doctender.photo_quiet",
@@ -109826,10 +109826,10 @@
       "key": "doctender.laya_url",
       "type": "string",
       "tab": "doc_tender",
-      "default": "http://laya:8000",
+      "default": "",
       "secret": false,
       "locked": false,
-      "help": "Where Doc Tender reaches the category model. Default http://laya:8000. The category model comes with Togavsu. Leave this empty to have the language model pick every category."
+      "help": "Optional internal decision-model service. Empty by default. Leave empty to use the admin-selected Categorizing model on the AI tab. Enter http://laya:8000 only after enabling Laya, or an approved compatible internal service."
     },
     {
       "key": "doctender.court_email_domains",

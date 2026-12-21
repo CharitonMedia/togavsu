@@ -20,7 +20,7 @@ Every file it reads gets a Markdown copy saved next to the original, with the sa
 Doc Tender labels each file with what it is, its date, and a summary. The label also pulls the key names, dates, amounts, and case numbers, each tied to its page or timestamp. Each file gets one category. The file stays in the folder it arrived in, and the category is recorded on it. Choosing a category sets no deadline and sends nothing.
 
 ### How a category is picked
-Two rules come first. A Zoom recording is a call or meeting. An email from one of the firm's court email domains is a court notice. The list starts empty; an admin adds domains, such as courts.mo.gov for Missouri state courts, under Administrative > Doc Tender. Everything else goes to the category model that ships with Togavsu. It reads the file's name and its first 6,000 characters and picks from the firm's categories. When it's at least 0.955 sure (Category model confidence on the Doc Tender tab), its pick stands. Below that, the categorizing model on the AI tab decides. If it slips, see [Retraining the category model](/help/topics/doc-tender-category-model).
+Two rules come first. A Zoom recording is a call or meeting. An email from one of the firm's court email domains is a court notice. The list starts empty; an admin adds domains, such as courts.mo.gov for Missouri state courts, under Administrative > Doc Tender. For other files, the **Categorizing model** on the AI tab picks a category. If your firm configures an optional category service, it gets the file's name and up to 6,000 characters first. Its pick stands if it meets **Category model confidence** (0.955 by default) and matches a firm category. If it can't decide or the service is down, the AI tab's categorizing model decides. If it slips, see [Retraining the category model](/help/topics/doc-tender-category-model).
 
 ### Doc Tender names a file once
 Names come from the naming pattern. The default is client last name, matter number, what the file is, and the document's own date, in lowercase with hyphens: smith-2026-0042-motion-to-withdraw-2026-10-15.docx. A document with no date gets no date in its name. If the matter already has that name, Doc Tender adds -2, then -3. Status never goes in a name.
@@ -67,7 +67,7 @@ The file stays downloadable the whole time. If a file holds text written to give
 
 ## Retraining the category model {#doc-tender-category-model}
 <!-- path: /admin/doc-tender | where: Administrative > Doc Tender > Categories | keywords: category model, laya, retrain, training file, training set, ai agent, prompt, graphics card, gpu, report, roll back -->
-The category model picks a category from the firm's list and says how sure it is. It writes nothing. Retrain it when it slips: staff keep fixing categories by hand, or the same kind of document lands in the wrong place week after week. Each category a person set counts three times in training.
+Laya is optional and off by default. For ordinary use, leave Category model address empty on the Doc Tender admin tab and select Categorizing model on the AI tab. The runtime has no trained weights. To opt in, follow **Enable the optional Laya runtime** in the [install guide](https://github.com/CharitonMedia/togavsu/blob/main/docs/release/INSTALL.md#enable-the-optional-laya-runtime) to mount an authorized model, verify it loaded, and set the address. The category model picks a category from the firm's list and says how sure it is. It writes nothing. Retrain it when it slips: staff keep fixing categories by hand, or the same kind of document lands in the wrong place week after week. Each category a person set counts three times in training.
 
 You need admin access, a terminal on the computer that runs Togavsu, opened in the Togavsu folder (the one with compose.yaml), and at least 50 categorized documents. The trainer stops if it has fewer. It knows the categories Togavsu ships with; documents in a category your firm added are skipped, and the categorizing model on the AI tab keeps deciding those.
 
@@ -140,9 +140,9 @@ Then restart only the category model:
 
 `docker compose up -d laya`
 
-The next document uses it. Files already categorized keep their category. To go back to the model that came with Togavsu, delete that line from .env and run `docker compose up -d laya` again.
+The next document uses it. Files already categorized keep their category. To go back, point that line at the previous authorized model folder and run `docker compose up -d laya` again; or clear Category model address in Admin to use the categorizing model instead.
 
 ### With a graphics card
-The standard build runs on the processor. With an NVIDIA card (the NVIDIA Container Toolkit on Linux, or GPU support for WSL 2 in Docker Desktop on Windows), put `-f compose.yaml -f deploy/laya/compose.gpu.yaml` after `docker compose` in every command above, and build once with:
+The signed runtime runs on the processor. If you build from source and have an NVIDIA card (the NVIDIA Container Toolkit on Linux, or GPU support for WSL 2 in Docker Desktop on Windows), put `-f compose.yaml -f deploy/laya/compose.gpu.yaml` after `docker compose` in every command above, and build once with:
 
 `docker compose -f compose.yaml -f deploy/laya/compose.gpu.yaml up -d --build laya`

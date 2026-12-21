@@ -79,7 +79,7 @@
     "runtime_fixtures": 46
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "104d576485cbe8953af3fed539b39ceeaa1f914ede2e37c1172fef17d9ceaf86",
+    "api/openapi/v1/openapi.json": "ec61e72a6ff2a8badc4f8dcd46dc26d7eaf3486b68258cf103331500f903c490",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
     "api/openapi/v1/mcp-tools.json": "90c0392bbfb9fcd06eeeb0bfbd425929654906b0e5bdc208eaa4e024e235149b",
     "docs/api/coverage.md": "ec011735e241e25f4848910d8aef29f0672dc97dd35319555c22a5d54f3d6f49"
@@ -180,6 +180,13 @@
         "docs/api/coverage.md"
       ],
       "change": "The core's Doc Tender routes join the contract so tokens and /mcp reach them: getDocTenderStatus (GET /api/v1/files/{file_id}/doc-tender-status, staff, doc_tender:read), reprocessDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-reprocess, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) and getDocTenderModelChoices (GET /api/v1/doc-tender/model-choices, admin, doc_tender:read). The two file routes carry the file's role rules. The settings catalog adds ai.model_prices (json, AI tab, default {}), the price table AI call costs read."
+    },
+    {
+      "id": "optional-doctender-decision-service",
+      "files": [
+        "api/openapi/v1/openapi.json"
+      ],
+      "change": "The Doc Tender decision-model endpoint defaults to empty for new installs. Admins can choose a Categorizing model on the AI tab or opt in to an internal category service."
     },
     {
       "id": "ai-call-log-filters",
