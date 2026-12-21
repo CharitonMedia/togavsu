@@ -8,6 +8,7 @@ package core
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -53,6 +54,8 @@ var Version = "dev"
 
 // Config is what bootstrap supplies. Nothing here is a tunable; tunables are settings.
 type Config struct {
+	// PasuTLSRoots is for trusted in-process wiring (nil uses system trust).
+	PasuTLSRoots *x509.CertPool
 	// SetupLog receives setup credentials and refusals. Nil uses the core log.
 	SetupLog      io.Writer
 	LawPayGateway func(string, string) adapters.LawPay
@@ -130,6 +133,7 @@ type App struct {
 	Calendar          *calendar.Service
 	PasuTasks         *pasutasks.Service
 	pasuModelCatalog  inference.Catalog
+	pasuTLSRoots      *x509.CertPool
 	pasuCatalogChecks sync.Map
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
 	CalSync   *calsync.Engine
@@ -433,7 +437,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
-		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
+		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
 	if err := app.startSetupCode(ctx, cfg.SetupLog); err != nil {

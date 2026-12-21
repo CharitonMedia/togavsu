@@ -90,7 +90,7 @@
     url.required = !fixed;
     edit.elements.key.required = provider !== "local" && edit.elements.enabled.checked;
     edit.querySelector("[data-provider-hint]").textContent = provider === "local"
-      ? "3. Enter the address reachable from the Pasu server. Add a key only if the endpoint requires one."
+      ? "3. Enter the existing HTTPS address reachable from the Pasu server. Add a key only if required."
       : fixed ? "3. Enter the API key for this provider." : "3. Enter the HTTPS endpoint and its API key.";
   }
   function clearPendingKey() { edit.elements.key.value = ""; }

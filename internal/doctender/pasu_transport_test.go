@@ -2,6 +2,7 @@ package doctender
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
@@ -14,13 +15,21 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
+func pasuTestRoots(servers ...*httptest.Server) *x509.CertPool {
+	roots := x509.NewCertPool()
+	for _, server := range servers {
+		roots.AddCert(server.Certificate())
+	}
+	return roots
+}
+
 func TestPasuTransportDiscoveryAndOneShotPrivacy(t *testing.T) {
 	var discover, calls atomic.Int32
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(100)
 	}))
 	defer target.Close()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
 			discover.Add(1)
@@ -39,7 +48,7 @@ func TestPasuTransportDiscoveryAndOneShotPrivacy(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	tr := PasuTransport{Timeout: 2 * time.Second}
+	tr := PasuTransport{Timeout: 2 * time.Second, RootCAs: pasuTestRoots(server)}
 	local := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
 	models, err := tr.Discover(context.Background(), local, func(context.Context) (string, error) { return "", nil })
 	if err != nil || len(models) != 1 || models[0] != "synthetic" || discover.Load() != 1 {
@@ -98,12 +107,12 @@ func TestPasuTransportRawFailureIsNotPropagated(t *testing.T) {
 		{"malformed structured usage", `{"model":"synthetic","usage":{"prompt_tokens":"unknown"}}`, http.StatusTooManyRequests, inference.ErrProvider},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer server.Close()
-			tr := PasuTransport{Timeout: time.Second}
+			tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
 			d := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "synthetic"}
 			_, _, err := tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic prompt"}}})
 			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), "privileged-content") {
@@ -130,14 +139,14 @@ func TestPasuDiscoveryRejectsMissingShapeAndSecretIdentifiers(t *testing.T) {
 		{"valid model", `{"data":[{"id":"public-model"}]}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer "+key {
 					t.Error("expected scoped fixture key")
 				}
 				_, _ = w.Write([]byte(tc.answer))
 			}))
 			defer s.Close()
-			tr := PasuTransport{Timeout: time.Second}
+			tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(s)}
 			models, err := tr.Discover(context.Background(), inference.Connection{Provider: inference.Local, BaseURL: s.URL + "/v1", CredentialRef: "fixture"}, authorize)
 			if tc.ok {
 				if err != nil || len(models) != 1 || models[0] != "public-model" {
@@ -177,9 +186,9 @@ func TestPasuTransportRechecksConnectedPeerAndRequiresIntent(t *testing.T) {
 			var requests atomic.Int32
 			var connected bool
 			var intents, checks int
-			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+			server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
 			defer server.Close()
-			tr := PasuTransport{Timeout: time.Second, Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server), Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 				connected = err == nil
 				return c, err
@@ -220,11 +229,11 @@ func TestPasuTransportAdmissionDeadlineDoesNotAllowFallback(t *testing.T) {
 	for _, phase := range []string{"intent", "grant"} {
 		t.Run(phase, func(t *testing.T) {
 			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+			server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
 			defer server.Close()
 			checked := false
 			waitThenRefuse := func(ctx context.Context) error { <-ctx.Done(); return inference.ErrDenied }
-			tr := PasuTransport{Timeout: 250 * time.Millisecond}
+			tr := PasuTransport{Timeout: 250 * time.Millisecond, RootCAs: pasuTestRoots(server)}
 			_, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "fixture"},
 				func(ctx context.Context) (string, error) {
 					if checked && phase == "grant" {
@@ -260,11 +269,11 @@ func TestPasuProviderModelAndUsageValidation(t *testing.T) {
 		{"negative compatibility usage", `,"model":"selected","usage":{"prompt_tokens":-1,"completion_tokens":3}`, true, false, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"synthetic answer"}}]` + tc.meta + `}`))
 			}))
 			defer server.Close()
-			tr := PasuTransport{Timeout: time.Second}
+			tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
 			ans, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "selected"},
 				func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
 			partial := tc.name == "one counter omitted"
@@ -301,11 +310,11 @@ func TestPasuDiscoverySeparatesProviderTimeoutFromCallerCancellation(t *testing.
 
 func TestPasuTransportRefusesCredentialInCompletion(t *testing.T) {
 	const key = "synthetic-private-provider-credential"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"model":"fixture","choices":[{"message":{"content":"echo ` + key + `"}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}`))
 	}))
 	defer server.Close()
-	tr := PasuTransport{Timeout: time.Second}
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
 	dispatch := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1", CredentialRef: "fixture"}, Model: "fixture"}
 	ans, facts, err := tr.Call(t.Context(), dispatch, func(context.Context) (string, error) { return key, nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
 	if !errors.Is(err, inference.ErrProvider) || ans.Text != "" || !facts.UsageReported {
@@ -315,7 +324,7 @@ func TestPasuTransportRefusesCredentialInCompletion(t *testing.T) {
 
 func TestPasuDiscoveryReadsDocumentedAnthropicCursor(t *testing.T) {
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if r.URL.Path != "/v1/models" {
 			t.Error("model listing changed endpoint")
@@ -339,5 +348,44 @@ func TestPasuDiscoveryReadsDocumentedAnthropicCursor(t *testing.T) {
 	ids, complete, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
 	if err != nil || complete || strings.Join(ids, ",") != "first" || requests.Load() != 3 {
 		t.Fatalf("unknown provider pagination should stay partial: %v %v %v", ids, complete, err)
+	}
+}
+
+func TestPasuLocalRequiresTrustedHTTPS(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"data":[{"id":"fixture"}]}`))
+	}))
+	defer server.Close()
+	c := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
+	auth := func(context.Context) (string, error) { return "", nil }
+	tr := PasuTransport{Timeout: time.Second}
+	if _, err := tr.Discover(t.Context(), c, auth); !errors.Is(err, inference.ErrProvider) || requests.Load() != 0 {
+		t.Fatalf("untrusted TLS reached the provider's HTTP handler: %v", err)
+	}
+	tr.RootCAs = pasuTestRoots(server)
+	if ids, err := tr.Discover(t.Context(), c, auth); err != nil || len(ids) != 1 || requests.Load() != 1 {
+		t.Fatalf("trusted local TLS did not discover a model: %v %v", ids, err)
+	}
+	c.BaseURL = "http" + strings.TrimPrefix(c.BaseURL, "https")
+	if _, err := tr.Discover(t.Context(), c, auth); !errors.Is(err, inference.ErrDenied) || requests.Load() != 1 {
+		t.Fatalf("unencrypted local discovery accepted: %v", err)
+	}
+}
+
+func TestPasuLocalTailnetDNSRequiresPrivateTailnetPeers(t *testing.T) {
+	c := inference.Connection{Provider: inference.Local, BaseURL: "https://model.fixture.ts.net:8443/v1"}
+	tr := PasuTransport{Timeout: time.Second, Resolve: func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("100.64.0.18")}, {IP: net.ParseIP("fd7a:115c:a1e0::18")}}, nil
+	}}
+	if _, _, err := tr.client(t.Context(), c, false); err != nil {
+		t.Fatal("existing TLS tailnet address is not accepted")
+	}
+	tr.Resolve = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("100.64.0.18")}, {IP: net.ParseIP("192.168.0.18")}}, nil
+	}
+	if _, _, err := tr.client(t.Context(), c, false); !errors.Is(err, inference.ErrDenied) {
+		t.Fatal("mixed address scopes unexpectedly accepted")
 	}
 }

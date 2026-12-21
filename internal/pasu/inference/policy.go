@@ -246,12 +246,28 @@ func knownOperation(op Operation) bool {
 }
 
 var privateTailnet = netip.MustParsePrefix("100.64.0.0/10")
+var privateTailnetV6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
 
 // LocalIP checks a numeric private endpoint address. Link-local and metadata
 // ranges are never valid even if an administrator entered them.
 func LocalIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
-	return ip.IsValid() && (ip.IsLoopback() || ip.IsPrivate() || privateTailnet.Contains(ip))
+	return ip.IsValid() && (ip.IsLoopback() || ip.IsPrivate() || LocalTailnetIP(ip))
+}
+
+// LocalDNSName accepts a private Tailscale node's certificate hostname.
+// Its resolved peers still need to be verified and pinned by transport.
+func LocalDNSName(name string) bool {
+	name = strings.ToLower(name)
+	prefix, ok := strings.CutSuffix(name, ".ts.net")
+	node, tailnet, split := strings.Cut(prefix, ".")
+	return ok && split && node != "" && tailnet != "" && !strings.Contains(tailnet, ".") &&
+		opaque(node) && opaque(tailnet) && !strings.ContainsAny(prefix, "_")
+}
+
+func LocalTailnetIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return privateTailnet.Contains(ip) || privateTailnetV6.Contains(ip)
 }
 
 func (c Connection) valid() bool {
@@ -264,9 +280,9 @@ func (c Connection) valid() bool {
 	}
 	ip, addrErr := netip.ParseAddr(u.Hostname())
 	if c.Provider == Local {
-		return c.Mode == "local" && addrErr == nil && ip.Zone() == "" && LocalIP(ip) && strings.TrimSuffix(u.Path, "/") == "/v1" &&
-			(u.Scheme == "https" || u.Scheme == "http" && (c.CredentialRef == "" || ip.IsLoopback())) &&
-			(c.CredentialRef == "" || opaque(c.CredentialRef))
+		hostOK := addrErr == nil && ip.Zone() == "" && LocalIP(ip) || addrErr != nil && LocalDNSName(u.Hostname())
+		return c.Mode == "local" && hostOK && strings.TrimSuffix(u.Path, "/") == "/v1" &&
+			u.Scheme == "https" && (c.CredentialRef == "" || opaque(c.CredentialRef))
 	}
 	if addrErr == nil && (ip.Zone() != "" || !netpolicy.PublicIP(net.IP(ip.AsSlice()))) {
 		return false

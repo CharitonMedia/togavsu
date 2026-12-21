@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/core"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
@@ -66,7 +68,23 @@ func TestUIVisualQC(t *testing.T) {
 	if out == "" || mods == "" {
 		t.Skip("TOGAVSU_UI_QC_OUT and TOGAVSU_UI_QC_NODE_MODULES are not set")
 	}
-	e := newEnv(t)
+	// Named inference uses an isolated synthetic model catalog. Opening/saving a
+	// page may never call it; one explicit Check models action must do so.
+	var pasuChecks atomic.Int32
+	pasuModels := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pasuChecks.Add(1)
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" || r.ContentLength > 0 ||
+			r.Header.Get("Authorization") != "Bearer synthetic-pasu-browser-key" {
+			http.Error(w, "unexpected synthetic catalog request", http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"qc-local-model"}]}`)
+	}))
+	defer pasuModels.Close()
+	e := newEnvConfig(t, Options{}, func(c *core.Config) {
+		c.PasuTLSRoots = x509.NewCertPool()
+		c.PasuTLSRoots.AddCert(pasuModels.Certificate())
+	})
 	// Synthetic seed: three matters, a phone, invoices, a trust flag,
 	// deadlines, events, time, a timer, help content and saved layouts.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.short_name", map[string]any{"value": "Synthetic Firm"})
@@ -165,19 +183,7 @@ func TestUIVisualQC(t *testing.T) {
 		add(qcPage{Name: "settings-" + tab + "-phone", Role: "admin", Path: "/admin?tab=" + tab, Width: 390, Height: 844, Full: true})
 		add(qcPage{Name: "settings-" + tab + "-phone-advanced", Role: "admin", Path: "/admin?tab=" + tab + "&advanced=1", Width: 390, Height: 844, Full: true})
 	}
-	// Named inference uses an isolated synthetic model catalog. Opening/saving a
-	// page may never call it; one explicit Check models action must do so.
-	var pasuChecks atomic.Int32
-	pasuModels := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pasuChecks.Add(1)
-		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" || r.ContentLength > 0 ||
-			r.Header.Get("Authorization") != "Bearer synthetic-pasu-browser-key" {
-			http.Error(w, "unexpected synthetic catalog request", http.StatusBadRequest)
-			return
-		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"qc-local-model"}]}`)
-	}))
-	defer pasuModels.Close()
+
 	add(qcPage{Name: "pasu-inference-desktop", Role: "admin", Path: "/admin?tab=ai", Action: "pasu-inference",
 		Query: pasuModels.URL + "/v1", Full: true,
 		Texts:  []string{"Named inference connections", "Disconnected browser-fixture."},

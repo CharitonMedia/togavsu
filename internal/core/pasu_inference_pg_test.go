@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,9 +19,18 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
+func pasuTestTrust(servers ...*httptest.Server) func(*Config) {
+	return func(c *Config) {
+		c.PasuTLSRoots = x509.NewCertPool()
+		for _, server := range servers {
+			c.PasuTLSRoots.AddCert(server.Certificate())
+		}
+	}
+}
+
 func TestPGPasuNamedConnections(t *testing.T) {
 	var checks atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		checks.Add(1)
 		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" || r.ContentLength > 0 {
 			t.Error("discovery unexpectedly sent payload or used wrong endpoint")
@@ -31,7 +41,7 @@ func TestPGPasuNamedConnections(t *testing.T) {
 		_, _ = w.Write([]byte("{\"data\":[{\"id\":\"fixture-model\"}]}"))
 	}))
 	defer server.Close()
-	f := newFin(t)
+	f := newFin(t, pasuTestTrust(server))
 	const path = "/api/v1/ai/connections"
 	f.staff.must(http.StatusForbidden, "GET", path, nil)
 	f.staff.must(http.StatusForbidden, "PUT", path, map[string]any{})
@@ -167,12 +177,12 @@ func TestPGPasuNamedConnections(t *testing.T) {
 
 func TestPGPasuDiscoveryRechecksCapturedRevokedAdminToken(t *testing.T) {
 	var wire atomic.Int32
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		wire.Add(1)
 		_, _ = io.WriteString(w, "{\"data\":[{\"id\":\"synthetic-model\"}]}")
 	}))
 	defer provider.Close()
-	f := newFin(t)
+	f := newFin(t, pasuTestTrust(provider))
 	const base = "/api/v1/ai/connections"
 	connection := pasuConnectionView{ID: "queued", Revision: 1, Provider: inference.Local, EndpointID: "fixture",
 		BaseURL: provider.URL + "/v1", AccountID: "synthetic", Mode: "local", Enabled: true, HasCredential: true}
@@ -201,7 +211,7 @@ func TestPGPasuDiscoveryRechecksCapturedRevokedAdminToken(t *testing.T) {
 func TestPasuAttestationAttributesCurrentAdmin(t *testing.T) {
 	now := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
 	a := domain.Principal{UserID: domain.ID("synthetic-admin"), Roles: []domain.Role{domain.RoleAdmin}}
-	c := pasuConnectionView{ID: "fixture", Revision: 1, Provider: inference.Local, EndpointID: "fixture-endpoint", BaseURL: "http://127.0.0.1:19091/v1", AccountID: "fixture-account", Mode: "local", Enabled: true}
+	c := pasuConnectionView{ID: "fixture", Revision: 1, Provider: inference.Local, EndpointID: "fixture-endpoint", BaseURL: "https://127.0.0.1:19091/v1", AccountID: "fixture-account", Mode: "local", Enabled: true}
 	k := inference.Key{ConnectionID: c.ID, ConnectionRevision: 1, Model: "fixture-model", Operation: inference.Chat}
 	e := &inference.Evidence{Route: k, EndpointID: c.EndpointID, AccountID: c.AccountID, Revision: 1, Source: "untrusted", Verifier: "untrusted",
 		ReferenceID: "synthetic-reference", CheckedAt: now.Add(-time.Hour), EffectiveAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour),
@@ -241,7 +251,7 @@ func TestPasuAttestationAttributesCurrentAdmin(t *testing.T) {
 
 func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 	var namedCalls atomic.Int32
-	named := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	named := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		namedCalls.Add(1)
 		http.Error(w, "legacy requests must not use the Pasu route", http.StatusServiceUnavailable)
 	}))
@@ -249,6 +259,7 @@ func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 	legacy := NewProvider()
 	defer legacy.Close()
 	d := newDocs(t, func(c *Config) {
+		pasuTestTrust(named)(c)
 		c.ProviderURLs = map[string]string{"openai": legacy.URL()}
 		c.NoBackground = true
 	})
@@ -276,7 +287,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	var revokeWhilePrimary, omitUsage, pricedPrimary, stallPrimary atomic.Bool
 	var revoked atomic.Bool
 	stalled := make(chan struct{})
-	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, incoming *http.Request) {
+	first := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, incoming *http.Request) {
 		primaryCalls.Add(1)
 		if stallPrimary.Load() {
 			_, _ = io.Copy(io.Discard, incoming.Body)
@@ -294,7 +305,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	}))
 	defer first.Close()
 	defer close(stalled)
-	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	second := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
 			catalogCalls.Add(1)
 			if secondModelMissing.Load() {
@@ -312,7 +323,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"synthetic second response\"}}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4}}"))
 	}))
 	defer second.Close()
-	f := newFin(t)
+	f := newFin(t, pasuTestTrust(first, second))
 	actor := domain.Principal{UserID: domain.ID(f.adminID), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
 	var connections []pasuConnectionView
 	var approvals []inference.Approval
@@ -511,7 +522,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 func TestPGPasuModelRecordEditRetainsOldAndNewTerms(t *testing.T) {
 	f := newFin(t)
 	const path = "/api/v1/ai/connections"
-	c := pasuConnectionView{ID: "history-fixture", Revision: 1, Provider: inference.Local, EndpointID: "unused-endpoint", BaseURL: "http://127.0.0.1:19091/v1",
+	c := pasuConnectionView{ID: "history-fixture", Revision: 1, Provider: inference.Local, EndpointID: "unused-endpoint", BaseURL: "https://127.0.0.1:19091/v1",
 		AccountID: "private-history-account", Mode: "local", Enabled: true, HasCredential: true}
 	route := inference.Key{ConnectionID: c.ID, ConnectionRevision: c.Revision, Model: "fixture-model", Operation: inference.Chat}
 	now := f.app.now().UTC().Truncate(time.Second)
