@@ -100,10 +100,11 @@ type decoded struct {
 	reconciliationID           string
 	nextReconciliationID       string
 	reconciliationSigned       bool
+	forbiddenSignoffRef        bool
 	duplicateSignoffEvent      bool
 	invalidPlanInvoice         bool
 	paymentMatterWithheld      bool
-	trustPlanPayment           bool
+	trustFromRelatedRecord     bool
 	postedByRelatedRecord      bool
 	invalidLineSource          bool
 	excessRefundTotal          bool
@@ -580,6 +581,7 @@ func (p *parsedArchive) markPostedPayments() {
 			if row.refundStatus == "completed" {
 				if payment := knownDependency("payments", row.paymentID, p.open, p.held); payment != nil {
 					payment.postedByRelatedRecord = true
+					payment.trustFromRelatedRecord = payment.trustFromRelatedRecord || row.trustEntryID != "" || row.trustEntryWithheld
 				}
 			}
 			continue
@@ -601,7 +603,7 @@ func (p *parsedArchive) markPostedPayments() {
 			if dep.entity == "payments" {
 				if payment := knownDependency(dep.entity, dep.id, p.open, p.held); payment != nil {
 					payment.postedByRelatedRecord = true
-					payment.trustPlanPayment = payment.trustPlanPayment || (plan != nil && plan.planDestination == "trust")
+					payment.trustFromRelatedRecord = payment.trustFromRelatedRecord || (plan != nil && plan.planDestination == "trust")
 				}
 			}
 		}
@@ -1539,8 +1541,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		switch action {
 		case "signoff":
 			row.reconciliationSigned = true
+			row.forbiddenSignoffRef = presentDocumentRef(fields["signoff"]) || presentDocumentRef(fields["next_reconciliation"])
 			required["report_file"], required["report_version"] = "files", "file_versions"
 		case "reopen":
+			row.forbiddenSignoffRef = presentDocumentRef(fields["report_file"]) || presentDocumentRef(fields["report_version"])
 			required["signoff"], required["next_reconciliation"] = "trust_reconciliation_signoffs", "trust_reconciliations"
 		default:
 			valid = false
@@ -2073,7 +2077,7 @@ func isTrustPayment(row *decoded, open, held map[string]*decoded) bool {
 	if row.paymentDestination != "" {
 		return row.paymentDestination == "trust"
 	}
-	if row.trustPlanPayment {
+	if row.trustFromRelatedRecord {
 		return true
 	}
 	if entry := originalPaymentTrustEntry(row, open, held); entry != nil && entry.trustKind == "deposit" {
@@ -2529,7 +2533,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return false
 	}
 	if row.entity == "trust_reconciliation_signoffs" {
-		if row.duplicateSignoffEvent {
+		if row.duplicateSignoffEvent || row.forbiddenSignoffRef {
 			return true
 		}
 		if row.nextReconciliationID != "" && row.nextReconciliationID == row.reconciliationID {

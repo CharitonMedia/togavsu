@@ -340,6 +340,8 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			`{"id":"reopen-other-account","action":"reopen","account":{"entity":"trust_accounts","id":"account-2"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`,
 			`{"id":"reopen-withheld-account","action":"reopen","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-other"}}`,
 			`{"id":"reopen-valid","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`,
+			`{"id":"reopen-with-report","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"},"report_file":{"entity":"files","id":"file-1"},"report_version":{"entity":"file_versions","id":"ver-1"}}`,
+			`{"id":"signoff-with-next","action":"signoff","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-2"},"report_file":{"entity":"files","id":"file-1"},"report_version":{"entity":"file_versions","id":"ver-1"}}`, `{"id":"reopen-other-reconciliation","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-2"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-with-next"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`, `{"id":"reopen-other-account","action":"reopen","account":{"entity":"trust_accounts","id":"account-2"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-2"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-with-next"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`, `{"id":"reopen-withheld-account","action":"reopen","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-2"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-with-next"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-other"}}`, `{"id":"reopen-valid","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-2"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-with-next"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`, `{"id":"reopen-same-version","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-2"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-with-next"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`, `{"id":"reopen-withheld-original","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","withheld":true,"reason":"outside_scope"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-with-next"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-2"}}`,
 			`{"id":"reopen-same-version","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-1"}}`,
 			`{"id":"reopen-withheld-original","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","withheld":true,"reason":"outside_scope"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"signoff-2"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-1"}}`,
 		)
@@ -350,6 +352,8 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-other-account") ||
 			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-withheld-account") ||
 			hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-valid") ||
+			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-with-report") ||
+			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "signoff-with-next") ||
 			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-same-version") ||
 			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-withheld-original") ||
 			hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "signoff-2") ||
@@ -2709,7 +2713,7 @@ func TestTrustPlanAndRefundRequireSeparateLedgerReferences(t *testing.T) {
 	if absentRequiredRecord(payment, archive.open, archive.held) || !absentRequiredRecord(refund, archive.open, archive.held) {
 		t.Fatal("payment withholding should neither require its entry nor waive refund evidence")
 	}
-	payment.trustPlanPayment = false
+	payment.trustFromRelatedRecord = false
 	payment.deps = []depRef{{"trust_replenishment_requests", "request"}}
 	if !absentRequiredRecord(refund, archive.open, archive.held) {
 		t.Fatal("completed refund accepted without evidence for a trust replenishment payment")
@@ -2731,6 +2735,15 @@ func TestCompletedRefundRequiresOriginalTrustDepositReference(t *testing.T) {
 	archive.markPostedPayments()
 	if !absentRequiredRecord(payment, nil, archive.held) || absentRequiredRecord(refund, nil, archive.held) {
 		t.Fatal("completed refund requires the payment's own trust deposit reference")
+	}
+	payment.paymentDestination = ""
+	payment.trustFromRelatedRecord = false
+	refund.trustEntryWithheld = false
+	refund.trustEntryID = "refund-entry"
+	archive.held[recordKey("trust_ledger", "refund-entry")] = &decoded{trustKind: "refund"}
+	archive.markPostedPayments()
+	if !absentRequiredRecord(payment, nil, archive.held) {
+		t.Fatal("a trust refund must establish the need for the original deposit even without a payment destination")
 	}
 }
 
