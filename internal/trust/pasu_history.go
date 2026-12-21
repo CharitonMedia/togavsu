@@ -58,18 +58,19 @@ func (s *Service) HistoricalPasuLink(ctx context.Context, p domain.Principal, or
 	if !canReadPasuHistory(p) || p.Source != domain.SourceUI {
 		return "", nil
 	}
-	rows, err := audit.QueryRows(ctx, s.q(ctx), scanNotification,
-		notificationColumns+` WHERE n.user_id=$1 AND n.link=$2 AND `+archivedPasuNoticeSQL+` ORDER BY n.id DESC LIMIT 2`,
-		p.UserID, original)
-	if err != nil || len(rows) == 0 {
+	var id domain.ID
+	var found bool
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT count(*) > 0,
+		CASE WHEN count(*) = 1 THEN min(match.id::text) ELSE '' END
+		FROM (SELECT n.id FROM notifications n WHERE n.user_id=$1 AND n.link=$2 AND `+
+		archivedPasuNoticeSQL+` LIMIT 2) match`, p.UserID, original).Scan(&found, &id)
+	if err != nil || !found {
 		return "", err
 	}
-	switch len(rows) {
-	case 1:
-		return rows[0].PasuHistoryPath(), nil
-	default:
+	if id.IsZero() {
 		return pasuHistoryPath, nil
 	}
+	return pasuHistoryPath + "/" + string(id), nil
 }
 
 type pasuArchiveEntry struct {
@@ -205,7 +206,8 @@ func (h *Handler) pasuNotesArchivePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	firm := r.URL.Query().Get("view") == "firm"
-	page, err := h.Svc.pasuArchivePage(r.Context(), p, firm, r.URL.Query().Get("cursor"), 0)
+	var defaultLimit int
+	page, err := h.Svc.pasuArchivePage(r.Context(), p, firm, r.URL.Query().Get("cursor"), defaultLimit)
 	if err != nil {
 		h.fail(w, r, err)
 		return

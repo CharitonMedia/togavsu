@@ -339,10 +339,13 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+d.attyID, map[string]any{"roles": []string{"accountant"}})
 	d.atty.must(http.StatusOK, "GET", path, nil)
 	d.atty.must(http.StatusSeeOther, "GET", "/pasu?view=my&focus_task="+task, nil)
-	d.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+d.attyID, map[string]any{"roles": []string{"client"}})
-	d.atty.must(http.StatusNotFound, "GET", path, nil)
-	d.atty.must(http.StatusForbidden, "GET", "/pasu/notices", nil)
-	d.atty.must(http.StatusForbidden, "GET", "/pasu?view=my&focus_task="+task, nil)
+	_, contact := d.matter("Synthetic portal access boundary", "pasu-archive@client.example", nil)
+	kit, _ := testkit.EnrollUser(t, d.app.Identity, d.srv.URL, d.admin.kit(),
+		"Synthetic portal client", "pasu-archive@client.example", domain.ID(contact), domain.RoleClient)
+	portal := wrapClient(kit)
+	portal.must(http.StatusNotFound, "GET", path, nil)
+	portal.must(http.StatusForbidden, "GET", "/pasu/notices", nil)
+	portal.must(http.StatusForbidden, "GET", "/pasu?view=my&focus_task="+task, nil)
 	var correctionActor, correctionSummary string
 	if err := d.app.Pool.QueryRow(`SELECT actor_id, summary FROM core.events
 		WHERE record_id=$1 AND action='pasu_task.updated'`, task).Scan(&correctionActor, &correctionSummary); err != nil ||
