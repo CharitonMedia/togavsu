@@ -3,6 +3,8 @@
 package inference
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
@@ -87,6 +89,25 @@ type Conditions struct {
 	Retention         string `json:"retention"` // "zero", "limited", "applies", or "unknown".
 	RetentionDays     uint   `json:"retention_days"`
 	Exclusion         bool   `json:"exclusion"` // The selected operation has a feature-specific exception.
+}
+
+// UnmarshalJSON rejects omitted and null decisions rather than treating
+// a missing exception or private-processing attestation as false.
+func (c *Conditions) UnmarshalJSON(raw []byte) error {
+	var v struct {
+		Private   *bool   `json:"private_processing"`
+		Training  *string `json:"training"`
+		Retention *string `json:"retention"`
+		Days      *uint   `json:"retention_days"`
+		Exclusion *bool   `json:"exclusion"`
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&v); err != nil || v.Private == nil || v.Training == nil || v.Retention == nil || v.Days == nil || v.Exclusion == nil {
+		return ErrConfig
+	}
+	*c = Conditions{PrivateProcessing: *v.Private, Training: *v.Training, Retention: *v.Retention, RetentionDays: *v.Days, Exclusion: *v.Exclusion}
+	return nil
 }
 
 type Evidence struct {

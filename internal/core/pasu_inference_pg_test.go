@@ -189,7 +189,7 @@ func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 
 func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	var primaryCalls, secondaryCalls atomic.Int32
-	var revokeWhilePrimary atomic.Bool
+	var revokeWhilePrimary, omitUsage atomic.Bool
 	var revoked atomic.Bool
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		primaryCalls.Add(1)
@@ -201,6 +201,10 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	defer first.Close()
 	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		secondaryCalls.Add(1)
+		if omitUsage.Load() {
+			_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"synthetic unmetered response\"}}]}"))
+			return
+		}
 		_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"synthetic second response\"}}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4}}"))
 	}))
 	defer second.Close()
@@ -286,7 +290,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	// provider already received the prompt.
 	revoked.Store(false)
 	var before, after int
-	const observed = `SELECT count(*) FROM audit_log WHERE entity = 'pasu_ai_attempt'`
+	const observed = `SELECT count(*) FROM audit_log WHERE entity = 'pasu_ai_attempt' AND field IN ('intent','outcome')`
 	if err := f.app.Pool.QueryRow(observed).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +304,29 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	if !errors.Is(err, abort) {
 		t.Fatalf("expected only simulated rollback, got %v", err)
 	}
-	if err := f.app.Pool.QueryRow(observed).Scan(&after); err != nil || after != before+1 {
+	if err := f.app.Pool.QueryRow(observed).Scan(&after); err != nil || after != before+2 {
 		t.Fatalf("attempt receipt did not survive rollback: %d to %d, %v", before, after, err)
+	}
+	omitUsage.Store(true)
+	if _, _, err := f.app.callPasuInference(context.Background(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant); err != nil {
+		t.Fatalf("a response with unreported usage should still succeed: %v", err)
+	}
+	all := items(t, f.admin.must(http.StatusOK, "GET", "/api/v1/ai/calls?task=pasu.bot_stage", nil))
+	var known, unknown bool
+	for _, row := range all {
+		switch row["usage_reported"] {
+		case true:
+			known = known || row["tokens_in"] == float64(3)
+		case false:
+			for _, field := range []string{"tokens_in", "tokens_out", "cost_micro_usd"} {
+				if value, present := row[field]; !present || value != nil {
+					t.Fatalf("unknown usage exposed misleading %s: %v (%v)", field, value, present)
+				}
+			}
+			unknown = true
+		}
+	}
+	if !known || !unknown {
+		t.Fatal("mounted AI call history did not distinguish reported and unknown usage")
 	}
 }

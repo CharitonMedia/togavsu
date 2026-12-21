@@ -245,3 +245,22 @@ func TestValidatedCheckpointResumesOnExplicitAlternateModel(t *testing.T) {
 		t.Fatalf("revoked route resumed: %v %d", err, sends)
 	}
 }
+
+func TestEvidenceJSONRequiresExplicitNonNullPolicyConditions(t *testing.T) {
+	for _, raw := range []string{
+		`{"private_processing":false,"training":"not_allowed","retention":"zero","retention_days":0}`,
+		`{"private_processing":false,"training":"not_allowed","retention":"zero","retention_days":0,"exclusion":null}`,
+		`{"training":"not_allowed","retention":"zero","retention_days":0,"exclusion":false}`,
+		`{"private_processing":false,"training":"not_allowed","retention":"zero","exclusion":false}`,
+		`null`,
+	} {
+		var c Conditions
+		if err := json.Unmarshal([]byte(raw), &c); !errors.Is(err, ErrConfig) {
+			t.Fatalf("incomplete conditions accepted: %s", raw)
+		}
+	}
+	var c Conditions
+	if err := json.Unmarshal([]byte(`{"private_processing":false,"training":"not_allowed","retention":"zero","retention_days":0,"exclusion":false}`), &c); err != nil {
+		t.Fatalf("explicit false exclusion should be accepted: %v", err)
+	}
+}

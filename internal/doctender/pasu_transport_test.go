@@ -47,7 +47,7 @@ func TestPasuTransportDiscoveryAndOneShotPrivacy(t *testing.T) {
 	}
 	req := Request{Parts: []Part{{Text: "synthetic confidential marker"}}}
 	d := inference.Dispatch{Connection: local, Model: "synthetic"}
-	_, _, err = tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, req)
+	_, _, err = tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, nil, req)
 	if !errors.Is(err, inference.ErrProvider) || calls.Load() != 1 {
 		t.Fatalf("redirect was followed: calls %d err %v", calls.Load(), err)
 	}
@@ -93,7 +93,7 @@ func TestPasuTransportRawFailureIsNotPropagated(t *testing.T) {
 	defer server.Close()
 	tr := PasuTransport{Timeout: time.Second}
 	d := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "synthetic"}
-	_, _, err := tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, Request{Parts: []Part{{Text: "synthetic prompt"}}})
+	_, _, err := tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic prompt"}}})
 	if !errors.Is(err, inference.ErrRetryableProvider) || strings.Contains(err.Error(), "privileged-content") {
 		t.Fatalf("raw failure: %v", err)
 	}
@@ -148,9 +148,54 @@ func TestPasuTransportLateAuthorizationDeniesBeforeWire(t *testing.T) {
 			t.Fatal("late authorization ran before endpoint was resolved")
 		}
 		return "", inference.ErrDenied
-	}, Request{Parts: []Part{{Text: "synthetic matter fixture"}}})
+	}, nil, Request{Parts: []Part{{Text: "synthetic matter fixture"}}})
 	if !errors.Is(err, inference.ErrDenied) || facts.Sent || dials.Load() != 0 {
 		t.Fatalf("late policy refusal reached wire: %v %v %d", err, facts.Sent, dials.Load())
+	}
+}
+
+func TestPasuTransportRechecksConnectedPeerAndRequiresIntent(t *testing.T) {
+	for _, tc := range []string{"revoked after dial", "intent storage failed"} {
+		t.Run(tc, func(t *testing.T) {
+			var requests atomic.Int32
+			var connected bool
+			var intents, checks int
+			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+			defer server.Close()
+			tr := PasuTransport{Timeout: time.Second, Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+				connected = err == nil
+				return c, err
+			}}
+			want := inference.ErrDenied
+			if tc == "intent storage failed" {
+				want = inference.ErrConfig
+			}
+			_, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "fixture"},
+				func(context.Context) (string, error) {
+					checks++
+					if connected {
+						return "", inference.ErrDenied
+					}
+					return "", nil
+				}, func(context.Context) error {
+					intents++
+					if !connected {
+						t.Fatal("intent was checked before the vetted socket connected")
+					}
+					if tc == "intent storage failed" {
+						return inference.ErrConfig
+					}
+					return nil
+				}, Request{Parts: []Part{{Text: "synthetic"}}})
+			wantChecks := 2
+			if tc == "intent storage failed" {
+				wantChecks = 1
+			}
+			if !errors.Is(err, want) || intents != 1 || checks != wantChecks || facts.Sent || facts.WireState != "not_sent" || requests.Load() != 0 {
+				t.Fatalf("blocked send: %v %#v intents=%d grants=%d requests=%d", err, facts, intents, checks, requests.Load())
+			}
+		})
 	}
 }
 
@@ -173,7 +218,7 @@ func TestPasuProviderModelAndUsageValidation(t *testing.T) {
 			defer server.Close()
 			tr := PasuTransport{Timeout: time.Second}
 			ans, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "selected"},
-				func(context.Context) (string, error) { return "", nil }, Request{Parts: []Part{{Text: "synthetic"}}})
+				func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
 			if (err != nil) != tc.wantErr || !facts.Sent || facts.UsageReported != tc.known || facts.ModelReported != tc.reported || facts.ModelMatched != tc.matched ||
 				(facts.PromptTokens != nil) != tc.known || (facts.CompletionTokens != nil) != tc.known {
 				t.Fatalf("answer %v facts %#v err %v", ans, facts, err)

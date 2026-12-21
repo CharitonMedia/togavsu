@@ -162,7 +162,8 @@ func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credenti
 			return inference.Registry{}, nil, inference.ErrConfig
 		}
 		e.Source, e.Verifier, e.CheckedAt = "admin", actor.UserID, now.UTC()
-		if e.Route != k || e.ExpiresAt.IsZero() || !e.ExpiresAt.After(now) || e.EffectiveAt.IsZero() ||
+		if e.Route != k || e.Conditions.Training == "" || e.Conditions.Retention == "" ||
+			e.ExpiresAt.IsZero() || !e.ExpiresAt.After(now) || e.EffectiveAt.IsZero() ||
 			!e.ExpiresAt.After(e.EffectiveAt) {
 			return inference.Registry{}, nil, inference.ErrConfig
 		}
@@ -371,6 +372,7 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 	gateway := inference.Gateway{
 		Current: store.Current, CheckGrant: grant, Now: a.now,
 		Send: func(ctx context.Context, d inference.Dispatch) ([]byte, error) {
+			var intent domain.ID
 			got, facts, err := transport.Call(ctx, d, func(ctx context.Context) (string, error) {
 				selected := inference.Key{ConnectionID: d.Connection.ID, ConnectionRevision: d.Connection.Revision, Model: d.Model, Operation: d.Operation}
 				if err := grant(ctx, selected, d.Class); err != nil {
@@ -382,9 +384,25 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 					return "", inference.ErrConfig
 				}
 				return key, err
+			}, func(ctx context.Context) error {
+				id, err := a.startPasuAttempt(audit.Detach(ctx), actor, d.Receipt)
+				if err == nil {
+					intent = id
+				}
+				return err
 			}, prompt)
-			if !facts.Sent {
-				return nil, err
+			outcomeID := intent
+			if outcomeID.IsZero() {
+				if err == nil || facts.Sent {
+					return nil, inference.ErrProvider
+				}
+				// DNS, TCP, TLS and admission failures can end before an
+				// intent is required. Keep their failed outcome, not an
+				// intent that might imply an actual wire write.
+				outcomeID, _ = domain.NewID()
+				if outcomeID.IsZero() {
+					return nil, inference.ErrConfig
+				}
 			}
 			auditCtx, finishAudit := context.WithTimeout(context.WithoutCancel(audit.Detach(ctx)), domain.PasuInferenceAuditGrace)
 			defer finishAudit()
@@ -396,21 +414,19 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 			}
 			// Record a durable privacy receipt first, independent of later
 			// usage accounting and the caller's transaction.
-			if logErr := a.recordPasuAttempt(auditCtx, actor, d.Receipt, facts, err == nil); logErr != nil {
+			if logErr := a.recordPasuAttempt(auditCtx, actor, outcomeID, d.Receipt, facts, err == nil); logErr != nil {
 				return nil, logErr
 			}
 			if err != nil {
 				return nil, err
 			}
 			got.FellBack = d.Receipt.FellBack
-			if facts.UsageReported {
-				previous := doctender.Route{}
-				if got.FellBack {
-					previous = first
-				}
-				if err := a.DocTender.CallLog()(domain.WithAIActor(auditCtx, actor), "pasu."+string(d.Operation), got, previous, prompt.FileID, prompt.MatterID); err != nil {
-					return nil, inference.ErrProvider
-				}
+			previous := doctender.Route{}
+			if got.FellBack {
+				previous = first
+			}
+			if err := a.DocTender.RecordPasuAICall(auditCtx, actor, intent, "pasu."+string(d.Operation), got, previous, prompt.FileID, prompt.MatterID, facts.UsageReported); err != nil {
+				return nil, inference.ErrProvider
 			}
 			answer = got
 			return nil, nil
@@ -423,9 +439,27 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 	return answer, res.Attempts, nil
 }
 
-// recordPasuAttempt stores only secret-free route/attestation metadata. Existing
-// AI call logging remains the single source of successful token/cost figures.
-func (a *App) recordPasuAttempt(ctx context.Context, actor domain.Principal, receipt inference.Receipt, facts doctender.PasuAttemptFacts, ok bool) error {
+// startPasuAttempt writes the intended named route before any HTTP request
+// bytes may leave. An incomplete intent never claims delivery. Attempt IDs
+// also identify the append-only AI call row on a successful response.
+func (a *App) startPasuAttempt(ctx context.Context, actor domain.Principal, receipt inference.Receipt) (domain.ID, error) {
+	payload, err := json.Marshal(receipt)
+	if err != nil {
+		return "", inference.ErrConfig
+	}
+	id, err := domain.NewID()
+	if err != nil {
+		return "", inference.ErrConfig
+	}
+	if _, err := a.Audit.Record(ctx, actor, audit.Change{Entity: "pasu_ai_attempt", EntityID: id, Field: "intent", New: string(payload)}); err != nil {
+		return "", inference.ErrConfig
+	}
+	return id, nil
+}
+
+// recordPasuAttempt stores only secret-free route/attestation metadata. The
+// native AI call history is the sole source of estimated cost figures.
+func (a *App) recordPasuAttempt(ctx context.Context, actor domain.Principal, id domain.ID, receipt inference.Receipt, facts doctender.PasuAttemptFacts, ok bool) error {
 	value, err := json.Marshal(struct {
 		Route   inference.Receipt          `json:"route"`
 		Facts   doctender.PasuAttemptFacts `json:"facts"`
@@ -434,11 +468,7 @@ func (a *App) recordPasuAttempt(ctx context.Context, actor domain.Principal, rec
 	if err != nil {
 		return inference.ErrProvider
 	}
-	id, err := domain.NewID()
-	if err != nil {
-		return inference.ErrProvider
-	}
-	if _, err := a.Audit.Record(ctx, actor, audit.Change{Entity: "pasu_ai_attempt", EntityID: id, Field: "route", New: string(value)}); err != nil {
+	if _, err := a.Audit.Record(ctx, actor, audit.Change{Entity: "pasu_ai_attempt", EntityID: id, Field: "outcome", New: string(value)}); err != nil {
 		return inference.ErrProvider
 	}
 	return nil

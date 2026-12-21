@@ -103430,18 +103430,43 @@
           "model": {
             "type": "string"
           },
+          "usage_reported": {
+            "type": "boolean",
+            "description": "Present for named Pasu routes; false means token counts and estimated cost were not available."
+          },
           "tokens_in": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tokens_out": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cost_micro_usd": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "Sum of attempt costs in millionths of a US dollar; 15000 is $0.015. Zero means the call had no price."
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Sum of attempt costs in millionths of a US dollar; 15000 is $0.015. Zero means the call had no configured estimate; null means usage was unavailable."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "fell_back": {
             "type": "boolean"
@@ -103474,7 +103499,7 @@
           "attempts",
           "requester"
         ],
-        "description": "One AI call log row. cost_micro_usd is an integer count of millionths of a US dollar and equals the sum of attempts."
+        "description": "One AI call log row. Reported cost is an estimate in millionths of a US dollar. Named Pasu attempts with unknown usage report null counts and cost, not zero."
       },
       "AiCallAttempt": {
         "type": "object",
@@ -103489,18 +103514,43 @@
           "status": {
             "type": "string"
           },
+          "usage_reported": {
+            "type": "boolean",
+            "description": "Present for named Pasu routes; false means token counts and estimated cost were not available."
+          },
           "tokens_in": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tokens_out": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cost_micro_usd": {
-            "type": "integer",
-            "minimum": 0,
-            "description": "This attempt's cost in millionths of a US dollar, including a failed attempt that was billed."
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "description": "This attempt's cost in millionths of a US dollar, including a failed attempt that was billed; null means usage was unavailable."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

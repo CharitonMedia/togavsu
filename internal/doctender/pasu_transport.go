@@ -3,14 +3,17 @@ package doctender
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
@@ -151,14 +154,17 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, expec
 }
 
 type pasuRoundTripper struct {
-	transport http.RoundTripper
+	transport *http.Transport
 	authorize func(context.Context) (string, error)
+	intent    func(context.Context) error
 	provider  string
 	model     string
 	expectKey bool
 	status    int
 	key       string
 	started   bool
+	dialed    bool
+	written   atomic.Bool
 	capture   bool
 	reply     pasuWireReply
 }
@@ -177,16 +183,22 @@ type pasuWireReply struct {
 // PasuAttemptFacts reports only safe typed facts. Missing usage is not zero;
 // a reported model is distinct from the approved request's model.
 type PasuAttemptFacts struct {
-	Sent             bool `json:"sent"`
-	ModelReported    bool `json:"model_reported"`
-	ModelMatched     bool `json:"model_matched"`
-	UsageReported    bool `json:"usage_reported"`
-	PromptTokens     *int `json:"prompt_tokens,omitempty"`
-	CompletionTokens *int `json:"completion_tokens,omitempty"`
+	Sent             bool   `json:"sent"`
+	WireState        string `json:"wire_state"`
+	ModelReported    bool   `json:"model_reported"`
+	ModelMatched     bool   `json:"model_matched"`
+	UsageReported    bool   `json:"usage_reported"`
+	PromptTokens     *int   `json:"prompt_tokens,omitempty"`
+	CompletionTokens *int   `json:"completion_tokens,omitempty"`
 }
 
 func (p *pasuRoundTripper) facts() (PasuAttemptFacts, bool) {
-	f := PasuAttemptFacts{Sent: p.started}
+	f := PasuAttemptFacts{Sent: p.written.Load(), WireState: "not_sent"}
+	if f.Sent {
+		f.WireState = "request_written"
+	} else if p.started {
+		f.WireState = "uncertain"
+	}
 	if !p.reply.valid {
 		return f, false
 	}
@@ -212,61 +224,125 @@ type pasuBoundedBody struct {
 }
 
 func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
-	if err := r.Context().Err(); err != nil {
+	ctx := r.Context()
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if p.authorize == nil {
 		return nil, inference.ErrDenied
 	}
-	key, err := p.authorize(r.Context())
+	initial, err := p.authorize(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if p.expectKey != (key != "") {
+	if p.expectKey != (initial != "") {
 		return nil, inference.ErrDenied
 	}
-	req := r.Clone(r.Context())
-	(&Router{}).auth(req, p.provider, key)
-	p.key, p.started = key, true
-	resp, err := p.transport.RoundTrip(req)
-	if err == nil {
-		p.status = resp.StatusCode
-		if p.capture {
-			raw, readErr := io.ReadAll(io.LimitReader(resp.Body, domain.PasuInferenceReplyMaxBytes+one))
-			_ = resp.Body.Close()
-			if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
-				return nil, inference.ErrProvider
-			}
-			if json.Unmarshal(raw, &p.reply) == nil {
-				p.reply.valid = true
-			}
-			resp.Body = io.NopCloser(bytes.NewReader(raw))
-		} else {
-			resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, domain.PasuInferenceReplyMaxBytes), resp.Body}
+	host, port := r.URL.Hostname(), r.URL.Port()
+	if port == "" {
+		port = "443"
+		if r.URL.Scheme == "http" {
+			port = "80"
 		}
 	}
-	return resp, err
+	addr := net.JoinHostPort(host, port)
+	// The supplied dialer only uses the vetted peers collected at URL validation.
+	p.dialed = true
+	conn, err := p.transport.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	transferred := false
+	defer func() {
+		if !transferred {
+			_ = conn.Close()
+		}
+	}()
+	if r.URL.Scheme == "https" {
+		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		conn = tlsConn
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			return nil, err
+		}
+	}
+	// TCP/TLS are now established with the vetted host. Persist intent before
+	// any HTTP bytes; recheck live scope, evidence and credentials after the
+	// intent commit, on the same already-connected peer.
+	if p.intent != nil {
+		if err := p.intent(ctx); err != nil {
+			return nil, err
+		}
+	}
+	key, err := p.authorize(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if key != initial || p.expectKey != (key != "") {
+		return nil, inference.ErrDenied
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p.key = key
+	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+		if info.Err == nil {
+			p.written.Store(true)
+		}
+	}}
+	req := r.Clone(httptrace.WithClientTrace(ctx, trace))
+	(&Router{}).auth(req, p.provider, key)
+	// The real transport receives exactly one already connected connection.
+	// It cannot open another socket or reuse a pooled connection.
+	var handed atomic.Bool
+	oneShot := func(_ context.Context, _ string, target string) (net.Conn, error) {
+		if target != addr || !handed.CompareAndSwap(false, true) {
+			return nil, inference.ErrDenied
+		}
+		return conn, nil
+	}
+	t := &http.Transport{DisableKeepAlives: true, DialContext: oneShot, DialTLSContext: oneShot}
+	p.started = true
+	resp, err := t.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	p.status = resp.StatusCode
+	if p.capture {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)))
+		_ = resp.Body.Close()
+		if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
+			return nil, inference.ErrProvider
+		}
+		if json.Unmarshal(raw, &p.reply) == nil {
+			p.reply.valid = true
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+	} else {
+		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, domain.PasuInferenceReplyMaxBytes), resp.Body}
+		transferred = true
+	}
+	return resp, nil
 }
 
 // Call selects exactly one vetted named connection. It reuses the existing
 // provider wire formats without using Router.Call or its fallback behavior.
-func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), req Request) (ans Response, facts PasuAttemptFacts, err error) {
+func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), intent func(context.Context) error, req Request) (ans Response, facts PasuAttemptFacts, err error) {
 	// This one-shot adapter is text/vision chat only; speech/media exports
 	// must not silently route through a capability they did not approve.
 	if req.Task == TaskTranscription {
-		return Response{}, PasuAttemptFacts{}, inference.ErrConfig
+		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, inference.ErrConfig
 	}
 	provider, err := pasuProvider(d.Connection)
 	if err != nil {
-		return Response{}, PasuAttemptFacts{}, err
+		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
 	base, client, err := p.client(ctx, d.Connection, d.Connection.CredentialRef != "")
 	if err != nil {
-		return Response{}, PasuAttemptFacts{}, err
+		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
-	wire := &pasuRoundTripper{transport: client.Transport, authorize: authorize, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", capture: true}
+	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", capture: true}
 	defer func() { facts, _ = wire.facts() }()
 	client.Transport = wire
 	r := &Router{HTTP: client}
@@ -281,7 +357,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) && wire.started && wire.status == zero {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) && wire.dialed && !wire.started {
 				return Response{}, PasuAttemptFacts{}, inference.ErrRetryableProvider
 			}
 			return Response{}, PasuAttemptFacts{}, ctx.Err()
@@ -291,6 +367,9 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 			return Response{}, PasuAttemptFacts{}, inference.ErrConfig
 		case errors.Is(err, inference.ErrDenied):
 			return Response{}, PasuAttemptFacts{}, inference.ErrDenied
+		case wire.started && !wire.written.Load() && wire.status == zero:
+			// An ambiguous partial write is not automatically replayed.
+			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
 		case errors.Is(err, inference.ErrRetryableProvider), wire.status == http.StatusRequestTimeout,
 			wire.status == http.StatusTooManyRequests, wire.status >= http.StatusInternalServerError:
 			return Response{}, PasuAttemptFacts{}, inference.ErrRetryableProvider
@@ -326,7 +405,7 @@ func (p PasuTransport) Discover(ctx context.Context, c inference.Connection, aut
 	if err != nil {
 		return nil, err
 	}
-	wire := &pasuRoundTripper{transport: client.Transport, authorize: authorize, provider: provider, expectKey: expectKey}
+	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: expectKey}
 	client.Transport = wire
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
 	if err != nil {

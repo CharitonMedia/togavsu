@@ -30,29 +30,31 @@ type AICallInput struct {
 
 // AIAttempt is one provider attempt of a call.
 type AIAttempt struct {
-	Provider     string `json:"provider"`
-	Model        string `json:"model"`
-	Status       string `json:"status"`
-	TokensIn     int    `json:"tokens_in"`
-	TokensOut    int    `json:"tokens_out"`
-	CostMicroUSD int64  `json:"cost_micro_usd"`
+	Provider      string `json:"provider"`
+	Model         string `json:"model"`
+	Status        string `json:"status"`
+	TokensIn      int    `json:"tokens_in"`
+	TokensOut     int    `json:"tokens_out"`
+	CostMicroUSD  int64  `json:"cost_micro_usd"`
+	UsageReported *bool  `json:"usage_reported,omitempty"`
 }
 
 // AICall is the API contract's AiCall.
 type AICall struct {
-	ID           domain.ID      `json:"id"`
-	CreatedAt    time.Time      `json:"created_at"`
-	CreatedBy    string         `json:"created_by"`
-	Task         string         `json:"task"`
-	Provider     string         `json:"provider"`
-	Model        string         `json:"model"`
-	TokensIn     int            `json:"tokens_in"`
-	TokensOut    int            `json:"tokens_out"`
-	CostMicroUSD int64          `json:"cost_micro_usd"`
-	FellBack     bool           `json:"fell_back"`
-	Attempts     []AIAttempt    `json:"attempts"`
-	Output       map[string]any `json:"output,omitempty"`
-	Requester    string         `json:"requester"`
+	ID            domain.ID      `json:"id"`
+	CreatedAt     time.Time      `json:"created_at"`
+	CreatedBy     string         `json:"created_by"`
+	Task          string         `json:"task"`
+	Provider      string         `json:"provider"`
+	Model         string         `json:"model"`
+	TokensIn      int            `json:"tokens_in"`
+	TokensOut     int            `json:"tokens_out"`
+	CostMicroUSD  int64          `json:"cost_micro_usd"`
+	UsageReported *bool          `json:"usage_reported,omitempty"`
+	FellBack      bool           `json:"fell_back"`
+	Attempts      []AIAttempt    `json:"attempts"`
+	Output        map[string]any `json:"output,omitempty"`
+	Requester     string         `json:"requester"`
 }
 
 // AIRouter runs one model call; doctender.Router is the production one. Tests point it
@@ -302,7 +304,10 @@ func (s *Service) AICalls(ctx context.Context, p domain.Principal, q AICallQuery
 	readable := map[string]bool{}
 	for {
 		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, task, provider, model, prompt_tokens, completion_tokens, cost_cents, fell_back,
-fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''), COALESCE(matter_id, '') FROM core.ai_call_log
+fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''), COALESCE(matter_id, ''),
+COALESCE((SELECT new_value FROM core.audit_log AS usage WHERE usage.entity = 'ai_call'
+  AND usage.entity_id = calls.id AND usage.field = 'pasu_usage' LIMIT 1), '')
+FROM core.ai_call_log AS calls
 WHERE (CAST($1 AS text) = '' OR module_id = $1) AND (CAST($2 AS text) = '' OR task = $2) AND (CAST($3 AS text) = '' OR provider = $3)
 AND (CAST($4 AS text) = '' OR matter_id = $4)
 AND (CAST($5 AS bigint) = 0 OR created_at >= CAST($5 AS bigint)) AND (CAST($6 AS bigint) = 0 OR created_at < CAST($6 AS bigint))
@@ -316,17 +321,26 @@ ORDER BY created_at DESC, id DESC LIMIT $9`, q.Module, q.Task, q.Provider, strin
 			var c AICall
 			var created, cents int64
 			var fell int
-			var fbProvider, fbModel, mod, user, matter string
-			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &fell, &fbProvider, &fbModel, &mod, &user, &matter); err != nil {
+			var fbProvider, fbModel, mod, user, matter, usage string
+			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &fell, &fbProvider, &fbModel, &mod, &user, &matter, &usage); err != nil {
 				rows.Close()
 				return nil, "", err
 			}
 			c.CreatedAt, c.FellBack = time.UnixMicro(created).UTC(), fell == one
 			c.CostMicroUSD = cents * microUSDPerCent
-			if c.FellBack {
-				c.Attempts = append(c.Attempts, AIAttempt{Provider: fbProvider, Model: fbModel, Status: "failed"})
+			if usage != "" {
+				reported := usage == "reported"
+				c.UsageReported = &reported
 			}
-			c.Attempts = append(c.Attempts, AIAttempt{Provider: c.Provider, Model: c.Model, Status: "succeeded", TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD})
+			if c.FellBack {
+				var failedUsage *bool
+				if c.UsageReported != nil {
+					reported := false
+					failedUsage = &reported
+				}
+				c.Attempts = append(c.Attempts, AIAttempt{Provider: fbProvider, Model: fbModel, Status: "failed", UsageReported: failedUsage})
+			}
+			c.Attempts = append(c.Attempts, AIAttempt{Provider: c.Provider, Model: c.Model, Status: "succeeded", TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD, UsageReported: c.UsageReported})
 			switch {
 			case mod != "":
 				c.Requester = "module:" + mod
