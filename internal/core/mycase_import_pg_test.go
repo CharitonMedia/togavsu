@@ -13,7 +13,32 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
+
+func TestDirectMyCaseImportContinuesAfterMatterValidation(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	area, err := d.app.Practice.CreateArea(t.Context(), d.adminP(), "Required fields", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.app.Practice.CreateField(t.Context(), d.adminP(), practice.FieldDef{
+		RecordType: practice.RecordMatter, Key: "required_example", Label: "Required example",
+		FieldType: practice.FieldText, Required: true, PracticeAreaIDs: []domain.ID{area.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const dataset = "synthetic-mycase-invalid-case"
+	response := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,First Estate,Probate\n7002,Needs Review,Required fields\n7003,Second Estate,Probate\n"},
+		{"7001/First.txt", "first original"},
+		{"7003/Second.txt", "second original"},
+	})
+	if response.code != http.StatusOK || !strings.Contains(response.body, "Matters created: 2. Existing matters reused: 0. Documents filed: 2.") || !strings.Contains(response.body, "7002") {
+		t.Fatalf("partially valid import = %d %s", response.code, response.body)
+	}
+}
 
 func TestDirectMyCaseImportFilesIntoMatchingMatter(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })

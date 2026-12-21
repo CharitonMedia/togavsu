@@ -581,21 +581,31 @@ type archiveMember struct {
 // quarantine checks, all before the first byte. Each member is verified as it is written
 // and each download is logged.
 func (s *Service) Archive(ctx context.Context, p domain.Principal, req ArchiveRequest, w io.Writer) error {
-	members, err := s.resolveArchive(ctx, p, req)
-	if err != nil {
-		return err
-	}
+	var members []archiveMember
+	var err error
 	if req.MatterID != "" {
-		if err := s.tx(ctx, func(ctx context.Context) error {
+		err = s.tx(ctx, func(ctx context.Context) error {
+			// Use one snapshot for file visibility, placement and version selection.
+			if _, err := s.st.q(ctx).ExecContext(ctx, `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`); err != nil {
+				return err
+			}
+			selected, err := s.resolveArchive(ctx, p, req)
+			if err != nil {
+				return err
+			}
+			members = selected
 			for _, member := range members {
 				if err := s.record(ctx, p, "file", member.file.ID, "archive_download_started", "", member.what); err != nil {
 					return err
 				}
 			}
 			return nil
-		}); err != nil {
-			return err
-		}
+		})
+	} else {
+		members, err = s.resolveArchive(ctx, p, req)
+	}
+	if err != nil {
+		return err
 	}
 	zw := zip.NewWriter(w)
 	if len(req.matterRecord) != 0 {

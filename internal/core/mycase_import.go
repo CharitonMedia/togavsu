@@ -214,105 +214,136 @@ func (app *App) linkMyCaseClient(ctx context.Context, p domain.Principal, datase
 
 func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dataset string, cases []portablemycase.CaseRow, result *dashboard.MyCaseResult) (map[string]domain.ID, error) {
 	mappings := make(map[string]domain.ID)
+	if err := app.Identity.StillHolds(ctx, p, domain.RoleAdmin); err != nil {
+		return nil, err
+	}
+	rows, err := app.Pool.QueryContext(ctx, `SELECT case_id, matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var caseID string
+		var matter domain.ID
+		if err := rows.Scan(&caseID, &matter); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		mappings[caseID] = matter
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	areas, err := app.Practice.ListAreas(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]domain.ID)
+	ambiguous := make(map[string]bool)
+	for _, area := range areas {
+		if area.Active {
+			ambiguous[area.Name] = !byName[area.Name].IsZero()
+			byName[area.Name] = area.ID
+		}
+	}
+	for _, c := range cases {
+		if !mappings[c.ID].IsZero() {
+			result.MattersReused++
+			continue
+		}
+		area := byName[c.PracticeArea]
+		if c.Title == "" || area.IsZero() || ambiguous[c.PracticeArea] {
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case needs a name and one matching active Togavsu practice area."})
+			continue
+		}
+		if c.ClosedRejected != "" {
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case's closed status could not be read. The matter was skipped."})
+			continue
+		}
+		billing, supported := myCaseBillingType(c.BillingType)
+		if !supported {
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case has a blank or unsupported Billing Type. The matter was skipped."})
+			continue
+		}
+		if c.BillingType == nil {
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The export has no Billing Type column. The matter uses Togavsu's hourly default."})
+		}
+		if c.OpenDateRejected != "" {
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseOpenDateReason})
+		}
+		if warning := myCaseClosingDateWarning(c); warning != "" {
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: warning})
+		}
+		matter, reused, err := app.saveMyCaseMatter(ctx, p, dataset, c, area, billing)
+		var problem *domain.APIError
+		if errors.As(err, &problem) && problem.Code == domain.CodeValidation {
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: problem.Message})
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		mappings[c.ID] = matter
+		if reused {
+			result.MattersReused++
+		} else {
+			result.MattersCreated++
+		}
+	}
+	return mappings, nil
+}
+
+// Each source case commits independently. Recheck its mapping under the
+// dataset lock so overlapping imports cannot create a second destination.
+func (app *App) saveMyCaseMatter(ctx context.Context, p domain.Principal, dataset string, c portablemycase.CaseRow, area domain.ID, billing string) (domain.ID, bool, error) {
+	var saved domain.ID
+	var reused bool
 	err := app.Store.Transact(ctx, app.Practice, func(ctx context.Context, service *practice.Service) error {
 		db := audit.Conn(ctx, app.Pool)
-		// Serialize creation of mappings for the dataset. File saves use the
-		// immutable case-to-matter IDs after this transaction commits.
 		if _, err := db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, "togavsu.mycase_import/"+dataset); err != nil {
 			return err
 		}
-		if err := app.Identity.StillHolds(ctx, p, domain.RoleAdmin); err != nil {
+		if err := app.lockImportAdministrator(ctx, p); err != nil {
 			return err
 		}
-		rows, err := db.QueryContext(ctx, `SELECT case_id, matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset)
+		err := db.QueryRowContext(ctx, `SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = $2`, dataset, c.ID).Scan(&saved)
+		if err == nil {
+			reused = true
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate, BillingType: billing})
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var caseID string
-			var matter domain.ID
-			if err := rows.Scan(&caseID, &matter); err != nil {
-				_ = rows.Close()
+		if c.Closed {
+			closedOn := c.ClosedDate
+			if c.OpenDate != "" && closedOn < c.OpenDate {
+				closedOn = ""
+			}
+			if _, _, err := service.CloseImportedMatter(ctx, p, matter.ID, closedOn); err != nil {
 				return err
 			}
-			mappings[caseID] = matter
 		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		areas, err := service.ListAreas(ctx, p)
-		if err != nil {
-			return err
-		}
-		byName := make(map[string]domain.ID)
-		ambiguous := make(map[string]bool)
-		for _, area := range areas {
-			if area.Active {
-				ambiguous[area.Name] = !byName[area.Name].IsZero()
-				byName[area.Name] = area.ID
-			}
-		}
-		for _, c := range cases {
-			if !mappings[c.ID].IsZero() {
-				result.MattersReused++
-				continue
-			}
-			area := byName[c.PracticeArea]
-			if c.Title == "" || area.IsZero() || ambiguous[c.PracticeArea] {
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case needs a name and one matching active Togavsu practice area."})
-				continue
-			}
-			if c.ClosedRejected != "" {
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case's closed status could not be read. The matter was skipped."})
-				continue
-			}
-			billing, supported := myCaseBillingType(c.BillingType)
-			if !supported {
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case has a blank or unsupported Billing Type. The matter was skipped."})
-				continue
-			}
-			if c.BillingType == nil {
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The export has no Billing Type column. The matter uses Togavsu's hourly default."})
-			}
-			if c.OpenDateRejected != "" {
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseOpenDateReason})
-			}
-			if warning := myCaseClosingDateWarning(c); warning != "" {
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: warning})
-			}
-			matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate, BillingType: billing})
-			if err != nil {
-				return err
-			}
-			if c.Closed {
-				closedOn := c.ClosedDate
-				if c.OpenDate != "" && closedOn < c.OpenDate {
-					closedOn = ""
-				}
-				if _, _, err := service.CloseImportedMatter(ctx, p, matter.ID, closedOn); err != nil {
-					return err
-				}
-			}
-			if _, err := db.ExecContext(ctx, `INSERT INTO core.mycase_matter_mapping (dataset_id, case_id, matter_id)
+		if _, err := db.ExecContext(ctx, `INSERT INTO core.mycase_matter_mapping (dataset_id, case_id, matter_id)
 				VALUES ($1, $2, $3)`, dataset, c.ID, matter.ID); err != nil {
-				return err
-			}
-			if _, err := app.Audit.Record(ctx, p, audit.Change{
-				Entity: "mycase_matter_mapping", EntityID: matter.ID, Field: "source_mapping",
-				New: myCaseDigest([]byte(dataset + "\x00" + c.ID)),
-			}); err != nil {
-				return err
-			}
-			mappings[c.ID] = matter.ID
-			result.MattersCreated++
+			return err
 		}
-		return app.lockImportAdministrator(ctx, p)
+		if _, err := app.Audit.Record(ctx, p, audit.Change{
+			Entity: "mycase_matter_mapping", EntityID: matter.ID, Field: "source_mapping",
+			New: myCaseDigest([]byte(dataset + "\x00" + c.ID)),
+		}); err != nil {
+			return err
+		}
+		saved = matter.ID
+		return nil
 	})
-	return mappings, err
+	return saved, reused, err
 }
 
 // Keep the current role and active-state decision valid through commit.
