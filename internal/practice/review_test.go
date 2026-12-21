@@ -119,6 +119,9 @@ func TestClientSeesOnlySharedMatterItems(t *testing.T) {
 	if err != nil || mixedView.Matter.ID != matter.ID || len(mixedView.Parties) != 0 || len(mixedView.CustomFields) != 0 {
 		t.Fatalf("accountant role broadened client matter projection: %+v, %v", mixedView, err)
 	}
+	if _, err := svc.LookupMatters(ctx, mixed, "Cara Client", false); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("accountant role permitted a client to use staff matter lookup: %v", err)
+	}
 	if _, err := svc.ExportMattersCSV(ctx, client); !isCode(err, domain.CodeForbidden) {
 		t.Fatalf("client service call could export matters: %v", err)
 	}

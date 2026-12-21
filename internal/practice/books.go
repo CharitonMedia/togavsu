@@ -115,7 +115,7 @@ func (s *Service) BooksContact(ctx context.Context, id domain.ID) (BooksContact,
 func (s *Service) BooksContactAndClientStatus(ctx context.Context, id domain.ID) (BooksContact, bool, error) {
 	store := s.db
 	if durable, ok := store.(*Durable); ok {
-		snapshot, err := durable.loadCommittedContactSnapshot(ctx)
+		snapshot, err := durable.ReadCommittedContactSnapshot(ctx)
 		if err != nil {
 			return BooksContact{}, false, err
 		}

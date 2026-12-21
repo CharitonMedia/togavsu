@@ -209,7 +209,7 @@ func addRefundOutcome(result *NoGoResult, record NoGoAudit) {
 func (s *Service) prepareNoGo(ctx context.Context, matter domain.ID) (noGoRecipient, error) {
 	store := s.db
 	if durable, ok := store.(*Durable); ok {
-		snapshot, err := durable.loadCommittedContactSnapshot(ctx)
+		snapshot, err := durable.ReadCommittedContactSnapshot(ctx)
 		if err != nil {
 			return noGoRecipient{}, err
 		}

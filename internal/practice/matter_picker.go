@@ -150,7 +150,7 @@ type MatterLookup struct {
 // no lookup, nor a client name beyond the MatterClient fields.
 func (s *Service) LookupMatters(ctx context.Context, p domain.Principal, text string, pickable bool) (MatterLookup, error) {
 	ctx = withSettingsMemo(ctx)
-	if ClientOnly(p) {
+	if clientMatterOnly(p) {
 		return MatterLookup{}, domain.Forbidden(domain.ReasonRole)
 	}
 	if err := s.gateMatterList(ctx, p); err != nil {

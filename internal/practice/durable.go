@@ -388,10 +388,11 @@ func (d *Durable) CommittedContactSnapshot(ctx context.Context) (*Memory, error)
 	if d.pendingSnapshots.Load() == zero {
 		return d.committedClient.Load(), nil
 	}
-	return d.loadCommittedContactSnapshot(ctx)
+	return d.ReadCommittedContactSnapshot(ctx)
 }
 
-func (d *Durable) loadCommittedContactSnapshot(ctx context.Context) (*Memory, error) {
+// ReadCommittedContactSnapshot reads a stable view for decisions that combine party and contact data.
+func (d *Durable) ReadCommittedContactSnapshot(ctx context.Context) (*Memory, error) {
 	rows, err := d.db.QueryContext(ctx, `SELECT kind,id,body FROM practice_records
 		WHERE kind IN ('matter','party','contact','email','address','phone')`)
 	if err != nil {

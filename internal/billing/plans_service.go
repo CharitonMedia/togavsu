@@ -129,15 +129,24 @@ func (s *Service) buildPlan(ctx context.Context, in PlanInput, processor string)
 	if err != nil {
 		return PaymentPlan{}, err
 	}
+	contacts, err := s.planContactStore(ctx)
+	if err != nil {
+		return PaymentPlan{}, err
+	}
 	if in.PayerContactID.IsZero() {
-		if clients := s.clientParties(m.ID); len(clients) > 0 {
-			in.PayerContactID = clients[0]
+		parties := contacts.Parties(m.ID, "")
+		sort.SliceStable(parties, func(i, j int) bool { return parties[i].Primary && !parties[j].Primary })
+		for _, party := range parties {
+			if party.MatterID == m.ID && party.Role == partyRoleClient {
+				in.PayerContactID = party.ContactID
+				break
+			}
 		}
 	}
-	if in.PayerContactID.IsZero() || !s.isParty(m.ID, in.PayerContactID) {
+	if in.PayerContactID.IsZero() || len(contacts.Parties(m.ID, in.PayerContactID)) == 0 {
 		return PaymentPlan{}, domain.Invalid("payer_contact_id", "Pick a payer who is a contact on this matter.")
 	}
-	if s.planPayerEmail(ctx, m.ID, in.PayerContactID) == "" {
+	if contactEmailOn(contacts.Emails(in.PayerContactID), s.today(ctx)) == "" {
 		return PaymentPlan{}, domain.Invalid("payer_contact_id", "The payer needs an email address on their contact, so the plan can be sent.")
 	}
 	down, installment, count, err := planAmounts(in.TotalCents, in.DownPaymentCents, in.InstallmentCents, in.InstallmentCount)
@@ -462,18 +471,25 @@ func (s *Service) contactName(ctx context.Context, id domain.ID) string {
 	return ""
 }
 
+func (s *Service) planContactStore(ctx context.Context) (Practice, error) {
+	if durable, ok := s.d.Practice.(interface {
+		ReadCommittedContactSnapshot(context.Context) (*practice.Memory, error)
+	}); ok {
+		snapshot, err := durable.ReadCommittedContactSnapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return snapshot, nil
+	}
+	return s.d.Practice, nil
+}
+
 // planPayerEmail resolves the payer's eligibility and address in committed data.
 func (s *Service) planPayerEmail(ctx context.Context, matter, contact domain.ID) string {
-	store := s.d.Practice
-	if durable, ok := store.(interface {
-		CommittedContactSnapshot(context.Context) (*practice.Memory, error)
-	}); ok {
-		snapshot, err := durable.CommittedContactSnapshot(ctx)
-		if err != nil {
-			logPlan("payer contact snapshot: %v", err)
-			return ""
-		}
-		store = snapshot
+	store, err := s.planContactStore(ctx)
+	if err != nil {
+		logPlan("payer contact snapshot: %v", err)
+		return ""
 	}
 	if len(store.Parties(matter, contact)) == 0 {
 		return ""
