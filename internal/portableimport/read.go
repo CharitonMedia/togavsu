@@ -168,7 +168,7 @@ func inspectHeldEntity(entity string) bool {
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
-		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "file_quarantine_marks":
+		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks":
 		return true
 	default:
 		return false
@@ -800,6 +800,22 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["account"] = "trust_accounts"
 	case "bank_statement_lines":
 		required["account"], required["import"] = "trust_accounts", "bank_statement_imports"
+	case "trust_matches":
+		required["account"] = "trust_accounts"
+		var action string
+		_ = json.Unmarshal(fields["action"], &action)
+		for name, entity := range map[string]string{
+			"ledger": "trust_ledger", "trust_entry": "trust_ledger",
+			"bank_line": "bank_statement_lines", "bank_statement_line": "bank_statement_lines",
+		} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
+		}
+		if action == "match" {
+			valid = required["ledger"] != "" || required["trust_entry"] != "" ||
+				required["bank_line"] != "" || required["bank_statement_line"] != ""
+		}
 	case "trust_ledger_details":
 		required["trust_entry"] = "trust_ledger"
 	case "file_quarantine_marks":
@@ -1094,8 +1110,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentRefWithheld = code == "withheld_required_reference"
 		}
 		row.deps = append(row.deps, deps...)
-		if row.entity == "trust_reconciliations" && name == "account" && len(deps) != 0 {
-			row.accountID = deps[0].id
+		if name == "account" && len(deps) != 0 {
+			switch row.entity {
+			case "trust_reconciliations", "bank_statement_imports", "bank_statement_lines", "trust_matches":
+				row.accountID = deps[0].id
+			}
 		}
 		if row.entity == "trust_reconciliation_signoffs" && len(deps) != 0 {
 			switch name {
@@ -1471,6 +1490,18 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		return false
 	}
+	if row.entity == "bank_statement_lines" || row.entity == "trust_matches" {
+		for _, dep := range row.deps {
+			switch dep.entity {
+			case "bank_statement_imports", "bank_statement_lines", "trust_ledger":
+				parent := knownDependency(dep.entity, dep.id, open, held)
+				if parent != nil && conflictingKnownIDs(row.accountID, parent.accountID) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	if row.entity == "payments" && row.paymentStatus == "reversed" && row.reversalEntryID != "" {
 		reversal := knownDependency("trust_ledger", row.reversalEntryID, open, held)
 		return reversal != nil && (!reversal.trustReversal || row.reversalEntryID == row.trustEntryID ||
@@ -1504,7 +1535,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		if payment == nil {
 			return false
 		}
-		if conflictingKnownIDs(entry.matterID, payment.matterID) || conflictingKnownIDs(entry.clientID, payment.clientID) {
+		if conflictingKnownIDs(entry.accountID, payment.accountID) ||
+			conflictingKnownIDs(entry.matterID, payment.matterID) || conflictingKnownIDs(entry.clientID, payment.clientID) {
 			return true
 		}
 		original := knownDependency("trust_ledger", payment.trustEntryID, open, held)

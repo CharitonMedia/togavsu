@@ -1946,17 +1946,25 @@ func TestReversedTrustAndDirectInvoicePaymentIntegrity(t *testing.T) {
 
 func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-		"trust_accounts":         jsonl(`{"id":"account-1","name":"IOLTA","currency":"USD"}`),
+		"trust_accounts":         jsonl(`{"id":"account-1","name":"IOLTA","currency":"USD"}`, `{"id":"account-2","name":"Second IOLTA","currency":"USD"}`),
 		"trust_ledger_details":   jsonl(`{"id":"detail","trust_entry":{"entity":"trust_ledger","id":"missing"}}`),
 		"bank_statement_imports": jsonl(`{"id":"statement","account":{"entity":"trust_accounts","id":"account-1"}}`),
 		"bank_statement_lines": jsonl(
 			`{"id":"line","account":{"entity":"trust_accounts","id":"account-1"},"import":{"entity":"bank_statement_imports","id":"statement"}}`,
 			`{"id":"orphan","account":{"entity":"trust_accounts","id":"account-1"},"import":{"entity":"bank_statement_imports","id":"missing"}}`,
+			`{"id":"other-account","account":{"entity":"trust_accounts","id":"account-2"},"import":{"entity":"bank_statement_imports","id":"statement"}}`,
+		),
+		"trust_matches": jsonl(
+			`{"id":"missing-ledger","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"ledger":{"entity":"trust_ledger","id":"missing"}}`,
+			`{"id":"missing-line","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"missing"}}`,
 		),
 		"file_quarantine_marks": jsonl(`{"id":"mark","file_version":{"entity":"file_versions","id":"missing"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "trust_ledger_details", "detail") ||
 		!hasFinding(preview, "missing_dependency", "bank_statement_lines", "orphan") ||
+		!hasFinding(preview, "invalid_dependency", "bank_statement_lines", "other-account") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "missing-ledger") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "missing-line") ||
 		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
 		!hasFinding(preview, "missing_dependency", "file_quarantine_marks", "mark") {
 		t.Fatalf("unexpected bank, ledger and quarantine findings: %+v", preview.Findings)
@@ -1990,6 +1998,23 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 		!hasFinding(preview, "invalid_dependency", "payments", "wrong-reversal") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "partial-deposit") {
 		t.Fatalf("unexpected trust payment findings: %+v", preview.Findings)
+	}
+}
+
+func TestRefundAccountMustMatchPaymentWithWithheldLedgerEntry(t *testing.T) {
+	payment := &decoded{accountID: "account-1", trustEntryWithheld: true}
+	entry := &decoded{accountID: "account-2", trustKind: "refund"}
+	held := map[string]*decoded{
+		recordKey("payments", "payment"):    payment,
+		recordKey("trust_ledger", "refund"): entry,
+	}
+	refund := &decoded{entity: "payment_refunds", refundStatus: "completed", paymentID: "payment", trustEntryID: "refund"}
+	if !invalidRequiredRelationship(refund, nil, held) {
+		t.Fatal("refund to a different trust account was accepted")
+	}
+	entry.accountID = payment.accountID
+	if invalidRequiredRelationship(refund, nil, held) {
+		t.Fatal("refund to the payment's trust account was rejected")
 	}
 }
 
