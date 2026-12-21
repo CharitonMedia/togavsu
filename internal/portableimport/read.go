@@ -89,6 +89,8 @@ type decoded struct {
 	invoiceID          string
 	accountID          string
 	clientID           string
+	trustKind          string
+	trustEntryID       string
 	trustReversal      bool
 	duplicateReversal  bool
 	currency           string
@@ -229,7 +231,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			// are part of archive integrity.
 			switch entity.Entity {
 			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests":
+				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags":
 			default:
 				continue
 			}
@@ -849,10 +851,16 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["reversal_of"]) {
 			required["reversal_of"] = "payment_allocations"
 		}
+	case "trust_flags":
+		required["trust_entry"], required["matter"], required["client"] = "trust_ledger", "matters", "contacts"
+		if presentDocumentRef(fields["resolved_by"]) {
+			required["resolved_by"] = "users"
+		}
 	case "trust_ledger":
 		required["account"], required["matter"], required["client"] = "trust_accounts", "matters", "contacts"
 		var kind string
 		_ = json.Unmarshal(fields["kind"], &kind)
+		row.trustKind = kind
 		row.trustReversal = kind == "reversal"
 		if row.trustReversal || presentDocumentRef(fields["reversal_of"]) {
 			required["reversal_of"] = "trust_ledger"
@@ -900,7 +908,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	if row.entity == "invoice_lines" || row.entity == "trust_ledger" {
 		var amount money
 		if _, err := decodeStrict(fields["amount"], &amount); err == nil {
-			_, row.currency, _ = canonicalMoney(amount)
+			row.amount, row.currency, _ = canonicalMoney(amount)
 		}
 	}
 	if row.entity == "invoices" || row.entity == "trust_accounts" {
@@ -934,6 +942,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentRefWithheld = code == "withheld_required_reference"
 		}
 		row.deps = append(row.deps, deps...)
+		if row.entity == "payments" && len(deps) != 0 {
+			switch name {
+			case "invoice":
+				row.invoiceID = deps[0].id
+			case "trust_entry":
+				row.trustEntryID = deps[0].id
+			}
+		}
 		if row.entity == "invoice_lines" && name == "invoice" && len(deps) != 0 {
 			row.invoiceID = deps[0].id
 		}
@@ -1334,6 +1350,19 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "a payment allocation is not ready"
 		}
 	}
+	if row.trustEntryID != "" && row.invoiceID == "" && len(openAllocs) == 0 && len(heldAllocs) == 0 {
+		key := recordKey("trust_ledger", row.trustEntryID)
+		entry := open[key]
+		if entry == nil {
+			entry = held[key]
+		}
+		if entry != nil && entry.trustKind == "deposit" {
+			if conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount) {
+				return "reconciliation_mismatch", "trust deposit does not match the payment"
+			}
+			return "", ""
+		}
+	}
 	if !row.partial {
 		// A withheld invoice leaves the allocation's own money available.
 		total := new(big.Int)
@@ -1446,7 +1475,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests":
+		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err

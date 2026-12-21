@@ -1401,6 +1401,10 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"entry-held-account-currency","account":{"entity":"trust_accounts","id":"trust-held"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"entry-unsupported-currency","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"},"unsupported":true}`,
 		),
+		"trust_flags": jsonl(
+			`{"id":"flag-missing-entry","trust_entry":{"entity":"trust_ledger","id":"missing"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"flag-resolved","trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"}}`,
+		),
 		"payment_refunds": jsonl(
 			`{"id":"refund-missing","payment":{"entity":"payments","id":"missing"}}`,
 			`{"id":"refund-resolved","payment":{"entity":"payments","id":"pay-resolved"},"trust_entry":{"entity":"trust_ledger","id":"entry-withheld-user"}}`,
@@ -1445,6 +1449,8 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_ledger", "entry-missing-user") ||
 		!hasFinding(preview, "withheld_required_reference", "trust_ledger", "entry-withheld-user") ||
 		hasFinding(preview, "missing_dependency", "trust_ledger", "entry-withheld-user") ||
+		!hasFinding(preview, "missing_dependency", "trust_flags", "flag-missing-entry") ||
+		hasFinding(preview, "missing_dependency", "trust_flags", "flag-resolved") ||
 		!hasFinding(preview, "missing_dependency", "users", "client-missing-contact") ||
 		!hasFinding(preview, "missing_dependency", "users", "client-no-contact") ||
 		hasFinding(preview, "missing_dependency", "users", "client-withheld-contact") ||
@@ -1673,6 +1679,24 @@ func TestHeldDependenciesPreserveKnownPaymentTotals(t *testing.T) {
 			if hasFinding(preview, "reconciliation_mismatch", "payments", "p1") != tc.mismatch ||
 				findRecord(t, preview, "payments", "p1").Disposition != "held" {
 				t.Fatalf("unexpected payment findings: %+v", preview.Findings)
+			}
+		})
+	}
+}
+
+func TestTrustDepositPaymentDoesNotRequireInvoiceAllocations(t *testing.T) {
+	for _, total := range []string{"100", "200"} {
+		t.Run(total, func(t *testing.T) {
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+				"contacts":       jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+				"matters":        jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+				"users":          jsonl(`{"id":"user-1"}`),
+				"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
+				"trust_ledger":   jsonl(`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"user-1"},"amount":{"minor_units":"100","currency":"USD"},"effective_date":"2026-01-01","kind":"deposit"}`),
+				"payments":       jsonl(fmt.Sprintf(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"entry-1"},"destination":"trust","amount":{"minor_units":%q,"currency":"USD"}}`, total)),
+			}}))
+			if hasFinding(preview, "reconciliation_mismatch", "payments", "p1") != (total == "200") {
+				t.Fatalf("unexpected reconciliation at %s minor units: %+v", total, preview.Findings)
 			}
 		})
 	}
