@@ -152,8 +152,7 @@ for (const pg of plan.pages) {
       await status("Named inference connections loaded.");
       await click(panel + " details summary", "open connection form");
       for (const [field, value] of Object.entries({
-        id: "browser-fixture", endpoint_id: "local-fixture", account_id: "private-fixture",
-        base_url: pg.query, key: "synthetic-pasu-browser-key"
+        id: "browser-fixture", base_url: pg.query, key: "synthetic-pasu-browser-key"
       })) {
         await page.type(form + ' [name="' + field + '"]', value);
       }

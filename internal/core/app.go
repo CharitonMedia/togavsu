@@ -40,6 +40,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -126,8 +127,9 @@ type App struct {
 	Trust    *trust.Service
 	Billing  *billing.Service
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
-	Calendar  *calendar.Service
-	PasuTasks *pasutasks.Service
+	Calendar         *calendar.Service
+	PasuTasks        *pasutasks.Service
+	pasuModelCatalog inference.Catalog
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
 	CalSync   *calsync.Engine
 	Files     *files.Service

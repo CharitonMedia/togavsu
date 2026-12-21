@@ -77,8 +77,34 @@
     });
   }
 
+  var standardEndpoints = {openai: "https://api.openai.com/v1", anthropic: "https://api.anthropic.com/v1"};
+  function providerForm() {
+    var provider = edit.elements.provider.value;
+    var url = edit.elements.base_url;
+    var fixed = Object.prototype.hasOwnProperty.call(standardEndpoints, provider) ? standardEndpoints[provider] : "";
+    if (fixed) url.value = fixed;
+    else if (Object.values(standardEndpoints).includes(url.value)) url.value = "";
+    var urlLabel = edit.querySelector("[data-provider-url]");
+    urlLabel.hidden = !!fixed;
+    urlLabel.style.display = fixed ? "none" : "";
+    url.required = !fixed;
+    edit.elements.key.required = provider !== "local" && edit.elements.enabled.checked;
+    edit.querySelector("[data-provider-hint]").textContent = provider === "local"
+      ? "3. Enter the address reachable from the Pasu server. Add a key only if the endpoint requires one."
+      : fixed ? "3. Enter the API key for this provider." : "3. Enter the HTTPS endpoint and its API key.";
+  }
+  edit.elements.provider.addEventListener("change", providerForm);
+  edit.elements.enabled.addEventListener("change", providerForm);
+
+  function resetConnectionForm() {
+    edit.reset();
+    edit.elements.id.readOnly = false;
+    providerForm();
+  }
+
   function choose(connection) {
     edit.elements.id.value = connection.id;
+    edit.elements.id.readOnly = true;
     edit.elements.provider.value = connection.provider;
     edit.elements.account_id.value = connection.account_id;
     edit.elements.endpoint_id.value = connection.endpoint_id;
@@ -86,7 +112,8 @@
     edit.elements.key.value = "";
     edit.elements.enabled.checked = connection.enabled;
     selectRoute(connection.id);
-    edit.elements.base_url.focus();
+    providerForm();
+    (edit.querySelector("[data-provider-url]").hidden ? edit.elements.key : edit.elements.base_url).focus();
   }
 
   function selectRoute(id, force) {
@@ -240,8 +267,8 @@
       var enabled = d.has("enabled");
       var c = {
         id: id, revision: old ? old.revision + 1 : 1,
-        provider: provider, endpoint_id: d.get("endpoint_id").trim(),
-        base_url: d.get("base_url").trim(), account_id: d.get("account_id").trim(),
+        provider: provider, endpoint_id: d.get("endpoint_id").trim() || id,
+        base_url: d.get("base_url").trim(), account_id: d.get("account_id").trim() || id,
         mode: provider === "local" ? "local" : "api_key", enabled: enabled,
         has_credential: enabled && !!key
       };
@@ -249,7 +276,7 @@
       if (key && enabled) keys[id] = key;
       var remaining = config.approvals.filter(function (a) {return a.route.connection_id !== c.id;});
       paint(await saveChange(newer(config.connections, c), remaining, keys));
-      edit.reset();
+      resetConnectionForm();
       show("Saved " + id + ". Only current route approvals will be used.");
     });
   });
@@ -295,7 +322,7 @@
     return run(async function () {
       var next = await api("GET", "");
       paint(next);
-      edit.reset();
+      resetConnectionForm();
       selectRoute(routes.elements.connection_id.value.trim(), true);
       show("Named inference connections loaded.");
     });

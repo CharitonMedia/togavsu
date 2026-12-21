@@ -16,8 +16,7 @@
     <p class="hint">Changing a connection resets its route approvals. Re-enter a required API key when you edit or reconnect. A remote private HTTP endpoint cannot receive an API key; use HTTPS when a key is required.</p>
     <form data-connection method="post" action="/api/v1/ai/connections" class="settings-form">
       <div class="setting-list">
-        <label>Connection name <input name="id" required maxlength="96" autocomplete="off"></label>
-        <label>Provider
+        <label>1. Provider
           <select name="provider">
             <option value="local">Local / private OpenAI-compatible</option>
             <option value="openai">OpenAI API</option>
@@ -25,11 +24,17 @@
             <option value="openai_compatible">Other OpenAI-compatible HTTPS endpoint</option>
           </select>
         </label>
-        <label>Account identifier <input name="account_id" required maxlength="128" autocomplete="off"></label>
-        <label>Endpoint identifier <input name="endpoint_id" required maxlength="128" autocomplete="off"></label>
-        <label>Base URL <input name="base_url" required type="url" autocomplete="off"></label>
-        <label>API key, if required <input name="key" type="password" autocomplete="new-password"></label>
+        <label>2. Connection name / ID <input name="id" required maxlength="96" autocomplete="off"></label>
+        <p class="hint" data-provider-hint>3. Enter the address reachable from the Pasu server. Add a key only if the endpoint requires one.</p>
+        <label data-provider-url>Base URL <input name="base_url" required type="url" autocomplete="off"></label>
+        <label>API key <input name="key" type="password" autocomplete="new-password"></label>
         <label><input type="checkbox" name="enabled" checked> Enabled</label>
+        <details>
+          <summary>Advanced connection identifiers</summary>
+          <p class="hint">Leave these blank to use the connection ID. Only set distinct identifiers when you need to track a particular account or endpoint.</p>
+          <label>Account identifier <input name="account_id" maxlength="128" autocomplete="off"></label>
+          <label>Endpoint identifier <input name="endpoint_id" maxlength="128" autocomplete="off"></label>
+        </details>
       </div>
       <button type="submit">Save connection</button>
     </form>

@@ -415,48 +415,62 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 // Discover reads only model identifiers, not model input, using the same
 // vetted network boundary. It never upgrades or grants route privacy.
 func (p PasuTransport) Discover(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, error) {
+	ids, _, err := p.DiscoverCatalog(ctx, c, authorize)
+	return ids, err
+}
+
+// DiscoverCatalog also reports whether absence from this response can be
+// treated as evidence that a model is unavailable.
+func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, bool, error) {
 	provider, err := pasuProvider(c)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
 	expectKey := c.CredentialRef != ""
 	base, client, err := p.client(ctx, c, expectKey)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: expectKey}
 	client.Transport = wire
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
 	if err != nil {
-		return nil, inference.ErrConfig
+		return nil, false, inference.ErrConfig
 	}
 	resp, err := client.Do(req)
 	if errors.Is(err, inference.ErrDenied) {
-		return nil, inference.ErrDenied
+		return nil, false, inference.ErrDenied
 	}
 	if err != nil {
-		return nil, inference.ErrProvider
+		return nil, false, inference.ErrProvider
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, inference.ErrProvider
+		return nil, false, inference.ErrProvider
 	}
 	var out struct {
-		Data *[]struct{ ID string } `json:"data"`
+		Data    *[]struct{ ID string } `json:"data"`
+		HasMore bool                   `json:"has_more"`
+		Next    string                 `json:"next"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Data == nil {
-		return nil, inference.ErrProvider
+		return nil, false, inference.ErrProvider
 	}
+	complete := !out.HasMore && out.Next == ""
 	seen := map[string]bool{}
 	ids := []string{}
 	for _, v := range *out.Data {
-		if !inference.ValidModelID(v.ID) || seen[v.ID] || wire.key != "" && strings.Contains(v.ID, wire.key) {
+		if !inference.ValidModelID(v.ID) || wire.key != "" && strings.Contains(v.ID, wire.key) {
+			complete = false
+			continue
+		}
+		if seen[v.ID] {
 			continue
 		}
 		seen[v.ID] = true
 		ids = append(ids, v.ID)
 	}
-	return ids, nil
+	return ids, complete, nil
 }

@@ -116,6 +116,18 @@ func TestPGPasuNamedConnections(t *testing.T) {
 	if checks.Load() != 1 || before.json["ok"] != true || !strings.Contains(before.body, "fixture-model") {
 		t.Fatalf("discovery failed: %v", before.json)
 	}
+	checked := inference.Key{ConnectionID: c.ID, ConnectionRevision: c.Revision, Model: "fixture-model", Operation: inference.Chat}
+	if got := f.app.pasuModelCatalog.Availability(checked); got != inference.ModelAvailable {
+		t.Fatalf("server did not retain the recognized model: %s", got)
+	}
+	checked.Model = "not-in-fixture-catalog"
+	if got := f.app.pasuModelCatalog.Availability(checked); got != inference.ModelUnavailable {
+		t.Fatalf("confirmed catalog did not mark a missing model: %s", got)
+	}
+	checked.ConnectionRevision++
+	if got := f.app.pasuModelCatalog.Availability(checked); got != inference.ModelUnknown {
+		t.Fatalf("a new revision inherited an old catalog: %s", got)
+	}
 	f.admin.must(http.StatusConflict, "PUT", path, req)
 	c.Enabled = false
 	c.Revision++

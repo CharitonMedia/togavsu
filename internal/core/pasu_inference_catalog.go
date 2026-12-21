@@ -1,0 +1,143 @@
+package core
+
+import (
+	"context"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/doctender"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
+	"github.com/CharitonMedia/togavsu/internal/pasutasks"
+)
+
+type pasuCatalogAccess func(context.Context, inference.Key, inference.DataClass) error
+
+type pasuApprovedModel struct {
+	inference.Key
+	Availability inference.ModelAvailability `json:"availability"`
+}
+
+// refreshPasuInventory gives admin checks and workspace pickers the same
+// metadata path. Authorize before joining an in-flight request and again after
+// it returns. Do not publish or return results for a revoked connection.
+func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.PasuTransport, c inference.Connection,
+	read func(context.Context, *inference.Store, func(string) error) error,
+) ([]string, error) {
+	credential := func(ctx context.Context) (string, error) {
+		var secret string
+		err := a.withPasuConnectionRecord(ctx, func(ctx context.Context, locked *inference.Store) error {
+			return read(ctx, locked, func(k string) error { secret = k; return nil })
+		})
+		return secret, err
+	}
+	check := func() error { _, err := credential(ctx); return err }
+	if err := check(); err != nil {
+		return nil, err
+	}
+	ids, err := a.pasuModelCatalog.Refresh(ctx, c.ID, c.Revision, func() ([]string, bool, error) {
+		found, complete, err := transport.DiscoverCatalog(ctx, c, credential)
+		if err != nil {
+			return nil, false, err
+		}
+		if err := check(); err != nil {
+			return nil, false, err
+		}
+		return found, complete, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := check(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func (a *App) pasuCatalogCaller(ctx context.Context, actor domain.Principal, operation inference.Operation, authorize pasuCatalogAccess) error {
+	if authorize == nil || pasutasks.RequireStaff(actor) != nil || audit.Tx(ctx, a.Pool) != nil {
+		return inference.ErrDenied
+	}
+	surface, err := pasuInferenceSurface(operation)
+	if err != nil || pasu.Require(ctx, a.Settings, surface) != nil {
+		return inference.ErrDenied
+	}
+	return nil
+}
+
+// pasuApprovedModels is the read-only projection for the owning Chat or Bot
+// service. That service supplies trusted data classification and permission
+// checks. The client never receives the admin registry or provider model list.
+func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, operation inference.Operation,
+	class inference.DataClass, authorize pasuCatalogAccess,
+) ([]pasuApprovedModel, error) {
+	if err := a.pasuCatalogCaller(ctx, actor, operation, authorize); err != nil {
+		return nil, err
+	}
+	store, err := a.inferenceStore()
+	if err != nil {
+		return nil, err
+	}
+	registry, err := store.Current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	models := []pasuApprovedModel{}
+	for _, approval := range registry.Approvals {
+		k := approval.Route
+		if k.Operation != operation {
+			continue
+		}
+		if _, _, err := registry.Evaluate(k, class, a.now()); err != nil || authorize(ctx, k, class) != nil {
+			continue
+		}
+		models = append(models, pasuApprovedModel{Key: k, Availability: a.pasuModelCatalog.Availability(k)})
+	}
+	return models, nil
+}
+
+// refreshPasuApprovedModelsForRoute lets the owning workspace refresh one
+// already approved connection on picker-open. It sends no prompt, never
+// grants permission, and exposes only the subsequent approved projection.
+func (a *App) refreshPasuApprovedModelsForRoute(ctx context.Context, actor domain.Principal, k inference.Key,
+	class inference.DataClass, authorize pasuCatalogAccess,
+) error {
+	if err := a.pasuCatalogCaller(ctx, actor, k.Operation, authorize); err != nil {
+		return err
+	}
+	store, err := a.inferenceStore()
+	if err != nil {
+		return err
+	}
+	registry, err := store.Current(ctx)
+	if err != nil {
+		return err
+	}
+	connection, receipt, err := registry.Evaluate(k, class, a.now())
+	if err != nil {
+		return err
+	}
+	transport, err := a.pasuTransport(ctx)
+	if err != nil {
+		return err
+	}
+	d := inference.Dispatch{Connection: connection, Model: k.Model, Operation: k.Operation, Class: class, Receipt: receipt}
+	_, err = a.refreshPasuInventory(ctx, transport, connection, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
+		if err := authorize(ctx, k, class); err != nil {
+			return inference.ErrDenied
+		}
+		surface, err := pasuInferenceSurface(k.Operation)
+		if err != nil {
+			return err
+		}
+		if err := db.LockSettingRead(ctx, audit.Tx(ctx, a.Pool), string(surface)); err != nil {
+			return err
+		}
+		if err := pasu.Require(ctx, a.Settings, surface); err != nil {
+			return inference.ErrDenied
+		}
+		return locked.WithCredential(ctx, d, use)
+	})
+	return err
+}
