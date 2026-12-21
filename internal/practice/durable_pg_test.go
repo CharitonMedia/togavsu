@@ -260,6 +260,113 @@ func TestFailedReloadStopsServing(t *testing.T) {
 	}
 }
 
+func TestTransactRefreshesMemoryAfterCommitError(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(1), domain.RoleAdmin, domain.RoleAttorney)
+	putUser(t, store.Memory, admin, "Avery Admin")
+	area := makeArea(t, svc, admin, "Probate")
+	matter, err := makeMatterErr(svc, admin, area, "Before refresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const committedName = "Already committed"
+	for _, query := range []string{
+		`CREATE FUNCTION fail_practice_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'synthetic deferred failure'; END $$`,
+		`CREATE CONSTRAINT TRIGGER fail_practice_commit AFTER INSERT OR UPDATE ON practice_records
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'matter' AND NEW.body::jsonb ->> 'Name' = 'Attempted update')
+			EXECUTE FUNCTION fail_practice_commit()`,
+	} {
+		if _, err := pool.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type waitingWrite struct {
+		tx  *sql.Tx
+		err error
+	}
+	pending := make(chan waitingWrite, 1)
+	result := make(chan error, 1)
+	go func() {
+		result <- store.Transact(ctx, svc, func(ctx context.Context, local *Service) error {
+			audit.OnFinish(ctx, audit.Tx(ctx, pool), func(after context.Context) {
+				writer, err := pool.BeginTx(after, nil)
+				if err == nil {
+					_, err = writer.ExecContext(after, `UPDATE practice_records SET body =
+						jsonb_set(body::jsonb, '{Name}', to_jsonb($1::text))::text WHERE kind = 'matter' AND id = $2`,
+						committedName, matter.ID)
+				}
+				pending <- waitingWrite{tx: writer, err: err}
+			})
+			_, err := local.UpdateMatter(ctx, admin, matter.ID, MatterInput{
+				Name: "Attempted update", PracticeAreaID: area, BillingType: BillingHourly,
+			})
+			return err
+		})
+	}()
+
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var writer waitingWrite
+	select {
+	case writer = <-pending:
+	case err := <-result:
+		t.Fatalf("transaction returned before the simulated writer started: %v", err)
+	case <-waitCtx.Done():
+		t.Fatal(waitCtx.Err())
+	}
+	if writer.tx != nil {
+		defer writer.tx.Rollback()
+	}
+	if writer.err != nil {
+		t.Fatal(writer.err)
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting bool
+		if err := pool.QueryRowContext(waitCtx, `SELECT EXISTS (
+			SELECT 1 FROM pg_locks WHERE relation = 'practice_records'::regclass AND mode = 'ShareLock' AND NOT granted
+		)`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-result:
+			t.Fatalf("recovery returned while the simulated writer was uncommitted: %v", err)
+		case <-waitCtx.Done():
+			t.Fatal(waitCtx.Err())
+		case <-ticker.C:
+		}
+	}
+	if err := writer.tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if !audit.CommitOutcomeUnknown(err) {
+			t.Fatalf("expected an error from the commit attempt, got %v", err)
+		}
+	case <-waitCtx.Done():
+		t.Fatal(waitCtx.Err())
+	}
+	current, err := store.Matter(ctx, matter.ID)
+	if err != nil || current.Name != committedName {
+		t.Fatalf("live matter name after commit error = %q, error %v", current.Name, err)
+	}
+}
+
 // TestServiceMutationIsOneTransaction: when the audit append of a service mutation fails,
 // none of that mutation's rows persist, in Memory, in Postgres or after a restart. Before
 // the unit of work, UpdateMatter and CloseMatter committed the matter row, the close record

@@ -89,8 +89,12 @@ func OpenDurable(ctx context.Context, pool *sql.DB, users func(context.Context, 
 }
 
 func (d *Durable) load(ctx context.Context) error {
+	return d.loadRecords(ctx, d.db)
+}
+
+func (d *Durable) loadRecords(ctx context.Context, conn audit.Querier) error {
 	m := NewMemory()
-	rows, err := d.db.QueryContext(ctx, `SELECT kind, id, seq, body FROM practice_records ORDER BY seq`)
+	rows, err := conn.QueryContext(ctx, `SELECT kind, id, seq, body FROM practice_records ORDER BY seq`)
 	if err != nil {
 		return err
 	}
@@ -414,6 +418,11 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		}
 		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
 	}); err != nil {
+		if audit.CommitOutcomeUnknown(err) {
+			if recoveryErr := d.recoverCommit(ctx); recoveryErr != nil {
+				stopUnstored(fmt.Errorf("practice: cannot reload after an uncertain commit: %w", recoveryErr))
+			}
+		}
 		return err
 	}
 	if len(u.recs) > 0 || len(u.audits) > 0 {
@@ -427,6 +436,26 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		d.seq = private.seq
 	}
 	return nil
+}
+
+// commitRecoveryTimeout caps the time recovery can hold the mutation lock.
+func commitRecoveryTimeout() time.Duration { return time.Minute }
+
+// recoverCommit waits for practice record writers to finish before taking a
+// fresh snapshot. The caller holds the in-process mutation lock.
+func (d *Durable) recoverCommit(ctx context.Context) error {
+	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitRecoveryTimeout())
+	defer cancel()
+	return audit.WithTx(recovery, d.db, func(ctx context.Context) error {
+		tx := audit.Conn(ctx, d.db)
+		if _, err := tx.ExecContext(ctx, `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE practice_records IN SHARE MODE`); err != nil {
+			return err
+		}
+		return d.loadRecords(ctx, tx)
+	})
 }
 
 // Reload discards Memory changes whose Postgres rows another service's transaction rolled

@@ -492,6 +492,9 @@ func fixedSite(path, fn string) bool {
 		case "ApplyReference", "ApplySynthetic", "insertSynthetic", "sid", "bit":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/practice/durable.go"):
+		// Commit recovery must resolve or fail closed while it holds the mutation lock.
+		return fn == "commitRecoveryTimeout"
 	case strings.HasSuffix(slash, "internal/modules/uninstall_prepare.go"):
 		// Fixed lifecycle safety limits in docs/platform/backup-format.md.
 		return fn == "moduleDrainTimeout" || fn == "moduleRecoveryTimeout"
