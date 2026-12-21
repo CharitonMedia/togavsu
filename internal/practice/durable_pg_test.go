@@ -333,22 +333,32 @@ func TestTransactRefreshesMemoryAfterCommitError(t *testing.T) {
 	if writer.err != nil {
 		t.Fatal(writer.err)
 	}
+	type openedStore struct {
+		store *Durable
+		err   error
+	}
+	startup := make(chan openedStore, 1)
+	go func() {
+		restarted, err := OpenDurable(waitCtx, pool, nil)
+		startup <- openedStore{store: restarted, err: err}
+	}()
+
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var waiting bool
-		if err := pool.QueryRowContext(waitCtx, `SELECT EXISTS (
-			SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
-			AND locktype = 'advisory' AND NOT granted
-		)`).Scan(&waiting); err != nil {
+		var waiting int
+		if err := pool.QueryRowContext(waitCtx, `SELECT count(*) FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND locktype = 'advisory' AND NOT granted`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
-		if waiting {
+		if waiting >= 2 {
 			break
 		}
 		select {
 		case err := <-result:
 			t.Fatalf("recovery returned while the simulated writer was uncommitted: %v", err)
+		case early := <-startup:
+			t.Fatalf("startup returned before the writer committed: %v", early.err)
 		case <-waitCtx.Done():
 			t.Fatal(waitCtx.Err())
 		case <-ticker.C:
@@ -368,6 +378,18 @@ func TestTransactRefreshesMemoryAfterCommitError(t *testing.T) {
 	current, err := store.Matter(ctx, matter.ID)
 	if err != nil || current.Name != committedName {
 		t.Fatalf("live matter name after commit error = %q, error %v", current.Name, err)
+	}
+	select {
+	case opened := <-startup:
+		if opened.err != nil {
+			t.Fatal(opened.err)
+		}
+		restarted, err := opened.store.Matter(ctx, matter.ID)
+		if err != nil || restarted.Name != committedName {
+			t.Fatalf("restarted matter = %q, error %v", restarted.Name, err)
+		}
+	case <-waitCtx.Done():
+		t.Fatal(waitCtx.Err())
 	}
 }
 

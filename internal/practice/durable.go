@@ -82,7 +82,7 @@ func drop(kind string, id domain.ID) record { return record{kind: kind, id: stri
 // ownership; it may be nil in tests.
 func OpenDurable(ctx context.Context, pool *sql.DB, users func(context.Context, domain.ID) (domain.User, error)) (*Durable, error) {
 	d := &Durable{db: pool, ledger: audit.NewPostgres(pool), users: users}
-	if err := d.load(ctx); err != nil {
+	if err := d.withResolvedPracticeCommit(ctx, d.loadRecords); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -422,7 +422,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
 	}); err != nil {
 		if audit.CommitOutcomeUnknown(err) {
-			if recoveryErr := d.recoverCommit(ctx); recoveryErr != nil {
+			if recoveryErr := d.recoverCommit(ctx, auditOnly, snapshotAudits); recoveryErr != nil {
 				stopUnstored(fmt.Errorf("practice: cannot reload after an uncertain commit: %w", recoveryErr))
 			}
 		}
@@ -449,10 +449,35 @@ func lockPracticeCommit(ctx context.Context, tx audit.Querier) error {
 
 // recoverCommit waits for the attempted transaction before taking a fresh
 // snapshot. The caller holds the in-process mutation lock.
-func (d *Durable) recoverCommit(ctx context.Context) error {
+func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit) error {
 	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return audit.WithTx(recovery, d.db, func(ctx context.Context) error {
+	return d.withResolvedPracticeCommit(recovery, func(ctx context.Context, tx audit.Querier) error {
+		if !auditOnly {
+			return d.loadRecords(ctx, tx)
+		}
+		// An export owns only its audit rows. Other transactions can have
+		// live edits that have not reached a committed snapshot yet.
+		for _, row := range snapshotAudits {
+			var seq int64
+			err := tx.QueryRowContext(ctx, `SELECT seq FROM practice_records WHERE kind = 'audit' AND id = $1`, row.Entry.ID).Scan(&seq)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			d.Memory.mu.Lock()
+			d.Memory.audits = append(d.Memory.audits, row)
+			d.Memory.mu.Unlock()
+			d.seq = max(d.seq, seq)
+		}
+		return nil
+	})
+}
+
+func (d *Durable) withResolvedPracticeCommit(ctx context.Context, read func(context.Context, audit.Querier) error) error {
+	return audit.WithTx(ctx, d.db, func(ctx context.Context) error {
 		tx := audit.Conn(ctx, d.db)
 		if _, err := tx.ExecContext(ctx, `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`); err != nil {
 			return err
@@ -460,7 +485,7 @@ func (d *Durable) recoverCommit(ctx context.Context) error {
 		if err := lockPracticeCommit(ctx, tx); err != nil {
 			return err
 		}
-		return d.loadRecords(ctx, tx)
+		return read(ctx, tx)
 	})
 }
 

@@ -240,6 +240,57 @@ func TestContactsZIPKeepsPracticeChangesInAnOuterTransaction(t *testing.T) {
 	}
 }
 
+func TestContactsZIPCommitFailurePreservesOuterEdit(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(9), domain.RoleAdmin)
+	putUser(t, store.Memory, admin, "Export Admin")
+	row, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Original contact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`CREATE FUNCTION fail_export_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'synthetic export commit failure'; END $$`,
+		`CREATE CONSTRAINT TRIGGER fail_export_commit AFTER INSERT ON practice_records
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+			WHEN (NEW.kind = 'audit' AND NEW.body::jsonb -> 'Entry' ->> 'Entity' = 'contact_export')
+			EXECUTE FUNCTION fail_export_commit()`,
+	} {
+		if _, err := pool.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := testHandler(t, svc).Routes()
+	const changed = "Updated contact"
+	if err := audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		if _, err := svc.UpdateContact(txCtx, admin, row.ID, ContactInput{Kind: KindPerson, FullName: changed}); err != nil {
+			return err
+		}
+		response := httptest.NewRecorder()
+		req := authReq(http.MethodGet, "/api/v1/contacts?format=zip", nil, admin)
+		handler.ServeHTTP(response, req.WithContext(ctx))
+		if response.Code != http.StatusInternalServerError {
+			t.Errorf("archive response %d: %s", response.Code, response.Body.String())
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.GetContact(ctx, admin, row.ID)
+	if err != nil || got.FullName != changed {
+		t.Fatalf("failed export replaced the live contact: %q, %v", got.FullName, err)
+	}
+}
+
 func TestContactsZIPBufferLimit(t *testing.T) {
 	archive := contactsZIPBuffer{limit: 4}
 	if n, err := archive.Write([]byte("1234")); n != 4 || err != nil {
