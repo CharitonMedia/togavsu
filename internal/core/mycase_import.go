@@ -75,10 +75,14 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		matter := mappings[document.CaseID]
+		matter, linked := mappings[document.CaseID]
 		if matter.IsZero() {
 			result.FilesSkipped++
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "No matter is linked to this MyCase ID."})
+			reason := "No matter is linked to this MyCase ID."
+			if linked {
+				reason = "The linked matter needs review before this file can be added."
+			}
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: reason})
 			continue
 		}
 		name := path.Base(document.RelativePath)
@@ -168,17 +172,27 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			return err
 		}
 		byName := make(map[string]domain.ID)
+		areaNames := make(map[domain.ID]string, len(areas))
 		ambiguous := make(map[string]bool)
 		for _, area := range areas {
+			areaNames[area.ID] = area.Name
 			if area.Active {
 				ambiguous[area.Name] = !byName[area.Name].IsZero()
 				byName[area.Name] = area.ID
 			}
 		}
 		for _, c := range cases {
-			// Once a mapping exists, only the MyCase ID and dataset choose
-			// the destination. Case metadata does not affect filing.
-			if !mappings[c.ID].IsZero() {
+			if id := mappings[c.ID]; !id.IsZero() {
+				view, err := service.GetMatter(ctx, p, id)
+				if err != nil {
+					return err
+				}
+				if c.Title != "" && !strings.EqualFold(strings.TrimSpace(c.Title), view.Matter.Name) ||
+					c.PracticeArea != "" && !strings.EqualFold(c.PracticeArea, areaNames[view.Matter.PracticeAreaID]) {
+					mappings[c.ID] = domain.ID("")
+					result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case name or practice area differs from the linked matter. Verify the destination and upload these files manually if needed."})
+					continue
+				}
 				result.MattersReused++
 				continue
 			}
