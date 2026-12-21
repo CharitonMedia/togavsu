@@ -1266,6 +1266,29 @@ type fixture struct {
 	contracts *contractStub
 }
 
+func TestPreviouslyStagedInvalidNameIsIneligible(t *testing.T) {
+	fx := newFixture(t, archive(t, "export-1", contactLine("legacy", "Ada", ""), contactLine("ready", "Grace", "")))
+	ctx := context.Background()
+	bound, err := fx.approval.boundPreview(ctx, fx.selection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"", " Ada "} {
+		// Keep the ready preview from the old staging rules and supply its saved projection.
+		bound.projections["legacy"] = []byte(fmt.Sprintf(`{"id":"legacy","kind":"person","full_name":%q}`, name))
+		shown, _, err := fx.approval.eligibleShown(ctx, fx.admin, bound)
+		if err != nil || len(shown) != 1 || shown[0].SourceID != "ready" {
+			t.Fatalf("offered contacts %+v, error %v", shown, err)
+		}
+		if _, err := fx.approval.deriveFrom(ctx, fx.selection("legacy"), bound); !errors.Is(err, ErrDenied) {
+			t.Fatalf("legacy projection was not denied: %v", err)
+		}
+		if _, err := fx.approval.deriveFrom(ctx, fx.selection("ready"), bound); err != nil {
+			t.Fatalf("valid contact was not eligible: %v", err)
+		}
+	}
+}
+
 func newFixture(t *testing.T, raw []byte) *fixture {
 	return prepareFixture(t, raw, false)
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
 	"github.com/CharitonMedia/togavsu/internal/portableimport"
 	"github.com/CharitonMedia/togavsu/internal/portablesource"
 	"github.com/CharitonMedia/togavsu/internal/repository"
@@ -904,6 +905,10 @@ func classifyProjection(raw []byte) (sensitive, unmapped bool, err error) {
 	var body map[string]json.RawMessage
 	if json.Unmarshal(raw, &body) != nil {
 		return false, false, errors.New("projection")
+	}
+	var name string
+	if json.Unmarshal(body["full_name"], &name) != nil || !portabledata.ValidContactName(name) {
+		return false, false, errors.New("invalid contact name projection")
 	}
 	if _, ok := body["ssn_ein"]; ok {
 		sensitive = true
