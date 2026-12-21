@@ -68,48 +68,49 @@ type parsedArchive struct {
 }
 
 type decoded struct {
-	entity             string
-	sourceID           string
-	projection         []byte
-	deps               []depRef
-	brokenRef          bool
-	posting            string
-	postingReason      string
-	reconciliation     string
-	matterID           string
-	fileID             string
-	fileRefWithheld    bool
-	currentVersion     string
-	currentRefProvided bool
-	versionNumber      *uint64
-	canonicalDoc       bool
-	quarantined        bool
-	paymentID          string
-	paymentRefWithheld bool
-	invoiceID          string
-	invoiceWithheld    bool
-	accountID          string
-	clientID           string
-	trustKind          string
-	trustEntryID       string
-	reversalEntryID    string
-	trustReversalOf    string
-	trustEntryWithheld bool
-	paymentStatus      string
-	paymentDestination string
-	paymentMethod      string
-	refundStatus       string
-	unappliedAmount    string
-	invalidUnapplied   bool
-	trustReversal      bool
-	duplicateReversal  bool
-	currency           string
-	amount             string
-	partial            bool
-	member             string
-	rendition          *renditionMember
-	holdCode           string
-	holdMessage        string
+	entity               string
+	sourceID             string
+	projection           []byte
+	deps                 []depRef
+	brokenRef            bool
+	posting              string
+	postingReason        string
+	reconciliation       string
+	matterID             string
+	fileID               string
+	fileRefWithheld      bool
+	currentVersion       string
+	currentRefProvided   bool
+	versionNumber        *uint64
+	canonicalDoc         bool
+	quarantined          bool
+	paymentID            string
+	paymentRefWithheld   bool
+	invoiceID            string
+	invoiceWithheld      bool
+	accountID            string
+	clientID             string
+	reconciliationSigned bool
+	trustKind            string
+	trustEntryID         string
+	reversalEntryID      string
+	trustReversalOf      string
+	trustEntryWithheld   bool
+	paymentStatus        string
+	paymentDestination   string
+	paymentMethod        string
+	refundStatus         string
+	unappliedAmount      string
+	invalidUnapplied     bool
+	trustReversal        bool
+	duplicateReversal    bool
+	currency             string
+	amount               string
+	partial              bool
+	member               string
+	rendition            *renditionMember
+	holdCode             string
+	holdMessage          string
 }
 
 type renditionMember struct {
@@ -473,7 +474,7 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 	invalid := map[*decoded]string{}
 	for _, records := range []map[string]*decoded{p.held, p.open} {
 		for _, row := range records {
-			if row.fileID == "" {
+			if row.entity != "file_versions" || row.fileID == "" {
 				continue
 			}
 			fileKey := recordKey("files", row.fileID)
@@ -833,7 +834,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		_ = json.Unmarshal(fields["destination"], &row.paymentDestination)
 		_ = json.Unmarshal(fields["method"], &row.paymentMethod)
 		_ = json.Unmarshal(fields["trust_synced"], &trustSynced)
-		if presentDocumentRef(fields["invoice"]) {
+		if presentDocumentRef(fields["invoice"]) ||
+			(row.paymentMethod == "internal_transfer" && (row.paymentStatus == "completed" || row.paymentStatus == "reversed")) {
 			required["invoice"] = "invoices"
 		}
 		if presentDocumentRef(fields["matter"]) || row.paymentDestination != "operating" ||
@@ -954,6 +956,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		_ = json.Unmarshal(fields["action"], &action)
 		switch action {
 		case "signoff":
+			row.reconciliationSigned = true
 			required["report_file"], required["report_version"] = "files", "file_versions"
 		case "reopen":
 			required["signoff"], required["next_reconciliation"] = "trust_reconciliation_signoffs", "trust_reconciliations"
@@ -1442,9 +1445,20 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return original != nil && (conflictingKnownIDs(entry.accountID, original.accountID) ||
 			conflictingKnownIDs(entry.matterID, original.matterID) || conflictingKnownIDs(entry.clientID, original.clientID))
 	}
-	if row.entity == "trust_reconciliation_signoffs" && row.fileID != "" && row.currentVersion != "" {
-		version := knownDependency("file_versions", row.currentVersion, open, held)
-		return version != nil && conflictingKnownIDs(row.fileID, version.fileID)
+	if row.entity == "trust_reconciliation_signoffs" {
+		if row.fileID != "" && row.currentVersion != "" {
+			version := knownDependency("file_versions", row.currentVersion, open, held)
+			if version != nil && conflictingKnownIDs(row.fileID, version.fileID) {
+				return true
+			}
+		}
+		for _, dep := range row.deps {
+			if dep.entity == "trust_reconciliation_signoffs" {
+				prior := knownDependency(dep.entity, dep.id, open, held)
+				return prior != nil && (dep.id == row.sourceID || !prior.reconciliationSigned)
+			}
+		}
+		return false
 	}
 	if row.entity != "files" || row.currentVersion == "" {
 		return false
@@ -1576,6 +1590,10 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 				(entry.amount != "" && row.amount != "" && !oppositeMinorUnits(entry.amount, row.amount)) {
 				return "reconciliation_mismatch", "trust transfer does not match the payment"
 			}
+		}
+		if entry != nil && row.paymentStatus == "completed" && row.paymentDestination == "trust" &&
+			entry.trustKind != "" && entry.trustKind != "deposit" {
+			return "reconciliation_mismatch", "trust receipt does not reference a deposit"
 		}
 		if entry != nil && (conflictingKnownIDs(entry.matterID, row.matterID) || conflictingKnownIDs(entry.clientID, row.clientID)) {
 			return "reconciliation_mismatch", "trust entry ownership does not match the payment"

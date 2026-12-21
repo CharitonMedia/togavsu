@@ -325,9 +325,16 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		report["files"] += jsonl(`{"id":"file-other","name":"other.txt","matter":{"entity":"matters","id":"matter-1"}}`)
 		report["trust_accounts"] = jsonl(`{"id":"account-1","name":"IOLTA","currency":"USD"}`)
 		report["trust_reconciliations"] = jsonl(`{"id":"recon-1","account":{"entity":"trust_accounts","id":"account-1"}}`)
-		report["trust_reconciliation_signoffs"] = jsonl(`{"id":"signoff-1","action":"signoff","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"report_file":{"entity":"files","id":"file-other"},"report_version":{"entity":"file_versions","id":"ver-1"}}`)
+		report["trust_reconciliation_signoffs"] = jsonl(
+			`{"id":"signoff-1","action":"signoff","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"report_file":{"entity":"files","id":"file-other"},"report_version":{"entity":"file_versions","id":"ver-1"}}`,
+			`{"id":"signoff-2","action":"signoff","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"report_file":{"entity":"files","id":"file-1"},"report_version":{"entity":"file_versions","id":"ver-1"}}`,
+			`{"id":"reopen-self","action":"reopen","account":{"entity":"trust_accounts","id":"account-1"},"reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"signoff":{"entity":"trust_reconciliation_signoffs","id":"reopen-self"},"next_reconciliation":{"entity":"trust_reconciliations","id":"recon-1"}}`,
+		)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: report, extra: map[string]string{path: documentBody}}))
-		if !hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "signoff-1") {
+		if !hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "signoff-1") ||
+			!hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "reopen-self") ||
+			hasFinding(preview, "invalid_dependency", "trust_reconciliation_signoffs", "signoff-2") ||
+			findRecord(t, preview, "files", "file-1").Disposition != "inserted" {
 			t.Fatalf("report file and version mismatch was missed: %+v", preview.Findings)
 		}
 	})
@@ -1884,6 +1891,8 @@ func TestReversedTrustAndDirectInvoicePaymentIntegrity(t *testing.T) {
 			`{"id":"reversed","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"reversal_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"reversed-synced","status":"reversed","destination":"trust","trust_synced":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"transfer-mismatch","status":"completed","destination":"operating","method":"internal_transfer","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"transfer"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"50"}}`,
+			`{"id":"transfer-missing-invoice","status":"completed","destination":"operating","method":"internal_transfer","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"trust-wrong-kind","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"transfer"},"partial":true}`,
 			`{"id":"transfer-withheld-invoice","status":"completed","destination":"operating","method":"internal_transfer","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"transfer"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"trust-allocated","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"direct","status":"completed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
@@ -1893,6 +1902,8 @@ func TestReversedTrustAndDirectInvoicePaymentIntegrity(t *testing.T) {
 	if !hasFinding(preview, "invalid_dependency", "payments", "reversed") ||
 		!hasFinding(preview, "missing_dependency", "payments", "reversed-synced") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "trust-allocated") ||
+		!hasFinding(preview, "missing_dependency", "payments", "transfer-missing-invoice") ||
+		!hasFinding(preview, "reconciliation_mismatch", "payments", "trust-wrong-kind") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "transfer-mismatch") ||
 		hasFinding(preview, "reconciliation_mismatch", "payments", "transfer-withheld-invoice") ||
 		!hasFinding(preview, "invalid_dependency", "trust_ledger", "reversal") ||
