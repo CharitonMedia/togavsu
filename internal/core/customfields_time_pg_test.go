@@ -201,6 +201,27 @@ func TestCustomModuleConfirmationDistinguishesLargeIntegers(t *testing.T) {
 	}
 }
 
+func TestCustomModuleConfirmationPreservesValueTypes(t *testing.T) {
+	const definition = "01951592-91de-70aa-8296-4c3f7e067cd8"
+	for _, tc := range []struct {
+		submitted any
+		returned  string
+	}{
+		{"1e3", "1000"},
+		{"1000", "1000"},
+		{"true", "true"},
+		{true, `"true"`},
+		{nil, `""`},
+	} {
+		submitted := []map[string]any{{"definition_id": definition, "key": "value", "value": tc.submitted}}
+		rec := httptest.NewRecorder()
+		_, _ = rec.WriteString(`{"id":"expected","custom_fields":[{"definition_id":"` + definition + `","key":"value","value":` + tc.returned + `}]}`)
+		if confirmedCustomRecord(rec, "expected", submitted) {
+			t.Fatalf("a %T value was accepted as confirmed by %s", tc.submitted, tc.returned)
+		}
+	}
+}
+
 func TestCustomModulePreflightRejectsContradictoryFieldIdentities(t *testing.T) {
 	const definition = "01951592-91de-70aa-8296-4c3f7e067cd8"
 	const other = "01951592-91de-70aa-8296-4c3f7e067cd9"

@@ -441,22 +441,33 @@ func (s *Service) clientParties(matter domain.ID) []domain.ID {
 	return out
 }
 
-func (s *Service) isParty(matter, contact domain.ID) bool {
-	for _, party := range s.d.Practice.Parties(matter, contact) {
-		if party.MatterID == matter && party.ContactID == contact {
+func (s *Service) hasPaymentParty(ctx context.Context, matter, contact domain.ID, role string) bool {
+	var parties []domain.MatterParty
+	if ledger, ok := s.d.Practice.(interface {
+		LedgerParties(context.Context, domain.ID, domain.ID) ([]domain.MatterParty, error)
+	}); ok {
+		var err error
+		parties, err = ledger.LedgerParties(ctx, matter, contact)
+		if err != nil {
+			return false
+		}
+	} else {
+		parties = s.d.Practice.Parties(matter, contact)
+	}
+	for _, party := range parties {
+		if party.MatterID == matter && party.ContactID == contact && (role == "" || party.Role == role) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s *Service) isClient(matter, contact domain.ID) bool {
-	for _, id := range s.clientParties(matter) {
-		if id == contact {
-			return true
-		}
-	}
-	return false
+func (s *Service) isParty(ctx context.Context, matter, contact domain.ID) bool {
+	return s.hasPaymentParty(ctx, matter, contact, "")
+}
+
+func (s *Service) isClient(ctx context.Context, matter, contact domain.ID) bool {
+	return s.hasPaymentParty(ctx, matter, contact, partyRoleClient)
 }
 
 func (s *Service) zeroFee(matter domain.ID) bool {

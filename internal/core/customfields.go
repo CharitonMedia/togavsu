@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -500,24 +501,29 @@ func matchCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitted [
 		if err != nil {
 			return false
 		}
+		sent, returned := customValueType(field), customValueType(confirmed)
+		if sent != returned {
+			return false
+		}
 		want, got := strings.TrimSpace(expected[0].Value), strings.TrimSpace(actual[0].Value)
-		if want != got && !equalCustomNumbers(field, confirmed, want, got) {
+		if want != got && (sent != reflect.TypeOf(json.Number("")) || !equalCustomNumbers(want, got)) {
 			return false
 		}
 	}
 	return true
 }
 
-func equalCustomNumbers(submitted, confirmed map[string]any, want, got string) bool {
-	numeric := false
-	for _, key := range []string{"value", "number", "money_cents"} {
-		_, sentNumber := submitted[key].(json.Number)
-		_, returnedNumber := confirmed[key].(json.Number)
-		numeric = numeric || sentNumber || returnedNumber
+// CustomInputs has already checked that exactly one supported value key is present.
+func customValueType(field map[string]any) reflect.Type {
+	for _, key := range []string{"value", "text", "long_text", "number", "money_cents", "date", "boolean", "pick", "contact_id"} {
+		if value, present := field[key]; present {
+			return reflect.TypeOf(value)
+		}
 	}
-	if !numeric {
-		return false
-	}
+	return nil
+}
+
+func equalCustomNumbers(want, got string) bool {
 	wanted, ok := exactCustomNumber(want)
 	if !ok {
 		return false

@@ -221,7 +221,7 @@ func (s *Service) autopayPayerStands(ctx context.Context, a InvoiceAutopay) (boo
 		}
 		return false, nil
 	}
-	return s.isClient(a.MatterID, a.ContactID), nil
+	return s.isClient(ctx, a.MatterID, a.ContactID), nil
 }
 
 func (s *Service) chargeRow(ctx context.Context, id domain.ID, lock bool) (*AutopayCharge, error) {

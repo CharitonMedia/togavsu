@@ -25,7 +25,7 @@ func (s *Service) RecordApprovedOperatingPayment(ctx context.Context, p domain.P
 		if _, err := s.matter(ctx, in.MatterID); err != nil {
 			return nil, err
 		}
-		if !s.isParty(in.MatterID, in.ContactID) {
+		if !s.isParty(ctx, in.MatterID, in.ContactID) {
 			return nil, domain.Invalid("contact_id", "must be a party on the bound matter")
 		}
 	}

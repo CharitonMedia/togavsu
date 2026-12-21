@@ -113,7 +113,7 @@ func (s *Service) flatRow(ctx context.Context, m domain.Matter) (FlatRow, error)
 	}
 	var best domain.Cents
 	for _, b := range bals {
-		if b.BalanceCents > best && s.isClient(m.ID, b.ClientID) {
+		if b.BalanceCents > best && s.isClient(ctx, m.ID, b.ClientID) {
 			best, row.ClientID, row.AccountID = b.BalanceCents, b.ClientID, b.AccountID
 		}
 	}
@@ -299,7 +299,7 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 		if amount != m.FlatFeeCents {
 			return domain.Invalid("amount_cents", "The amount must match the matter's flat fee, "+money(m.FlatFeeCents)+".")
 		}
-		if !s.isClient(m.ID, client) {
+		if !s.isClient(t.ctx, m.ID, client) {
 			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
 		have, err := s.held(t.ctx, m.ID, client, account)
@@ -471,7 +471,7 @@ func (s *Service) CollectionsFor(ctx context.Context, p domain.Principal, inv In
 		return Collections{}, err
 	}
 	for _, b := range bals {
-		if positive(int64(b.BalanceCents)) && s.isClient(inv.MatterID, b.ClientID) {
+		if positive(int64(b.BalanceCents)) && s.isClient(ctx, inv.MatterID, b.ClientID) {
 			out.Funded = append(out.Funded, b)
 		}
 	}
