@@ -657,7 +657,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
-	case "time_entries", "invoices":
+	case "time_entries":
+		required["matter"] = "matters"
+		if presentDocumentRef(fields["invoice"]) {
+			required["invoice"] = "invoices"
+		}
+	case "invoices":
 		required["matter"] = "matters"
 	case "payments":
 		required["matter"] = "matters"
@@ -720,7 +725,6 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "files":
 		canonical = canonicalFileFields(fields)
-		valid = presentDocumentRef(fields["matter"]) || presentDocumentRef(fields["contact"]) || string(bytes.TrimSpace(fields["library"])) == "true"
 		optional := map[string]string{"matter": "matters", "contact": "contacts", "folder": "folders", "current_version": "file_versions"}
 		for name, entity := range optional {
 			if presentDocumentRef(fields[name]) {
@@ -1716,7 +1720,7 @@ func decodeFile(line []byte) (*decoded, error) {
 		}
 	}
 	if anchors == int(0) && holdCode == "" {
-		return heldRow("files", row.ID, "malformed_record", "file needs a matter or a contact"), nil
+		return heldRow("files", row.ID, "unsupported_field", "unassigned file requires destination review"), nil
 	}
 	if presentDocumentRef(row.Folder) {
 		folder, folderDeps, code, message, _ := documentRef(row.Folder, "folders", canonical)

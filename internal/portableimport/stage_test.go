@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os/exec"
 	"runtime"
 	"sort"
@@ -314,6 +315,17 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		projected.Quarantined == nil || *projected.Quarantined || projected.MIME != "text/plain; charset=utf-8" || projected.Size != uint64(len(documentBody)) {
 		t.Fatalf("file version metadata was lost: %+v, error %v", projected, err)
 	}
+	t.Run("unassigned file is held for placement", func(t *testing.T) {
+		unassigned := maps.Clone(streams)
+		unassigned["files"] = strings.Replace(files, `"matter":{"entity":"matters","id":"matter-1"},`, "", 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: unassigned, extra: map[string]string{path: documentBody}}))
+		if !hasFinding(preview, "unsupported_field", "files", "file-1") ||
+			hasFinding(preview, "missing_dependency", "files", "file-1") ||
+			hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
+			t.Fatalf("unassigned file was not held independently of archive integrity: %+v", preview.Findings)
+		}
+	})
+
 	for _, tc := range []struct{ name, from, to, code string }{
 		{"missing version target", `"id":"ver-1"`, `"id":"ver-missing"`, "missing_dependency"},
 		{"null current version", `{"entity":"file_versions","id":"ver-1"}`, `null`, "malformed_record"},
@@ -1363,6 +1375,11 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		"trust_ledger":   jsonl(`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`),
 		"payments":       jsonl(`{"id":"pay-1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"missing"},"amount":{"minor_units":"100","currency":"USD"}}`),
 		"invoices":       jsonl(`{"id":"inv-1","matter":{"entity":"matters","id":"m1"},"number":"1001","issued_on":"2026-01-01","currency":"USD"}`),
+		"time_entries": jsonl(
+			`{"id":"time-missing","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
+			`{"id":"time-resolved","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"inv-1"}}`,
+			`{"id":"time-withheld","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"}}`,
+		),
 		"expenses": jsonl(
 			`{"id":"expense-1","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
 			`{"id":"expense-2","matter":{"entity":"matters","id":"m1"},"receipt":{"entity":"files","id":"missing"}}`,
@@ -1371,6 +1388,11 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 	}}))
 	if !hasFinding(preview, "missing_dependency", "trust_ledger", "entry-1") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-1") ||
+		!hasFinding(preview, "missing_dependency", "time_entries", "time-missing") ||
+		!hasFinding(preview, "unsupported_field", "time_entries", "time-resolved") ||
+		hasFinding(preview, "missing_dependency", "time_entries", "time-resolved") ||
+		!hasFinding(preview, "unsupported_field", "time_entries", "time-withheld") ||
+		hasFinding(preview, "missing_dependency", "time_entries", "time-withheld") ||
 		!hasFinding(preview, "missing_dependency", "expenses", "expense-1") ||
 		!hasFinding(preview, "missing_dependency", "expenses", "expense-2") ||
 		!hasFinding(preview, "missing_dependency", "payment_allocations", "alloc-1") {
