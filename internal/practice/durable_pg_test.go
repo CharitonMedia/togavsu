@@ -647,6 +647,15 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if err := store.UpdateParty(txCtx, changedParty); err != nil {
 			return err
 		}
+		for _, filter := range []struct{ matter, contact domain.ID }{
+			{matter.ID, ""},
+			{"", party.ContactID},
+		} {
+			parties, err := store.CommittedParties(txCtx, filter.matter, filter.contact)
+			if err != nil || len(parties) != 1 || parties[0].Role != "client" {
+				t.Fatalf("committed wildcard lookup lost the client: %+v, %v", parties, err)
+			}
+		}
 		renamed := matter
 		renamed.Name = "Pending name"
 		if err := store.UpdateMatter(txCtx, renamed); err != nil {

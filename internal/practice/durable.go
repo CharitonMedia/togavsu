@@ -458,7 +458,7 @@ func queryLedgerParties(ctx context.Context, conn audit.Querier, matter, contact
 		if err := json.Unmarshal(body, &party); err != nil {
 			return nil, err
 		}
-		if party.MatterID == matter && party.ContactID == contact {
+		if (matter.IsZero() || party.MatterID == matter) && (contact.IsZero() || party.ContactID == contact) {
 			parties = append(parties, party)
 		}
 	}

@@ -173,7 +173,14 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	if _, err := s.matter(ctx, in.MatterID); err != nil {
 		return Payment{}, err
 	}
-	if in.ContactID.IsZero() || !s.isParty(ctx, in.MatterID, in.ContactID) {
+	if in.ContactID.IsZero() {
+		return Payment{}, domain.Invalid("contact_id", "The payer must be a party on the matter.")
+	}
+	allowed, err := s.isParty(ctx, in.MatterID, in.ContactID)
+	if err != nil {
+		return Payment{}, err
+	}
+	if !allowed {
 		return Payment{}, domain.Invalid("contact_id", "The payer must be a party on the matter.")
 	}
 	switch in.Destination {
@@ -605,7 +612,11 @@ func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID,
 				return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
 			}
 		}
-		if !s.isClient(t.ctx, inv.MatterID, client) {
+		allowed, err := s.isClient(t.ctx, inv.MatterID, client)
+		if err != nil {
+			return err
+		}
+		if !allowed {
 			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
 		if fit == nil || inv.Open() {
@@ -740,7 +751,11 @@ func (s *Service) RequestReplenishment(ctx context.Context, p domain.Principal, 
 		if inv.Status == StatusVoid || inv.Status == StatusDraft {
 			return domain.Conflict("A replenishment request can link only to a sent invoice.")
 		}
-		if !s.isClient(t.ctx, inv.MatterID, client) {
+		allowed, err := s.isClient(t.ctx, inv.MatterID, client)
+		if err != nil {
+			return err
+		}
+		if !allowed {
 			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
 		posted, err := s.d.Trust.RequestReplenishment(t.ctx, p, ReplenishmentInput{

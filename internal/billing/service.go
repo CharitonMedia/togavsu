@@ -470,7 +470,7 @@ func clientIDs(parties []domain.MatterParty, matter domain.ID) []domain.ID {
 	return out
 }
 
-func (s *Service) hasPaymentParty(ctx context.Context, matter, contact domain.ID, role string) bool {
+func (s *Service) hasPaymentParty(ctx context.Context, matter, contact domain.ID, role string) (bool, error) {
 	var parties []domain.MatterParty
 	if ledger, ok := s.d.Practice.(interface {
 		LedgerParties(context.Context, domain.ID, domain.ID) ([]domain.MatterParty, error)
@@ -478,24 +478,24 @@ func (s *Service) hasPaymentParty(ctx context.Context, matter, contact domain.ID
 		var err error
 		parties, err = ledger.LedgerParties(ctx, matter, contact)
 		if err != nil {
-			return false
+			return false, err
 		}
 	} else {
 		parties = s.d.Practice.Parties(matter, contact)
 	}
 	for _, party := range parties {
 		if party.MatterID == matter && party.ContactID == contact && (role == "" || party.Role == role) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
-func (s *Service) isParty(ctx context.Context, matter, contact domain.ID) bool {
+func (s *Service) isParty(ctx context.Context, matter, contact domain.ID) (bool, error) {
 	return s.hasPaymentParty(ctx, matter, contact, "")
 }
 
-func (s *Service) isClient(ctx context.Context, matter, contact domain.ID) bool {
+func (s *Service) isClient(ctx context.Context, matter, contact domain.ID) (bool, error) {
 	return s.hasPaymentParty(ctx, matter, contact, partyRoleClient)
 }
 
