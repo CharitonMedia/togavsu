@@ -14,6 +14,7 @@ import (
 	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
@@ -586,7 +587,13 @@ func TestBearerScopesMCPAndSettings(t *testing.T) {
 			req := map[string]any{"value": value}
 			mcpArgs := map[string]any{"path": map[string]any{"setting_key": setting}, "body": req}
 			form := url.Values{"value": {value}}
-			// The dashboard's form reports denial through its error redirect,
+			tab := settings.TabAI
+			if setting == key {
+				tab = settings.TabDocTender
+			}
+			bulkForm := url.Values{"tab": {tab}, "keys": {setting}, setting + ":value": {value}}
+			staff.must(http.StatusForbidden, "POST", "/admin/settings", bulkForm)
+			// The dashboard's single-setting form reports denial through its error redirect,
 			// unlike the REST endpoint, which returns a JSON 403.
 			deniedForm := staff.must(http.StatusSeeOther, "POST", "/admin/settings/"+setting, form)
 			target, err := url.Parse(deniedForm.loc)
@@ -609,7 +616,7 @@ func TestBearerScopesMCPAndSettings(t *testing.T) {
 				t.Fatalf("admin decision setting not saved: %s", r.body)
 			}
 			admin.must(http.StatusOK, "POST", path+"/reset", nil)
-			admin.must(http.StatusSeeOther, "POST", "/admin/settings/"+setting, form)
+			admin.must(http.StatusSeeOther, "POST", "/admin/settings", bulkForm)
 			if r := admin.must(http.StatusOK, "GET", path, nil); r.json["value"] != value {
 				t.Fatalf("admin UI decision setting not saved: %s", r.body)
 			}

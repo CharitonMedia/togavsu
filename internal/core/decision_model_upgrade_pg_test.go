@@ -22,6 +22,7 @@ func TestPGDecisionModelUpgradeKeepsExistingRoute(t *testing.T) {
 		name, want  string
 		setup, kept bool
 		editAfter   bool
+		resetByOld  bool
 		saved       *string
 	}{
 		{name: "fresh install"},
@@ -30,6 +31,7 @@ func TestPGDecisionModelUpgradeKeepsExistingRoute(t *testing.T) {
 		{name: "previous stored default", setup: true, saved: ptrDecisionURL(legacy), want: legacy},
 		{name: "previously turned off", setup: true, saved: ptrDecisionURL("")},
 		{name: "previous compatible service", setup: true, saved: ptrDecisionURL("http://laya-decision:9000"), want: "http://laya-decision:9000"},
+		{name: "old core resets after a failed replacement", setup: true, resetByOld: true, saved: ptrDecisionURL("http://laya-decision:9000"), want: "http://laya-decision:9000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plain, pool, ms, dsn := smtpSecurityUpgradeDB(t)
@@ -72,6 +74,34 @@ func TestPGDecisionModelUpgradeKeepsExistingRoute(t *testing.T) {
 			}
 			if got, err := reg.Get(ctx, key); err != nil || got != tc.want {
 				t.Fatalf("decision model address = %q, want %q: %v", got, tc.want, err)
+			}
+			if tc.resetByOld {
+				// An old-core Reset deletes its override. The replacement already
+				// started, so the supervisor retains 2450 before trying again.
+				exec("DELETE FROM settings WHERE key = $1", key)
+				retry, err := MigrateSealedVersions(ctx, dsn, testkit.AdminURL(t))
+				if err != nil || slices.Contains(retry, version) {
+					t.Fatalf("retry reapplied migration %d: %v, %v", version, retry, err)
+				}
+				if got, err := reg.Get(ctx, key); err != nil || got != legacy {
+					t.Fatalf("decision address after old-core reset and retry = %q: %v", got, err)
+				}
+				admin := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+				change, err := reg.Reset(ctx, key, admin)
+				if err != nil || change.Old != legacy || change.New != "" {
+					t.Fatalf("new-core opt-out does not audit legacy to off: %+v, %v", change, err)
+				}
+				if err := RevertSealed(ctx, dsn, testkit.AdminURL(t), []int{version}, nil); err != nil {
+					t.Fatal(err)
+				}
+				var stored string
+				if err := pool.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = $1", key).Scan(&stored); err != nil || stored != "" {
+					t.Fatalf("new-core opt-out was not stored through rollback: %q, %v", stored, err)
+				}
+				var marks int
+				if err := pool.QueryRowContext(ctx, "SELECT count(*) FROM settings WHERE key = 'doctender._legacy_laya_default'").Scan(&marks); err != nil || marks != 0 {
+					t.Fatalf("rollback kept the marker: %d, %v", marks, err)
+				}
 			}
 			var n int
 			if err := pool.QueryRowContext(ctx, `SELECT count(*) FROM audit_log
