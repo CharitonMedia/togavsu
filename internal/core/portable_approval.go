@@ -143,10 +143,7 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 			release()
 			return dashboard.PortableReviewPage{}, nil, approvalFailure(err)
 		}
-		anomalies := page.Anomalies
-		page = a.withContactCommit(applyOffer(page, offer))
-		page.Anomalies = anomalies
-		return page, release, nil
+		return a.withContactCommit(applyOffer(page, offer)), release, nil
 	}
 	sel.Revision = r.PostFormValue("revision")
 	offer, err := a.approval().Offer(r.Context(), p, sel)
@@ -172,46 +169,46 @@ func (a *portableReviewAdmin) lockedApprovalPage(r *http.Request, p domain.Princ
 	return dashboard.PortableReviewPage{}, release, nil
 }
 
-func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) dashboard.PortableReviewPage {
+func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Principal, scope portableimport.Scope, page dashboard.PortableReviewPage) (dashboard.PortableReviewPage, []portableimport.Finding) {
 	approval := a.approval()
 	if !a.installOwned(scope) || approval == nil {
-		return page
+		return page, nil
 	}
 	if page.EvidenceState == dashboard.PortableEvidenceStale {
 		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
-		return page
+		return page, nil
 	}
 	if page.EvidenceState != dashboard.PortableEvidenceConfirmed {
-		return page
+		return page, nil
 	}
 	sel, err := a.approvalSelection(ctx, p, scope)
 	if err != nil {
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
-		return page
+		return page, nil
 	}
 	if err := a.checkSourceEvidence(ctx, sel.ProfileID, sel.EvidenceReference, sel.EvidenceRevision); err != nil {
 		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
 		page.ApprovalState = dashboard.PortableApprovalStateStale
-		return page
+		return page, nil
 	}
 	offer, err := approval.Offer(ctx, p, sel)
 	if errors.Is(err, portableapproval.ErrRequiredCustomFields) {
 		_ = approval.RecoverPublishedOutcome(ctx, p, scope)
 		page.ApprovalState = dashboard.PortableApprovalStateRequiredCustomFields
-		return page
+		return page, nil
 	}
 	if err != nil {
 		page.ApprovalState = dashboard.PortableApprovalStateUnavailable
-		return page
+		return page, nil
 	}
 	page = a.withContactCommit(applyOffer(page, offer))
 	if !page.ContactCommit {
-		return page
+		return page, offer.UnmappedFindings
 	}
 	stored, found, err := a.repo().ContactApproval(ctx, scope)
 	if err != nil || !found || stored.Revision != page.ApprovalStoredRevision {
 		page.ContactCommit = false
-		return page
+		return page, offer.UnmappedFindings
 	}
 	sel.Revision = stored.Revision
 	for _, row := range stored.Contacts {
@@ -220,7 +217,7 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 	status, err := a.commit().PriorImports(ctx, p, sel)
 	if err != nil {
 		page.ContactCommit = false
-		return page
+		return page, offer.UnmappedFindings
 	}
 	page.ContactHasNew = status.HasNew
 	if !status.LastImport.IsZero() {
@@ -228,7 +225,7 @@ func (a *portableReviewAdmin) decorateApproval(ctx context.Context, p domain.Pri
 		page.ContactDuplicateSnapshot = status.Snapshot
 		page.ContactLastImportDate = status.LastImport.UTC().Format("2006-01-02")
 	}
-	return page
+	return page, offer.UnmappedFindings
 }
 
 func (a *portableReviewAdmin) approvalSelection(ctx context.Context, p domain.Principal, scope portableimport.Scope) (portableapproval.Selection, error) {
@@ -265,7 +262,6 @@ func applyOffer(page dashboard.PortableReviewPage, offer portableapproval.Offer)
 		return page
 	}
 	page.ApprovalUnmappedCount = offer.UnmappedContacts
-	page.Anomalies = portableAnomalies(offer.UnmappedFindings)
 	if len(offer.Eligible) == 0 || offer.Revision == "" {
 		page.ApprovalState = dashboard.PortableApprovalStateEmpty
 		return page

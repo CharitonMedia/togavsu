@@ -117,6 +117,8 @@ type decoded struct {
 	trustEntryID               string
 	duplicateBillingTrustEntry bool
 	trustEffectiveDate         string
+	paymentEffectiveDate       string
+	missingDocumentBytes       bool
 	reversalEntryID            string
 	trustReversalOf            string
 	trustEntryWithheld         bool
@@ -771,6 +773,9 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		}
 		path := "documents/" + version.fileID + "/" + versionID + "/renditions/" + row.sourceID
 		member := members[path]
+		if wantBytes && member == nil {
+			row.missingDocumentBytes = true
+		}
 		if meta == nil || (meta.Path != "" && meta.Path != path) || (member != nil) != wantBytes {
 			row.brokenRef = true
 			continue
@@ -837,6 +842,7 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 				_, excluded := p.excludedVersions[row.sourceID]
 				if pathOK && members[path] == nil && !p.excludeDocuments && !excluded && row.projection == nil {
 					row.brokenRef = true
+					row.missingDocumentBytes = true
 				}
 				continue
 			}
@@ -867,6 +873,7 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 		if row.holdCode == "missing_dependency" && row.member != "" && members[row.member] == nil && excluded {
 			row.holdCode = "withheld_required_reference"
 			row.holdMessage = "the manifest excludes this file version"
+			row.missingDocumentBytes = false
 		}
 	}
 	for key, row := range p.open {
@@ -1142,7 +1149,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		}
 		// Recovered financial values also stay resident even without a projection.
 		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) + len(row.planProcessor) + len(row.planDownPayment) + len(row.matchGroupID) + len(row.matchAction) +
-			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustEffectiveDate) + len(row.statementOn) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
+			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustEffectiveDate) + len(row.paymentEffectiveDate) + len(row.statementOn) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
 		if err := p.addProjection(lim, financialBytes); err != nil {
 			return err
 		}
@@ -1410,6 +1417,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 	case "payments":
 		required["contact"] = "contacts"
 		var trustSynced, matterFee bool
+		var date string
+		if json.Unmarshal(fields["effective_date"], &date) == nil && validDate(date) {
+			row.paymentEffectiveDate = date
+		}
 		_ = json.Unmarshal(fields["status"], &row.paymentStatus)
 		_ = json.Unmarshal(fields["destination"], &row.paymentDestination)
 		_ = json.Unmarshal(fields["method"], &row.paymentMethod)
@@ -2874,6 +2885,9 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			entry.trustKind != "" && entry.trustKind != "deposit" {
 			return "reconciliation_mismatch", "trust receipt does not reference a deposit"
 		}
+		if entry != nil && conflictingKnownIDs(entry.trustEffectiveDate, row.paymentEffectiveDate) {
+			return "reconciliation_mismatch", "trust entry effective date does not match the payment"
+		}
 		if entry != nil && (conflictingKnownIDs(entry.accountID, row.accountID) ||
 			conflictingKnownIDs(entry.matterID, row.matterID) || conflictingKnownIDs(entry.clientID, row.clientID)) {
 			return "reconciliation_mismatch", "trust entry ownership does not match the payment"
@@ -3325,6 +3339,7 @@ func decodePayment(line []byte) (*decoded, error) {
 		return body, err
 	}
 	body.partial = row.Partial
+	body.paymentEffectiveDate = row.EffectiveDate
 	body.matterID = matter.ID
 	body.paymentMatterWithheld = code == "withheld_required_reference"
 	body.clientID = contact.ID
@@ -3567,6 +3582,7 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 		}
 		body.holdCode = "unsupported_posting"
 		body.holdMessage = "transfer needs both accounts and was not staged as a ledger write"
+		body.trustEffectiveDate = row.EffectiveDate
 		body.accountID = account.ID
 		body.currency = currency
 		body.brokenRef = brokenRef
@@ -3580,6 +3596,7 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 	}
 	body.accountID = account.ID
 	body.trustReversal = row.Kind == "reversal"
+	body.trustEffectiveDate = row.EffectiveDate
 	body.currency = currency
 	body.amount = amount
 	if !ok {
@@ -3785,6 +3802,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	}
 	member := members[memberPath]
 	if member == nil {
+		body.missingDocumentBytes = true
 		body.holdCode = "missing_dependency"
 		body.holdMessage = "a required dependency is missing"
 		return body, nil

@@ -84,7 +84,7 @@
 </section>
 {{end}}
 {{if .ApprovalState}}
-{{if .Anomalies}}
+{{if or .Anomalies .AnomalyPrevious .AnomalyNext}}
 <section class="card" aria-labelledby="import-anomalies">
 <h2 id="import-anomalies">Import anomalies</h2>
 <p>Use the list to decide which source records to correct, complete manually, or leave as they are.</p>
@@ -94,6 +94,12 @@
 {{range .Anomalies}}<tr><td>{{if .Stream}}<code>{{.Stream}}</code>{{if .Row}}, {{if .Native}}data {{end}}row {{.Row}}{{end}}{{else}}No source location recorded{{end}}</td><td>{{.Problem}}</td><td>{{.FollowUp}}</td></tr>{{end}}
 </tbody>
 </table>
+{{if or .AnomalyPrevious .AnomalyNext}}
+<nav aria-label="Import anomaly pages">
+{{if .AnomalyPrevious}}<a href="/admin/portable-import/{{.Job}}?anomaly_page={{.AnomalyPrevious}}#import-anomalies">Previous anomalies</a>{{end}}
+{{if .AnomalyNext}}<a href="/admin/portable-import/{{.Job}}?anomaly_page={{.AnomalyNext}}#import-anomalies">Next anomalies</a>{{end}}
+</nav>
+{{end}}
 </section>
 {{end}}
 <section class="card" aria-labelledby="contact-approval"><h2 id="contact-approval">Contact approval</h2>

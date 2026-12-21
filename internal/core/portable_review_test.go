@@ -128,6 +128,20 @@ func TestPublicReviewOmitsProtectedAggregates(t *testing.T) {
 	}
 }
 
+func TestPortableAnomalyPaginationKeepsLaterFindings(t *testing.T) {
+	const count = 129
+	findings := make([]portableimport.Finding, count)
+	for i := range findings {
+		findings[i] = portableimport.Finding{Code: "missing_dependency", Entity: "files", SourceRow: uint64(i + 1), MissingDocumentBytes: true}
+	}
+	var page dashboard.PortableReviewPage
+	paginatePortableAnomalies(&page, "2", findings[:100], findings[100:])
+	if len(page.Anomalies) != 1 || page.Anomalies[0].Row != count || page.AnomalyPrevious != 1 || page.AnomalyNext != 0 ||
+		!strings.Contains(page.Anomalies[0].FollowUp, "upload it manually") {
+		t.Fatalf("unexpected second page: %+v", page)
+	}
+}
+
 func TestPortableAnomaliesDescribeActionsWithoutSourceValues(t *testing.T) {
 	findings := []portableimport.Finding{
 		{Code: "missing_dependency", Entity: "file_versions", SourceRow: 7, SourceID: reviewSecretID, Message: reviewSecretWho},

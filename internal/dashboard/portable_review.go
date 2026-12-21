@@ -185,6 +185,8 @@ type PortableReviewPage struct {
 	ModuleDataExcluded     bool
 	UnsupportedTypes       bool
 	Anomalies              []PortableAnomaly
+	AnomalyPrevious        int
+	AnomalyNext            int
 	EvidenceState          string
 	EvidencePayload        string
 	EvidenceRevision       string

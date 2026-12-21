@@ -122,12 +122,13 @@ type StagedRecord struct {
 // Finding is one record-shape exception. Messages are fixed and do not include
 // archive paths or unrecognized source text.
 type Finding struct {
-	Code       string `json:"code"`
-	Entity     string `json:"entity,omitempty"`
-	SourceID   string `json:"source_id,omitempty"`
-	SourceRow  uint64 `json:"source_row,omitempty"`
-	SourceArea string `json:"source_area,omitempty"`
-	Message    string `json:"message"`
+	Code                 string `json:"code"`
+	MissingDocumentBytes bool   `json:"missing_document_bytes,omitempty"`
+	Entity               string `json:"entity,omitempty"`
+	SourceID             string `json:"source_id,omitempty"`
+	SourceRow            uint64 `json:"source_row,omitempty"`
+	SourceArea           string `json:"source_area,omitempty"`
+	Message              string `json:"message"`
 }
 
 // EntityCoverage is the declared stream compared with what this slice could stage.
@@ -317,6 +318,7 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 	for _, finding := range in.findings {
 		if row := knownDependency(finding.Entity, finding.SourceID, in.open, in.held); row != nil {
 			finding.SourceRow = row.sourceRow
+			finding.MissingDocumentBytes = finding.Code == "missing_dependency" && row.missingDocumentBytes
 		}
 		finding.Message = shapeMessage(finding.Code)
 		findings = append(findings, finding)
@@ -328,7 +330,7 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 	for _, row := range sortedDecoded(in.held) {
 		staged = append(staged, publicRecord(row, "held", []string{in.exportID}))
 		if row.holdCode != "" && row.holdCode != "unsupported_entity" {
-			findings = append(findings, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, SourceRow: row.sourceRow, Message: shapeMessage(row.holdCode)})
+			findings = append(findings, Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID, SourceRow: row.sourceRow, MissingDocumentBytes: row.holdCode == "missing_dependency" && row.missingDocumentBytes, Message: shapeMessage(row.holdCode)})
 		}
 	}
 	sort.Slice(staged, func(i, j int) bool { return lessIdentity(staged[i].Identity, staged[j].Identity) })

@@ -546,16 +546,17 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 		return page, nil
 	}
 	page = a.decorateSource(r.Context(), p, scope, page)
-	page = a.decorateApproval(r.Context(), p, scope, page)
-	if page.ApprovalState == dashboard.PortableApprovalStateOpen || page.ApprovalState == dashboard.PortableApprovalStateEmpty {
+	page, unmapped := a.decorateApproval(r.Context(), p, scope, page)
+	if page.EvidenceState == dashboard.PortableEvidenceConfirmed &&
+		(page.ApprovalState == dashboard.PortableApprovalStateOpen || page.ApprovalState == dashboard.PortableApprovalStateEmpty ||
+			page.ApprovalState == dashboard.PortableApprovalStateRequiredCustomFields) {
 		verified, err := repo.VerifiedPreview(r.Context(), scope)
 		if err != nil {
 			page = publicReview(job, preview)
 			page.Unavailable = true
 			return page, nil
 		}
-		page.Anomalies = append(page.Anomalies, portableAnomalies(verified.Findings)...)
-		page.Anomalies = append(page.Anomalies, portableAnomalies(verified.NativeFindings)...)
+		paginatePortableAnomalies(&page, r.URL.Query().Get("anomaly_page"), unmapped, verified.Findings, verified.NativeFindings)
 	}
 	return page, nil
 }
@@ -1008,6 +1009,42 @@ func publicReview(job string, preview portableimport.Preview) dashboard.Portable
 	return page
 }
 
+func paginatePortableAnomalies(page *dashboard.PortableReviewPage, requested string, groups ...[]portableimport.Finding) {
+	const pageSize = 1 << 7
+	const firstPage = 1 << 0
+	var total, none int
+	for _, group := range groups {
+		total += len(group)
+	}
+	if total == none {
+		return
+	}
+	number, _ := strconv.Atoi(requested)
+	last := (total-1)/pageSize + 1
+	number = min(max(number, firstPage), last)
+	offset := (number - 1) * pageSize
+	left := pageSize
+	for _, group := range groups {
+		if offset >= len(group) {
+			offset -= len(group)
+			continue
+		}
+		count := min(left, len(group)-offset)
+		page.Anomalies = append(page.Anomalies, portableAnomalies(group[offset:offset+count])...)
+		left -= count
+		offset = none
+		if left == none {
+			break
+		}
+	}
+	if number != firstPage {
+		page.AnomalyPrevious = number - 1
+	}
+	if number < last {
+		page.AnomalyNext = number + 1
+	}
+}
+
 // portableAnomalies uses fixed descriptions. Archive-provided IDs, messages
 // and any unrecognized stream names stay in the encrypted staging record.
 func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAnomaly {
@@ -1021,7 +1058,11 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 			item.Stream = "MyCase " + finding.SourceArea + " CSV"
 			item.Native = true
 		}
-		switch finding.Code {
+		code := finding.Code
+		if finding.MissingDocumentBytes {
+			code = "missing_document_bytes"
+		}
+		switch code {
 		case "missing_dependency":
 			item.Problem = "A related record is missing from the archive."
 			item.FollowUp = "Find the related record in the source and add the link manually if it is needed."
@@ -1031,6 +1072,9 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "dependency_held":
 			item.Problem = "A related record could not be staged for import."
 			item.FollowUp = "Review the related record before linking it."
+		case "missing_document_bytes":
+			item.Problem = "A document record is present, but its file is missing from the archive."
+			item.FollowUp = "Find the file in the source and upload it manually if it is needed."
 		case "checksum_mismatch", "size_mismatch", "unreferenced_document":
 			item.Problem = "The document could not be matched to a verified original."
 			item.FollowUp = "Check the source file. Upload a verified copy manually if the document is needed."

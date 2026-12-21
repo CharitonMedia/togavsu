@@ -1927,6 +1927,8 @@ func TestTrustDepositPaymentDoesNotRequireInvoiceAllocations(t *testing.T) {
 		mismatch                           bool
 	}{
 		{"matching trust deposit", "m1", "c1", "100", deposit, false},
+		{"matching effective date", "m1", "c1", "100", deposit + `,"status":"completed","effective_date":"2026-01-01"`, false},
+		{"different effective date", "m1", "c1", "100", deposit + `,"status":"completed","effective_date":"2026-01-02"`, true},
 		{"different amount", "m1", "c1", "200", deposit, true},
 		{"different payer", "m1", "c2", "100", deposit, true},
 		{"different matter", "m2", "c1", "100", deposit, true},
