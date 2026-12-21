@@ -119,7 +119,7 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 			return err
 		}
 		item, err = scanInbox(s.q(ctx).QueryRowContext(ctx, `INSERT INTO pasu_inbox
-			(id,task_id,sender_id,recipient_id,request_key,created_at) VALUES ($1,$2,$3,$4,$5,$6)
+			(id,task_id,sender_id,recipient_id,request_key,created_by,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$3,$6,$6)
 			ON CONFLICT (sender_id,request_key) DO NOTHING RETURNING `+inboxColumns, id, taskID, p.UserID, recipient, key, s.Now().UnixMicro()))
 		if errors.Is(err, sql.ErrNoRows) {
 			// A same-sender request with this key raced on a different task.
@@ -195,7 +195,7 @@ func (s *Service) Accept(ctx context.Context, p domain.Principal, raw domain.ID,
 			return err
 		}
 		item, err = scanInbox(s.q(ctx).QueryRowContext(ctx, `UPDATE pasu_inbox
-			SET accepted_at=$1,accepted_task_version=$2 WHERE id=$3 RETURNING `+inboxColumns, s.Now().UnixMicro(), t.Version+1, id))
+			SET accepted_at=$1,updated_at=$1,accepted_task_version=$2 WHERE id=$3 RETURNING `+inboxColumns, s.Now().UnixMicro(), t.Version+1, id))
 		if err != nil {
 			return err
 		}

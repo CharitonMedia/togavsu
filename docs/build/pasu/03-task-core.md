@@ -42,7 +42,8 @@ authorization enforced again when an audit reader tries to retrieve them.
 Pasu task/matter scopes preserve existing staff-wide matter access, excluding
 client and accountant-only roles; changes returning an existing task need read
 and write scopes for a bearer; the native service enforces operation scopes
-independently of REST/MCP. An unchanged edit creates no revision. Inbox
+independently of REST/MCP. An unchanged edit or direct assignment creates no
+revision. All native rows carry shared ID/creation/modification metadata. Inbox
 read/accept rules are distinct. Send and
 new accept honor the PASU-02 admission guard, while retained reads, prior
 acceptance receipts and ordinary task writes continue when Inbox is disabled.

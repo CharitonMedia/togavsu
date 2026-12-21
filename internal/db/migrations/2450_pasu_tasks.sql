@@ -32,6 +32,7 @@ CREATE TABLE pasu_task_comments (
   task_id TEXT NOT NULL REFERENCES pasu_tasks (id),
   created_by TEXT NOT NULL REFERENCES users (id),
   created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
   body TEXT NOT NULL CHECK (length(trim(body)) > 0)
 );
 CREATE INDEX pasu_task_comments_task ON pasu_task_comments (task_id, id);
@@ -42,7 +43,9 @@ CREATE TABLE pasu_inbox (
   sender_id TEXT NOT NULL REFERENCES users (id),
   recipient_id TEXT NOT NULL REFERENCES users (id),
   request_key TEXT NOT NULL,
+  created_by TEXT NOT NULL REFERENCES users (id),
   created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
   accepted_at BIGINT,
   accepted_task_version BIGINT CHECK (accepted_task_version > 0),
   UNIQUE (sender_id, request_key),

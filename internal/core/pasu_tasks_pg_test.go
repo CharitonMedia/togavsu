@@ -146,6 +146,21 @@ func TestPGPasuWriteIdempotencyAndSafeEvents(t *testing.T) {
 	if num(t, unchanged.json, "version") != 2 {
 		t.Fatalf("normalized no-op patch changed the task revision: %s", unchanged.body)
 	}
+	for _, step := range []struct {
+		before, after int
+		assignee      any
+	}{
+		{2, 3, d.staffID}, {3, 3, d.staffID}, {3, 4, nil}, {4, 4, nil},
+	} {
+		got := d.staff.must(http.StatusOK, "POST", path+"/assignment", map[string]any{"version": step.before, "assignee_id": step.assignee})
+		if num(t, got.json, "version") != int64(step.after) || got.json["assignee_id"] != step.assignee {
+			t.Fatalf("direct assignment no-op/change version was wrong: %+v %s", step, got.body)
+		}
+	}
+	var commentCreated, commentUpdated int64
+	if err := d.app.Pool.QueryRow(`SELECT created_at,updated_at FROM pasu_task_comments WHERE id=$1`, str(t, a.json, "id")).Scan(&commentCreated, &commentUpdated); err != nil || commentCreated != commentUpdated {
+		t.Fatalf("immutable comment metadata must have matching timestamps: %d %d %v", commentCreated, commentUpdated, err)
+	}
 	rows, err := d.app.Audit.ForEntity(context.Background(), "pasu_task", domain.ID(task))
 	if err != nil {
 		t.Fatal(err)
@@ -169,6 +184,9 @@ func TestPGPasuWriteIdempotencyAndSafeEvents(t *testing.T) {
 			t.Fatalf("expected exactly one committed %s: %s", action, feed)
 		}
 	}
+	if strings.Count(feed, "pasu_task.assigned") != 2 {
+		t.Fatalf("assignment events must represent the two real changes only: %s", feed)
+	}
 	if strings.Contains(feed, str(t, a.json, "id")) || strings.Contains(feed, "Synthetic private") {
 		t.Fatalf("event leaked private comment ID or task content: %s", feed)
 	}
@@ -190,6 +208,21 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 	item := d.atty.must(http.StatusCreated, "POST", pasuInboxPath, body)
 	id := str(t, item.json, "id")
 	accept := pasuInboxPath + "/" + id + "/accept"
+	inboxMetadata := func(accepted bool) {
+		t.Helper()
+		var createdBy domain.ID
+		var created, updated int64
+		var acceptedAt *int64
+		err := d.app.Pool.QueryRow(`SELECT created_by,created_at,updated_at,accepted_at FROM pasu_inbox WHERE id=$1`, id).
+			Scan(&createdBy, &created, &updated, &acceptedAt)
+		if err != nil || createdBy != domain.ID(d.attyID) || (acceptedAt != nil) != accepted {
+			t.Fatalf("inbox metadata is not attributed to its original author: %s %d %d %v", createdBy, created, updated, err)
+		}
+		if (!accepted && updated != created) || (accepted && (updated != *acceptedAt || updated < created)) {
+			t.Fatalf("updated_at must reflect creation or the real acceptance: %d %d %v", created, updated, acceptedAt)
+		}
+	}
+	inboxMetadata(false)
 	if got := d.atty.must(http.StatusOK, "POST", pasuInboxPath, body); got.json["id"] != id {
 		t.Fatalf("send replay created a duplicate: %s", got.body)
 	}
@@ -245,6 +278,7 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 			t.Fatalf("concurrent accept was not a single durable replay: %d %s", got.code, got.body)
 		}
 	}
+	inboxMetadata(true)
 	d.atty.must(http.StatusConflict, "POST", secondAccept, map[string]any{"version": 1})
 	if got := d.atty.must(http.StatusOK, "POST", pasuInboxPath, body); got.json["accepted_at"] != nil || got.json["accepted_task_version"] != nil || got.json["id"] != id {
 		t.Fatalf("sender retry exposed private recipient acceptance: %s", got.body)

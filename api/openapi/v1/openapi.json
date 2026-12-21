@@ -46073,7 +46073,7 @@
       "post": {
         "operationId": "assignPasuTask",
         "summary": "Change a Pasu task assignment",
-        "description": "Assigns an active firm staff user or clears the assignment with null; rejects a stale task version.",
+        "description": "Assigns an active firm staff user or clears the assignment with null. Repeating the existing assignment at its current version returns the existing task unchanged; stale versions conflict.",
         "tags": [
           "Pasu"
         ],

@@ -257,7 +257,7 @@ def _pasu_tasks(api: Contract) -> None:
             description="Changes task details or state only against the current task version. A stale version returns conflict. An unchanged normalized edit returns the existing version.",
             scopes=edit, body="PasuTaskEdit", response="PasuTask", events=["pasu_task.updated"], extra_access=event_scope, **opts)
     api.add("post", task + "/assignment", operation_id="assignPasuTask", summary="Change a Pasu task assignment",
-            description="Assigns an active firm staff user or clears the assignment with null; rejects a stale task version.",
+            description="Assigns an active firm staff user or clears the assignment with null. Repeating the existing assignment at its current version returns the existing task unchanged; stale versions conflict.",
             scopes=edit, body="PasuTaskAssignment", response="PasuTask", events=["pasu_task.assigned"], extra_access=event_scope, **opts)
     api.add("post", task + "/artifact", operation_id="linkPasuTaskArtifact", summary="Attach an immutable artifact reference",
             description="Links an accessible native file version in the same matter or office scope. Null removes only the link, not the file; rejects a stale task version.",

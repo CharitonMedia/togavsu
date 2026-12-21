@@ -64,7 +64,7 @@ func (s *Service) Comment(ctx context.Context, p domain.Principal, taskID domain
 			return err
 		}
 		c, err = scanComment(s.q(ctx).QueryRowContext(ctx, `INSERT INTO pasu_task_comments
-			(id,task_id,created_by,created_at,body) VALUES ($1,$2,$3,$4,$5) RETURNING `+commentColumns, id, taskID, p.UserID, s.Now().UnixMicro(), body))
+			(id,task_id,created_by,created_at,updated_at,body) VALUES ($1,$2,$3,$4,$4,$5) RETURNING `+commentColumns, id, taskID, p.UserID, s.Now().UnixMicro(), body))
 		if err != nil {
 			return err
 		}

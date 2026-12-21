@@ -542,6 +542,9 @@ func (s *Service) Assign(ctx context.Context, p domain.Principal, id domain.ID, 
 		if err != nil {
 			return err
 		}
+		if exactID(t.AssigneeID) == exactID(assignee) {
+			return nil // same assignment, so no new revision or event
+		}
 		return s.assign(ctx, p, *t, assignee)
 	})
 }
