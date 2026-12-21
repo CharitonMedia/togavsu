@@ -592,6 +592,11 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes); err != nil {
 			return err
 		}
+		if row.rendition != nil {
+			if err := p.addProjection(lim, len(row.rendition.Path)+len(row.rendition.SHA)); err != nil {
+				return err
+			}
+		}
 		for _, dep := range row.deps {
 			// Bound recovered reference storage even for rows with no projection.
 			if err := p.addProjection(lim, len(dep.entity)+len(dep.id)); err != nil {
@@ -642,14 +647,25 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
-	case "time_entries", "invoices", "payments":
+	case "time_entries", "invoices":
 		required["matter"] = "matters"
+	case "payments":
+		required["matter"] = "matters"
+		if presentDocumentRef(fields["contact"]) {
+			required["contact"] = "contacts"
+		}
 	case "invoice_lines":
 		required["invoice"] = "invoices"
 	case "payment_allocations":
 		required["payment"], required["invoice"] = "payments", "invoices"
 	case "trust_ledger":
 		required["account"] = "trust_accounts"
+		if presentDocumentRef(fields["matter"]) {
+			required["matter"] = "matters"
+		}
+		if presentDocumentRef(fields["client"]) {
+			required["client"] = "contacts"
+		}
 		var kind string
 		_ = json.Unmarshal(fields["kind"], &kind)
 		row.trustReversal = kind == "reversal"
@@ -674,7 +690,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				pathErr = errors.New("rendition member path is empty")
 			}
 		}
-		if shaErr != nil || sizeErr != nil || pathErr != nil {
+		const maxRenditionPathBytes = len("documents///renditions/") + 3*(1<<10)
+		if shaErr != nil || !validSHA256(meta.SHA) || sizeErr != nil || meta.Size == nil || pathErr != nil || len(meta.Path) > maxRenditionPathBytes {
 			valid = false
 		} else {
 			row.rendition = &meta
@@ -917,6 +934,11 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 func dependencyReason(_ context.Context, row *decoded, open, held map[string]*decoded, _ paymentAllocations) string {
 	if absentRequiredRecord(row, open, held) {
 		return "missing_dependency"
+	}
+	if row.entity == "contacts" {
+		// Custom-field links are checked for archive integrity only. Contact
+		// approval never writes these fields, so held targets need no cascade.
+		return ""
 	}
 	if invalidRequiredRelationship(row, open, held) {
 		return "invalid_dependency"

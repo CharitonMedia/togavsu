@@ -1347,6 +1347,33 @@ func TestStageTransferIsNotPosted(t *testing.T) {
 	}
 }
 
+func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":       jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic Contact"}`),
+		"matters":        jsonl(`{"id":"m1","title":"Synthetic Matter","client":{"entity":"contacts","id":"c1"}}`),
+		"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
+		"trust_ledger":   jsonl(`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`),
+		"payments":       jsonl(`{"id":"pay-1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"missing"},"amount":{"minor_units":"100","currency":"USD"}}`),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "trust_ledger", "entry-1") ||
+		!hasFinding(preview, "missing_dependency", "payments", "pay-1") {
+		t.Fatalf("held financial rows concealed broken ownership: %+v", preview.Findings)
+	}
+}
+
+func TestContactLinkIntegrityDoesNotCascadeHolds(t *testing.T) {
+	store := NewStore()
+	store.maxFindings = 1
+	var rows []string
+	for i := range 100 {
+		rows = append(rows, fmt.Sprintf(`{"id":"c-%03d","kind":"person","full_name":"Synthetic Contact","custom_fields":[{"definition_id":"related","key":"related","label":"Related","type":"contact","value":"c-%03d"}]}`, i, i+1))
+	}
+	preview := mustStage(t, store, buildArchive(t, archiveOptions{streams: map[string]string{"contacts": jsonl(rows...)}}))
+	if len(preview.Findings) != 1 || !hasFinding(preview, "missing_dependency", "contacts", "c-099") {
+		t.Fatalf("one absent contact target produced extra holds: %+v", preview.Findings)
+	}
+}
+
 func assertCoreProjection(t *testing.T, store *Store, preview Preview) {
 	t.Helper()
 	var previous string
