@@ -87,6 +87,7 @@ type decoded struct {
 	paymentID          string
 	paymentRefWithheld bool
 	invoiceID          string
+	invoiceWithheld    bool
 	accountID          string
 	clientID           string
 	trustKind          string
@@ -845,7 +846,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			required["trust_entry"] = "trust_ledger"
 		}
 		if presentDocumentRef(fields["reversal_entry"]) ||
-			(row.paymentStatus == "reversed" && !trustSynced && (postedTrustPayment || required["trust_entry"] != "")) {
+			(row.paymentStatus == "reversed" && required["trust_entry"] != "") {
 			required["reversal_entry"] = "trust_ledger"
 		}
 		var partial bool
@@ -947,6 +948,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				required[name] = entity
 			}
 		}
+		var action string
+		_ = json.Unmarshal(fields["action"], &action)
+		switch action {
+		case "signoff":
+			required["report_file"], required["report_version"] = "files", "file_versions"
+		case "reopen":
+			required["signoff"], required["next_reconciliation"] = "trust_reconciliation_signoffs", "trust_reconciliations"
+		}
 	case "trust_flag_parts":
 		required["flag"], required["matter"] = "trust_flags", "matters"
 	case "trust_flags":
@@ -1018,7 +1027,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	for name, entity := range required {
 		var deps []depRef
 		var code string
-		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") {
+		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") ||
+			(row.entity == "trust_reconciliation_signoffs" && (name == "report_file" || name == "report_version")) {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical)
 			if name == "file" {
@@ -1056,6 +1066,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if row.entity == "payments" {
 			if name == "trust_entry" {
 				row.trustEntryWithheld = code == "withheld_required_reference"
+			}
+			if name == "invoice" {
+				row.invoiceWithheld = code == "withheld_required_reference"
 			}
 			if len(deps) != 0 {
 				switch name {
@@ -1538,9 +1551,14 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		if entry == nil {
 			entry = held[key]
 		}
-		if entry != nil && row.paymentMethod == "internal_transfer" && row.paymentStatus == "completed" &&
-			entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating" {
-			return "reconciliation_mismatch", "internal transfer does not reference a trust transfer"
+		if entry != nil && row.paymentMethod == "internal_transfer" && row.paymentStatus == "completed" {
+			if entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating" {
+				return "reconciliation_mismatch", "internal transfer does not reference a trust transfer"
+			}
+			if conflictingKnownIDs(entry.currency, row.currency) ||
+				(entry.amount != "" && row.amount != "" && !oppositeMinorUnits(entry.amount, row.amount)) {
+				return "reconciliation_mismatch", "trust transfer does not match the payment"
+			}
 		}
 		if entry != nil && (conflictingKnownIDs(entry.matterID, row.matterID) || conflictingKnownIDs(entry.clientID, row.clientID)) {
 			return "reconciliation_mismatch", "trust entry ownership does not match the payment"
@@ -1557,6 +1575,9 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			if row.trustEntryWithheld {
 				return "withheld_required_reference", "payment trust entry is withheld"
 			}
+		}
+		if row.paymentDestination == "operating" && row.invoiceWithheld {
+			return "withheld_required_reference", "direct invoice reference is withheld"
 		}
 		if row.paymentDestination == "operating" && row.invoiceID != "" {
 			invoice := knownDependency("invoices", row.invoiceID, open, held)
