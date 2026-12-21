@@ -235,7 +235,7 @@ type pasuWorkspace struct {
 	Tabs                                                   []pasuTabLink
 	Staff                                                  []practice.StaffChoice
 	Members                                                []pasuOption
-	Matters                                                []pasuOption
+	Matters, CreateMatters                                 []pasuOption
 	Main, Side                                             []pasuCell
 	Columns                                                []pasuColumn
 	Receipts                                               []pasuReceipt
@@ -536,29 +536,32 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 	if !v.Layout.Visible(key) {
 		return nil
 	}
-	matters, _, err := u.App.Practice.ListMattersPage(ctx, p, practice.MatterQuery{Status: "open", Max: size, Bare: true})
+	pickers, err := u.App.Practice.PickerMatters(ctx, p)
 	if err != nil {
 		return err
 	}
-	for _, matter := range matters {
-		m := matter.Matter
-		matterNames[m.ID] = m.Name
-		v.Matters = append(v.Matters, pasuOption{string(m.ID), m.Name})
+	for _, m := range pickers.Readable.Choices {
+		v.Matters = append(v.Matters, pasuOption{string(m.ID), m.Label})
+	}
+	for _, m := range pickers.Pickable.Choices {
+		v.CreateMatters = append(v.CreateMatters, pasuOption{string(m.ID), m.Label})
 	}
 	if selected := v.Selection.Matter; selected != "" {
 		id, err := domain.ParseID(selected)
 		if err != nil {
 			return domain.Invalid("matter_id", "Select a valid matter.")
 		}
-		if _, ok := matterNames[id]; !ok {
-			m, err := u.App.Practice.GetMatter(ctx, p, id)
-			if err != nil {
-				return err
-			}
-			matterNames[id] = m.Matter.Name
-			v.Matters = append(v.Matters, pasuOption{selected, m.Matter.Name})
+		view, err := u.App.Practice.GetMatter(ctx, p, id)
+		if err != nil {
+			return err
 		}
-		v.MatterName = matterNames[id]
+		matterNames[id] = view.Matter.Name
+		choice := pasuOption{selected, practice.MatterLabel(view.Matter)}
+		v.Matters = appendPasuOption(v.Matters, choice)
+		if practice.PickableMatter(view.Matter) {
+			v.CreateMatters = appendPasuOption(v.CreateMatters, choice)
+		}
+		v.MatterName = view.Matter.Name
 	}
 	var prefs map[string]string
 	for _, pl := range v.Layout.Panels {
@@ -692,6 +695,15 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target.String(), http.StatusSeeOther)
 }
 
+func appendPasuOption(options []pasuOption, candidate pasuOption) []pasuOption {
+	for _, option := range options {
+		if option.ID == candidate.ID {
+			return options
+		}
+	}
+	return append(options, candidate)
+}
+
 func optionalPasuID(v string) *domain.ID {
 	if v == "" {
 		return nil
@@ -712,6 +724,13 @@ func (u *UI) createPasuForm(r *http.Request, p domain.Principal, sel pasuSelecti
 	}
 	draft := pasutasks.Draft{Title: f.Get("title"), MatterID: optionalPasuID(f.Get("task_matter_id")),
 		AssigneeID: assignee, Lane: f.Get("new_lane"), Priority: f.Get("new_priority"), DueOn: f.Get("due_on")}
+	if draft.MatterID != nil {
+		id, err := domain.ParseID(string(*draft.MatterID))
+		if err != nil {
+			return "", domain.Invalid("task_matter_id", "Choose a valid matter.")
+		}
+		draft.MatterID = &id
+	}
 	body, err := json.Marshal(draft)
 	if err != nil {
 		return "", err
@@ -721,6 +740,15 @@ func (u *UI) createPasuForm(r *http.Request, p domain.Principal, sel pasuSelecti
 		ctx = db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool))
 		if err := pasu.Require(ctx, a.Settings, pasu.KanbanInbox); err != nil {
 			return idemResult{}, err
+		}
+		if draft.MatterID != nil {
+			m, err := a.Practice.GetMatter(ctx, p, *draft.MatterID)
+			if err != nil {
+				return idemResult{}, err
+			}
+			if !practice.PickableMatter(m.Matter) {
+				return idemResult{}, domain.Invalid("task_matter_id", "Choose a matter available for new tasks.")
+			}
 		}
 		_, err := a.PasuTasks.Create(ctx, p, draft)
 		// The form's receipt contains no record data to disclose on replay.

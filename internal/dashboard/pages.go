@@ -887,14 +887,43 @@ func (h *Handler) searchPage(w http.ResponseWriter, r *http.Request, p domain.Pr
 	return "search.html", "Search", v, nil
 }
 
+type notificationView struct {
+	NotificationPage
+	UnreadOnly    bool
+	Older, Newest string
+}
+
 func (h *Handler) notificationsPartial(r *http.Request, p domain.Principal) (string, any, error) {
-	rows, err := h.Svc.RecentNotifications(r.Context(), p)
-	return "notification_list", rows, err
+	page, err := h.Svc.Notifications(r.Context(), p, true, "")
+	return "notification_list", notificationView{NotificationPage: page, UnreadOnly: true}, err
 }
 
 func (h *Handler) notificationsPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
-	rows, err := h.Svc.RecentNotifications(r.Context(), p)
-	return "notifications.html", "Notifications", rows, err
+	query := r.URL.Query()
+	cursor, unread := query.Get("cursor"), query.Get("unread") == "1"
+	page, err := h.Svc.Notifications(r.Context(), p, unread, cursor)
+	v := notificationView{NotificationPage: page, UnreadOnly: unread}
+	if cursor != "" {
+		v.Newest = notificationPageURL(unread, "")
+	}
+	if page.NextCursor != "" {
+		v.Older = notificationPageURL(unread, page.NextCursor)
+	}
+	return "notifications.html", "Notifications", v, err
+}
+
+func notificationPageURL(unread bool, cursor string) string {
+	q := url.Values{}
+	if unread {
+		q.Set("unread", "1")
+	}
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	if len(q) == 0 {
+		return "/notifications"
+	}
+	return "/notifications?" + q.Encode()
 }
 
 func (h *Handler) openNotificationPost(r *http.Request, p domain.Principal) (string, string, error) {

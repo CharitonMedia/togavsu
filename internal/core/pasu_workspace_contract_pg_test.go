@@ -1,14 +1,18 @@
 package core
 
 import (
+	"context"
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
@@ -19,7 +23,7 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 		}).json, "id")
 	}
 	assigned := makeTask(d.staff, "Synthetic initial assignment", d.attyID, "high")
-	makeTask(d.atty, "Synthetic newer task", d.attyID, "low")
+	other := makeTask(d.atty, "Synthetic newer task", d.attyID, "low")
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.max_page_size", map[string]any{"value": 1})
 	filters := map[string]any{"scope": "firm", "assignee_id": d.attyID, "priority": "high",
 		"lane": "triage", "state": "open", "assignment": "assigned"}
@@ -38,17 +42,17 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	}
 	// Open the actual notification under the assignee's session. The initial
 	// assignment must remain reachable after a newer card displaced it from page 1.
-	focus := func(c *client, title, query, record string) string {
+	findNotice := func(c *client, page, title string) string {
 		t.Helper()
-		var notePath string
-		for _, page := range []string{"/ui/notifications", "/notifications"} {
-			view := c.must(http.StatusOK, "GET", page, nil).body
-			matches := regexp.MustCompile(`/notifications/([0-9a-f-]+)/open`).FindAllString(view, -1)
-			if !strings.Contains(view, title) || len(matches) != 1 {
-				t.Fatalf("shell did not expose the one expected notification at max page size one: %s", page)
-			}
-			notePath = matches[0]
+		view := c.must(http.StatusOK, "GET", page, nil).body
+		matches := regexp.MustCompile(`/notifications/([0-9a-f-]+)/open`).FindAllString(view, -1)
+		if !strings.Contains(view, title) || len(matches) != 1 {
+			t.Fatalf("shell did not expose one expected notification at max page size one: %s", page)
 		}
+		return matches[0]
+	}
+	openNotice := func(c *client, notePath, query, record string) string {
+		t.Helper()
 		target := c.must(http.StatusSeeOther, "POST", notePath, url.Values{"csrf": {csrfFrom(t, c)}}).loc
 		if !strings.Contains(target, query) || !strings.Contains(c.must(http.StatusOK, "GET", target, nil).body, record) {
 			t.Fatalf("notification did not open its exact record: %s", target)
@@ -58,6 +62,15 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 			t.Fatal("notification acknowledgement missing")
 		}
 		return target
+	}
+	focus := func(c *client, title, query, record string) string {
+		t.Helper()
+		bell := findNotice(c, "/ui/notifications", title)
+		full := findNotice(c, "/notifications", title)
+		if bell != full {
+			t.Fatal("bell and full history did not expose the same newest unread item")
+		}
+		return openNotice(c, full, query, record)
 	}
 	taskTarget := focus(d.atty, "A Pasu task was assigned to you", "focus_task="+assigned, `data-task-id="`+assigned+`"`)
 	d.staff.must(http.StatusNotFound, "GET", taskTarget, nil)
@@ -69,7 +82,24 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 		"task_id": assigned, "recipient_id": d.attyID, "request_key": "synthetic-original",
 	})
 	original := str(t, handoff.json, "id")
-	receiptTarget := focus(d.atty, "A Pasu task was sent to your inbox", "focus_receipt="+original, `data-inbox-id="`+original+`"`)
+	// Distinct millisecond keys make the native history ordering deterministic.
+	time.Sleep(2 * time.Millisecond)
+	newer := d.staff.must(http.StatusCreated, "POST", pasuInboxPath, map[string]any{
+		"task_id": other, "recipient_id": d.attyID, "request_key": "synthetic-newer",
+	})
+	newerReceipt := str(t, newer.json, "id")
+	const handoffTitle = "A Pasu task was sent to your inbox"
+	focus(d.atty, handoffTitle, "focus_receipt="+newerReceipt, `data-inbox-id="`+newerReceipt+`"`)
+	fullPage := d.atty.must(http.StatusOK, "GET", "/notifications", nil).body
+	older := regexp.MustCompile(`href="(/notifications\?cursor=[^"]+)">Older notifications`).FindStringSubmatch(fullPage)
+	if len(older) != 2 {
+		t.Fatal("opening newest did not leave a browser route to the older unread handoff")
+	}
+	olderPath := findNotice(d.atty, html.UnescapeString(older[1]), handoffTitle)
+	if findNotice(d.atty, "/ui/notifications", handoffTitle) != olderPath {
+		t.Fatal("the bell preview did not surface the next unread handoff")
+	}
+	receiptTarget := openNotice(d.atty, olderPath, "focus_receipt="+original, `data-inbox-id="`+original+`"`)
 	d.admin.must(http.StatusNotFound, "GET", receiptTarget, nil)
 	delegate := pasuInboxPath + "/" + original + "/delegate"
 	open := map[string]any{"recipient_id": d.staffID, "request_key": "synthetic-forwarded"}
@@ -211,6 +241,62 @@ func TestPasuWorkspacePreferenceCharacterLimits(t *testing.T) {
 			pasuPreference(key, atLimit+"x", true) || pasuPreference(key, supplementary+"x", true) ||
 			pasuPreference(key, "bad\x00value", true) || pasuPreference(key, "\xff", true) {
 			t.Fatalf("%s did not enforce the canonical character limit", key)
+		}
+	}
+}
+
+func TestPGPasuHistoricalMatterFiltersCannotFileNewTasks(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	closed, _ := d.matter("Synthetic closed task matter", "", nil)
+	archived, _ := d.matter("Synthetic archived task matter", "", nil)
+	noGo, _ := d.matter("Synthetic no-go task matter", "", nil)
+	active, _ := d.matter("Synthetic pickable matter", "", nil)
+
+	original := map[string]string{}
+	for _, id := range []string{closed, archived, noGo} {
+		r := d.atty.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic historical task", "matter_id": id})
+		original[id] = str(t, r.json, "id")
+	}
+	d.atty.must(http.StatusOK, "POST", "/api/v1/matters/"+closed+"/close", map[string]any{
+		"reason": "Synthetic completed matter", "acknowledge": true,
+	})
+	d.atty.must(http.StatusOK, "POST", "/api/v1/matters/"+archived+"/archive", nil)
+	ctx := context.Background()
+	p := domain.Principal{UserID: domain.ID(d.attyID), Roles: []domain.Role{domain.RoleAttorney}, Source: domain.SourceUI}
+	if _, err := d.app.Practice.CreateConflict(ctx, p, practice.ConflictInput{Name: "Pasu Synthetic Conflict", Reason: "Synthetic fixture", Scope: "matter"}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := d.app.Practice.RunConflictCheck(ctx, p, domain.ID(noGo), "Pasu Synthetic Conflict")
+	if err != nil || len(run.Hits) == 0 {
+		t.Fatalf("could not seed synthetic No-Go matter: %v", err)
+	}
+	d.atty.must(http.StatusOK, "POST", "/api/v1/conflict-checks/"+string(run.ID)+"/decisions", map[string]any{
+		"hit_id": run.Hits[0].ID, "decision": "no_go", "reason": "Synthetic no-go",
+	})
+
+	choices := regexp.MustCompile(`(?s)<select id="pasu-new-matter" name="task_matter_id">(.*?)</select>`)
+	for _, id := range []string{closed, archived, noGo, active} {
+		page := d.atty.must(http.StatusOK, "GET", "/pasu?view=firm&matter_id="+id, nil).body
+		newChoices := choices.FindString(page)
+		if newChoices == "" || strings.Contains(newChoices, id) != (id == active) {
+			t.Fatal("creation picker did not use the shared pickable-matter policy")
+		}
+		key, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		form := url.Values{"view": {"firm"}, "title": {"Synthetic native create"}, "task_matter_id": {id}, "idempotency_key": {string(key)}}
+		if id == active {
+			d.atty.must(http.StatusSeeOther, "POST", "/pasu/actions/create", form)
+			continue
+		}
+		if !strings.Contains(page, `data-task-id="`+original[id]+`"`) {
+			t.Fatal("filtering a historical matter lost its existing task")
+		}
+		d.atty.must(http.StatusBadRequest, "POST", "/pasu/actions/create", form)
+		rows := items(t, d.atty.must(http.StatusOK, "GET", pasuTaskPath+"?matter_id="+id, nil))
+		if len(rows) != 1 || rows[0]["id"] != original[id] {
+			t.Fatalf("native refusal lost or added a historical task: %v", rows)
 		}
 	}
 }

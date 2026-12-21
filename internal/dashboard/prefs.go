@@ -725,26 +725,31 @@ func (s *Service) UnreadCount(ctx context.Context, p domain.Principal) (n int) {
 	return n
 }
 
-// RecentNotifications is the bell panel.
-func (s *Service) RecentNotifications(ctx context.Context, p domain.Principal) ([]Notification, error) {
+// Notifications returns a bounded page for the shell bell or history screen.
+func (s *Service) Notifications(ctx context.Context, p domain.Principal, unreadOnly bool, cursor string) (NotificationPage, error) {
 	if s.d.Notifier == nil {
-		return []Notification{}, nil
+		return NotificationPage{Items: []Notification{}}, nil
 	}
 	// The trust notifier uses the API pager. Keep the shell's own cap, but do
 	// not ask the pager for more than the firm permits.
 	const setting = "api.max_page_size"
 	value, err := s.d.Settings.Get(ctx, setting)
 	if err != nil {
-		return nil, err
+		return NotificationPage{}, err
 	}
 	maxPage, err := strconv.Atoi(value)
 	if err != nil {
-		return nil, err
+		return NotificationPage{}, err
 	}
 	if maxPage < domain.APIPageSizeMin || maxPage > domain.APIPageSizeCeiling {
-		return nil, domain.Invalid(setting, "enter a valid API maximum page size")
+		return NotificationPage{}, domain.Invalid(setting, "enter a valid API maximum page size")
 	}
-	return s.d.Notifier.Recent(ctx, p, min(fixed.RecentNotifications, maxPage))
+	var read *bool
+	if unreadOnly {
+		unread := false
+		read = &unread
+	}
+	return s.d.Notifier.Notifications(ctx, p, read, cursor, min(fixed.RecentNotifications, maxPage))
 }
 
 // OpenNotification marks one notification read and returns its link.

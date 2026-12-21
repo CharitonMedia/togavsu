@@ -123,7 +123,7 @@
     <label>Task name <input name="title" maxlength="500" required></label>
     <label for="pasu-new-matter">Link to matter</label>
     <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup?pickable=true"><select id="pasu-new-matter" name="task_matter_id"><option value="">General office</option>
-      {{range .Matters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+      {{range .CreateMatters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
     </select></span>
     <label>Assign to <select name="assignee_id"><option value="">{{if eq .Selection.Tab "my"}}Me{{else}}Unassigned{{end}}</option>
       {{range .Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}

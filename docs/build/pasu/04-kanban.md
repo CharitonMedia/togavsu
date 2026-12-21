@@ -27,7 +27,9 @@ use the canonical task service, and filters are applied before cursor pagination
 Moving a card or accepting an Inbox item works with the existing task version.
 REST and MCP expose the same task filters and receipt-owned forwarding, with
 server-side role and receipt checks. Native matter pickers search beyond the
-initial page through the existing authorized lookup.
+initial page through the existing authorized lookup. Filters include readable
+historical matters; creation uses the practice pickable policy and refuses
+closed, archived, or Conflict No-Go matters.
 Admin inspection is bounded to the selected board or receipt owner's view; it
 does not switch credentials, mutate another person's layout, or allow acceptance
 as another user. Fresh assignment and handoff notices are in-app only, addressed
@@ -38,7 +40,10 @@ the notice through the shell's existing notification controls. Its deep link
 opens only the currently accessible assigned task or addressed receipt, even
 when the item falls outside the active layout or filters. Listing, counting,
 opening and acknowledging notices revalidate recipient authority, the board
-switch and the current task or inbox scope. Native creation uses the shared
+switch and the current task or inbox scope. The bell previews unread notices;
+full history can page through currently authorized notices even at cap one.
+The default in-app list includes Pasu; an existing explicit firm channel list
+continues to take precedence. Native creation uses the shared
 idempotency store; repeat submissions do not create another task or notice.
 
 The layout engine keeps independent working setups, named presets, user and role

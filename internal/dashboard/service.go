@@ -38,11 +38,17 @@ type Notification struct {
 	ReadAt *time.Time `json:"read_at"`
 }
 
+// NotificationPage is one page of visible notifications and its keyset cursor.
+type NotificationPage struct {
+	Items      []Notification
+	NextCursor string
+}
+
 // Notifier is the notifications record set (PRD 8.9). Each call is the viewer's own
 // notifications only; the implementation enforces that.
 type Notifier interface {
 	UnreadCount(ctx context.Context, p domain.Principal) (int, error)
-	Recent(ctx context.Context, p domain.Principal, limit int) ([]Notification, error)
+	Notifications(ctx context.Context, p domain.Principal, read *bool, cursor string, limit int) (NotificationPage, error)
 	MarkRead(ctx context.Context, p domain.Principal, id domain.ID) (Notification, error)
 	MarkAllRead(ctx context.Context, p domain.Principal) (int, error)
 }

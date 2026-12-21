@@ -17,9 +17,9 @@ type notificationLimitProbe struct {
 	viewer domain.ID
 }
 
-func (n *notificationLimitProbe) Recent(_ context.Context, p domain.Principal, limit int) ([]Notification, error) {
+func (n *notificationLimitProbe) Notifications(_ context.Context, p domain.Principal, _ *bool, _ string, limit int) (NotificationPage, error) {
 	n.asked, n.viewer = limit, p.UserID
-	return []Notification{{ID: "notice", Title: "Task handoff"}}, nil
+	return NotificationPage{Items: []Notification{{ID: "notice", Title: "Task handoff"}}}, nil
 }
 
 func TestRecentNotificationsRespectsAPIMaxPageSize(t *testing.T) {
@@ -42,8 +42,8 @@ func TestRecentNotificationsRespectsAPIMaxPageSize(t *testing.T) {
 		if _, err := reg.Set(ctx, key, strconv.Itoa(tt.max), adminP); err != nil {
 			t.Fatal(err)
 		}
-		got, err := svc.RecentNotifications(ctx, staffP)
-		if err != nil || len(got) != 1 || got[0].ID != "notice" || notifier.asked != tt.want || notifier.viewer != staffP.UserID {
+		got, err := svc.Notifications(ctx, staffP, false, "")
+		if err != nil || len(got.Items) != 1 || got.Items[0].ID != "notice" || notifier.asked != tt.want || notifier.viewer != staffP.UserID {
 			t.Fatalf("max=%d: requested %d for %s, rows %+v, error %v", tt.max, notifier.asked, notifier.viewer, got, err)
 		}
 	}
@@ -53,8 +53,8 @@ func TestRecentNotificationsRespectsAPIMaxPageSize(t *testing.T) {
 			t.Fatal(err)
 		}
 		notifier.asked = -1
-		got, err := svc.RecentNotifications(ctx, staffP)
-		if err == nil || got != nil || notifier.asked != -1 {
+		got, err := svc.Notifications(ctx, staffP, false, "")
+		if err == nil || got.Items != nil || notifier.asked != -1 {
 			t.Fatalf("invalid cap %q reached the notifier: asked %d, rows %+v, error %v", malformed, notifier.asked, got, err)
 		}
 		if malformed == "not-a-number" {
