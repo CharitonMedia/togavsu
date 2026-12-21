@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
@@ -141,5 +144,68 @@ func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 	d.drain()
 	if status := d.dtStatus(d.atty, file); status["status"] != "published" || namedCalls.Load() != 0 {
 		t.Fatalf("legacy Doc Tender changed: status %v, requests to unrelated named connection %d", status, namedCalls.Load())
+	}
+}
+
+func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
+	var primaryCalls, secondaryCalls atomic.Int32
+	var revokeWhilePrimary atomic.Bool
+	var revoked atomic.Bool
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		primaryCalls.Add(1)
+		if revokeWhilePrimary.Load() {
+			revoked.Store(true)
+		}
+		http.Error(w, "synthetic provider-only diagnostic", http.StatusServiceUnavailable)
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		secondaryCalls.Add(1)
+		_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"synthetic second response\"}}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4}}"))
+	}))
+	defer second.Close()
+	f := newFin(t)
+	var connections []pasuConnectionView
+	var approvals []inference.Approval
+	now := f.app.now().UTC()
+	for i, item := range []struct{ id, endpoint string }{{"route-first", first.URL}, {"route-second", second.URL}} {
+		c := pasuConnectionView{ID: item.id, Revision: 1, Provider: inference.Local, EndpointID: item.id + "-endpoint",
+			BaseURL: item.endpoint + "/v1", AccountID: item.id + "-account", Mode: "local", Enabled: true}
+		k := inference.Key{ConnectionID: c.ID, ConnectionRevision: 1, Model: "synthetic-model-" + string(rune('a'+i)), Operation: inference.BotStage}
+		conditions := inference.Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}
+		e := &inference.Evidence{Route: k, EndpointID: c.EndpointID, AccountID: c.AccountID, Revision: 1, ReferenceID: "audit-reference",
+			EffectiveAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), Conditions: conditions}
+		connections = append(connections, c)
+		approvals = append(approvals, inference.Approval{Route: k, Revision: 1, Approved: true, AllowProtected: true, Evidence: e})
+	}
+	f.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2,
+		"connections": connections, "approvals": approvals})
+	a, b := approvals[0].Route, approvals[1].Route
+	req := inference.Request{Primary: a, Fallback: &b, Class: inference.Protected}
+	prompt := doctender.Request{Parts: []doctender.Part{{Text: "synthetic stage packet"}}}
+	grant := func(_ context.Context, k inference.Key, class inference.DataClass) error {
+		if class != inference.Protected || k == b && revoked.Load() {
+			return inference.ErrDenied
+		}
+		return nil
+	}
+	answer, attempts, err := f.app.callPasuInference(context.Background(), req, prompt, grant)
+	if err != nil || answer.Text != "synthetic second response" || answer.PromptTokens != 3 || answer.CompletionTokens != 4 ||
+		primaryCalls.Load() != 1 || secondaryCalls.Load() != 1 || len(attempts) != 2 {
+		t.Fatalf("approved fallback: primary %d secondary %d attempts %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
+	}
+	if !attempts[1].Receipt.FellBack || attempts[1].Receipt.ConnectionID != b.ConnectionID ||
+		attempts[1].Receipt.AccountID != connections[1].AccountID ||
+		attempts[1].Receipt.Marker != inference.Private {
+		t.Fatalf("receipt did not identify actual allowed fallback: %#v", attempts[1].Receipt)
+	}
+	revokeWhilePrimary.Store(true)
+	_, attempts, err = f.app.callPasuInference(context.Background(), req, prompt, grant)
+	if !errors.Is(err, inference.ErrDenied) || primaryCalls.Load() != 2 || secondaryCalls.Load() != 1 || len(attempts) != 1 {
+		t.Fatalf("fallback after scope revoked: primary %d secondary %d attempts %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
+	}
+	_, attempts, err = f.app.callPasuInference(context.Background(), inference.Request{Primary: b, Class: inference.Protected}, prompt, grant)
+	if !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 1 || len(attempts) != 0 {
+		t.Fatalf("resuming revoked alternative reached transport: secondary %d attempts %d, %v", secondaryCalls.Load(), len(attempts), err)
 	}
 }
