@@ -253,16 +253,13 @@ func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications
 	remaining := payment.AmountCents
 	used := make(map[domain.ID]domain.Cents)
 	var first flatFeeCredit
-	var candidates, payerCandidates int
+	var candidates int
 	for _, application := range applications {
 		if application.AppliedAt.IsZero() || payment.CreatedAt.IsZero() || application.AppliedAt.After(payment.CreatedAt) ||
 			linkedCoverage[application.EntryID] >= application.Amount {
 			continue
 		}
 		candidates++
-		if application.ClientID == payment.ContactID {
-			payerCandidates++
-		}
 	}
 	for _, samePayer := range []bool{true, false} {
 		for _, application := range applications {
@@ -288,7 +285,7 @@ func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications
 	for entry, amount := range used {
 		covered[entry] += amount
 	}
-	if !onlyOne(len(used)) || (!onlyOne(candidates) && !(first.ClientID == payment.ContactID && onlyOne(payerCandidates))) {
+	if !onlyOne(len(used)) || !onlyOne(candidates) {
 		return nil
 	}
 	// Preserve the receipt date and invoice state while publishing the correction.

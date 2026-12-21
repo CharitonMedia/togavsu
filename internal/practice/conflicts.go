@@ -237,13 +237,7 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				if err := s.checkNoGoReplay(p, prior, reason); err != nil {
 					return Hit{}, err
 				}
-				payment, err := s.noGo.Payment(ctx, run.MatterID)
-				if err != nil {
-					return Hit{}, err
-				}
-				if payment == nil || !payment.RefundOutcomeUnknown {
-					return s.redactHit(ctx, p, prior), nil
-				}
+				return s.redactHit(ctx, p, prior), nil
 			}
 			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.OutcomeUnknown {
 				if s.noGo.AuditRecords == nil || prior.NoGo.AuditRecordID.IsZero() {
