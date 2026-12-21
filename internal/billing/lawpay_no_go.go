@@ -30,6 +30,7 @@ func (s *Service) NoGoConsultPayment(ctx context.Context, matter domain.ID) (*pr
 		if attempted.Status == PayReversed && attempted.ReverseReason == "Conflict No-Go refund" {
 			out.RefundConfirmationID, out.RefundedAt = attempted.RefundConfirmationID, attempted.RefundedAt
 		} else {
+			out.RefundOutcomeUnknown = true
 			out.SkipReason = "refund outcome unknown: check the LawPay console"
 		}
 		return out, nil

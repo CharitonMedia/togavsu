@@ -17,6 +17,7 @@ type NoGoPayment struct {
 	AmountCents           domain.Cents
 	Method, TransactionID string
 	SkipReason            string
+	RefundOutcomeUnknown  bool
 	RefundConfirmationID  string
 	RefundedAt            *time.Time
 	IsProBono             bool

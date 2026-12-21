@@ -734,6 +734,8 @@ type unit struct {
 	audits           []domain.AuditEntry
 	// pre runs inside the unit's commit transaction before its rows are written (InTx).
 	pre []func(context.Context) error
+	// noGoHit is published to Memory only after the sealing transaction commits.
+	noGoHit *Hit
 }
 
 type unitKey struct{}
@@ -914,7 +916,13 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 			}
 			return err
 		}
-		return d.commitWith(ctx, u.recs, u.audits, u.pre)
+		if err := d.commitWith(ctx, u.recs, u.audits, u.pre); err != nil {
+			return err
+		}
+		if u.noGoHit != nil {
+			return d.Memory.SaveHit(context.WithoutCancel(ctx), *u.noGoHit)
+		}
+		return nil
 	}
 }
 
@@ -1110,6 +1118,7 @@ func commitRecoveryTimeout() time.Duration { return time.Minute }
 // recoverCommit takes a fresh snapshot after the relevant transaction resolves.
 // The caller holds the in-process mutation lock.
 func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit, finishedXID string) error {
+	owner := audit.Tx(ctx, d.db)
 	recovery, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
 	defer cancel()
 	return d.withResolvedPracticeCommit(recovery, false, func(ctx context.Context, tx audit.Querier) error {
@@ -1121,6 +1130,11 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 		if !auditOnly {
 			var unresolved []pendingPracticeWrite
 			for _, pending := range d.pending {
+				if pending.tx != owner {
+					// The owner may be using its connection. Its next unit or
+					// finish callback will reconcile its writes.
+					continue
+				}
 				var inProgress bool
 				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(pg_xact_status($1::xid8) = 'in progress', false)`, pending.xid).Scan(&inProgress); err != nil {
 					return err
@@ -1213,10 +1227,7 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
 		tx := audit.Tx(ctx, d.db)
-		isBillingMirror := canFinishWhilePending && len(planned) != 0 && !slices.ContainsFunc(planned, func(row record) bool {
-			return row.kind != "invoice" && row.kind != "trust"
-		})
-		if (!isBillingMirror && d.blocksJoinedWrite(tx)) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
+		if d.blocksJoinedWrite(tx) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
 			return pendingWriteConflict()
 		}
 	} else if u.setupErr != nil {
@@ -1683,6 +1694,28 @@ func (d *Durable) SaveHit(ctx context.Context, hit Hit) error {
 		}
 		return []record{put("run", run.ID, run)}
 	}, nil, hit.NoGo != nil)
+}
+
+// stageSealedNoGo writes the successful hit with the seal without exposing it
+// through shared Memory while the transaction is still in progress.
+func (d *Durable) stageSealedNoGo(ctx context.Context, run ConflictRun, hit Hit) error {
+	u := d.unitOf(ctx)
+	if u == nil || audit.Tx(ctx, d.db) != nil {
+		return ErrTransactionOpen
+	}
+	if u.setupErr != nil {
+		return u.setupErr
+	}
+	run.Hits = slices.Clone(run.Hits)
+	for i := range run.Hits {
+		if run.Hits[i].ID == hit.ID {
+			run.Hits[i] = hit
+			u.recs = append(u.recs, put("run", run.ID, run))
+			u.noGoHit = &hit
+			return nil
+		}
+	}
+	return repository.ErrNotFound
 }
 
 func (d *Durable) MarkChecked(ctx context.Context, party domain.ID, at time.Time) error {

@@ -234,7 +234,13 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 			}
 			_, prior, found := s.db.FindHit(hitID)
 			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.Success {
-				return s.redactHit(ctx, p, prior), nil
+				payment, err := s.noGo.Payment(ctx, run.MatterID)
+				if err != nil {
+					return Hit{}, err
+				}
+				if payment == nil || !payment.RefundOutcomeUnknown {
+					return s.redactHit(ctx, p, prior), nil
+				}
 			}
 			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.OutcomeUnknown {
 				if s.noGo.AuditRecords == nil {
@@ -278,11 +284,14 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				}
 			}
 			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason, recipient, func(ctx context.Context, result NoGoResult) error {
-				_, current, ok := s.db.FindHit(hitID)
+				run, current, ok := s.db.FindHit(hitID)
 				if !ok {
 					return domain.NotFound("conflict hit")
 				}
 				current.NoGo = &result
+				if store, ok := s.db.(*Durable); ok {
+					return store.stageSealedNoGo(ctx, run, current)
+				}
 				return s.db.SaveHit(ctx, current)
 			})
 			hit.NoGo = &result

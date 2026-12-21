@@ -781,6 +781,40 @@ func TestJoinedInvoiceMirrorReconcilesAfterSavepointRollback(t *testing.T) {
 	}
 }
 
+func TestSealedNoGoHitIsPublishedAfterCommit(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenDurable(ctx, requirePG(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := Hit{ID: tid(108), Decision: DecisionNoGo}
+	run := ConflictRun{ID: tid(109), Hits: []Hit{hit}}
+	if err := store.AppendRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	unitCtx, done := store.Begin(ctx)
+	hit.NoGo = &NoGoResult{Success: true, AuditRecordID: tid(110)}
+	if err := store.stageSealedNoGo(unitCtx, run, hit); err != nil {
+		t.Fatal(done(err))
+	}
+	if err := store.InTx(unitCtx, func(context.Context) error {
+		_, before, ok := store.FindHit(hit.ID)
+		if !ok || before.NoGo != nil {
+			return errors.New("No-Go success was published before the seal")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(done(err))
+	}
+	if err := done(nil); err != nil {
+		t.Fatal(err)
+	}
+	_, after, ok := store.FindHit(hit.ID)
+	if !ok || after.NoGo == nil || !after.NoGo.Success || after.NoGo.AuditRecordID != hit.NoGo.AuditRecordID {
+		t.Fatalf("committed No-Go outcome was not published: %+v", after.NoGo)
+	}
+}
+
 func TestCommitRecoverySkipsResolvedPendingWrite(t *testing.T) {
 	ctx := context.Background()
 	pool := requirePG(t)
