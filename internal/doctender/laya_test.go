@@ -125,6 +125,52 @@ func TestCategoryHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	}
 }
 
+func TestPGCategoryServiceDiagnosticsStayOutOfMarkdown(t *testing.T) {
+	const diagnostic = "synthetic-service-only-diagnostic"
+	for _, tc := range []struct {
+		name, body, check string
+		status            int
+	}{
+		{"redirect", diagnostic, "category model answered 307", http.StatusTemporaryRedirect},
+		{"error", diagnostic, "category model answered 503", http.StatusServiceUnavailable},
+		{"invalid JSON", diagnostic, "category model answer was not valid JSON", http.StatusOK},
+		{"inactive category", `{"category":"` + diagnostic + `","confidence":0.99,"model":"` + diagnostic + `\nnot-an-id"}`, "category model returned an inactive category", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnvWithLaya(t, false)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/categorize" {
+					t.Error("the internal decision client followed a redirect")
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				if tc.status == http.StatusTemporaryRedirect {
+					w.Header().Set("Location", "/unused")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			e.set("doctender.laya_url", srv.URL)
+			f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+			e.drain()
+			if key, how := e.categoryHow(string(f.ID)); key != "court_filing" || how != "model" {
+				t.Fatalf("fallback decision = %q by %q", key, how)
+			}
+			_, md := e.markdown(e.attorney, f.ID)
+			if !strings.Contains(md, tc.check) || strings.Contains(md, diagnostic) {
+				t.Fatalf("expected a sanitized category check %q in the Markdown copy", tc.check)
+			}
+			if n := e.aiCalls("provider = ? AND model = ? AND task = ? AND file_id = ?", "laya", "laya", TaskCategorizing, string(f.ID)); n != 1 {
+				t.Fatalf("expected one sanitized decision-service call in the AI log, got %d", n)
+			}
+			if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", ProviderOpenAI, TaskCategorizing, string(f.ID)); n != 1 {
+				t.Fatalf("expected one fallback call in the AI log, got %d", n)
+			}
+		})
+	}
+}
+
 // A fresh install uses the administrator's Categorizing selection through the
 // existing provider router. The providers are loopback fakes, not live services.
 func TestCategoryModelFreshInstallUsesAdminSelection(t *testing.T) {

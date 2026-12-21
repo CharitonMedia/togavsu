@@ -28,6 +28,7 @@ type layaAnswer struct {
 	Confidence float64 `json:"confidence"`
 	Model      string  `json:"model"`
 	Device     string  `json:"device"`
+	responded  bool
 }
 
 // layaTextChars is how much of the document the model reads.
@@ -38,7 +39,7 @@ const layaTextChars = domain.DocTenderLayaTextChars
 func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, error) {
 	base, err := s.setting(ctx, "doctender.laya_url")
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{}, fmt.Errorf("category model setting could not be read")
 	}
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base == "" {
@@ -52,7 +53,7 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	// and never holds the worker.
 	wait, err := s.duration(ctx, "ai.timeout")
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{}, fmt.Errorf("category model timeout could not be read")
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -62,25 +63,27 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	body, _ := json.Marshal(map[string]string{"name": name, "text": text})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/categorize", bytes.NewReader(body))
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{}, fmt.Errorf("category model request could not be prepared")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client := categoryHTTPClient(s.d.Laya)
 	resp, err := client.Do(req)
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{}, fmt.Errorf("category model request failed")
 	}
 	defer resp.Body.Close()
+	// These errors become a published Markdown check note, so neither a
+	// response body nor untrusted parser diagnostics may be copied into them.
+	if resp.StatusCode != http.StatusOK {
+		return layaAnswer{responded: true}, fmt.Errorf("category model answered %d", resp.StatusCode)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{responded: true}, fmt.Errorf("category model answer could not be read")
 	}
-	if resp.StatusCode != http.StatusOK {
-		return layaAnswer{}, fmt.Errorf("category model answered %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	a := layaAnswer{Confidence: -1}
+	a := layaAnswer{Confidence: -1, responded: true}
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return layaAnswer{}, fmt.Errorf("unreadable category model answer: %w", err)
+		return layaAnswer{responded: true}, fmt.Errorf("category model answer was not valid JSON")
 	}
 	return a, nil
 }
@@ -205,9 +208,12 @@ func ruleCategory(source, head string, domains []string) string {
 	return ""
 }
 
-// layaModel names the category model's answer for logs: its own model name, or "laya".
+// Only a compact model identifier, not free-form service text, belongs in
+// logs or the published Markdown model field.
+var layaModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$`)
+
 func layaModel(a layaAnswer) string {
-	if m := strings.TrimSpace(a.Model); m != "" {
+	if m := strings.TrimSpace(a.Model); layaModelID.MatchString(m) {
 		return m
 	}
 	return "laya"

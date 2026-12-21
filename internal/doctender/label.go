@@ -408,32 +408,40 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		}
 		out := categoryOutcome{Agree: true}
 		note := ""
-		if a, err := s.askLaya(ctx, w.file.Name, c.Body); err != nil {
-			note = "category model not used: " + err.Error()
-		} else {
-			// Every model call is on the AI call log, the category model's too (no tokens, no cost).
-			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: layaModel(a)}, Route{}, w.file.ID, w.job.MatterID); err != nil {
+		decision, categoryErr := s.askLaya(ctx, w.file.Name, c.Body)
+		modelID := layaModel(decision)
+		if decision.responded {
+			// Log delivery even if the service returned no usable decision.
+			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: modelID}, Route{}, w.file.ID, w.job.MatterID); err != nil {
 				return unitWork{}, err
 			}
-			if a.Confidence < float64(zero) || a.Confidence > float64(one) {
+		}
+		if categoryErr != nil {
+			note = "category model not used: " + categoryErr.Error()
+		} else {
+			decision.Category = strings.TrimSpace(decision.Category)
+			_, active := byKey[decision.Category]
+			switch {
+			case decision.Confidence < float64(zero) || decision.Confidence > float64(one):
 				note = "category model confidence must be between 0 and 1"
-			} else {
-				a.Category = strings.TrimSpace(a.Category)
-				out.Laya = &CategoryAnswer{Category: a.Category, Confidence: a.Confidence}
+			case !active:
+				note = "category model returned an inactive category"
+			default:
+				out.Laya = &CategoryAnswer{Category: decision.Category, Confidence: decision.Confidence}
 				min, err := s.threshold(ctx)
 				if err != nil {
 					return unitWork{}, err
 				}
 				model := "laya"
-				if a.Model != "" {
-					model = "laya/" + a.Model
+				if modelID != "laya" {
+					model += "/" + modelID
 				}
-				if _, ok := byKey[a.Category]; ok && a.Confidence >= min {
+				if decision.Confidence >= min {
 					out.Answer, out.How = *out.Laya, "laya"
 					return unitWork{Method: "categorizing", Model: model, Passed: true, CheckMethod: "category_model",
-						CheckResult: fmt.Sprintf("category model chose %s at %.3f", a.Category, a.Confidence), Text: jsonText(out)}, nil
+						CheckResult: fmt.Sprintf("category model chose %s at %.3f", decision.Category, decision.Confidence), Text: jsonText(out)}, nil
 				}
-				note = fmt.Sprintf("category model chose %s at %.3f, below %.3f or not active", a.Category, a.Confidence, min)
+				note = fmt.Sprintf("category model chose %s at %.3f, below %.3f", decision.Category, decision.Confidence, min)
 			}
 		}
 		resp, err := s.d.Models.Call(ctx, Request{Task: TaskCategorizing, Check: fallback, System: categoryPrompt(cats), JSON: true,
@@ -448,12 +456,12 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		}
 		var a CategoryAnswer
 		if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &a); err != nil {
-			work.CheckResult = strings.TrimSpace(note + "; unreadable category answer: " + err.Error())
+			work.CheckResult = strings.TrimPrefix(note+"; language model category answer was not valid JSON", "; ")
 			return work, nil
 		}
 		a.Category = strings.TrimSpace(a.Category)
 		if _, ok := byKey[a.Category]; !ok {
-			work.CheckResult = strings.TrimSpace(fmt.Sprintf("%s; the model chose %q, which is not an active category", note, a.Category))
+			work.CheckResult = strings.TrimPrefix(note+"; language model returned an inactive category", "; ")
 			return work, nil
 		}
 		out.Answer, out.How = a, "model"
