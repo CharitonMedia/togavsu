@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/url"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
@@ -15,6 +17,7 @@ func (a *App) pasuNoticesVisible(ctx context.Context, p domain.Principal) func([
 	if pasutasks.RequireStaff(p) != nil {
 		return nil
 	}
+	ctx = db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool))
 	on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
 	if err != nil || !on {
 		return nil
