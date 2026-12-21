@@ -233,8 +233,18 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 		// the whole write. Grants added after request authentication never
 		// upgrade that principal; revoked roles fail closed.
 		var stored string
-		err := tx.QueryRowContext(ctx, `SELECT roles FROM users WHERE id=$1 AND active=1 FOR SHARE`, who.UserID).Scan(&stored)
-		if errors.Is(err, sql.ErrNoRows) {
+		var err error
+		if s.NoticeRecipientRoles != nil {
+			stored, err = s.NoticeRecipientRoles(ctx, who.UserID)
+		} else {
+			var u domain.User
+			u, err = s.users.Get(ctx, who.UserID)
+			if err == nil && !u.Active {
+				err = sql.ErrNoRows
+			}
+			stored = u.Roles
+		}
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, repository.ErrNotFound) {
 			return nil, domain.Unauthenticated("sign in is required")
 		}
 		if err != nil {

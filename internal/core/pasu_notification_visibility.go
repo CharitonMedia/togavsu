@@ -11,6 +11,13 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 )
 
+func (a *App) noticeRecipientRoles(ctx context.Context, id domain.ID) (string, error) {
+	var roles string
+	err := audit.Conn(ctx, a.Pool).QueryRowContext(ctx,
+		`SELECT roles FROM users WHERE id=$1 AND active=1 FOR SHARE`, id).Scan(&roles)
+	return roles, err
+}
+
 func (a *App) noticeMatterViews(ctx context.Context, p domain.Principal, lock bool) (func([]domain.ID) (map[domain.ID]domain.MatterView, error), error) {
 	return a.Store.NoticeMatterViews(ctx, p, lock, a.now())
 }
