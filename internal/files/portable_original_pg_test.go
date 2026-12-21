@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/portabledocuments"
@@ -287,6 +288,25 @@ func TestPortableOriginalStorageBoundary(t *testing.T) {
 		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
 		if err == nil {
 			t.Fatal("short original was stored")
+		}
+	})
+	t.Run("authorization lost after storing bytes", func(t *testing.T) {
+		in := base
+		in.Size = int64(len(payload))
+		in.SHA256 = hex.EncodeToString(sum[:])
+		denied := domain.Forbidden("test actor lost access")
+		in.AuthorizeCommit = func(txCtx context.Context) error {
+			if audit.Tx(txCtx, e.Pool()) == nil {
+				t.Fatal("authorization check ran outside the file transaction")
+			}
+			if slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) {
+				t.Fatal("authorization check ran before storing the original")
+			}
+			return denied
+		}
+		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
+		if !errors.Is(err, denied) {
+			t.Fatalf("authorization lost during import: %v", err)
 		}
 	})
 	t.Run("canceled after storing bytes", func(t *testing.T) {

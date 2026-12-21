@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"mime"
 	"net/http"
 	"path"
@@ -88,11 +90,19 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		if err := app.Identity.StillHolds(ctx, p, domain.RoleAdmin); err != nil {
 			return result, err
 		}
+		var authorizationErr error
 		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, files.PortableOriginal{
 			Name: name, MatterID: matter, MediaType: media, Size: int64(len(document.Body)), SHA256: myCaseDigest(document.Body),
 			InstallationID: install, SourceSystem: "mycase", DatasetID: fileDataset,
 			SourceFileID: "doc-" + id, SourceVersionID: "ver-" + id, ArchiveSHA256: archiveDigest, MyCaseBundle: true,
+			AuthorizeCommit: func(ctx context.Context) error {
+				authorizationErr = app.lockMyCaseAdministrator(ctx, p)
+				return authorizationErr
+			},
 		}, bytes.NewReader(document.Body))
+		if authorizationErr != nil {
+			return result, authorizationErr
+		}
 		switch {
 		case err != nil:
 			result.FilesSkipped++
@@ -215,9 +225,26 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			mappings[c.ID] = matter.ID
 			result.MattersCreated++
 		}
-		return app.Identity.StillHolds(ctx, p, domain.RoleAdmin)
+		return app.lockMyCaseAdministrator(ctx, p)
 	})
 	return mappings, err
+}
+
+// Keep the current role and active-state decision valid through commit.
+func (app *App) lockMyCaseAdministrator(ctx context.Context, p domain.Principal) error {
+	tx := audit.Tx(ctx, app.Pool)
+	if tx == nil {
+		return reviewUnavailable()
+	}
+	var actor domain.ID
+	err := tx.QueryRowContext(ctx, `SELECT id FROM core.users WHERE id = $1 FOR SHARE`, p.UserID).Scan(&actor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Forbidden("an active administrator is required")
+	}
+	if err != nil {
+		return err
+	}
+	return app.Identity.StillHolds(ctx, p, domain.RoleAdmin)
 }
 
 func myCaseBillingType(value *string) (string, bool) {

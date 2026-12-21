@@ -426,7 +426,7 @@ func TestDirectMyCaseImportRechecksAdministratorBeforeWriting(t *testing.T) {
 	for _, tc := range []struct {
 		name, update string
 	}{
-		{"deactivated", `UPDATE core.users SET active = false WHERE id = $1`},
+		{"deactivated", `UPDATE core.users SET active = 0 WHERE id = $1`},
 		{"demoted", `UPDATE core.users SET roles = '["staff"]' WHERE id = $1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
