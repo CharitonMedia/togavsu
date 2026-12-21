@@ -169,7 +169,7 @@ func inspectHeldEntity(entity string) bool {
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
-		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings":
+		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_tender_results", "doc_tender_exceptions":
 		return true
 	default:
 		return false
@@ -385,14 +385,15 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 			continue
 		}
 		_, excluded := p.excludedRenditions[row.sourceID]
-		if len(row.deps) == 0 {
+		parent := slices.IndexFunc(row.deps, func(dep depRef) bool { return dep.entity == "file_versions" })
+		if parent == -1 {
 			// An explicitly withheld reference does not exclude the rendition.
 			if !p.excludeDocuments && !excluded {
 				row.brokenRef = true
 			}
 			continue
 		}
-		versionID := row.deps[0].id
+		versionID := row.deps[parent].id
 		version := p.open[recordKey("file_versions", versionID)]
 		if version == nil {
 			version = p.held[recordKey("file_versions", versionID)]
@@ -815,8 +816,13 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "trust_ledger_details":
 		required["trust_entry"] = "trust_ledger"
-	case "file_quarantine_marks":
+	case "file_quarantine_marks", "doc_tender_results":
 		required["file_version"] = "file_versions"
+	case "doc_tender_exceptions":
+		required["file"] = "files"
+		if presentDocumentRef(fields["file_version"]) {
+			required["file_version"] = "file_versions"
+		}
 	case "trust_evergreen":
 		required["matter"] = "matters"
 	case "matters":
@@ -1044,6 +1050,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["from_file"], required["to_file"] = "files", "files"
 	case "file_renditions":
 		required["file_version"] = "file_versions"
+		if presentDocumentRef(fields["made_by"]) {
+			required["made_by"] = "users"
+		}
 		var meta renditionMember
 		shaErr := json.Unmarshal(fields["sha256"], &meta.SHA)
 		sizeErr := json.Unmarshal(fields["size_bytes"], &meta.Size)
@@ -1076,7 +1085,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			required["current_version"] = "file_versions"
 		}
 	}
-	if row.entity == "invoice_lines" || row.entity == "trust_ledger" {
+	if row.entity == "invoice_lines" || row.entity == "trust_ledger" || row.entity == "payment_refunds" {
 		var amount money
 		if _, err := decodeStrict(fields["amount"], &amount); err == nil {
 			row.amount, row.currency, _ = canonicalMoney(amount)
@@ -1094,7 +1103,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		var code string
 		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") ||
 			(row.entity == "trust_reconciliation_signoffs" && (name == "report_file" || name == "report_version")) ||
-			row.entity == "file_quarantine_marks" {
+			row.entity == "file_quarantine_marks" || row.entity == "doc_tender_results" || row.entity == "doc_tender_exceptions" ||
+			(row.entity == "file_renditions" && name == "made_by") {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical)
 			if name == "file" {
@@ -1187,8 +1197,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				}
 			}
 		}
-		if (row.entity == "time_entries" || row.entity == "expenses") && name == "matter" && len(deps) != 0 {
-			row.matterID = deps[0].id
+		if name == "matter" && len(deps) != 0 {
+			switch row.entity {
+			case "time_entries", "expenses", "payment_plans":
+				row.matterID = deps[0].id
+			}
 		}
 		if row.entity == "invoice_lines" && name == "invoice" && len(deps) != 0 {
 			row.invoiceID = deps[0].id
@@ -1519,6 +1532,27 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		return false
 	}
+	if row.entity == "time_entries" || row.entity == "expenses" {
+		for _, dep := range row.deps {
+			if dep.entity == "invoices" {
+				invoice := knownDependency(dep.entity, dep.id, open, held)
+				return invoice != nil && conflictingKnownIDs(row.matterID, invoice.matterID)
+			}
+		}
+		return false
+	}
+	if row.entity == "payment_plan_invoices" {
+		var plan, invoice *decoded
+		for _, dep := range row.deps {
+			switch dep.entity {
+			case "payment_plans":
+				plan = knownDependency(dep.entity, dep.id, open, held)
+			case "invoices":
+				invoice = knownDependency(dep.entity, dep.id, open, held)
+			}
+		}
+		return plan != nil && invoice != nil && conflictingKnownIDs(plan.matterID, invoice.matterID)
+	}
 	if row.entity == "invoice_lines" {
 		invoice := knownDependency("invoices", row.invoiceID, open, held)
 		if invoice == nil {
@@ -1578,7 +1612,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		if entry == nil {
 			return false
 		}
-		if entry.trustKind != "" && entry.trustKind != "refund" {
+		if (entry.trustKind != "" && entry.trustKind != "refund") ||
+			conflictingKnownIDs(entry.currency, row.currency) ||
+			(entry.amount != "" && row.amount != "" && !oppositeMinorUnits(row.amount, entry.amount)) {
 			return true
 		}
 		payment := knownDependency("payments", row.paymentID, open, held)

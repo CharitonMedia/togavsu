@@ -472,6 +472,12 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		if !hasFinding(preview, "checksum_mismatch", "file_renditions", "rend-1") {
 			t.Fatalf("inconsistent rendition bytes were accepted: %+v", preview.Findings)
 		}
+		renditionStreams["file_renditions"] = jsonl(fmt.Sprintf(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"ver-1"},"made_by":{"entity":"users","id":"missing-user"},"size_bytes":%d,"sha256":"%x"}`, len(documentBody), sum))
+		options.extra = map[string]string{path: documentBody, renditionPath: documentBody}
+		preview = mustStage(t, NewStore(), buildArchive(t, options))
+		if !hasFinding(preview, "missing_dependency", "file_renditions", "rend-1") {
+			t.Fatalf("missing rendition creator was ignored: %+v", preview.Findings)
+		}
 		renditionStreams["file_renditions"] = jsonl(fmt.Sprintf(`{"id":"rend-1","file_version":{"entity":"file_versions","withheld":true,"reason":"outside_scope"},"member":%q,"size_bytes":%d,"sha256":"%x"}`, renditionPath, len(documentBody), sum))
 		options.extra = map[string]string{path: documentBody}
 		preview = mustStage(t, NewStore(), buildArchive(t, options))
@@ -2013,19 +2019,36 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 	}
 }
 
-func TestInvoiceLineRejectsExpenseFromAnotherMatter(t *testing.T) {
+func TestHeldDocTenderRecordsCheckFileReferences(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"doc_tender_results":    jsonl(`{"id":"result","file_version":{"entity":"file_versions","id":"missing-version"}}`),
+		"doc_tender_exceptions": jsonl(`{"id":"exception","file":{"entity":"files","id":"missing-file"}}`),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "doc_tender_results", "result") ||
+		!hasFinding(preview, "missing_dependency", "doc_tender_exceptions", "exception") {
+		t.Fatalf("missing Doc Tender references were ignored: %+v", preview.Findings)
+	}
+}
+
+func TestBillingReferencesRejectOtherMatters(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters": jsonl(
 			`{"id":"m1","title":"First","client":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"m2","title":"Second","client":{"entity":"contacts","id":"c1"}}`,
 		),
-		"invoices":      jsonl(`{"id":"i1","number":"1001","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`),
-		"expenses":      jsonl(`{"id":"expense-2","matter":{"entity":"matters","id":"m2"}}`),
-		"invoice_lines": jsonl(`{"id":"line-1","invoice":{"entity":"invoices","id":"i1"},"expense":{"entity":"expenses","id":"expense-2"},"description":"Charge","amount":{"currency":"USD","minor_units":"100"}}`),
+		"invoices":              jsonl(`{"id":"i1","number":"1001","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`),
+		"expenses":              jsonl(`{"id":"expense-2","matter":{"entity":"matters","id":"m2"},"invoice":{"entity":"invoices","id":"i1"}}`),
+		"invoice_lines":         jsonl(`{"id":"line-1","invoice":{"entity":"invoices","id":"i1"},"expense":{"entity":"expenses","id":"expense-2"},"description":"Charge","amount":{"currency":"USD","minor_units":"100"}}`),
+		"time_entries":          jsonl(`{"id":"time-2","matter":{"entity":"matters","id":"m2"},"invoice":{"entity":"invoices","id":"i1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`),
+		"payment_plans":         jsonl(`{"id":"plan-2","matter":{"entity":"matters","id":"m2"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
+		"payment_plan_invoices": jsonl(`{"id":"plan-invoice","plan":{"entity":"payment_plans","id":"plan-2"},"invoice":{"entity":"invoices","id":"i1"}}`),
 	}}))
-	if !hasFinding(preview, "invalid_dependency", "invoice_lines", "line-1") {
-		t.Fatalf("cross-matter expense was not detected: %+v", preview.Findings)
+	if !hasFinding(preview, "invalid_dependency", "invoice_lines", "line-1") ||
+		!hasFinding(preview, "invalid_dependency", "expenses", "expense-2") ||
+		!hasFinding(preview, "invalid_dependency", "time_entries", "time-2") ||
+		!hasFinding(preview, "invalid_dependency", "payment_plan_invoices", "plan-invoice") {
+		t.Fatalf("cross-matter references were not detected: %+v", preview.Findings)
 	}
 }
 
@@ -2043,6 +2066,15 @@ func TestRefundAccountMustMatchPaymentWithWithheldLedgerEntry(t *testing.T) {
 	entry.accountID = payment.accountID
 	if invalidRequiredRelationship(refund, nil, held) {
 		t.Fatal("refund to the payment's trust account was rejected")
+	}
+	refund.amount, refund.currency = "100", "USD"
+	entry.amount, entry.currency = "-500", "USD"
+	if !invalidRequiredRelationship(refund, nil, held) {
+		t.Fatal("refund with a different amount was accepted")
+	}
+	entry.amount = "-100"
+	if invalidRequiredRelationship(refund, nil, held) {
+		t.Fatal("matching refund amount was rejected")
 	}
 }
 
