@@ -111,7 +111,7 @@ func (a *App) domain(r *http.Request) *http.ServeMux {
 func (a *App) dispatch(w http.ResponseWriter, r *http.Request) { a.domain(r).ServeHTTP(w, r) }
 
 // screenPrefixes are the server-rendered areas; staticPrefixes are their public assets.
-var screenPrefixes = []string{"/practice/", "/billing", "/trust", "/calendar", "/files/", "/matters/", "/doc-tender", "/admin/doc-tender"}
+var screenPrefixes = []string{"/practice/", "/billing", "/trust", "/pasu/notices", "/calendar", "/files/", "/matters/", "/doc-tender", "/admin/doc-tender"}
 var staticPrefixes = []string{"/practice/static/", "/calendar/static/", "/files/static/", "/editor/", "/editor-host/"}
 
 func isScreen(path string) bool {

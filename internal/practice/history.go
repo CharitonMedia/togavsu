@@ -210,19 +210,31 @@ func (s *Service) moneyEventAllows(ctx context.Context, p domain.Principal, row 
 	return s.paymentReadable(ctx, p, row)
 }
 
+// SetPasuNoticeEventReadable connects native event history to the current
+// notification ownership and domain authorization policy.
+func (s *Service) SetPasuNoticeEventReadable(check func(context.Context, domain.Principal, domain.Event) bool) {
+	s.pasuNoticeReadable = check
+}
+
 func (s *Service) pasuEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
 	switch row.RecordType {
 	case "pasu_task":
 		return pasutasks.RequireStaff(p) == nil &&
 			(p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "pasu_tasks:read"))
+	case domain.PasuNoticeEventRecord, domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord:
+		return s.pasuNoticeReadable != nil && s.pasuNoticeReadable(ctx, p, row)
 	case domain.PasuInboxEventRecord:
-		if row.Action != domain.PasuInboxEventAction || pasutasks.RequireStaff(p) != nil ||
+		if (row.Action != domain.PasuInboxEventAction && row.Action != "pasu_inbox.accepted") ||
+			pasutasks.RequireStaff(p) != nil ||
 			(p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_inbox:read")) {
 			return false
 		}
-		// A session or scoped bearer sees only its own events. The separate admin
-		// inbox inspection endpoint does not grant access here. No viewer-supplied
-		// recipient can be used to look up this event's actual authorized recipient.
+		// Administrators can inspect firm handoffs in regular activity without
+		// acquiring the recipient's ability to accept or change the receipt.
+		if p.HasRole(domain.RoleAdmin) {
+			return true
+		}
+		// Identify the addressed recipient from the retained original receipt.
 		r, ok := s.db.(interface {
 			PasuInboxEventRecipient(context.Context, domain.ID, domain.ID) (bool, error)
 		})

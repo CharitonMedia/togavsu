@@ -19,11 +19,11 @@ import (
 type twoNotes struct{}
 
 func (twoNotes) UnreadCount(context.Context, domain.Principal) (int, error) { return 2, nil }
-func (twoNotes) Recent(context.Context, domain.Principal, int) ([]Notification, error) {
-	return []Notification{
+func (twoNotes) Notifications(context.Context, domain.Principal, *bool, string, int) (NotificationPage, error) {
+	return NotificationPage{Items: []Notification{
 		{ID: "n-1", Title: "Filed", At: time.Date(2026, 1, 15, 3, 30, 0, 0, time.UTC)},
 		{ID: "n-2", Title: "Served", At: time.Date(2026, 1, 16, 3, 30, 0, 0, time.UTC)},
-	}, nil
+	}}, nil
 }
 func (twoNotes) MarkRead(context.Context, domain.Principal, domain.ID) (Notification, error) {
 	return Notification{}, nil

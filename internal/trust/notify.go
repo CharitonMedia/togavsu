@@ -5,12 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
+	"net/http"
 	"net/smtp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -167,44 +172,16 @@ func (s *Service) Notifications(ctx context.Context, who domain.Principal, read 
 	if err != nil {
 		return Page[Notification]{}, err
 	}
-	rows, err := s.notifications(ctx, who, read)
+	withNext := limit + 1
+	rows, err := s.ownNotifications(ctx, who, notificationSelection{read: read, cursor: cursor, limit: &withNext})
 	if err != nil {
 		return Page[Notification]{}, err
 	}
-	var start int
-	if cursor != "" {
-		start = len(rows)
-		for i, n := range rows {
-			if string(n.ID) < cursor {
-				start = i
-				break
-			}
-		}
-	}
-	page := Page[Notification]{Limit: limit, Items: []Notification{}}
-	end := start + limit
-	if end < len(rows) {
-		page.Items, page.NextCursor = rows[start:end], string(rows[end-1].ID)
-	} else if start < len(rows) {
-		page.Items = rows[start:]
+	page := Page[Notification]{Limit: limit, Items: rows}
+	if len(rows) > limit {
+		page.Items, page.NextCursor = rows[:limit], string(rows[limit-1].ID)
 	}
 	return page, nil
-}
-
-// notifications is the caller's visible notifications, newest first, filtered by read
-// state when read is set.
-func (s *Service) notifications(ctx context.Context, who domain.Principal, read *bool) ([]Notification, error) {
-	all, err := s.ownNotifications(ctx, who)
-	if err != nil {
-		return nil, err
-	}
-	var rows []Notification
-	for i := len(all) - 1; i >= 0; i-- {
-		if n := all[i]; read == nil || (n.ReadAt != nil) == *read {
-			rows = append(rows, n)
-		}
-	}
-	return rows, nil
 }
 
 // UnreadCount is the bell count: the caller's own unread notifications they may see.
@@ -213,90 +190,306 @@ func (s *Service) UnreadCount(ctx context.Context, who domain.Principal) (int, e
 		return 0, domain.Unauthenticated("sign in is required")
 	}
 	unread := false
-	rows, err := s.notifications(ctx, who, &unread)
+	rows, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread})
 	return len(rows), err
 }
 
-func (s *Service) ownNotifications(ctx context.Context, who domain.Principal) ([]Notification, error) {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at FROM notifications WHERE user_id = $1 ORDER BY id`, string(who.UserID))
-	if err != nil {
-		return nil, err
+type notificationSelection struct {
+	read       *bool
+	id         domain.ID
+	cursor     string
+	limit      *int // visible rows; nil means all matching rows
+	lockSource bool // a mutation needs the current source through commit
+}
+
+// ownNotification uses the primary key and recipient, without reading any other notices.
+func (s *Service) ownNotification(ctx context.Context, who domain.Principal, id domain.ID, lockSource bool) (Notification, error) {
+	if who.UserID.IsZero() {
+		return Notification{}, domain.Unauthenticated("sign in is required")
 	}
-	var all []Notification
-	for rows.Next() {
-		var n Notification
-		var created, updated, read int64
-		var matter *string
-		if err := rows.Scan(&n.ID, &created, &n.CreatedBy, &updated, &n.UserID, &n.Kind, &n.Title, &n.Link, &matter, &read); err != nil {
-			rows.Close()
+	if id.IsZero() {
+		return Notification{}, domain.NotFound("notification")
+	}
+	rows, err := s.ownNotifications(ctx, who, notificationSelection{id: id, lockSource: lockSource})
+	if err != nil {
+		return Notification{}, err
+	}
+	if len(rows) == 0 {
+		return Notification{}, domain.NotFound("notification")
+	}
+	return rows[0], nil
+}
+
+func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q notificationSelection) ([]Notification, error) {
+	// Visibility can consult settings, including the client matter access
+	// window. A notification mutation already holds its SQL connection.
+	tx := audit.Tx(ctx, s.db)
+	ctx = db.SettingsReadInTx(ctx, s.db, tx)
+	if q.lockSource {
+		if tx == nil {
+			return nil, errors.New("trust: notice recipient locking requires the mutation transaction")
+		}
+		// Keep roles, active status and the linked contact stable through
+		// the whole write. Grants added after request authentication never
+		// upgrade that principal; revoked roles fail closed.
+		var stored string
+		var err error
+		if s.NoticeRecipientRoles != nil {
+			stored, err = s.NoticeRecipientRoles(ctx, who.UserID)
+		} else {
+			var u domain.User
+			u, err = s.users.Get(ctx, who.UserID)
+			if err == nil && !u.Active {
+				err = sql.ErrNoRows
+			}
+			stored = u.Roles
+		}
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, repository.ErrNotFound) {
+			return nil, domain.Unauthenticated("sign in is required")
+		}
+		if err != nil {
 			return nil, err
 		}
-		n.CreatedAt, n.UpdatedAt = fromMicro(created), fromMicro(updated)
-		if read != int64(0) {
-			t := fromMicro(read)
-			n.ReadAt = &t
+		current, err := domain.ParseRoles(stored)
+		if err != nil {
+			return nil, domain.Forbidden("the notification recipient's role changed")
 		}
-		if matter != nil {
-			n.matterID = domain.ID(*matter)
+		for _, role := range who.Roles {
+			if !slices.Contains(current, role) {
+				return nil, domain.Forbidden("the notification recipient's role changed")
+			}
 		}
-		all = append(all, n)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
+	// Scope, read state and cursor narrow the SQL first. Advance the raw keyset
+	// past hidden records without letting them count towards the visible limit.
+	batch := domain.APIPageSizeDefault
+	if q.limit != nil {
+		batch = max(batch, min(*q.limit, domain.APIMaxPageSize))
 	}
-	// A notification about a matter the caller may not read is absent. Trust kinds use the
-	// trust read rule, so an accountant keeps a trust flag notification it was sent.
-	r := &readable{s: s, who: who, seen: map[domain.ID]bool{}}
-	var out []Notification
-	for _, n := range all {
-		if !n.matterID.IsZero() {
-			ok, err := r.ok(ctx, n.matterID)
+	matterReadable := s.noticeMatterReadable(ctx, who, q.lockSource)
+	var pasuChecker func([]string) (map[string]bool, error)
+	var pasuPrepared bool
+	out := []Notification{}
+	for {
+		raw, err := s.notificationRows(ctx, who.UserID, q, batch)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) == 0 {
+			return out, nil
+		}
+		var links []string
+		if s.PasuNoticesVisible != nil {
+			for _, n := range raw {
+				if n.nativePasu {
+					links = append(links, n.Link)
+				}
+			}
+		}
+		var allowed map[string]bool
+		if len(links) > 0 {
+			if !pasuPrepared {
+				pasuChecker = s.PasuNoticesVisible(ctx, who, q.lockSource)
+				pasuPrepared = true
+			}
+			if pasuChecker != nil {
+				allowed, err = pasuChecker(links)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		candidates := make([]Notification, 0, len(raw))
+		for _, n := range raw {
+			if !n.nativePasu || allowed[n.Link] {
+				candidates = append(candidates, n)
+			}
+		}
+		rows, err := matterReadable(candidates)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range rows {
+			out = append(out, n)
+			if q.limit != nil && len(out) == *q.limit {
+				return out, nil
+			}
+		}
+		if len(raw) < batch || !q.id.IsZero() {
+			return out, nil
+		}
+		q.cursor = string(raw[len(raw)-1].ID)
+	}
+}
+
+// Notice kind cannot silently carry the trust policy into ordinary matter mail.
+// Native financial notices keep their existing policy. Older user-created kinds
+// that collided with a native name are still ordinary, as their creation audit
+// records show. An ordinary recipient can be a client with current matter access.
+func (s *Service) noticeMatterReadable(ctx context.Context, who domain.Principal, lock bool) func([]Notification) ([]Notification, error) {
+	checked := make(map[domain.ID]bool)
+	views := make(map[domain.ID]domain.MatterView)
+	var matter func([]domain.ID) (map[domain.ID]domain.MatterView, error)
+	return func(batch []Notification) ([]Notification, error) {
+		var ids []domain.ID
+		for _, n := range batch {
+			if n.matterID.IsZero() || checked[n.matterID] {
+				continue
+			}
+			checked[n.matterID] = true
+			ids = append(ids, n.matterID)
+		}
+		if len(ids) > 0 {
+			if matter == nil {
+				if s.NoticeMatterViews != nil {
+					var err error
+					matter, err = s.NoticeMatterViews(ctx, who, lock)
+					if err != nil {
+						return nil, err
+					}
+				} else {
+					matter = func(ids []domain.ID) (map[domain.ID]domain.MatterView, error) {
+						return s.standaloneNoticeMatterViews(ctx, who, ids)
+					}
+				}
+			}
+			batchViews, err := matter(ids)
 			if err != nil {
 				return nil, err
 			}
+			maps.Copy(views, batchViews)
+		}
+		var out []Notification
+		for _, n := range batch {
+			if n.matterID.IsZero() {
+				out = append(out, n)
+				continue
+			}
+			view, ok := views[n.matterID]
 			if !ok {
 				continue
 			}
+			allowed, err := s.noticeKindReadable(ctx, who, n, view)
+			if err != nil {
+				return nil, err
+			}
+			if allowed {
+				out = append(out, n)
+			}
 		}
-		out = append(out, n)
+		return out, nil
+	}
+}
+
+func (s *Service) standaloneNoticeMatterViews(ctx context.Context, p domain.Principal, ids []domain.ID) (map[domain.ID]domain.MatterView, error) {
+	if s.policy.Matters == nil {
+		return nil, domain.ErrMatterReader
+	}
+	out := make(map[domain.ID]domain.MatterView, len(ids))
+	for _, id := range ids {
+		view, err := s.policy.Matters.View(ctx, p, id)
+		if err == nil {
+			out[id] = view
+			continue
+		}
+		var problem *domain.APIError
+		if !errors.Is(err, repository.ErrNotFound) &&
+			(!errors.As(err, &problem) || (problem.HTTPStatus() != http.StatusUnauthorized &&
+				problem.HTTPStatus() != http.StatusForbidden && problem.HTTPStatus() != http.StatusNotFound)) {
+			return nil, err
+		}
 	}
 	return out, nil
 }
 
-// MarkRead marks one of the caller's notifications read. Another user's id is not found.
-func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.ID) (Notification, error) {
-	all, err := s.ownNotifications(ctx, who)
+func (s *Service) noticeKindReadable(ctx context.Context, who domain.Principal, n Notification, view domain.MatterView) (bool, error) {
+	access := domain.AccessInput{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: n.matterID,
+		ClientMatter: view.ClientMatter, SharedWithClient: view.ClientMatter}
+	ordinary := domain.Decide(who, access).Allow
+	if !nativeFinancialNotice(n.Kind) {
+		return ordinary, nil
+	}
+	// Native financial kinds keep the accepted notice policy. This
+	// change does not grant or change access to their source records.
+	access.Resource = domain.ResTrust
+	financial := domain.Decide(who, access).Allow
+	if ordinary == financial {
+		return ordinary, nil
+	}
+	var generic bool
+	// A generic creation writes the only title transition from empty to
+	// nonempty. Identify it structurally, independent of audit provenance.
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
+		WHERE entity='notification' AND entity_id=$1 AND field='title' AND old_value='' AND new_value<>'')`, n.ID).Scan(&generic)
 	if err != nil {
-		return Notification{}, err
+		return false, err
 	}
-	for _, n := range all {
-		if n.ID != id {
-			continue
-		}
-		if n.ReadAt == nil {
-			now := s.now()
-			if _, err := s.db.ExecContext(ctx, `UPDATE notifications SET read_at = $1, updated_at = $1 WHERE id = $2 AND user_id = $3`, micro(now), string(id), string(who.UserID)); err != nil {
-				return Notification{}, err
-			}
-			n.ReadAt, n.UpdatedAt = &now, now
-		}
-		return n, nil
+	if generic {
+		return ordinary, nil
 	}
-	return Notification{}, domain.NotFound("notification")
+	return financial, nil
 }
 
-// MarkAllRead clears the caller's unread count and returns how many it marked.
-func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (int, error) {
-	if who.UserID.IsZero() {
-		return 0, domain.Unauthenticated("sign in is required")
+func nativeFinancialNotice(kind string) bool {
+	switch kind {
+	case NotifyTrustFlag, NotifyReplenish, NotifyReconcile,
+		"payment_plan_failed", "payment_plan_method_unknown", "payment_plan_attention", "invoice_autopay_attention":
+		return true
+	default:
+		return false
 	}
-	now := micro(s.now())
-	res, err := s.db.ExecContext(ctx, `UPDATE notifications SET read_at = $1, updated_at = $1 WHERE user_id = $2 AND read_at = 0`, now, string(who.UserID))
-	if err != nil {
-		return 0, err
+}
+
+// Missing creation history does not make a reserved native kind generic.
+const nativePasuNoticeSQL = `(n.kind = '` + domain.PasuTaskNoticeKind + `' AND NOT EXISTS (
+	SELECT 1 FROM audit_log a WHERE a.entity='notification' AND a.entity_id=n.id
+		AND a.field='title' AND a.old_value='' AND a.new_value<>''
+		AND a.reason ~ '^(token=[[:graph:]]+ )?(module=[[:graph:]]+ )?notification[.]created$'))`
+
+// Dismissed native rows remain in the archive, not live notifications.
+const liveNotificationSQL = ` NOT (` + nativePasuNoticeSQL + ` AND EXISTS (
+	SELECT 1 FROM audit_log a WHERE a.entity='notification' AND a.entity_id=n.id
+		AND a.field='removed' AND a.new_value='true'))`
+
+const notificationColumns = `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at,` +
+	nativePasuNoticeSQL + `,(` + archivedPasuNoticeSQL + `) FROM notifications n`
+
+func (s *Service) notificationRows(ctx context.Context, user domain.ID, q notificationSelection, batch int) ([]Notification, error) {
+	const selectRows = notificationColumns
+	if !q.id.IsZero() {
+		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+` WHERE id = $1 AND user_id = $2 AND `+liveNotificationSQL, q.id, user)
 	}
-	n, err := res.RowsAffected()
-	return int(n), err
+	where := ` WHERE user_id = $1 AND ` + liveNotificationSQL
+	if q.read != nil {
+		if *q.read {
+			where += ` AND read_at <> 0`
+		} else {
+			where += ` AND read_at = 0`
+		}
+	}
+	if q.cursor == "" {
+		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` ORDER BY id DESC LIMIT $2`, user, batch)
+	}
+	return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` AND id < $2 ORDER BY id DESC LIMIT $3`,
+		user, q.cursor, batch)
+}
+
+func scanNotification(row audit.RowScanner) (Notification, error) {
+	var n Notification
+	var created, updated, read int64
+	var matter *string
+	if err := row.Scan(&n.ID, &created, &n.CreatedBy, &updated, &n.UserID, &n.Kind, &n.Title, &n.Link, &matter, &read, &n.nativePasu, &n.archivedPasu); err != nil {
+		return Notification{}, err
+	}
+	n.CreatedAt, n.UpdatedAt = fromMicro(created), fromMicro(updated)
+	if read != int64(0) {
+		t := fromMicro(read)
+		n.ReadAt = &t
+	}
+	if matter != nil {
+		n.matterID = domain.ID(*matter)
+	}
+	return n, nil
 }
 
 // Sender delivers one system mail.
@@ -510,37 +703,67 @@ func headerSafe(s string) string {
 	return strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
 }
 
+// PasuNoticeSourceReadable is the live event guard, independent of the
+// live bell's dismissal filter. It accepts only the original recipient
+// while the canonical source and board remain visible.
+func (s *Service) PasuNoticeSourceReadable(ctx context.Context, who domain.Principal, id domain.ID) bool {
+	if s.PasuNoticesVisible == nil || who.UserID.IsZero() {
+		return false
+	}
+	rows, err := audit.QueryRows(ctx, s.q(ctx), scanNotification, notificationColumns+
+		` WHERE n.id=$1 AND n.user_id=$2 AND `+nativePasuNoticeSQL, id, who.UserID)
+	if err != nil || len(rows) == 0 {
+		return false
+	}
+	check := s.PasuNoticesVisible(ctx, who, false)
+	if check == nil {
+		return false
+	}
+	link := rows[0].Link
+	visible, err := check([]string{link})
+	return err == nil && visible[link]
+}
+
 // Notification is one of the caller's own notifications. Another user's id, or one about
 // a matter the caller can no longer see, is not found.
 func (s *Service) Notification(ctx context.Context, who domain.Principal, id domain.ID) (Notification, error) {
-	if who.UserID.IsZero() {
-		return Notification{}, domain.Unauthenticated("sign in is required")
-	}
-	all, err := s.ownNotifications(ctx, who)
-	if err != nil {
-		return Notification{}, err
-	}
-	for _, n := range all {
-		if n.ID == id {
-			return n, nil
-		}
-	}
-	return Notification{}, domain.NotFound("notification")
+	return s.ownNotification(ctx, who, id, false)
 }
 
-// DeleteNotification removes one of the caller's own notifications from their list. It
-// is the recipient's inbox, not a record of the firm, so it is the one row here a user
-// may delete; the deletion is audited.
+// DeleteNotification removes ordinary notices. For a native Pasu notice it
+// dismisses the bell alert without deleting the historical notice or its events.
 func (s *Service) DeleteNotification(ctx context.Context, who domain.Principal, id domain.ID) error {
-	n, err := s.Notification(ctx, who, id)
-	if err != nil {
-		return err
-	}
-	_, err = s.tx(ctx, func(ctx context.Context) error {
-		if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM notifications WHERE id = $1 AND user_id = $2`, string(n.ID), string(who.UserID)); err != nil {
+	_, err := s.tx(ctx, func(ctx context.Context) error {
+		n, err := s.ownNotification(ctx, who, id, true)
+		if err != nil {
 			return err
 		}
-		return s.record(ctx, who, "notification", n.ID, "title", n.Title, "", "notification.deleted")
+		var found domain.ID
+		if n.nativePasu {
+			active, err := s.lockUndismissedNotice(ctx, who.UserID, n.ID)
+			if err != nil {
+				return err
+			}
+			if !active {
+				return domain.NotFound("notification")
+			}
+			recordType := domain.PasuNoticeEventRecord
+			if s.PasuNoticeDeletionRecord != nil {
+				switch kind := s.PasuNoticeDeletionRecord(n.Link); kind {
+				case domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord:
+					recordType = kind
+				}
+			}
+			return s.recordPasuNotificationChange(ctx, who, n.ID, recordType, "removed", domain.PasuNoticeDeletedEvent, "Notification dismissed")
+		}
+		if err := s.q(ctx).QueryRowContext(ctx, `DELETE FROM notifications WHERE id = $1 AND user_id = $2 RETURNING id`,
+			n.ID, who.UserID).Scan(&found); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return domain.NotFound("notification")
+			}
+			return err
+		}
+		return s.record(ctx, who, "notification", found, "title", n.Title, "", "notification.deleted")
 	})
 	return err
 }
@@ -554,6 +777,9 @@ func (s *Service) SendNotification(ctx context.Context, who domain.Principal, us
 		return Notification{}, domain.Forbidden("only a module or an admin sends notifications")
 	}
 	kind, title, link = strings.TrimSpace(kind), strings.TrimSpace(title), strings.TrimSpace(link)
+	if kind == domain.PasuTaskNoticeKind {
+		return Notification{}, domain.Invalid("kind", "This kind is reserved for native Pasu notices.")
+	}
 	// The request body is already size-bounded; these are shape rules, not limits.
 	switch {
 	case kind == "" || strings.ContainsAny(kind, " \r\n"):

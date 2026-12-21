@@ -3,6 +3,8 @@
 
 {{define "panel-notes-actions"}}
 <form method="post" action="/trust/notifications/read-all"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Mark all read</button></form>
+<a href="/pasu/notices">My Pasu notice history</a>
+{{if .CanInspectPasuHistory}} <a href="/pasu/notices?view=firm">Firm Pasu notice history</a>{{end}}
 {{end}}
 
 {{define "panel-notes-list"}}

@@ -31,6 +31,16 @@ func SettingsReadInTx(ctx context.Context, pool *sql.DB, tx *sql.Tx) context.Con
 	return context.WithValue(ctx, settingsReadTxKey{}, settingsReadTx{pool, tx})
 }
 
+// LockSettingRead holds the read side of the registry writer's key lock.
+// The advisory key covers defaults as well as rows that already exist.
+func LockSettingRead(ctx context.Context, tx *sql.Tx, key string) error {
+	if tx == nil {
+		return errors.New("settings: read lock needs a transaction")
+	}
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0))`, key)
+	return err
+}
+
 // Get returns one override.
 func (s SettingsStore) Get(ctx context.Context, key string) (string, bool, error) {
 	var value string

@@ -1,8 +1,11 @@
 package domain
 
 import (
-	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
+	"encoding/json"
+	"slices"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
 )
 
 // Named product defaults. Settings and seed read these so the literal lives in one place.
@@ -197,9 +200,12 @@ func DefaultMarkers() []string {
 // last, on the fallback model, after 1 hour.
 const DefaultRetrySchedule = `["0s","1m0s","10m0s","1h0m0s"]`
 
+// PasuTaskNoticeKind is a native in-app-only workspace notification.
+const PasuTaskNoticeKind = "pasu_task"
+
 // DefaultNotificationPrefs is the firm channel grid: every kind in-app, and email for the named kinds.
 // The trust-flag email cannot be turned off.
-const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","court_calendar","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","court_calendar","replenishment","matter_assignment","update_failure","module_alert","module_egress_denied"]}`
+const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","court_calendar","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","court_calendar","replenishment","matter_assignment","pasu_task","update_failure","module_alert","module_egress_denied"]}`
 
 // HighTierCategories are the categories that need two agreeing models.
 func HighTierCategories() []string {
@@ -307,3 +313,28 @@ const (
 	ModuleLayoutIDMaxLen  = 32
 	ModuleLayoutTitleMax  = 80
 )
+
+// NotificationChannels represents firm defaults, including an explicit Pasu
+// opt-out that old stored channel lists could not express.
+type NotificationChannels struct {
+	Email             []string `json:"email"`
+	EmailLocked       []string `json:"email_locked"`
+	InApp             []string `json:"in_app"`
+	PasuInAppDisabled bool     `json:"pasu_in_app_disabled,omitempty"`
+}
+
+func ParseNotificationChannels(value string) NotificationChannels {
+	var channels NotificationChannels
+	if err := json.Unmarshal([]byte(value), &channels); err != nil {
+		channels = NotificationChannels{}
+		_ = json.Unmarshal([]byte(DefaultNotificationPrefs), &channels)
+	}
+	return channels
+}
+
+func (c NotificationChannels) InAppEnabled(kind string) bool {
+	if kind == PasuTaskNoticeKind {
+		return !c.PasuInAppDisabled
+	}
+	return slices.Contains(c.InApp, kind)
+}

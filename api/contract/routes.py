@@ -236,19 +236,52 @@ def _pasu_tasks(api: Contract) -> None:
     tasks = "/api/v1/pasu/tasks"
     task = tasks + "/{task_id}"
     inbox = "/api/v1/pasu/inbox"
+    archive = "/api/v1/pasu/notices"
+    history = {
+        "tag": "Pasu", "features": ["pasu-tasks"], "roles": FIRM, "scopes": ["notifications:read"],
+        "writes": False, "extra_access": {
+            "module_delegation": "none",
+            "scope_combination": "per_item",
+            "record_type_scopes": {"pasu_task": ["pasu_tasks:read"], "pasu_inbox": ["pasu_inbox:read"]},
+        },
+    }
+    api.add("get", archive, operation_id="listPasuNoticeHistory", summary="List retained Pasu notices",
+            description="Lists retained recipient notices whether or not their board item is still available. Firm sessions and personal API tokens only; no module delegation. A bearer also needs the corresponding Pasu task or inbox read scope.",
+            paginate=True, response_schema=_page("Notification"), extra_parameters=[{
+                "in": "query", "name": "view", "required": False, "schema": {"enum": ["mine", "firm"]},
+                "description": "Only an administrator may select the read-only firm archive.",
+            }], **history)
+    api.add("get", archive + "/{notification_id}", operation_id="getPasuNoticeHistory", summary="Read a retained Pasu notice",
+            description="Returns the retained notice and append-only lifecycle metadata, never the newer task body. Firm administrators may inspect other recipients. Firm sessions and personal API tokens only; no module delegation. A bearer also needs the corresponding Pasu task or inbox read scope.",
+            response="PasuNoticeHistory", **history)
     opts = {"tag": "Pasu", "features": ["pasu-tasks"], "roles": STAFF}
     read = ["pasu_tasks:read"]
     write = ["pasu_tasks:write"]
     event_scope = {"event_read_scopes": read}
     edit = [*write, *read]
     api.add("get", tasks, operation_id="listPasuTasks", summary="List canonical Pasu tasks",
-            description="Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter_id narrows either view.",
+            description="Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter, state, lane, priority and assignment narrow either view. Only a firm admin can specify an assignee in the firm view.",
             scopes=read, paginate=True, query=["matter_id"], extra_parameters=[{
                 "in": "query", "name": "scope", "required": False, "schema": {"enum": ["firm", "mine"]},
                 "description": "Task view filter; defaults to firm.",
+            }, {
+                "in": "query", "name": "state", "required": False, "schema": {"enum": ["open", "done", "waived"]},
+                "description": "Filter by canonical task state.",
+            }, {
+                "in": "query", "name": "priority", "required": False, "schema": {"enum": ["low", "normal", "high", "urgent"]},
+                "description": "Filter by canonical task priority.",
+            }, {
+                "in": "query", "name": "lane", "required": False, "schema": {"type": "string", "maxLength": 80},
+                "description": "Filter by canonical lane.",
+            }, {
+                "in": "query", "name": "assignment", "required": False, "schema": {"enum": ["assigned", "unassigned"]},
+                "description": "Filter by whether a task has an assignee.",
+            }, {
+                "in": "query", "name": "assignee_id", "required": False, "schema": {"$ref": "#/components/schemas/Uuid"},
+                "description": "Filter the firm board by one assignee (firm admin only).",
             }], response_schema=_page("PasuTask"), writes=False, **opts)
     api.add("post", tasks, operation_id="createPasuTask", summary="Create a canonical Pasu task",
-            description="Creates one task in an authorized matter or in the general office. An initial assignee must be an active firm staff user.",
+            description="Creates one task in the general office or in a readable matter available for new work. Closed, archived and Conflict No-Go matters can still be used to read existing tasks, but do not accept new tasks. An initial assignee must be an active firm staff user.",
             scopes=write, body="PasuTaskDraft", response="PasuTask", success="201", events=["pasu_task.created"], extra_access=event_scope, **opts)
     api.add("get", task, operation_id="getPasuTask", summary="Read a canonical Pasu task",
             description="Reads the same task used across firm, personal and matter views. Inaccessible artifact and stage references are omitted.",
@@ -275,15 +308,22 @@ def _pasu_tasks(api: Contract) -> None:
                 "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "Recipient for an admin inspection.",
             }], response_schema=_page("PasuInboxItem"), writes=False, **opts)
     api.add("post", inbox, operation_id="sendPasuInboxHandoff", summary="Send a Pasu task handoff",
-            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules. A self-originated handoff that would change assignment also requires task read and write.",
+            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. The recipient and firm administrators can see the handoff in regular activity and the linked matter timeline. A personal API token also needs pasu_inbox:read. The event is not delivered to modules. A self-originated handoff that would change assignment also requires task read and write.",
             scopes=["pasu_inbox:write"], body="PasuInboxSend", response="PasuInboxItem", success="201",
             events=["pasu_inbox.received"], extra_access={"event_read_scopes": []},
             extra_responses={"200": {"description": "Replay of the original handoff", "content": {
                 "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
             }}}, **opts)
+    api.add("post", inbox + "/{inbox_id}/delegate", operation_id="delegatePasuInboxHandoff", summary="Forward an owned Pasu handoff",
+            description="Only the named inbox recipient may forward to another active firm user. Creates a new receipt for the same canonical task without changing its assignee or the original receipt. Reusing the original request_key returns the same forwarded receipt.",
+            scopes=["pasu_inbox:write"], body="PasuInboxDelegate", response="PasuInboxItem", success="201",
+            events=["pasu_inbox.received"], extra_access={"event_read_scopes": []},
+            extra_responses={"200": {"description": "Replay of the forwarded handoff", "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
+            }}}, **opts)
     api.add("post", inbox + "/{inbox_id}/accept", operation_id="acceptPasuInboxHandoff", summary="Accept a Pasu task handoff",
-            description="Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted.",
-            scopes=["pasu_inbox:write"], body="PasuTaskVersion", response="PasuInboxItem", events=["pasu_task.assigned"], extra_access=event_scope, **opts)
+            description="Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted. The receipt recipient and firm administrators can see the acceptance in regular activity and the linked matter timeline. A personal API token also needs pasu_inbox:read. The event is not delivered to modules.",
+            scopes=["pasu_inbox:write"], body="PasuTaskVersion", response="PasuInboxItem", events=["pasu_task.assigned", "pasu_inbox.accepted"], extra_access={"event_read_scopes": ["pasu_tasks:read"]}, **opts)
 
 
 def _platform(api: Contract) -> None:
@@ -1493,7 +1533,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/matters/{matter_id}/timeline",
         operation_id="listMatterTimeline",
         summary="Case timeline",
-        description="Events for one matter, newest first. Client actions are marked client_visible. A missing matter is not_found.",
+        description="Events for one matter, newest first. Client actions are marked client_visible. Private Pasu handoff events are visible to their recipients and firm administrators; a personal API token also needs pasu_inbox:read. A missing matter is not_found.",
         tag="Matters",
         features=["activity"],
         roles=STAFF,
@@ -4664,6 +4704,10 @@ def _shell(api: Contract) -> None:
         events={"created": "notification.created", "deleted": "notification.deleted"},
         extra_access=NOTIFICATION_RECIPIENT,
     )
+    api.spec["paths"]["/api/v1/notifications/{notification_id}"]["delete"]["description"] = (
+        "Dismisses a native Pasu notice without removing its history or firm events. "
+        "Deletes an ordinary notice from the caller's list. Only the recipient can dismiss or delete."
+    )
     created = api.spec["paths"]["/api/v1/notifications"]["post"]
     for key in ("owner", "recipient", "roles_bound", "filter_before", "admin_sees_others"):
         created["x-togavsu-access"].pop(key, None)
@@ -4681,27 +4725,29 @@ def _shell(api: Contract) -> None:
         "/api/v1/notifications/{notification_id}/read",
         operation_id="markNotificationRead",
         summary="Mark a notification read",
-        description="The caller can mark only their own notifications.",
+        description="The caller can mark only their own notifications. The first acknowledgement of a Pasu notice appends a notification.read event to firm history. Changing the live task does not remove the notice.",
         tag="Shell",
         features=["notifications"],
         roles=ANY,
         scopes=["notifications:write"],
         response="Notification",
-        extra_access=NOTIFICATION_RECIPIENT,
+        events=["notification.read"],
+        extra_access={**NOTIFICATION_RECIPIENT, "event_read_scopes": []},
     )
     api.add(
         "post",
         "/api/v1/notifications:read-all",
         operation_id="markAllNotificationsRead",
         summary="Mark all notifications read",
-        description="Clears the caller's unread count. The count covers only the caller's own rows, filtered before paging.",
+        description="Clears the caller's unread count. The count covers only authorized owned rows, filtered before paging. Each changed Pasu notice emits one recipient-only notification.read event. Within the configured idempotency retention period, a replay does not acknowledge notices that arrived after the original request. A keyed request accepts no more than 200 visible unread notices; an over-limit request does not change any notice. Unkeyed mark-all is unchanged.",
         tag="Shell",
         features=["notifications"],
         roles=ANY,
         scopes=["notifications:write"],
         success="204",
         response_content={},
-        extra_access=NOTIFICATION_RECIPIENT,
+        events=["notification.read"],
+        extra_access={**NOTIFICATION_RECIPIENT, "event_read_scopes": []},
     )
     api.add(
         "get",
@@ -5079,7 +5125,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/events",
         operation_id="listEvents",
         summary="Activities feed",
-        description="The firm's event stream, newest first. The default window is activity.window_days and the default page size activity.page_size. actor_kind=module also returns staff and client writes a module made on their behalf, which carry module_id; person filters keep those rows too.",
+        description="The firm's event stream, newest first. The default window is activity.window_days and the default page size activity.page_size. actor_kind=module also returns staff and client writes a module made on their behalf, which carry module_id; person filters keep those rows too. Pasu handoff events appear in regular activity for their recipient and firm administrators; a personal API token also needs pasu_inbox:read.",
         tag="Shell",
         features=["activity", "events"],
         roles=STAFF,

@@ -254,7 +254,9 @@ type Notification struct {
 	Link      string     `json:"link"`
 	ReadAt    *time.Time `json:"read_at"`
 
-	matterID domain.ID
+	matterID     domain.ID
+	nativePasu   bool
+	archivedPasu bool
 }
 
 // Event is a commit event such as trust.entry_posted or trust.flag_raised.

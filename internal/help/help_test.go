@@ -89,6 +89,27 @@ func TestModuleReconnectGuideNamesTheControls(t *testing.T) {
 	}
 }
 
+func TestPasuGuideCoversNativeWorkspace(t *testing.T) {
+	g, err := LoadGuide()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath, ok := g.ForPath("/pasu")
+	if !ok || byPath.Path() != "/help/topics/pasu" {
+		t.Fatalf("contextual help on Pasu resolves to %q", byPath.Path())
+	}
+	byTemplate, ok := g.ForTemplate("pasu/page.html")
+	if !ok || byTemplate.ID != byPath.ID {
+		t.Fatalf("Pasu template resolves to %q, want %q", byTemplate.ID, byPath.ID)
+	}
+	body := string(RenderMarkdown(byPath.Markdown))
+	for _, want := range []string{"<h4>Steps</h4>", "<strong>Move task</strong>", "<strong>Accept handoff</strong>", "<strong>Save panel preferences</strong>", "<strong>View workspace</strong>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("Pasu guide doesn't render %q", want)
+		}
+	}
+}
+
 func TestMarkdownEscapesEverything(t *testing.T) {
 	out := RenderMarkdown("Hello <script>alert(1)</script> **bold** [x](javascript:alert(1)) [ok](/help)\n\n- a\n- b\n\n1. one")
 	for _, bad := range []string{"<script>", `href="javascript`} {

@@ -244,13 +244,7 @@ func (s *Service) writeMySettings(ctx context.Context, p domain.Principal, in Me
 // NotificationKinds are the core kinds in the grid, in display order.
 var NotificationKinds = []struct{ Kind, Label string }{
 	{"trust_flag", "Trust flags"}, {"deadline_reminder", "Deadline reminders"}, {"court_calendar", "Court dates to review"}, {"replenishment", "Replenishment requests"},
-	{"matter_assignment", "Matter assignment"}, {"update_failure", "Update failures"}, {"module_alert", "Module alerts"}, {"module_egress_denied", "Blocked module connections"},
-}
-
-type firmChannels struct {
-	Email       []string `json:"email"`
-	EmailLocked []string `json:"email_locked"`
-	InApp       []string `json:"in_app"`
+	{"matter_assignment", "Matter assignment"}, {domain.PasuTaskNoticeKind, "Pasu tasks"}, {"update_failure", "Update failures"}, {"module_alert", "Module alerts"}, {"module_egress_denied", "Blocked module connections"},
 }
 
 func has(list []string, v string) bool {
@@ -262,12 +256,8 @@ func has(list []string, v string) bool {
 	return false
 }
 
-func (s *Service) firmChannels(ctx context.Context) firmChannels {
-	var f firmChannels
-	if err := json.Unmarshal([]byte(s.setting(ctx, "notifications.defaults")), &f); err != nil {
-		_ = json.Unmarshal([]byte(domain.DefaultNotificationPrefs), &f)
-	}
-	return f
+func (s *Service) firmChannels(ctx context.Context) domain.NotificationChannels {
+	return domain.ParseNotificationChannels(s.setting(ctx, "notifications.defaults"))
 }
 
 // NotificationPrefs is p's grid: the firm defaults with p's choices on top. A locked
@@ -288,11 +278,13 @@ func (s *Service) NotificationPrefs(ctx context.Context, p domain.Principal) ([]
 	}
 	var out []NotificationPref
 	for _, k := range NotificationKinds {
-		row := NotificationPref{Kind: k.Kind, InApp: has(f.InApp, k.Kind), Email: has(f.Email, k.Kind), EmailRequired: has(f.EmailLocked, k.Kind)}
+		row := NotificationPref{Kind: k.Kind, InApp: f.InAppEnabled(k.Kind), Email: has(f.Email, k.Kind), EmailRequired: has(f.EmailLocked, k.Kind)}
 		if m, ok := byKind[k.Kind]; ok {
 			row.InApp, row.Email = m.InApp, m.Email
 		}
-		if row.EmailRequired {
+		if k.Kind == domain.PasuTaskNoticeKind {
+			row.Email, row.EmailRequired = false, false
+		} else if row.EmailRequired {
 			row.Email = true
 		}
 		out = append(out, row)
@@ -343,7 +335,10 @@ func (s *Service) PutNotificationPrefs(ctx context.Context, p domain.Principal, 
 			return nil, domain.Invalid(field+".kind", "unknown or repeated notification kind")
 		}
 		seen[r.Kind] = true
-		if has(f.EmailLocked, r.Kind) && !r.Email {
+		if r.Kind == domain.PasuTaskNoticeKind && r.Email {
+			return nil, domain.Invalid(field+".email", "Pasu notifications are in-app only")
+		}
+		if r.Kind != domain.PasuTaskNoticeKind && has(f.EmailLocked, r.Kind) && !r.Email {
 			return nil, domain.Invalid(field+".email", "the trust below-zero email can't be turned off")
 		}
 		store = append(store, NotificationPref{Kind: r.Kind, InApp: r.InApp, Email: r.Email})
@@ -353,6 +348,21 @@ func (s *Service) PutNotificationPrefs(ctx context.Context, p domain.Principal, 
 		return nil, err
 	}
 	return s.NotificationPrefs(ctx, p)
+}
+
+// WantsCoreInApp reads core notification preferences without consulting
+// external modules. Transactional senders reuse the same database connection.
+func (s *Service) WantsCoreInApp(ctx context.Context, user domain.ID, kind string) (bool, error) {
+	rows, err := s.d.Store.NotificationPrefs(ctx, user)
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.Kind == kind {
+			return row.InApp, nil
+		}
+	}
+	return s.firmChannels(ctx).InAppEnabled(kind), nil
 }
 
 // Wants reports whether user wants kind on channel ("in_app" or "email"). Senders in
@@ -705,12 +715,31 @@ func (s *Service) UnreadCount(ctx context.Context, p domain.Principal) (n int) {
 	return n
 }
 
-// RecentNotifications is the bell panel.
-func (s *Service) RecentNotifications(ctx context.Context, p domain.Principal) ([]Notification, error) {
+// Notifications returns a bounded page for the shell bell or history screen.
+func (s *Service) Notifications(ctx context.Context, p domain.Principal, unreadOnly bool, cursor string) (NotificationPage, error) {
 	if s.d.Notifier == nil {
-		return []Notification{}, nil
+		return NotificationPage{Items: []Notification{}}, nil
 	}
-	return s.d.Notifier.Recent(ctx, p, fixed.RecentNotifications)
+	// The trust notifier uses the API pager. Keep the shell's own cap, but do
+	// not ask the pager for more than the firm permits.
+	const setting = "api.max_page_size"
+	value, err := s.d.Settings.Get(ctx, setting)
+	if err != nil {
+		return NotificationPage{}, err
+	}
+	maxPage, err := strconv.Atoi(value)
+	if err != nil {
+		return NotificationPage{}, err
+	}
+	if maxPage < domain.APIPageSizeMin || maxPage > domain.APIPageSizeCeiling {
+		return NotificationPage{}, domain.Invalid(setting, "enter a valid API maximum page size")
+	}
+	var read *bool
+	if unreadOnly {
+		unread := false
+		read = &unread
+	}
+	return s.d.Notifier.Notifications(ctx, p, read, cursor, min(fixed.RecentNotifications, maxPage))
 }
 
 // OpenNotification marks one notification read and returns its link.

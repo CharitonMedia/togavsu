@@ -32,3 +32,8 @@ var Files embed.FS
 //
 //go:embed templates/doctender
 var DocTender embed.FS
+
+// Pasu holds the native workspace page.
+//
+//go:embed templates/pasu
+var Pasu embed.FS
