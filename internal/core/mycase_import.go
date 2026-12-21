@@ -232,6 +232,9 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 
 // Keep the current role and active-state decision valid through commit.
 func (app *App) lockImportAdministrator(ctx context.Context, p domain.Principal) error {
+	if app.Identity == nil {
+		return reviewUnavailable()
+	}
 	tx := audit.Tx(ctx, app.Pool)
 	if tx == nil {
 		return reviewUnavailable()

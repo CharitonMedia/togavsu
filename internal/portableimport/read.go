@@ -438,6 +438,23 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 }
 
 func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity string, lim limits, members map[string]*zip.File, checksums map[string]string) error {
+	var requireArchived bool
+	if entity == "contacts" {
+		// VerifyCoreSchemas already checked the schema path, size and declaration.
+		body, err := readAll(members["schemas/contacts.schema.json"])
+		if err != nil {
+			return err
+		}
+		var schema map[string]json.RawMessage
+		if err := json.Unmarshal(body, &schema); err != nil {
+			return err
+		}
+		var required []string
+		if err := json.Unmarshal(schema["required"], &required); err != nil {
+			return err
+		}
+		requireArchived = slices.Contains(required, "archived")
+	}
 	input, err := member.Open()
 	if err != nil {
 		return err
@@ -453,7 +470,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if len(bytes.TrimSpace(line)) == 0 {
 			return errors.New("empty record")
 		}
-		row, err := decodeRecord(entity, append([]byte(nil), line...), members, checksums)
+		row, err := decodeRecord(entity, append([]byte(nil), line...), members, checksums, requireArchived)
 		if err != nil {
 			return err
 		}
@@ -787,10 +804,10 @@ func spansMatters(row *decoded, open, held map[string]*decoded, groups ...[]*dec
 	return false
 }
 
-func decodeRecord(entity string, line []byte, members map[string]*zip.File, checksums map[string]string) (*decoded, error) {
+func decodeRecord(entity string, line []byte, members map[string]*zip.File, checksums map[string]string, requireArchived bool) (*decoded, error) {
 	switch entity {
 	case "contacts":
-		return decodeContact(line)
+		return decodeContact(line, requireArchived)
 	case "matters":
 		return decodeMatter(line)
 	case "matter_parties":
