@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"html"
 	"net/http"
 	"net/url"
@@ -144,6 +145,15 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 		t.Fatalf("native create retry generated %d canonical tasks", len(rows))
 	}
 	task := str(t, rows[0], "id")
+	var nativeReplay string
+	if err := d.app.Pool.QueryRow(`SELECT response FROM core.core_idempotency
+		WHERE operation='createPasuTaskForm' AND idem_key=$1`, key).Scan(&nativeReplay); err != nil {
+		t.Fatal(err)
+	}
+	var taskReceipt pasuWriteReceipt
+	if err := json.Unmarshal([]byte(nativeReplay), &taskReceipt); err != nil || taskReceipt.ID != domain.ID(task) {
+		t.Fatalf("native create replay does not identify its task for selective restore: %v", err)
+	}
 	sent := d.staff.must(http.StatusCreated, "POST", pasuInboxPath, map[string]any{
 		"task_id": task, "recipient_id": owner, "request_key": "synthetic-notification-scope",
 	})
@@ -218,21 +228,31 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	}
 	markAll := func(key string) {
 		t.Helper()
-		if got := d.admin.do("POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", key); got.code != http.StatusNoContent {
-			t.Fatalf("keyed bulk read failed: %d %s", got.code, got.body)
+		if got := d.admin.do("POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", key); got.code != http.StatusNoContent || got.body != "" {
+			t.Fatalf("keyed bulk read did not return an empty 204: %d %s", got.code, got.body)
 		}
 	}
-	markAll("synthetic-original-notification-snapshot")
+	const bulkKey = "synthetic-original-notification-snapshot"
+	markAll(bulkKey)
+	var bulkReplay string
+	if err := d.app.Pool.QueryRow(`SELECT response FROM core.core_idempotency
+		WHERE operation=$1 AND idem_key=$2`, pasuReadAllOperation, bulkKey).Scan(&bulkReplay); err != nil {
+		t.Fatal(err)
+	}
+	var changed []pasuWriteReceipt
+	if err := json.Unmarshal([]byte(bulkReplay), &changed); err != nil || len(changed) != 1 || changed[0].ID != domain.ID(taskNoteID) {
+		t.Fatalf("bulk read replay does not identify exactly its changed rows for selective restore: %v", err)
+	}
 	check(d.admin, false, false)
 	intervening := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
 		"title": "Synthetic notice after bulk acknowledgement", "assignee_id": owner,
 	}).json, "id")
 	replayMCP := mcpCall(d.admin, toolName(t, "POST", "/api/v1/notifications:read-all"),
-		map[string]any{"idempotency_key": "synthetic-original-notification-snapshot"})
+		map[string]any{"idempotency_key": bulkKey})
 	if replayMCP.json["result"] == nil || strings.Contains(replayMCP.body, `"isError":true`) {
 		t.Fatalf("MCP did not replay the same bulk acknowledgement: %s", replayMCP.body)
 	}
-	markAll("synthetic-original-notification-snapshot")
+	markAll(bulkKey)
 	unread := d.admin.must(http.StatusOK, "GET", "/api/v1/notifications?read=false", nil)
 	unreadRows := items(t, unread)
 	if len(unreadRows) != 1 || !strings.Contains(unread.body, intervening) {
@@ -242,9 +262,22 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	if eventCount(d.admin, interveningNotice, domain.PasuNoticeReadEvent) != 0 {
 		t.Fatal("retry emitted a new acknowledgement")
 	}
-	markAll("synthetic-fresh-notification-snapshot")
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.idempotency_retention_hours", map[string]any{"value": 1})
+	pastRetention := domain.UnixMicroUTC(time.Now().UTC().Add(-2 * time.Hour))
+	if _, err := d.app.Pool.Exec(`UPDATE core.core_idempotency SET created_at=$1
+		WHERE operation=$2 AND idem_key=$3`, pastRetention, pasuReadAllOperation, bulkKey); err != nil {
+		t.Fatal(err)
+	}
+	markAll(bulkKey)
 	if eventCount(d.admin, interveningNotice, domain.PasuNoticeReadEvent) != 1 {
-		t.Fatal("new acknowledgement did not accept the current unread snapshot")
+		t.Fatal("expired key did not accept the current unread snapshot")
+	}
+	if err := d.app.Pool.QueryRow(`SELECT response FROM core.core_idempotency
+		WHERE operation=$1 AND idem_key=$2`, pasuReadAllOperation, bulkKey).Scan(&bulkReplay); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(bulkReplay), &changed); err != nil || len(changed) != 1 || changed[0].ID != domain.ID(interveningNotice) {
+		t.Fatalf("expired key was not replaced with the newly changed row: %v", err)
 	}
 	for _, id := range []string{noteID, taskNoteID} {
 		if eventCount(d.admin, id, domain.PasuNoticeReadEvent) != 1 || eventCount(d.staff, id, domain.PasuNoticeReadEvent) != 0 {

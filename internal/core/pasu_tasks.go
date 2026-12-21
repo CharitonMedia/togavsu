@@ -21,6 +21,29 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
+// pasuWriteReceipt names only the row a request changed. It is stored privately
+// to carry replay protection with that row; it is never used as a response.
+type pasuWriteReceipt struct {
+	ID domain.ID `json:"id"`
+}
+
+const pasuReadAllOperation = "markAllNotificationsRead"
+
+func (a *App) pasuNotificationReadAllIdem(ctx context.Context, p domain.Principal, key string, run func(context.Context) ([]domain.ID, error)) error {
+	_, _, err := a.idempotentTx(ctx, p, pasuReadAllOperation, key, []byte("{}"), func(ctx context.Context) (idemResult, error) {
+		ids, err := run(ctx)
+		if err != nil {
+			return idemResult{}, err
+		}
+		rows := make([]pasuWriteReceipt, 0, len(ids))
+		for _, id := range ids {
+			rows = append(rows, pasuWriteReceipt{ID: id})
+		}
+		return idemResult{Status: http.StatusNoContent, Body: rows}, nil
+	})
+	return err
+}
+
 func (a *App) openPasuTasks() {
 	a.PasuTasks = &pasutasks.Service{
 		Pool: a.Pool, Audit: a.Audit, Access: access.Gate{Policy: a.Practice.Policy}, Now: a.now,

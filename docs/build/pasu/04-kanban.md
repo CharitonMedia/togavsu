@@ -51,7 +51,11 @@ modules do not receive those events. Notification listing performs current
 authorization in keyset batches; a single record is read by ID and recipient.
 Native task creation uses the shared
 idempotency store; repeat submissions do not create another task or notice.
-A keyed bulk notice acknowledgement cannot acknowledge later arrivals on replay.
+Within the configured key retention period, a keyed bulk notice acknowledgement
+cannot acknowledge later arrivals on replay. Native creation and bulk reads
+store private, ID-only receipts so selective restore carries replay protection
+with the task or all the changed notice rows. Those receipts are never sent
+to API or browser clients.
 
 The layout engine keeps independent working setups, named presets, user and role
 defaults, panel order/dimensions, bounded presentation filters, and column names

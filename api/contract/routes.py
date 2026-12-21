@@ -4717,7 +4717,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/notifications:read-all",
         operation_id="markAllNotificationsRead",
         summary="Mark all notifications read",
-        description="Clears the caller's unread count. The count covers only authorized owned rows, filtered before paging. Each changed Pasu notice emits one recipient-only notification.read event. A keyed replay does not acknowledge notices that arrived after the original request.",
+        description="Clears the caller's unread count. The count covers only authorized owned rows, filtered before paging. Each changed Pasu notice emits one recipient-only notification.read event. Within the configured idempotency retention period, a replay does not acknowledge notices that arrived after the original request.",
         tag="Shell",
         features=["notifications"],
         roles=ANY,

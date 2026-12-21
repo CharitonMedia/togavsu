@@ -77,35 +77,33 @@ func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.
 // legacy behavior for other notification kinds. Each actual Pasu transition
 // is audited and appended once, atomically with the bulk write.
 func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (int, error) {
-	return s.markAllRead(ctx, who, "")
+	ids, err := s.markAllReadIDs(ctx, who)
+	return len(ids), err
 }
 
-// Marking all read with a transport key acknowledges the original snapshot once;
-// a retry must not mark a handoff that arrived after that snapshot.
-func (s *Service) markAllRead(ctx context.Context, who domain.Principal, key string) (count int, err error) {
+// markAllReadIDs describes just the rows changed by the operation so that a
+// transport's internal replay receipt can be carried back with those rows.
+func (s *Service) markAllReadIDs(ctx context.Context, who domain.Principal) (ids []domain.ID, err error) {
 	if who.UserID.IsZero() {
-		return 0, domain.Unauthenticated("sign in is required")
-	}
-	if len(key) > domain.IdempotencyKeyMaxChars {
-		return 0, domain.Invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters")
+		return nil, domain.Unauthenticated("sign in is required")
 	}
 	_, err = s.tx(ctx, func(ctx context.Context) error {
-		var err error
-		count, _, err = idem(ctx, s, who, "notifications.read_all", key, struct{}{}, func() (int, error) {
-			return s.markVisibleNotificationsRead(ctx, who)
-		})
+		ids, err = s.markVisibleNotificationsRead(ctx, who)
 		return err
 	})
-	return count, err
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
-func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.Principal) (int, error) {
+func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.Principal) ([]domain.ID, error) {
 	pasuIDs := []domain.ID{}
 	if s.PasuNoticesVisible != nil {
 		unread := false
 		visible, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread, pasuOnly: true})
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		for _, n := range visible {
 			pasuIDs = append(pasuIDs, n.ID)
@@ -113,7 +111,7 @@ func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.P
 	}
 	ids, err := json.Marshal(pasuIDs)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	type changed struct {
 		id   domain.ID
@@ -127,14 +125,16 @@ func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.P
 			WHERE user_id = $2 AND read_at = 0 AND (kind <> $3 OR id::text IN (SELECT jsonb_array_elements_text($4::jsonb)))
 			RETURNING id, kind`, micro(s.now()), who.UserID, domain.PasuTaskNoticeKind, string(ids))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
+	idsChanged := make([]domain.ID, 0, len(rows))
 	for _, row := range rows {
+		idsChanged = append(idsChanged, row.id)
 		if row.kind == domain.PasuTaskNoticeKind {
 			if err := s.recordPasuNotificationChange(ctx, who, row.id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
-				return 0, err
+				return nil, err
 			}
 		}
 	}
-	return len(rows), nil
+	return idsChanged, nil
 }

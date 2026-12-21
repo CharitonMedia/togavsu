@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -35,6 +36,9 @@ type Handler struct {
 	// Matters lists the matters the posting form's picker offers. The core sets it to the
 	// practice service; nil leaves the picker a typed matter id box.
 	Matters MatterLister
+	// ReadAllIdem stores a replay-only receipt through the core's expiring
+	// request-key transaction. The response remains 204, never the receipt.
+	ReadAllIdem func(context.Context, domain.Principal, string, func(context.Context) ([]domain.ID, error)) error
 }
 
 // EntryTypeScopes is the contract's entry_type_scopes for postTrustEntry and
@@ -622,7 +626,19 @@ func (h *Handler) sendNotification(w http.ResponseWriter, r *http.Request, p dom
 }
 
 func (h *Handler) readAll(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	if _, err := h.Svc.markAllRead(r.Context(), p, idKey(r)); err != nil {
+	var err error
+	if key := idKey(r); key != "" {
+		if h.ReadAllIdem == nil {
+			writeErr(w, errors.New("notification replay store is unavailable"))
+			return
+		}
+		err = h.ReadAllIdem(r.Context(), p, key, func(ctx context.Context) ([]domain.ID, error) {
+			return h.Svc.markAllReadIDs(ctx, p)
+		})
+	} else {
+		_, err = h.Svc.MarkAllRead(r.Context(), p)
+	}
+	if err != nil {
 		writeErr(w, err)
 		return
 	}

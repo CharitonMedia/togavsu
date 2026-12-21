@@ -705,9 +705,10 @@ func (u *UI) createPasuForm(r *http.Request, p domain.Principal, sel pasuSelecti
 		if err := pasu.Require(ctx, a.Settings, pasu.KanbanInbox); err != nil {
 			return idemResult{}, err
 		}
-		_, err := a.PasuTasks.Create(ctx, p, draft)
-		// The form's receipt contains no record data to disclose on replay.
-		return idemResult{Status: http.StatusSeeOther, Body: struct{}{}}, err
+		task, err := a.PasuTasks.Create(ctx, p, draft)
+		// Only the internal receipt carries the task ID, to keep replay and
+		// task together on restore. The browser only receives the redirect.
+		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: task.ID}}, err
 	})
 	return "Task created.", err
 }
