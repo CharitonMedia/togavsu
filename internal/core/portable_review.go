@@ -1101,6 +1101,15 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 			}
 			item.Problem = "The source exporter omitted this requested category."
 			item.FollowUp = "Export it separately or add the missing records manually if needed."
+		case "omitted_dependency":
+			item.Problem = "This export omits the links between matters and their parties."
+			item.FollowUp = "Check the source matters and add any party links you need."
+		case "unreconciled_source":
+			item.Problem = "The exporter did not reconcile these practice records against the source."
+			item.FollowUp = "Compare the imported records with the source before relying on their completeness."
+		case "stale_current_version":
+			item.Problem = "The file points to an older version even though the archive contains a newer one."
+			item.FollowUp = "Compare the versions with the source and confirm which one should be current."
 		case "source_offline":
 			item.Problem = "A requested contact source was unavailable when the archive was exported."
 			item.FollowUp = "Check that the source is available and export it again if those contacts are needed."

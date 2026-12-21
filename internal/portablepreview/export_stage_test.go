@@ -255,7 +255,10 @@ func assertReadyPreview(t *testing.T, preview portableimport.Preview, dispositio
 	if preview.Completeness != "partial" || preview.DeclarationCheck != "passed" || preview.RecordShapeCheck != "passed" || preview.SchemaKeywords != "not_applied" || preview.ReviewBlocked {
 		t.Fatalf("flags completeness %s declaration %s shape %s keywords %s blocked %v findings %#v", preview.Completeness, preview.DeclarationCheck, preview.RecordShapeCheck, preview.SchemaKeywords, preview.ReviewBlocked, preview.Findings)
 	}
-	want := map[string]string{"contacts": "source_offline", "documents": "unsupported_category", "modules": "unsupported_category"}
+	want := map[string]string{
+		"contacts": "source_offline", "documents": "unsupported_category", "modules": "unsupported_category",
+		"matter_parties": "omitted_dependency", "practice_records": "unreconciled_source",
+	}
 	for _, finding := range preview.Findings {
 		if code, ok := want[finding.Entity]; !ok || code != finding.Code {
 			t.Fatalf("unexpected anomaly %+v", finding)

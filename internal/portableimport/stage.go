@@ -394,6 +394,12 @@ func shapeMessage(code string) string {
 		return "some contact history could not be exported"
 	case "unsupported_category":
 		return "the exporter omitted a requested category"
+	case "omitted_dependency":
+		return "the export does not contain matter-party relationships"
+	case "unreconciled_source":
+		return "the exporter did not reconcile practice records"
+	case "stale_current_version":
+		return "the file points to an older version even though a newer version is present"
 	case "unexpected_document_bytes":
 		return "the archive includes document bytes marked for exclusion or quarantine"
 	case "malformed_record":

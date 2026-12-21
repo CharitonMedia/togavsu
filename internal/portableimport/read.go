@@ -1004,10 +1004,18 @@ func (p *parsedArchive) holdInconsistentDocumentVersions() {
 			continue
 		}
 		current := knownDependency("file_versions", file.currentVersion, p.open, p.held)
-		if current != nil && current.versionNumber != nil && *current.versionNumber < *latest.versionNumber {
-			file.brokenRef = true
-			invalid[file] = "current file version is older than an included version"
+		if current == nil || current.fileID != fileID || current.versionNumber == nil || *current.versionNumber >= *latest.versionNumber {
+			continue
 		}
+		const code = "stale_current_version"
+		if file.holdCode != "" {
+			p.addFinding(Finding{Code: code, Entity: file.entity, SourceID: file.sourceID})
+			continue
+		}
+		file.holdCode, file.holdMessage = code, shapeMessage(code)
+		key := recordKey(file.entity, file.sourceID)
+		p.held[key] = file
+		delete(p.open, key)
 	}
 	for row, message := range invalid {
 		if row.holdCode == "" {
@@ -1089,6 +1097,16 @@ func (p *parsedArchive) readManifestWarnings(raw json.RawMessage) {
 		finding := Finding{Code: warning.Code, Entity: "contacts"}
 		switch warning.Code {
 		case "source_offline", "unavailable_identifier", "unavailable_contact_history":
+		case "omitted_dependency":
+			if warning.Detail != "matter_parties" {
+				continue
+			}
+			finding.Entity = "matter_parties"
+		case "unreconciled_source":
+			if warning.Detail != "practice_records" {
+				continue
+			}
+			finding.Entity = "practice_records"
 		case "unsupported_category":
 			switch warning.Detail {
 			case "documents", "modules", "other":

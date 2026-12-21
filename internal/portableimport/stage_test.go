@@ -2460,8 +2460,10 @@ func TestCurrentVersionMustBeLatestIncludedVersion(t *testing.T) {
 		recordKey("file_versions", "latest"): {entity: "file_versions", fileID: "file", versionNumber: &latestNumber, canonicalDoc: true},
 	}, held: make(map[string]*decoded)}
 	archive.holdInconsistentDocumentVersions()
-	if archive.held[recordKey("files", "file")] != file || file.holdCode != "malformed_record" {
-		t.Fatal("file pointing to an older version was accepted")
+	preview := publicPreview(archive, nil, "inserted")
+	if archive.held[recordKey("files", "file")] != file || !hasFinding(preview, "stale_current_version", "files", "file") ||
+		file.brokenRef || hasFinding(preview, "missing_dependency", "files", "file") {
+		t.Fatalf("stale current version was misclassified: %+v", preview.Findings)
 	}
 }
 
