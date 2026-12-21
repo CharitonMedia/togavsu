@@ -615,7 +615,7 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	notes, err := h.Svc.notifications(r.Context(), p, nil)
+	notes, err := h.Svc.ownNotifications(r.Context(), p, notificationSelection{})
 	if err != nil {
 		h.fail(w, r, err)
 		return
