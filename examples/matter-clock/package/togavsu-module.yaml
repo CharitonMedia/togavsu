@@ -5,7 +5,7 @@ name: Matter Clock
 version: "1.0.0"
 author: Chariton Media (sample)
 homepage: https://github.com/CharitonMedia/togavsu/tree/main/examples/matter-clock
-license: Same as Togavsu
+license: Apache-2.0
 price: Free sample
 container:
   image: ghcr.io/charitonmedia/togavsu-matter-clock
