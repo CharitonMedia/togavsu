@@ -76,7 +76,7 @@ if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && grep -q 'ports: !override' "$wo
   echo "release acceptance refused a Caddy host-port override" >&2
   exit 1
 fi
-compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/marketplace-ci.yaml" "$@"; }
+compose() { COMPOSE_PROFILES= "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/marketplace-ci.yaml" "$@"; }
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
@@ -115,6 +115,11 @@ while :; do
   sleep $((i * 20))
 done
 rm -f "$up_log"
+# Even when CI opts into marketplace, a clean install must not start the optional models.
+if compose ps -a --services | grep -Ex 'laya(-train)?'; then
+  echo "clean install started an optional decision-model service" >&2
+  exit 1
+fi
 core_release_container=$(compose ps -q core)
 if [ "${TOGAVSU_RELEASE_ACCEPTANCE:-0}" = 1 ] && [ -n "${TOGAVSU_TAGGED_IMAGE_RECEIPT:-}" ]; then
   verify_tagged_core_container "$docker" "$core_release_container"

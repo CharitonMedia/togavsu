@@ -335,6 +335,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "extension-trust-entry-file-version",
                 "extension-section5-records",
                 "doc-tender-status-reprocess-model-choices",
+                "optional-doctender-decision-service",
                 "ai-call-log-filters",
                 "core-update-2a-service-principal",
                 "module-secret-create-if-absent",

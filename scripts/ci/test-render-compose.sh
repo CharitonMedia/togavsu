@@ -77,6 +77,9 @@ for channel in ("public", "candidate"):
         assert ":" + record["tag"] + "@sha256:" in block, service
     assert index_line in rendered
     assert "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules" in rendered
+    assert "TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private" in rendered
+    assert "name: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private" in rendered
+    assert 'com.docker.network.bridge.inhibit_ipv4: "true"' in rendered
     assert "networks:\n  modules:\n    internal: true" in rendered
     for service in ("core", "postgres"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
@@ -123,17 +126,28 @@ python3 "$root/scripts/ci/check-compose.py"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   for channel in public candidate; do
     docker compose --project-directory "$root" -f "$work/$channel.yaml" config --quiet
-    docker compose --project-directory "$root" -f "$work/$channel.yaml" config --images > "$work/$channel.images"
-    python3 - "$work/$channel.json" "$work/$channel.images" <<'PY'
+    # Ignore host profile selection; compare the default and opt-in service graph separately.
+    COMPOSE_PROFILES= docker compose --project-directory "$root" -f "$work/$channel.yaml" config --images > "$work/$channel.images"
+    COMPOSE_PROFILES= docker compose --project-directory "$root" -f "$work/$channel.yaml" --profile laya --profile laya-train config --images > "$work/$channel.opt-in-images"
+    COMPOSE_PROFILES= docker compose --project-directory "$root" -f "$work/$channel.yaml" config --services > "$work/$channel.services"
+    COMPOSE_PROFILES= docker compose --project-directory "$root" -f "$work/$channel.yaml" --profile laya --profile laya-train config --services > "$work/$channel.opt-in-services"
+    python3 - "$work/$channel" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-record = json.loads(Path(sys.argv[1]).read_text())
-images = Path(sys.argv[2]).read_text().splitlines()
+prefix = Path(sys.argv[1])
+record = json.loads(prefix.with_suffix(".json").read_text())
+images = set(prefix.with_suffix(".images").read_text().splitlines())
+opt_in_images = set(prefix.with_suffix(".opt-in-images").read_text().splitlines())
+services = set(prefix.with_suffix(".services").read_text().splitlines())
+opt_in_services = set(prefix.with_suffix(".opt-in-services").read_text().splitlines())
+assert opt_in_services - services == {"laya", "laya-train"}
+assert {"core", "migrate", "supervisor"} <= services
 for image in record["images"]:
     ref = image["ref"].replace("@", ":" + record["tag"] + "@", 1)
-    assert ref in images, (ref, images)
+    assert ref in opt_in_images, (ref, opt_in_images)
+    assert (ref in images) == (image["name"] != "togavsu-laya"), (ref, images)
 PY
   done
 else

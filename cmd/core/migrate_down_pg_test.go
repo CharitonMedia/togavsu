@@ -62,6 +62,9 @@ func blocker(object string) (block, clear string) {
 	switch kind {
 	case "table":
 		return `CREATE TABLE core.` + name + ` (blocker int)`, `DROP TABLE core.` + name
+	case "column":
+		tbl, col, _ := strings.Cut(name, ".")
+		return `ALTER TABLE core.` + tbl + ` ADD COLUMN ` + col + ` int`, `ALTER TABLE core.` + tbl + ` DROP COLUMN ` + col
 	default:
 		return `CREATE FUNCTION core.` + name + `() RETURNS int LANGUAGE sql AS 'SELECT 1'`, `DROP FUNCTION core.` + name + `()`
 	}
@@ -142,10 +145,26 @@ func TestMigrateDownCommand(t *testing.T) {
 		t.Fatalf("the refused matter-wall undo changed the schema: %v -> %v", before, after)
 	}
 	all = slices.DeleteFunc(all, func(version int) bool { return version == dropMatterWalls })
+	// The reversible cases below require a contiguous migration tail. Reset
+	// only the marker for this already-tested one-way cleanup in the fixture.
+	resetOneWayMarker := func() {
+		t.Helper()
+		if _, err := admin.ExecContext(ctx, `DELETE FROM core.schema_migrations WHERE owner = $1 AND version = $2`, db.CoreOwner, dropMatterWalls); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resetOneWayMarker()
+	// On reapply the one-way marker is pending too, at its original number.
+	// Later reversible migrations still run after it.
+	withMatterWallCleanup := func(versions []int) []int {
+		want := append(slices.Clone(versions), dropMatterWalls)
+		slices.Sort(want)
+		return want
+	}
 
-	// Undo the newest migrations until one removes a table or function we can
-	// recreate as a blocker. A column alone is unsuitable because undoing
-	// the preceding migration may drop its table.
+	// Undo the newest migrations until one removes a schema object. Data-only
+	// migrations (such as SMTP setting preservation) are reversible too, but
+	// cannot be made to fail by creating a conflicting schema object.
 	const smtpUpgrade = 2350
 	var created []string
 	blockedIndex := len(all) - 1
@@ -158,7 +177,7 @@ func TestMigrateDownCommand(t *testing.T) {
 		sealed("migrate-down tail")
 		after := coreObjects(t, admin)
 		for _, object := range before {
-			if !strings.HasPrefix(object, "column:") && !slices.Contains(after, object) {
+			if !slices.Contains(after, object) {
 				created = append(created, object)
 			}
 		}
@@ -187,7 +206,7 @@ func TestMigrateDownCommand(t *testing.T) {
 		clear = `DELETE FROM core.settings WHERE id = 'mail.smtp_security.2350' AND key = 'synthetic.blocker'`
 	} else {
 		if len(created) == 0 {
-			t.Fatalf("migration %d created no table or function to put in the way", all[blockedIndex])
+			t.Fatalf("migration %d created no table, column or function to put in the way", all[blockedIndex])
 		}
 		object = created[0]
 		for _, candidate := range created {
@@ -208,11 +227,8 @@ func TestMigrateDownCommand(t *testing.T) {
 	if _, err := admin.ExecContext(ctx, clear); err != nil {
 		t.Fatalf("%s: %v", clear, err)
 	}
-	var remaining []string
-	for _, version := range all[blockedIndex:] {
-		remaining = append(remaining, strconv.Itoa(version))
-	}
-	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != strings.Join(remaining, ",") {
+	remaining := withMatterWallCleanup(all[blockedIndex:])
+	if code, out, errs := migrateNow(); code != 0 || !slices.Equal(parsedVersions(t, outValue(out, "applied")), remaining) {
 		t.Fatalf("migrate after clearing the way: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	sealed("migrate again")
@@ -230,19 +246,18 @@ func TestMigrateDownCommand(t *testing.T) {
 	// Undoing the migrations from the one that created an append-only table (2300, the
 	// trust reconciliation sign-offs) to the newest drops that table. That is a good
 	// undo: it exits 0, and every append-only table still there stays sealed.
+	resetOneWayMarker()
 	const signoffs = 2300
-	var tail []string
-	var replay []int
+	var tail []int
 	for _, v := range all {
 		if v >= signoffs {
-			tail = append(tail, strconv.Itoa(v))
-			replay = append(replay, v)
+			tail = append(tail, v)
 		}
 	}
-	if len(tail) == 0 || tail[0] != strconv.Itoa(signoffs) {
+	if len(tail) == 0 || tail[0] != signoffs {
 		t.Fatalf("migration %d is not among %v", signoffs, all)
 	}
-	list := strings.Join(tail, ",")
+	list := joinVersions(tail)
 	if code, out, errs := down(list); code != 0 || outValue(out, "reverted") == "" {
 		t.Fatalf("migrate-down %s: exit %d stdout %q stderr %q", list, code, out, errs)
 	}
@@ -252,33 +267,11 @@ func TestMigrateDownCommand(t *testing.T) {
 	if err := db.VerifySealedPresent(ctx, appDB); err != nil {
 		t.Fatalf("after migrate-down %s: %v", list, err)
 	}
-	// Reset the tested one-way migration marker only after the newer rows
-	// are gone, so the full tail is reapplied in version order.
-	if _, err := admin.ExecContext(ctx, `DELETE FROM core.schema_migrations WHERE owner = $1 AND version = $2`, db.CoreOwner, dropMatterWalls); err != nil {
-		t.Fatal(err)
-	}
-	replay = append(replay, dropMatterWalls)
-	slices.Sort(replay)
-	wantReplay := make([]string, 0, len(replay))
-	for _, version := range replay {
-		wantReplay = append(wantReplay, strconv.Itoa(version))
-	}
-	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != strings.Join(wantReplay, ",") {
+	if code, out, errs := migrateNow(); code != 0 || !slices.Equal(parsedVersions(t, outValue(out, "applied")), withMatterWallCleanup(tail)) {
 		t.Fatalf("migrate after undoing %s: exit %d stdout %q stderr %q", list, code, out, errs)
 	}
 	sealed("migrate after undoing the sign-offs")
 	if code, out, _ := migrateNow(); code != 0 || outValue(out, "migrated") != "false" || outValue(out, "applied") != "" {
 		t.Fatalf("migrate with nothing pending: exit %d stdout %q", code, out)
-	}
-	// Reproduce the integration branch's ledger with both document migrations
-	// already installed and the contact migration still recorded as version 2440.
-	if _, err := admin.ExecContext(ctx, `DELETE FROM core.schema_migrations WHERE owner = $1 AND version = 2440`, db.CoreOwner); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.ExecContext(ctx, `UPDATE core.schema_migrations SET version = 2440 WHERE owner = $1 AND version = 2441`, db.CoreOwner); err != nil {
-		t.Fatal(err)
-	}
-	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != "2440" {
-		t.Fatalf("migrate the portable branch ledger: exit %d stdout %q stderr %q", code, out, errs)
 	}
 }

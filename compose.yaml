@@ -123,6 +123,7 @@ services:
       UPSTREAM_FILE: /runtime/upstream
       DOCKER_SOCKET: /var/run/docker.sock
       TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules
+      TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private
       TOGAVSU_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_default
       TOGAVSU_APPSECRETS_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_appsecrets
       TOGAVSU_ADMINSECRETS_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_adminsecrets
@@ -209,12 +210,15 @@ services:
     restart: unless-stopped
 
   # Doc Tender's category model (PRD 8.21). Answers which filing category a document
-  # belongs to. It runs on the processor; deploy/laya/compose.gpu.yaml puts it on an
+  # belongs to. Off by default and ships without model files. For an opted-in
+  # installation, mount only an authorized model folder. Runs on the processor;
+  # deploy/laya/compose.gpu.yaml puts a source build on an
   # NVIDIA graphics card. Internal network only. Doc Tender asks the language model
-  # instead whenever this service is down or unsure. A retrained model is a folder in
+  # instead whenever this service is down or unsure. Each model is a folder in
   # ./laya-models, chosen with TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/<folder>
   # (help topic doc-tender-category-model).
   laya:
+    profiles: ["laya"]
     build:
       context: ./deploy/laya
       dockerfile: Dockerfile
@@ -318,5 +322,12 @@ networks:
     internal: true
   # Only core and the category model share this one, and it has no way out.
   category_model:
+    # Keep the legacy bridge intact during upgrades; its options can't change in place.
+    name: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private
     internal: true
+    enable_ipv6: false
+    driver: bridge
+    driver_opts:
+      com.docker.network.container_iface_prefix: tgvdec
+      com.docker.network.bridge.inhibit_ipv4: "true"
   marketplace_scanner: {}

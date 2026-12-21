@@ -1,0 +1,29 @@
+name: Optional Laya runtime
+on:
+  pull_request:
+    branches: [batch2, main]
+    paths:
+      - 'compose.yaml'
+      - 'deploy/laya/**'
+      - 'scripts/ci/test-laya-runtime.sh'
+      - '.github/workflows/optional-laya-runtime.yml'
+  push:
+    branches: [batch2, main]
+    paths:
+      - 'compose.yaml'
+      - 'deploy/laya/**'
+      - 'scripts/ci/test-laya-runtime.sh'
+      - '.github/workflows/optional-laya-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  laya-runtime:
+    name: Optional Laya runtime
+    # Keep this container build and its synthetic model off self-hosted machines.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify weight-free image and opt-in mount
+        run: bash scripts/ci/test-laya-runtime.sh

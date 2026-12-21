@@ -24,6 +24,12 @@ import (
 const Redacted = "[redacted]"
 
 const (
+	decisionServiceKey = "doctender.laya_url"
+	// Internal upgrade marker, not part of the admin settings catalog.
+	legacyDecisionMarker = "doctender._legacy_laya_default"
+)
+
+const (
 	KindString   = "string"
 	KindInt      = "int"
 	KindBool     = "bool"
@@ -284,6 +290,9 @@ func (r *Registry) List(ctx context.Context) ([]Entry, error) {
 			def.Locked = true
 		}
 		entry := Entry{Definition: def, Value: value, Overridden: ok}
+		if def.Key == decisionServiceKey {
+			entry.Overridden = value != def.Default
+		}
 		if def.Secret {
 			if value != "" {
 				entry.SecretSet = true
@@ -647,13 +656,9 @@ func (r *Registry) writeOne(ctx context.Context, tx Store, def Definition, value
 // to the transaction. It reports whether the value changed; it does not record the
 // external audit event.
 func (r *Registry) write(ctx context.Context, tx Store, def Definition, value string, who domain.Principal) (Change, bool, error) {
-	prev, ok, err := tx.Get(ctx, def.Key)
+	current, err := currentValue(ctx, tx, def)
 	if err != nil {
 		return Change{}, false, err
-	}
-	current := def.Default
-	if ok {
-		current = prev
 	}
 	at := r.now().UTC()
 	change := Change{
@@ -665,7 +670,9 @@ func (r *Registry) write(ctx context.Context, tx Store, def Definition, value st
 	if value == current {
 		return change, false, nil
 	}
-	if value == def.Default {
+	// For the decision service, keep an explicit off value until every existing
+	// install is beyond the older core that used Laya when the row was missing.
+	if value == def.Default && def.Key != decisionServiceKey {
 		if err := tx.Delete(ctx, def.Key); err != nil {
 			return Change{}, false, err
 		}
@@ -692,14 +699,24 @@ func (r *Registry) current(ctx context.Context, def Definition) (string, error) 
 	if value, ok := demo.SettingValue(def.Key); ok {
 		return value, nil
 	}
-	value, ok, err := r.store.Get(ctx, def.Key)
-	if err != nil {
-		return "", err
+	return currentValue(ctx, r.store, def)
+}
+
+func currentValue(ctx context.Context, store Store, def Definition) (string, error) {
+	value, ok, err := store.Get(ctx, def.Key)
+	if err != nil || ok {
+		return value, err
 	}
-	if !ok {
-		return def.Default, nil
+	if def.Key == decisionServiceKey {
+		legacy, marked, err := store.Get(ctx, legacyDecisionMarker)
+		if err != nil {
+			return "", err
+		}
+		if marked && legacy == "true" {
+			return "http://laya:8000", nil
+		}
 	}
-	return value, nil
+	return def.Default, nil
 }
 
 func (r *Registry) persist(ctx context.Context, def Definition, value string, who domain.Principal) (Change, error) {

@@ -6,16 +6,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
-// The category model (Laya, a decision model that comes with Togavsu as the laya
+// The category model (Laya, an optional decision model available as the laya
 // service) picks a document's category from the text Doc Tender already read. When it
 // is at least doctender.review_confidence sure, its pick is applied; otherwise, or
 // when it cannot be reached, the language model picks (PRD 8.21 step 4).
@@ -36,7 +40,7 @@ const layaTextChars = domain.DocTenderLayaTextChars
 func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, error) {
 	base, err := s.setting(ctx, "doctender.laya_url")
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{}, fmt.Errorf("category model setting could not be read")
 	}
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base == "" {
@@ -50,7 +54,7 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	// and never holds the worker.
 	wait, err := s.duration(ctx, "ai.timeout")
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{}, fmt.Errorf("category model timeout could not be read")
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
@@ -60,30 +64,168 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	body, _ := json.Marshal(map[string]string{"name": name, "text": text})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/categorize", bytes.NewReader(body))
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{}, fmt.Errorf("category model request could not be prepared")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := s.d.Laya
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := categoryHTTPClient(s.d.Laya, wait, req.URL.Scheme == "https")
 	resp, err := client.Do(req)
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{}, fmt.Errorf("category model request failed")
 	}
 	defer resp.Body.Close()
+	// These errors become a published Markdown check note, so neither a
+	// response body nor untrusted parser diagnostics may be copied into them.
+	if resp.StatusCode != http.StatusOK {
+		return layaAnswer{}, fmt.Errorf("category model answered %d", resp.StatusCode)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if err != nil {
-		return layaAnswer{}, err
+		return layaAnswer{}, fmt.Errorf("category model answer could not be read")
 	}
-	if resp.StatusCode != http.StatusOK {
-		return layaAnswer{}, fmt.Errorf("category model answered %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-	}
-	var a layaAnswer
+	a := layaAnswer{Confidence: -1}
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return layaAnswer{}, fmt.Errorf("unreadable category model answer: %w", err)
+		return layaAnswer{}, fmt.Errorf("category model answer was not valid JSON")
 	}
 	return a, nil
+}
+
+func categoryHTTPClient(client *http.Client, wait time.Duration, secure bool) http.Client {
+	if client == nil {
+		// Never use an HTTP proxy. Validate each destination before sending data.
+		// Transport may detach its dial from the request, so cap the DNS/TCP and
+		// TLS phases independently as well as honoring the request deadline.
+		client = &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				ctx, cancel := context.WithTimeout(ctx, wait)
+				defer cancel()
+				return dialCategoryService(ctx, network, address, secure)
+			},
+			TLSHandshakeTimeout: wait,
+			DisableKeepAlives:   true,
+		}}
+	}
+	noRedirects := *client
+	noRedirects.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return noRedirects
+}
+
+func dialCategoryService(ctx context.Context, network, address string, secure bool) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	var ips []netip.Addr
+	var link []netip.Prefix
+	switch ip, err := netip.ParseAddr(host); {
+	case err == nil:
+		ips = []netip.Addr{ip}
+	case host == "localhost":
+		ips = []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}
+	default:
+		if !secure {
+			link = categoryLinkPrefixes()
+			if len(link) == zero {
+				return nil, fmt.Errorf("the private category network is not attached")
+			}
+		}
+		// Compose service aliases are absolute. Never expand them with a
+		// configured DNS search suffix when the private service is absent.
+		ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host+".")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !internalCategoryIPs(host, ips, secure, link) {
+		return nil, fmt.Errorf("category model address did not resolve only to permitted internal IPs")
+	}
+	var dialer net.Dialer
+	var dialErr error
+	for _, ip := range ips {
+		// Use the checked IP, not the hostname, to avoid a second DNS lookup.
+		// Only the TCP address changes; Transport still verifies TLS against the URL host.
+		var conn net.Conn
+		conn, dialErr = dialer.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+	}
+	return nil, dialErr
+}
+
+// The bridge driver gives only the dedicated category network this link
+// prefix (compose.yaml). The prefix follows every supervisor replacement.
+const categoryLinkPrefix = "tgvdec"
+
+func categoryLink(ifaces []net.Interface) *net.Interface {
+	var link *net.Interface
+	for i := range ifaces {
+		if strings.HasPrefix(ifaces[i].Name, categoryLinkPrefix) {
+			if link != nil {
+				return nil
+			}
+			link = &ifaces[i]
+		}
+	}
+	if link != nil && link.Flags&net.FlagUp != net.Flags(zero) {
+		return link
+	}
+	return nil
+}
+
+func categoryLinkPrefixes() []netip.Prefix {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	link := categoryLink(ifaces)
+	if link == nil {
+		return nil
+	}
+	addrs, err := link.Addrs()
+	if err != nil {
+		return nil
+	}
+	var prefixes []netip.Prefix
+	for _, addr := range addrs {
+		if p, err := netip.ParsePrefix(addr.String()); err == nil && p.Addr().IsPrivate() {
+			prefixes = append(prefixes, p)
+		}
+	}
+	return prefixes
+}
+
+func internalCategoryIPs(host string, ips []netip.Addr, secure bool, link []netip.Prefix) bool {
+	if len(ips) == zero {
+		return false
+	}
+	numeric, err := netip.ParseAddr(host)
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		switch {
+		case err == nil:
+			if ip != numeric.Unmap() || !(ip.IsLoopback() || (secure && ip.IsPrivate())) {
+				return false
+			}
+		case host == "localhost":
+			if !ip.IsLoopback() {
+				return false
+			}
+		default:
+			// Private DNS alone cannot authorize plaintext: a missing Compose
+			// alias can fall through to a firm's DNS and resolve elsewhere.
+			if !ip.IsPrivate() || (!secure && !slices.ContainsFunc(link, func(p netip.Prefix) bool {
+				// The shipped bridge has no host-side IP. Also reject the default
+				// reserved gateway address in case a local override assigns one.
+				network := p.Masked().Addr()
+				return p.Contains(ip) && ip != p.Addr() && ip != network && ip != network.Next()
+			})) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 var errLayaOff = fmt.Errorf("the category model is turned off")
@@ -127,9 +269,12 @@ func ruleCategory(source, head string, domains []string) string {
 	return ""
 }
 
-// layaModel names the category model's answer for logs: its own model name, or "laya".
+// Only a compact model identifier, not free-form service text, belongs in
+// logs or the published Markdown model field.
+var layaModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$`)
+
 func layaModel(a layaAnswer) string {
-	if m := strings.TrimSpace(a.Model); m != "" {
+	if m := strings.TrimSpace(a.Model); layaModelID.MatchString(m) {
 		return m
 	}
 	return "laya"

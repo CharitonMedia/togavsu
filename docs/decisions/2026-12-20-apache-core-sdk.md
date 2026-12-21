@@ -1,0 +1,11 @@
+# December 20, 2026: Apache-2.0 for core and SDK
+
+Patrick approved the transition from the former Togavsu Source-Available License to Apache-2.0 for the original core and public SDK. On follow-up he expressly confirmed Chariton Media has authority to relicense its original core/SDK, including employee and contractor contributions, excluding third-party code under its existing licenses. The non-merge author inventory identifies Patrick-related identities and automated implementation accounts (Claude, Codex, Cursor Agent, Togavsu lane/repair); three synthetic zz-address commits are integration merges, not external authored contributions. Commit metadata alone does not establish ownership; the owner's confirmation is the authority evidence.
+
+Independent module repositories do not change license as part of this decision. Earlier releases retain their associated terms unless expressly relicensed. Commercial hosting is permitted without a core license fee; one installation remains single-tenant. Optional hosting/support and paid modules are separate products.
+
+Source grant verification: standard Apache-2.0 text at root and modulekit; separate pinned LawCraft MIT/Apache notices, 17 exact go.mod dependency notices, HTMX/Gridstack and Noto notices. See third-party/README.md. The installer and core/supervisor images include the original-code grant and notices; packaging tests preserve old tag archives. The setup skill and original Laya service scripts also carry the grant. No new runtime binary release is authorized as part of this source transition.
+
+Distribution release gate: exact release image SBOM, Rust/Python/transitive dependency distribution obligations, OS package corresponding source, and the staged model's provenance/redistribution permissions remain outstanding. The release workflow refuses new binary publication while this gate is open; removing it requires independent review of that evidence. The PDF module remains GPLv3 under its own license; update its SDK pin and distribution compliance separately.
+
+Contribution intake stays issues-only during alpha pending the contribution policy decision. No runtime, access-control, billing or update behavior changes are intended.

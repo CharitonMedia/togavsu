@@ -15,6 +15,9 @@ RUN apt-get update \
     && install -d -o 65532 -g 65532 -m 700 /var/lib/togavsu-marketplace
 COPY --from=build /out/marketplace /usr/local/bin/marketplace
 COPY marketplace/config.example.json /etc/togavsu-marketplace/config.json
+COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
+COPY third-party/go/ /usr/share/licenses/togavsu/third-party/go/
+COPY --from=build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
 LABEL togavsu.role=marketplace
 USER 65532:65532
 EXPOSE 8090

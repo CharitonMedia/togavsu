@@ -1,19 +1,11 @@
-# Free for your own firm; $500 a year plus $2 a seat a month to host others
+# Togavsu core: Apache License 2.0
 
-A law firm can run Togavsu for its own practice, live client work included, at no charge, and change the code. An install serves one firm: its own staff and its own clients.
+Togavsu's original core and public module SDK (including pkg/modulekit) are open source under [Apache-2.0](LICENSE).
 
-Hosting Togavsu for pay, or running it for any firm other than your own, takes a commercial license from Chariton Media: $500 a year plus $2 a month for each seat you serve. A seat is an active user with the admin, attorney, staff, or accountant role. Client users aren't seats. The admin dashboard shows the active seat count.
+Anyone can run, modify, redistribute or commercially host the core without paying Chariton Media a software license fee. Each installation serves one firm; hosts can operate separate installations. The core does not require a license key or licensing service.
 
-Togavsu has no license key and never contacts Chariton Media to check a license. Paying for hosting is the host's duty.
+Keep the license, applicable notices and attribution when distributing the software, and identify modified files as required by Apache-2.0. The license includes patent terms and does not grant trademark rights. The software comes without warranty.
 
-Anyone may change the code and share copies of it. Running it for real work is covered only by the firm and hosting terms above. A copy you share must carry the license and the copyright notice, with every file you changed marked as changed.
+Independent modules, third-party components, model weights and services retain their own terms. A core license change does not relicense an independent module or an earlier release. Optional hosting and support are separate services.
 
-The code is source-available. It isn't open source and never converts to it.
-
-A module's author sets that module's license and price. If the marketplace flags or pulls a module, firms keep the code they already have.
-
-If someone breaks these terms, only that person loses rights under the license.
-
-Togavsu comes as is, with no warranty, and Chariton Media isn't liable for claims or damages that come from it.
-
-If this page and [LICENSE](LICENSE) ever disagree, LICENSE controls.
+[LICENSE](LICENSE) controls the grant for original core code; applicable third-party licenses and notices continue to control their components.
