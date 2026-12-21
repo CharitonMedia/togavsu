@@ -314,6 +314,21 @@ func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, fail func(contex
 		if err := store.SaveHit(txCtx, hit); err != nil {
 			return err
 		}
+		discarded := hit
+		discarded.Decision = DecisionEscalate
+		if err := store.Memory.SaveHit(txCtx, discarded); err != nil {
+			return err
+		}
+		snapshot := NewMemory()
+		if err := overlayPending(snapshot, store.pending, make(map[[2]string]int64)); err != nil {
+			return err
+		}
+		if _, persisted, ok := snapshot.FindHit(hit.ID); !ok || persisted.Decision != DecisionNoGo {
+			t.Fatalf("tracked write used the mutable live decision: %+v", persisted)
+		}
+		if err := store.Memory.SaveHit(txCtx, hit); err != nil {
+			return err
+		}
 		if err := fail(ctx, store, svc, admin, row.ID); !audit.CommitOutcomeUnknown(err) {
 			t.Errorf("expected a deferred commit error, got %v", err)
 		}

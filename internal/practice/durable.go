@@ -1,6 +1,7 @@
 package practice
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -49,7 +50,15 @@ var _ Store = (*Durable)(nil)
 type pendingPracticeWrite struct {
 	tx      *sql.Tx
 	xid     string
-	records []record
+	records []pendingPracticeRecord
+}
+
+type pendingPracticeRecord struct {
+	kind string
+	id   string
+	body []byte
+	seq  int64
+	del  bool
 }
 
 type record struct {
@@ -114,9 +123,9 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	defer rows.Close()
 	// Joined mutations may already be visible in Memory while their outer
 	// transaction is unresolved. Reapply them before publishing a snapshot.
-	var appendSeen map[[2]string]bool
+	var appendSeq map[[2]string]int64
 	if len(pendingWrites) != 0 {
-		appendSeen = make(map[[2]string]bool)
+		appendSeq = make(map[[2]string]int64)
 	}
 	var maxSeq int64
 	for rows.Next() {
@@ -125,8 +134,8 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 		if err := rows.Scan(&kind, &id, &seq, &body); err != nil {
 			return err
 		}
-		if appendSeen != nil && appendOnlyRecord(kind) {
-			appendSeen[[2]string{kind, id}] = true
+		if appendSeq != nil && appendOnlyRecord(kind) {
+			appendSeq[[2]string{kind, id}] = seq
 		}
 		if seq > maxSeq {
 			maxSeq = seq
@@ -138,7 +147,7 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if err := overlayPending(m, pendingWrites, appendSeen); err != nil {
+	if err := overlayPending(m, pendingWrites, appendSeq); err != nil {
 		return err
 	}
 	if d.Memory == nil {
@@ -159,7 +168,7 @@ func appendOnlyRecord(kind string) bool {
 	}
 }
 
-func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appendSeen map[[2]string]bool) error {
+func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appendSeq map[[2]string]int64) error {
 	var runIndexes map[domain.ID]int
 	for _, pending := range pendingWrites {
 		for _, r := range pending.records {
@@ -178,7 +187,10 @@ func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appe
 				continue
 			}
 			if r.kind == "run" {
-				run := r.body.(ConflictRun)
+				var run ConflictRun
+				if err := json.Unmarshal(r.body, &run); err != nil {
+					return err
+				}
 				if runIndexes == nil {
 					runIndexes = make(map[domain.ID]int, len(snapshot.runs))
 					for i, existing := range snapshot.runs {
@@ -195,19 +207,23 @@ func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, appe
 			}
 			if appendOnlyRecord(r.kind) {
 				key := [2]string{r.kind, r.id}
-				if appendSeen[key] {
+				if _, exists := appendSeq[key]; exists {
 					continue
 				}
-				appendSeen[key] = true
+				appendSeq[key] = r.seq
 			}
-			body, err := json.Marshal(r.body)
-			if err != nil {
-				return err
-			}
-			if err := snapshot.restore(r.kind, r.id, body); err != nil {
+			if err := snapshot.restore(r.kind, r.id, r.body); err != nil {
 				return err
 			}
 		}
+	}
+	if len(appendSeq) != 0 {
+		compare := func(kind string, a, b domain.ID) int {
+			return cmp.Compare(appendSeq[[2]string{kind, string(a)}], appendSeq[[2]string{kind, string(b)}])
+		}
+		slices.SortStableFunc(snapshot.audits, func(a, b storedAudit) int { return compare("audit", a.Entry.ID, b.Entry.ID) })
+		slices.SortStableFunc(snapshot.events, func(a, b domain.Event) int { return compare("event", a.ID, b.ID) })
+		slices.SortStableFunc(snapshot.closes, func(a, b CloseRecord) int { return compare("close", a.ID, b.ID) })
 	}
 	return nil
 }
@@ -506,7 +522,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
 			return err
 		}
-		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
+		return private.persistUnit(ctx, u.recs, u.audits, u.pre, nil)
 	}); err != nil {
 		if audit.CommitOutcomeUnknown(err) {
 			if recoveryErr := d.recoverCommit(ctx, auditOnly, snapshotAudits); recoveryErr != nil {
@@ -632,9 +648,10 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		return nil
 	}
 	if tx := audit.Tx(ctx, d.db); tx != nil {
-		err := d.persistUnit(ctx, list, audits, pre)
-		if err == nil && len(list) != 0 {
-			err = d.trackPending(ctx, tx, list)
+		var persisted []pendingPracticeRecord
+		err := d.persistUnit(ctx, list, audits, pre, &persisted)
+		if err == nil && len(persisted) != 0 {
+			err = d.trackPending(ctx, tx, persisted)
 		}
 		if err != nil {
 			d.reload(ctx)
@@ -645,7 +662,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
 			return err
 		}
-		return d.persistUnit(ctx, list, audits, pre)
+		return d.persistUnit(ctx, list, audits, pre, nil)
 	})
 	if audit.CommitOutcomeUnknown(err) {
 		if recoveryErr := d.recoverCommit(ctx, false, nil); recoveryErr != nil {
@@ -657,7 +674,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 	return err
 }
 
-func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []record) error {
+func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPracticeRecord) error {
 	for i := range d.pending {
 		if d.pending[i].tx == tx {
 			d.pending[i].records = append(d.pending[i].records, list...)
@@ -677,7 +694,7 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []record) e
 	return nil
 }
 
-func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error) error {
+func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error, persisted *[]pendingPracticeRecord) error {
 	if len(list) == 0 && len(audits) == 0 && len(pre) == 0 {
 		return nil
 	}
@@ -693,6 +710,9 @@ func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domai
 				if _, err := tx.ExecContext(ctx, `DELETE FROM practice_records WHERE kind = $1 AND id = $2`, r.kind, r.id); err != nil {
 					return err
 				}
+				if persisted != nil {
+					*persisted = append(*persisted, pendingPracticeRecord{kind: r.kind, id: r.id, del: true})
+				}
 				continue
 			}
 			body, err := json.Marshal(r.body)
@@ -703,6 +723,9 @@ func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domai
 			if _, err := tx.ExecContext(ctx, `INSERT INTO practice_records (kind, id, seq, body) VALUES ($1, $2, $3, $4)
 				ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body`, r.kind, r.id, d.seq, string(body)); err != nil {
 				return err
+			}
+			if persisted != nil {
+				*persisted = append(*persisted, pendingPracticeRecord{kind: r.kind, id: r.id, body: body, seq: d.seq})
 			}
 		}
 		if d.project {

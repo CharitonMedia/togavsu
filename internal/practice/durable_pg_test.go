@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"net/url"
 	"os"
 	"strings"
@@ -439,6 +440,28 @@ func TestCommitRecoverySkipsResolvedPendingWrite(t *testing.T) {
 	current, err := svc.GetContact(ctx, admin, contact.ID)
 	if err != nil || current.FullName != newer {
 		t.Fatalf("recovered name = %q, error %v", current.FullName, err)
+	}
+}
+
+func TestPendingAuditReplayPreservesStoredOrder(t *testing.T) {
+	snapshot := NewMemory()
+	older := storedAudit{Entry: domain.AuditEntry{Meta: domain.Meta{ID: tid(10)}}}
+	newer := storedAudit{Entry: domain.AuditEntry{Meta: domain.Meta{ID: tid(11)}}}
+	snapshot.audits = append(snapshot.audits, newer)
+	body, err := json.Marshal(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := []pendingPracticeWrite{{records: []pendingPracticeRecord{{
+		kind: "audit", id: string(older.Entry.ID), body: body, seq: 1,
+	}}}}
+	seq := map[[2]string]int64{{"audit", string(newer.Entry.ID)}: 2}
+	if err := overlayPending(snapshot, pending, seq); err != nil {
+		t.Fatal(err)
+	}
+	got := snapshot.Audits()
+	if len(got) != 2 || got[0].Entry.ID != older.Entry.ID || got[1].Entry.ID != newer.Entry.ID {
+		t.Fatalf("audit records are out of persisted order: %+v", got)
 	}
 }
 
