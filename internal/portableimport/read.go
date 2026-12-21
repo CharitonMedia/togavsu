@@ -91,6 +91,8 @@ type decoded struct {
 	clientID           string
 	trustKind          string
 	trustEntryID       string
+	reversalEntryID    string
+	trustReversalOf    string
 	trustEntryWithheld bool
 	paymentStatus      string
 	paymentDestination string
@@ -800,6 +802,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				required[name] = entity
 			}
 		}
+		valid = required["conflict_record"] != "" || required["contact"] != "" || required["matter_party"] != ""
 	case "notes":
 		if presentDocumentRef(fields["matter"]) || !presentDocumentRef(fields["contact"]) {
 			required["matter"] = "matters"
@@ -1060,6 +1063,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 					row.invoiceID = deps[0].id
 				case "trust_entry":
 					row.trustEntryID = deps[0].id
+				case "reversal_entry":
+					row.reversalEntryID = deps[0].id
 				case "matter":
 					row.matterID = deps[0].id
 				case "contact":
@@ -1072,6 +1077,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if row.entity == "trust_ledger" && len(deps) != 0 {
 			switch name {
+			case "reversal_of":
+				row.trustReversalOf = deps[0].id
 			case "account":
 				row.accountID = deps[0].id
 			case "client":
@@ -1375,11 +1382,17 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				conflictingKnownIDs(row.accountID, target.accountID) ||
 				conflictingKnownIDs(row.clientID, target.clientID) ||
 				conflictingKnownIDs(row.matterID, target.matterID) ||
+				conflictingKnownIDs(row.currency, target.currency) ||
 				(row.amount != "" && target.amount != "" && !oppositeMinorUnits(row.amount, target.amount))) {
 				return true
 			}
 		}
 		return false
+	}
+	if row.entity == "payments" && row.paymentStatus == "reversed" && row.reversalEntryID != "" {
+		reversal := knownDependency("trust_ledger", row.reversalEntryID, open, held)
+		return reversal != nil && (!reversal.trustReversal || row.reversalEntryID == row.trustEntryID ||
+			conflictingKnownIDs(reversal.trustReversalOf, row.trustEntryID))
 	}
 	if row.entity == "payment_allocations" {
 		return slices.Contains(row.deps, depRef{entity: "payment_allocations", id: row.sourceID})
@@ -1544,6 +1557,14 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			if row.trustEntryWithheld {
 				return "withheld_required_reference", "payment trust entry is withheld"
 			}
+		}
+		if row.paymentDestination == "operating" && row.invoiceID != "" {
+			invoice := knownDependency("invoices", row.invoiceID, open, held)
+			if invoice != nil && (conflictingKnownIDs(invoice.currency, row.currency) ||
+				conflictingKnownIDs(invoice.matterID, row.matterID)) {
+				return "reconciliation_mismatch", "direct invoice payment does not match the invoice"
+			}
+			return "", ""
 		}
 		if row.paymentDestination == "operating" && row.invoiceID == "" && row.trustEntryID == "" &&
 			row.unappliedAmount == "" {

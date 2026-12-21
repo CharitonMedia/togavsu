@@ -1770,6 +1770,7 @@ func TestConflictReviewAndTrustRefundIntegrity(t *testing.T) {
 		"conflict_reviews": jsonl(
 			`{"id":"review-missing","matter":{"entity":"matters","id":"missing"},"conflict_record":{"entity":"conflict_records","id":"conflict-1"},"decided_by":{"entity":"users","id":"user-1"}}`,
 			`{"id":"review-resolved","matter":{"entity":"matters","id":"m1"},"conflict_record":{"entity":"conflict_records","id":"conflict-1"},"decided_by":{"entity":"users","id":"user-1"}}`,
+			`{"id":"review-no-subject","matter":{"entity":"matters","id":"m1"},"conflict_record":null,"decided_by":{"entity":"users","id":"user-1"}}`,
 			`{"id":"review-contact","matter":{"entity":"matters","id":"m1"},"conflict_record":null,"contact":{"entity":"contacts","id":"c1"},"decided_by":{"entity":"users","id":"user-1"}}`,
 		),
 		"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
@@ -1789,6 +1790,7 @@ func TestConflictReviewAndTrustRefundIntegrity(t *testing.T) {
 	}}))
 	if !hasFinding(preview, "missing_dependency", "conflict_reviews", "review-missing") ||
 		hasFinding(preview, "missing_dependency", "conflict_reviews", "review-resolved") ||
+		!hasFinding(preview, "missing_dependency", "conflict_reviews", "review-no-subject") ||
 		hasFinding(preview, "missing_dependency", "conflict_reviews", "review-contact") ||
 		!hasFinding(preview, "invalid_dependency", "payment_refunds", "refund-other-owner") ||
 		!hasFinding(preview, "invalid_dependency", "trust_ledger", "reversal-short") ||
@@ -1833,6 +1835,28 @@ func TestHeldPaymentMetadataCountsAgainstProjectionBudget(t *testing.T) {
 	raw := buildArchive(t, archiveOptions{streams: map[string]string{"payments": jsonl(line)}})
 	if _, err := stage(t, store, raw); err == nil || !strings.Contains(err.Error(), "projection limit") {
 		t.Fatalf("expected held metadata to exceed projection budget, got %v", err)
+	}
+}
+
+func TestReversedTrustAndDirectInvoicePaymentIntegrity(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"users":    jsonl(`{"id":"u1"}`),
+		"matters":  jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"invoices": jsonl(`{"id":"i1","number":"1001","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`),
+		"trust_ledger": jsonl(
+			`{"id":"deposit","kind":"deposit","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"u1"},"effective_date":"2026-01-01","amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"reversal","kind":"reversal","reversal_of":{"entity":"trust_ledger","id":"deposit"},"account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"u1"},"effective_date":"2026-01-02","amount":{"currency":"EUR","minor_units":"-100"}}`,
+		),
+		"payments": jsonl(
+			`{"id":"reversed","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"reversal_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"direct","status":"completed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
+		),
+	}}))
+	if !hasFinding(preview, "invalid_dependency", "payments", "reversed") ||
+		!hasFinding(preview, "invalid_dependency", "trust_ledger", "reversal") ||
+		hasFinding(preview, "reconciliation_mismatch", "payments", "direct") {
+		t.Fatalf("unexpected reversal and direct payment findings: %+v", preview.Findings)
 	}
 }
 
