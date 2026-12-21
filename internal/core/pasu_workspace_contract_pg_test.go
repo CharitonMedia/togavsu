@@ -152,6 +152,16 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	if err := d.app.Pool.QueryRow("SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2", owner, "%"+receipt+"%").Scan(&noteID); err != nil {
 		t.Fatal(err)
 	}
+	// Correlate the new record to the append-only audit, without exposing the
+	// kind, private record identity, destination or recipient in its audit value.
+	var count int
+	var source, field, stored string
+	if err := d.app.Pool.QueryRow(`SELECT count(*),min(source),min(field),min(new_value)
+		FROM core.audit_log WHERE entity='notification' AND entity_id=$1 AND reason='notification.created'`,
+		noteID).Scan(&count, &source, &field, &stored); err != nil || count != 1 ||
+		source != string(domain.SourceSystem) || field != "created" || stored != "true" {
+		t.Fatalf("missing or nonminimal transactional notification audit: %d %s %s %s %v", count, source, field, stored, err)
+	}
 	readOnly := d.token(map[string]any{"name": "Synthetic notifications only", "scopes": []string{"notifications:read", "notifications:write"}})
 	taskRead := d.token(map[string]any{"name": "Synthetic task notice", "scopes": []string{"notifications:read", "pasu_tasks:read"}})
 	inboxRead := d.token(map[string]any{"name": "Synthetic inbox notice", "scopes": []string{"notifications:read", "pasu_inbox:read"}})

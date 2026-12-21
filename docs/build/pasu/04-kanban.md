@@ -44,7 +44,9 @@ opening and acknowledging notices revalidate recipient authority, the board
 switch and the current task or inbox scope. The bell previews unread notices;
 full history can page through currently authorized notices even at cap one.
 The default in-app list includes Pasu; an existing explicit firm channel list
-continues to take precedence. Native creation uses the shared
+continues to take precedence. Creation of a notice records only the system
+notification ID and a generic created marker in its transaction, with no
+recipient, link, matter or handoff fields. Native task creation uses the shared
 idempotency store; repeat submissions do not create another task or notice.
 
 The layout engine keeps independent working setups, named presets, user and role
@@ -68,5 +70,6 @@ scope and idempotent notices. The hosted UI visual QC runs
 TestPasuWorkspaceBrowser and archives the default desktop, phone and customized
 narrow desktop main/side screenshots, plus pasu-qc.json. The touch test proves
 its pointer hits above fixed navigation, and both narrow desktop layouts verify
-usable select/button bounds, keyboard focus and no extra state change. No product checks were run on a user's machine. Exact hosted
+usable select/button bounds, keyboard focus and no extra state change. A phone
+Inbox case verifies actual wrapping and reachable controls for a long handoff. No product checks were run on a user's machine. Exact hosted
 execution and independent review are required before readiness.

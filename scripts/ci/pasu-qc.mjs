@@ -5,7 +5,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 
 const [planName, out] = process.argv.slice(2);
-const {base, task, oldMatter, cookies} = JSON.parse(fs.readFileSync(planName, "utf8"));
+const {base, task, oldMatter, cookies, inbox} = JSON.parse(fs.readFileSync(planName, "utf8"));
 const require = createRequire(path.join(process.env.PUPPETEER_CORE, "package.json"));
 const puppeteer = require("puppeteer-core");
 const browser = await puppeteer.launch({
@@ -26,8 +26,54 @@ function track(page, rec) {
   page.on("response", res => { if (res.status() >= 400) rec.failures.push(res.status() + " " + new URL(res.url()).pathname); });
 }
 
-function formClick(page, selector) {
-  return Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.click(selector)]);
+function controlSnapshot(page, selector) {
+  return page.$eval(selector, node => {
+    const box = node.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const over = document.elementFromPoint(x, y);
+    const form = node.form;
+    return {x, y, hit: node.contains(over), over: over?.id || over?.className || over?.tagName,
+      action: form?.getAttribute("action") ? new URL(form.action).pathname :
+        (node.href ? new URL(node.href).pathname : ""),
+      method: form?.method.toUpperCase() || "GET",
+      disabled: !!node.disabled,
+      invalid: [...(form?.elements || [])].filter(field => field.willValidate && !field.validity.valid)
+        .map(field => ({name: field.name, problem: field.validationMessage}))};
+  });
+}
+
+async function centerControl(page, selector) {
+  await page.waitForSelector(selector, {visible: true});
+  await page.$eval(selector, node => node.scrollIntoView({block: "center", inline: "center", behavior: "instant"}));
+  const control = await controlSnapshot(page, selector);
+  assert.ok(control.hit && !control.disabled, `Control not reachable: ${selector} ${JSON.stringify(control)}`);
+  return control;
+}
+
+async function formClick(page, selector) {
+  const before = await centerControl(page, selector);
+  assert.ok(before.action && !before.invalid.length, `Control cannot navigate: ${selector} ${JSON.stringify(before)}`);
+  const requests = [];
+  const record = req => {
+    if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+      requests.push(req.method() + " " + new URL(req.url()).pathname);
+    }
+  };
+  page.on("request", record);
+  try {
+    const [res] = await Promise.all([
+      page.waitForNavigation({waitUntil: "networkidle0"}),
+      page.mouse.click(before.x, before.y),
+    ]);
+    assert.equal(res?.status(), 200);
+    assert.ok(requests.includes(before.method + " " + before.action), "expected native navigation did not occur");
+    assert.ok(!new URL(page.url()).searchParams.has("error"), "server refused the form");
+  } catch (err) {
+    const after = await controlSnapshot(page, selector).catch(() => "control no longer present");
+    throw new Error(`Navigation failed for ${selector}: ${JSON.stringify({before, after, requests, url: page.url()})}`, {cause: err});
+  } finally {
+    page.off("request", record);
+  }
 }
 
 function boardGeometry(page) {
@@ -41,19 +87,23 @@ function boardGeometry(page) {
   });
 }
 
-async function targetGeometry(page, selector) {
-  await page.$eval(selector, node => node.scrollIntoView({block: "center"}));
+async function targetGeometry(page, selector, touch = false) {
+  await page.$eval(selector, node => node.scrollIntoView({block: "center", inline: "center", behavior: "instant"}));
   const info = await page.$eval(selector, node => {
     const box = node.getBoundingClientRect();
     const card = node.closest(".pasu-card").getBoundingClientRect();
     const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const tabbar = document.querySelector(".tabbar");
     return {x, y, width: box.width, height: box.height,
       insideCard: box.left >= card.left && box.right <= card.right,
+      aboveFooter: !tabbar?.getClientRects().length || box.bottom <= tabbar.getBoundingClientRect().top,
       hit: node.contains(document.elementFromPoint(x, y))};
   });
-  assert.ok(info.hit && info.insideCard && info.width >= 44 && info.height >= 44, JSON.stringify(info));
-  await page.mouse.move(info.x, info.y);
-  assert.ok(await page.$eval(selector, node => node.matches(":hover")), "control missed the pointer");
+  assert.ok(info.hit && info.insideCard && info.aboveFooter && info.width >= 44 && info.height >= 44, JSON.stringify(info));
+  if (!touch) {
+    await page.mouse.move(info.x, info.y);
+    assert.ok(await page.$eval(selector, node => node.matches(":hover")), "control missed the pointer");
+  }
   return info;
 }
 
@@ -61,7 +111,8 @@ async function verifyNarrowBoard(page, width, column, image) {
   const boardSelector = `.pasu-${column} > ${board}[data-width="${width}"]`;
   const preferences = board + ' form[action="/pasu/actions/preferences"]';
   const input = preferences + ' input[name="width"]';
-  await page.click(input, {clickCount: 3});
+  const widthControl = await centerControl(page, input);
+  await page.mouse.click(widthControl.x, widthControl.y, {clickCount: 3});
   await page.keyboard.press("Backspace");
   await page.type(input, String(width));
   await formClick(page, preferences + ' button[type="submit"]');
@@ -88,6 +139,49 @@ async function verifyNarrowBoard(page, width, column, image) {
   assert.equal(await page.$eval(card, node => node.dataset.version), "3", "layout check changed the task");
   await page.screenshot({path: path.join(out, image), fullPage: true});
   return {column, geometry, select, submit, focus};
+}
+
+async function verifyLongInbox(page) {
+  const response = await page.goto(base + "/pasu?view=inbox", {waitUntil: "networkidle0"});
+  assert.equal(response.status(), 200);
+  const receipt = `.pasu-receipt[data-inbox-id="${inbox.receipt}"][data-task-id="${inbox.task}"]`;
+  await page.waitForSelector(receipt, {visible: true});
+  const geometry = await page.$eval(receipt, (node, expected) => {
+    const title = node.querySelector("h3"), sender = node.querySelector("p"), matter = node.querySelector("p > a");
+    const box = node.getBoundingClientRect();
+    const text = [title, sender, matter].map(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const rects = [...range.getClientRects()].filter(rect => rect.width > 0);
+      return {
+        lines: new Set(rects.map(rect => rect.top)).size,
+        fits: rects.every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1),
+      };
+    });
+    return {viewport: document.documentElement.clientWidth, documentWidth: document.documentElement.scrollWidth,
+      receiptWidth: node.clientWidth, receiptScroll: node.scrollWidth, text,
+      canonical: title.textContent === expected.title && sender.textContent.includes(expected.sender) &&
+        matter.textContent.includes(expected.matter)};
+  }, inbox);
+  assert.equal(geometry.viewport, 390, JSON.stringify(geometry));
+  assert.ok(geometry.canonical && geometry.documentWidth <= geometry.viewport &&
+    geometry.receiptScroll <= geometry.receiptWidth && geometry.text.every(text => text.lines > 1 && text.fits), JSON.stringify(geometry));
+
+  const accept = receipt + ' form[action$="/accept"] button';
+  const select = receipt + ' form[action$="/delegate"] select';
+  const forward = receipt + ' form[action$="/delegate"] button';
+  const hit = [];
+  for (const control of [accept, select, forward]) hit.push(await targetGeometry(page, control, true));
+  assert.ok(await page.$eval(select, (node, id) => [...node.options].every(option => option.value !== id),
+    inbox.recipient), "the receipt's recipient appeared in their own Forward picker");
+  await page.focus(receipt + " p > a");
+  for (const control of [accept, select, forward]) {
+    await page.keyboard.press("Tab");
+    assert.ok(await page.$eval(control, node => document.activeElement === node &&
+      node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none"), "Inbox control missed keyboard focus");
+  }
+  await page.screenshot({path: path.join(out, "pasu-mobile-inbox-long.png"), fullPage: true});
+  return {geometry, hit, focus: true};
 }
 
 try {
@@ -138,12 +232,13 @@ try {
       const expected = mobile ? "open" : "done";
       assert.equal(await page.$eval(card, node => node.closest("[data-state]").dataset.state), expected);
       assert.equal(await page.$eval(card, node => node.dataset.version), mobile ? "3" : "2");
-      assert.deepEqual(rec.console, []);
-      assert.deepEqual(rec.failures, []);
       rec.state = expected;
       rec.final = new URL(page.url()).pathname;
       await page.evaluate(() => window.scrollTo({top: 0, behavior: "instant"}));
       await page.screenshot({path: path.join(out, mobile ? "pasu-mobile.png" : "pasu-desktop.png"), fullPage: true});
+      if (mobile) rec.inbox = await verifyLongInbox(page);
+      assert.deepEqual(rec.console, []);
+      assert.deepEqual(rec.failures, []);
       reports.push(rec);
     } catch (err) {
       try {

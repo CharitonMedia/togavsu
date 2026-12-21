@@ -174,7 +174,7 @@
 {{end}}
 
 {{define "pasu-inbox"}}{{$v:=.}}
-{{range .Receipts}}
+{{range .Receipts}}{{$receipt := .}}
 <article class="pasu-card pasu-receipt" data-inbox-id="{{.ID}}" data-task-id="{{.Card.ID}}">
   <h3>{{.Card.Title}}</h3>
   <p>From {{.Sender}} · {{if .AcceptedAt}}<strong>Accepted</strong>{{else if eq .Card.State "open"}}<strong>Awaiting acceptance</strong>{{else}}<strong>Task closed</strong>{{end}}</p>
@@ -186,7 +186,7 @@
     </form>{{end}}
     {{if eq .Card.State "open"}}<form class="pasu-card-action" method="post" action="/pasu/actions/delegate">
       {{template "pasu-form-base" $v}}<input type="hidden" name="inbox_id" value="{{.ID}}"><input type="hidden" name="request_key" value="{{.Card.ActionKey}}">
-      <label>Forward to <select name="recipient_id" required><option value="">Choose a recipient</option>{{range $v.Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+      <label>Forward to <select name="recipient_id" required><option value="">Choose a recipient</option>{{range $v.Staff}}{{if ne .ID $receipt.RecipientID}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}</select></label>
       <button type="submit">Forward handoff</button>
     </form>{{end}}
   {{end}}

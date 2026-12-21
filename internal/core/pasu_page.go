@@ -110,6 +110,14 @@ func (u *UI) pasuNotice(ctx context.Context, notice pasutasks.Notice) error {
 		(id,created_at,updated_at,created_by,user_id,kind,title,link,read_at)
 		VALUES ($1,$2,$2,$3,$4,$5,$6,$7,0)`,
 		id, domain.UnixMicroUTC(a.now()), domain.SystemUserID, notice.Recipient, domain.PasuTaskNoticeKind, title, sel.path())
+	if err != nil {
+		return err
+	}
+	// Generic audit readers can verify the system created a notification, but
+	// cannot infer the notification kind, recipient, assignment or handoff.
+	_, err = a.Audit.Record(ctx, domain.Principal{Source: domain.SourceSystem}, audit.Change{
+		Entity: "notification", EntityID: id, Field: "created", New: "true", Reason: "notification.created",
+	})
 	return err
 }
 
