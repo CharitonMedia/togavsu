@@ -92,6 +92,8 @@ type decoded struct {
 	invoiceID                  string
 	invoiceWithheld            bool
 	accountID                  string
+	matchGroupID               string
+	matchAction                string
 	clientID                   string
 	reconciliationID           string
 	nextReconciliationID       string
@@ -286,6 +288,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	markDuplicateReversals(parsed.open, parsed.held)
 	markDuplicateBillingTrustEntries(parsed.open, parsed.held)
 	parsed.requireOperatingPlanInvoices()
+	parsed.requireOriginalMatchGroups()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
 	}
@@ -380,6 +383,26 @@ func (p *parsedArchive) requireOperatingPlanInvoices() {
 	}
 	for _, row := range p.held {
 		if row.entity == "payment_plans" && row.planDestination == "operating" && !linked[row.sourceID] {
+			row.brokenRef = true
+		}
+	}
+}
+
+func (p *parsedArchive) requireOriginalMatchGroups() {
+	if p.completeness != "complete" {
+		return
+	}
+	type groupKey struct{ account, group string }
+	matched := make(map[groupKey]bool)
+	for _, row := range p.held {
+		if row.entity == "trust_matches" && row.matchAction == "match" && !row.brokenRef &&
+			row.accountID != "" && row.matchGroupID != "" {
+			matched[groupKey{row.accountID, row.matchGroupID}] = true
+		}
+	}
+	for _, row := range p.held {
+		if row.entity == "trust_matches" && row.matchAction == "unmatch" &&
+			!matched[groupKey{row.accountID, row.matchGroupID}] {
 			row.brokenRef = true
 		}
 	}
@@ -759,7 +782,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 			return err
 		}
 		// Recovered financial values also stay resident even without a projection.
-		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) +
+		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) + len(row.matchGroupID) + len(row.matchAction) +
 			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustEffectiveDate) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
 		if err := p.addProjection(lim, financialBytes); err != nil {
 			return err
@@ -850,8 +873,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["account"], required["import"] = "trust_accounts", "bank_statement_imports"
 	case "trust_matches":
 		required["account"] = "trust_accounts"
-		var action string
-		_ = json.Unmarshal(fields["action"], &action)
+		_ = json.Unmarshal(fields["action"], &row.matchAction)
+		if raw := fields["group_id"]; presentDocumentRef(raw) {
+			if json.Unmarshal(raw, &row.matchGroupID) != nil || !validID(row.matchGroupID) {
+				row.matchGroupID = ""
+			}
+		}
 		var haveMember, multipleMembers bool
 		for name, entity := range map[string]string{
 			"ledger": "trust_ledger", "trust_entry": "trust_ledger",
@@ -863,7 +890,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				haveMember = true
 			}
 		}
-		switch action {
+		switch row.matchAction {
 		case "match":
 			valid = haveMember && !multipleMembers
 		case "unmatch":
@@ -1100,16 +1127,26 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		_ = json.Unmarshal(fields["destination"], &row.planDestination)
 		required["matter"], required["payer_contact"] = "matters", "contacts"
 		var status, processor string
-		var downPaymentCents, zeroCents int64
 		_ = json.Unmarshal(fields["status"], &status)
 		_ = json.Unmarshal(fields["processor"], &processor)
-		_ = json.Unmarshal(fields["down_payment_cents"], &downPaymentCents)
+		var positiveDownPayment bool
+		if raw := bytes.TrimSpace(fields["down_payment_cents"]); presentDocumentRef(raw) {
+			minorUnits := string(raw)
+			if bytes.HasPrefix(raw, []byte(`"`)) && json.Unmarshal(raw, &minorUnits) != nil {
+				valid = false
+			}
+			if !minorPattern.MatchString(minorUnits) || strings.HasPrefix(minorUnits, "-") {
+				valid = false
+			} else {
+				positiveDownPayment = minorUnits != "0"
+			}
+		}
 		// Offered and withdrawn plans do not establish that a charge occurred.
 		// LawPay records the down payment even when recurring setup fails.
 		chargedDownPayment := false
 		switch status {
 		case "active", "past_due", "completed", "cancelled", "setup_failed":
-			chargedDownPayment = p.completeness == "complete" && processor == "lawpay" && downPaymentCents > zeroCents
+			chargedDownPayment = p.completeness == "complete" && processor == "lawpay" && positiveDownPayment
 		}
 		if chargedDownPayment || presentDocumentRef(fields["down_payment"]) {
 			required["down_payment"] = "payments"
@@ -1235,6 +1272,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		var category string
 		if raw := fields["category"]; presentDocumentRef(raw) && json.Unmarshal(raw, &category) != nil {
 			required["category"] = "doc_categories"
+		}
+		trashedAt := bytes.TrimSpace(fields["trashed_at"])
+		switch string(trashedAt) {
+		case "", "null", "0", `"0"`, `""`:
+		default:
+			required["trashed_by"] = "users"
 		}
 		if canonical {
 			required["current_version"] = "file_versions"

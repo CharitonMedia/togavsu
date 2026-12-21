@@ -588,13 +588,15 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		}
 	})
 	t.Run("missing trash actor", func(t *testing.T) {
-		trashed := mapsClone(streams)
-		trashed["files"] = strings.Replace(files, `"attorney_only":`, `"trashed_at":"2026-01-01T00:00:00Z","trashed_by":{"entity":"users","id":"missing"},"attorney_only":`, 1)
-		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
-			streams: trashed, extra: map[string]string{path: documentBody},
-		}))
-		if !hasFinding(preview, "missing_dependency", "files", "file-1") {
-			t.Fatalf("dangling trash actor was accepted: %+v", preview.Findings)
+		for _, actor := range []string{"", `"trashed_by":null,`, `"trashed_by":{"entity":"users","id":"missing"},`} {
+			trashed := mapsClone(streams)
+			trashed["files"] = strings.Replace(files, `"attorney_only":`, `"trashed_at":"2026-01-01T00:00:00Z",`+actor+`"attorney_only":`, 1)
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+				streams: trashed, extra: map[string]string{path: documentBody},
+			}))
+			if !hasFinding(preview, "missing_dependency", "files", "file-1") {
+				t.Fatalf("missing trash actor was accepted for %q: %+v", actor, preview.Findings)
+			}
 		}
 	})
 	t.Run("excluded version with missing saver", func(t *testing.T) {
@@ -2042,6 +2044,10 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 			`{"id":"missing-line","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"missing"}}`,
 			`{"id":"two-members","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"ledger":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"unmatch-member","action":"unmatch","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"orphan-unmatch","action":"unmatch","group_id":"missing-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
+			`{"id":"match","action":"match","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"unmatch","action":"unmatch","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
+			`{"id":"cross-account-unmatch","action":"unmatch","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-2"}}`,
 		),
 		"trust_evergreen":       jsonl(`{"id":"evergreen","matter":{"entity":"matters","id":"missing"}}`),
 		"bank_csv_mappings":     jsonl(`{"id":"mapping","account":{"entity":"trust_accounts","id":"missing"}}`),
@@ -2054,6 +2060,9 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_matches", "missing-line") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "two-members") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "unmatch-member") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "orphan-unmatch") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "cross-account-unmatch") ||
+		hasFinding(preview, "missing_dependency", "trust_matches", "unmatch") ||
 		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
 		!hasFinding(preview, "missing_dependency", "trust_evergreen", "evergreen") ||
 		!hasFinding(preview, "missing_dependency", "bank_csv_mappings", "mapping") ||
@@ -2342,7 +2351,7 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 		"payment_plans": jsonl(
 			`{"id":"operating-plan","destination":"operating","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"trust-plan","destination":"trust","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
-			`{"id":"charged-plan","destination":"trust","status":"active","processor":"lawpay","down_payment_cents":1000,"down_payment":null,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"charged-plan","destination":"trust","status":"active","processor":"lawpay","down_payment_cents":"1000","down_payment":null,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"setup-failed","destination":"operating","status":"setup_failed","processor":"lawpay","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 		),
 	}
