@@ -95,7 +95,7 @@ func (a *App) pasuLimit(r *http.Request) (int, error) {
 		return min(n, cap), err
 	}
 	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > cap {
+	if err != nil || n < domain.APIPageSizeMin || n > cap {
 		return 0, domain.Invalid("limit", "choose a positive limit up to api.max_page_size")
 	}
 	return n, nil

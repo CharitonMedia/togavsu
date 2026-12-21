@@ -74,7 +74,7 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 	if err != nil {
 		return InboxItem{}, false, err
 	}
-	key, ok := clean(in.RequestKey, maxKey)
+	key, ok := clean(in.RequestKey, domain.PasuInboxKeyMaxChars)
 	if !ok || key == "" {
 		return InboxItem{}, false, domain.Invalid("request_key", "provide a request key up to 100 characters")
 	}
@@ -154,7 +154,7 @@ func (s *Service) Accept(ctx context.Context, p domain.Principal, raw domain.ID,
 	if err != nil {
 		return InboxItem{}, domain.NotFound("inbox item")
 	}
-	if version < 1 {
+	if version < domain.PasuTaskInitialVersion {
 		return InboxItem{}, domain.Invalid("version", "provide the task's current version")
 	}
 	var item InboxItem

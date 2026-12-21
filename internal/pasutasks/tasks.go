@@ -27,12 +27,6 @@ const (
 	taskColumns = `id,matter_id,assignee_id,created_by,created_at,updated_at,version,title,description,state,lane,priority,
 		COALESCE(to_char(due_on,'YYYY-MM-DD'),''),source,artifact_file_id,artifact_version_id,run_id,stage_id,checkpoint_id`
 	taskConflict = "task changed; read the current version and retry"
-	defaultPage  = 50
-	maxPage      = 10000
-	maxTitle     = 250
-	maxText      = 16000
-	maxLane      = 80
-	maxKey       = 100
 )
 
 func (s *Service) q(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.Pool) }
@@ -173,11 +167,11 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Ta
 }
 
 func bounds(raw int, cursor domain.ID) (int, domain.ID, error) {
-	if raw < 0 || raw > maxPage {
+	if raw < domain.APIPageSizeMin-1 || raw > domain.APIPageSizeCeiling {
 		return 0, "", domain.Invalid("limit", "choose a limit from 1 to 10000")
 	}
-	if raw == 0 {
-		raw = defaultPage
+	if raw < domain.APIPageSizeMin {
+		raw = domain.APIPageSizeDefault
 	}
 	if cursor == "" {
 		return raw, "", nil
@@ -245,13 +239,13 @@ func choice(s string, permitted ...string) bool {
 
 func checkTask(t *Task) error {
 	var ok bool
-	if t.Title, ok = clean(t.Title, maxTitle); !ok || t.Title == "" {
+	if t.Title, ok = clean(t.Title, domain.PasuTaskTitleMaxChars); !ok || t.Title == "" {
 		return domain.Invalid("title", "enter a title up to 250 characters")
 	}
-	if t.Description, ok = clean(t.Description, maxText); !ok {
+	if t.Description, ok = clean(t.Description, domain.PasuTaskTextMaxChars); !ok {
 		return domain.Invalid("description", "enter a description up to 16000 characters")
 	}
-	if t.Lane, ok = clean(t.Lane, maxLane); !ok || t.Lane == "" {
+	if t.Lane, ok = clean(t.Lane, domain.PasuTaskLaneMaxChars); !ok || t.Lane == "" {
 		return domain.Invalid("lane", "enter a lane up to 80 characters")
 	}
 	if !choice(t.State, "open", "done", "waived") {
@@ -262,7 +256,7 @@ func checkTask(t *Task) error {
 	}
 	if t.DueOn != "" {
 		due, err := time.Parse(time.DateOnly, t.DueOn)
-		if err != nil || due.Format(time.DateOnly) != t.DueOn || due.Year() < 1 {
+		if err != nil || due.Format(time.DateOnly) != t.DueOn || due.Year() < domain.PasuTaskFirstDateYear {
 			return domain.Invalid("due_on", "enter a date as YYYY-MM-DD or leave it empty")
 		}
 	}
@@ -338,7 +332,7 @@ func (s *Service) lockedChange(ctx context.Context, p domain.Principal, rawID do
 	if err != nil {
 		return Task{}, domain.NotFound("task")
 	}
-	if version < 1 {
+	if version < domain.PasuTaskInitialVersion {
 		return Task{}, domain.Invalid("version", "provide the task's current version")
 	}
 	var out Task

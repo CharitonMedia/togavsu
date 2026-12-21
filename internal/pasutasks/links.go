@@ -41,7 +41,7 @@ func (s *Service) Comment(ctx context.Context, p domain.Principal, taskID domain
 	if _, err := s.Get(ctx, p, taskID); err != nil {
 		return Comment{}, err
 	}
-	body, ok := clean(raw, maxText)
+	body, ok := clean(raw, domain.PasuTaskTextMaxChars)
 	if !ok || body == "" {
 		return Comment{}, domain.Invalid("body", "enter a comment up to 16000 characters")
 	}
