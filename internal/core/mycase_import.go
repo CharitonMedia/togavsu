@@ -202,16 +202,12 @@ func (app *App) linkMyCaseClient(ctx context.Context, p domain.Principal, datase
 		if err != nil {
 			return err
 		}
-		primary := true
 		for _, party := range parties {
-			if party.Role == "client" {
-				if party.ContactID == contact {
-					return nil
-				}
-				primary = primary && !party.Primary
+			if party.Role == "client" && party.ContactID == contact {
+				return nil
 			}
 		}
-		_, err = service.AddParty(ctx, p, matter, practice.PartyInput{ContactID: contact, Role: "client", Primary: primary})
+		_, err = service.AddParty(ctx, p, matter, practice.PartyInput{ContactID: contact, Role: "client"})
 		return err
 	})
 }

@@ -87,7 +87,7 @@ func TestDirectMyCaseImportLinksClientAndExportsMatter(t *testing.T) {
 	const dataset = "synthetic-mycase-client"
 	entries := [][2]string{
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Example Estate,Probate\n"},
-		{"people.csv", "MyCase ID,First Name,Last Name,Case Link IDs,Billing Case Link IDs,Case Link IDs\n901,Avery,Example,,7001,7001\n902,Avery,Example,,,\n"},
+		{"people.csv", "MyCase ID,First Name,Last Name,Case Link IDs,Billing Case Link IDs,Case Link IDs\n901,Avery,Example,,7001,7001\n902,Blair,Example,,7001,\n"},
 		{"companies.csv", "MyCase ID,Company,Case Link IDs,Billing Case Link IDs\n901,Example Organization,7001,\n"},
 		{"7001/Letter.txt", "original letter"},
 		{"7001/Letter.txt", "different letter with the same name"},
@@ -103,10 +103,11 @@ func TestDirectMyCaseImportLinksClientAndExportsMatter(t *testing.T) {
 		t.Fatal(err)
 	}
 	parties, err := d.app.Practice.ListParties(t.Context(), d.adminP(), domain.ID(matter))
-	if err != nil || len(parties) != 2 || parties[0].Role != "client" || parties[1].Role != "client" || parties[0].ContactID == parties[1].ContactID {
+	if err != nil || len(parties) != 2 || parties[0].Role != "client" || parties[1].Role != "client" ||
+		parties[0].Primary || parties[1].Primary || parties[0].ContactID == parties[1].ContactID {
 		t.Fatalf("client relationships = %+v, %v", parties, err)
 	}
-	if got := d.count(`SELECT count(*) FROM core.mycase_contact_mapping WHERE dataset_id = $1 AND source_id IN ('contacts:901', 'companies:901')`, dataset); got != 2 {
+	if got := d.count(`SELECT count(*) FROM core.mycase_contact_mapping WHERE dataset_id = $1`, dataset); got != 2 {
 		t.Fatalf("contact mappings = %d, want one person and one company", got)
 	}
 	response := d.admin.must(http.StatusOK, "GET", "/practice/matters/"+matter+"/files/download.zip", nil)

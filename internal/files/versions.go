@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
@@ -704,6 +705,27 @@ func (s *Service) resolveArchive(ctx context.Context, p domain.Principal, req Ar
 	used := map[string]int{}
 	out := make([]archiveMember, 0, len(rows))
 	for _, f := range rows {
+		if hasMatter {
+			versions, err := s.st.listVersions(ctx, f.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, version := range versions {
+				quarantined, err := s.st.quarantined(ctx, version)
+				if err != nil {
+					return nil, err
+				}
+				if quarantined && !req.ConfirmQuarantine {
+					return nil, ErrQuarantined
+				}
+				name := path.Join("documents", string(f.ID), f.Name)
+				if version.ID != f.CurrentVersionID {
+					name = path.Join("versions", string(f.ID), strconv.Itoa(version.Number), f.Name)
+				}
+				out = append(out, archiveMember{file: f, name: name, obj: versionObject(version), what: fmt.Sprintf("archive v%d", version.Number)})
+			}
+			continue
+		}
 		v, err := s.st.getVersion(ctx, f.CurrentVersionID)
 		if err != nil {
 			return nil, err
@@ -716,15 +738,10 @@ func (s *Service) resolveArchive(ctx context.Context, p domain.Principal, req Ar
 			return nil, ErrQuarantined
 		}
 		name := f.Name
-		if hasMatter {
-			// Keep names unique even when imported originals share a filename.
-			name = path.Join("documents", string(f.ID), f.Name)
-		} else {
-			if n := used[strings.ToLower(name)]; n > int(zero) {
-				name = strings.TrimSuffix(f.Name, path.Ext(f.Name)) + fmt.Sprintf("-%d", n+1) + path.Ext(f.Name)
-			}
-			used[strings.ToLower(f.Name)]++
+		if n := used[strings.ToLower(name)]; n > int(zero) {
+			name = strings.TrimSuffix(f.Name, path.Ext(f.Name)) + fmt.Sprintf("-%d", n+1) + path.Ext(f.Name)
 		}
+		used[strings.ToLower(f.Name)]++
 		out = append(out, archiveMember{file: f, name: name, obj: versionObject(v), what: "archive"})
 	}
 	return out, nil

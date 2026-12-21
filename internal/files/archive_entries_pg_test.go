@@ -20,6 +20,10 @@ func TestPGMatterArchiveOnlyIncludesVisibleDocuments(t *testing.T) {
 	first := e.create(e.staff, NewFile{Name: "letter.pdf", MatterID: e.open, SharedWithClient: true}, "first letter")
 	second := e.create(e.staff, NewFile{Name: "letter.pdf", MatterID: e.open, SharedWithClient: true}, "second letter")
 	e.create(e.attorney, NewFile{Name: "private.pdf", MatterID: e.open, AttorneyOnly: true}, "private memo")
+	const edited = "edited first letter"
+	if _, err := e.svc.SaveVersion(ctx, e.staff, first.ID, strings.NewReader(edited), int64(len(edited)), SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
 
 	var out bytes.Buffer
 	if err := e.svc.Archive(ctx, e.client, ArchiveRequest{MatterID: e.open}, &out); err != nil {
@@ -29,11 +33,14 @@ func TestPGMatterArchiveOnlyIncludesVisibleDocuments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(zr.File) != 2 {
-		t.Fatalf("matter ZIP contains %d files, want two shared letters", len(zr.File))
+	if len(zr.File) != 3 {
+		t.Fatalf("matter ZIP contains %d entries, want both letters and the earlier version", len(zr.File))
 	}
-	for id, want := range map[domain.ID]string{first.ID: "first letter", second.ID: "second letter"} {
-		name := path.Join("documents", string(id), "letter.pdf")
+	for name, want := range map[string]string{
+		path.Join("documents", string(first.ID), "letter.pdf"):     edited,
+		path.Join("documents", string(second.ID), "letter.pdf"):    "second letter",
+		path.Join("versions", string(first.ID), "1", "letter.pdf"): "first letter",
+	} {
 		f, err := zr.Open(name)
 		if err != nil {
 			t.Fatal(err)

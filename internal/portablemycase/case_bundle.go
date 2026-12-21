@@ -184,8 +184,8 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 	return bundle, nil
 }
 
-// MyCase exports can repeat Case Link IDs. Read all explicit case IDs from
-// these columns, including billing links. Never match client names.
+// MyCase exports can repeat Case Link IDs. Read both instance and custom case
+// links. A billing-only link does not establish a client relationship.
 func readCaseClients(ctx context.Context, body []byte, companies bool, links map[string][]CaseClient) bool {
 	if body == nil {
 		return true
@@ -204,7 +204,7 @@ func readCaseClients(ctx context.Context, body []byte, companies bool, links map
 	}
 	var columns []int
 	for i, name := range header {
-		if name == "Case Link IDs" || name == "Billing Case Link IDs" {
+		if name == "Case Link IDs" {
 			columns = append(columns, i)
 		}
 	}
