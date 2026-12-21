@@ -233,7 +233,28 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				defer release()
 			}
 			if _, prior, ok := s.db.FindHit(hitID); ok && prior.NoGo != nil && prior.NoGo.OutcomeUnknown {
-				return Hit{}, domain.Conflict("The prior No-Go outcome is unresolved. Check its audit record before retrying.")
+				if s.noGo.AuditRecords == nil {
+					return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
+				}
+				verifyCtx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
+				records, err := s.noGo.AuditRecords(verifyCtx, run.MatterID)
+				if err != nil {
+					cancel()
+					return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
+				}
+				for _, record := range records {
+					if record.ID != prior.NoGo.AuditRecordID || record.SealedAt == nil {
+						continue
+					}
+					result := *prior.NoGo
+					result.OutcomeUnknown, result.Success = false, true
+					result.Errors = append(append([]string(nil), result.Errors...), "The sealed No-Go audit was confirmed.")
+					prior.NoGo = &result
+					err := s.db.SaveHit(verifyCtx, prior)
+					cancel()
+					return s.redactHit(ctx, p, prior), err
+				}
+				cancel()
 			}
 			prepared, err := s.prepareNoGo(ctx, run.MatterID)
 			if err != nil {

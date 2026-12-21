@@ -102506,6 +102506,10 @@
               "audit_record_id": {
                 "type": "string"
               },
+              "outcome_unknown": {
+                "type": "boolean",
+                "description": "The commit could not be confirmed. Retry checks the audit record before starting another operation."
+              },
               "errors": {
                 "type": "array",
                 "items": {
@@ -102643,6 +102647,10 @@
               },
               "audit_record_id": {
                 "type": "string"
+              },
+              "outcome_unknown": {
+                "type": "boolean",
+                "description": "The commit could not be confirmed. Retry checks the audit record before starting another operation."
               },
               "errors": {
                 "type": "array",

@@ -79,12 +79,17 @@
     "runtime_fixtures": 46
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "28c3a42dc1c284e2b6278dc1778f0f5ea956139ac6b9b066be45c45db5bf9441",
+    "api/openapi/v1/openapi.json": "dfe68d8d451f2d02e9ae73bd8acc93a828b781e5f20603acdd810f393337beb2",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
     "api/openapi/v1/mcp-tools.json": "53f05416b1815d0dc8076d783525ad83f4de9d8234a583fed2ce2466a2ffea20",
     "docs/api/coverage.md": "ec011735e241e25f4848910d8aef29f0672dc97dd35319555c22a5d54f3d6f49"
   },
   "intentional_generated_deltas": [
+    {
+      "id": "no-go-unconfirmed-outcome",
+      "files": ["api/openapi/v1/openapi.json"],
+      "change": "Describe the unresolved No-Go commit outcome and audit verification on retry."
+    },
     {
       "id": "custom-module-write-outcome",
       "files": [

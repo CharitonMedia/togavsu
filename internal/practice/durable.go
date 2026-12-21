@@ -509,6 +509,30 @@ func appendOnlyRecord(kind string) bool {
 	}
 }
 
+// Re-read the owning transaction's current view rather than replaying saved
+// bodies that a rollback to a savepoint may already have discarded.
+func readPendingRecords(ctx context.Context, pending pendingPracticeWrite) ([]pendingPracticeRecord, error) {
+	seen := make(map[[2]string]bool)
+	var result []pendingPracticeRecord
+	for _, record := range pending.records {
+		key := [2]string{record.kind, record.id}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		current := pendingPracticeRecord{kind: record.kind, id: record.id}
+		err := pending.tx.QueryRowContext(ctx, `SELECT seq, body FROM practice_records WHERE kind = $1 AND id = $2`,
+			record.kind, record.id).Scan(&current.seq, &current.body)
+		if errors.Is(err, sql.ErrNoRows) {
+			current.del = true
+		} else if err != nil {
+			return nil, err
+		}
+		result = append(result, current)
+	}
+	return result, nil
+}
+
 func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, recordSeq map[[2]string]int64) error {
 	var runIndexes map[domain.ID]int
 	for _, pending := range pendingWrites {
@@ -1099,6 +1123,15 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 					return err
 				}
 				if inProgress {
+					current, err := readPendingRecords(ctx, pending)
+					if errors.Is(err, sql.ErrTxDone) {
+						// Its finish callback will reconcile whichever outcome won.
+						continue
+					}
+					if err != nil {
+						return err
+					}
+					pending.records = current
 					unresolved = append(unresolved, pending)
 				}
 			}
@@ -1291,6 +1324,10 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPracticeRecord) error {
 	for i := range d.pending {
 		if d.pending[i].tx == tx {
+			// A rollback to a savepoint can release the previous acquisition.
+			if err := lockJoinedPracticeCommit(ctx, tx, d.pending[i].xid); err != nil {
+				return err
+			}
 			d.pending[i].records = append(d.pending[i].records, list...)
 			return nil
 		}
