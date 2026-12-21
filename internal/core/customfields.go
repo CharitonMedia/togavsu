@@ -315,18 +315,24 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		for _, item := range core {
 			switch item.Target.RecordType {
 			case practice.RecordTimeEntry, practice.RecordExpense:
-				return response, a.Settings.WithTimeRouting(func() error {
-					if a.ext != nil {
-						module, err := a.ext.Modules.ReplacementForWrite(ctx, modules.DomainTime)
-						if err != nil {
-							return err
+				write := func() error {
+					return a.Settings.WithTimeRouting(func() error {
+						if a.ext != nil {
+							module, err := a.ext.Modules.ReplacementForWrite(ctx, modules.DomainTime)
+							if err != nil {
+								return err
+							}
+							if module != "" {
+								return domain.Conflict("The time replacement changed. Retry the request.")
+							}
 						}
-						if module != "" {
-							return domain.Conflict("The time replacement changed. Retry the request.")
-						}
-					}
-					return a.Billing.WithCurrentCustomTargets(ctx, p, core, save)
-				})
+						return a.Billing.WithCurrentCustomTargets(ctx, p, core, save)
+					})
+				}
+				if a.ext == nil {
+					return response, write()
+				}
+				return response, a.ext.Modules.WithReplacementLifecycle(write)
 			}
 		}
 		return response, save(core)

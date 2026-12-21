@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -186,6 +187,22 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 		return s.record(ctx, p, []change{{MatterID: matter, Entity: "conflict_no_go", EntityID: meta.ID, Field: "audit_record_id", New: string(meta.ID), Kind: "create", AttorneyOnly: true, Action: "conflict.no_go", Summary: "Conflict No-Go intake purge and account lock"}})
 	}()
 	err = done(err)
+	if audit.CommitOutcomeUnknown(err) && !result.AuditRecordID.IsZero() && s.noGo.AuditRecords != nil {
+		verifyCtx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
+		records, verifyErr := s.noGo.AuditRecords(verifyCtx, matter)
+		cancel()
+		if verifyErr != nil {
+			result.Errors = append(result.Errors, "Could not verify the sealed No-Go audit: "+verifyErr.Error())
+		} else {
+			for _, committed := range records {
+				if committed.ID == result.AuditRecordID && committed.SealedAt != nil {
+					result.Success = true
+					result.Errors = append(result.Errors, "The commit response failed, but the sealed No-Go audit was confirmed.")
+					return result
+				}
+			}
+		}
+	}
 	if err != nil {
 		result.AuditRecordID = ""
 		result.Errors = append(result.Errors, "Transaction error: "+err.Error())

@@ -81,6 +81,13 @@ func (s *Service) Replacement(ctx context.Context, d string) (string, error) {
 
 // ReplacementForWrite requires the selected handler to be resolved before a
 // caller decides where to commit data.
+// WithReplacementLifecycle holds module enablement stable during a local domain write.
+func (s *Service) WithReplacementLifecycle(write func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return write()
+}
+
 func (s *Service) ReplacementForWrite(ctx context.Context, d string) (string, error) {
 	return s.replacement(ctx, d, true)
 }

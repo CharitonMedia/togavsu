@@ -184,14 +184,9 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		body.ContactID = id
 	}
-	var eligibility error
-	if moduleGrant {
-		eligibility = a.Practice.AssertModuleClientInvitation(r.Context(), p, body.ContactID)
-	} else {
-		eligibility = a.Practice.AssertReadableClientParty(r.Context(), p, body.ContactID)
-	}
-	if eligibility != nil {
-		writeErr(w, eligibility)
+	name, primaryEmail, err := a.Practice.ClientInvitationDetails(r.Context(), p, body.ContactID, moduleGrant)
+	if err != nil {
+		writeErr(w, err)
 		return
 	}
 	if moduleGrant {
@@ -205,11 +200,6 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(body.Email)
 	if moduleGrant || email == "" {
-		primaryEmail, err := a.Practice.PrimaryContactEmail(r.Context(), body.ContactID)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
 		email = primaryEmail
 	}
 	if email == "" {
@@ -252,11 +242,6 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		name, err := a.Practice.ContactDisplayName(r.Context(), body.ContactID)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
 		u, err = a.Identity.CreateClientPortalUser(r.Context(), p, name, email, body.ContactID, temp)
 		if err != nil {
 			writeErr(w, err)
