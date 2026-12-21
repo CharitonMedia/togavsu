@@ -20,10 +20,7 @@
 // may be sealed beside the association. Neither seal authorizes a commit or
 // writes a destination file.
 //
-// The settings registry has no retention lifetime for this staging. Cleanup
-// removes sealed jobs, cancellation markers, and unpublished partials strictly
-// older than a caller-supplied cutoff. No core sweep calls Cleanup. A registry
-// key and that sweep are the remaining lifecycle wiring. Persistence is files
-// on the core data volume, not a schema migration: MigrationRanges has no
-// portable-import block, and the integration lead owns any future number.
+// The core sweeps sealed jobs, cancellation markers, and unpublished partials
+// using the configured portable staging retention period. The repository
+// keeps staged archives on the core data volume.
 package portableimport

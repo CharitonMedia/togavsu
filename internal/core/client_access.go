@@ -184,9 +184,14 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		body.ContactID = id
 	}
-	name, primaryEmail, err := a.Practice.ClientInvitationDetails(r.Context(), p, body.ContactID, moduleGrant)
-	if err != nil {
-		writeErr(w, err)
+	var eligibility error
+	if moduleGrant {
+		eligibility = a.Practice.AssertModuleClientInvitation(r.Context(), p, body.ContactID)
+	} else {
+		eligibility = a.Practice.AssertReadableClientParty(r.Context(), p, body.ContactID)
+	}
+	if eligibility != nil {
+		writeErr(w, eligibility)
 		return
 	}
 	if moduleGrant {
@@ -200,7 +205,7 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.TrimSpace(body.Email)
 	if moduleGrant || email == "" {
-		email = primaryEmail
+		email = a.Practice.PrimaryContactEmail(r.Context(), body.ContactID)
 	}
 	if email == "" {
 		writeErr(w, domain.Invalid("email", "contact has no primary email"))
@@ -242,6 +247,11 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		name, err := a.Practice.ContactDisplayName(r.Context(), body.ContactID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
 		u, err = a.Identity.CreateClientPortalUser(r.Context(), p, name, email, body.ContactID, temp)
 		if err != nil {
 			writeErr(w, err)

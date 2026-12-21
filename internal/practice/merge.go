@@ -262,41 +262,24 @@ func (h *Handler) archiveMatterJSON(w http.ResponseWriter, r *http.Request, p do
 	}
 	defer hold.abort()
 	if hit {
-		if err := h.Svc.gateMatter(r.Context(), p, id, domain.ActionWrite); err != nil {
-			writeErr(w, err)
-			return
-		}
 		writeJSON(w, http.StatusOK, replay)
 		return
 	}
-	doc, err := h.Svc.matterMutationReplay(r.Context(), p, id, hold, func(ctx context.Context) error {
-		_, err := h.Svc.ArchiveMatter(ctx, p, id)
-		return err
-	})
+	if _, err := h.Svc.ArchiveMatter(r.Context(), p, id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	view, err := h.Svc.GetMatter(r.Context(), p, id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, doc)
-}
-
-// Capture the matter response and its replay in the mutation's unit. A joined
-// writer cannot replace any of the values between the write and the snapshot.
-func (s *Service) matterMutationReplay(ctx context.Context, p domain.Principal, id domain.ID, hold *idemHold, mutate func(context.Context) error) (_ map[string]any, err error) {
-	ctx, done := s.unit(ctx)
-	defer func() { err = done(err) }()
-	if err := mutate(ctx); err != nil {
-		return nil, err
-	}
-	view, err := s.GetMatter(ctx, p, id)
-	if err != nil {
-		return nil, err
-	}
 	doc := matterItem(view)
-	if err := hold.finish(ctx, doc); err != nil {
-		return nil, err
+	if err := hold.finish(r.Context(), doc); err != nil {
+		writeErr(w, err)
+		return
 	}
-	return doc, nil
+	writeJSON(w, http.StatusOK, doc)
 }
 
 func (h *Handler) mergeJSON(param, op string, merge func(context.Context, domain.Principal, domain.ID, domain.ID, Relinker) (MergeResult, error)) http.HandlerFunc {

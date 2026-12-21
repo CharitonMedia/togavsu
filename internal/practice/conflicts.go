@@ -7,7 +7,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -212,7 +211,6 @@ func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal,
 
 // DecideConflict records an attorney decision. The reason is attorney-only.
 func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (Hit, error) {
-	var recipient noGoRecipient
 	if decision == DecisionNoGo {
 		if !p.HasRole(domain.RoleAttorney) {
 			return Hit{}, domain.Forbidden("only an attorney may record No-Go")
@@ -225,59 +223,9 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 			return Hit{}, err
 		}
 		if s.noGo != nil {
-			if store, ok := s.db.(*Durable); ok {
-				release, err := store.reserveNoGo(ctx, hitID)
-				if err != nil {
-					return Hit{}, err
-				}
-				defer release()
-			}
-			_, prior, found := s.db.FindHit(hitID)
-			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.Success {
-				if err := s.checkNoGoReplay(p, prior, reason); err != nil {
-					return Hit{}, err
-				}
-				return s.redactHit(ctx, p, prior), nil
-			}
-			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.OutcomeUnknown {
-				if s.noGo.AuditRecords == nil || prior.NoGo.AuditRecordID.IsZero() {
-					return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
-				}
-				verifyCtx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
-				records, err := s.noGo.AuditRecords(verifyCtx, run.MatterID)
-				if err != nil {
-					cancel()
-					return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
-				}
-				for _, record := range records {
-					if record.ID != prior.NoGo.AuditRecordID {
-						continue
-					}
-					if record.SealedAt == nil {
-						cancel()
-						return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
-					}
-					result := *prior.NoGo
-					result.OutcomeUnknown, result.Success = false, true
-					result.Errors = append(append([]string(nil), result.Errors...), "The sealed No-Go audit was confirmed.")
-					prior.NoGo = &result
-					err := s.db.SaveHit(verifyCtx, prior)
-					cancel()
-					if err != nil {
-						return Hit{}, err
-					}
-					if err := s.checkNoGoReplay(p, prior, reason); err != nil {
-						return Hit{}, err
-					}
-					return s.redactHit(ctx, p, prior), nil
-				}
-				cancel()
-			}
-			prepared, err := s.prepareNoGo(ctx, run.MatterID)
-			if err != nil {
+			if err := s.checkNoGo(ctx, run.MatterID); err != nil {
 				return Hit{}, err
 			}
-			recipient = prepared
 		}
 	}
 	hit, err := s.decideConflict(ctx, p, hitID, decision, reason)
@@ -290,69 +238,21 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 					conflictType = "client_level"
 				}
 			}
-			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason, recipient, func(ctx context.Context, result NoGoResult) error {
-				run, current, ok := s.db.FindHit(hitID)
-				if !ok {
-					return domain.NotFound("conflict hit")
-				}
-				if current.Decision != DecisionNoGo || current.ReviewID != hit.ReviewID {
-					return pendingWriteConflict()
-				}
-				current.NoGo = &result
-				if store, ok := s.db.(*Durable); ok {
-					return store.stageSealedNoGo(ctx, run, current)
-				}
-				return s.db.SaveHit(ctx, current)
-			})
+			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason)
 			hit.NoGo = &result
-			if result.Success {
-				return hit, nil
-			}
-			if result.OutcomeUnknown {
-				// Recovery may have reloaded the hit atomically saved with the seal.
-				_, current, found := s.db.FindHit(hitID)
-				if found && current.NoGo != nil && current.NoGo.Success && current.NoGo.AuditRecordID == result.AuditRecordID {
-					return s.redactHit(ctx, p, current), nil
-				}
-			}
-			_, current, found := s.db.FindHit(hitID)
-			if !found || current.Decision != DecisionNoGo || current.ReviewID != hit.ReviewID {
-				return hit, noGoResultSaveError{pendingWriteConflict()}
-			}
-			// Refund or delivery may have happened after the request was cancelled.
-			persistCtx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
-			saveErr := s.db.SaveHit(persistCtx, hit)
-			cancel()
-			if saveErr != nil {
-				return hit, noGoResultSaveError{saveErr}
+			// Keep the staff-visible outcome even if the destructive sequence rolled back.
+			outcomeCtx, done := s.unit(ctx)
+			if err := done(s.db.SaveHit(outcomeCtx, hit)); err != nil {
+				return hit, err
 			}
 		}
 	}
 	return hit, err
 }
 
-// noGoResultSaveError accompanies the outcome of an authorized, executed No-Go.
-type noGoResultSaveError struct{ cause error }
-
-const noGoResultUnsaved = "Togavsu could not save the No-Go outcome. Reconcile any completed refund before retrying."
-
-func (e noGoResultSaveError) Error() string { return noGoResultUnsaved }
-func (e noGoResultSaveError) Unwrap() error { return e.cause }
-
-func (s *Service) checkNoGoReplay(p domain.Principal, hit Hit, reason string) error {
-	review, ok := s.db.ConflictReview(hit.ReviewID)
-	if !ok || review.DecidedBy != actorID(p) || review.Reason != strings.TrimSpace(reason) {
-		return domain.Conflict("The recorded No-Go has a different decision maker or reason.")
-	}
-	return nil
-}
-
 func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (_ Hit, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
-	if store, ok := s.db.(*Durable); ok && decision != DecisionNoGo && store.noGoHit == hitID && !hitID.IsZero() {
-		return Hit{}, pendingWriteConflict()
-	}
 	switch decision {
 	case DecisionClear, DecisionEscalate, DecisionNoGo:
 	default:
@@ -366,9 +266,6 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 		Resource: domain.ResConflictReason, Action: domain.ActionConflictDecide, MatterID: run.MatterID,
 	}); err != nil {
 		return Hit{}, err
-	}
-	if decision != DecisionNoGo && hit.NoGo != nil && hit.NoGo.OutcomeUnknown {
-		return Hit{}, domain.Conflict("The prior No-Go outcome could not be verified.")
 	}
 	meta, err := s.meta(p)
 	if err != nil {
@@ -386,7 +283,6 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	}
 	prevReason := hit.Reason
 	hit.Decision = decision
-	hit.NoGo = nil
 	hit.Reason = review.Reason
 	hit.ReviewID = review.ID
 	if err := s.db.SaveHit(ctx, hit); err != nil {

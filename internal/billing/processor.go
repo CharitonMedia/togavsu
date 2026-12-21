@@ -14,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -266,14 +265,7 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		default:
 			return ProcessorInit{}, domain.Invalid("destination", "must be operating or trust")
 		}
-		if in.ContactID.IsZero() {
-			return ProcessorInit{}, domain.Invalid("contact_id", "must be a party on the matter")
-		}
-		allowed, err := s.isParty(audit.Detach(ctx), in.MatterID, in.ContactID)
-		if err != nil {
-			return ProcessorInit{}, err
-		}
-		if !allowed {
+		if in.ContactID.IsZero() || !s.isParty(in.MatterID, in.ContactID) {
 			return ProcessorInit{}, domain.Invalid("contact_id", "must be a party on the matter")
 		}
 		if !in.InvoiceID.IsZero() {
@@ -441,11 +433,7 @@ func (s *Service) clientPaymentAccess(ctx context.Context, p domain.Principal, m
 	if contact != user.ContactID {
 		return domain.NotFound("contact")
 	}
-	allowed, err := s.isParty(audit.Detach(ctx), matter, contact)
-	if err != nil {
-		return err
-	}
-	if !allowed {
+	if !s.isParty(matter, contact) {
 		return domain.NotFound("matter")
 	}
 	return nil

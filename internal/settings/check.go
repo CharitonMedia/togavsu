@@ -493,7 +493,7 @@ func fixedSite(path, fn string) bool {
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/practice/durable.go"):
-		// Commit recovery holds the mutation lock and must fail closed within a fixed bound.
+		// Commit recovery must resolve or fail closed while it holds the mutation lock.
 		return fn == "commitRecoveryTimeout"
 	case strings.HasSuffix(slash, "internal/modules/uninstall_prepare.go"):
 		// Fixed lifecycle safety limits in docs/platform/backup-format.md.

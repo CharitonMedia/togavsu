@@ -1,7 +1,6 @@
 package practice
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -129,55 +128,22 @@ func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request, p do
 	}
 	in := body.input()
 	in.IdempotencyKey = r.Header.Get("Idempotency-Key")
-	result, err := h.Svc.createContact(r.Context(), p, in)
+	row, err := h.Svc.CreateContact(r.Context(), p, in)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	doc, err := h.createdContactDocument(r.Context(), p, result, in.IdempotencyKey != "")
+	shown, err := h.Svc.GetContact(r.Context(), p, row.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	doc, err := h.contactDocument(r.Context(), p, shown)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, doc)
-}
-
-func (h *Handler) createdContactDocument(ctx context.Context, p domain.Principal, result contactCreationResult, keyed bool) (map[string]any, error) {
-	stored := result.Contact
-	if result.FieldsCaptured {
-		view := *h.Svc
-		if d, ok := view.db.(*Durable); ok {
-			snapshot, err := d.CommittedContactSnapshot(ctx)
-			if err != nil {
-				return nil, err
-			}
-			view.db = snapshot
-		}
-		if err := view.readableContact(ctx, p, stored.ID); err != nil {
-			return nil, err
-		}
-		return contactDoc(view.redactContact(ctx, p, stored), result.Fields), nil
-	}
-	if !keyed {
-		row, err := h.Svc.GetContact(ctx, p, stored.ID)
-		if err != nil {
-			return nil, err
-		}
-		return h.contactDocument(ctx, p, row)
-	}
-	if d, ok := h.Svc.db.(*Durable); ok {
-		d.wmu.Lock()
-		defer d.wmu.Unlock()
-		// Replays use the stored contact. The response's authorization and
-		// custom fields must also come from a committed view.
-		if d.hasForeignPending(nil) {
-			return nil, pendingWriteConflict()
-		}
-	}
-	if err := h.Svc.readableContact(ctx, p, stored.ID); err != nil {
-		return nil, err
-	}
-	return h.contactDocument(ctx, p, h.Svc.redactContact(ctx, p, stored))
 }
 
 func (h *Handler) updateContactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -509,14 +475,6 @@ func (h *Handler) decideJSON(w http.ResponseWriter, r *http.Request, p domain.Pr
 	}
 	hit, err := h.Svc.DecideConflictOnCheck(r.Context(), p, domain.ID(r.PathValue("conflict_check_id")), body.HitID, body.Decision, body.Reason)
 	if err != nil {
-		if _, unsaved := err.(noGoResultSaveError); unsaved && hit.NoGo != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]any{
-				"code":    "no_go_outcome_unsaved",
-				"message": noGoResultUnsaved,
-				"no_go":   hit.NoGo,
-			})
-			return
-		}
 		writeErr(w, err)
 		return
 	}

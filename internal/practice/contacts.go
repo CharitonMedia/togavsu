@@ -9,60 +9,41 @@ import (
 )
 
 // CreateContact stores a person or organization and writes the audit log.
-func (s *Service) CreateContact(ctx context.Context, p domain.Principal, in ContactInput) (domain.Contact, error) {
-	result, err := s.createContact(ctx, p, in)
-	return result.Contact, err
-}
-
-type contactCreationResult struct {
-	domain.Contact
-	Fields         []ShownField
-	FieldsCaptured bool
-}
-
-func (s *Service) createContact(ctx context.Context, p domain.Principal, in ContactInput) (_ contactCreationResult, err error) {
+func (s *Service) CreateContact(ctx context.Context, p domain.Principal, in ContactInput) (_ domain.Contact, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
-		return contactCreationResult{}, err
+		return domain.Contact{}, err
 	}
-	var replay contactCreationResult
+	var replay domain.Contact
 	hit, hold, err := s.idemBegin(ctx, p, in.IdempotencyKey, "create_contact", "", in, &replay)
 	if err != nil {
-		return contactCreationResult{}, err
+		return domain.Contact{}, err
 	}
 	defer hold.abort()
 	if hit {
 		return replay, nil
 	}
 	if err := s.requireCustom(ctx, p, RecordContact, domain.ID(""), domain.ID(""), in.Custom); err != nil {
-		return contactCreationResult{}, err
+		return domain.Contact{}, err
 	}
 	row, err := s.buildContact(ctx, p, domain.Contact{}, in, true)
 	if err != nil {
-		return contactCreationResult{}, err
+		return domain.Contact{}, err
 	}
 	if err := s.db.InsertContact(ctx, row); err != nil {
-		return contactCreationResult{}, conflict(err)
+		return domain.Contact{}, conflict(err)
 	}
 	if err := s.saveCustom(ctx, p, RecordContact, row.ID, domain.ID(""), in.Custom); err != nil {
-		return contactCreationResult{}, err
+		return domain.Contact{}, err
 	}
 	if err := s.record(ctx, p, contactChanges(domain.Contact{}, row, "contact.created", "Created contact "+row.FullName)); err != nil {
-		return contactCreationResult{}, err
+		return domain.Contact{}, err
 	}
-	result := contactCreationResult{Contact: row}
-	if hold != nil {
-		result.Fields, err = s.shownFields(ctx, p, RecordContact, row.ID, domain.ID(""))
-		if err != nil {
-			return contactCreationResult{}, err
-		}
-		result.FieldsCaptured = true
-		if err := hold.finish(ctx, result); err != nil {
-			return contactCreationResult{}, err
-		}
+	if err := hold.finish(ctx, row); err != nil {
+		return domain.Contact{}, err
 	}
-	return result, nil
+	return row, nil
 }
 
 // UpdateContact edits a contact. A phone number change is a new historical row, not an overwrite.

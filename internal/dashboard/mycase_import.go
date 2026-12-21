@@ -16,6 +16,7 @@ type MyCaseResult struct {
 	FilesFiled        int
 	FilesAlreadyFiled int
 	FilesSkipped      int
+	FilesUnconfirmed  int
 	Issues            []MyCaseIssue
 }
 

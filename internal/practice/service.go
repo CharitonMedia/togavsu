@@ -203,17 +203,9 @@ func (s *Service) gateMatterShared(ctx context.Context, p domain.Principal, id d
 }
 
 func (s *Service) clientMatter(ctx context.Context, p domain.Principal, matterID domain.ID) bool {
-	if !p.HasRole(domain.RoleClient) {
-		return false
-	}
 	user, err := s.db.User(ctx, p.UserID)
 	if err != nil || user.ContactID.IsZero() {
 		return false
-	}
-	if d, ok := s.db.(*Durable); ok {
-		days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
-		visible, err := d.clientMatterAccess(ctx, user.ContactID, matterID, days, s.clock())
-		return err == nil && visible[matterID]
 	}
 	for _, party := range s.db.Parties(matterID, user.ContactID) {
 		if party.Role == "client" {
@@ -265,17 +257,7 @@ func (s *Service) batchViewFor(ctx context.Context, p domain.Principal) (*batchV
 		return nil, false
 	}
 	b := &batchView{user: p.UserID, client: map[domain.ID]bool{}}
-	if !p.HasRole(domain.RoleClient) {
-		return b, true
-	}
 	if user, err := s.db.User(ctx, p.UserID); err == nil && !user.ContactID.IsZero() {
-		if d, ok := s.db.(*Durable); ok {
-			days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
-			if visible, err := d.clientMatterAccess(ctx, user.ContactID, "", days, s.clock()); err == nil {
-				b.client = visible
-			}
-			return b, true
-		}
 		for _, party := range s.db.Parties(domain.ID(""), user.ContactID) {
 			if party.Role != "client" {
 				continue
@@ -551,7 +533,7 @@ func (h *idemHold) finish(ctx context.Context, body any) (err error) {
 	if h == nil || h.key == "" {
 		return nil
 	}
-	ctx, done := h.s.unit(context.WithValue(ctx, finishIdempotencyKey{}, true))
+	ctx, done := h.s.unit(ctx)
 	defer func() { err = done(err) }()
 	raw, err := json.Marshal(body)
 	if err != nil {

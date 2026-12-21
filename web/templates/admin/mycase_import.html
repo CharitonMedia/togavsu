@@ -3,7 +3,7 @@
 {{with .Page}}
 <section class="card" aria-labelledby="mycase-result">
 <h2 id="mycase-result">Import result</h2>
-<p role="status">Matters created: {{.MattersCreated}}. Existing matters reused: {{.MattersReused}}. Documents filed: {{.FilesFiled}}. Already filed: {{.FilesAlreadyFiled}}. Skipped: {{.FilesSkipped}}.</p>
+<p role="status">Matters created: {{.MattersCreated}}. Existing matters reused: {{.MattersReused}}. Documents filed: {{.FilesFiled}}. Already filed: {{.FilesAlreadyFiled}}. Skipped: {{.FilesSkipped}}.{{if .FilesUnconfirmed}} Filing outcome unconfirmed: {{.FilesUnconfirmed}}.{{end}}</p>
 {{if .Issues}}
 <table>
 <thead><tr><th scope="col">MyCase ID</th><th scope="col">Document</th><th scope="col">Reason</th></tr></thead>

@@ -15,7 +15,6 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
-	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // DefaultInvoiceNumberFormat is used while billing.invoice_number_format is empty.
@@ -889,33 +888,13 @@ func (s *Service) ApproveInvoice(ctx context.Context, p domain.Principal, id dom
 // clientEmails returns the primary current email of each client party, or any current email.
 // Current means in effect on the firm-local date: started (EffectiveFrom) and not ended
 // (EffectiveTo), so an address scheduled for later never receives an invoice early.
-func (s *Service) billingClients(ctx context.Context, matter domain.ID) ([]practice.BillingClient, error) {
-	if snapshot, ok := s.d.Practice.(interface {
-		BillingClients(context.Context, domain.ID) ([]practice.BillingClient, error)
-	}); ok {
-		return snapshot.BillingClients(ctx, matter)
-	}
-	if snapshot, ok := s.d.Practice.(interface {
-		BillingClients(domain.ID) []practice.BillingClient
-	}); ok {
-		return snapshot.BillingClients(matter), nil
-	}
-	var clients []practice.BillingClient
-	for _, id := range s.clientParties(matter) {
-		contact, _ := s.d.Practice.Contact(ctx, id)
-		clients = append(clients, practice.BillingClient{
-			Name: contact.FullName, Emails: s.d.Practice.Emails(id), Addresses: s.d.Practice.Addresses(id),
-		})
-	}
-	return clients, nil
-}
-
-func clientEmails(clients []practice.BillingClient, today string) []string {
+func (s *Service) clientEmails(ctx context.Context, matter domain.ID) []string {
+	today := s.today(ctx)
 	var out []string
-	for _, client := range clients {
+	for _, contact := range s.clientParties(matter) {
 		var pick string
-		for _, e := range client.Emails {
-			if e.Email == "" || !domain.EffectiveOn(e.EffectiveFrom, e.EffectiveTo, today) {
+		for _, e := range s.d.Practice.Emails(contact) {
+			if e.Email == "" || e.EffectiveTo != "" && e.EffectiveTo < today || e.EffectiveFrom != "" && e.EffectiveFrom > today {
 				continue
 			}
 			if pick == "" || e.Primary {
@@ -985,11 +964,7 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 					return err
 				}
 			}
-			clients, err := s.billingClients(t.ctx, inv.MatterID)
-			if err != nil {
-				return err
-			}
-			to := clientEmails(clients, s.today(t.ctx))
+			to := s.clientEmails(t.ctx, inv.MatterID)
 			if len(to) == 0 {
 				return domain.Invalid("deliver", "The matter's client has no email address. Add one to the client's contact, or use Mark sent (download).")
 			}
@@ -997,7 +972,7 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 			if sending.Status == StatusDraft {
 				sending.Status = StatusSent
 			}
-			pdf, err := s.renderPDFForClients(t.ctx, sending, clients)
+			pdf, err := s.renderPDF(t.ctx, sending)
 			if err != nil {
 				return err
 			}

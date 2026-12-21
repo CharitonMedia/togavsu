@@ -96,18 +96,6 @@ func (s *Service) UpdateMatter(ctx context.Context, p domain.Principal, id domai
 
 // GetMatter returns a matter the caller can see.
 func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.ID) (MatterView, error) {
-	views, policy, err := s.committedClientMatterViews(ctx, p, id)
-	if err != nil {
-		return MatterView{}, err
-	}
-	if policy != nil {
-		local := *s
-		local.Policy.Matters = policy
-		if err := local.gateMatterShared(ctx, p, id, domain.ActionRead, policy.client[id]); err != nil {
-			return MatterView{}, err
-		}
-		return clientMatterView(views[id].Matter), nil
-	}
 	if err := s.gateMatter(ctx, p, id, domain.ActionRead); err != nil {
 		return MatterView{}, err
 	}
@@ -115,51 +103,7 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 	if err != nil {
 		return MatterView{}, missing(err, "matter")
 	}
-	if clientMatterOnly(p) {
-		return clientMatterView(row), nil
-	}
 	return s.matterView(ctx, p, row)
-}
-
-// An accountant role does not expand the matter access granted by the client role.
-func clientMatterOnly(p domain.Principal) bool {
-	return p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) &&
-		!p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff)
-}
-
-func clientMatterView(row domain.Matter) MatterView {
-	return MatterView{Matter: domain.Matter{
-		Meta: domain.Meta{ID: row.ID}, Number: row.Number, Name: row.Name, Status: row.Status,
-		PracticeAreaID: row.PracticeAreaID, OpenedOn: row.OpenedOn, ClosedOn: row.ClosedOn,
-		ResponsibleAttorneyID: row.ResponsibleAttorneyID,
-	}}
-}
-
-func (s *Service) committedClientMatterViews(ctx context.Context, p domain.Principal, id domain.ID) (map[domain.ID]MatterView, *batchView, error) {
-	d, durable := s.db.(*Durable)
-	reader, own := s.Policy.Matters.(matterSource)
-	if !clientMatterOnly(p) || !durable || !own || reader.s != s {
-		return nil, nil, nil
-	}
-	policy := &batchView{user: p.UserID, client: make(map[domain.ID]bool)}
-	user, err := s.db.User(ctx, p.UserID)
-	if err != nil || user.ContactID.IsZero() {
-		return nil, policy, nil
-	}
-	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
-	var views map[domain.ID]MatterView
-	if d.needsDatabaseSnapshot(ctx) {
-		views, err = d.clientMatterViewsFromDatabase(ctx, user.ContactID, id, days, s.clock())
-		if err != nil {
-			return nil, nil, fmt.Errorf("read client matter snapshot: %w", err)
-		}
-	} else {
-		views = d.committedClientViews(user.ContactID, id, days, s.clock())
-	}
-	for matterID := range views {
-		policy.client[matterID] = true
-	}
-	return views, policy, nil
 }
 
 // ListMatters returns matters the caller can see.
@@ -189,18 +133,7 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 	if err := s.gateMatterList(ctx, p); err != nil {
 		return nil, false, err
 	}
-	committed, policy, err := s.committedClientMatterViews(ctx, p, "")
-	if err != nil {
-		return nil, false, err
-	}
-	var all []domain.Matter
-	if policy != nil {
-		for _, view := range committed {
-			all = append(all, view.Matter)
-		}
-	} else {
-		all = s.db.Matters()
-	}
+	all := s.db.Matters()
 	idx := make([]int, 0, len(all))
 	for i := range all {
 		row := &all[i]
@@ -209,21 +142,15 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 		}
 		idx = append(idx, i)
 	}
-	if clientMatterOnly(p) {
+	if ClientOnly(p) {
 		sort.Slice(idx, func(i, j int) bool { return clientMatterOrder(&all[idx[i]], &all[idx[j]]) })
 	} else {
 		sort.Slice(idx, func(i, j int) bool { return matterOrder(&all[idx[i]], &all[idx[j]]) })
 	}
-	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
-	if policy != nil {
-		visible = func(id domain.ID) bool { return s.visibleIn(ctx, policy, p, id) }
-	} else if batch, ok := s.batchViewFor(ctx, p); ok {
-		visible = func(id domain.ID) bool { return s.visibleIn(ctx, batch, p, id) }
-	}
 	skip := q.Offset
 	for _, i := range idx {
 		row := all[i]
-		if !visible(row.ID) {
+		if !s.visibleMatter(ctx, p, row.ID) {
 			continue
 		}
 		if skip > 0 {
@@ -234,11 +161,8 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 			return out, true, nil
 		}
 		view := MatterView{Matter: row}
-		if clientMatterOnly(p) {
-			view = clientMatterView(row)
-		} else if !q.Bare {
-			view, err = s.matterView(ctx, p, row)
-			if err != nil {
+		if !q.Bare {
+			if view, err = s.matterView(ctx, p, row); err != nil {
 				return nil, false, err
 			}
 		}
@@ -249,10 +173,6 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 
 // CountMatters counts the matters ListMatters would return, without building their views.
 func (s *Service) CountMatters(ctx context.Context, p domain.Principal, status string, area domain.ID) (int, error) {
-	if clientMatterOnly(p) {
-		rows, _, err := s.ListMattersPage(ctx, p, MatterQuery{Status: status, Area: area, Bare: true})
-		return len(rows), err
-	}
 	ctx = withSettingsMemo(ctx)
 	if err := s.gateMatterList(ctx, p); err != nil {
 		return 0, err
@@ -275,7 +195,7 @@ func (s *Service) CountMatters(ctx context.Context, p domain.Principal, status s
 // gateMatterList authorizes a collection read. A client-only principal skips the
 // firm-wide matter gate and is filtered per matter by clientMatter (CORE-11).
 func (s *Service) gateMatterList(ctx context.Context, p domain.Principal) error {
-	if clientMatterOnly(p) {
+	if ClientOnly(p) {
 		return nil
 	}
 	_, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead})
@@ -285,7 +205,7 @@ func (s *Service) gateMatterList(ctx context.Context, p domain.Principal) error 
 // CountAccessEndedMatters counts closed matters where the client's linked contact is a
 // client party and the access window has ended (CORE-11).
 func (s *Service) CountAccessEndedMatters(ctx context.Context, p domain.Principal) (int, error) {
-	if !clientMatterOnly(p) {
+	if !ClientOnly(p) {
 		return 0, nil
 	}
 	user, err := s.db.User(ctx, p.UserID)
@@ -294,20 +214,12 @@ func (s *Service) CountAccessEndedMatters(ctx context.Context, p domain.Principa
 	}
 	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
 	now := s.clock()
-	store := s.db
-	if durable, ok := store.(*Durable); ok {
-		snapshot, err := durable.ReadCommittedContactSnapshot(ctx)
-		if err != nil {
-			return 0, err
-		}
-		store = snapshot
-	}
 	var n int
-	for _, party := range store.Parties(domain.ID(""), user.ContactID) {
+	for _, party := range s.db.Parties(domain.ID(""), user.ContactID) {
 		if party.Role != "client" {
 			continue
 		}
-		row, err := store.Matter(ctx, party.MatterID)
+		row, err := s.db.Matter(ctx, party.MatterID)
 		if err != nil {
 			continue
 		}
@@ -866,10 +778,6 @@ func (s *Service) closeWarnings(ctx context.Context, matter domain.ID) ([]Warnin
 }
 
 func (s *Service) matterView(ctx context.Context, p domain.Principal, row domain.Matter) (MatterView, error) {
-	return s.matterViewWithParties(ctx, p, row, s.db.Parties(row.ID, ""))
-}
-
-func (s *Service) matterViewWithParties(ctx context.Context, p domain.Principal, row domain.Matter, parties []domain.MatterParty) (MatterView, error) {
 	fields, err := s.shownFields(ctx, p, RecordMatter, row.ID, row.PracticeAreaID)
 	if err != nil {
 		return MatterView{}, err
@@ -878,7 +786,7 @@ func (s *Service) matterViewWithParties(ctx context.Context, p domain.Principal,
 		return MatterView{}, err
 	}
 	view := MatterView{
-		Matter: row, Parties: parties, CustomFields: fields,
+		Matter: row, Parties: s.db.Parties(row.ID, domain.ID("")), CustomFields: fields,
 		Markers: s.db.MatterMarkers(row.ID), Unchecked: s.unchecked(row.ID),
 	}
 	if closeRow, ok := s.db.LatestClose(row.ID); ok {

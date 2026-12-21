@@ -103,7 +103,7 @@ func (x *extensions) openModules(a *App, cfg Config, ui *UI, now func() time.Tim
 		}
 	}
 	svc, err := modules.New(modules.Deps{DB: a.Pool, Key: cfg.Key, Audit: a.Audit, Settings: a.Settings, Matters: a.Practice.Policy.Matters,
-		SMSParties: a.Practice.SMSParties, ReadInvoice: a.Billing.CheckInvoiceRead, ReadClientTrustEntry: a.Trust.CheckClientTrustEntry, PaymentRecordReadable: a.paymentRecordReadable, PaymentReadable: a.paymentReadableForModule, RecordProcessorPayment: a.recordProcessorReceipt, Phone: a.Practice.GetPhone, Contacts: a.Practice, BooksContactOK: a.booksContactReadableForModule, FileReadable: a.fileReadableForModule, EventDetail: a.moduleEventDetail, Signing: x.Market, Users: a.Users, Tokens: modules.IdentityTokens{Svc: a.Identity}, Help: ui.Help,
+		SMSParties: a.Practice.ListParties, ReadInvoice: a.Billing.CheckInvoiceRead, ReadClientTrustEntry: a.Trust.CheckClientTrustEntry, PaymentRecordReadable: a.paymentRecordReadable, PaymentReadable: a.paymentReadableForModule, RecordProcessorPayment: a.recordProcessorReceipt, Phone: a.Practice.GetPhone, Contacts: a.Practice, BooksContactOK: a.booksContactReadableForModule, FileReadable: a.fileReadableForModule, EventDetail: a.moduleEventDetail, Signing: x.Market, Users: a.Users, Tokens: modules.IdentityTokens{Svc: a.Identity}, Help: ui.Help,
 		Widgets: ui.Catalog, Nav: ui.Dashboard, Pages: ui.Dashboard, Runtime: rt, Backups: backups, Now: now})
 	if err != nil {
 		return err
@@ -237,8 +237,7 @@ func (a *App) extend(h http.Handler) http.Handler {
 			}
 		}
 		if d := modules.DomainOf(r.URL.Path); d != "" {
-			module, err := a.ext.Modules.Replacement(r.Context(), d)
-			if modules.ExpectedReplacement(r.Context()) != "" || (err == nil && module != "") {
+			if module, err := a.ext.Modules.Replacement(r.Context(), d); err == nil && module != "" {
 				r = memoCaller(r)
 				if !a.gateReplaced(w, r) {
 					return

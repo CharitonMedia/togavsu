@@ -136,14 +136,11 @@ func (s *Service) validateImportCommitSide(ctx context.Context, in InvoiceImport
 		return domain.Invalid(field("write_off_reason"), "is required with a write-off")
 	}
 	if in.OpeningImport() && positive(int64(in.AmountPaidCents)) {
-		clients, err := s.committedClientParties(ctx, in.MatterID)
-		if err != nil {
-			return err
-		}
-		if len(clients) == 0 {
+		if len(s.clientParties(in.MatterID)) == 0 {
 			return domain.Invalid(field("matter_id"), "matter has no client party for the imported payment")
 		}
 	}
+	_ = ctx
 	return nil
 }
 
@@ -283,17 +280,14 @@ func (s *Service) openingImportFloor(ctx context.Context) (floor int, label stri
 	return lowest, "the lowest normal invoice number", nil
 }
 
-func (s *Service) checkContactEmail(ctx context.Context, in InvoiceImport, field string) error {
+func (s *Service) checkContactEmail(_ context.Context, in InvoiceImport, field string) error {
 	email := strings.TrimSpace(in.ContactEmail)
 	if email == "" {
 		return nil
 	}
-	contacts, err := s.committedContactStore(ctx)
-	if err != nil {
-		return err
-	}
-	for _, c := range clientIDs(contacts.Parties(in.MatterID, ""), in.MatterID) {
-		for _, row := range contacts.Emails(c) {
+	clients := s.clientParties(in.MatterID)
+	for _, c := range clients {
+		for _, row := range s.d.Practice.Emails(c) {
 			if strings.EqualFold(strings.TrimSpace(row.Email), email) {
 				return nil
 			}

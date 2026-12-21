@@ -29,16 +29,14 @@ func (s *Service) firmName(ctx context.Context) string {
 	return "Your law firm"
 }
 
-func (s *Service) mailPlan(ctx context.Context, to []string, subject, text string) bool {
+func (s *Service) mailPlan(ctx context.Context, to []string, subject, text string) {
 	if s.d.Mail == nil || len(to) == 0 {
 		logPlan("no mail route or recipient for %q", subject)
-		return false
+		return
 	}
 	if err := s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: text}); err != nil {
 		logPlan("mail %q failed: %v", subject, err)
-		return false
 	}
-	return true
 }
 
 // planSchedule lists the down payment and each installment date for an email.
@@ -56,7 +54,7 @@ func (s *Service) planScheduleText(plan PaymentPlan) string {
 // sendPlanOffer emails the payer the plan and the portal link to review and authorize it.
 func (s *Service) sendPlanOffer(ctx context.Context, plan PaymentPlan) {
 	ctx = context.WithoutCancel(ctx)
-	to := s.planPayerEmail(ctx, plan.MatterID, plan.PayerContactID)
+	to := s.contactEmail(ctx, plan.PayerContactID)
 	if to == "" {
 		return
 	}
@@ -160,8 +158,7 @@ func (s *Service) mailPlanStaff(ctx context.Context, plan PaymentPlan, who, subj
 func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ PlanOccurrence) {
 	ctx = context.WithoutCancel(ctx)
 	plan = s.viewPlan(ctx, plan, nil)
-	notice := "The client was not emailed. Verify the recipient and follow up with payment recovery instructions."
-	if to := s.planPayerEmail(ctx, plan.MatterID, plan.PayerContactID); to != "" {
+	if to := s.contactEmail(ctx, plan.PayerContactID); to != "" {
 		text := fmt.Sprintf("The installment of %s due %s on your payment plan with %s didn't go through.\n\n", planMoney(occ.AmountCents), occ.DueOn, s.firmName(ctx))
 		if link := s.planLink(ctx, plan, true); link != "" {
 			text += "To use a different card or bank account for the rest of the plan, sign in to your client portal here:\n" + link + "\n"
@@ -169,9 +166,7 @@ func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ Pla
 			text += "To use a different card or bank account for the rest of the plan, sign in to your client portal and open Payment plans.\n"
 		}
 		text += "\nThe missed installment isn't charged again on its own. Contact the firm to pay it.\n"
-		if s.mailPlan(ctx, []string{to}, "A payment plan installment didn't go through", text) {
-			notice = "The client was emailed instructions to change their card or bank account."
-		}
+		s.mailPlan(ctx, []string{to}, "A payment plan installment didn't go through", text)
 	}
 	to, ids := s.planStaff(ctx, plan.MatterID, s.setting(ctx, "payments.plan_failure_notify"))
 	title := fmt.Sprintf("Plan installment of %s failed on %s", planMoney(occ.AmountCents), plan.MatterNumber)
@@ -179,8 +174,8 @@ func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ Pla
 	if onModule(plan) {
 		take = "The plan's payment module charges it on its own dates; Togavsu never asks it to try again."
 	}
-	s.mailPlan(ctx, to, title, fmt.Sprintf("%s.\n\nClient: %s\nMatter: %s, %s\nDue: %s\nThe plan is past due. %s %s\n",
-		title, plan.PayerName, plan.MatterNumber, plan.MatterName, occ.DueOn, notice, take))
+	s.mailPlan(ctx, to, title, fmt.Sprintf("%s.\n\nClient: %s\nMatter: %s, %s\nDue: %s\nThe plan is past due. The client was emailed a link to change the card or bank account. %s\n",
+		title, plan.PayerName, plan.MatterNumber, plan.MatterName, occ.DueOn, take))
 	if s.plans.Notify != nil && len(ids) > 0 {
 		if err := s.plans.Notify(ctx, ids, "payment_plan_failed", title, "/billing/plans/"+string(plan.ID), plan.MatterID); err != nil {
 			logPlan("notice: %v", err)

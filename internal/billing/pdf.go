@@ -19,7 +19,6 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pdffont"
-	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // pdfLayout is the invoice page design in PDF points on US Letter: margins, columns, line
@@ -87,14 +86,6 @@ var (
 // Latin-1 text prints in the standard Helvetica fonts; every other character comes from the
 // Unicode fonts internal/pdffont embeds. The logo is drawn when it is a JPEG or PNG.
 func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
-	clients, err := s.billingClients(ctx, inv.MatterID)
-	if err != nil {
-		return nil, err
-	}
-	return s.renderPDFForClients(ctx, inv, clients)
-}
-
-func (s *Service) renderPDFForClients(ctx context.Context, inv Invoice, clients []practice.BillingClient) ([]byte, error) {
 	L, err := loadLayout()
 	if err != nil {
 		return nil, err
@@ -253,19 +244,21 @@ func (s *Service) renderPDFForClients(ctx context.Context, inv Invoice, clients 
 	}
 	var left, right []cell
 	groups := map[int]int{} // first row of each client: its row count
+	clients := s.clientParties(inv.MatterID)
 	today := s.today(ctx)
 	if len(clients) > 0 {
 		left = append(left, cell{fontBold, L.SmallSize, mutedColor, "BILL TO", L.Line + 1})
 		width := L.MatterX - L.Margin - L.Gap
-		for _, client := range clients {
-			if client.Name == "" {
+		for _, c := range clients {
+			contact, err := s.d.Practice.Contact(ctx, c)
+			if err != nil {
 				continue
 			}
 			start := len(left)
-			for _, part := range wrapText(client.Name, fontBold, L.BodySize, width) {
+			for _, part := range wrapText(contact.FullName, fontBold, L.BodySize, width) {
 				left = append(left, cell{fontBold, L.BodySize, inkColor, part, L.Line})
 			}
-			for _, line := range mailingLines(client.Addresses, today) {
+			for _, line := range mailingLines(s.d.Practice.Addresses(c), today) {
 				for _, part := range wrapText(line, fontRegular, L.BodySize, width) {
 					left = append(left, cell{fontRegular, L.BodySize, inkColor, part, L.Line})
 				}

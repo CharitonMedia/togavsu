@@ -47,23 +47,19 @@ func (s *Service) BooksMatter(ctx context.Context, p domain.Principal, id domain
 	if id.IsZero() {
 		return BooksMatter{}, domain.NotFound("matter")
 	}
-	store, err := s.booksReadStore(ctx)
-	if err != nil {
-		return BooksMatter{}, err
-	}
-	row, err := store.Matter(ctx, id)
+	row, err := s.db.Matter(ctx, id)
 	if err != nil {
 		return BooksMatter{}, missing(err, "matter")
 	}
 	var client any
-	for _, party := range store.Parties(id, domain.ID("")) {
+	for _, party := range s.db.Parties(id, domain.ID("")) {
 		if party.Role == "client" && party.Primary {
 			client = string(party.ContactID)
 			break
 		}
 	}
 	if client == nil {
-		for _, party := range store.Parties(id, domain.ID("")) {
+		for _, party := range s.db.Parties(id, domain.ID("")) {
 			if party.Role == "client" {
 				client = string(party.ContactID)
 				break
@@ -86,10 +82,6 @@ func (s *Service) IsClientContact(ctx context.Context, contact domain.ID) (bool,
 	if contact.IsZero() {
 		return false, nil
 	}
-	if store, ok := s.db.(*Durable); ok {
-		client, err := store.isCommittedClientContact(ctx, contact)
-		return client, missing(err, "contact")
-	}
 	if _, err := s.db.Contact(ctx, contact); err != nil {
 		return false, missing(err, "contact")
 	}
@@ -104,37 +96,7 @@ func (s *Service) IsClientContact(ctx context.Context, contact domain.ID) (bool,
 // BooksContact returns the billing fields of a contact for the books reader. The caller
 // must already have checked readability (CORE-02).
 func (s *Service) BooksContact(ctx context.Context, id domain.ID) (BooksContact, error) {
-	store, err := s.booksReadStore(ctx)
-	if err != nil {
-		return BooksContact{}, err
-	}
-	return s.projectBooksContact(ctx, store, id)
-}
-
-// BooksContactAndClientStatus binds the client-party check to the displayed fields.
-func (s *Service) BooksContactAndClientStatus(ctx context.Context, id domain.ID) (BooksContact, bool, error) {
-	store := s.db
-	if durable, ok := store.(*Durable); ok {
-		snapshot, err := durable.ReadCommittedContactSnapshot(ctx)
-		if err != nil {
-			return BooksContact{}, false, err
-		}
-		store = snapshot
-	}
-	out, err := s.projectBooksContact(ctx, store, id)
-	if err != nil {
-		return BooksContact{}, false, err
-	}
-	for _, party := range store.Parties("", id) {
-		if party.Role == "client" {
-			return out, true, nil
-		}
-	}
-	return out, false, nil
-}
-
-func (s *Service) projectBooksContact(ctx context.Context, store Store, id domain.ID) (BooksContact, error) {
-	row, err := store.Contact(ctx, id)
+	row, err := s.db.Contact(ctx, id)
 	if err != nil {
 		return BooksContact{}, missing(err, "contact")
 	}
@@ -150,24 +112,18 @@ func (s *Service) projectBooksContact(ctx context.Context, store Store, id domai
 	if out.DisplayName == "" {
 		out.DisplayName = strings.TrimSpace(row.GivenName + " " + row.FamilyName)
 	}
-	if e := currentPrimaryEmailRow(store.Emails(id), today); e != nil {
+	if e := currentPrimaryEmailRow(s.db.Emails(id), today); e != nil {
 		out.Email = e.Email
 	}
-	if ph := currentPrimaryPhoneRow(store.Phones(id), today); ph != nil {
+	if ph := currentPrimaryPhoneRow(s.db.Phones(id), today); ph != nil {
 		out.Phone = ph.PhoneE164
 	}
-	if addr := currentPrimaryAddressRow(store.Addresses(id), today); addr != nil {
+	if addr := currentPrimaryAddressRow(s.db.Addresses(id), today); addr != nil {
 		out.BillingAddress = &BooksBillingAddress{
 			Line1: addr.Line1, Line2: addr.Line2, City: addr.City,
 			Region: addr.Region, PostalCode: addr.PostalCode, Country: addr.Country,
 		}
 	}
+	_ = ctx
 	return out, nil
-}
-
-func (s *Service) booksReadStore(ctx context.Context) (Store, error) {
-	if store, ok := s.db.(*Durable); ok {
-		return store.CommittedContactSnapshot(ctx)
-	}
-	return s.db, nil
 }

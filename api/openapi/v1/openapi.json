@@ -19511,65 +19511,6 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "description": "The conflict decision failed. The JSON code no_go_outcome_unsaved means the No-Go ran but its outcome could not be saved. Reconcile any completed refund before retrying.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "const": "no_go_outcome_unsaved"
-                    },
-                    "message": {
-                      "type": "string"
-                    },
-                    "no_go": {
-                      "type": "object",
-                      "properties": {
-                        "success": {
-                          "type": "boolean"
-                        },
-                        "audit_record_id": {
-                          "type": "string"
-                        },
-                        "outcome_unknown": {
-                          "type": "boolean"
-                        },
-                        "errors": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        }
-                      },
-                      "required": [
-                        "success",
-                        "errors"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "code",
-                    "message",
-                    "no_go"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         },
         "x-togavsu-features": [
@@ -102563,10 +102504,6 @@
               "audit_record_id": {
                 "type": "string"
               },
-              "outcome_unknown": {
-                "type": "boolean",
-                "description": "The commit could not be confirmed. Retry checks the audit record before starting another operation."
-              },
               "errors": {
                 "type": "array",
                 "items": {
@@ -102704,10 +102641,6 @@
               },
               "audit_record_id": {
                 "type": "string"
-              },
-              "outcome_unknown": {
-                "type": "boolean",
-                "description": "The commit could not be confirmed. Retry checks the audit record before starting another operation."
               },
               "errors": {
                 "type": "array",

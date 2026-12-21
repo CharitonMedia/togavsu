@@ -1683,37 +1683,6 @@ def _practice(api: Contract) -> None:
         response="ConflictCheck",
         events=["conflict_check.decided"],
         extra_access=MATTER,
-        extra_responses={
-            "500": {
-                "description": (
-                    "The conflict decision failed. The JSON code no_go_outcome_unsaved means the No-Go ran "
-                    "but its outcome could not be saved. Reconcile any completed refund before retrying."
-                ),
-                "content": {"application/json": {"schema": {
-                    "type": "object",
-                    "properties": {
-                        "code": {"const": "no_go_outcome_unsaved"},
-                        "message": {"type": "string"},
-                        "no_go": {
-                            "type": "object",
-                            "properties": {
-                                "success": {"type": "boolean"},
-                                "audit_record_id": {"type": "string"},
-                                "outcome_unknown": {"type": "boolean"},
-                                "errors": {"type": "array", "items": {"type": "string"}},
-                            },
-                            "required": ["success", "errors"],
-                            "additionalProperties": False,
-                        },
-                    },
-                    "required": ["code", "message", "no_go"],
-                    "additionalProperties": False,
-                }},
-                    "text/plain": {"schema": {"type": "string"}},
-                    "application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}},
-                },
-            },
-        },
     )
     _admin_lists(api)
     api.add(

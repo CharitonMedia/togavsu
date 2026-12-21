@@ -603,15 +603,7 @@ func (s *Service) claimScheduleCall(ctx context.Context, call *autopayCall) (boo
 		}
 		// An autopay whose payer is no longer a client party on the matter schedules
 		// nothing, as if it were off (matterAutopay).
-		if ap.Status != AutopayActive || scheduleCallState(ap) != call.State {
-			off = true
-			return nil
-		}
-		stands, err := s.autopayPayerStands(t.ctx, ap)
-		if err != nil {
-			return err
-		}
-		if !stands {
+		if ap.Status != AutopayActive || scheduleCallState(ap) != call.State || !s.autopayPayerStands(ap) {
 			off = true
 			return nil
 		}

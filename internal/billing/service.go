@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"sort"
 	"strconv"
 	"sync"
@@ -431,36 +430,7 @@ func (s *Service) matter(ctx context.Context, id domain.ID) (domain.Matter, erro
 
 // clientParties returns the matter's client contact ids, primary first.
 func (s *Service) clientParties(matter domain.ID) []domain.ID {
-	return clientIDs(s.d.Practice.Parties(matter, ""), matter)
-}
-
-func (s *Service) committedClientParties(ctx context.Context, matter domain.ID) ([]domain.ID, error) {
-	if committed, ok := s.d.Practice.(interface {
-		CommittedParties(context.Context, domain.ID, domain.ID) ([]domain.MatterParty, error)
-	}); ok {
-		parties, err := committed.CommittedParties(ctx, matter, "")
-		if err != nil {
-			return nil, err
-		}
-		return clientIDs(parties, matter), nil
-	}
-	return s.clientParties(matter), nil
-}
-
-func (s *Service) committedContactStore(ctx context.Context) (Practice, error) {
-	if committed, ok := s.d.Practice.(interface {
-		CommittedContactSnapshot(context.Context) (*practice.Memory, error)
-	}); ok {
-		snapshot, err := committed.CommittedContactSnapshot(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return snapshot, nil
-	}
-	return s.d.Practice, nil
-}
-
-func clientIDs(parties []domain.MatterParty, matter domain.ID) []domain.ID {
+	parties := s.d.Practice.Parties(matter, "")
 	sort.SliceStable(parties, func(i, j int) bool { return parties[i].Primary && !parties[j].Primary })
 	var out []domain.ID
 	for _, party := range parties {
@@ -471,33 +441,22 @@ func clientIDs(parties []domain.MatterParty, matter domain.ID) []domain.ID {
 	return out
 }
 
-func (s *Service) hasPaymentParty(ctx context.Context, matter, contact domain.ID, role string) (bool, error) {
-	var parties []domain.MatterParty
-	if ledger, ok := s.d.Practice.(interface {
-		LedgerParties(context.Context, domain.ID, domain.ID) ([]domain.MatterParty, error)
-	}); ok {
-		var err error
-		parties, err = ledger.LedgerParties(ctx, matter, contact)
-		if err != nil {
-			return false, err
-		}
-	} else {
-		parties = s.d.Practice.Parties(matter, contact)
-	}
-	for _, party := range parties {
-		if party.MatterID == matter && party.ContactID == contact && (role == "" || party.Role == role) {
-			return true, nil
+func (s *Service) isParty(matter, contact domain.ID) bool {
+	for _, party := range s.d.Practice.Parties(matter, contact) {
+		if party.MatterID == matter && party.ContactID == contact {
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
-func (s *Service) isParty(ctx context.Context, matter, contact domain.ID) (bool, error) {
-	return s.hasPaymentParty(ctx, matter, contact, "")
-}
-
-func (s *Service) isClient(ctx context.Context, matter, contact domain.ID) (bool, error) {
-	return s.hasPaymentParty(ctx, matter, contact, partyRoleClient)
+func (s *Service) isClient(matter, contact domain.ID) bool {
+	for _, id := range s.clientParties(matter) {
+		if id == contact {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) zeroFee(matter domain.ID) bool {
@@ -630,10 +589,7 @@ func (s *Service) Resync(ctx context.Context) error {
 	for _, m := range s.d.Practice.Matters() {
 		if m.BillingType == billingFlat {
 			if err := s.SyncFlatFee(ctx, m.ID); err != nil {
-				if !errors.Is(err, errFlatFeeNeedsReview) {
-					return err
-				}
-				log.Printf("billing: matter %s: %v", m.ID, err)
+				return err
 			}
 		}
 	}

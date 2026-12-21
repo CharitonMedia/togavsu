@@ -99,24 +99,17 @@ func (a *App) booksContactJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := domain.ID(r.PathValue("contact_id"))
-	ctx := r.Context()
-	out, ok, err := a.Practice.BooksContactAndClientStatus(ctx, id)
+	ok, err := a.booksContactReadable(r.Context(), p, id)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	if !ok {
-		ok, err = a.booksContactHasFinancialHistory(ctx, p, id)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if !ok {
-			writeErr(w, domain.NotFound("contact"))
-			return
-		}
+		writeErr(w, domain.NotFound("contact"))
+		return
 	}
-	writeResult(w, out, nil)
+	out, err := a.Practice.BooksContact(r.Context(), id)
+	writeResult(w, out, err)
 }
 
 // booksContactReadable is whether getBooksContact would return the contact (CORE-02).
@@ -129,10 +122,6 @@ func (a *App) booksContactReadable(ctx context.Context, p domain.Principal, id d
 	} else if ok {
 		return true, nil
 	}
-	return a.booksContactHasFinancialHistory(ctx, p, id)
-}
-
-func (a *App) booksContactHasFinancialHistory(ctx context.Context, p domain.Principal, id domain.ID) (bool, error) {
 	if a.Billing != nil {
 		pays, err := a.Billing.Payments(ctx, p, billing.PaymentFilter{})
 		if err != nil {

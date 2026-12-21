@@ -22,12 +22,8 @@ func (s *Service) FlatFeeStatus(ctx context.Context, who domain.Principal, matte
 }
 
 func (s *Service) primaryClient(matter domain.ID) domain.ID {
-	return primaryPartyClient(s.practice.Parties(matter, ""), matter)
-}
-
-func primaryPartyClient(parties []domain.MatterParty, matter domain.ID) domain.ID {
 	var first domain.ID
-	for _, p := range parties {
+	for _, p := range s.practice.Parties(matter, "") {
 		if p.Role != "client" || p.MatterID != matter {
 			continue
 		}
@@ -43,11 +39,7 @@ func primaryPartyClient(parties []domain.MatterParty, matter domain.ID) domain.I
 
 func (s *Service) flatFee(ctx context.Context, m domain.Matter, client domain.ID) (FlatFee, error) {
 	if client.IsZero() {
-		parties, err := s.ledgerParties(ctx, m.ID, "")
-		if err != nil {
-			return FlatFee{}, err
-		}
-		client = primaryPartyClient(parties, m.ID)
+		client = s.primaryClient(m.ID)
 	}
 	row := FlatFee{MatterID: m.ID, MatterNumber: m.Number, MatterName: m.Name, ClientID: client, FlatFeeCents: int64(m.FlatFeeCents)}
 	if m.BillingType != "flat" {
@@ -86,37 +78,6 @@ func (s *Service) collected(ctx context.Context, matter domain.ID) (int64, error
 	return *v, nil
 }
 
-// ActiveFlatFeeApplications returns the ledger attribution for unreversed fee applications.
-func (s *Service) ActiveFlatFeeApplications(ctx context.Context, who domain.Principal, matter domain.ID) ([]Entry, error) {
-	if clientOnly(who) {
-		return nil, domain.Forbidden("flat-fee reconciliation is restricted to firm roles")
-	}
-	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, matter); err != nil {
-		return nil, err
-	}
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT e.id, e.client_id, a.amount_cents, e.created_at
-		FROM trust_flat_fee_applications a
-		JOIN trust_ledger e ON e.id = a.trust_entry_id
-		WHERE a.matter_id = $1
-		AND NOT EXISTS (SELECT 1 FROM trust_ledger r WHERE r.reverses_id = e.id)
-		ORDER BY a.created_at, a.id`, string(matter))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var entries []Entry
-	for rows.Next() {
-		var entry Entry
-		var recorded int64
-		if err := rows.Scan(&entry.ID, &entry.ClientID, &entry.AmountCents, &recorded); err != nil {
-			return nil, err
-		}
-		entry.CreatedAt = domain.FromUnixMicro(recorded)
-		entries = append(entries, entry)
-	}
-	return entries, rows.Err()
-}
-
 // ApplyFlatFee moves the confirmed flat fee from trust to operating: one
 // transfer_to_operating entry, recorded as the matter's flat-fee application, after which
 // the worklist shows Collected. The amount is required; the UI prefills the fee. Only an
@@ -138,6 +99,10 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 	if m.BillingType != "flat" {
 		return PostResult{}, domain.Invalid("matter_id", "This matter isn't billed as a flat fee.")
 	}
+	client := in.ClientID
+	if client.IsZero() {
+		client = s.primaryClient(m.ID)
+	}
 	var res PostResult
 	joined, err := s.tx(ctx, func(ctx context.Context) error {
 		if err := s.lock(ctx); err != nil {
@@ -145,11 +110,10 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 		}
 		var err error
 		res, _, err = idem(ctx, s, who, "trust.flat_fee:"+string(m.ID), key, in, func() (PostResult, error) {
-			st, err := s.flatFee(ctx, m, in.ClientID)
+			st, err := s.flatFee(ctx, m, client)
 			if err != nil {
 				return PostResult{}, err
 			}
-			client := st.ClientID
 			switch st.Status {
 			case FeeNeedsAmount:
 				return PostResult{}, domain.Invalid("matter_id", "This matter has no flat fee amount yet, so there's nothing to apply.")

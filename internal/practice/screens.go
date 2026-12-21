@@ -121,15 +121,7 @@ func (h *Handler) decisionPost(w http.ResponseWriter, r *http.Request) {
 	checkID := domain.ID(r.PathValue("conflict_check_id"))
 	hit, err := h.Svc.DecideConflictOnCheck(r.Context(), p, checkID, domain.ID(r.FormValue("hit_id")), r.FormValue("decision"), r.FormValue("reason"))
 	if err != nil {
-		if _, unsaved := err.(noGoResultSaveError); unsaved && hit.NoGo != nil {
-			http.Error(w, noGoResultUnsaved+" "+strings.Join(hit.NoGo.Errors, " "), http.StatusInternalServerError)
-			return
-		}
 		writeErr(w, err)
-		return
-	}
-	if hit.NoGo != nil && hit.NoGo.OutcomeUnknown {
-		writeErr(w, domain.Conflict("The No-Go outcome could not be confirmed. Check audit record "+string(hit.NoGo.AuditRecordID)+" before retrying. "+strings.Join(hit.NoGo.Errors, "; ")))
 		return
 	}
 	if hit.NoGo != nil && !hit.NoGo.Success {

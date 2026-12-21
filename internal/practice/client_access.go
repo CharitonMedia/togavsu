@@ -7,46 +7,16 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// ClientInvitationDetails binds invitation eligibility and contact details to one snapshot.
-func (s *Service) ClientInvitationDetails(ctx context.Context, p domain.Principal, contact domain.ID, moduleGrant bool) (name, email string, err error) {
-	local := *s
-	if durable, ok := s.db.(*Durable); ok {
-		snapshot, err := durable.ReadCommittedContactSnapshot(ctx)
-		if err != nil {
-			return "", "", err
-		}
-		local.db = snapshot
-	}
-	if moduleGrant {
-		err = local.AssertModuleClientInvitation(ctx, p, contact)
-	} else {
-		err = local.AssertReadableClientParty(ctx, p, contact)
-	}
-	if err != nil {
-		return "", "", err
-	}
-	name, err = local.ContactDisplayName(ctx, contact)
-	if err != nil {
-		return "", "", err
-	}
-	email, err = local.PrimaryContactEmail(ctx, contact)
-	return name, email, err
-}
-
 // AssertReadableClientParty returns nil when contact is a client party on a matter
 // the caller can read (CORE-14). Otherwise not_found.
 func (s *Service) AssertReadableClientParty(ctx context.Context, p domain.Principal, contact domain.ID) error {
 	if contact.IsZero() {
 		return domain.NotFound("contact")
 	}
-	store, err := s.booksReadStore(ctx)
-	if err != nil {
-		return err
-	}
-	if _, err := store.Contact(ctx, contact); err != nil {
+	if _, err := s.db.Contact(ctx, contact); err != nil {
 		return missing(err, "contact")
 	}
-	for _, party := range store.Parties(domain.ID(""), contact) {
+	for _, party := range s.db.Parties(domain.ID(""), contact) {
 		if party.Role != "client" {
 			continue
 		}
@@ -58,24 +28,17 @@ func (s *Service) AssertReadableClientParty(ctx context.Context, p domain.Princi
 }
 
 // PrimaryContactEmail is the contact's current primary email, or empty.
-func (s *Service) PrimaryContactEmail(ctx context.Context, contact domain.ID) (string, error) {
-	store, err := s.booksReadStore(ctx)
-	if err != nil {
-		return "", err
+func (s *Service) PrimaryContactEmail(ctx context.Context, contact domain.ID) string {
+	today := s.today(ctx)
+	if e := currentPrimaryEmailRow(s.db.Emails(contact), today); e != nil {
+		return e.Email
 	}
-	if e := currentPrimaryEmailRow(store.Emails(contact), s.today(ctx)); e != nil {
-		return e.Email, nil
-	}
-	return "", nil
+	return ""
 }
 
 // ContactDisplayName is the contact's full name for a new portal user.
 func (s *Service) ContactDisplayName(ctx context.Context, contact domain.ID) (string, error) {
-	store, err := s.booksReadStore(ctx)
-	if err != nil {
-		return "", err
-	}
-	row, err := store.Contact(ctx, contact)
+	row, err := s.db.Contact(ctx, contact)
 	if err != nil {
 		return "", missing(err, "contact")
 	}

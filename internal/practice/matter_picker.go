@@ -68,16 +68,13 @@ func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (Matter
 		}
 		l.Choices = append(l.Choices, MatterChoice{ID: m.ID, Label: matterLabel(*m)})
 	}
-	err := s.eachPickerMatter(ctx, p, nil, nil, func(m *domain.Matter) bool {
+	s.eachPickerMatter(ctx, p, nil, nil, func(m *domain.Matter) bool {
 		add(&out.Readable, m)
 		if pickableMatter(*m) {
 			add(&out.Pickable, m)
 		}
 		return !out.Readable.Full || !out.Pickable.Full
 	})
-	if err != nil {
-		return MatterLists{}, err
-	}
 	return out, nil
 }
 
@@ -86,19 +83,8 @@ func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (Matter
 // passes (nil leads none) come ahead of the rest, each group in list order, so a caller
 // that stops early keeps them. keep runs before the access check, so a cheap text test
 // spares the check on matters that don't match.
-func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep, lead func(*domain.Matter) bool, yield func(*domain.Matter) bool) error {
-	views, policy, err := s.committedClientMatterViews(ctx, p, "")
-	if err != nil {
-		return err
-	}
-	var all []domain.Matter
-	if policy != nil {
-		for _, view := range views {
-			all = append(all, view.Matter)
-		}
-	} else {
-		all = s.db.Matters()
-	}
+func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep, lead func(*domain.Matter) bool, yield func(*domain.Matter) bool) {
+	all := s.db.Matters()
 	idx := make([]int, 0, len(all))
 	for i := range all {
 		if keep == nil || keep(&all[i]) {
@@ -106,7 +92,7 @@ func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep
 		}
 	}
 	order := matterOrder
-	if clientMatterOnly(p) {
+	if ClientOnly(p) {
 		order = clientMatterOrder
 	}
 	sort.Slice(idx, func(i, j int) bool {
@@ -119,18 +105,15 @@ func (s *Service) eachPickerMatter(ctx context.Context, p domain.Principal, keep
 		return order(a, b)
 	})
 	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
-	if policy != nil {
-		visible = func(id domain.ID) bool { return s.visibleIn(ctx, policy, p, id) }
-	} else if b, ok := s.batchViewFor(ctx, p); ok {
+	if b, ok := s.batchViewFor(ctx, p); ok {
 		visible = func(id domain.ID) bool { return s.visibleIn(ctx, b, p, id) }
 	}
 	for _, i := range idx {
 		m := &all[i]
 		if visible(m.ID) && !yield(m) {
-			break
+			return
 		}
 	}
-	return nil
 }
 
 // MatterHit is one matter a matter lookup found, with what the picker shows for it.
@@ -167,7 +150,7 @@ type MatterLookup struct {
 // no lookup, nor a client name beyond the MatterClient fields.
 func (s *Service) LookupMatters(ctx context.Context, p domain.Principal, text string, pickable bool) (MatterLookup, error) {
 	ctx = withSettingsMemo(ctx)
-	if clientMatterOnly(p) {
+	if ClientOnly(p) {
 		return MatterLookup{}, domain.Forbidden(domain.ReasonRole)
 	}
 	if err := s.gateMatterList(ctx, p); err != nil {
@@ -195,7 +178,7 @@ func (s *Service) LookupMatters(ctx context.Context, p domain.Principal, text st
 		return bytes.Contains(hay, q)
 	}
 	out := MatterLookup{Hits: []MatterHit{}}
-	err := s.eachPickerMatter(ctx, p, keep, exact, func(m *domain.Matter) bool {
+	s.eachPickerMatter(ctx, p, keep, exact, func(m *domain.Matter) bool {
 		if len(out.Hits) == max {
 			out.More = true
 			return false
@@ -204,9 +187,6 @@ func (s *Service) LookupMatters(ctx context.Context, p domain.Principal, text st
 			Status: m.Status, Label: matterLabel(*m)})
 		return true
 	})
-	if err != nil {
-		return MatterLookup{}, err
-	}
 	return out, nil
 }
 

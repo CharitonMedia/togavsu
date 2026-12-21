@@ -6,7 +6,6 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -63,10 +62,6 @@ type realTrust struct {
 // realTrustFx runs billing on Postgres with the merged trust package behind TrustLink, both
 // on one pool, so billing's writes and trust's ledger rows share one transaction.
 func realTrustFx(t *testing.T) *realTrust {
-	return realTrustFxWithClock(t, nil)
-}
-
-func realTrustFxWithClock(t *testing.T, clock func() time.Time) *realTrust {
 	mig, err := trust.Migrations()
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +89,7 @@ func realTrustFxWithClock(t *testing.T, clock func() time.Time) *realTrust {
 	}
 	rec := &trustRec{}
 	hook := &TrustEvents{Next: rec}
-	tr, err := trust.New(trust.Deps{DB: pool, Audit: aud, Settings: reg, Practice: f.pm, Users: ids.Users(), Matters: f.ps.Policy.Matters, Events: hook, Now: clock,
+	tr, err := trust.New(trust.Deps{DB: pool, Audit: aud, Settings: reg, Practice: f.pm, Users: ids.Users(), Matters: f.ps.Policy.Matters, Events: hook,
 		BalanceSink: func(_ context.Context, row domain.TrustBalance) error {
 			rec.mu.Lock()
 			defer rec.mu.Unlock()

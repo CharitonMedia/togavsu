@@ -1,23 +1,18 @@
 package practice
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"maps"
-	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
-	"github.com/CharitonMedia/togavsu/internal/repository"
 )
 
 // Durable is the Postgres practice store. Reads come from the embedded Memory. A service
@@ -40,35 +35,13 @@ type Durable struct {
 	ledger *audit.Postgres
 	users  func(context.Context, domain.ID) (domain.User, error)
 
-	committedClient  atomic.Pointer[Memory]
-	wmu              sync.Mutex
-	seq              int64
-	pendingUnitSeq   int64
-	pending          []pendingPracticeWrite
-	pendingSnapshots atomic.Int64
-	mixedCustomBatch *mixedCustomReservation
-	noGoInFlight     int
-	noGoHit          domain.ID
+	wmu sync.Mutex
+	seq int64
 	// project mirrors referenced rows into their section 5 tables (project.go).
 	project bool
 }
 
 var _ Store = (*Durable)(nil)
-
-type pendingPracticeWrite struct {
-	tx      *sql.Tx
-	xid     string
-	records []pendingPracticeRecord
-}
-
-type pendingPracticeRecord struct {
-	unit int64
-	kind string
-	id   string
-	body []byte
-	seq  int64
-	del  bool
-}
 
 type record struct {
 	kind string
@@ -109,7 +82,7 @@ func drop(kind string, id domain.ID) record { return record{kind: kind, id: stri
 // ownership; it may be nil in tests.
 func OpenDurable(ctx context.Context, pool *sql.DB, users func(context.Context, domain.ID) (domain.User, error)) (*Durable, error) {
 	d := &Durable{db: pool, ledger: audit.NewPostgres(pool), users: users}
-	if err := d.withResolvedPracticeCommit(ctx, true, d.loadRecords); err != nil {
+	if err := d.load(ctx); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -120,31 +93,18 @@ func (d *Durable) load(ctx context.Context) error {
 }
 
 func (d *Durable) loadRecords(ctx context.Context, conn audit.Querier) error {
-	return d.loadSnapshot(ctx, conn, nil)
-}
-
-func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingWrites []pendingPracticeWrite) error {
 	m := NewMemory()
 	rows, err := conn.QueryContext(ctx, `SELECT kind, id, seq, body FROM practice_records ORDER BY seq`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	// Joined mutations may already be visible in Memory while their outer
-	// transaction is unresolved. Reapply them before publishing a snapshot.
-	var recordSeq map[[2]string]int64
-	if len(pendingWrites) != 0 {
-		recordSeq = make(map[[2]string]int64)
-	}
 	var maxSeq int64
 	for rows.Next() {
 		var kind, id, body string
 		var seq int64
 		if err := rows.Scan(&kind, &id, &seq, &body); err != nil {
 			return err
-		}
-		if recordSeq != nil && (kind == "run" || appendOnlyRecord(kind)) {
-			recordSeq[[2]string{kind, id}] = seq
 		}
 		if seq > maxSeq {
 			maxSeq = seq
@@ -156,448 +116,12 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	// Keep the permission rows from the database before replaying joined writes.
-	committed := &Memory{
-		matters: maps.Clone(m.matters), parties: maps.Clone(m.parties), contacts: maps.Clone(m.contacts),
-		emails: maps.Clone(m.emails), addresses: maps.Clone(m.addresses), phones: maps.Clone(m.phones),
-	}
-	if err := overlayPending(m, pendingWrites, recordSeq); err != nil {
-		return err
-	}
-	d.committedClient.Store(committed)
 	if d.Memory == nil {
 		d.Memory = m
 	} else {
 		d.Memory.adopt(m)
 	}
-	d.seq = max(d.seq, maxSeq)
-	return nil
-}
-
-// Matter reads from committed data for ordinary callers, including billing.
-// A write unit can read its private changes, and a joined transaction queries
-// PostgreSQL so it sees its own changes without seeing another writer's edits.
-func (d *Durable) Matter(ctx context.Context, id domain.ID) (domain.Matter, error) {
-	if d.unitOf(ctx) != nil {
-		return d.Memory.Matter(ctx, id)
-	}
-	if d.needsDatabaseSnapshot(ctx) {
-		var raw []byte
-		err := audit.Conn(ctx, d.db).QueryRowContext(ctx, `SELECT body FROM practice_records WHERE kind = 'matter' AND id = $1`, id).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			return domain.Matter{}, repository.ErrNotFound
-		}
-		if err != nil {
-			return domain.Matter{}, err
-		}
-		var row domain.Matter
-		if err := json.Unmarshal(raw, &row); err != nil {
-			return domain.Matter{}, err
-		}
-		return row, nil
-	}
-	return d.committedClient.Load().Matter(ctx, id)
-}
-
-// A joined transaction can commit before its finish callback publishes the
-// committed snapshot. Until that callback finishes, read PostgreSQL directly.
-func (d *Durable) needsDatabaseSnapshot(ctx context.Context) bool {
-	var zero int64
-	return audit.Tx(ctx, d.db) != nil || d.pendingSnapshots.Load() != zero
-}
-
-// clientMatterAccess uses the committed indexes for normal policy reads.
-func (d *Durable) clientMatterAccess(ctx context.Context, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]bool, error) {
-	if d.needsDatabaseSnapshot(ctx) {
-		views, err := d.clientMatterViewsFromDatabase(ctx, contact, matter, days, now)
-		if err != nil {
-			return nil, err
-		}
-		visible := make(map[domain.ID]bool, len(views))
-		for id := range views {
-			visible[id] = true
-		}
-		return visible, nil
-	}
-	snapshot := d.committedClient.Load()
-	snapshot.mu.Lock()
-	defer snapshot.mu.Unlock()
-	var parties []domain.ID
-	if matter.IsZero() {
-		parties = snapshot.children().partiesByCon[contact]
-	} else {
-		parties = snapshot.children().partiesByMatter[matter]
-	}
-	visible := make(map[domain.ID]bool)
-	for _, id := range parties {
-		party := snapshot.parties[id]
-		if party.ContactID == contact && party.Role == "client" {
-			if row, ok := snapshot.matters[party.MatterID]; ok {
-				visible[row.ID] = domain.ClientAccessActive(row.Status, row.ClosedOn, days, now)
-			}
-		}
-	}
-	return visible, nil
-}
-
-// committedClientViews takes the grant, matter and its parties from one
-// committed snapshot. Client responses must never reread them from live Memory.
-func (d *Durable) committedClientViews(contact, matter domain.ID, days int, now time.Time) map[domain.ID]MatterView {
-	snapshot := d.committedClient.Load()
-	snapshot.mu.Lock()
-	defer snapshot.mu.Unlock()
-	index := snapshot.children()
-	grants := index.partiesByCon[contact]
-	visible := make(map[domain.ID]MatterView)
-	for _, id := range grants {
-		party := snapshot.parties[id]
-		if party.Role != "client" || (!matter.IsZero() && party.MatterID != matter) {
-			continue
-		}
-		if _, found := visible[party.MatterID]; found {
-			continue
-		}
-		if row, ok := snapshot.matters[party.MatterID]; ok && domain.ClientAccessActive(row.Status, row.ClosedOn, days, now) {
-			visible[row.ID] = MatterView{Matter: row, Parties: pick(snapshot.parties, index.partiesByMatter[row.ID])}
-		}
-	}
-	return visible
-}
-
-// Read grants and matters in the same statement when the owning transaction
-// needs to see its own changes.
-func (d *Durable) clientMatterViewsFromDatabase(ctx context.Context, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]MatterView, error) {
-	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT kind, id, body FROM practice_records
-		WHERE kind = 'party' OR (kind = 'matter' AND ($1 = '' OR id = $1))
-		ORDER BY kind DESC`, matter)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	grants := make(map[domain.ID]bool)
-	parties := make(map[domain.ID][]domain.MatterParty)
-	visible := make(map[domain.ID]MatterView)
-	// Party rows precede matter rows. Both come from the same statement snapshot.
-	for rows.Next() {
-		var kind string
-		var id domain.ID
-		var body []byte
-		if err := rows.Scan(&kind, &id, &body); err != nil {
-			return nil, err
-		}
-		if kind == "party" {
-			var party domain.MatterParty
-			if err := json.Unmarshal(body, &party); err != nil {
-				return nil, err
-			}
-			if !matter.IsZero() && party.MatterID != matter {
-				continue
-			}
-			parties[party.MatterID] = append(parties[party.MatterID], party)
-			if party.ContactID == contact && party.Role == "client" {
-				grants[party.MatterID] = true
-			}
-			continue
-		}
-		if grants[id] {
-			var row domain.Matter
-			if err := json.Unmarshal(body, &row); err != nil {
-				return nil, err
-			}
-			if domain.ClientAccessActive(row.Status, row.ClosedOn, days, now) {
-				visible[id] = MatterView{Matter: row, Parties: parties[id]}
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return visible, nil
-}
-
-// publishClientRows applies only rows whose successful commit is acknowledged.
-// The mutation lock serializes publication with recovery.
-func (d *Durable) publishClientRows(list []record) {
-	snapshot := d.committedClient.Load()
-	snapshot.mu.Lock()
-	defer snapshot.mu.Unlock()
-	for _, rec := range list {
-		id := domain.ID(rec.id)
-		switch rec.kind {
-		case "matter":
-			if rec.del {
-				delete(snapshot.matters, id)
-			} else {
-				snapshot.matters[id] = rec.body.(domain.Matter)
-			}
-		case "contact":
-			if rec.del {
-				delete(snapshot.contacts, id)
-			} else {
-				snapshot.contacts[id] = rec.body.(domain.Contact)
-			}
-		case "address":
-			if rec.del {
-				delete(snapshot.addresses, id)
-			} else {
-				snapshot.addresses[id] = rec.body.(domain.ContactAddress)
-			}
-			snapshot.idx = nil
-		case "phone":
-			if rec.del {
-				delete(snapshot.phones, id)
-			} else {
-				snapshot.phones[id] = rec.body.(domain.ContactPhone)
-			}
-			snapshot.idx = nil
-		case "email":
-			if rec.del {
-				delete(snapshot.emails, id)
-			} else {
-				snapshot.emails[id] = rec.body.(domain.ContactEmail)
-			}
-			snapshot.idx = nil
-		case "party":
-			if rec.del {
-				delete(snapshot.parties, id)
-			} else {
-				snapshot.parties[id] = rec.body.(domain.MatterParty)
-			}
-			snapshot.idx = nil
-		}
-	}
-}
-
-// BillingClients uses one committed view for invoice recipients and bill-to
-// details. Pending changes must never reach an invoice or its recipients.
-func (d *Durable) BillingClients(ctx context.Context, matter domain.ID) ([]BillingClient, error) {
-	var zero int64
-	if d.pendingSnapshots.Load() == zero {
-		return d.committedClient.Load().BillingClients(matter), nil
-	}
-	// An invoice must use committed data even when its own transaction can read
-	// pending business changes. Read all recipient rows in one statement.
-	snapshot, err := d.CommittedContactSnapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return snapshot.BillingClients(matter), nil
-}
-
-// CommittedContactSnapshot reads committed billing and contact details in one SQL
-// statement while a practice commit is still being reconciled.
-func (d *Durable) CommittedContactSnapshot(ctx context.Context) (*Memory, error) {
-	var zero int64
-	if d.pendingSnapshots.Load() == zero {
-		current := d.committedClient.Load()
-		current.mu.Lock()
-		defer current.mu.Unlock()
-		return &Memory{
-			matters: maps.Clone(current.matters), parties: maps.Clone(current.parties), contacts: maps.Clone(current.contacts),
-			emails: maps.Clone(current.emails), addresses: maps.Clone(current.addresses), phones: maps.Clone(current.phones),
-		}, nil
-	}
-	return d.ReadCommittedContactSnapshot(ctx)
-}
-
-// ReadCommittedContactSnapshot reads a stable view for decisions that combine party and contact data.
-func (d *Durable) ReadCommittedContactSnapshot(ctx context.Context) (*Memory, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT kind,id,body FROM practice_records
-		WHERE kind IN ('matter','party','contact','email','address','phone')`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	snapshot := NewMemory()
-	for rows.Next() {
-		var kind, id string
-		var raw []byte
-		if err := rows.Scan(&kind, &id, &raw); err != nil {
-			return nil, err
-		}
-		if err := snapshot.restore(kind, id, raw); err != nil {
-			return nil, err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return snapshot, nil
-}
-
-// LedgerParties sees party changes in the ledger operation's own transaction.
-func (d *Durable) LedgerParties(ctx context.Context, matter, contact domain.ID) ([]domain.MatterParty, error) {
-	if !d.needsDatabaseSnapshot(ctx) {
-		return d.committedClient.Load().Parties(matter, contact), nil
-	}
-	return queryLedgerParties(ctx, audit.Conn(ctx, d.db), matter, contact)
-}
-
-// CommittedParties validates operations that can have external effects.
-func (d *Durable) CommittedParties(ctx context.Context, matter, contact domain.ID) ([]domain.MatterParty, error) {
-	var zero int64
-	if d.pendingSnapshots.Load() == zero {
-		return d.committedClient.Load().Parties(matter, contact), nil
-	}
-	return queryLedgerParties(ctx, d.db, matter, contact)
-}
-
-func queryLedgerParties(ctx context.Context, conn audit.Querier, matter, contact domain.ID) ([]domain.MatterParty, error) {
-	rows, err := conn.QueryContext(ctx, `SELECT body FROM practice_records WHERE kind = 'party'`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var parties []domain.MatterParty
-	for rows.Next() {
-		var body []byte
-		if err := rows.Scan(&body); err != nil {
-			return nil, err
-		}
-		var party domain.MatterParty
-		if err := json.Unmarshal(body, &party); err != nil {
-			return nil, err
-		}
-		if (matter.IsZero() || party.MatterID == matter) && (contact.IsZero() || party.ContactID == contact) {
-			parties = append(parties, party)
-		}
-	}
-	return parties, rows.Err()
-}
-
-func (d *Durable) isCommittedClientContact(ctx context.Context, contact domain.ID) (bool, error) {
-	var zero int64
-	if d.pendingSnapshots.Load() == zero {
-		snapshot := d.committedClient.Load()
-		if _, err := snapshot.Contact(ctx, contact); err != nil {
-			return false, err
-		}
-		return slices.ContainsFunc(snapshot.Parties("", contact), func(party domain.MatterParty) bool {
-			return party.Role == "client"
-		}), nil
-	}
-	rows, err := d.db.QueryContext(ctx, `SELECT kind, body FROM practice_records
-		WHERE kind = 'party' OR (kind = 'contact' AND id = $1)`, contact)
-	if err != nil {
-		return false, err
-	}
-	defer rows.Close()
-	var exists, client bool
-	for rows.Next() {
-		var kind string
-		var raw []byte
-		if err := rows.Scan(&kind, &raw); err != nil {
-			return false, err
-		}
-		if kind == "contact" {
-			exists = true
-			continue
-		}
-		var party domain.MatterParty
-		if err := json.Unmarshal(raw, &party); err != nil {
-			return false, err
-		}
-		client = client || (party.ContactID == contact && party.Role == "client")
-	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-	if !exists {
-		return false, repository.ErrNotFound
-	}
-	return client, nil
-}
-
-func appendOnlyRecord(kind string) bool {
-	switch kind {
-	case "audit", "event", "close":
-		return true
-	default:
-		return false
-	}
-}
-
-// A transaction-level advisory lock taken after a write is released if its
-// savepoint rolls back. Recovery can check the witness on its own connection.
-const pendingUnitLock = "hashtextextended('togavsu.practice.pending:' || $1::text || ':' || $2::bigint::text, 0)"
-
-func survivingPendingRecords(ctx context.Context, tx audit.Querier, pending pendingPracticeWrite) ([]pendingPracticeRecord, error) {
-	var result []pendingPracticeRecord
-	var lastUnit int64
-	var released bool
-	for _, row := range pending.records {
-		if row.unit != lastUnit {
-			if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock("+pendingUnitLock+")", pending.xid, row.unit).Scan(&released); err != nil {
-				return nil, err
-			}
-			lastUnit = row.unit
-		}
-		if !released {
-			result = append(result, row)
-		}
-	}
-	return result, nil
-}
-
-func overlayPending(snapshot *Memory, pendingWrites []pendingPracticeWrite, recordSeq map[[2]string]int64) error {
-	var runIndexes map[domain.ID]int
-	for _, pending := range pendingWrites {
-		for _, r := range pending.records {
-			if r.del {
-				switch r.kind {
-				case "tag":
-					delete(snapshot.tags, domain.ID(r.id))
-				case "note_tag":
-					delete(snapshot.noteTags, domain.ID(r.id))
-				case "matter_marker":
-					delete(snapshot.pinned, domain.ID(r.id))
-				case "value":
-					definition, recordID, _ := strings.Cut(r.id, "|")
-					delete(snapshot.values, valueKey(domain.ID(definition), domain.ID(recordID)))
-				}
-				continue
-			}
-			if r.kind == "run" {
-				recordSeq[[2]string{r.kind, r.id}] = r.seq
-				var run ConflictRun
-				if err := json.Unmarshal(r.body, &run); err != nil {
-					return err
-				}
-				if runIndexes == nil {
-					runIndexes = make(map[domain.ID]int, len(snapshot.runs))
-					for i, existing := range snapshot.runs {
-						runIndexes[existing.ID] = i
-					}
-				}
-				if i, found := runIndexes[run.ID]; found {
-					snapshot.runs[i] = run
-				} else {
-					runIndexes[run.ID] = len(snapshot.runs)
-					snapshot.runs = append(snapshot.runs, run)
-				}
-				continue
-			}
-			if appendOnlyRecord(r.kind) {
-				key := [2]string{r.kind, r.id}
-				if _, exists := recordSeq[key]; exists {
-					continue
-				}
-				recordSeq[key] = r.seq
-			}
-			if err := snapshot.restore(r.kind, r.id, r.body); err != nil {
-				return err
-			}
-		}
-	}
-	if len(recordSeq) != 0 {
-		compare := func(kind string, a, b domain.ID) int {
-			return cmp.Compare(recordSeq[[2]string{kind, string(a)}], recordSeq[[2]string{kind, string(b)}])
-		}
-		slices.SortStableFunc(snapshot.audits, func(a, b storedAudit) int { return compare("audit", a.Entry.ID, b.Entry.ID) })
-		slices.SortStableFunc(snapshot.events, func(a, b domain.Event) int { return compare("event", a.ID, b.ID) })
-		slices.SortStableFunc(snapshot.closes, func(a, b CloseRecord) int { return compare("close", a.ID, b.ID) })
-		slices.SortStableFunc(snapshot.runs, func(a, b ConflictRun) int { return compare("run", a.ID, b.ID) })
-	}
+	d.seq = maxSeq
 	return nil
 }
 
@@ -615,7 +139,7 @@ func (m *Memory) adopt(f *Memory) {
 	m.idx, m.gidx, m.sidx, m.keys, m.picks = nil, nil, nil, nil, nil
 	// Pending idempotency reservations belong to requests still running in this process.
 	for k, rec := range m.idem {
-		if _, committed := f.idem[k]; rec.Pending && !committed {
+		if rec.Pending {
 			f.idem[k] = rec
 		}
 	}
@@ -732,22 +256,14 @@ func (m *Memory) restore(kind, id string, raw []byte) error {
 
 // unit collects the rows of one service mutation until it commits.
 type unit struct {
-	setupErr         error
-	readOnlyReplay   bool
-	blockedByPending bool
-	d                *Durable
-	recs             []record
-	audits           []domain.AuditEntry
+	d      *Durable
+	recs   []record
+	audits []domain.AuditEntry
 	// pre runs inside the unit's commit transaction before its rows are written (InTx).
 	pre []func(context.Context) error
-	// noGoHit is published to Memory only after the sealing transaction commits.
-	noGoHit *Hit
 }
 
 type unitKey struct{}
-
-type finishIdempotencyKey struct{}
-type finishNoGoKey struct{}
 
 func (d *Durable) unitOf(ctx context.Context) *unit {
 	u, _ := ctx.Value(unitKey{}).(*unit)
@@ -755,132 +271,6 @@ func (d *Durable) unitOf(ctx context.Context) *unit {
 		return nil
 	}
 	return u
-}
-
-// Different rows can participate in one invariant, such as the primary
-// email for a contact or the next matter number. Defer independent writes
-// while a joined transaction can still change those invariants.
-func (d *Durable) hasForeignPending(tx *sql.Tx) bool {
-	for _, pending := range d.pending {
-		if pending.tx != tx {
-			return true
-		}
-	}
-	return false
-}
-
-type mixedCustomReservationKey struct{}
-
-type mixedCustomReservation struct {
-	targets  map[domain.ID]struct{}
-	contacts map[domain.ID]struct{}
-}
-
-// Reserve local validation inputs while the module request is in flight.
-// Unrelated ordinary writes can continue without waiting for the module.
-func (d *Durable) reserveMixedCustomBatch(ctx context.Context, items []CustomWrite) (context.Context, func(), error) {
-	d.wmu.Lock()
-	defer d.wmu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return ctx, nil, err
-	}
-	if d.mixedCustomBatch != nil || d.noGoInFlight != int(0) || len(d.pending) != 0 {
-		return ctx, nil, pendingWriteConflict()
-	}
-	reservation := &mixedCustomReservation{targets: map[domain.ID]struct{}{}, contacts: map[domain.ID]struct{}{}}
-	for _, item := range items {
-		reservation.targets[item.Target.RecordID] = struct{}{}
-		if item.Target.RecordType == RecordContact {
-			reservation.contacts[item.Target.RecordID] = struct{}{}
-		}
-		for _, value := range item.Values {
-			if id, err := domain.ParseID(strings.TrimSpace(value.Value)); err == nil {
-				reservation.contacts[id] = struct{}{}
-			}
-		}
-	}
-	for id := range reservation.contacts {
-		reservation.targets[id] = struct{}{}
-		for _, party := range d.Memory.Parties("", id) {
-			reservation.targets[party.MatterID] = struct{}{}
-		}
-	}
-	d.mixedCustomBatch = reservation
-	return context.WithValue(ctx, mixedCustomReservationKey{}, reservation), func() {
-		d.wmu.Lock()
-		d.mixedCustomBatch = nil
-		d.wmu.Unlock()
-	}, nil
-}
-
-// No-Go must be able to finish its sealing hook after refunding and notifying
-// the client. It and mixed-batch forwarding cannot hold admission together.
-func (d *Durable) reserveNoGo(ctx context.Context, hit domain.ID) (func(), error) {
-	if d.unitOf(ctx) != nil || audit.Tx(ctx, d.db) != nil {
-		return nil, ErrTransactionOpen
-	}
-	d.wmu.Lock()
-	defer d.wmu.Unlock()
-	if d.mixedCustomBatch != nil || len(d.pending) != 0 || d.noGoInFlight != int(0) {
-		return nil, pendingWriteConflict()
-	}
-	d.noGoInFlight++
-	d.noGoHit = hit
-	return func() {
-		d.wmu.Lock()
-		d.noGoInFlight--
-		d.noGoHit = ""
-		d.wmu.Unlock()
-	}, nil
-}
-
-func (d *Durable) blocksJoinedWrite(tx *sql.Tx) bool {
-	return tx != nil && (d.mixedCustomBatch != nil || d.noGoInFlight != int(0))
-}
-
-// While a No-Go is delivering its notice, keep its possible recipients stable.
-func (d *Durable) noGoBlocksRecipientWrite(rows []record) bool {
-	if d.noGoInFlight == int(0) {
-		return false
-	}
-	for _, row := range rows {
-		switch row.kind {
-		case "party", "contact", "email":
-			return true
-		}
-	}
-	return false
-}
-
-func (d *Durable) mixedCustomBlocksWrite(ctx context.Context, rows []record, hooks []func(context.Context) error) bool {
-	reservation := d.mixedCustomBatch
-	if reservation == nil || ctx.Value(mixedCustomReservationKey{}) == reservation {
-		return false
-	}
-	if len(hooks) != 0 {
-		return true
-	}
-	for _, row := range rows {
-		var id domain.ID
-		switch row.kind {
-		case "field":
-			return true
-		case "matter", "contact":
-			id = domain.ID(row.id)
-		case "party":
-			// Moving a party can change access to its former or new contact.
-			if len(reservation.contacts) != 0 {
-				return true
-			}
-		case "value":
-			_, recordID, _ := strings.Cut(row.id, "|")
-			id = domain.ID(recordID)
-		}
-		if _, reserved := reservation.targets[id]; reserved {
-			return true
-		}
-	}
-	return false
 }
 
 // Begin starts a unit of work for one service mutation. Store writes made with the
@@ -891,43 +281,20 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 	if d.unitOf(ctx) != nil {
 		return ctx, func(err error) error { return err }
 	}
-	startupErr := d.joinPracticeStartup(ctx)
 	if !d.wmu.TryLock() {
 		noteMutationWait()
 		d.wmu.Lock()
 	}
-	var blockedByPending bool
-	if startupErr == nil {
-		tx := audit.Tx(ctx, d.db)
-		blockedByPending = !d.blocksJoinedWrite(tx) && ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)
-		if d.blocksJoinedWrite(tx) || blockedByPending {
-			startupErr = pendingWriteConflict()
-		} else {
-			startupErr = d.refreshJoinedWrite(ctx, tx)
-		}
-	}
-	u := &unit{d: d, setupErr: startupErr, blockedByPending: blockedByPending}
+	u := &unit{d: d}
 	return context.WithValue(ctx, unitKey{}, u), func(err error) error {
 		defer d.wmu.Unlock()
-		if startupErr != nil {
-			if u.readOnlyReplay && len(u.recs) == 0 && len(u.audits) == 0 && len(u.pre) == 0 {
-				return err
-			}
-			return startupErr
-		}
 		if err != nil {
 			if len(u.recs) > 0 || len(u.audits) > 0 {
 				d.reload(ctx)
 			}
 			return err
 		}
-		if err := d.commitWith(ctx, u.recs, u.audits, u.pre); err != nil {
-			return err
-		}
-		if u.noGoHit != nil {
-			return d.Memory.SaveHit(context.WithoutCancel(ctx), *u.noGoHit)
-		}
-		return nil
+		return d.commitWith(ctx, u.recs, u.audits, u.pre)
 	}
 }
 
@@ -947,9 +314,6 @@ func (d *Durable) Pool() *sql.DB {
 // in a transaction of its own.
 func (d *Durable) InTx(ctx context.Context, fn func(context.Context) error) error {
 	if u := d.unitOf(ctx); u != nil {
-		if u.setupErr != nil {
-			return u.setupErr
-		}
 		u.pre = append(u.pre, fn)
 		return nil
 	}
@@ -961,13 +325,7 @@ func (d *Durable) InTx(ctx context.Context, fn func(context.Context) error) erro
 // stops instead of serving it. Compose restarts it, and the new process loads the stored
 // state or does not start until Postgres is back.
 func (d *Durable) reload(ctx context.Context) {
-	var err error
-	if len(d.pending) == 0 {
-		err = d.load(context.WithoutCancel(ctx))
-	} else {
-		err = d.recoverCommit(ctx, false, nil, "")
-	}
-	if err != nil {
+	if err := d.load(context.WithoutCancel(ctx)); err != nil {
 		stopUnstored(fmt.Errorf("practice: memory may hold a write Postgres did not store and cannot be reloaded: %w", err))
 	}
 }
@@ -1030,7 +388,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		d.wmu.Lock()
 	}
 	defer d.wmu.Unlock()
-	private := &Durable{db: d.db, ledger: d.ledger, users: d.users, project: d.project, pending: d.pending, noGoHit: d.noGoHit}
+	private := &Durable{db: d.db, ledger: d.ledger, users: d.users, project: d.project}
 	if err := private.load(ctx); err != nil {
 		return err
 	}
@@ -1042,11 +400,6 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 	}
 	u := &unit{d: private}
 	var snapshotAudits []storedAudit
-	if !auditOnly {
-		var zero int64
-		d.pendingSnapshots.Add(zero + 1)
-		defer d.pendingSnapshots.Add(zero - 1)
-	}
 	if err := audit.WithTx(context.WithValue(ctx, unitKey{}, u), d.db, func(ctx context.Context) error {
 		if err := fn(ctx, &local); err != nil {
 			return err
@@ -1063,16 +416,10 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 				snapshotAudits = append(snapshotAudits, row)
 			}
 		}
-		if d.pendingBlocksWrite(ctx, nil, u.recs, u.pre) || d.mixedCustomBlocksWrite(ctx, u.recs, u.pre) || d.noGoBlocksRecipientWrite(u.recs) {
-			return pendingWriteConflict()
-		}
-		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
-			return err
-		}
-		return private.persistUnit(ctx, u.recs, u.audits, u.pre, nil)
+		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
 	}); err != nil {
 		if audit.CommitOutcomeUnknown(err) {
-			if recoveryErr := d.recoverCommit(ctx, auditOnly, snapshotAudits, ""); recoveryErr != nil {
+			if recoveryErr := d.recoverCommit(ctx); recoveryErr != nil {
 				stopUnstored(fmt.Errorf("practice: cannot reload after an uncertain commit: %w", recoveryErr))
 			}
 		}
@@ -1083,114 +430,31 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 			d.Memory.mu.Lock()
 			d.Memory.audits = append(d.Memory.audits, snapshotAudits...)
 			d.Memory.mu.Unlock()
-		} else if len(d.pending) == 0 {
-			d.publishClientRows(u.recs)
-			d.Memory.adopt(private.Memory)
 		} else {
-			d.reload(ctx)
+			d.Memory.adopt(private.Memory)
 		}
-		d.seq = max(d.seq, private.seq)
+		d.seq = private.seq
 	}
 	return nil
 }
 
-// lockPracticeCommit stays held until PostgreSQL resolves this transaction.
-func lockPracticeCommit(ctx context.Context, tx audit.Querier) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('togavsu.practice.commit', 0))`)
-	return err
-}
-
-// Startup takes this lock exclusively. Joined writers share it so regular
-// practice transactions and open joined writers can still run concurrently.
-const practiceStartupLock = `hashtextextended('togavsu.practice.startup', 0)`
-
-func (d *Durable) joinPracticeStartup(ctx context.Context) error {
-	if tx := audit.Tx(ctx, d.db); tx != nil {
-		_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(`+practiceStartupLock+`)`)
-		return err
-	}
-	return nil
-}
-
-func lockJoinedPracticeCommit(ctx context.Context, tx audit.Querier, xid string) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('togavsu.practice.joined:' || $1::text, 0))`, xid)
-	return err
-}
-
-// commitRecoveryTimeout caps the period during which uncertain state can block writers.
+// commitRecoveryTimeout caps the time recovery can hold the mutation lock.
 func commitRecoveryTimeout() time.Duration { return time.Minute }
 
-// recoverCommit takes a fresh snapshot after the relevant transaction resolves.
-// The caller holds the in-process mutation lock.
-func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit, finishedXID string) error {
-	recovery, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
+// recoverCommit waits for practice record writers to finish before taking a
+// fresh snapshot. The caller holds the in-process mutation lock.
+func (d *Durable) recoverCommit(ctx context.Context) error {
+	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitRecoveryTimeout())
 	defer cancel()
-	return d.withResolvedPracticeCommit(recovery, false, func(ctx context.Context, tx audit.Querier) error {
-		if finishedXID != "" {
-			if err := lockJoinedPracticeCommit(ctx, tx, finishedXID); err != nil {
-				return err
-			}
-		}
-		if !auditOnly {
-			var unresolved []pendingPracticeWrite
-			for _, pending := range d.pending {
-				var inProgress bool
-				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(pg_xact_status($1::xid8) = 'in progress', false)`, pending.xid).Scan(&inProgress); err != nil {
-					return err
-				}
-				if !inProgress {
-					continue
-				}
-				current, err := survivingPendingRecords(ctx, tx, pending)
-				if err != nil {
-					return err
-				}
-				pending.records = current
-				unresolved = append(unresolved, pending)
-			}
-			if err := d.loadSnapshot(ctx, tx, unresolved); err != nil {
-				return err
-			}
-			d.pending = unresolved
-			return nil
-		}
-		// An export owns only its audit rows. Other transactions can have
-		// live edits that have not reached a committed snapshot yet.
-		for _, row := range snapshotAudits {
-			var seq int64
-			err := tx.QueryRowContext(ctx, `SELECT seq FROM practice_records WHERE kind = 'audit' AND id = $1`, row.Entry.ID).Scan(&seq)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			d.Memory.mu.Lock()
-			d.Memory.audits = append(d.Memory.audits, row)
-			d.Memory.mu.Unlock()
-			d.seq = max(d.seq, seq)
-		}
-		return nil
-	})
-}
-
-func (d *Durable) withResolvedPracticeCommit(ctx context.Context, startup bool, read func(context.Context, audit.Querier) error) error {
-	return audit.WithTx(ctx, d.db, func(ctx context.Context) error {
+	return audit.WithTx(recovery, d.db, func(ctx context.Context) error {
 		tx := audit.Conn(ctx, d.db)
 		if _, err := tx.ExecContext(ctx, `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`); err != nil {
 			return err
 		}
-		// A joined writer can invoke a practice-owned transaction while open.
-		// Let joined writers finish before holding the practice commit lock.
-		if startup {
-			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(`+practiceStartupLock+`)`); err != nil {
-				return err
-			}
-		}
-		if err := lockPracticeCommit(ctx, tx); err != nil {
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE practice_records IN SHARE MODE`); err != nil {
 			return err
 		}
-		return read(ctx, tx)
+		return d.loadRecords(ctx, tx)
 	})
 }
 
@@ -1209,31 +473,10 @@ var stopUnstored = func(err error) { log.Fatal(err) }
 // write runs op on Memory, then commits recs (computed after op) and any audit rows. Inside
 // a unit the rows are buffered for the unit's commit instead.
 func (d *Durable) write(ctx context.Context, op func() error, recs func() []record, audits []domain.AuditEntry) error {
-	return d.writeUnit(ctx, op, recs, audits, false)
-}
-
-func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []record, audits []domain.AuditEntry, canFinishWhilePending bool, planned ...record) error {
 	u := d.unitOf(ctx)
 	if u == nil {
-		if err := d.joinPracticeStartup(ctx); err != nil {
-			return err
-		}
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
-		tx := audit.Tx(ctx, d.db)
-		if d.blocksJoinedWrite(tx) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
-			return pendingWriteConflict()
-		}
-		if err := d.refreshJoinedWrite(ctx, tx); err != nil {
-			return err
-		}
-	} else if u.setupErr != nil {
-		return u.setupErr
-	}
-	// Known writes can be refused before changing Memory, which is also
-	// read by callers that do not take the mutation lock.
-	if d.mixedCustomBlocksWrite(ctx, planned, nil) || d.noGoBlocksRecipientWrite(planned) {
-		return pendingWriteConflict()
 	}
 	if err := op(); err != nil {
 		return err
@@ -1250,146 +493,21 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 	return d.commit(ctx, list, audits)
 }
 
-// refreshJoinedWrite revisits the transaction's rows before a new mutation,
-// since the caller may have rolled back to a savepoint.
-func (d *Durable) refreshJoinedWrite(ctx context.Context, tx *sql.Tx) error {
-	if tx == nil || !slices.ContainsFunc(d.pending, func(pending pendingPracticeWrite) bool { return pending.tx == tx }) {
-		return nil
-	}
-	return d.recoverCommit(ctx, false, nil, "")
-}
-
 // commit stores list and appends audits to audit_log in one transaction. The caller holds wmu.
 func (d *Durable) commit(ctx context.Context, list []record, audits []domain.AuditEntry) error {
 	return d.commitWith(ctx, list, audits, nil)
 }
 
-// These rows can finish durable work already performed elsewhere. Disjoint
-// keys do not depend on the pending write; the same key still must wait.
-func (d *Durable) pendingBlocksWrite(ctx context.Context, tx *sql.Tx, list []record, pre []func(context.Context) error) bool {
-	if !d.hasForeignPending(tx) {
-		return false
-	}
-	if len(pre) != 0 {
-		return true
-	}
-	for _, row := range list {
-		if row.del {
-			return true
-		}
-		switch row.kind {
-		case "audit", "invoice", "trust", "idem":
-		case "marker":
-			if d.hasForeignRecord(tx, "marker", "") {
-				return true
-			}
-		case "run":
-			if ctx.Value(finishNoGoKey{}) == nil {
-				return true
-			}
-		default:
-			return true
-		}
-		for _, pending := range d.pending {
-			if pending.tx != tx && slices.ContainsFunc(pending.records, func(prior pendingPracticeRecord) bool {
-				return row.kind == prior.kind && row.id == prior.id
-			}) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func pendingWriteConflict() error {
-	return domain.Conflict("Another practice transaction is still in progress. Retry after it finishes.")
-}
-
 // commitWith is commit that first runs pre in the same transaction (InTx).
 func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error) error {
-	if len(list) == 0 && len(audits) == 0 && len(pre) == 0 {
-		return nil
-	}
-	tx := audit.Tx(ctx, d.db)
-	if d.pendingBlocksWrite(ctx, tx, list, pre) || d.mixedCustomBlocksWrite(ctx, list, pre) || d.noGoBlocksRecipientWrite(list) {
+	if err := d.persistUnit(ctx, list, audits, pre); err != nil {
 		d.reload(ctx)
-		return pendingWriteConflict()
-	}
-	if tx != nil {
-		var persisted []pendingPracticeRecord
-		err := d.persistUnit(ctx, list, audits, pre, &persisted)
-		if err == nil && len(persisted) != 0 {
-			err = d.trackPending(ctx, tx, persisted)
-		}
-		if err != nil {
-			d.reload(ctx)
-		}
 		return err
 	}
-	var zero int64
-	d.pendingSnapshots.Add(zero + 1)
-	defer d.pendingSnapshots.Add(zero - 1)
-	err := audit.WithTx(ctx, d.db, func(ctx context.Context) error {
-		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
-			return err
-		}
-		return d.persistUnit(ctx, list, audits, pre, nil)
-	})
-	if audit.CommitOutcomeUnknown(err) {
-		if recoveryErr := d.recoverCommit(ctx, false, nil, ""); recoveryErr != nil {
-			stopUnstored(fmt.Errorf("practice: cannot reload after an uncertain commit: %w", recoveryErr))
-		}
-	} else if err != nil {
-		d.reload(ctx)
-	} else {
-		d.publishClientRows(list)
-	}
-	return err
-}
-
-func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPracticeRecord) error {
-	idx := slices.IndexFunc(d.pending, func(pending pendingPracticeWrite) bool { return pending.tx == tx })
-	var xid string
-	if err := tx.QueryRowContext(ctx, `SELECT pg_current_xact_id()::text`).Scan(&xid); err != nil {
-		return err
-	}
-	// Use a separate lock so recovery can wait for this joined transaction
-	// without blocking on any other open joined writes.
-	if err := lockJoinedPracticeCommit(ctx, tx, xid); err != nil {
-		return err
-	}
-	d.pendingUnitSeq++
-	unit := d.pendingUnitSeq
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock("+pendingUnitLock+")", xid, unit); err != nil {
-		return err
-	}
-	for i := range list {
-		list[i].unit = unit
-	}
-	const notFound = -1
-	if idx != notFound {
-		d.pending[idx].records = append(d.pending[idx].records, list...)
-		return nil
-	}
-	d.pending = append(d.pending, pendingPracticeWrite{tx: tx, xid: xid, records: list})
-	var zero int64
-	d.pendingSnapshots.Add(zero + 1)
-	audit.OnFinishResult(ctx, tx, func(after context.Context, _ bool) {
-		defer d.pendingSnapshots.Add(zero - 1)
-		d.wmu.Lock()
-		defer d.wmu.Unlock()
-		d.pending = slices.DeleteFunc(d.pending, func(item pendingPracticeWrite) bool {
-			return item.tx == tx
-		})
-		// Even an acknowledged outer commit can have rolled back a savepoint.
-		if err := d.recoverCommit(after, false, nil, xid); err != nil {
-			stopUnstored(fmt.Errorf("practice: cannot reconcile a finished joined transaction: %w", err))
-		}
-	})
 	return nil
 }
 
-func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error, persisted *[]pendingPracticeRecord) error {
+func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error) error {
 	if len(list) == 0 && len(audits) == 0 && len(pre) == 0 {
 		return nil
 	}
@@ -1405,9 +523,6 @@ func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domai
 				if _, err := tx.ExecContext(ctx, `DELETE FROM practice_records WHERE kind = $1 AND id = $2`, r.kind, r.id); err != nil {
 					return err
 				}
-				if persisted != nil {
-					*persisted = append(*persisted, pendingPracticeRecord{kind: r.kind, id: r.id, del: true})
-				}
 				continue
 			}
 			body, err := json.Marshal(r.body)
@@ -1415,19 +530,10 @@ func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domai
 				return err
 			}
 			d.seq++
-			const upsert = `INSERT INTO practice_records (kind, id, seq, body) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body`
-			if persisted == nil {
-				if _, err := tx.ExecContext(ctx, upsert, r.kind, r.id, d.seq, string(body)); err != nil {
-					return err
-				}
-				continue
-			}
-			var seq int64
-			if err := tx.QueryRowContext(ctx, upsert+" RETURNING seq", r.kind, r.id, d.seq, string(body)).Scan(&seq); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO practice_records (kind, id, seq, body) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (kind, id) DO UPDATE SET body = EXCLUDED.body`, r.kind, r.id, d.seq, string(body)); err != nil {
 				return err
 			}
-			*persisted = append(*persisted, pendingPracticeRecord{kind: r.kind, id: r.id, body: body, seq: seq})
 		}
 		if d.project {
 			if err := projectRows(ctx, tx, list); err != nil {
@@ -1444,7 +550,7 @@ func (d *Durable) persistUnit(ctx context.Context, list []record, audits []domai
 }
 
 func simple(ctx context.Context, d *Durable, op func() error, recs ...record) error {
-	return d.writeUnit(ctx, op, func() []record { return recs }, nil, false, recs...)
+	return d.write(ctx, op, func() []record { return recs }, nil)
 }
 
 // User prefers the identity users table, so practice sees the signed-in staff.
@@ -1518,11 +624,11 @@ func (d *Durable) DeleteTag(ctx context.Context, id domain.ID) error {
 
 func (d *Durable) InsertMatter(ctx context.Context, row domain.Matter, assign func([]string) (string, error)) (domain.Matter, error) {
 	var out domain.Matter
-	err := d.writeUnit(ctx, func() error {
+	err := d.write(ctx, func() error {
 		var err error
 		out, err = d.Memory.InsertMatter(ctx, row, assign)
 		return err
-	}, func() []record { return []record{put("matter", out.ID, out)} }, nil, false, put("matter", row.ID, row))
+	}, func() []record { return []record{put("matter", out.ID, out)} }, nil)
 	return out, err
 }
 func (d *Durable) UpdateMatter(ctx context.Context, row domain.Matter) error {
@@ -1591,14 +697,10 @@ func (d *Durable) InsertReview(ctx context.Context, row domain.ConflictReview) e
 	return simple(ctx, d, func() error { return d.Memory.InsertReview(ctx, row) }, put("review", row.ID, row))
 }
 func (d *Durable) PutInvoice(ctx context.Context, row domain.Invoice) error {
-	mirror := put("invoice", row.ID, row)
-	return d.writeUnit(ctx, func() error { return d.Memory.PutInvoice(ctx, row) },
-		func() []record { return []record{mirror} }, nil, true, mirror)
+	return simple(ctx, d, func() error { return d.Memory.PutInvoice(ctx, row) }, put("invoice", row.ID, row))
 }
 func (d *Durable) PutTrust(ctx context.Context, row domain.TrustBalance) error {
-	mirror := put("trust", row.ID, row)
-	return d.writeUnit(ctx, func() error { return d.Memory.PutTrust(ctx, row) },
-		func() []record { return []record{mirror} }, nil, true, mirror)
+	return simple(ctx, d, func() error { return d.Memory.PutTrust(ctx, row) }, put("trust", row.ID, row))
 }
 func (d *Durable) PutTime(ctx context.Context, row domain.TimeEntry) error {
 	return simple(ctx, d, func() error { return d.Memory.PutTime(ctx, row) }, put("time", row.ID, row))
@@ -1616,7 +718,7 @@ func (d *Durable) AppendAudit(ctx context.Context, rows []storedAudit, events []
 	for _, ev := range events {
 		recs = append(recs, put("event", ev.ID, ev))
 	}
-	return d.writeUnit(ctx, func() error { return d.Memory.AppendAudit(ctx, rows, events) }, func() []record { return recs }, entries, len(events) == 0)
+	return d.write(ctx, func() error { return d.Memory.AppendAudit(ctx, rows, events) }, func() []record { return recs }, entries)
 }
 
 func (d *Durable) PutField(ctx context.Context, row FieldDef) error {
@@ -1627,9 +729,7 @@ func (d *Durable) PutValue(ctx context.Context, row FieldValue) error {
 		record{kind: "value", id: string(row.DefinitionID) + "|" + string(row.RecordID), body: row})
 }
 
-func (d *Durable) DeleteValues(ctx context.Context, recordID domain.ID) (err error) {
-	ctx, done := d.Begin(ctx)
-	defer func() { err = done(err) }()
+func (d *Durable) DeleteValues(ctx context.Context, recordID domain.ID) error {
 	rows := d.Memory.Values(recordID)
 	recs := make([]record, 0, len(rows))
 	for _, row := range rows {
@@ -1651,29 +751,15 @@ func (d *Durable) EnsureMarkers(ctx context.Context, labels []string, at time.Ti
 	if all {
 		return ready(ctx)
 	}
-	var recs []record
-	return d.writeUnit(ctx, func() error {
-		if d.hasForeignRecord(audit.Tx(ctx, d.db), "marker", "") {
-			// A read can use the current marker catalog. Defer materialization
-			// until the other writer's label changes have settled.
-			return nil
-		}
-		var missingLabels []string
+	return d.write(ctx, func() error { return d.Memory.EnsureMarkers(ctx, labels, at, actor, ids) }, func() []record {
+		var recs []record
 		for _, label := range labels {
-			if _, ok := d.Memory.MarkerByLabel(label); !ok {
-				missingLabels = append(missingLabels, label)
-			}
-		}
-		if err := d.Memory.EnsureMarkers(ctx, missingLabels, at, actor, ids); err != nil {
-			return err
-		}
-		for _, label := range missingLabels {
 			if row, ok := d.Memory.MarkerByLabel(label); ok {
 				recs = append(recs, put("marker", row.ID, row))
 			}
 		}
-		return nil
-	}, func() []record { return recs }, nil, true)
+		return recs
+	}, nil)
 }
 
 func (d *Durable) PutMatterMarker(ctx context.Context, row MatterMarker) error {
@@ -1696,38 +782,13 @@ func (d *Durable) AppendRun(ctx context.Context, row ConflictRun) error {
 }
 
 func (d *Durable) SaveHit(ctx context.Context, hit Hit) error {
-	if hit.NoGo != nil && d.unitOf(ctx) == nil {
-		ctx = context.WithValue(ctx, finishNoGoKey{}, true)
-	}
-	return d.writeUnit(ctx, func() error { return d.Memory.SaveHit(ctx, hit) }, func() []record {
+	return d.write(ctx, func() error { return d.Memory.SaveHit(ctx, hit) }, func() []record {
 		run, _, ok := d.Memory.FindHit(hit.ID)
 		if !ok {
 			return nil
 		}
 		return []record{put("run", run.ID, run)}
-	}, nil, hit.NoGo != nil)
-}
-
-// stageSealedNoGo writes the successful hit with the seal without exposing it
-// through shared Memory while the transaction is still in progress.
-func (d *Durable) stageSealedNoGo(ctx context.Context, run ConflictRun, hit Hit) error {
-	u := d.unitOf(ctx)
-	if u == nil || audit.Tx(ctx, d.db) != nil {
-		return ErrTransactionOpen
-	}
-	if u.setupErr != nil {
-		return u.setupErr
-	}
-	run.Hits = slices.Clone(run.Hits)
-	for i := range run.Hits {
-		if run.Hits[i].ID == hit.ID {
-			run.Hits[i] = hit
-			u.recs = append(u.recs, put("run", run.ID, run))
-			u.noGoHit = &hit
-			return nil
-		}
-	}
-	return repository.ErrNotFound
+	}, nil)
 }
 
 func (d *Durable) MarkChecked(ctx context.Context, party domain.ID, at time.Time) error {
@@ -1754,51 +815,7 @@ func (d *Durable) DeleteMatterMarker(ctx context.Context, matter domain.ID, labe
 	return out, err
 }
 
-func (d *Durable) hasForeignRecord(tx *sql.Tx, kind, id string) bool {
-	for _, pending := range d.pending {
-		if pending.tx == tx {
-			continue
-		}
-		for _, row := range pending.records {
-			if row.kind == kind && (id == "" || row.id == id) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// A committed response can be replayed while unrelated writes are pending.
-// A response written by an unfinished transaction is only visible to its owner.
-func (d *Durable) IdemClaim(ctx context.Context, key string, rec idemRecord) (idemRecord, bool, error) {
-	u := d.unitOf(ctx)
-	if u == nil {
-		d.wmu.Lock()
-		defer d.wmu.Unlock()
-	} else if u.setupErr != nil && !u.blockedByPending {
-		return idemRecord{}, false, u.setupErr
-	}
-	tx := audit.Tx(ctx, d.db)
-	if u == nil {
-		if err := d.refreshJoinedWrite(ctx, tx); err != nil {
-			return idemRecord{}, false, err
-		}
-	}
-	if d.hasForeignRecord(tx, "idem", key) {
-		return idemRecord{}, false, pendingWriteConflict()
-	}
-	if d.hasForeignPending(tx) {
-		if prior, ok := d.Memory.IdemGet(key); !ok || prior.Pending {
-			return idemRecord{}, false, pendingWriteConflict()
-		}
-	}
-	row, replay, err := d.Memory.IdemClaim(ctx, key, rec)
-	if u != nil && u.blockedByPending && replay && err == nil {
-		u.readOnlyReplay = true
-	}
-	return row, replay, err
-}
-
+// IdemClaim keeps reservations in Memory only; a crash releases them on the next load.
 func (d *Durable) IdemComplete(ctx context.Context, key string, rec idemRecord) error {
 	return d.write(ctx, func() error { return d.Memory.IdemComplete(ctx, key, rec) }, func() []record {
 		stored, ok := d.Memory.IdemGet(key)

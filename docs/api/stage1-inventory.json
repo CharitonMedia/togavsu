@@ -79,17 +79,12 @@
     "runtime_fixtures": 46
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "f5436ab29644575126a14a28b26bab1f90ac9ef3f8338faeb4a0f52977fc118a",
+    "api/openapi/v1/openapi.json": "84bdc8b0638e60fae989e9e923277fa83c0c18acba9049f7dff6e7ae9bd474f0",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
     "api/openapi/v1/mcp-tools.json": "53f05416b1815d0dc8076d783525ad83f4de9d8234a583fed2ce2466a2ffea20",
     "docs/api/coverage.md": "ec011735e241e25f4848910d8aef29f0672dc97dd35319555c22a5d54f3d6f49"
   },
   "intentional_generated_deltas": [
-    {
-      "id": "no-go-unconfirmed-outcome",
-      "files": ["api/openapi/v1/openapi.json"],
-      "change": "Describe the unresolved No-Go commit outcome and audit verification on retry."
-    },
     {
       "id": "portable-contacts-zip",
       "files": [

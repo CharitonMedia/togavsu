@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
@@ -68,14 +67,7 @@ func (s *Service) lawPayTrust(ctx context.Context, st lawPaySettings) error {
 	return s.lawpay.TrustAccount(ctx, st.trustID)
 }
 func (s *Service) payAccess(ctx context.Context, p domain.Principal, matter, contact domain.ID) error {
-	if matter.IsZero() || contact.IsZero() {
-		return domain.NotFound("matter")
-	}
-	allowed, err := s.isClient(audit.Detach(ctx), matter, contact)
-	if err != nil {
-		return err
-	}
-	if !allowed {
+	if matter.IsZero() || contact.IsZero() || !s.isClient(matter, contact) {
 		return domain.NotFound("matter")
 	}
 	if ClientOnly(p) {

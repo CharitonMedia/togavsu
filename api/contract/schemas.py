@@ -4578,7 +4578,7 @@ SCHEMAS = _register(
         "ConflictHit": _obj(
             {
                 "id": _uuid(),
-                "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"outcome_unknown":{"type":"boolean","description":"The commit could not be confirmed. Retry checks the audit record before starting another operation."},"errors":{"type":"array","items":{"type":"string"}}},"required":["success","errors"],"additionalProperties":False,"description":"Refund outcome and errors staff can see. It never holds a conflict reason."},
+                "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"}}},"required":["success","errors"],"additionalProperties":False,"description":"Refund outcome and errors staff can see. It never holds a conflict reason."},
                 "matched_record_type": _enum(["contact", "party", "conflict_record"]),
                 "matched_id": _uuid(),
                 "score": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -4589,7 +4589,7 @@ SCHEMAS = _register(
             ["id", "matched_record_type", "matched_id", "score", "name"],
         ),
         "ConflictCheck": _meta(
-            {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"outcome_unknown":{"type":"boolean","description":"The commit could not be confirmed. Retry checks the audit record before starting another operation."},"errors":{"type":"array","items":{"type":"string"},"description":"Warnings or sequence errors. A failure after a refund went out includes the refund's confirmation id and amount. The refund, its reversal, and any email already sent stand."}},"required":["success","errors"],"additionalProperties":False},
+            {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"},"description":"Warnings or sequence errors. A failure after a refund went out includes the refund's confirmation id and amount. The refund, its reversal, and any email already sent stand."}},"required":["success","errors"],"additionalProperties":False},
                 "hits": _arr(_ref("ConflictHit"))},
             ["matter_id", "hits"],
             "Hits that score at or above practice.conflict_score_minimum, 60 by default. The core scores hits in its own code, outside the database.",

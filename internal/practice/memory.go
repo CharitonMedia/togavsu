@@ -245,34 +245,6 @@ func (m *Memory) Emails(contact domain.ID) []domain.ContactEmail {
 	return slices.Collect(maps.Values(m.emails))
 }
 
-// BillingClient contains the committed contact details used for invoice delivery.
-type BillingClient struct {
-	Name      string
-	Emails    []domain.ContactEmail
-	Addresses []domain.ContactAddress
-}
-
-func (m *Memory) BillingClients(matter domain.ID) []BillingClient {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	index := m.children()
-	parties := pick(m.parties, index.partiesByMatter[matter])
-	sort.SliceStable(parties, func(i, j int) bool {
-		return parties[i].Primary && !parties[j].Primary
-	})
-	var clients []BillingClient
-	for _, party := range parties {
-		if party.Role == "client" {
-			id := party.ContactID
-			clients = append(clients, BillingClient{
-				Name: m.contacts[id].FullName, Emails: pick(m.emails, index.emails[id]),
-				Addresses: pick(m.addresses, index.addresses[id]),
-			})
-		}
-	}
-	return clients
-}
-
 func (m *Memory) InsertPhone(ctx context.Context, row domain.ContactPhone) error {
 	if err := ready(ctx); err != nil {
 		return err
@@ -844,13 +816,6 @@ func (m *Memory) InsertReview(ctx context.Context, row domain.ConflictReview) er
 	defer m.mu.Unlock()
 	m.reviews[row.ID] = row
 	return nil
-}
-
-func (m *Memory) ConflictReview(id domain.ID) (domain.ConflictReview, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	review, found := m.reviews[id]
-	return review, found
 }
 
 // EarliestConflictReview is the PMS audit timestamp source, independent of when

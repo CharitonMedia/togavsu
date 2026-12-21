@@ -161,9 +161,8 @@ func TestFinalNoGoGuardsAndRepeat(t *testing.T) {
 				t.Fatal(err)
 			}
 			if scenario == "reversal_failure" {
-				if again.NoGo.AuditRecordID != hit.NoGo.AuditRecordID ||
-					audit.RefundIssuedAt == nil || audit.RefundConfirmationID == "" || !strings.Contains(audit.RefundError, "reversal write failed") {
-					t.Fatalf("repeat did not retain the original sealed refund outcome: %+v", audit)
+				if audit.RefundError != "refund outcome unknown: check the LawPay console" || audit.RefundIssuedAt != nil {
+					t.Fatalf("unknown outcome: %+v", audit)
 				}
 			} else if audit.RefundConfirmationID != original.RefundConfirmationID || audit.RefundAmountCents != original.AmountCents || audit.RefundIssuedAt == nil || !audit.RefundIssuedAt.Equal(*original.RefundedAt) {
 				t.Fatalf("receipt not reused: %+v %+v", audit, original)

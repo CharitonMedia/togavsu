@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -104,9 +103,6 @@ func (s *Service) ExportMattersCSV(ctx context.Context, p domain.Principal) (str
 
 // exportMattersCSV exports the visible matters keep accepts by their archived flag.
 func (s *Service) exportMattersCSV(ctx context.Context, p domain.Principal, keep func(bool) bool) (string, error) {
-	if clientMatterOnly(p) {
-		return "", domain.Forbidden("csv export is not available to clients")
-	}
 	views, err := s.ListMatters(ctx, p, "", domain.ID(""))
 	if err != nil {
 		return "", err
@@ -173,12 +169,12 @@ func (s *Service) SetRecordCustom(ctx context.Context, p domain.Principal, t Cus
 // with an audit row per value, when billing deletes a time entry. It joins the caller's
 // database transaction where there is one. Like SetRecordCustom it does not authorize.
 func (s *Service) ClearRecordCustom(ctx context.Context, p domain.Principal, t CustomTarget) (err error) {
-	ctx, done := s.unit(ctx)
-	defer func() { err = done(err) }()
 	rows := s.db.Values(t.RecordID)
 	if len(rows) == 0 {
 		return nil
 	}
+	ctx, done := s.unit(ctx)
+	defer func() { err = done(err) }()
 	if err := s.db.DeleteValues(ctx, t.RecordID); err != nil {
 		return err
 	}
@@ -215,89 +211,10 @@ type CustomWrite struct {
 // SetRecordsCustom is SetRecordCustom for several records in one practice unit: every
 // value of every record commits, or none does (custom-field-values:bulk).
 func (s *Service) SetRecordsCustom(ctx context.Context, p domain.Principal, items []CustomWrite) (err error) {
-	if len(items) == 0 {
-		return nil
-	}
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	for _, it := range items {
-		switch it.Target.RecordType {
-		case RecordMatter, RecordContact:
-			target, err := s.CustomTargetFor(ctx, p, it.Target.RecordType, it.Target.RecordID)
-			if err != nil {
-				return err
-			}
-			target.Action = it.Target.Action
-			it.Target = target
-		case RecordTimeEntry, RecordExpense:
-			matter, err := s.db.Matter(ctx, it.Target.MatterID)
-			if err != nil {
-				return missing(err, "matter")
-			}
-			it.Target.Area = matter.PracticeAreaID
-		}
 		if err := s.saveCustomAs(ctx, p, it.Target, it.Values); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// SetRecordsCustomWithForwarding reserves local admission before sending a
-// mixed batch, then commits the local values privately after forwarding.
-func (s *Service) SetRecordsCustomWithForwarding(ctx context.Context, p domain.Principal, items []CustomWrite, forward func(context.Context) error) error {
-	return s.setRecordsCustomWithForwarding(ctx, p, items, forward, nil)
-}
-
-// SetRecordsCustomWithForwardingAndComplete includes the replay response in the local commit.
-func (s *Service) SetRecordsCustomWithForwardingAndComplete(ctx context.Context, p domain.Principal, items []CustomWrite, forward func(context.Context) error, response any, finish func(context.Context, any) error) error {
-	return s.setRecordsCustomWithForwarding(ctx, p, items, forward, func(ctx context.Context) error {
-		return finish(ctx, response)
-	})
-}
-
-func (s *Service) setRecordsCustomWithForwarding(ctx context.Context, p domain.Principal, items []CustomWrite, forward, finish func(context.Context) error) error {
-	if forward == nil {
-		return s.SetRecordsCustom(ctx, p, items)
-	}
-	if len(items) == 0 {
-		return forward(ctx)
-	}
-	store, ok := s.db.(*Durable)
-	if !ok || audit.Tx(ctx, store.db) != nil || store.unitOf(ctx) != nil {
-		return ErrTransactionOpen
-	}
-	reservationCtx, release, err := store.reserveMixedCustomBatch(ctx, items)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := store.Transact(reservationCtx, s, func(ctx context.Context, local *Service) error {
-		return local.checkMixedCustomTargets(ctx, p, items)
-	}); err != nil {
-		return err
-	}
-	if err := forward(ctx); err != nil {
-		return err
-	}
-	return store.Transact(reservationCtx, s, func(ctx context.Context, local *Service) error {
-		if err := local.SetRecordsCustom(ctx, p, items); err != nil {
-			return err
-		}
-		if finish != nil {
-			return finish(ctx)
-		}
-		return nil
-	})
-}
-
-func (s *Service) checkMixedCustomTargets(ctx context.Context, p domain.Principal, items []CustomWrite) error {
-	for _, item := range items {
-		target, err := s.CustomTargetFor(ctx, p, item.Target.RecordType, item.Target.RecordID)
-		if err != nil {
-			return err
-		}
-		if err := s.CheckCustom(ctx, p, target, item.Values); err != nil {
 			return err
 		}
 	}
@@ -307,7 +224,7 @@ func (s *Service) checkMixedCustomTargets(ctx context.Context, p domain.Principa
 // Idempotent runs fn once for an Idempotency-Key: the same caller, operation and request
 // replay fn's first result; the same key with another request is a conflict. An empty key
 // runs fn. Core routes outside the practice handler use it.
-func (s *Service) Idempotent(ctx context.Context, p domain.Principal, key, op string, request any, fn func(func(context.Context, any) error) (any, error)) (json.RawMessage, error) {
+func (s *Service) Idempotent(ctx context.Context, p domain.Principal, key, op string, request any, fn func() (any, error)) (json.RawMessage, error) {
 	var replay json.RawMessage
 	hit, hold, err := s.idemBegin(ctx, p, key, op, "", request, &replay)
 	if err != nil {
@@ -317,50 +234,14 @@ func (s *Service) Idempotent(ctx context.Context, p domain.Principal, key, op st
 		return replay, nil
 	}
 	defer hold.abort()
-	var staged bool
-	out, err := fn(func(writeCtx context.Context, response any) error {
-		if hold == nil {
-			return nil
-		}
-		inUnit := *hold
-		if original, ok := s.db.(*Durable); ok {
-			if u, _ := writeCtx.Value(unitKey{}).(*unit); u != nil && u.d != original && u.d.db == original.db {
-				// A private write unit reloads committed records and therefore
-				// does not contain the outer unit's in-memory key reservation.
-				if _, _, err := u.d.Memory.IdemClaim(writeCtx, hold.key, hold.rec); err != nil {
-					return err
-				}
-				local := *s
-				local.db = u.d
-				inUnit.s = &local
-			}
-		}
-		if err := inUnit.finish(writeCtx, response); err != nil {
-			return err
-		}
-		staged = true
-		return nil
-	})
+	out, err := fn()
 	if err != nil {
 		return nil, err
 	}
-	if staged {
-		hold.owned = false
-	} else if err := hold.finish(ctx, out); err != nil {
+	if err := hold.finish(ctx, out); err != nil {
 		return nil, err
 	}
 	return json.Marshal(out)
-}
-
-// SetRecordsCustomAndComplete stores the response in the same practice unit
-// as the local values so a retry after a lost commit reply can replay it.
-func (s *Service) SetRecordsCustomAndComplete(ctx context.Context, p domain.Principal, items []CustomWrite, response any, finish func(context.Context, any) error) (err error) {
-	ctx, done := s.unit(ctx)
-	defer func() { err = done(err) }()
-	if err := s.SetRecordsCustom(ctx, p, items); err != nil {
-		return err
-	}
-	return finish(ctx, response)
 }
 
 // CustomTargetFor authorizes a custom field write on a matter or contact and returns its

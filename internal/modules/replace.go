@@ -3,7 +3,6 @@ package modules
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -77,28 +76,6 @@ func contractPaths(d string) ([]string, error) {
 // that names a module that isn't enabled or doesn't declare the domain leaves the core
 // serving it.
 func (s *Service) Replacement(ctx context.Context, d string) (string, error) {
-	return s.replacement(ctx, d, false)
-}
-
-// ReplacementBatchContext bounds a forwarded batch by the module recovery deadline.
-func ReplacementBatchContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, moduleRecoveryTimeout())
-}
-
-// ReplacementForWrite requires the selected handler to be resolved before a
-// caller decides where to commit data.
-// WithReplacementLifecycle holds module enablement stable during a local domain write.
-func (s *Service) WithReplacementLifecycle(write func() error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return write()
-}
-
-func (s *Service) ReplacementForWrite(ctx context.Context, d string) (string, error) {
-	return s.replacement(ctx, d, true)
-}
-
-func (s *Service) replacement(ctx context.Context, d string, strict bool) (string, error) {
 	key, ok := domainSetting[d]
 	if !ok {
 		return "", invalid("domain", "time, trust, or calendar")
@@ -108,9 +85,6 @@ func (s *Service) replacement(ctx context.Context, d string, strict bool) (strin
 		return "", err
 	}
 	in, err := s.Installed(ctx, id)
-	if err != nil && strict && (!isNotFound(err) || errors.Is(err, errInstalledManifest)) {
-		return "", fmt.Errorf("resolve replacement for %s: %w", d, err)
-	}
 	if err != nil || !in.Enabled || in.Manifest.Replaces != d {
 		log.Printf("modules: %s names %q, which isn't an enabled %s replacement; the core serves %s", key, id, d, d)
 		return "", nil
@@ -275,19 +249,6 @@ func httpMethod(m string) bool {
 // Principal resolves the caller of a request for the router. Nil means unauthenticated.
 type Principal func(*http.Request) (domain.Principal, error)
 
-type expectedReplacementKey struct{}
-
-// WithExpectedReplacement binds an internal request to its preflighted module.
-func WithExpectedReplacement(ctx context.Context, module string) context.Context {
-	return context.WithValue(ctx, expectedReplacementKey{}, module)
-}
-
-// ExpectedReplacement returns the module an internal request was bound to.
-func ExpectedReplacement(ctx context.Context) string {
-	module, _ := ctx.Value(expectedReplacementKey{}).(string)
-	return module
-}
-
 // Router sends a replaced domain's API calls and screens to the module, and everything
 // else to next (PRD 9.5). The module gets a context token for the viewer instead of the
 // core session cookie or bearer token. The core's handlers never see the request, so
@@ -295,22 +256,11 @@ func ExpectedReplacement(ctx context.Context) string {
 func (s *Service) Router(principal Principal, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d := DomainOf(r.URL.Path)
-		expected := ExpectedReplacement(r.Context())
-		if d == "" && expected == "" {
+		if d == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		module, err := s.replacement(r.Context(), d, expected != "")
-		if expected != "" {
-			if err != nil {
-				writeErr(w, err)
-				return
-			}
-			if module != expected {
-				writeErr(w, domain.Conflict("The replacement module changed. Retry the request."))
-				return
-			}
-		}
+		module, err := s.Replacement(r.Context(), d)
 		if err != nil || module == "" {
 			if err != nil {
 				log.Printf("modules: replacement lookup for %s: %v", d, err)

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"html/template"
 	"io/fs"
-	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -832,7 +831,7 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("format") == "csv" {
-		if clientMatterOnly(p) {
+		if ClientOnly(p) {
 			writeErr(w, domain.Forbidden("csv export is not available to clients"))
 			return
 		}
@@ -851,10 +850,6 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	custom := customQuery(r)
-	if clientMatterOnly(p) && len(custom) != 0 {
-		writeErr(w, domain.Forbidden("Custom-field filters are unavailable to clients."))
-		return
-	}
 	rows, more, err := h.Svc.ListMattersPage(r.Context(), p, MatterQuery{
 		Status: r.URL.Query().Get("status"), Area: domain.ID(r.URL.Query().Get("practice_area_id")), Offset: from, Max: limit,
 		Keep: func(m domain.Matter) bool {
@@ -1027,11 +1022,18 @@ func (h *Handler) reopenJSON(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, replay)
 		return
 	}
-	doc, err := h.Svc.matterMutationReplay(r.Context(), p, id, hold, func(ctx context.Context) error {
-		_, err := h.Svc.ReopenMatter(ctx, p, id, body.Reason)
-		return err
-	})
+	matter, err := h.Svc.ReopenMatter(r.Context(), p, id, body.Reason)
 	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	view, err := h.Svc.GetMatter(r.Context(), p, matter.ID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	doc := matterItem(view)
+	if err := hold.finish(r.Context(), doc); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -1181,7 +1183,7 @@ func (h *Handler) matterItemsFor(ctx context.Context, p domain.Principal, rows [
 }
 
 func (h *Handler) matterItemFor(ctx context.Context, p domain.Principal, view MatterView) map[string]any {
-	if clientMatterOnly(p) {
+	if ClientOnly(p) {
 		return h.matterClientItem(ctx, view)
 	}
 	return matterItem(view)
@@ -1294,13 +1296,6 @@ func oneCustomValue(raw map[string]any) (string, error) {
 			found = v
 		case float64:
 			found = strconvTrim(v)
-		case json.Number:
-			found = v.String()
-			if _, err := v.Int64(); err != nil {
-				if exact, ok := ExactCustomNumber(found); ok && exact.IsInt() && exact.Num().IsInt64() {
-					found = exact.Num().String()
-				}
-			}
 		case bool:
 			if v {
 				found = "true"
@@ -1315,20 +1310,6 @@ func oneCustomValue(raw map[string]any) (string, error) {
 		return "", domain.Invalid("custom_fields", "set exactly one value")
 	}
 	return found, nil
-}
-
-// ExactCustomNumber parses a JSON number without rounding.
-func ExactCustomNumber(value string) (*big.Rat, bool) {
-	if !json.Valid([]byte(value)) {
-		return nil, false
-	}
-	if exponent := strings.IndexAny(value, "eE"); exponent != -1 {
-		// Bound exponent expansion before constructing the exact rational.
-		if _, err := strconv.ParseInt(value[exponent+1:], 10, 16); err != nil {
-			return nil, false
-		}
-	}
-	return new(big.Rat).SetString(value)
 }
 
 func strconvTrim(v float64) string {

@@ -58,25 +58,6 @@ func (s *Service) CustomTarget(ctx context.Context, p domain.Principal, recordTy
 	return practice.CustomTarget{RecordType: recordType, RecordID: id, MatterID: matter, Area: m.PracticeAreaID, Action: action}, nil
 }
 
-// WithCurrentCustomTargets coordinates local billing field writes with
-// reassignment and deletion. Billing owns the lock before practice writes.
-func (s *Service) WithCurrentCustomTargets(ctx context.Context, p domain.Principal, items []practice.CustomWrite, save func([]practice.CustomWrite) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i, item := range items {
-		switch item.Target.RecordType {
-		case practice.RecordTimeEntry, practice.RecordExpense:
-			current, err := s.CustomTarget(ctx, p, item.Target.RecordType, item.Target.RecordID)
-			if err != nil {
-				return err
-			}
-			current.Action = item.Target.Action
-			items[i].Target = current
-		}
-	}
-	return save(items)
-}
-
 // SetCustomFields writes custom field values on a time entry or expense
 // (putTimeEntryCustomFields, putExpenseCustomFields): one practice unit with an audit
 // row and a time_entry.updated or expense.updated event per changed value.

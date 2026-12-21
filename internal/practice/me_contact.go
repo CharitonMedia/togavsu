@@ -38,18 +38,7 @@ func (s *Service) GetMeContact(ctx context.Context, p domain.Principal) (MeConta
 	if err != nil {
 		return MeContact{}, err
 	}
-	local := *s
-	if durable, ok := s.db.(*Durable); ok {
-		snapshot, err := durable.ReadCommittedContactSnapshot(ctx)
-		if err != nil {
-			return MeContact{}, err
-		}
-		if _, err := snapshot.Contact(ctx, id); err != nil {
-			return MeContact{}, missing(err, "contact")
-		}
-		local.db = snapshot
-	}
-	return local.readMeContact(ctx, id), nil
+	return s.readMeContact(ctx, id), nil
 }
 
 // UpdateMeContact versions primary email, phone and mailing address for the linked contact.
