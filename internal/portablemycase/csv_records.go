@@ -67,8 +67,7 @@ func (r *csvRecordReader) Read(p []byte) (int, error) {
 			}
 			r.inField = false
 		case '\n':
-			r.recordBytes = 0
-			r.separators = 0
+			r.recordBytes, r.separators = int(0), int(0)
 			r.inField = false
 		default:
 			r.inField = true
