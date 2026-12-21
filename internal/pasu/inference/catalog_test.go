@@ -58,5 +58,13 @@ func TestCatalogCoalescesAndKeepsMostRecentConnectionRevision(t *testing.T) {
 			catalog.Availability(Key{ConnectionID: "one", ConnectionRevision: 1, Model: "older"}) != ModelUnknown {
 			t.Fatalf("an old refresh or transient failure replaced confirmed current inventory: %+v", check)
 		}
+		if _, err := catalog.Refresh(t.Context(), "one", 2, time.Now, func() ([]string, bool, error) {
+			return []string{"current"}, false, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := catalog.Availability(Key{ConnectionID: "one", ConnectionRevision: 2, Model: "later-page"}); got != ModelUnknown {
+			t.Fatalf("a partial response confirmed an absent model: %s", got)
+		}
 	})
 }

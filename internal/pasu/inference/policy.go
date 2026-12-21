@@ -152,7 +152,8 @@ func (e Evidence) validShape() bool {
 		validRevision(e.Revision) && opaque(e.EndpointID) && opaque(e.AccountID) && opaque(e.ReferenceID) &&
 		!e.EffectiveAt.IsZero() && !e.ExpiresAt.IsZero() && e.ExpiresAt.After(e.EffectiveAt) &&
 		(training == "allowed" || training == "not_allowed" || training == "unknown") &&
-		(retention == "zero" || retention == "limited" || retention == "applies" || retention == "unknown")
+		(retention == "zero" || retention == "limited" || retention == "applies" || retention == "unknown") &&
+		(retention == "limited") == (e.Conditions.RetentionDays > uint(noRevision))
 }
 
 type Approval struct {

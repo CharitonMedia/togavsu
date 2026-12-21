@@ -209,6 +209,8 @@ func TestPasuAttestationAttributesCurrentAdmin(t *testing.T) {
 		func(v *inference.Evidence) { v.AccountID = "wrong-account" },
 		func(v *inference.Evidence) { v.ReferenceID = "" },
 		func(v *inference.Evidence) { v.Conditions.Training = "not-a-policy" },
+		func(v *inference.Evidence) { v.Conditions.Retention = "limited" },
+		func(v *inference.Evidence) { v.Conditions.RetentionDays = 7 },
 		func(v *inference.Evidence) { v.Conditions.Retention = "not-a-policy" },
 	} {
 		bad := *e

@@ -250,6 +250,7 @@ func TestPasuProviderModelAndUsageValidation(t *testing.T) {
 	}{
 		{"approved response and known usage", `,"model":"selected","usage":{"prompt_tokens":3,"completion_tokens":2}`, false, true, true, true},
 		{"explicit different model", `,"model":"different","usage":{"prompt_tokens":3,"completion_tokens":2}`, true, true, true, false},
+		{"provider error envelope with answer text", `,"error":{"message":"synthetic failure"}`, true, false, false, false},
 		{"model omitted and usage unknown", "", false, false, false, false},
 		{"one counter omitted", `,"model":"selected","usage":{"prompt_tokens":3}`, false, false, true, true},
 		{"known zero is preserved", `,"model":"selected","usage":{"prompt_tokens":0,"completion_tokens":0}`, false, true, true, true},

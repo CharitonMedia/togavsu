@@ -317,8 +317,13 @@
         var expires = new Date(d.get("expires_at"));
         if (!Number.isFinite(expires.getTime())) throw new Error("Enter the expiration date and time of the evidence.");
         var prior = old && old.evidence;
+        var retention = d.get("retention");
+        var days = Number(d.get("retention_days"));
+        if (!Number.isSafeInteger(days) || days < 0 || (retention === "limited") !== (days > 0)) {
+          throw new Error("Enter a positive whole number of days for time-limited retention only.");
+        }
         var terms = {private_processing: d.has("private_processing"), training: d.get("training"),
-          retention: d.get("retention"), retention_days: Number(d.get("retention_days")) || 0, exclusion: d.has("exclusion")};
+          retention: retention, retention_days: days, exclusion: d.has("exclusion")};
         var unchanged = prior && prior.reference_id === reference &&
           localTime(prior.expires_at) === localTime(expires) &&
           Object.keys(terms).every(function (field) { return terms[field] === prior.conditions[field]; });

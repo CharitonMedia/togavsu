@@ -133,7 +133,8 @@ func pasuInferenceErr(err error) error {
 }
 
 func (a *App) listPasuConnections(w http.ResponseWriter, r *http.Request) {
-	if _, err := a.admin(r); err != nil {
+	actor, err := a.admin(r)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -144,6 +145,10 @@ func (a *App) listPasuConnections(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := store.Current(r.Context())
 	if err != nil {
+		writeErr(w, pasuInferenceErr(err))
+		return
+	}
+	if err := a.pasuStillAdmin(r.Context(), actor); err != nil {
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}

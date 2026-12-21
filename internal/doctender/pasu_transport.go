@@ -110,7 +110,10 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, expec
 			}
 			ips, err := lookup(ctx, host)
 			if err != nil || len(ips) == 0 {
-				return "", nil, inference.ErrConfig
+				if ctx.Err() != nil {
+					return "", nil, ctx.Err()
+				}
+				return "", nil, inference.ErrProvider
 			}
 			for _, ip := range ips {
 				v, ok := netip.AddrFromSlice(ip.IP)
@@ -172,7 +175,8 @@ type pasuRoundTripper struct {
 }
 
 type pasuWireReply struct {
-	Model *string `json:"model"`
+	Error json.RawMessage `json:"error"`
+	Model *string         `json:"model"`
 	Usage struct {
 		Prompt     *int `json:"prompt_tokens"`
 		Completion *int `json:"completion_tokens"`
@@ -391,7 +395,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 			return Response{}, facts, inference.ErrProvider
 		}
 	}
-	if !validUsage || facts.ModelReported && !facts.ModelMatched {
+	if !validUsage || facts.ModelReported && !facts.ModelMatched || pasuProviderError(wire.reply.Error) {
 		return Response{}, facts, inference.ErrProvider
 	}
 	// A missing counter remains absent in typed facts and usage history.
@@ -410,6 +414,10 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	}
 	ans.Provider, ans.Model = provider, d.Model
 	return ans, facts, nil
+}
+
+func pasuProviderError(raw json.RawMessage) bool {
+	return len(raw) != 0 && string(raw) != "null"
 }
 
 // Discover reads only model identifiers, not model input, using the same
@@ -444,6 +452,9 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 		return nil, false, inference.ErrDenied
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
 		return nil, false, inference.ErrProvider
 	}
 	defer resp.Body.Close()
@@ -457,7 +468,7 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 		Next    string                 `json:"next"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Data == nil ||
-		len(out.Error) != 0 && string(out.Error) != "null" {
+		pasuProviderError(out.Error) {
 		return nil, false, inference.ErrProvider
 	}
 	complete := !out.HasMore && out.Next == ""

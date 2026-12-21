@@ -123,7 +123,9 @@ func (c *Catalog) Refresh(ctx context.Context, id string, revision uint64, now f
 			models[model] = true
 		}
 		old.models = models
-		old.complete = complete || old.complete
+		// A successful partial list confirms presence only. It cannot
+		// preserve prior negative conclusions from a complete inventory.
+		old.complete = complete
 		c.byID[id] = old
 	}
 	close(flight.done)
