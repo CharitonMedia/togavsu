@@ -32,6 +32,7 @@ type Service struct {
 	moduleOn           func(ctx context.Context, module string) (bool, error)
 	paymentReadable    func(context.Context, domain.Principal, domain.Event) bool
 	pasuNoticeReadable func(context.Context, domain.Principal, domain.Event) bool
+	pasuNoticeAudit    func(context.Context, domain.Principal, domain.ID) bool
 	pasuAudit          func(context.Context, domain.Principal, string, domain.ID) bool
 	pasuArtifactAudit  func(context.Context, domain.Principal, domain.ID, string) bool
 	// recordMatter names the matter of another service's audit row (SetAuditMatter).

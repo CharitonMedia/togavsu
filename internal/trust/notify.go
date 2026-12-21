@@ -703,6 +703,27 @@ func headerSafe(s string) string {
 	return strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
 }
 
+// PasuNoticeSourceReadable is the live event guard, independent of the
+// live bell's dismissal filter. It accepts only the original recipient
+// while the canonical source and board remain visible.
+func (s *Service) PasuNoticeSourceReadable(ctx context.Context, who domain.Principal, id domain.ID) bool {
+	if s.PasuNoticesVisible == nil || who.UserID.IsZero() {
+		return false
+	}
+	rows, err := audit.QueryRows(ctx, s.q(ctx), scanNotification, notificationColumns+
+		` WHERE n.id=$1 AND n.user_id=$2 AND `+nativePasuNoticeSQL, id, who.UserID)
+	if err != nil || len(rows) == 0 {
+		return false
+	}
+	check := s.PasuNoticesVisible(ctx, who, false)
+	if check == nil {
+		return false
+	}
+	link := rows[0].Link
+	visible, err := check([]string{link})
+	return err == nil && visible[link]
+}
+
 // Notification is one of the caller's own notifications. Another user's id, or one about
 // a matter the caller can no longer see, is not found.
 func (s *Service) Notification(ctx context.Context, who domain.Principal, id domain.ID) (Notification, error) {

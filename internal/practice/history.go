@@ -229,7 +229,7 @@ func (s *Service) pasuEventAllows(ctx context.Context, p domain.Principal, row d
 			(p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_inbox:read")) {
 			return false
 		}
-		if p.HasRole(domain.RoleAdmin) && p.Source != domain.SourceAPIToken {
+		if p.HasRole(domain.RoleAdmin) {
 			return true
 		}
 		// Identify the addressed recipient from the retained original receipt.

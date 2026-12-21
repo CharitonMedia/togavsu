@@ -28,10 +28,13 @@ var trustTabs = []struct{ Path, Label string }{
 }
 
 var funcs = template.FuncMap{
-	"tabs":      func() []struct{ Path, Label string } { return trustTabs },
-	"on":        func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
-	"money":     func(c int64) string { return domain.Cents(c).String() },
-	"date":      dateIn,
+	"tabs":  func() []struct{ Path, Label string } { return trustTabs },
+	"on":    func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
+	"money": func(c int64) string { return domain.Cents(c).String() },
+	"date":  dateIn,
+	"dateTime": func(t time.Time, loc *time.Location) string {
+		return t.In(zoneOr(loc)).Format("2006-01-02 15:04:05 MST")
+	},
 	"methods":   func() []string { return []string{"check", "ach", "card", "cash", "internal_transfer", "other"} },
 	"label":     func(m map[string]string, k any) string { return m[fmt.Sprint(k)] },
 	"flagLabel": func(m map[string]string, id domain.ID) string { return m["flag:"+string(id)] },

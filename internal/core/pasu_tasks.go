@@ -56,6 +56,7 @@ func (a *App) openPasuTasks() {
 	}
 	a.Practice.SetPasuAudit(a.PasuTasks.CanReadAudit, a.PasuTasks.CanReadArtifactAudit)
 	a.Practice.SetPasuNoticeEventReadable(a.pasuNoticeEventReadable)
+	a.Practice.SetPasuNoticeAudit(a.Trust.PasuNoticeArchiveReadable)
 }
 
 // pasuNoticeEventReadable has no admin or module bypass. A token needs both
@@ -73,8 +74,8 @@ func (a *App) pasuNoticeEventReadable(ctx context.Context, p domain.Principal, r
 		notice, err := a.Trust.Notification(ctx, p, row.RecordID)
 		return err == nil && notice.Kind == domain.PasuTaskNoticeKind
 	case domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord:
-		// The deletion actor was the addressed viewer when the row existed.
-		// After removal, this proof and its scope class are all we retain.
+		// Dismissal retains the notice. The ordinary event feed still
+		// requires current source visibility, unlike the separate archive.
 		if row.Action != domain.PasuNoticeDeletedEvent || row.ActorID != p.UserID {
 			return false
 		}
@@ -85,8 +86,7 @@ func (a *App) pasuNoticeEventReadable(ctx context.Context, p domain.Principal, r
 		if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, scope) {
 			return false
 		}
-		on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
-		return err == nil && on
+		return a.Trust.PasuNoticeSourceReadable(ctx, p, row.RecordID)
 	default:
 		return false
 	}

@@ -248,6 +248,7 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 		}
 	}
 	inboxMetadata(false)
+	eventAdmin := d.token(map[string]any{"name": "Synthetic administrator handoff events", "scopes": []string{"events:read", "matters:read", "pasu_inbox:read"}})
 	if got := d.atty.must(http.StatusOK, "POST", pasuInboxPath, body); got.json["id"] != id {
 		t.Fatalf("send replay created a duplicate: %s", got.body)
 	}
@@ -261,9 +262,11 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 		if strings.Contains(other, domain.PasuInboxEventAction) || strings.Contains(other, id) {
 			t.Fatalf("feed disclosed another user's handoff in %s: %s", feed, other)
 		}
-		admin := d.admin.must(http.StatusOK, "GET", feed, nil).body
-		if strings.Count(admin, domain.PasuInboxEventAction) != 1 || !strings.Contains(admin, id) {
-			t.Fatalf("administrator could not inspect the firm handoff in %s", feed)
+		for _, inspector := range []*client{d.admin, eventAdmin} {
+			admin := inspector.must(http.StatusOK, "GET", feed, nil).body
+			if strings.Count(admin, domain.PasuInboxEventAction) != 1 || !strings.Contains(admin, id) {
+				t.Fatalf("administrator could not inspect the firm handoff in %s", feed)
+			}
 		}
 	}
 	if scopes, known, err := api.CoreEventReadScopes(domain.PasuInboxEventAction); err != nil || !known || len(scopes) != 0 {

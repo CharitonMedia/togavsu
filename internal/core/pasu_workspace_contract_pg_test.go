@@ -334,6 +334,11 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 	d.admin.must(http.StatusOK, "POST", pasuTaskPath+"/"+task+"/assignment", map[string]any{
 		"version": 1, "assignee_id": d.staffID,
 	})
+	for _, event := range items(t, d.atty.must(http.StatusOK, "GET", "/api/v1/events", nil)) {
+		if event["record_id"] == string(note) && event["action"] == domain.PasuNoticeDeletedEvent {
+			t.Fatal("the live event feed disclosed dismissal after reassignment")
+		}
+	}
 	d.admin.must(http.StatusOK, "POST", pasuTaskPath+"/"+task+"/assignment", map[string]any{
 		"version": 2, "assignee_id": d.attyID,
 	})
@@ -371,6 +376,16 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 		t.Fatal("archive MCP tool did not return the retained notice")
 	}
 	inboxToken.must(http.StatusNotFound, "GET", apiPath, nil)
+	auditOnly := d.token(map[string]any{"name": "Synthetic audit without notice scopes", "scopes": []string{"audit:read"}})
+	auditTask := d.token(map[string]any{"name": "Synthetic scoped notice audit", "scopes": []string{"audit:read", "notifications:read", "pasu_tasks:read"}})
+	for _, route := range []string{"/api/v1/audit-log", "/api/v1/audit-log?entity_type=notification&entity_id=" + string(note)} {
+		if body := auditOnly.must(http.StatusOK, "GET", route, nil).body; strings.Contains(body, string(note)) {
+			t.Fatal("audit-only bearer saw private notice audit records")
+		}
+		if body := auditTask.must(http.StatusOK, "GET", route, nil).body; !strings.Contains(body, string(note)) {
+			t.Fatal("scoped administrator could not inspect retained notice audit records")
+		}
+	}
 	empty := inboxToken.must(http.StatusOK, "GET", "/api/v1/pasu/notices?view=firm", nil)
 	if !strings.Contains(empty.body, `"data":[]`) {
 		t.Fatal("scope-filtered archive was not an empty array")
@@ -399,6 +414,7 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 	if !strings.Contains(afterDismiss, "A Pasu task was assigned to you") ||
 		!strings.Contains(afterDismiss, "Notice delivered") ||
 		!strings.Contains(afterDismiss, "Notice dismissed") ||
+		!regexp.MustCompile(`Notice dismissed · [0-9-]+ [0-9]{2}:[0-9]{2}:[0-9]{2} `).MatchString(afterDismiss) ||
 		strings.Contains(afterDismiss, "Synthetic later task title") {
 		t.Fatal("dismissal or task correction rewrote the stored notice or its action history")
 	}

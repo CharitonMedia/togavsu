@@ -90,22 +90,35 @@ func pasuArchiveScopes(p domain.Principal) (tasks, inbox bool) {
 const pasuArchiveScopeSQL = ` AND (($4 AND n.link LIKE '/pasu?focus_task=%') OR
 	($5 AND n.link LIKE '/pasu?focus_receipt=%'))`
 
-func (s *Service) pasuArchiveEntry(ctx context.Context, p domain.Principal, id domain.ID) (pasuArchiveEntry, error) {
-	var entry pasuArchiveEntry
+// PasuNoticeArchiveReadable also guards the linked shared audit rows.
+func (s *Service) PasuNoticeArchiveReadable(ctx context.Context, p domain.Principal, id domain.ID) bool {
+	_, err := s.pasuArchivedNotice(ctx, p, id)
+	return err == nil
+}
+
+func (s *Service) pasuArchivedNotice(ctx context.Context, p domain.Principal, id domain.ID) (Notification, error) {
 	if !canReadPasuHistory(p) || id.IsZero() {
-		return entry, domain.NotFound("notification")
+		return Notification{}, domain.NotFound("notification")
 	}
 	tasks, inbox := pasuArchiveScopes(p)
 	rows, err := audit.QueryRows(ctx, s.q(ctx), scanNotification, notificationColumns+
 		` WHERE n.id=$1 AND (n.user_id=$2 OR $3) AND `+archivedPasuNoticeSQL+pasuArchiveScopeSQL,
 		id, p.UserID, canInspectPasuHistory(p), tasks, inbox)
 	if err != nil {
-		return entry, err
+		return Notification{}, err
 	}
 	if len(rows) == 0 {
-		return entry, domain.NotFound("notification")
+		return Notification{}, domain.NotFound("notification")
 	}
-	entry.Notice = rows[0]
+	return rows[0], nil
+}
+
+func (s *Service) pasuArchiveEntry(ctx context.Context, p domain.Principal, id domain.ID) (pasuArchiveEntry, error) {
+	n, err := s.pasuArchivedNotice(ctx, p, id)
+	if err != nil {
+		return pasuArchiveEntry{}, err
+	}
+	entry := pasuArchiveEntry{Notice: n}
 	actions, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (pasuHistoryEvent, error) {
 		var event pasuHistoryEvent
 		var timestamp int64
