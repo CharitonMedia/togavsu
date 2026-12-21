@@ -236,7 +236,7 @@ WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS
 // that name too, with its own stable id and the alias's own read scopes.
 func (s *Service) enqueue(ctx context.Context, mods []*Installed, ev domain.Event) (int, error) {
 	if ev.RecordType == "module" || ev.RecordType == domain.PasuInboxEventRecord ||
-		ev.RecordType == domain.PasuNoticeEventRecord || ev.ID.IsZero() || directEvents[ev.Action] {
+		ev.PasuNotificationEvent() || ev.ID.IsZero() || directEvents[ev.Action] {
 		return zero, nil
 	}
 	queued, err := s.enqueueOne(ctx, mods, ev)
@@ -430,7 +430,7 @@ func moneyReadScopes(ev domain.Event) []string {
 // mayRead is moduleMayRead with a cache for one request (nil for a single check).
 func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, cache *readCache) (bool, error) {
 	// Native Pasu recipient-only events are never issued to extension installations.
-	if ev.RecordType == domain.PasuInboxEventRecord || ev.RecordType == domain.PasuNoticeEventRecord {
+	if ev.RecordType == domain.PasuInboxEventRecord || ev.PasuNotificationEvent() {
 		return false, nil
 	}
 	if cache == nil {

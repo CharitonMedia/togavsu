@@ -36,13 +36,36 @@ func (a *App) openPasuTasks() {
 
 // pasuNoticeEventReadable has no admin or module bypass. A token needs both
 // notification and source-record access in addition to the outer event route.
-func (a *App) pasuNoticeEventReadable(ctx context.Context, p domain.Principal, id domain.ID) bool {
+func (a *App) pasuNoticeEventReadable(ctx context.Context, p domain.Principal, row domain.Event) bool {
 	if pasutasks.RequireStaff(p) != nil ||
 		(p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "notifications:read")) {
 		return false
 	}
-	notice, err := a.Trust.Notification(ctx, p, id)
-	return err == nil && notice.Kind == domain.PasuTaskNoticeKind
+	switch row.RecordType {
+	case domain.PasuNoticeEventRecord:
+		if row.Action != domain.PasuNoticeCreatedEvent && row.Action != domain.PasuNoticeReadEvent {
+			return false
+		}
+		notice, err := a.Trust.Notification(ctx, p, row.RecordID)
+		return err == nil && notice.Kind == domain.PasuTaskNoticeKind
+	case domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord:
+		// The deletion actor was the addressed viewer when the row existed.
+		// After removal, this proof and its scope class are all we retain.
+		if row.Action != domain.PasuNoticeDeletedEvent || row.ActorID != p.UserID {
+			return false
+		}
+		scope := "pasu_tasks:read"
+		if row.RecordType == domain.PasuInboxNoticeDeletionRecord {
+			scope = "pasu_inbox:read"
+		}
+		if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, scope) {
+			return false
+		}
+		on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
+		return err == nil && on
+	default:
+		return false
+	}
 }
 
 // requireNewPasuMatter is called after the canonical service has authorized

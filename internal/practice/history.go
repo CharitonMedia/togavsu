@@ -212,7 +212,7 @@ func (s *Service) moneyEventAllows(ctx context.Context, p domain.Principal, row 
 
 // SetPasuNoticeEventReadable connects native event history to the current
 // notification ownership and domain authorization policy.
-func (s *Service) SetPasuNoticeEventReadable(check func(context.Context, domain.Principal, domain.ID) bool) {
+func (s *Service) SetPasuNoticeEventReadable(check func(context.Context, domain.Principal, domain.Event) bool) {
 	s.pasuNoticeReadable = check
 }
 
@@ -221,9 +221,8 @@ func (s *Service) pasuEventAllows(ctx context.Context, p domain.Principal, row d
 	case "pasu_task":
 		return pasutasks.RequireStaff(p) == nil &&
 			(p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "pasu_tasks:read"))
-	case domain.PasuNoticeEventRecord:
-		return (row.Action == domain.PasuNoticeCreatedEvent || row.Action == domain.PasuNoticeReadEvent) &&
-			s.pasuNoticeReadable != nil && s.pasuNoticeReadable(ctx, p, row.RecordID)
+	case domain.PasuNoticeEventRecord, domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord:
+		return s.pasuNoticeReadable != nil && s.pasuNoticeReadable(ctx, p, row)
 	case domain.PasuInboxEventRecord:
 		if row.Action != domain.PasuInboxEventAction || pasutasks.RequireStaff(p) != nil ||
 			(p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_inbox:read")) {

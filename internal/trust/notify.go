@@ -534,19 +534,30 @@ func (s *Service) Notification(ctx context.Context, who domain.Principal, id dom
 // is the recipient's inbox, not a record of the firm, so it is the one row here a user
 // may delete; the deletion is audited.
 func (s *Service) DeleteNotification(ctx context.Context, who domain.Principal, id domain.ID) error {
-	n, err := s.Notification(ctx, who, id)
-	if err != nil {
-		return err
-	}
-	_, err = s.tx(ctx, func(ctx context.Context) error {
-		if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM notifications WHERE id = $1 AND user_id = $2`, string(n.ID), string(who.UserID)); err != nil {
+	_, err := s.tx(ctx, func(ctx context.Context) error {
+		n, err := s.Notification(ctx, who, id)
+		if err != nil {
+			return err
+		}
+		var deleted domain.ID
+		if err := s.q(ctx).QueryRowContext(ctx, `DELETE FROM notifications WHERE id = $1 AND user_id = $2 RETURNING id`,
+			n.ID, who.UserID).Scan(&deleted); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return domain.NotFound("notification")
+			}
 			return err
 		}
 		if n.Kind == domain.PasuTaskNoticeKind {
-			// Generic audit readers must not infer handoff or assignment activity.
-			return s.record(ctx, who, "notification", n.ID, "removed", "", "true", "notification.deleted")
+			if s.PasuNoticeDeletionRecord == nil {
+				return errors.New("trust: missing native notice deletion classifier")
+			}
+			recordType := s.PasuNoticeDeletionRecord(n.Link)
+			if recordType != domain.PasuTaskNoticeDeletionRecord && recordType != domain.PasuInboxNoticeDeletionRecord {
+				return errors.New("trust: invalid native notice deletion class")
+			}
+			return s.recordPasuNotificationChange(ctx, who, deleted, recordType, "removed", domain.PasuNoticeDeletedEvent, "Notification deleted")
 		}
-		return s.record(ctx, who, "notification", n.ID, "title", n.Title, "", "notification.deleted")
+		return s.record(ctx, who, "notification", deleted, "title", n.Title, "", "notification.deleted")
 	})
 	return err
 }

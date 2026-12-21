@@ -612,9 +612,12 @@ const (
 	PasuInboxEventAction = "pasu_inbox.received"
 	// PasuNoticeEventRecord identifies lifecycle events only the current notice
 	// recipient can read. It is never delivered to modules.
-	PasuNoticeEventRecord  = "pasu_notification"
-	PasuNoticeCreatedEvent = "notification.created"
-	PasuNoticeReadEvent    = "notification.read"
+	PasuNoticeEventRecord         = "pasu_notification"
+	PasuNoticeCreatedEvent        = "notification.created"
+	PasuNoticeReadEvent           = "notification.read"
+	PasuNoticeDeletedEvent        = "notification.deleted"
+	PasuTaskNoticeDeletionRecord  = "pasu_task_notice_deleted"
+	PasuInboxNoticeDeletionRecord = "pasu_inbox_notice_deleted"
 )
 
 // Event is one append-only timeline and activity-feed row.
@@ -632,6 +635,18 @@ type Event struct {
 }
 
 func (Event) TableName() string { return "events" }
+
+// PasuNotificationEvent identifies native notification events excluded from
+// module delivery. Deleted rows use distinct opaque classes to retain their
+// security scope without retaining a private link after deletion.
+func (e Event) PasuNotificationEvent() bool {
+	switch e.RecordType {
+	case PasuNoticeEventRecord, PasuTaskNoticeDeletionRecord, PasuInboxNoticeDeletionRecord:
+		return true
+	default:
+		return false
+	}
+}
 
 // PaymentEvent identifies money events whose current parent payment policy applies.
 func (e Event) PaymentEvent() bool {

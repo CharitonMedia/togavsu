@@ -13,10 +13,10 @@ import (
 // that inserted the native notification.
 func (s *Service) RecordPasuNotificationCreated(ctx context.Context, id domain.ID) error {
 	return s.recordPasuNotificationChange(ctx, domain.Principal{Source: domain.SourceSystem}, id,
-		"created", domain.PasuNoticeCreatedEvent, "Notification created")
+		domain.PasuNoticeEventRecord, "created", domain.PasuNoticeCreatedEvent, "Notification created")
 }
 
-func (s *Service) recordPasuNotificationChange(ctx context.Context, who domain.Principal, id domain.ID, field, action, summary string) error {
+func (s *Service) recordPasuNotificationChange(ctx context.Context, who domain.Principal, id domain.ID, recordType, field, action, summary string) error {
 	// The append-only audit holds no recipient, private link, task, matter or
 	// handoff fields. The event is classified as recipient-only before any feed
 	// or extension delivery; it likewise carries no source record data.
@@ -31,7 +31,7 @@ func (s *Service) recordPasuNotificationChange(ctx context.Context, who domain.P
 	return db.PublishEvent(ctx, s.q(ctx), domain.Event{
 		Meta:      domain.Meta{ID: eventID, CreatedAt: at, UpdatedAt: at, CreatedBy: who.EventActor()},
 		ActorKind: who.EventActorKind(), ActorID: who.EventActor(), Action: action,
-		RecordType: domain.PasuNoticeEventRecord, RecordID: id, Summary: summary,
+		RecordType: recordType, RecordID: id, Summary: summary,
 	})
 }
 
@@ -63,7 +63,7 @@ func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.
 			return err
 		}
 		if n.Kind == domain.PasuTaskNoticeKind {
-			if err := s.recordPasuNotificationChange(ctx, who, id, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
+			if err := s.recordPasuNotificationChange(ctx, who, id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
 				return err
 			}
 		}
@@ -112,7 +112,7 @@ func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (count 
 		}
 		for _, row := range rows {
 			if row.kind == domain.PasuTaskNoticeKind {
-				if err := s.recordPasuNotificationChange(ctx, who, row.id, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
+				if err := s.recordPasuNotificationChange(ctx, who, row.id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
 					return err
 				}
 			}

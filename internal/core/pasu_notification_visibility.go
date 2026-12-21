@@ -69,3 +69,16 @@ func pasuNoticeTarget(link string) (pasutasks.NoticeTarget, bool) {
 		return pasutasks.NoticeTarget{}, false
 	}
 }
+
+// pasuNoticeDeletionRecord retains only the source scope class of a notice
+// whose link is about to be removed, not its source record ID or contents.
+func pasuNoticeDeletionRecord(link string) string {
+	target, ok := pasuNoticeTarget(link)
+	if !ok {
+		return ""
+	}
+	if target.Receipt {
+		return domain.PasuInboxNoticeDeletionRecord
+	}
+	return domain.PasuTaskNoticeDeletionRecord
+}

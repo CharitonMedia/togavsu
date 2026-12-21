@@ -101,6 +101,8 @@ type Service struct {
 	// PasuNoticesVisible prepares a canonical visibility checker per consumption.
 	// A nil factory or checker hides these core-only notices.
 	PasuNoticesVisible func(context.Context, domain.Principal) func([]string) (map[string]bool, error)
+	// PasuNoticeDeletionRecord retains only the verified source scope class.
+	PasuNoticeDeletionRecord func(string) string
 	// FirmDomain is the firm's public host for absolute links in module mail (CORE-04).
 	FirmDomain string
 	// MailSender delivers one outbox row immediately after queue for sendModuleMail

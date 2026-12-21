@@ -238,6 +238,33 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 		strings.Contains(page, "/pasu/actions/delegate") {
 		t.Fatal("closed receipt still offered an unavailable action")
 	}
+	d.admin.must(http.StatusNoContent, "DELETE", "/api/v1/notifications/"+noteID, nil)
+	d.admin.must(http.StatusNotFound, "DELETE", "/api/v1/notifications/"+noteID, nil)
+	d.admin.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+noteID, nil)
+	taskEvents := d.token(map[string]any{"name": "Synthetic task event access",
+		"scopes": []string{"events:read", "notifications:read", "pasu_tasks:read"}})
+	canSeeDeletion := func(c *client) bool {
+		t.Helper()
+		rows := items(t, c.must(http.StatusOK, "GET", "/api/v1/events", nil))
+		for _, ev := range rows {
+			if ev["record_id"] == noteID && ev["record_type"] == domain.PasuInboxNoticeDeletionRecord &&
+				ev["action"] == domain.PasuNoticeDeletedEvent {
+				if ev["summary"] != "Notification deleted" || ev["actor_id"] != owner ||
+					(ev["matter_id"] != nil && ev["matter_id"] != "") {
+					t.Fatal("deletion event exposed more than safe lifecycle metadata")
+				}
+				return true
+			}
+		}
+		return false
+	}
+	if !canSeeDeletion(inboxEventReader) || canSeeDeletion(eventsNoDomain) ||
+		canSeeDeletion(eventsNoNotice) || canSeeDeletion(taskEvents) || canSeeDeletion(d.staff) {
+		t.Fatal("deletion event did not preserve its actual recipient and scope class")
+	}
+	if eventCount(d.admin, noteID, domain.PasuNoticeCreatedEvent) != 0 {
+		t.Fatal("a deleted notice's active creation event still bypassed current ownership")
+	}
 	peer := d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
 		"title": "Synthetic revoked role notice", "assignee_id": d.attyID,
 	})
