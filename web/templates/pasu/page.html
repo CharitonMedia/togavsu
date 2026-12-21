@@ -119,6 +119,7 @@
 {{if .CanChange}}
 <details class="pasu-new"><summary>New task</summary>
   <form class="pasu-filter" method="post" action="/pasu/actions/create">{{template "pasu-form-base" .}}
+    <input type="hidden" name="idempotency_key" value="{{.CreateKey}}">
     <label>Task name <input name="title" maxlength="250" required></label>
     <label for="pasu-new-matter">Link to matter</label>
     <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup?pickable=true"><select id="pasu-new-matter" name="task_matter_id"><option value="">General office</option>
@@ -176,10 +177,10 @@
 {{range .Receipts}}
 <article class="pasu-card pasu-receipt" data-inbox-id="{{.ID}}" data-task-id="{{.Card.ID}}">
   <h3>{{.Card.Title}}</h3>
-  <p>From {{.Sender}} · {{if .AcceptedAt}}<strong>Accepted</strong>{{else}}<strong>Awaiting acceptance</strong>{{end}}</p>
+  <p>From {{.Sender}} · {{if .AcceptedAt}}<strong>Accepted</strong>{{else if eq .Card.State "open"}}<strong>Awaiting acceptance</strong>{{else}}<strong>Task closed</strong>{{end}}</p>
   {{if .Card.MatterID}}<p><a href="/practice/matters/{{.Card.MatterID}}">{{.Card.MatterName}}</a></p>{{end}}
   {{if $v.CanChange}}
-    {{if not .AcceptedAt}}<form class="pasu-card-action" method="post" action="/pasu/actions/accept">
+    {{if and (not .AcceptedAt) (eq .Card.State "open")}}<form class="pasu-card-action" method="post" action="/pasu/actions/accept">
       {{template "pasu-form-base" $v}}<input type="hidden" name="inbox_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Card.Version}}">
       <button type="submit">Accept handoff</button>
     </form>{{end}}

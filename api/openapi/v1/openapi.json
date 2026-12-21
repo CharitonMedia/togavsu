@@ -98971,7 +98971,7 @@
           "tabs",
           "panels"
         ],
-        "description": "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 and w 8 for the main column, x 8 and w 4 for the side column, y its order, h 1. Module panels are named module.<module>.<item>."
+        "description": "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 for the main column and x 8 for the side, y its order, and default dimensions w 8 or 4 and h 1. Pasu panel width can shrink within its column and height ranges from 1 to 24. Pasu board filters may save state, priority, lane, assignment (firm board only), canonical column order and display labels. These are preferences, not record permissions. Module panels are named module.<module>.<item>."
       },
       "RoleLayout": {
         "type": "object",

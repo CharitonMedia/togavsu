@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
@@ -111,6 +112,45 @@ func (u *UI) pasuNotice(ctx context.Context, notice pasutasks.Notice) error {
 	return err
 }
 
+// pasuNoticeVisible is the shared notification consumer guard. Ownership alone
+// does not expose record IDs to former staff, unrelated scopes or module callers.
+func (a *App) pasuNoticeVisible(ctx context.Context, p domain.Principal, link string) (bool, error) {
+	if pasutasks.RequireStaff(p) != nil {
+		return false, nil
+	}
+	on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
+	if err != nil || !on {
+		return false, nil
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.IsAbs() || u.Host != "" || u.Path != pasuPath {
+		return false, nil
+	}
+	sel := readPasuSelection(u.Query())
+	switch {
+	case sel.Tab == pasuMy && sel.Member == "" && sel.Task != "" && sel.Receipt == "":
+		item, err := a.PasuTasks.Get(ctx, p, domain.ID(sel.Task))
+		return visiblePasuNotice(err, item.AssigneeID != nil && *item.AssigneeID == p.UserID)
+	case sel.Tab == pasuInbox && sel.Member == "" && sel.Receipt != "" && sel.Task == "":
+		_, err := a.PasuTasks.OwnInboxItem(ctx, p, domain.ID(sel.Receipt))
+		return visiblePasuNotice(err, true)
+	default:
+		return false, nil
+	}
+}
+
+func visiblePasuNotice(err error, owned bool) (bool, error) {
+	if err != nil {
+		switch status(err) {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+			return false, nil
+		default:
+			return false, err
+		}
+	}
+	return owned, nil
+}
+
 type pasuSelection struct {
 	UseFilters                                                bool
 	Tab                                                       string
@@ -188,18 +228,18 @@ type pasuCell struct {
 	Controls pagelayout.Controls
 }
 type pasuWorkspace struct {
-	Selection                                pasuSelection
-	Layout                                   pagelayout.Arrangement
-	Tabs                                     []pasuTabLink
-	Staff                                    []practice.StaffChoice
-	Members                                  []pasuOption
-	Matters                                  []pasuOption
-	Main, Side                               []pasuCell
-	Columns                                  []pasuColumn
-	Receipts                                 []pasuReceipt
-	Options                                  []pasuOption
-	CSRF, Back, Next, MemberName, MatterName string
-	Inspecting, Admin, CanChange, Focused    bool
+	Selection                                           pasuSelection
+	Layout                                              pagelayout.Arrangement
+	Tabs                                                []pasuTabLink
+	Staff                                               []practice.StaffChoice
+	Members                                             []pasuOption
+	Matters                                             []pasuOption
+	Main, Side                                          []pasuCell
+	Columns                                             []pasuColumn
+	Receipts                                            []pasuReceipt
+	Options                                             []pasuOption
+	CSRF, Back, Next, MemberName, MatterName, CreateKey string
+	Inspecting, Admin, CanChange, Focused               bool
 }
 
 func (v pasuWorkspace) Cell(p pagelayout.Placed, n int, col []pagelayout.Placed) pasuCell {
@@ -258,6 +298,7 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 	v := pasuWorkspace{Selection: sel, CSRF: csrfOf(r), Back: sel.path(), Admin: p.HasRole(domain.RoleAdmin),
 		Inspecting: sel.Member != "" && sel.Member != string(p.UserID), Options: pasuBoardOptions()}
 	v.CanChange = !v.Inspecting && sw.Boards
+	v.CreateKey = pageKey()
 	v.Focused = sel.Task != "" || sel.Receipt != ""
 	if v.Focused && (sel.Member != "" ||
 		!(sel.Tab == pasuMy && sel.Task != "" && sel.Receipt == "" ||
@@ -272,14 +313,27 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Tabs = append(v.Tabs, pasuTabLink{tab.Title, link.path(), tab.ID == sel.Tab})
 	}
-	var err error
-	v.Layout, err = u.dashH.Arrange(r, p, page, v.Back)
-	if err != nil {
-		pasuError(w, r, err)
-		return
-	}
 	if v.Inspecting {
-		v.Layout.Tools, v.Layout.Editing = "", false
+		// Inspection starts from the declared visible panels, not either
+		// person's saved visibility/filters. It never saves an arrangement.
+		v.Layout = pagelayout.Default(page, v.Back)
+		for i := range v.Layout.Panels {
+			panel := &v.Layout.Panels[i]
+			panel.Width, panel.Height = domain.PanelMainW, domain.PanelHeight
+			if panel.Side {
+				panel.Width = domain.PanelSideW
+			}
+		}
+	} else {
+		// Shared preset apply/reset redirects must not retain an old manual
+		// filter or page cursor and mask the newly restored defaults.
+		setupBack := (pasuSelection{Tab: sel.Tab}).path()
+		var err error
+		v.Layout, err = u.dashH.Arrange(r, p, page, setupBack)
+		if err != nil {
+			pasuError(w, r, err)
+			return
+		}
 	}
 	main, side := v.Layout.In(sel.Tab, false, false), v.Layout.In(sel.Tab, true, false)
 	for i, panel := range main {
@@ -465,7 +519,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 	if !v.Layout.Visible(key) {
 		return nil
 	}
-	matters, _, err := u.App.Practice.ListMattersPage(ctx, p, practice.MatterQuery{Status: "open", Max: size})
+	matters, _, err := u.App.Practice.ListMattersPage(ctx, p, practice.MatterQuery{Status: "open", Max: size, Bare: true})
 	if err != nil {
 		return err
 	}
@@ -496,7 +550,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 			break
 		}
 	}
-	if !v.Selection.UseFilters {
+	if !v.Inspecting && !v.Selection.UseFilters {
 		if v.Selection.State == "" {
 			v.Selection.State = prefs["state"]
 		}
@@ -578,9 +632,12 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 	}
 	var notice string
 	var err error
-	if action == "preferences" {
+	switch action {
+	case "preferences":
 		notice, err = u.applyPasuForm(r, p, sel, action)
-	} else {
+	case "create":
+		notice, err = u.createPasuForm(r, p, sel)
+	default:
 		err = audit.WithTx(r.Context(), u.App.Pool, func(ctx context.Context) error {
 			ctx = db.SettingsReadInTx(ctx, u.App.Pool, audit.Tx(ctx, u.App.Pool))
 			if err := pasu.Require(ctx, u.App.Settings, pasu.KanbanInbox); err != nil {
@@ -626,18 +683,39 @@ func optionalPasuID(v string) *domain.ID {
 	return &id
 }
 
+func (u *UI) createPasuForm(r *http.Request, p domain.Principal, sel pasuSelection) (string, error) {
+	f := r.PostForm
+	key, err := domain.ParseID(f.Get("idempotency_key"))
+	if err != nil {
+		return "", domain.Invalid("idempotency_key", "Refresh the page before creating a task.")
+	}
+	assignee := optionalPasuID(f.Get("assignee_id"))
+	if sel.Tab == pasuMy && assignee == nil {
+		assignee = &p.UserID
+	}
+	draft := pasutasks.Draft{Title: f.Get("title"), MatterID: optionalPasuID(f.Get("task_matter_id")),
+		AssigneeID: assignee, Lane: f.Get("new_lane"), Priority: f.Get("new_priority"), DueOn: f.Get("due_on")}
+	body, err := json.Marshal(draft)
+	if err != nil {
+		return "", err
+	}
+	a := u.App
+	_, _, err = a.idempotentTx(r.Context(), p, "createPasuTaskForm", string(key), body, func(ctx context.Context) (idemResult, error) {
+		ctx = db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool))
+		if err := pasu.Require(ctx, a.Settings, pasu.KanbanInbox); err != nil {
+			return idemResult{}, err
+		}
+		_, err := a.PasuTasks.Create(ctx, p, draft)
+		// The form's receipt contains no record data to disclose on replay.
+		return idemResult{Status: http.StatusSeeOther, Body: struct{}{}}, err
+	})
+	return "Task created.", err
+}
+
 func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelection, action string) (string, error) {
 	svc, ctx, f := u.App.PasuTasks, r.Context(), r.PostForm
 	task, inbox, recipient := domain.ID(f.Get("task_id")), domain.ID(f.Get("inbox_id")), domain.ID(f.Get("recipient_id"))
 	switch action {
-	case "create":
-		assignee := optionalPasuID(f.Get("assignee_id"))
-		if sel.Tab == pasuMy && assignee == nil {
-			assignee = &p.UserID
-		}
-		_, err := svc.Create(ctx, p, pasutasks.Draft{Title: f.Get("title"), MatterID: optionalPasuID(f.Get("task_matter_id")),
-			AssigneeID: assignee, Lane: f.Get("new_lane"), Priority: f.Get("new_priority"), DueOn: f.Get("due_on")})
-		return "Task created.", err
 	case "move", "assign", "accept":
 		version, err := strconv.ParseInt(f.Get("version"), 10, 64)
 		if err != nil {

@@ -261,15 +261,24 @@ func TestPGPasuWorkspaceHandoffLayoutAndNotifications(t *testing.T) {
 	if roleID != string(dashboard.RoleOptionID) {
 		t.Fatalf("Pasu role default was not offered as a reset: %v", options)
 	}
-	d.staff.must(http.StatusSeeOther, "POST", "/pages/pasu/reset", url.Values{"layout_id": {roleID}, "back": {firmView}})
+	manual := d.staff.must(http.StatusOK, "GET", firmView+"&filters=1&priority=high&edit=1", nil).body
+	if strings.Contains(manual, "name=\"back\" value=\"/pasu?filters=1") {
+		t.Fatal("native layout controls carry transient task filters")
+	}
+	reset := d.staff.must(http.StatusSeeOther, "POST", "/pages/pasu/reset", url.Values{"layout_id": {roleID}, "back": {firmView}})
+	d.staff.must(http.StatusOK, "GET", reset.loc, nil)
 	assertWorking(d.staff, roleDefault)
 	filteredCards(d.staff, false, true, "Role triage")
 	assertWorking(peer, peerDefault)
 	filteredCards(peer, true, false, "Peer only")
 
 	// Inspect a real subject, but never write or inherit their preferences.
-	assertBoard(d.admin, firmView+"&member="+d.staffID, true)
 	assertWorking(d.admin, adminBefore)
+	d.admin.must(http.StatusOK, "POST", "/api/v1/me/layout/panels/firm-board/hide?page=pasu", nil)
+	hiddenAdmin := working(d.admin)
+	assertBoard(d.admin, firmView, false)
+	assertBoard(d.admin, firmView+"&member="+d.staffID, true)
+	assertWorking(d.admin, hiddenAdmin)
 	assertWorking(d.staff, roleDefault)
 	assertWorking(peer, peerDefault)
 	d.staff.must(http.StatusOK, "POST", layoutAction(compactID, "apply"), nil)

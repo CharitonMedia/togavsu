@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 )
 
@@ -95,5 +96,76 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	got := d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+assigned, nil).json
 	if got["assignee_id"] != d.staffID || num(t, got, "version") != 2 {
 		t.Fatalf("forwarding changed the task: %v", got)
+	}
+}
+
+func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	owner := str(t, d.admin.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
+	key, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := url.Values{"title": {"Synthetic double click"}, "assignee_id": {owner}, "idempotency_key": {string(key)}}
+	boardForm(t, d.staff, "create", "firm", payload)
+	boardForm(t, d.staff, "create", "firm", payload)
+	reused := url.Values{"view": {"firm"}, "title": {"Different title"}, "idempotency_key": {string(key)}}
+	d.staff.must(http.StatusConflict, "POST", "/pasu/actions/create", reused)
+	rows := items(t, d.staff.must(http.StatusOK, "GET", pasuTaskPath, nil))
+	if len(rows) != 1 {
+		t.Fatalf("native create retry generated %d canonical tasks", len(rows))
+	}
+	task := str(t, rows[0], "id")
+	sent := d.staff.must(http.StatusCreated, "POST", pasuInboxPath, map[string]any{
+		"task_id": task, "recipient_id": owner, "request_key": "synthetic-notification-scope",
+	})
+	receipt := str(t, sent.json, "id")
+	var noteID string
+	if err := d.app.Pool.QueryRow("SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2", owner, "%"+receipt+"%").Scan(&noteID); err != nil {
+		t.Fatal(err)
+	}
+	readOnly := d.token(map[string]any{"name": "Synthetic notifications only", "scopes": []string{"notifications:read", "notifications:write"}})
+	taskRead := d.token(map[string]any{"name": "Synthetic task notice", "scopes": []string{"notifications:read", "pasu_tasks:read"}})
+	inboxRead := d.token(map[string]any{"name": "Synthetic inbox notice", "scopes": []string{"notifications:read", "pasu_inbox:read"}})
+	check := func(c *client, seesTask, seesReceipt bool) {
+		t.Helper()
+		got := c.must(http.StatusOK, "GET", "/api/v1/notifications?read=false", nil).body
+		if strings.Contains(got, task) != seesTask || strings.Contains(got, receipt) != seesReceipt {
+			t.Fatal("Pasu notification did not respect the caller's current task/inbox scope")
+		}
+	}
+	check(d.admin, true, true)
+	check(readOnly, false, false)
+	check(taskRead, true, false)
+	check(inboxRead, false, true)
+	readOnly.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+noteID, nil)
+	readOnly.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+noteID+"/read", nil)
+	readOnly.must(http.StatusNotFound, "DELETE", "/api/v1/notifications/"+noteID, nil)
+	d.admin.must(http.StatusBadRequest, "POST", "/api/v1/notifications", map[string]any{
+		"user_id": owner, "kind": domain.PasuTaskNoticeKind, "title": "Synthetic false notice",
+		"link": "/pasu?view=inbox&focus_receipt=" + receipt,
+	})
+	readOnly.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
+	check(d.admin, true, true)
+
+	// Closed tasks stay inspectable, but a historical receipt cannot be accepted or delegated.
+	d.staff.must(http.StatusOK, "PATCH", pasuTaskPath+"/"+task, map[string]any{"version": 1, "state": "done"})
+	page := d.admin.must(http.StatusOK, "GET", "/pasu?view=inbox&focus_receipt="+receipt, nil).body
+	if !strings.Contains(page, "Task closed") || strings.Contains(page, "/pasu/actions/accept") ||
+		strings.Contains(page, "/pasu/actions/delegate") {
+		t.Fatal("closed receipt still offered an unavailable action")
+	}
+	peer := d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "Synthetic revoked role notice", "assignee_id": d.attyID,
+	})
+	assigned := str(t, peer.json, "id")
+	inbox := func() resp { return d.atty.do("GET", "/api/v1/notifications", nil) }
+	if got := inbox(); got.code != http.StatusOK || !strings.Contains(got.body, assigned) {
+		t.Fatal("staff recipient did not receive their initial assignment")
+	}
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+d.attyID, map[string]any{"roles": []string{"accountant"}})
+	if got := inbox(); (got.code != http.StatusOK && got.code != http.StatusUnauthorized && got.code != http.StatusForbidden) ||
+		strings.Contains(got.body, assigned) {
+		t.Fatal("historical Pasu metadata remained available after staff role revocation")
 	}
 }

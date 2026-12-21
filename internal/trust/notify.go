@@ -3,6 +3,7 @@ package trust
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -249,6 +250,18 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal) ([
 	r := &readable{s: s, who: who, seen: map[domain.ID]bool{}}
 	var out []Notification
 	for _, n := range all {
+		if n.Kind == domain.PasuTaskNoticeKind {
+			if s.PasuNoticeVisible == nil {
+				continue
+			}
+			ok, err := s.PasuNoticeVisible(ctx, who, n.Link)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+		}
 		if !n.matterID.IsZero() {
 			ok, err := r.ok(ctx, n.matterID)
 			if err != nil {
@@ -290,8 +303,28 @@ func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (int, e
 	if who.UserID.IsZero() {
 		return 0, domain.Unauthenticated("sign in is required")
 	}
+	// Preserve existing non-Pasu behavior. Private Pasu notices count and change
+	// only if the caller could open them under current Pasu permissions.
+	pasuIDs := []domain.ID{}
+	if s.PasuNoticeVisible != nil {
+		visible, err := s.ownNotifications(ctx, who)
+		if err != nil {
+			return 0, err
+		}
+		for _, n := range visible {
+			if n.Kind == domain.PasuTaskNoticeKind && n.ReadAt == nil {
+				pasuIDs = append(pasuIDs, n.ID)
+			}
+		}
+	}
+	ids, err := json.Marshal(pasuIDs)
+	if err != nil {
+		return 0, err
+	}
 	now := micro(s.now())
-	res, err := s.db.ExecContext(ctx, `UPDATE notifications SET read_at = $1, updated_at = $1 WHERE user_id = $2 AND read_at = 0`, now, string(who.UserID))
+	res, err := s.db.ExecContext(ctx, `UPDATE notifications SET read_at = $1, updated_at = $1
+		WHERE user_id = $2 AND read_at = 0 AND (kind <> $3 OR id::text IN (SELECT jsonb_array_elements_text($4::jsonb)))`,
+		now, string(who.UserID), domain.PasuTaskNoticeKind, string(ids))
 	if err != nil {
 		return 0, err
 	}
@@ -540,6 +573,10 @@ func (s *Service) DeleteNotification(ctx context.Context, who domain.Principal, 
 		if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM notifications WHERE id = $1 AND user_id = $2`, string(n.ID), string(who.UserID)); err != nil {
 			return err
 		}
+		if n.Kind == domain.PasuTaskNoticeKind {
+			// Generic audit readers must not infer handoff or assignment activity.
+			return s.record(ctx, who, "notification", n.ID, "removed", "", "true", "notification.deleted")
+		}
 		return s.record(ctx, who, "notification", n.ID, "title", n.Title, "", "notification.deleted")
 	})
 	return err
@@ -554,6 +591,9 @@ func (s *Service) SendNotification(ctx context.Context, who domain.Principal, us
 		return Notification{}, domain.Forbidden("only a module or an admin sends notifications")
 	}
 	kind, title, link = strings.TrimSpace(kind), strings.TrimSpace(title), strings.TrimSpace(link)
+	if kind == domain.PasuTaskNoticeKind {
+		return Notification{}, domain.Invalid("kind", "This kind is reserved for native Pasu notices.")
+	}
 	// The request body is already size-bounded; these are shape rules, not limits.
 	switch {
 	case kind == "" || strings.ContainsAny(kind, " \r\n"):

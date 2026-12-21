@@ -36,7 +36,10 @@ reissued on request replay, a no-op assignment, or a failed write. Viewing Inbox
 does not acknowledge a task; accepting does. Opening its notice acknowledges only
 the notice through the shell's existing notification controls. Its deep link
 opens only the currently accessible assigned task or addressed receipt, even
-when the item falls outside the active layout or filters.
+when the item falls outside the active layout or filters. Listing, counting,
+opening and acknowledging notices revalidate recipient authority, the board
+switch and the current task or inbox scope. Native creation uses the shared
+idempotency store; repeat submissions do not create another task or notice.
 
 The layout engine keeps independent working setups, named presets, user and role
 defaults, panel order/dimensions, bounded presentation filters, and column names
