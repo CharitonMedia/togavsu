@@ -75,8 +75,27 @@ func TestPGPasuTaskViewsAndMCP(t *testing.T) {
 	}
 	// Arbitrary working Markdown and bare IDs are not inputs to the task API.
 	d.staff.must(http.StatusBadRequest, "PATCH", path, map[string]any{"version": 3, "run_id": task, "markdown": "state: open"})
+	var competing [2]resp
+	var wg sync.WaitGroup
+	for i, title := range []string{"Synthetic edit A", "Synthetic edit B"} {
+		wg.Go(func() {
+			competing[i] = d.staff.do("PATCH", path, map[string]any{"version": 3, "title": title})
+		})
+	}
+	wg.Wait()
+	if !((competing[0].code == http.StatusOK && competing[1].code == http.StatusConflict) ||
+		(competing[1].code == http.StatusOK && competing[0].code == http.StatusConflict)) {
+		t.Fatalf("concurrent edits did not serialize to one commit: %d/%d", competing[0].code, competing[1].code)
+	}
+	next := d.staff.must(http.StatusOK, "GET", pasuTaskPath+"?limit=1", nil)
+	cursor := str(t, next.json, "page", "next_cursor")
+	remainder := items(t, d.staff.must(http.StatusOK, "GET", pasuTaskPath+"?limit=1&cursor="+cursor, nil))
+	first := items(t, next)
+	if len(first) != 1 || len(remainder) != 1 || first[0]["id"] == remainder[0]["id"] {
+		t.Fatalf("paging duplicated or dropped a task: %v %v", first, remainder)
+	}
 	d.restart()
-	if got := d.staff.must(http.StatusOK, "GET", path, nil); got.json["state"] != "done" || got.json["assignee_id"] != d.attyID {
+	if got := d.staff.must(http.StatusOK, "GET", path, nil); got.json["state"] != "done" || got.json["assignee_id"] != d.attyID || num(t, got.json, "version") != 4 {
 		t.Fatalf("task did not survive restart: %v", got.json)
 	}
 }
@@ -166,7 +185,7 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	matter, _ := d.matter("Synthetic first matter", "", nil)
 	other, _ := d.matter("Synthetic second matter", "", nil)
-	file := d.upload(d.atty, matter, "reference.txt", "text/plain", []byte("synthetic reference"), nil)
+	file := d.upload(d.atty, matter, "reference.txt", "text/plain", []byte("# Synthetic working note\nstate: waived"), nil)
 	fileID, ver := str(t, file, "id"), str(t, file, "current_version_id")
 	task := str(t, d.atty.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic artifact task", "matter_id": matter}).json, "id")
 	wrong := str(t, d.atty.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic wrong matter", "matter_id": other}).json, "id")
@@ -179,7 +198,7 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 	}
 	d.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+fileID, map[string]any{"attorney_only": true})
 	d.staff.must(http.StatusNotFound, "POST", path+"/artifact", map[string]any{"version": 2, "artifact": body["artifact"]})
-	if got := d.atty.must(http.StatusOK, "GET", path, nil); !strings.Contains(got.body, ver) {
+	if got := d.atty.must(http.StatusOK, "GET", path, nil); !strings.Contains(got.body, ver) || got.json["state"] != "open" {
 		t.Fatalf("missing immutable version pin: %s", got.body)
 	}
 	if got := d.staff.must(http.StatusOK, "GET", path, nil); strings.Contains(got.body, ver) || strings.Contains(got.body, fileID) {
