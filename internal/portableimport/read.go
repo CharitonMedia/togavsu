@@ -117,7 +117,7 @@ type decoded struct {
 	planProcessor              string
 	paymentStatus              string
 	postedOccurrence           bool
-	duplicateOccurrencePayment bool
+	duplicatePlanPayment       bool
 	paymentDestination         string
 	paymentMethod              string
 	refundStatus               string
@@ -300,7 +300,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	parsed.requireOperatingPlanInvoices()
 	parsed.requireOriginalMatchGroups()
 	parsed.markDuplicateSignoffEvents()
-	parsed.markDuplicateOccurrencePayments()
+	parsed.markDuplicatePlanPayments()
 	parsed.markExcessRefundTotals()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
@@ -561,10 +561,10 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 	}
 }
 
-func (p *parsedArchive) markDuplicateOccurrencePayments() {
+func (p *parsedArchive) markDuplicatePlanPayments() {
 	firstByPayment := make(map[string]*decoded)
 	for _, row := range p.held {
-		if row.entity != "payment_plan_occurrences" || !row.postedOccurrence {
+		if row.entity != "payment_plans" && (row.entity != "payment_plan_occurrences" || !row.postedOccurrence) {
 			continue
 		}
 		for _, dep := range row.deps {
@@ -572,7 +572,7 @@ func (p *parsedArchive) markDuplicateOccurrencePayments() {
 				continue
 			}
 			if first := firstByPayment[dep.id]; first != nil {
-				first.duplicateOccurrencePayment, row.duplicateOccurrencePayment = true, true
+				first.duplicatePlanPayment, row.duplicatePlanPayment = true, true
 			} else {
 				firstByPayment[dep.id] = row
 			}
@@ -1993,12 +1993,17 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 	}
 	if row.entity == "payment_refunds" && row.refundStatus == "completed" &&
 		row.trustEntryID == "" && !row.trustEntryWithheld {
-		key := recordKey("payments", row.paymentID)
-		payment := open[key]
+		payment := knownDependency("payments", row.paymentID, open, held)
 		if payment == nil {
-			payment = held[key]
+			return false
 		}
-		return payment != nil && payment.paymentDestination == "trust"
+		if payment.paymentDestination == "trust" {
+			return true
+		}
+		if payment.paymentDestination == "" {
+			entry := knownDependency("trust_ledger", payment.trustEntryID, open, held)
+			return entry != nil && entry.trustKind == "deposit"
+		}
 	}
 	return false
 }
@@ -2182,7 +2187,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		// A completed charge can be reversed later without erasing the history
 		// that the installment was paid. A withheld plan cannot hide a known failure.
-		if row.duplicateOccurrencePayment || (row.postedOccurrence && invalidPlanPaymentEvidence(target)) {
+		if row.duplicatePlanPayment || (row.postedOccurrence && invalidPlanPaymentEvidence(target)) {
 			return true
 		}
 		if plan == nil {
@@ -2202,6 +2207,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			(row.entity == "payment_plan_occurrences" && paymentNamesAnotherPlan(target, plan.sourceID))
 	}
 	if row.entity == "payment_plans" {
+		if row.duplicatePlanPayment {
+			return true
+		}
 		for _, dep := range row.deps {
 			if dep.entity != "payments" {
 				continue
@@ -2562,7 +2570,8 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 				return "reconciliation_mismatch", "an operating payment can reference only its trust transfer"
 			}
 		}
-		if entry != nil && row.paymentMethod == "internal_transfer" && posted {
+		if entry != nil && posted && (row.paymentMethod == "internal_transfer" ||
+			entry.trustKind == "transfer" || entry.trustKind == "transfer_to_operating") {
 			if entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating" {
 				return "reconciliation_mismatch", "internal transfer does not reference a trust transfer"
 			}

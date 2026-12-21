@@ -2621,9 +2621,29 @@ func TestPlanRejectsUnattributedAndReusedPayments(t *testing.T) {
 	if invalidRequiredRelationship(plan, archive.open, archive.held) {
 		t.Fatal("down payment with matching matter was rejected")
 	}
-	archive.markDuplicateOccurrencePayments()
+	archive.markDuplicatePlanPayments()
 	if !invalidRequiredRelationship(first, archive.open, archive.held) || !invalidRequiredRelationship(second, archive.open, archive.held) {
 		t.Fatal("two installments were allowed to reuse one payment")
+	}
+	if !invalidRequiredRelationship(plan, archive.open, archive.held) {
+		t.Fatal("a down payment was allowed to reuse an installment payment")
+	}
+}
+
+func TestTrustEvidenceWhenPaymentFieldsAreOmitted(t *testing.T) {
+	payment := &decoded{entity: "payments", paymentStatus: "completed", trustEntryID: "deposit"}
+	refund := &decoded{entity: "payment_refunds", refundStatus: "completed", paymentID: "payment"}
+	open := map[string]*decoded{
+		recordKey("payments", "payment"):      payment,
+		recordKey("trust_ledger", "deposit"):  {trustKind: "deposit"},
+		recordKey("trust_ledger", "transfer"): {trustKind: "transfer", amount: "-100", currency: "USD"},
+	}
+	if !absentRequiredRecord(refund, open, nil) {
+		t.Fatal("completed refund of a known trust deposit accepted without a trust entry")
+	}
+	operating := &decoded{entity: "payments", paymentStatus: "completed", paymentDestination: "operating", trustEntryID: "transfer", amount: "50", currency: "USD"}
+	if code, _ := paymentReason(context.Background(), operating, open, nil, paymentAllocations{}); code != "reconciliation_mismatch" {
+		t.Fatal("trust transfer amount mismatch passed when the method was omitted")
 	}
 }
 
