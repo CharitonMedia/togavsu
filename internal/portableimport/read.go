@@ -1991,6 +1991,13 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 			return true
 		}
 	}
+	if row.entity == "payments" && row.invoiceID == "" && !row.invoiceWithheld &&
+		(row.paymentStatus == "completed" || row.paymentStatus == "reversed") {
+		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
+		if entry != nil && (entry.trustKind == "transfer" || entry.trustKind == "transfer_to_operating") {
+			return true
+		}
+	}
 	if row.entity == "payment_refunds" && row.refundStatus == "completed" &&
 		row.trustEntryID == "" && !row.trustEntryWithheld {
 		payment := knownDependency("payments", row.paymentID, open, held)
@@ -2399,7 +2406,12 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				return true
 			}
 			if slices.ContainsFunc(rendition.deps, func(parent depRef) bool {
-				return parent.entity == "file_versions" && conflictingKnownIDs(row.currentVersion, parent.id)
+				if parent.entity != "file_versions" {
+					return false
+				}
+				parentVersion := knownDependency(parent.entity, parent.id, open, held)
+				return conflictingKnownIDs(row.currentVersion, parent.id) ||
+					(parentVersion != nil && conflictingKnownIDs(row.fileID, parentVersion.fileID))
 			}) {
 				return true
 			}
@@ -2594,7 +2606,9 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "trust deposit does not match the payment"
 		}
 	}
-	if row.paymentDestination == "trust" && (row.invoiceID != "" || row.invoiceWithheld ||
+	trustReceipt := row.paymentDestination == "trust" ||
+		(row.paymentDestination == "" && entry != nil && entry.trustKind == "deposit")
+	if trustReceipt && (row.invoiceID != "" || row.invoiceWithheld ||
 		len(openAllocs) != 0 || len(heldAllocs) != 0) {
 		return "reconciliation_mismatch", "trust deposits do not pay invoices directly"
 	}

@@ -2647,6 +2647,42 @@ func TestTrustEvidenceWhenPaymentFieldsAreOmitted(t *testing.T) {
 	}
 }
 
+func TestInferredTrustTransferAndDepositInvoiceRules(t *testing.T) {
+	open := map[string]*decoded{
+		recordKey("trust_ledger", "transfer"): {trustKind: "transfer", amount: "-100", currency: "USD"},
+		recordKey("trust_ledger", "deposit"):  {trustKind: "deposit", amount: "100", currency: "USD"},
+		recordKey("invoices", "invoice"):      {currency: "USD", matterID: "matter"},
+	}
+	transfer := &decoded{entity: "payments", paymentStatus: "completed", paymentDestination: "operating", trustEntryID: "transfer", partial: true}
+	if !absentRequiredRecord(transfer, open, nil) {
+		t.Fatal("known trust transfer accepted without an invoice")
+	}
+	transfer.invoiceWithheld = true
+	if absentRequiredRecord(transfer, open, nil) {
+		t.Fatal("explicit invoice withholding was ignored")
+	}
+	receipt := &decoded{entity: "payments", paymentStatus: "completed", trustEntryID: "deposit", invoiceID: "invoice", matterID: "matter", amount: "100", currency: "USD"}
+	if code, _ := paymentReason(context.Background(), receipt, open, nil, paymentAllocations{}); code != "reconciliation_mismatch" {
+		t.Fatal("known trust deposit accepted as a direct invoice payment")
+	}
+}
+
+func TestDocTenderChecksRenditionFileWhenVersionIsWithheld(t *testing.T) {
+	result := &decoded{entity: "doc_tender_results", fileID: "file-a", deps: []depRef{{"file_renditions", "rendition"}}}
+	version := &decoded{fileID: "file-b"}
+	held := map[string]*decoded{
+		recordKey("file_renditions", "rendition"): {deps: []depRef{{"file_versions", "version"}}},
+		recordKey("file_versions", "version"):     version,
+	}
+	if !invalidRequiredRelationship(result, nil, held) {
+		t.Fatal("rendition belonged to another file")
+	}
+	version.fileID = "file-a"
+	if invalidRequiredRelationship(result, nil, held) {
+		t.Fatal("rendition of the known file was rejected")
+	}
+}
+
 func TestOperatingPlanAllocationRequiresSelectedInvoice(t *testing.T) {
 	allocation := &decoded{entity: "payment_allocations", paymentID: "payment", invoiceID: "other"}
 	archive := parsedArchive{completeness: "complete",
