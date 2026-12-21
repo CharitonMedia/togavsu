@@ -695,8 +695,14 @@ func (p *parsedArchive) markExcessRefundTotals() {
 	}
 	reported := make(map[*decoded]bool)
 	for _, row := range p.held {
-		if row.entity != "payment_refunds" || row.refundStatus != "completed" || row.amount == "" {
+		if row.entity != "payment_refunds" || row.refundStatus != "completed" {
 			continue
+		}
+		amount, ok := new(big.Int).SetString(row.amount, decimalBase())
+		validAmount := ok && amount.Sign() > int(0)
+		if !validAmount {
+			p.addFinding(Finding{Code: "invalid_refund_amount", Entity: row.entity, SourceID: row.sourceID})
+			row.excessRefundTotal = true
 		}
 		payment := knownDependency("payments", row.paymentID, p.open, p.held)
 		if payment == nil || conflictingKnownIDs(row.currency, payment.currency) {
@@ -712,12 +718,7 @@ func (p *parsedArchive) markExcessRefundTotals() {
 				}
 			}
 		}
-		if payment.partial || payment.amount == "" {
-			continue
-		}
-		amount, ok := new(big.Int).SetString(row.amount, decimalBase())
-		if !ok || amount.Sign() <= int(0) {
-			row.excessRefundTotal = true
+		if !validAmount || payment.partial || payment.amount == "" {
 			continue
 		}
 		total := totals[row.paymentID]

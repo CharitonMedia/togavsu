@@ -495,7 +495,7 @@ func selectDrafts(drafts []previewDraft) ([][]byte, []RecordRef, []Gap, error) {
 func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 	counts := make(map[string]int, len(drafts))
 	for _, draft := range drafts {
-		if strings.TrimSpace(draft.ref.SourceID) == "" {
+		if !stageableSourceID(draft.ref.Area, draft.ref.SourceID) {
 			continue
 		}
 		counts[draft.id]++
@@ -504,11 +504,8 @@ func selectMatters(drafts []matterDraft) ([][]byte, []RecordRef, []Gap, error) {
 	kept := make([]matterDraft, 0, len(drafts))
 	var accepted, idBytes int
 	for _, draft := range drafts {
-		if strings.TrimSpace(draft.ref.SourceID) == "" {
+		if !stageableSourceID(draft.ref.Area, draft.ref.SourceID) {
 			gaps = append(gaps, draft.gaps...)
-			if !hasGapCode(draft.gaps, gapUnusable) {
-				gaps = append(gaps, Gap{Code: gapUnusable, Area: draft.ref.Area, Row: draft.ref.Row, SourceID: draft.ref.SourceID})
-			}
 			continue
 		}
 		if counts[draft.id] > one {

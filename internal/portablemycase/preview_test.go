@@ -517,6 +517,22 @@ func TestPreviewCasesExportHoldsAmbiguousAttorneyHeaders(t *testing.T) {
 	}
 }
 
+func TestBackupPreviewReportsOversizedCaseIDAlongsideValidContact(t *testing.T) {
+	name := "Ada"
+	oversized := strings.Repeat("x", maxPreviewID+1)
+	archive, report, err := BuildPreview(context.Background(), Result{
+		Completeness: completenessPartial,
+		Contacts:     []Contact{{SourceID: "MC-1", GivenName: &name, Row: 2}},
+		Matters:      []Matter{{SourceID: oversized, Row: 3}},
+	}, previewMeta())
+	if err != nil || len(archive) == 0 {
+		t.Fatalf("invalid case ID prevented staging: %v", err)
+	}
+	if len(report.Records) != 1 || report.Records[0].CanonicalID != "contacts:MC-1" || !hasGap(report, gapMalformed, oversized) {
+		t.Fatalf("expected a staged contact and a case ID anomaly: %+v", report)
+	}
+}
+
 func TestBuildPreviewRejectsMatterIDByteLimit(t *testing.T) {
 	sourceLen := maxPreviewID - len(canonicalID(areaMatters, ""))
 	var rows []Matter

@@ -1122,6 +1122,9 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 		case "unavailable_contact_history":
 			item.Problem = "Some contact history could not be read when the archive was exported."
 			item.FollowUp = "Check the source contact history for details that need to be entered manually."
+		case "invalid_refund_amount":
+			item.Problem = "A completed refund lacks a valid amount."
+			item.FollowUp = "Check the refund amount in the source ledger before posting it."
 		case "refund_with_full_reversal":
 			item.Problem = "The source records both a refund and a full reversal for one trust deposit."
 			item.FollowUp = "Compare both transactions with the source ledger before posting either one."

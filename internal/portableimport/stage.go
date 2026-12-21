@@ -422,6 +422,8 @@ func shapeMessage(code string) string {
 		return "file version checksum does not match"
 	case "size_mismatch":
 		return "file version size does not match"
+	case "invalid_refund_amount":
+		return "a completed refund lacks a valid positive amount"
 	case "reconciliation_mismatch":
 		return "financial records do not reconcile"
 	case "unsupported_posting":
