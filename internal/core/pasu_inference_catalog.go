@@ -134,8 +134,14 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 	if err != nil {
 		return nil, err
 	}
-	// Scope checks may have waited. Do not return a projection computed
-	// against a superseded registry or a surface that was switched off.
+	allowed := make([]inference.Key, 0, len(keys))
+	for _, key := range keys {
+		if authorize(ctx, key, class) == nil {
+			allowed = append(allowed, key)
+		}
+	}
+	// After all potentially waiting scope checks, read the current
+	// registry and surface immediately before returning the projection.
 	current, err := store.Current(ctx)
 	if err != nil {
 		return nil, err
@@ -146,12 +152,10 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 	if current.Revision != registry.Revision {
 		return nil, inference.ErrStale
 	}
-	valid := make([]pasuApprovedModel, 0, len(keys))
-	for _, key := range keys {
-		if authorize(ctx, key, class) == nil {
-			if _, _, err := current.Evaluate(key, class, a.now()); err == nil {
-				valid = append(valid, pasuApprovedModel{Key: key, Availability: availability[key]})
-			}
+	valid := make([]pasuApprovedModel, 0, len(allowed))
+	for _, key := range allowed {
+		if _, _, err := current.Evaluate(key, class, a.now()); err == nil {
+			valid = append(valid, pasuApprovedModel{Key: key, Availability: availability[key]})
 		}
 	}
 	return valid, nil
