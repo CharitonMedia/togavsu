@@ -83,13 +83,11 @@ func TestDirectMyCaseImportFilesIntoMatchingMatter(t *testing.T) {
 
 func TestDirectMyCaseImportLinksClientAndExportsMatter(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
-	contact := str(t, d.admin.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{
-		"kind": "person", "given_name": "Avery", "family_name": "Example",
-	}).json, "id")
 	const dataset = "synthetic-mycase-client"
 	entries := [][2]string{
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Example Estate,Probate\n"},
-		{"togavsu-case-clients.csv", "MyCase ID,Togavsu Contact ID\n7001," + contact + "\n"},
+		{"people.csv", "MyCase ID,First Name,Last Name,Case Link IDs,Billing Case Link IDs,Case Link IDs\n901,Avery,Example,,7001,7001\n902,Avery,Example,,,\n"},
+		{"companies.csv", "MyCase ID,Company,Case Link IDs,Billing Case Link IDs\n901,Example Organization,7001,\n"},
 		{"togavsu-case-folders.csv", "MyCase ID,Folder\n7001,Example Estate\n"},
 		{"7001/Letter.txt", "original letter"},
 		{"Example Estate/Letter.txt", "different letter with the same name"},
@@ -104,8 +102,11 @@ func TestDirectMyCaseImportLinksClientAndExportsMatter(t *testing.T) {
 	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.count(`SELECT count(*) FROM core.matter_parties WHERE matter_id = $1 AND contact_id = $2 AND role = 'client'`, matter, contact); got != 1 {
-		t.Fatalf("client relationships = %d, want 1", got)
+	if got := d.count(`SELECT count(*) FROM core.matter_parties WHERE matter_id = $1 AND role = 'client'`, matter); got != 2 {
+		t.Fatalf("client relationships = %d, want 2", got)
+	}
+	if got := d.count(`SELECT count(*) FROM core.mycase_contact_mapping WHERE dataset_id = $1 AND source_id IN ('contacts:901', 'companies:901')`, dataset); got != 2 {
+		t.Fatalf("contact mappings = %d, want one person and one company", got)
 	}
 	response := d.admin.must(http.StatusOK, "GET", "/practice/matters/"+matter+"/files/download.zip", nil)
 	archive, err := zip.NewReader(strings.NewReader(response.body), int64(len(response.body)))

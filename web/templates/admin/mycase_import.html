@@ -20,7 +20,7 @@
 <label for="mycase-zip">MyCase ZIP</label>
 <input id="mycase-zip" name="archive" type="file" accept=".zip" required>
 <p class="hint">Put cases.csv at the ZIP root and documents in folders named by MyCase ID. For folders named by case title, include togavsu-case-folders.csv with the columns MyCase ID and Folder.</p>
-<p class="hint">To link matters to existing clients, include togavsu-case-clients.csv at the ZIP root with the columns MyCase ID and Togavsu Contact ID. Add one row per case and client.</p>
+<p class="hint">Include MyCase’s original people.csv and companies.csv at the ZIP root to bring in their saved case links.</p>
 <button type="submit">Import matters and files</button>
 </form>
 {{template "shell-bottom" .}}{{end}}

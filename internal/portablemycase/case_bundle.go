@@ -18,7 +18,8 @@ import (
 const (
 	caseExportMember    = "cases.csv"
 	caseFoldersMember   = "togavsu-case-folders.csv"
-	caseClientsMember   = "togavsu-case-clients.csv"
+	casePeopleMember    = "people.csv"
+	caseCompaniesMember = "companies.csv"
 	myCaseBundleMembers = 1 << 16
 	maxNativeCaseID     = 1<<8 - 1 // Maximum case ID length in bytes.
 
@@ -69,8 +70,12 @@ type CaseBundle struct {
 	Cases              []CaseRow
 	Documents          []CaseDocument
 	Unmatched          int
-	ClientLinks        map[string][]string
+	ClientLinks        map[string][]CaseClient
 	InvalidClientLinks bool
+}
+
+type CaseClient struct {
+	SourceID, First, Middle, Last, Company string
 }
 
 // ReadCaseBundle reads an export ZIP with optional cases.csv and document
@@ -86,7 +91,7 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 		return CaseBundle{}, errors.New("invalid MyCase ZIP")
 	}
 	seen := make(map[string]bool, len(reader.File))
-	var cases, list, clients []byte
+	var cases, list, people, companies []byte
 	type original struct {
 		name string
 		body []byte
@@ -121,16 +126,19 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 			cases = body
 		case caseFoldersMember:
 			list = body
-		case caseClientsMember:
-			clients = body
+		case casePeopleMember:
+			people = body
+		case caseCompaniesMember:
+			companies = body
 		default:
 			originals = append(originals, original{name, body})
 		}
 	}
 	var bundle CaseBundle
-	if clients != nil {
-		bundle.ClientLinks, bundle.InvalidClientLinks = readCaseClients(ctx, clients)
-	}
+	bundle.ClientLinks = make(map[string][]CaseClient)
+	peopleOK := readCaseClients(ctx, people, false, bundle.ClientLinks)
+	companiesOK := readCaseClients(ctx, companies, true, bundle.ClientLinks)
+	bundle.InvalidClientLinks = !peopleOK || !companiesOK
 	if cases != nil {
 		bundle.Cases, err = readCaseRows(ctx, cases)
 		if err != nil {
@@ -164,32 +172,67 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 	return bundle, nil
 }
 
-// readCaseClients reads explicit client mappings supplied by the operator.
-// A malformed row is reported without interrupting document transfer.
-func readCaseClients(ctx context.Context, body []byte) (map[string][]string, bool) {
+// MyCase exports can repeat Case Link IDs. Read all explicit case IDs from
+// these columns, including billing links. Never match client names.
+func readCaseClients(ctx context.Context, body []byte, companies bool, links map[string][]CaseClient) bool {
+	if body == nil {
+		return true
+	}
 	if err := checkCaseCSVRecords(ctx, body); err != nil || !utf8.Valid(body) {
-		return nil, true
+		return false
 	}
 	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte(utf8BOM))))
 	header, err := reader.Read()
-	if err != nil || !slices.Equal(header, []string{"MyCase ID", "Togavsu Contact ID"}) {
-		return nil, true
+	if err != nil {
+		return false
 	}
-	links := make(map[string][]string)
-	invalid := false
+	id := slices.Index(header, "MyCase ID")
+	if id < 0 || slices.Contains(header[id+1:], "MyCase ID") {
+		return false
+	}
+	var columns []int
+	for i, name := range header {
+		if name == "Case Link IDs" || name == "Billing Case Link IDs" {
+			columns = append(columns, i)
+		}
+	}
+	if len(columns) == 0 {
+		return true
+	}
+	first, middle, last, company := slices.Index(header, "First Name"), slices.Index(header, "Middle Name"), slices.Index(header, "Last Name"), slices.Index(header, "Company")
+	valid := true
 	for {
 		if ctx.Err() != nil {
-			return nil, true
+			return false
 		}
 		row, err := reader.Read()
 		if err == io.EOF {
-			return links, invalid
+			return valid
 		}
-		if err != nil || !validNativeCaseID(row[0]) || !validNativeCaseID(row[1]) {
-			invalid = true
+		if err != nil || !validNativeCaseID(row[id]) {
+			valid = false
 			continue
 		}
-		links[row[0]] = append(links[row[0]], row[1])
+		cell := func(column int) string {
+			if column < 0 {
+				return ""
+			}
+			return strings.TrimSpace(row[column])
+		}
+		client := CaseClient{SourceID: areaContacts + ":" + row[id], First: cell(first), Middle: cell(middle), Last: cell(last)}
+		if companies {
+			client = CaseClient{SourceID: areaCompanies + ":" + row[id], Company: cell(company)}
+		}
+		seen := make(map[string]bool)
+		for _, column := range columns {
+			for token := range strings.SplitSeq(row[column], ",") {
+				caseID := strings.TrimSpace(token)
+				if validNativeCaseID(caseID) && !seen[caseID] {
+					links[caseID] = append(links[caseID], client)
+					seen[caseID] = true
+				}
+			}
+		}
 	}
 }
 

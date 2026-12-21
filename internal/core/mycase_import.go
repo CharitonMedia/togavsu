@@ -143,7 +143,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		}
 	}
 	if bundle.InvalidClientLinks {
-		result.Issues = append(result.Issues, dashboard.MyCaseIssue{Reason: "Some client mappings could not be read. Check togavsu-case-clients.csv."})
+		result.Issues = append(result.Issues, dashboard.MyCaseIssue{Reason: "Some MyCase client links could not be read. Check the people and company exports."})
 	}
 	for _, caseID := range slices.Sorted(maps.Keys(bundle.ClientLinks)) {
 		matter := mappings[caseID]
@@ -151,22 +151,47 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: caseID, Reason: "The client could not be linked because this case has no saved matter mapping."})
 			continue
 		}
-		for _, raw := range bundle.ClientLinks[caseID] {
-			if err := app.linkMyCaseClient(ctx, p, matter, raw); err != nil {
-				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: caseID, Reason: "A client could not be linked. Check the Togavsu contact ID and the matter's clients."})
+		for _, client := range bundle.ClientLinks[caseID] {
+			if err := app.linkMyCaseClient(ctx, p, dataset, matter, client); err != nil {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: caseID, Reason: "A MyCase client could not be linked. Check the case's clients in the import result."})
 			}
 		}
 	}
 	return result, nil
 }
 
-func (app *App) linkMyCaseClient(ctx context.Context, p domain.Principal, matter domain.ID, raw string) error {
-	contact, err := domain.ParseID(raw)
-	if err != nil {
-		return err
-	}
+func (app *App) linkMyCaseClient(ctx context.Context, p domain.Principal, dataset string, matter domain.ID, client portablemycase.CaseClient) error {
 	return app.Store.Transact(ctx, app.Practice, func(ctx context.Context, service *practice.Service) error {
+		db := audit.Conn(ctx, app.Pool)
+		if _, err := db.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, "togavsu.mycase_import/"+dataset); err != nil {
+			return err
+		}
 		if err := app.lockImportAdministrator(ctx, p); err != nil {
+			return err
+		}
+		var contact domain.ID
+		err := db.QueryRowContext(ctx, `SELECT contact_id FROM core.mycase_contact_mapping WHERE dataset_id = $1 AND source_id = $2`, dataset, client.SourceID).Scan(&contact)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = db.QueryRowContext(ctx, `SELECT contact_id FROM core.portable_contact_provenance
+				WHERE source_system = 'mycase' AND dataset_id = $1 AND entity = 'contacts' AND source_id = $2 AND contact_id <> ''`, dataset, client.SourceID).Scan(&contact)
+			if errors.Is(err, sql.ErrNoRows) {
+				input := practice.ContactInput{Kind: practice.KindPerson, GivenName: client.First, MiddleName: client.Middle, FamilyName: client.Last, Source: "mycase"}
+				if strings.HasPrefix(client.SourceID, "companies:") {
+					input.Kind, input.FullName = practice.KindOrganization, client.Company
+				}
+				created, createErr := service.CreateContact(ctx, p, input)
+				if createErr != nil {
+					return createErr
+				}
+				contact, err = created.ID, nil
+			}
+			if err != nil {
+				return err
+			}
+			_, err = db.ExecContext(ctx, `INSERT INTO core.mycase_contact_mapping (dataset_id, source_id, contact_id)
+				VALUES ($1, $2, $3)`, dataset, client.SourceID, contact)
+		}
+		if err != nil {
 			return err
 		}
 		parties, err := service.ListParties(ctx, p, matter)
