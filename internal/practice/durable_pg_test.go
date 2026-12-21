@@ -587,6 +587,10 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 	if err := store.InsertEmail(ctx, email); err != nil {
 		t.Fatal(err)
 	}
+	address := domain.ContactAddress{Meta: domain.Meta{ID: tid(96)}, ContactID: party.ContactID, Line1: "Committed address"}
+	if err := store.InsertAddress(ctx, address); err != nil {
+		t.Fatal(err)
+	}
 	rollback := errors.New("roll back synthetic grant")
 	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
 		if err := store.InsertParty(txCtx, party); err != nil {
@@ -641,8 +645,14 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if _, err := svc.GetMatter(txCtx, client, matter.ID); !isCode(err, domain.CodeNotFound) {
 			t.Fatalf("joined revocation not enforced by GetMatter: %v", err)
 		}
-		recipients := store.ClientEmailRows(matter.ID)
-		if len(recipients) != 1 || len(recipients[0]) != 1 || recipients[0][0].Email != email.Email {
+		changedAddress := address
+		changedAddress.Line1 = "Pending address"
+		if err := store.UpdateAddress(txCtx, changedAddress); err != nil {
+			return err
+		}
+		recipients := store.BillingClients(matter.ID)
+		if len(recipients) != 1 || len(recipients[0].Emails) != 1 || recipients[0].Emails[0].Email != email.Email ||
+			len(recipients[0].Addresses) != 1 || recipients[0].Addresses[0].Line1 != address.Line1 {
 			t.Fatalf("pending party or email escaped the billing recipient snapshot: %+v", recipients)
 		}
 		billingMatter, err := store.Matter(ctx, matter.ID)

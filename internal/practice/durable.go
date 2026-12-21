@@ -153,7 +153,10 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 		return err
 	}
 	// Keep the permission rows from the database before replaying joined writes.
-	committed := &Memory{matters: maps.Clone(m.matters), parties: maps.Clone(m.parties), emails: maps.Clone(m.emails)}
+	committed := &Memory{
+		matters: maps.Clone(m.matters), parties: maps.Clone(m.parties), contacts: maps.Clone(m.contacts),
+		emails: maps.Clone(m.emails), addresses: maps.Clone(m.addresses),
+	}
 	if err := overlayPending(m, pendingWrites, recordSeq); err != nil {
 		return err
 	}
@@ -316,6 +319,19 @@ func (d *Durable) publishClientRows(list []record) {
 			} else {
 				snapshot.matters[id] = rec.body.(domain.Matter)
 			}
+		case "contact":
+			if rec.del {
+				delete(snapshot.contacts, id)
+			} else {
+				snapshot.contacts[id] = rec.body.(domain.Contact)
+			}
+		case "address":
+			if rec.del {
+				delete(snapshot.addresses, id)
+			} else {
+				snapshot.addresses[id] = rec.body.(domain.ContactAddress)
+			}
+			snapshot.idx = nil
 		case "email":
 			if rec.del {
 				delete(snapshot.emails, id)
@@ -334,10 +350,10 @@ func (d *Durable) publishClientRows(list []record) {
 	}
 }
 
-// ClientEmailRows resolves the client parties and their addresses under one
-// committed snapshot lock. Mail must never use pending recipient changes.
-func (d *Durable) ClientEmailRows(matter domain.ID) [][]domain.ContactEmail {
-	return d.committedClient.Load().ClientEmailRows(matter)
+// BillingClients uses one committed view for invoice recipients and bill-to
+// details. Pending changes must never reach an invoice or its recipients.
+func (d *Durable) BillingClients(matter domain.ID) []BillingClient {
+	return d.committedClient.Load().BillingClients(matter)
 }
 
 func appendOnlyRecord(kind string) bool {
@@ -1123,7 +1139,12 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 				return false
 			}
 			accessChanged = slices.ContainsFunc(item.records, func(rec pendingPracticeRecord) bool {
-				return rec.kind == "matter" || rec.kind == "party" || rec.kind == "email"
+				switch rec.kind {
+				case "matter", "party", "email", "contact", "address":
+					return true
+				default:
+					return false
+				}
 			})
 			return true
 		})

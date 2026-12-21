@@ -154,7 +154,7 @@ func TestCustomModuleMustConfirmTheRequestedRecord(t *testing.T) {
 }
 
 func TestCustomModuleMustConfirmSubmittedValues(t *testing.T) {
-	const definition = "a3a04ed2-91de-40aa-8296-4c3f7e067cd8"
+	const definition = "01951592-91de-70aa-8296-4c3f7e067cd8"
 	submitted := []map[string]any{{"definition_id": definition, "key": "phase", "value": "intake"}}
 	for _, tc := range []struct {
 		fields string

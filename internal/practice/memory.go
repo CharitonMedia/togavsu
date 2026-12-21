@@ -245,7 +245,14 @@ func (m *Memory) Emails(contact domain.ID) []domain.ContactEmail {
 	return slices.Collect(maps.Values(m.emails))
 }
 
-func (m *Memory) ClientEmailRows(matter domain.ID) [][]domain.ContactEmail {
+// BillingClient contains the committed contact details used for invoice delivery.
+type BillingClient struct {
+	Name      string
+	Emails    []domain.ContactEmail
+	Addresses []domain.ContactAddress
+}
+
+func (m *Memory) BillingClients(matter domain.ID) []BillingClient {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	index := m.children()
@@ -253,13 +260,17 @@ func (m *Memory) ClientEmailRows(matter domain.ID) [][]domain.ContactEmail {
 	sort.SliceStable(parties, func(i, j int) bool {
 		return parties[i].Primary && !parties[j].Primary
 	})
-	var rows [][]domain.ContactEmail
+	var clients []BillingClient
 	for _, party := range parties {
 		if party.Role == "client" {
-			rows = append(rows, pick(m.emails, index.emails[party.ContactID]))
+			id := party.ContactID
+			clients = append(clients, BillingClient{
+				Name: m.contacts[id].FullName, Emails: pick(m.emails, index.emails[id]),
+				Addresses: pick(m.addresses, index.addresses[id]),
+			})
 		}
 	}
-	return rows
+	return clients
 }
 
 func (m *Memory) InsertPhone(ctx context.Context, row domain.ContactPhone) error {

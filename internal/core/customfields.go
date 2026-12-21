@@ -258,7 +258,16 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	}
 	response := map[string]any{"updated": len(items)}
 	if before == nil && finish != nil {
-		return response, a.Practice.SetRecordsCustomAndComplete(ctx, p, core, response, finish)
+		save := func(items []practice.CustomWrite) error {
+			return a.Practice.SetRecordsCustomAndComplete(ctx, p, items, response, finish)
+		}
+		for _, item := range core {
+			switch item.Target.RecordType {
+			case practice.RecordTimeEntry, practice.RecordExpense:
+				return response, a.Billing.WithCurrentCustomTargets(ctx, p, core, save)
+			}
+		}
+		return response, save(core)
 	}
 	if err := a.Practice.SetRecordsCustomWithForwarding(ctx, p, core, before); err != nil {
 		if moduleWrote {
