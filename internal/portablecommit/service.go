@@ -94,9 +94,10 @@ type Service struct {
 // EvidencePolicy supplies the installation's shared evidence exclusion and
 // checks its audit history while both repository locks are held.
 type EvidencePolicy struct {
-	Lock    func(context.Context, portableapproval.Selection) (peer *portableimport.Repository, unlock func(), err error)
-	Check   func(context.Context, portableapproval.Selection) error
-	OwnsJob func(context.Context, domain.Principal, portableapproval.Selection) bool
+	Lock               func(context.Context, portableapproval.Selection) (peer *portableimport.Repository, unlock func(), err error)
+	Check              func(context.Context, portableapproval.Selection) error
+	OwnsJob            func(context.Context, domain.Principal, portableapproval.Selection) bool
+	LockAdministrators func(context.Context, domain.Principal, domain.ID) error
 }
 
 // New requires the staging repository, the contacts approval service, the
@@ -106,7 +107,7 @@ func New(repo *portableimport.Repository, approval *portableapproval.Service, co
 	if repo == nil || approval == nil || contacts == nil || durable == nil || durable.Pool() == nil || recorder == nil {
 		return nil, errors.New("portable contact commit requires staging, approval, contacts, and audit")
 	}
-	if evidence != nil && (evidence.Lock == nil || evidence.Check == nil || evidence.OwnsJob == nil) {
+	if evidence != nil && (evidence.Lock == nil || evidence.Check == nil || evidence.OwnsJob == nil || evidence.LockAdministrators == nil) {
 		return nil, errors.New("portable contact commit evidence policy is incomplete")
 	}
 	return &Service{repo: repo, approval: approval, contacts: contacts, durable: durable, recorder: recorder, clock: time.Now, evidence: evidence}, nil
@@ -356,7 +357,13 @@ func (s *Service) recheck(ctx context.Context, principal domain.Principal, sel p
 	if assoc.OutcomeAuditID == "" || assoc.SourceSystem != grant.SourceSystem || assoc.DatasetID != grant.DatasetID || assoc.ProfileID != grant.ProfileID || assoc.Namespace != grant.Namespace || assoc.EvidenceReference != grant.EvidenceReference || assoc.EvidenceRevision != grant.EvidenceRevision || assoc.ArchiveDigest != grant.ArchiveDigest {
 		return checkedSource{}, portableapproval.ErrStale
 	}
-	if err := s.approval.AuthorizeSelection(ctx, principal, domain.ID(held.Approval.AdministratorID), held.Approval.Sensitive); err != nil {
+	approver := domain.ID(held.Approval.AdministratorID)
+	if s.evidence != nil && audit.Tx(ctx, s.durable.Pool()) != nil {
+		if err := s.evidence.LockAdministrators(ctx, principal, approver); err != nil {
+			return checkedSource{}, err
+		}
+	}
+	if err := s.approval.AuthorizeSelection(ctx, principal, approver, held.Approval.Sensitive); err != nil {
 		return checkedSource{}, err
 	}
 	items, err := decodeApproved(grant, sel, held.Projections, held.Approval)

@@ -159,15 +159,18 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	if err := ctx.Err(); err != nil {
 		return parsedArchive{}, err
 	}
-	header, err := portabledata.VerifyCoreSchemas(ctx, archive, size)
+	members, err := zipMembers(archive, size, lim)
+	if err != nil {
+		return parsedArchive{}, err
+	}
+	header, err := portabledata.VerifyCoreSchemasWithRecordLimit(ctx, archive, size, lim.records)
+	if errors.Is(err, portabledata.ErrCoreRecordLimit) {
+		return parsedArchive{}, errors.New("portable import record limit exceeded")
+	}
 	if err != nil {
 		return parsedArchive{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return parsedArchive{}, err
-	}
-	members, err := zipMembers(archive, size, lim)
-	if err != nil {
 		return parsedArchive{}, err
 	}
 	parsed := parsedArchive{open: map[string]*decoded{}, held: map[string]*decoded{}}
@@ -435,6 +438,23 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 }
 
 func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity string, lim limits, members map[string]*zip.File, checksums map[string]string) error {
+	var requireArchived bool
+	if entity == "contacts" {
+		// VerifyCoreSchemas already checked the schema path, size and declaration.
+		body, err := readAll(members["schemas/contacts.schema.json"])
+		if err != nil {
+			return err
+		}
+		var schema map[string]json.RawMessage
+		if err := json.Unmarshal(body, &schema); err != nil {
+			return err
+		}
+		var required []string
+		if err := json.Unmarshal(schema["required"], &required); err != nil {
+			return err
+		}
+		requireArchived = slices.Contains(required, "archived")
+	}
 	input, err := member.Open()
 	if err != nil {
 		return err
@@ -450,7 +470,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if len(bytes.TrimSpace(line)) == 0 {
 			return errors.New("empty record")
 		}
-		row, err := decodeRecord(entity, append([]byte(nil), line...), members, checksums)
+		row, err := decodeRecord(entity, append([]byte(nil), line...), members, checksums, requireArchived)
 		if err != nil {
 			return err
 		}
@@ -784,10 +804,10 @@ func spansMatters(row *decoded, open, held map[string]*decoded, groups ...[]*dec
 	return false
 }
 
-func decodeRecord(entity string, line []byte, members map[string]*zip.File, checksums map[string]string) (*decoded, error) {
+func decodeRecord(entity string, line []byte, members map[string]*zip.File, checksums map[string]string, requireArchived bool) (*decoded, error) {
 	switch entity {
 	case "contacts":
-		return decodeContact(line)
+		return decodeContact(line, requireArchived)
 	case "matters":
 		return decodeMatter(line)
 	case "matter_parties":
@@ -1884,8 +1904,15 @@ func zipMembers(archive io.ReaderAt, size int64, lim limits) (map[string]*zip.Fi
 	if len(reader.File) > lim.members {
 		return nil, fmt.Errorf("portable import member limit exceeded")
 	}
+	// Check decoded size before checksum and schema verification open any members.
+	const maxDecodedArchiveBytes = 256 << 20
+	var decodedBytes uint64
 	members := make(map[string]*zip.File, len(reader.File))
 	for _, member := range reader.File {
+		if member.UncompressedSize64 > maxDecodedArchiveBytes-decodedBytes {
+			return nil, errors.New("portable import decoded archive limit exceeded")
+		}
+		decodedBytes += member.UncompressedSize64
 		if members[member.Name] != nil {
 			return nil, fmt.Errorf("duplicate archive member %q", member.Name)
 		}

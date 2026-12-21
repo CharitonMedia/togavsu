@@ -138,6 +138,25 @@ func TestAdjacentPeriodOpeningMatchesPriorClosing(t *testing.T) {
 	}
 }
 
+func TestMovementOnlyPeriodCarriesPriorClosing(t *testing.T) {
+	req := load(t, "match.json")
+	movement := req.Controls[0]
+	movement.SourceID, movement.PeriodStart, movement.PeriodEnd = "feb-movement", "2026-02-01", "2026-02-28"
+	movement.AmountMinor = "0"
+	req.Controls = append(req.Controls, movement)
+
+	march := req.Statements[0]
+	march.SourceID, march.PeriodStart, march.PeriodEnd = "march-statement", "2026-03-01", "2026-03-31"
+	march.StatementOn = march.PeriodEnd
+	march.OpeningMinor = march.BalanceMinor
+	req.Statements = append(req.Statements, march)
+	if res := run(t, req); res.Status != StatusReconciled {
+		t.Fatalf("matching balances should reconcile: %#v", res.Blockers)
+	}
+	req.Statements[1].OpeningMinor, req.Statements[1].BalanceMinor = "1", "1"
+	expectBlocked(t, run(t, req), CodeBalanceMismatch)
+}
+
 func TestVerifiedLinkRequiresCompatibleKinds(t *testing.T) {
 	for _, kind := range []string{"flat_fee_credit", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
@@ -1075,6 +1094,10 @@ func TestDecodeContract(t *testing.T) {
 	}
 	if _, err := DecodeRequest(strings.NewReader(strings.Replace(body, `"amount_minor": "150000"`, `"amount_minor": 150000`, 1))); err == nil {
 		t.Fatal("numeric amount was accepted")
+	}
+	alias := strings.Replace(body, `"amount_minor": "150000"`, `"amount_minor": "150000", "AMOUNT_MINOR": "1"`, 1)
+	if _, err := DecodeRequest(strings.NewReader(alias)); err == nil {
+		t.Fatal("accepted a differently cased alias for an amount field")
 	}
 	dup := strings.Replace(body, `"completeness": "complete"`, `"completeness": "complete", "completeness": "partial"`, 1)
 	if _, err := DecodeRequest(strings.NewReader(dup)); err == nil {

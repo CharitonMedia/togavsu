@@ -96,7 +96,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			InstallationID: install, SourceSystem: "mycase", DatasetID: fileDataset,
 			SourceFileID: "doc-" + id, SourceVersionID: "ver-" + id, ArchiveSHA256: archiveDigest, MyCaseBundle: true,
 			AuthorizeCommit: func(ctx context.Context) error {
-				authorizationErr = app.lockMyCaseAdministrator(ctx, p)
+				authorizationErr = app.lockImportAdministrator(ctx, p)
 				return authorizationErr
 			},
 		}, bytes.NewReader(document.Body))
@@ -225,13 +225,16 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			mappings[c.ID] = matter.ID
 			result.MattersCreated++
 		}
-		return app.lockMyCaseAdministrator(ctx, p)
+		return app.lockImportAdministrator(ctx, p)
 	})
 	return mappings, err
 }
 
 // Keep the current role and active-state decision valid through commit.
-func (app *App) lockMyCaseAdministrator(ctx context.Context, p domain.Principal) error {
+func (app *App) lockImportAdministrator(ctx context.Context, p domain.Principal) error {
+	if app.Identity == nil {
+		return reviewUnavailable()
+	}
 	tx := audit.Tx(ctx, app.Pool)
 	if tx == nil {
 		return reviewUnavailable()

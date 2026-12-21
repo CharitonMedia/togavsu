@@ -27,6 +27,26 @@ const (
 	bundledSchema = `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`
 )
 
+func TestStageEnforcesDeclaredContactArchiveStatus(t *testing.T) {
+	archive := buildArchive(t, archiveOptions{
+		schema: `{"type":"object","required":["id","archived"],"properties":{"id":{"type":"string"},"archived":{"type":"boolean"}}}`,
+		streams: map[string]string{"contacts": jsonl(
+			`{"id":"missing","kind":"person","full_name":"Missing Status"}`,
+			`{"id":"null","kind":"person","full_name":"Null Status","archived":null}`,
+			`{"id":"active","kind":"person","full_name":"Active Contact","archived":false}`,
+		)},
+	})
+	preview := mustStage(t, NewStore(), archive)
+	for _, id := range []string{"missing", "null"} {
+		if !hasFinding(preview, "malformed_record", "contacts", id) {
+			t.Fatalf("contact %s without archive status was accepted: %+v", id, preview.Findings)
+		}
+	}
+	if findRecord(t, preview, "contacts", "active").Disposition != "inserted" {
+		t.Fatal("contact with a supplied archive status was held")
+	}
+}
+
 func TestStagePositiveCoreSet(t *testing.T) {
 	raw := coreArchive(t, "export-1")
 	first := NewStore()

@@ -9,8 +9,9 @@ import (
 )
 
 type coreInventory struct {
-	counts  map[string]int
-	schemas map[string]struct{}
+	counts    map[string]int
+	schemas   map[string]struct{}
+	remaining *int
 }
 
 // VerifyCoreInventory reconciles the manifest's declared core entity counts

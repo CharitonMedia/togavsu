@@ -420,51 +420,47 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec, run 
 	return versions, err
 }
 
-// A migration may reuse the vacated version even if the database already ran
-// newer SQL. Permit out-of-order application only for that single gap.
+// Permit out-of-order application only for known gaps created by moving
+// migrations or by upgrading from main's decision-model release.
 func pendingReusedVersion(spec ApplySpec, applied map[int]bool) bool {
 	var latest int
 	for version := range applied {
 		latest = max(latest, version)
 	}
+	reused := make(map[int]bool)
 	for _, moved := range movedMigrations {
 		old := int(moved.from)
-		if !moved.reusedFromVersion || moved.owner != spec.Owner || applied[old] || !applied[int(moved.to)] {
-			continue
+		if moved.reusedFromVersion && moved.owner == spec.Owner && !applied[old] && applied[int(moved.to)] {
+			reused[old] = true
 		}
-		return onlyMigrationGap(spec.Migrations, applied, old, latest)
 	}
-	// Main can already have the decision-model migration when the independent
-	// portable import migration tail arrives. Only those additive tables may
-	// fill the older gaps for that upgrade.
-	if spec.Owner != CoreOwner {
-		return false
+	var decisionModelApplied bool
+	if spec.Owner == CoreOwner {
+		for _, migration := range spec.Migrations {
+			if migration.Name == "2460_keep_existing_decision_model" {
+				decisionModelApplied = applied[migration.Version]
+				break
+			}
+		}
 	}
-	var decisionModelApplied, portableGap bool
+	var knownGap bool
 	for _, migration := range spec.Migrations {
-		if migration.Name == "2460_keep_existing_decision_model" {
-			decisionModelApplied = applied[migration.Version]
-		}
 		if migration.Version >= latest || applied[migration.Version] {
 			continue
 		}
-		switch migration.Name {
-		case "2441_portable_contact_provenance", "2450_portable_document_provenance", "2451_portable_document_versions":
-			portableGap = true
-		default:
-			return false
+		if !reused[migration.Version] {
+			switch migration.Name {
+			case "2441_portable_contact_provenance", "2450_portable_document_provenance", "2451_portable_document_versions":
+				if !decisionModelApplied {
+					return false
+				}
+			default:
+				return false
+			}
 		}
+		knownGap = true
 	}
-	return decisionModelApplied && portableGap
-}
-
-func onlyMigrationGap(migrations []Migration, applied map[int]bool, old, latest int) bool {
-	for _, migration := range migrations {
-		if migration.Version < latest && migration.Version != old && !applied[migration.Version] {
-			return false
-		}
-	}
-	return true
+	return knownGap
 }
 
 // ledgerVersions reads which of the owner's versions schema_migrations holds. Goose's

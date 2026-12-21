@@ -10,10 +10,12 @@ import (
 	"io"
 	"sort"
 	"sync"
+
+	"github.com/CharitonMedia/togavsu/internal/portabledata"
 )
 
 // MaxProjectionBytes bounds the normalized record bytes and per-record export IDs for one upload.
-const MaxProjectionBytes = 32 << 20
+const MaxProjectionBytes = portabledata.MaxProjectionBytes
 
 const (
 	defaultMaxRecords      = 256 << 10

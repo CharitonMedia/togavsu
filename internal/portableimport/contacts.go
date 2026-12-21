@@ -147,12 +147,15 @@ type stagedField struct {
 	Withheld     *contactWithheld `json:"withheld,omitempty"`
 }
 
-func decodeContact(line []byte) (*decoded, error) {
+func decodeContact(line []byte, requireArchived bool) (*decoded, error) {
 	var row contactInput
 	if field, err := decodeStrict(line, &row); err != nil {
 		return heldDecode("contacts", line, field, err)
 	}
 	body, message := normalizeContact(row)
+	if message == "" && requireArchived && row.Archived == nil {
+		message = "the contact schema requires a boolean archive status"
+	}
 	if message != "" {
 		id := ""
 		if row.ID != nil {

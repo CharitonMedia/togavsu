@@ -511,6 +511,7 @@ func openPortableReviewNamespace(app *App, durable *practice.Durable, repo, peer
 	}
 	namespace := &App{
 		Pool: app.Pool, Store: app.Store, Audit: app.Audit, Users: app.Users, Practice: app.Practice, backups: app.backups,
+		Identity:        parent.Identity,
 		docs:            app.docs,
 		portableStaging: repo, portableOverlapPrimary: peer, portableParent: parent,
 	}

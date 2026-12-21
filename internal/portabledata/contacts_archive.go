@@ -6,12 +6,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
+
+// MaxProjectionBytes bounds the normalized records and their export IDs in one archive.
+const MaxProjectionBytes = 32 << 20
+
+// ErrProjectionLimit reports an export that exceeds the importer's projection budget.
+var ErrProjectionLimit = errors.New("portable contact projection exceeds the import limit")
 
 const contactsSchemaPath = "schemas/contacts.schema.json"
 
@@ -117,7 +124,11 @@ func WriteContactsArchive(ctx context.Context, output io.Writer, exportID, appVe
 	}
 	if err := writeVerifiedMember(archive, &checksums, "data/contacts.jsonl", func(out io.Writer) error {
 		seen := make(map[string]struct{}, len(contacts))
-		var idBytes int
+		encodedExportID, err := json.Marshal(exportID)
+		if err != nil {
+			return err
+		}
+		var idBytes, projectionBytes int
 		for _, contact := range contacts {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -142,6 +153,12 @@ func WriteContactsArchive(ctx context.Context, output io.Writer, exportID, appVe
 			}
 			if len(line) > maxRecordLine {
 				return fmt.Errorf("contact record exceeds line limit")
+			}
+			// Basic contact records project the same fields, plus the export ID
+			// that the importer stores alongside every record.
+			projectionBytes += len(line) + len(encodedExportID)
+			if projectionBytes > MaxProjectionBytes {
+				return ErrProjectionLimit
 			}
 			if _, err := out.Write(append(line, '\n')); err != nil {
 				return err
