@@ -2068,7 +2068,11 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				return true
 			}
 		}
-		return conflictingKnownIDs(original.accountID, reversal.accountID) ||
+		return conflictingKnownIDs(original.accountID, row.accountID) ||
+			conflictingKnownIDs(original.matterID, row.matterID) ||
+			conflictingKnownIDs(original.clientID, row.clientID) ||
+			conflictingKnownIDs(original.currency, row.currency) ||
+			conflictingKnownIDs(original.accountID, reversal.accountID) ||
 			conflictingKnownIDs(original.matterID, reversal.matterID) ||
 			conflictingKnownIDs(original.clientID, reversal.clientID) ||
 			conflictingKnownIDs(original.currency, reversal.currency) ||

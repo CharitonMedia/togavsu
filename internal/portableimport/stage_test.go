@@ -2113,7 +2113,9 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 			`{"id":"mixed-1","action":"match","group_id":"mixed","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"mixed-2","action":"match","group_id":"mixed","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"other-account"}}`,
 			`{"id":"unmatch-withheld-account","action":"unmatch","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"}}`,
-			`{"id":"cross-account-unmatch","action":"unmatch","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-2"}}`,
+			`{"id":"cross-group-line","action":"match","group_id":"cross-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"cross-group-counterpart","action":"match","group_id":"cross-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"counterpart"}}`,
+			`{"id":"cross-account-unmatch","action":"unmatch","group_id":"cross-group","account":{"entity":"trust_accounts","id":"account-2"}}`,
 		),
 		"trust_evergreen":       jsonl(`{"id":"evergreen","matter":{"entity":"matters","id":"missing"}}`),
 		"bank_csv_mappings":     jsonl(`{"id":"mapping","account":{"entity":"trust_accounts","id":"missing"}}`),
@@ -2546,6 +2548,15 @@ func TestPaymentReversalUsesKnownOriginalWhenPaymentReferenceIsWithheld(t *testi
 	original.trustKind = "deposit"
 	if invalidRequiredRelationship(payment, nil, held) {
 		t.Fatal("trust payment rejected a reversal of a deposit")
+	}
+	payment.clientID, payment.matterID = "payer", "payer-matter"
+	original.clientID, original.matterID = "other", "other-matter"
+	if !invalidRequiredRelationship(payment, nil, held) {
+		t.Fatal("trust payment accepted another client's deposit when the reversal omitted ownership")
+	}
+	original.clientID, original.matterID = payment.clientID, payment.matterID
+	if invalidRequiredRelationship(payment, nil, held) {
+		t.Fatal("trust payment rejected a deposit with matching ownership")
 	}
 }
 
