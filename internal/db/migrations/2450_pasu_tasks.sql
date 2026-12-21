@@ -53,6 +53,7 @@ CREATE INDEX pasu_inbox_recipient ON pasu_inbox (recipient_id, id);
 -- +goose Down
 -- Empty schema rollback is safe during a failed install. A running firm must
 -- preserve existing task data and use the separately verified snapshot procedure.
+LOCK TABLE pasu_tasks, pasu_task_comments, pasu_inbox IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 BEGIN
