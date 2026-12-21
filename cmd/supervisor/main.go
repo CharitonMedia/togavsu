@@ -159,11 +159,12 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		return nil, nil, err
 	}
 	docker := &supervisor.DockerRuntime{
-		Client:        supervisor.DockerSocketClient(cfg.DockerSocket),
-		Network:       cfg.DockerNetwork,
-		ModuleNetwork: cfg.ModuleNetwork,
-		Env:           supervisor.CoreEnv(),
-		LogDir:        cfg.LogDir,
+		Client:               supervisor.DockerSocketClient(cfg.DockerSocket),
+		Network:              cfg.DockerNetwork,
+		ModuleNetwork:        cfg.ModuleNetwork,
+		CategoryModelNetwork: cfg.CategoryModelNetwork,
+		Env:                  supervisor.CoreEnv(),
+		LogDir:               cfg.LogDir,
 		Volumes: supervisor.CoreVolumes{AppSecrets: cfg.AppSecretsVolume, AdminSecrets: cfg.AdminSecretsVolume,
 			BackupKey: cfg.BackupKeyVolume, Data: cfg.CoreDataVolume, MailOutbox: cfg.MailOutboxVolume},
 	}

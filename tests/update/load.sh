@@ -173,10 +173,14 @@ services:
     depends_on:
       supervisor:
         condition: service_healthy
-  # The category model is not part of an update; Doc Tender asks the language model
-  # while it is down. Kept off here so the stack starts without building its image.
-  laya:
-    profiles: ["update-test-off"]
+  # A lightweight synthetic endpoint on the same private network as optional Laya.
+  # No model image or files are needed to test connectivity during a core swap.
+  category-probe:
+    image: caddy:2-alpine
+    command: ["caddy", "file-server", "--listen", ":8000", "--root", "/srv"]
+    networks:
+      category_model:
+        aliases: [laya]
   releaseindex:
     image: caddy:2-alpine
     network_mode: "service:supervisor"
@@ -208,6 +212,14 @@ compose exec -T core /usr/local/bin/core setup-code | (cd "$root" && python3 -m 
 version() { curl -skf --max-time 10 "$base/api/v1/health" 2>/dev/null | json 'd["version"]' 2>/dev/null || echo unreachable; }
 v_before=$(version)
 [ "$v_before" = "1.0.0" ] || fail "compose core reports version '$v_before', want 1.0.0"
+probe_category_network() {
+  core_id=$1
+  [ -n "$core_id" ] || fail "category network probe could not find the core"
+  "$docker" exec "$core_id" getent hosts laya >/dev/null \
+    || fail "core $core_id cannot resolve the decision service on the private network"
+}
+core_before=$(compose ps -q core)
+probe_category_network "$core_before"
 
 # --- push, sign.
 
@@ -285,6 +297,10 @@ stop_load "$work/load-swap.json"
 [ "$(json 'd["status"]' < "$work/update.json")" = "applied" ] || fail "update to 2.0.0 was not applied"
 v_after=$(version)
 [ "$v_after" = "2.0.0" ] || fail "after the update the core reports '$v_after', want 2.0.0"
+core_after=$("$docker" ps -q --no-trunc --filter "network=${project}_default" --filter label=togavsu.role=core)
+[ "$core_before" != "$core_after" ] || fail "expected a replacement core"
+probe_category_network "$core_after"
+echo "private category service resolves from the replacement core"
 seen=$(json '",".join(sorted(d["versions"]))' < "$work/load-swap.json")
 [ "$seen" = "1.0.0,2.0.0" ] || fail "load saw versions '$seen', want 1.0.0 and 2.0.0"
 echo "swap passed: $v_before -> $v_after with zero failed requests (versions seen under load: $seen)"

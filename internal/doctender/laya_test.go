@@ -171,7 +171,7 @@ func TestLanguageModelDecidesWhenTheCategoryModelIsUnsure(t *testing.T) {
 	for _, tc := range []struct {
 		name, laya string
 		conf       float64
-	}{{"unsure", "court_filing", 0.80}, {"not a category", "nonsense", 0.99}} {
+	}{{"unsure", "court_filing", 0.80}, {"not a category", "nonsense", 0.99}, {"invalid confidence", "court_filing", 1.5}} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			e.laya.answer("MOTION TO WITHDRAW", tc.laya, tc.conf)

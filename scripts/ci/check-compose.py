@@ -22,6 +22,7 @@ required = [
     "deploy/core.Dockerfile",
     "togavsu.role: core",
     "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules",
+    "TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_category_model",
     "networks:\n  modules:\n    internal: true",
 ]
 required += [

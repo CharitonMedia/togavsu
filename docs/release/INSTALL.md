@@ -172,7 +172,9 @@ Don't check by tag (`togavsu-core:<tag>`). A tag can move on the registry; Compo
 
 ### Enable the optional Laya runtime
 
-The signed runtime has no trained model files. If your firm already uses Laya, a core-only update keeps its address and old Compose deployment. Before replacing those Compose files, keep a copy and make sure you have a model your firm is authorized to use. The new runtime cannot use weights baked into an old image.
+The signed runtime has no trained model files. If your firm already uses Laya, keep a copy of the old Compose files and make sure you have a model your firm is authorized to use. The new runtime cannot use weights baked into an old image.
+
+Update the supervisor and Compose files together before your next core-only update (see [the Compose upgrade steps below](#module-network-limits-on-existing-installs)). An older supervisor does not attach a replacement core to the private decision-service network. Saving a Laya address alone does not fix that.
 
 1. Put the authorized model in `laya-models/firm-model/` under your install folder. Keep the model's directory structure intact, including `model.safetensors`, `encoder/` and `tokenizer/`. Do not put client documents or training files in that model folder. Make the files readable by the runtime's container user (UID 65532).
 2. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/firm-model` in your existing `.env` file without changing the other settings.
