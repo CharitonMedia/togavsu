@@ -83,33 +83,60 @@ JOIN file_versions v ON v.id = r.file_version_id WHERE v.file_id = $1 ORDER BY r
 }
 
 func TestCategoryHTTPClientUsesOnlyDirectInternalAddresses(t *testing.T) {
-	client := categoryHTTPClient(nil, time.Second)
+	client := categoryHTTPClient(nil, time.Second, false)
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok || transport.Proxy != nil || transport.DialContext == nil {
 		t.Fatal("the production decision client must use direct checked connections")
 	}
+	link := []netip.Prefix{netip.MustParsePrefix("172.19.0.2/24"), netip.MustParsePrefix("fd00::2/64")}
 	for _, tc := range []struct {
-		host string
-		ips  []string
-		want bool
+		host   string
+		ips    []string
+		secure bool
+		link   []netip.Prefix
+		want   bool
 	}{
-		{"laya-decision", []string{"172.19.0.3", "fd00::3"}, true},
-		{"laya-decision", []string{"172.19.0.3", "192.0.2.5"}, false},
-		{"laya-decision", []string{"127.0.0.1"}, false},
-		{"laya-decision", nil, false},
-		{"localhost", []string{"127.0.0.1", "::1"}, true},
-		{"localhost", []string{"172.19.0.3"}, false},
-		{"10.0.0.1", []string{"10.0.0.1"}, true},
-		{"10.0.0.1", []string{"10.0.0.2"}, false},
-		{"192.0.2.5", []string{"192.0.2.5"}, false},
+		{"laya-decision", []string{"172.19.0.3", "fd00::3"}, false, link, true},
+		{"laya-decision", []string{"172.19.0.3", "192.168.50.5"}, false, link, false},
+		{"laya-decision", []string{"192.168.50.5"}, false, link, false},
+		{"laya-decision", []string{"172.19.0.3"}, false, nil, false},
+		{"laya-decision", []string{"172.19.0.2"}, false, link, false},
+		{"laya-decision", []string{"127.0.0.1"}, false, link, false},
+		{"laya-decision", nil, false, link, false},
+		{"laya-decision", []string{"192.168.50.5"}, true, nil, true},
+		{"laya-decision", []string{"192.0.2.5"}, true, nil, false},
+		{"localhost", []string{"127.0.0.1", "::1"}, false, nil, true},
+		{"localhost", []string{"172.19.0.3"}, false, link, false},
+		{"10.0.0.1", []string{"10.0.0.1"}, false, nil, false},
+		{"10.0.0.1", []string{"10.0.0.1"}, true, nil, true},
+		{"10.0.0.1", []string{"10.0.0.2"}, true, nil, false},
+		{"192.0.2.5", []string{"192.0.2.5"}, true, nil, false},
 	} {
 		var ips []netip.Addr
 		for _, raw := range tc.ips {
 			ips = append(ips, netip.MustParseAddr(raw))
 		}
-		if got := internalCategoryIPs(tc.host, ips); got != tc.want {
-			t.Fatalf("host %s, addresses %v: accepted %t, want %t", tc.host, tc.ips, got, tc.want)
+		if got := internalCategoryIPs(tc.host, ips, tc.secure, tc.link); got != tc.want {
+			t.Fatalf("host %s, HTTPS %t, addresses %v, link %v: accepted %t, want %t", tc.host, tc.secure, tc.ips, tc.link, got, tc.want)
 		}
+	}
+}
+
+func TestCategoryLinkOnlyAcceptsOneMarkedInterface(t *testing.T) {
+	defaultLink := net.Interface{Name: "eth0", Flags: net.FlagUp}
+	marked := net.Interface{Name: "tgvdec0", Flags: net.FlagUp}
+	if got := categoryLink([]net.Interface{defaultLink, marked}); got == nil || got.Name != marked.Name {
+		t.Fatalf("private category link: got %v", got)
+	}
+	if categoryLink([]net.Interface{defaultLink}) != nil {
+		t.Fatal("a general-purpose Docker link passed as the private category link")
+	}
+	if categoryLink([]net.Interface{marked, {Name: "tgvdec1"}}) != nil {
+		t.Fatal("ambiguous category links must fail closed")
+	}
+	marked.Flags = 0
+	if categoryLink([]net.Interface{marked}) != nil {
+		t.Fatal("a down interface passed as the private category link")
 	}
 }
 
@@ -145,7 +172,7 @@ func TestCategoryHTTPClientClosesStalledTLSHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := categoryHTTPClient(nil, time.Second)
+	client := categoryHTTPClient(nil, time.Second, true)
 	resp, err := client.Do(req)
 	if resp != nil {
 		resp.Body.Close()
@@ -170,7 +197,7 @@ func TestCategoryHTTPClientDoesNotFollowRedirects(t *testing.T) {
 		called = true
 		return nil
 	}}
-	client := categoryHTTPClient(injected, time.Second)
+	client := categoryHTTPClient(injected, time.Second, false)
 	if err := client.CheckRedirect(nil, nil); err != http.ErrUseLastResponse || called {
 		t.Fatalf("category redirects must be refused: %v, underlying callback called: %t", err, called)
 	}

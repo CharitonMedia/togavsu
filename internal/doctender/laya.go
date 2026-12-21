@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -67,7 +68,7 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 		return layaAnswer{}, fmt.Errorf("category model request could not be prepared")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := categoryHTTPClient(s.d.Laya, wait)
+	client := categoryHTTPClient(s.d.Laya, wait, req.URL.Scheme == "https")
 	resp, err := client.Do(req)
 	if err != nil {
 		return layaAnswer{attempted: true}, fmt.Errorf("category model request failed")
@@ -89,7 +90,7 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	return a, nil
 }
 
-func categoryHTTPClient(client *http.Client, wait time.Duration) http.Client {
+func categoryHTTPClient(client *http.Client, wait time.Duration, secure bool) http.Client {
 	if client == nil {
 		// Never use an HTTP proxy. Validate each destination before sending data.
 		// Transport may detach its dial from the request, so cap the DNS/TCP and
@@ -98,7 +99,7 @@ func categoryHTTPClient(client *http.Client, wait time.Duration) http.Client {
 			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 				ctx, cancel := context.WithTimeout(ctx, wait)
 				defer cancel()
-				return dialCategoryService(ctx, network, address)
+				return dialCategoryService(ctx, network, address, secure)
 			},
 			TLSHandshakeTimeout: wait,
 			DisableKeepAlives:   true,
@@ -111,18 +112,25 @@ func categoryHTTPClient(client *http.Client, wait time.Duration) http.Client {
 	return noRedirects
 }
 
-func dialCategoryService(ctx context.Context, network, address string) (net.Conn, error) {
+func dialCategoryService(ctx context.Context, network, address string, secure bool) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
 	var ips []netip.Addr
+	var link []netip.Prefix
 	switch ip, err := netip.ParseAddr(host); {
 	case err == nil:
 		ips = []netip.Addr{ip}
 	case host == "localhost":
 		ips = []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()}
 	default:
+		if !secure {
+			link = categoryLinkPrefixes()
+			if len(link) == zero {
+				return nil, fmt.Errorf("the private category network is not attached")
+			}
+		}
 		// Compose service aliases are absolute. Never expand them with a
 		// configured DNS search suffix when the private service is absent.
 		ips, err = net.DefaultResolver.LookupNetIP(ctx, "ip", host+".")
@@ -130,7 +138,7 @@ func dialCategoryService(ctx context.Context, network, address string) (net.Conn
 			return nil, err
 		}
 	}
-	if !internalCategoryIPs(host, ips) {
+	if !internalCategoryIPs(host, ips, secure, link) {
 		return nil, fmt.Errorf("category model address did not resolve only to permitted internal IPs")
 	}
 	var dialer net.Dialer
@@ -147,7 +155,49 @@ func dialCategoryService(ctx context.Context, network, address string) (net.Conn
 	return nil, dialErr
 }
 
-func internalCategoryIPs(host string, ips []netip.Addr) bool {
+// The bridge driver gives only the dedicated category network this link
+// prefix (compose.yaml). The prefix follows every supervisor replacement.
+const categoryLinkPrefix = "tgvdec"
+
+func categoryLink(ifaces []net.Interface) *net.Interface {
+	var link *net.Interface
+	for i := range ifaces {
+		if strings.HasPrefix(ifaces[i].Name, categoryLinkPrefix) {
+			if link != nil {
+				return nil
+			}
+			link = &ifaces[i]
+		}
+	}
+	if link != nil && link.Flags&net.FlagUp != net.Flags(zero) {
+		return link
+	}
+	return nil
+}
+
+func categoryLinkPrefixes() []netip.Prefix {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	link := categoryLink(ifaces)
+	if link == nil {
+		return nil
+	}
+	addrs, err := link.Addrs()
+	if err != nil {
+		return nil
+	}
+	var prefixes []netip.Prefix
+	for _, addr := range addrs {
+		if p, err := netip.ParsePrefix(addr.String()); err == nil && p.Addr().IsPrivate() {
+			prefixes = append(prefixes, p)
+		}
+	}
+	return prefixes
+}
+
+func internalCategoryIPs(host string, ips []netip.Addr, secure bool, link []netip.Prefix) bool {
 	if len(ips) == zero {
 		return false
 	}
@@ -156,7 +206,7 @@ func internalCategoryIPs(host string, ips []netip.Addr) bool {
 		ip = ip.Unmap()
 		switch {
 		case err == nil:
-			if ip != numeric.Unmap() || !(ip.IsPrivate() || ip.IsLoopback()) {
+			if ip != numeric.Unmap() || !(ip.IsLoopback() || (secure && ip.IsPrivate())) {
 				return false
 			}
 		case host == "localhost":
@@ -164,7 +214,11 @@ func internalCategoryIPs(host string, ips []netip.Addr) bool {
 				return false
 			}
 		default:
-			if !ip.IsPrivate() {
+			// Private DNS alone cannot authorize plaintext: a missing Compose
+			// alias can fall through to a firm's DNS and resolve elsewhere.
+			if !ip.IsPrivate() || (!secure && !slices.ContainsFunc(link, func(p netip.Prefix) bool {
+				return p.Contains(ip) && ip != p.Addr() && ip != p.Masked().Addr()
+			})) {
 				return false
 			}
 		}

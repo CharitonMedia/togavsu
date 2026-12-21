@@ -215,8 +215,11 @@ v_before=$(version)
 probe_category_network() {
   core_id=$1
   [ -n "$core_id" ] || fail "category network probe could not find the core"
+  "$docker" exec "$core_id" sh -c 'set -- /sys/class/net/tgvdec*; [ "$#" -eq 1 ] && [ -d "$1" ]' \
+    || fail "core $core_id does not have exactly one marked decision-network link"
   "$docker" exec "$core_id" getent hosts laya >/dev/null \
     || fail "core $core_id cannot resolve the decision service on the private network"
+  echo "core $core_id has the marked decision-network link and resolves the synthetic service"
 }
 core_before=$(compose ps -q core)
 probe_category_network "$core_before"

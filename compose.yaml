@@ -323,4 +323,7 @@ networks:
   # Only core and the category model share this one, and it has no way out.
   category_model:
     internal: true
+    driver: bridge
+    driver_opts:
+      com.docker.network.container_iface_prefix: tgvdec
   marketplace_scanner: {}

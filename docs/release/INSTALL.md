@@ -174,7 +174,7 @@ Don't check by tag (`togavsu-core:<tag>`). A tag can move on the registry; Compo
 
 The signed runtime has no trained model files. If your firm already uses Laya, keep a copy of the old Compose files and make sure you have a model your firm is authorized to use. The new runtime cannot use weights baked into an old image.
 
-Update the supervisor and Compose files together before your next core-only update (see [the Compose upgrade steps below](#module-network-limits-on-existing-installs)). An older supervisor does not attach a replacement core to the private decision-service network. Saving a Laya address alone does not fix that.
+Update the supervisor and Compose files together before your next core-only update (see [the Compose upgrade steps below](#module-network-limits-on-existing-installs)). An older supervisor does not attach a replacement core to the private decision-service network. Until that network is present, the core does not send documents to a plaintext Compose alias; it uses the AI tab's categorizing model instead.
 
 1. Put the authorized model in `laya-models/firm-model/` under your install folder. Keep the model's directory structure intact, including `model.safetensors`, `encoder/` and `tokenizer/`. Do not put client documents or training files in that model folder. Make the files readable by the runtime's container user (UID 65532).
 2. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/firm-model` in your existing `.env` file without changing the other settings.
@@ -194,7 +194,7 @@ Update the supervisor and Compose files together before your next core-only upda
 
 ### Use another internal decision service
 
-A compatible service can run under a Compose alias starting with `laya`, such as `http://laya-decision:8000`. Togavsu also accepts loopback addresses and private IP addresses with HTTPS. Public addresses aren't accepted. Use the base address with no path, credentials, or query string.
+A compatible service can run under a Compose alias starting with `laya`, such as `http://laya-decision:8000`. For plaintext HTTP, put that service on the install's private `category_model` network. HTTP also works on loopback. A service elsewhere on the firm's private network must use HTTPS with a certificate the core trusts. Public addresses aren't accepted. Use the base address with no path, credentials, or query string.
 
 The service receives `POST /v1/categorize` with JSON fields `name` and `text`. Return HTTP 200 and JSON with a firm `category` key and a numeric `confidence` from 0 to 1. The `model` and `device` fields are optional. An unavailable service, an unknown category or a confidence below the firm's cutoff sends the decision to the categorizing model selected on the AI tab. Use an endpoint your firm authorizes to read document text.
 
