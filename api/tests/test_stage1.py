@@ -321,7 +321,6 @@ class Stage1InventoryTest(unittest.TestCase):
             delta_ids,
             {
                 "no-go-unconfirmed-outcome",
-                "custom-module-write-outcome",
                 "portable-contacts-zip",
                 "lawlab-second-round-search-mail",
                 "merge-matter-both-matters",

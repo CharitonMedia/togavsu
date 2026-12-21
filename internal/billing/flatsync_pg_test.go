@@ -250,6 +250,16 @@ func TestRealTrustPageApplyCreditsSentFeeInvoice(t *testing.T) {
 }
 
 func TestRealTrustResyncPreservesHistoricalFeeCredit(t *testing.T) {
+	t.Run("single application corrects the payer", func(t *testing.T) {
+		checkHistoricalFeeCredits(t, 1)
+	})
+	t.Run("ambiguous applications preserve both receipts", func(t *testing.T) {
+		checkHistoricalFeeCredits(t, 2)
+	})
+}
+
+func checkHistoricalFeeCredits(t *testing.T, count int) {
+	t.Helper()
 	r := realTrustFx(t)
 	m, primary := r.matter("Historical credit", "flat", 500_00, 0)
 	contact, err := r.ps.CreateContact(r.ctx, r.staff, practice.ContactInput{Kind: "person", GivenName: "Second", FamilyName: "Payer"})
@@ -263,31 +273,48 @@ func TestRealTrustResyncPreservesHistoricalFeeCredit(t *testing.T) {
 	r.deposit(m.ID, payer, 1000_00)
 	invoice := r.sent(m.ID)
 	r.hook.Bind(nil)
-	applied, err := r.trustApply(m.ID, payer, 500_00)
-	if err != nil {
-		t.Fatal(err)
+	amount := domain.Cents(500_00 / count)
+	var ledgerID domain.ID
+	for range count {
+		applied, err := r.trustApply(m.ID, payer, int64(amount))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ledgerID = applied.Entry.ID
 	}
 	now := r.now
 	r.now = now.AddDate(0, -1, 0)
-	err = r.svc.write(r.ctx, r.staff, func(t *txn) error {
-		return r.svc.creditFee(t, m, flatFeeCredit{ClientID: primary, Amount: 500_00})
-	})
-	r.now = now
-	if err != nil {
-		t.Fatal(err)
+	for range count {
+		if err := r.svc.write(r.ctx, r.staff, func(t *txn) error {
+			return r.svc.creditFee(t, m, flatFeeCredit{ClientID: primary, Amount: amount})
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	r.now = now
 	before, err := r.svc.Payments(r.ctx, r.accountant, PaymentFilter{InvoiceID: invoice.ID})
-	if err != nil || len(before) != 1 || !before[0].TrustEntryID.IsZero() {
-		t.Fatalf("expected one unlinked past receipt: %+v, %v", before, err)
+	if err != nil || len(before) != count {
+		t.Fatalf("expected %d past receipts: %+v, %v", count, before, err)
 	}
 	paidBefore := r.inv(invoice.ID)
 	if err := r.svc.SyncFlatFee(r.ctx, m.ID); err != nil {
 		t.Fatal(err)
 	}
 	after, err := r.svc.Payments(r.ctx, r.accountant, PaymentFilter{InvoiceID: invoice.ID})
-	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || after[0].ReceivedOn != before[0].ReceivedOn ||
-		after[0].TrustEntryID != applied.Entry.ID || after[0].ContactID != payer || after[0].Status != PayCompleted {
-		t.Fatalf("resync changed the historical receipt: before %+v, after %+v, %v", before, after, err)
+	if err != nil || len(after) != count {
+		t.Fatalf("resync changed the number of receipts: %+v, %v", after, err)
+	}
+	for i, payment := range after {
+		if payment.ID != before[i].ID || payment.ReceivedOn != before[i].ReceivedOn || payment.Status != PayCompleted {
+			t.Fatalf("resync changed a historical receipt: before %+v, after %+v", before[i], payment)
+		}
+		if count == 1 {
+			if payment.TrustEntryID != ledgerID || payment.ContactID != payer {
+				t.Fatalf("expected the unique trust application to identify the payer: %+v", payment)
+			}
+		} else if !payment.TrustEntryID.IsZero() || payment.ContactID != primary {
+			t.Fatalf("resync guessed an application for an ambiguous receipt: %+v", payment)
+		}
 	}
 	if paidAfter := r.inv(invoice.ID); paidAfter.Status != paidBefore.Status || paidAfter.BalanceDueCents != paidBefore.BalanceDueCents {
 		t.Fatalf("linking changed the invoice state: %+v", paidAfter)

@@ -79,7 +79,7 @@
     "runtime_fixtures": 46
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "29d724c7169a6677f3b0411d122365b414138b0e2d5e45007199ec809153849c",
+    "api/openapi/v1/openapi.json": "71a1259c105e21399f6114837a3b214bc98cab87b39ae56056fe6811b18d4e4b",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
     "api/openapi/v1/mcp-tools.json": "53f05416b1815d0dc8076d783525ad83f4de9d8234a583fed2ce2466a2ffea20",
     "docs/api/coverage.md": "ec011735e241e25f4848910d8aef29f0672dc97dd35319555c22a5d54f3d6f49"
@@ -89,13 +89,6 @@
       "id": "no-go-unconfirmed-outcome",
       "files": ["api/openapi/v1/openapi.json"],
       "change": "Describe the unresolved No-Go commit outcome and audit verification on retry."
-    },
-    {
-      "id": "custom-module-write-outcome",
-      "files": [
-        "api/openapi/v1/openapi.json"
-      ],
-      "change": "Document the conflict response and keyed replay after an uncertain module custom field write."
     },
     {
       "id": "portable-contacts-zip",

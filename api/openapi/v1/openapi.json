@@ -24396,7 +24396,7 @@
       "post": {
         "operationId": "bulkCustomFieldValue",
         "summary": "Write custom field values in one batch",
-        "description": "Each item names a record. A bearer token needs the write scope for each item's record type, not all four. time_entry and expense items follow putTimeEntryCustomFields and putExpenseCustomFields, including the time replacement domain; matter and contact items stay on the core. Every item is authorized and routed before any write. When a module holds the time domain, the core writes no time_entry or expense values. If the module is unavailable during validation, the batch is rejected before writing. One inaccessible matter rejects the batch with not_found and writes nothing. If a module write may have succeeded, the batch returns conflict. Reusing its idempotency key does not send the module writes again.",
+        "description": "Each item names a record. A bearer token needs the write scope for each item's record type, not all four. time_entry and expense items follow putTimeEntryCustomFields and putExpenseCustomFields, including the time replacement domain; matter and contact items stay on the core. Every item is authorized and routed before any write. When a module holds the time domain, the core writes no time_entry or expense values, and if that module is unavailable the whole batch is rejected, core items included. One inaccessible matter rejects the batch with not_found and writes nothing.",
         "tags": [
           "Custom fields"
         ],
@@ -24556,8 +24556,7 @@
         ],
         "x-togavsu-error-codes": [
           "batch_rejected",
-          "not_found",
-          "conflict"
+          "not_found"
         ],
         "requestBody": {
           "required": true,
@@ -96447,7 +96446,6 @@
           "modules.tool_list_seconds",
           "modules.tool_call_limit",
           "modules.tool_call_seconds",
-          "modules.custom_field_write_seconds",
           "modules.staff_banner_order",
           "lawpay.hosted_fields_url",
           "lawpay.consult_fee_enabled",
@@ -111245,17 +111243,6 @@
       "minimum": 1,
       "maximum": 3600,
       "help": "Longest a bot's module call runs when modules.tool_call_limit is on. 60 seconds is the usual wait at web proxies and load balancers."
-    },
-    {
-      "key": "modules.custom_field_write_seconds",
-      "type": "integer",
-      "tab": "modules",
-      "default": 60,
-      "secret": false,
-      "locked": false,
-      "minimum": 1,
-      "maximum": 600,
-      "help": "Time allowed for each module write in a batch that also writes core custom fields."
     },
     {
       "key": "modules.staff_banner_order",

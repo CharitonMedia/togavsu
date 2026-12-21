@@ -90,7 +90,6 @@ var expectedLabels = map[string]string{
 	"modules.tool_list_seconds":                            "Bot tool list wait",
 	"modules.tool_call_limit":                              "Limit bot module calls",
 	"modules.tool_call_seconds":                            "Bot call wait",
-	"modules.custom_field_write_seconds":                   "Mixed custom field write wait",
 	"modules.public_page_max_bytes":                        "Public page request size limit",
 	"modules.contract_call_max_bytes":                      "Request size between modules",
 	"modules.staff_banner_order":                           "Staff banner order",

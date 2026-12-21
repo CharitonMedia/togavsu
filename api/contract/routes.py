@@ -1767,10 +1767,8 @@ def _practice(api: Contract) -> None:
             "four. time_entry and expense items follow putTimeEntryCustomFields and putExpenseCustomFields, "
             "including the time replacement domain; matter and contact items stay on the core. Every item is "
             "authorized and routed before any write. When a module holds the time domain, the core writes no "
-            "time_entry or expense values. If the module is unavailable during validation, the batch is rejected "
-            "before writing. One inaccessible matter rejects the batch with not_found and writes nothing. "
-            "If a module write may have succeeded, the batch returns conflict. Reusing its idempotency key "
-            "does not send the module writes again."
+            "time_entry or expense values, and if that module is unavailable the whole batch is rejected, core "
+            "items included. One inaccessible matter rejects the batch with not_found and writes nothing."
         ),
         tag="Custom fields",
         features=["custom-fields", "bulk"],
@@ -1816,7 +1814,7 @@ def _practice(api: Contract) -> None:
         success="201",
         response_schema={"type": "object", "additionalProperties": False, "required": ["updated"], "properties": {"updated": {"type": "integer", "minimum": 0}}},
         events=["custom_field.updated"],
-        error_codes=["batch_rejected", "not_found", "conflict"],
+        error_codes=["batch_rejected", "not_found"],
     )
     api.add(
         "put",

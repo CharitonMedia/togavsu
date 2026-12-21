@@ -456,15 +456,6 @@ SETTINGS: list[dict] = [
         maximum=3600,
     ),
     _s(
-        "modules.custom_field_write_seconds",
-        "integer",
-        "modules",
-        60,
-        "Time allowed for each module write in a batch that also writes core custom fields.",
-        minimum=1,
-        maximum=600,
-    ),
-    _s(
         "modules.staff_banner_order",
         "json",
         "modules",
