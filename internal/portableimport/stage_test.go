@@ -1703,6 +1703,8 @@ func TestTrustDepositPaymentDoesNotRequireInvoiceAllocations(t *testing.T) {
 		{"withheld trust deposit", "m1", "c1", "100", `,"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"destination":"trust"`, false},
 		{"pending without allocations", "m1", "c1", "100", `,"status":"pending"`, false},
 		{"failed without allocations", "m1", "c1", "100", `,"status":"failed"`, false},
+		{"transfer referencing a deposit", "m1", "c1", "100", `,"trust_entry":{"entity":"trust_ledger","id":"entry-1"},"destination":"operating","method":"internal_transfer","status":"completed"`, true},
+		{"operating payment with conflicting unapplied currency", "m1", "c1", "100", `,"destination":"operating","unapplied":{"minor_units":"100","currency":"EUR"}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
@@ -1746,6 +1748,32 @@ func TestTimerAndOperatingPaymentIntegrity(t *testing.T) {
 		hasFinding(preview, "reconciliation_mismatch", "payments", "unallocated") ||
 		hasFinding(preview, "reconciliation_mismatch", "payments", "excess") {
 		t.Fatalf("unexpected timer and payment findings: %+v", preview.Findings)
+	}
+}
+
+func TestConflictReviewAndTrustRefundIntegrity(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":         jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":          jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"users":            jsonl(`{"id":"user-1"}`),
+		"conflict_records": jsonl(`{"id":"conflict-1"}`),
+		"conflict_reviews": jsonl(
+			`{"id":"review-missing","matter":{"entity":"matters","id":"missing"},"conflict_record":{"entity":"conflict_records","id":"conflict-1"},"decided_by":{"entity":"users","id":"user-1"}}`,
+			`{"id":"review-resolved","matter":{"entity":"matters","id":"m1"},"conflict_record":{"entity":"conflict_records","id":"conflict-1"},"decided_by":{"entity":"users","id":"user-1"}}`,
+		),
+		"payments": jsonl(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"destination":"trust","amount":{"minor_units":"100","currency":"USD"}}`),
+		"payment_refunds": jsonl(
+			`{"id":"refund-missing","payment":{"entity":"payments","id":"p1"},"status":"completed","trust_entry":null}`,
+			`{"id":"refund-withheld","payment":{"entity":"payments","id":"p1"},"status":"completed","trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"refund-pending","payment":{"entity":"payments","id":"p1"},"status":"pending"}`,
+		),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "conflict_reviews", "review-missing") ||
+		hasFinding(preview, "missing_dependency", "conflict_reviews", "review-resolved") ||
+		!hasFinding(preview, "missing_dependency", "payment_refunds", "refund-missing") ||
+		hasFinding(preview, "missing_dependency", "payment_refunds", "refund-withheld") ||
+		hasFinding(preview, "missing_dependency", "payment_refunds", "refund-pending") {
+		t.Fatalf("unexpected findings: %+v", preview.Findings)
 	}
 }
 

@@ -94,7 +94,10 @@ type decoded struct {
 	trustEntryWithheld bool
 	paymentStatus      string
 	paymentDestination string
+	paymentMethod      string
+	refundStatus       string
 	unappliedAmount    string
+	invalidUnapplied   bool
 	trustReversal      bool
 	duplicateReversal  bool
 	currency           string
@@ -235,7 +238,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			// are part of archive integrity.
 			switch entity.Entity {
 			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers":
+				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews":
 			default:
 				continue
 			}
@@ -774,6 +777,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["client"] = "contacts"
 	case "matter_parties":
 		required["matter"], required["contact"] = "matters", "contacts"
+	case "conflict_records":
+		if presentDocumentRef(fields["matter"]) {
+			required["matter"] = "matters"
+		}
+	case "conflict_reviews":
+		required["matter"], required["conflict_record"], required["decided_by"] = "matters", "conflict_records", "users"
 	case "notes":
 		if presentDocumentRef(fields["matter"]) || !presentDocumentRef(fields["contact"]) {
 			required["matter"] = "matters"
@@ -801,13 +810,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["invoice"]) {
 			required["invoice"] = "invoices"
 		}
-		var method string
 		var trustSynced bool
 		_ = json.Unmarshal(fields["status"], &row.paymentStatus)
 		_ = json.Unmarshal(fields["destination"], &row.paymentDestination)
-		_ = json.Unmarshal(fields["method"], &method)
+		_ = json.Unmarshal(fields["method"], &row.paymentMethod)
 		_ = json.Unmarshal(fields["trust_synced"], &trustSynced)
-		if presentDocumentRef(fields["trust_entry"]) || (method == "internal_transfer" && row.paymentStatus == "completed" && !trustSynced) {
+		if presentDocumentRef(fields["trust_entry"]) || (row.paymentMethod == "internal_transfer" && row.paymentStatus == "completed" && !trustSynced) {
 			required["trust_entry"] = "trust_ledger"
 		}
 		var partial bool
@@ -822,13 +830,23 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if row.currency != "" && row.paymentDestination == "operating" {
 			var amount money
+			var supplied bool
 			if presentDocumentRef(fields["unapplied"]) {
-				_, _ = decodeStrict(fields["unapplied"], &amount)
-			} else if raw := fields["unapplied_cents"]; len(raw) != 0 {
+				supplied = true
+				if _, err := decodeStrict(fields["unapplied"], &amount); err != nil {
+					row.invalidUnapplied = true
+				}
+			} else if raw := fields["unapplied_cents"]; presentDocumentRef(raw) {
+				supplied = true
 				amount = money{MinorUnits: string(bytes.TrimSpace(raw)), Currency: row.currency}
 			}
-			if value, currency, err := canonicalMoney(amount); err == nil && currency == row.currency && !strings.HasPrefix(value, "-") {
-				row.unappliedAmount = value
+			if supplied {
+				value, currency, err := canonicalMoney(amount)
+				if err != nil || currency != row.currency || strings.HasPrefix(value, "-") {
+					row.invalidUnapplied = true
+				} else {
+					row.unappliedAmount = value
+				}
 			}
 		}
 	case "expenses":
@@ -844,6 +862,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "payment_refunds":
 		required["payment"] = "payments"
+		_ = json.Unmarshal(fields["status"], &row.refundStatus)
 		if presentDocumentRef(fields["trust_entry"]) {
 			required["trust_entry"] = "trust_ledger"
 		}
@@ -973,6 +992,19 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentRefWithheld = code == "withheld_required_reference"
 		}
 		row.deps = append(row.deps, deps...)
+		if row.entity == "payment_refunds" {
+			switch name {
+			case "payment":
+				if len(deps) != 0 {
+					row.paymentID = deps[0].id
+				}
+			case "trust_entry":
+				row.trustEntryWithheld = code == "withheld_required_reference"
+				if len(deps) != 0 {
+					row.trustEntryID = deps[0].id
+				}
+			}
+		}
 		if row.entity == "payments" {
 			if name == "trust_entry" {
 				row.trustEntryWithheld = code == "withheld_required_reference"
@@ -1210,6 +1242,15 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 			return true
 		}
 	}
+	if row.entity == "payment_refunds" && row.refundStatus == "completed" &&
+		row.trustEntryID == "" && !row.trustEntryWithheld {
+		key := recordKey("payments", row.paymentID)
+		payment := open[key]
+		if payment == nil {
+			payment = held[key]
+		}
+		return payment != nil && payment.paymentDestination == "trust"
+	}
 	return false
 }
 
@@ -1358,6 +1399,9 @@ func noteAllocations(ctx context.Context, rows []*decoded) {
 }
 
 func paymentReason(ctx context.Context, row *decoded, open, held map[string]*decoded, allocs paymentAllocations) (string, string) {
+	if row.invalidUnapplied {
+		return "reconciliation_mismatch", "unapplied payment amount is invalid"
+	}
 	openAllocs := bucketItems(allocs.open[row.sourceID])
 	heldAllocs := bucketItems(allocs.held[row.sourceID])
 	noteAllocations(ctx, openAllocs)
@@ -1396,6 +1440,10 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		entry = open[key]
 		if entry == nil {
 			entry = held[key]
+		}
+		if entry != nil && row.paymentMethod == "internal_transfer" && row.paymentStatus == "completed" &&
+			entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating" {
+			return "reconciliation_mismatch", "internal transfer does not reference a trust transfer"
 		}
 		if entry != nil && (conflictingKnownIDs(entry.matterID, row.matterID) || conflictingKnownIDs(entry.clientID, row.clientID)) {
 			return "reconciliation_mismatch", "trust entry ownership does not match the payment"
@@ -1537,7 +1585,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers":
+		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
