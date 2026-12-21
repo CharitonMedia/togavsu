@@ -156,9 +156,16 @@ type PortableApprovalContact struct {
 	Selected        bool
 }
 
-// PortableReviewPage carries archive-level status. Record findings, counts,
-// and source identifiers stay in encrypted staging until an authorized contact
-// approval lists eligible source ids. EvidencePayload is the independent
+type PortableAnomaly struct {
+	Stream   string
+	Row      uint64
+	Problem  string
+	FollowUp string
+}
+
+// PortableReviewPage carries archive-level status. Anomalies are shown after
+// source confirmation and authorization, using only codes and source positions.
+// EvidencePayload is the independent
 // evidence text for the administrator who owns the upload. Approval fields
 // are empty unless that administrator can see a contact approval.
 type PortableReviewPage struct {
@@ -176,6 +183,7 @@ type PortableReviewPage struct {
 	ProtectedWithheld      bool
 	ModuleDataExcluded     bool
 	UnsupportedTypes       bool
+	Anomalies              []PortableAnomaly
 	EvidenceState          string
 	EvidencePayload        string
 	EvidenceRevision       string

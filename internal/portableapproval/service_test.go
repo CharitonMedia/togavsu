@@ -295,7 +295,7 @@ func TestOfferListsOnlyEligibleNewContacts(t *testing.T) {
 	}
 }
 
-func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
+func TestUnrelatedArchiveAnomaliesAllowContactApproval(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, archive(t, "export-1", contactLine("c-ready", secretName, "")))
 	selection := fx.selection("c-ready")
@@ -309,17 +309,30 @@ func TestArchiveIntegrityFailureBlocksContactApproval(t *testing.T) {
 	}
 	for _, code := range []string{"checksum_mismatch", "size_mismatch", "reconciliation_mismatch", "unreferenced_document", "malformed_record", "missing_dependency", "invalid_dependency"} {
 		t.Run(code, func(t *testing.T) {
-			blocked := bound
-			blocked.preview.Findings = []portableimport.Finding{{Code: code, Entity: "file_versions", SourceID: "unrelated"}}
-			shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, blocked)
-			if err != nil || len(shown) != 0 || unmapped != 0 {
+			withAnomaly := bound
+			withAnomaly.preview.Findings = []portableimport.Finding{{Code: code, Entity: "file_versions", SourceID: "unrelated"}}
+			shown, unmapped, err := fx.approval.eligibleShown(ctx, fx.admin, withAnomaly)
+			if err != nil || len(shown) != 1 || unmapped != 0 {
 				t.Fatalf("shown %v err %v", shown, err)
 			}
-			_, err = fx.approval.deriveFrom(ctx, selection, blocked)
-			if !errors.Is(err, ErrDenied) {
-				t.Fatalf("expected approval denial, got %v", err)
+			if _, err := fx.approval.deriveFrom(ctx, selection, withAnomaly); err != nil {
+				t.Fatalf("unrelated anomaly prevented approval: %v", err)
 			}
 		})
+	}
+}
+
+func verifyArchiveAnomaly(t *testing.T, fx *fixture, entity string, want bool) {
+	t.Helper()
+	bound, err := fx.approval.boundPreview(context.Background(), fx.selection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := slices.ContainsFunc(bound.preview.Findings, func(finding portableimport.Finding) bool {
+		return finding.Entity == entity && (finding.Code == "missing_dependency" || finding.Code == "invalid_dependency" || finding.Code == "reconciliation_mismatch")
+	})
+	if found != want {
+		t.Fatalf("blocking reference anomaly on %s = %t, want %t; findings: %+v", entity, found, want, bound.preview.Findings)
 	}
 }
 
@@ -339,14 +352,15 @@ func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
 			raw := archiveWithStreams(t, "export-1", map[string][]string{"matter_parties": {party}}, contactLine("c-ready", secretName, ""))
 			fx := newFixture(t, raw)
 			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-			if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
-				t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
+			if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
+				t.Fatalf("eligible contacts %v, error %v", offer.Eligible, err)
 			}
+			verifyArchiveAnomaly(t, fx, "matter_parties", !tc.eligible)
 		})
 	}
 }
 
-func TestInvalidTrustReversalBlocksContactApproval(t *testing.T) {
+func TestInvalidTrustReversalIsReportedWithoutBlockingContactApproval(t *testing.T) {
 	const entry = `{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"reversal","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`
 	const otherAccountDeposit = `{"id":"entry-2","account":{"entity":"trust_accounts","id":"trust-2"},"amount":{"minor_units":"100","currency":"USD"},"kind":"deposit","effective_date":"2020-01-14"}`
 	first := strings.Replace(entry, `"id":"entry-1"}}`, `"id":"entry-2"}}`, 1)
@@ -378,9 +392,10 @@ func TestInvalidTrustReversalBlocksContactApproval(t *testing.T) {
 			}, contactLine("c-ready", secretName, ""))
 			fx := newFixture(t, raw)
 			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-			if err != nil || len(offer.Eligible) != 0 {
-				t.Fatalf("invalid reversal left eligible contacts: %v, error %v", offer.Eligible, err)
+			if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
+				t.Fatalf("invalid reversal blocked an independent contact: %v, error %v", offer.Eligible, err)
 			}
+			verifyArchiveAnomaly(t, fx, "trust_ledger", true)
 		})
 	}
 }
@@ -408,19 +423,20 @@ func TestFinancialOwnershipRequiresReferencesOrWithholding(t *testing.T) {
 			}, contactLine("c-ready", secretName, ""))
 			fx := newFixture(t, raw)
 			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-			if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
-				t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
+			if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
+				t.Fatalf("eligible contacts %v, error %v", offer.Eligible, err)
 			}
+			verifyArchiveAnomaly(t, fx, tc.entity, !tc.eligible)
 		})
 	}
 }
 
-func TestMalformedContactFieldCollectionBlocksContactApproval(t *testing.T) {
+func TestMalformedContactFieldCollectionBlocksOnlyThatContact(t *testing.T) {
 	const linked = `{"id":"c-link","kind":"person","full_name":"Synthetic linked contact","archived":false,"custom_fields":{"type":"contact","value":"contact-missing"}}`
 	fx := newFixture(t, archive(t, "export-1", linked, contactLine("c-ready", secretName, "")))
 	offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-	if err != nil || len(offer.Eligible) != 0 {
-		t.Fatalf("malformed contact field collection left eligible contacts: %v, error %v", offer.Eligible, err)
+	if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
+		t.Fatalf("malformed contact affected the wrong contact: %v, error %v", offer.Eligible, err)
 	}
 }
 func TestContactLinkRequiresExistingTargetOrWithholding(t *testing.T) {
@@ -440,8 +456,12 @@ func TestContactLinkRequiresExistingTargetOrWithholding(t *testing.T) {
 			linked := fmt.Sprintf(`{"id":"c-link","kind":"person","full_name":"Synthetic linked contact","archived":false,"custom_fields":[{"definition_id":"related","key":"related","label":"Related contact","type":"contact",%s}]}`, tc.link)
 			fx := newFixture(t, archive(t, "export-1", linked, contactLine("c-ready", secretName, "")))
 			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-			if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
-				t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
+			if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
+				t.Fatalf("eligible contacts %v, error %v", offer.Eligible, err)
+			}
+			verifyArchiveAnomaly(t, fx, "contacts", !tc.eligible)
+			if !tc.eligible && slices.Contains(offer.Eligible, "c-link") {
+				t.Fatal("contact with a broken source link was eligible")
 			}
 		})
 	}
@@ -474,9 +494,10 @@ func TestNestedCustomContactLinkRequiresTargetOrWithholding(t *testing.T) {
 					raw := archiveWithStreams(t, "export-1", streams, contactLine("c-ready", secretName, ""))
 					fx := newFixture(t, raw)
 					offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-					if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
-						t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
+					if err != nil || !slices.Equal(offer.Eligible, []string{"c-ready"}) {
+						t.Fatalf("eligible contacts %v, error %v", offer.Eligible, err)
 					}
+					verifyArchiveAnomaly(t, fx, entity, !tc.eligible)
 				})
 			}
 		})

@@ -546,7 +546,11 @@ func (a *portableReviewAdmin) Review(r *http.Request, p domain.Principal, job st
 		return page, nil
 	}
 	page = a.decorateSource(r.Context(), p, scope, page)
-	return a.decorateApproval(r.Context(), p, scope, page), nil
+	page = a.decorateApproval(r.Context(), p, scope, page)
+	if page.ApprovalState == dashboard.PortableApprovalStateOpen || page.ApprovalState == dashboard.PortableApprovalStateEmpty {
+		page.Anomalies = portableAnomalies(preview.Findings)
+	}
+	return page, nil
 }
 
 func (a *portableReviewAdmin) Stage(r *http.Request, p domain.Principal) (string, error) {
@@ -995,6 +999,49 @@ func publicReview(job string, preview portableimport.Preview) dashboard.Portable
 		page.Authorization = "not_evaluated"
 	}
 	return page
+}
+
+// portableAnomalies uses fixed descriptions. Archive-provided IDs, messages
+// and any unrecognized stream names stay in the encrypted staging record.
+func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAnomaly {
+	var anomalies []dashboard.PortableAnomaly
+	for _, finding := range findings {
+		item := dashboard.PortableAnomaly{Row: finding.SourceRow}
+		if finding.SourceRow != 0 {
+			// Only reader-recognized streams are assigned record positions.
+			item.Stream = finding.Entity
+		}
+		switch finding.Code {
+		case "missing_dependency":
+			item.Problem = "A related record is missing from the archive."
+			item.FollowUp = "Find the related record in the source and add the link manually if it is needed."
+		case "invalid_dependency":
+			item.Problem = "A related record conflicts with this record."
+			item.FollowUp = "Check which relationship is correct before adding or changing a link."
+		case "dependency_held":
+			item.Problem = "A related record could not be staged for import."
+			item.FollowUp = "Review the related record before linking it."
+		case "checksum_mismatch", "size_mismatch", "unreferenced_document":
+			item.Problem = "The document could not be matched to a verified original."
+			item.FollowUp = "Check the source file. Upload a verified copy manually if the document is needed."
+		case "reconciliation_mismatch", "unsupported_posting", "partial_payment_discloses_total":
+			item.Problem = "A financial record could not be verified for posting."
+			item.FollowUp = "Compare the record with the source ledger before posting it."
+		case "malformed_record":
+			item.Problem = "A record has invalid or inconsistent source data."
+			item.FollowUp = "Check the source row and correct it if the record is needed."
+		case "withheld_required_reference":
+			item.Problem = "The archive marks a related record as withheld."
+			item.FollowUp = "Skip this if the omission was intentional, or export the related record if it is needed."
+		case "unsupported_field", "unsupported_entity", "module_data_excluded":
+			item.Problem = "This importer does not map some source data."
+			item.FollowUp = "Decide whether to enter the data manually, import it through its module, or leave it out."
+		default:
+			continue
+		}
+		anomalies = append(anomalies, item)
+	}
+	return anomalies
 }
 
 func allow(value string, ok ...string) string {

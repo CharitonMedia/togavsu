@@ -168,6 +168,29 @@ func archiveContactLine(t *testing.T, raw []byte) string {
 	return string(line)
 }
 
+func TestCommitKeepsAnomaliesAndImportsValidContacts(t *testing.T) {
+	ctx := context.Background()
+	w := openWorld(t)
+	const invalid = `{"id":"bad-contact","kind":"person","full_name":"Synthetic incomplete","archived":null}`
+	raw := archive(t, "job-1", richLine(sourceID, secretName, ""), invalid)
+	w.addArchive(t, "job-1", raw)
+	sel := w.approve(t, sourceID)
+	result, err := w.commit.Commit(ctx, w.admin, sel)
+	if err != nil || len(result.Contacts) != 1 || result.Contacts[0].SourceID != sourceID {
+		t.Fatalf("valid contact commit failed: %+v, %v", result, err)
+	}
+	preview, err := w.repo.Resume(ctx, portableimport.Scope{Owner: w.install, Job: "job-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range preview.Findings {
+		if finding.Entity == "contacts" && finding.SourceID == "bad-contact" && finding.SourceRow == 2 {
+			return
+		}
+	}
+	t.Fatalf("the committed import did not retain the source location of the anomaly: %+v", preview.Findings)
+}
+
 func TestCommitApprovedContact(t *testing.T) {
 	ctx := context.Background()
 	line := strings.TrimSuffix(richLine(sourceID, secretName, secretSSN), "}") +
@@ -1110,8 +1133,9 @@ func richLine(id, name, ssn string) string {
 	return strings.TrimSuffix(line, "}") + `,"ssn_ein":"` + ssn + `"}`
 }
 
-func archive(t *testing.T, exportID, line string) []byte {
+func archive(t *testing.T, exportID, line string, extra ...string) []byte {
 	t.Helper()
+	contacts := append([]string{line}, extra...)
 	const schema = `{
   "type": "object",
   "required": ["id", "kind", "full_name"],
@@ -1121,7 +1145,7 @@ func archive(t *testing.T, exportID, line string) []byte {
 		"format": "togavsu-portable-data", "format_version": 1, "export_id": exportID,
 		"application_version": "dev", "created_at": "2026-12-16T15:30:00Z", "completeness": "partial",
 		"source_system": verifiedSys, "source_dataset_id": verifiedSet,
-		"entities": []map[string]any{{"name": "contacts", "count": 1, "schema": "schemas/contacts.schema.json"}},
+		"entities": []map[string]any{{"name": "contacts", "count": len(contacts), "schema": "schemas/contacts.schema.json"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1130,7 +1154,7 @@ func archive(t *testing.T, exportID, line string) []byte {
 		{"manifest.json", string(manifest)},
 		{"README.txt", "Synthetic portable archive\n"},
 		{"schemas/contacts.schema.json", schema},
-		{"data/contacts.jsonl", line + "\n"},
+		{"data/contacts.jsonl", strings.Join(contacts, "\n") + "\n"},
 	}
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)

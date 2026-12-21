@@ -128,6 +128,27 @@ func TestPublicReviewOmitsProtectedAggregates(t *testing.T) {
 	}
 }
 
+func TestPortableAnomaliesDescribeActionsWithoutSourceValues(t *testing.T) {
+	findings := []portableimport.Finding{
+		{Code: "missing_dependency", Entity: "file_versions", SourceRow: 7, SourceID: reviewSecretID, Message: reviewSecretWho},
+		{Code: "unreferenced_document", Entity: reviewSecretAlt},
+	}
+	items := portableAnomalies(findings)
+	if len(items) != 2 || items[0].Stream != "file_versions" || items[0].Row != 7 ||
+		items[0].FollowUp == "" || items[1].Stream != "" || !strings.Contains(items[1].FollowUp, "Upload") {
+		t.Fatalf("unexpected anomaly list: %+v", items)
+	}
+	raw, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{reviewSecretID, reviewSecretWho, reviewSecretAlt} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("anomaly list exposed a source value: %s", raw)
+		}
+	}
+}
+
 func TestPortableStagingCleanupRemovesFailedAndExpiredUploads(t *testing.T) {
 	rh := newReviewHarness(t)
 	ctx := context.Background()

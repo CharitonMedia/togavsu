@@ -71,6 +71,7 @@ type parsedArchive struct {
 type decoded struct {
 	entity                     string
 	sourceID                   string
+	sourceRow                  uint64
 	projection                 []byte
 	deps                       []depRef
 	brokenRef                  bool
@@ -1096,7 +1097,9 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 	defer input.Close()
 	lines := bufio.NewScanner(cancelReader{ctx, input})
 	lines.Buffer(nil, maxRecordLine+len("\r\n"))
+	var sourceRow uint64
 	for lines.Scan() {
+		sourceRow++
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -1108,6 +1111,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if err != nil {
 			return err
 		}
+		row.sourceRow = sourceRow
 		if entity == "contacts" || entity == "matters" || entity == "time_entries" || entity == "expenses" {
 			deps, valid := contactLinkDependencies(line)
 			row.deps = append(row.deps, deps...)
