@@ -294,9 +294,9 @@ func validPortableHistory(in PortableHistory) error {
 }
 
 type storedHistory struct {
-	fileID, versionID, sha, media, matter, folder, name, archive, sourceVersion, createdBy string
-	size, number                                                                           int64
-	versions                                                                               []storedHistoryVersion
+	fileID, versionID, sha, media, matter, folder, name, sourceVersion, createdBy string
+	size, number                                                                  int64
+	versions                                                                      []storedHistoryVersion
 }
 
 type storedHistoryVersion struct {
@@ -313,7 +313,7 @@ func samePortableHistory(row storedHistory, in PortableHistory) bool {
 	last := in.Versions[len(in.Versions)-1]
 	if row.sha != last.SHA256 || row.size != last.Size || row.media != last.MediaType || row.number != last.SourceVersionNumber ||
 		row.matter != string(in.MatterID) || row.folder != string(in.FolderID) || row.name != in.Name ||
-		row.archive != in.ArchiveSHA256 || row.sourceVersion != last.SourceVersionID || row.fileID == "" || row.versionID == "" {
+		row.sourceVersion != last.SourceVersionID || row.fileID == "" || row.versionID == "" {
 		return false
 	}
 	if len(row.versions) != len(in.Versions) {
@@ -335,11 +335,11 @@ func (s *Service) loadPortableHistory(ctx context.Context, in PortableHistory) (
 	}
 	var row storedHistory
 	var installationID string
-	err := s.st.row(ctx, `SELECT file_id, version_id, sha256, size_bytes, media_type, matter_id, folder_id, display_name, archive_sha256, source_version_id, source_version_number, created_by, installation_id
+	err := s.st.row(ctx, `SELECT file_id, version_id, sha256, size_bytes, media_type, matter_id, folder_id, display_name, source_version_id, source_version_number, created_by, installation_id
 		FROM portable_document_provenance
 		WHERE source_system = ? AND dataset_id = ? AND source_file_id = ?`,
 		in.SourceSystem, in.DatasetID, in.SourceFileID,
-	).Scan(&row.fileID, &row.versionID, &row.sha, &row.size, &row.media, &row.matter, &row.folder, &row.name, &row.archive, &row.sourceVersion, &row.number, &row.createdBy, &installationID)
+	).Scan(&row.fileID, &row.versionID, &row.sha, &row.size, &row.media, &row.matter, &row.folder, &row.name, &row.sourceVersion, &row.number, &row.createdBy, &installationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedHistory{}, false, nil
 	}

@@ -64,7 +64,7 @@ func TestPortableHistoryOrderedOriginalsAndReplay(t *testing.T) {
 	if err != nil || filed.File.Name != "Tender History.pdf" || filed.File.FolderID == nil || *filed.File.FolderID != folder.ID {
 		t.Fatalf("Doc Tender filing: %+v %v", filed, err)
 	}
-	restoredReq := req
+	restoredReq := importRequest(repackPortableArchive(t, body), string(e.OpenMatter()), string(folder.ID), id, "History.pdf")
 	restoredReq.Identity.InstallationID = "restored-installation"
 	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), restoredReq)
 	if err != nil {
@@ -169,7 +169,7 @@ func TestPortableHistoryChangedInput(t *testing.T) {
 		parts[0],
 		{id: "ver-2b", media: "text/plain", body: parts[1].body},
 	}, "")
-	single := singleArchive(t, "file-1", "ver-1", "matter-1", "folder-1", "application/pdf", parts[0].body)
+	single := singleArchive(t, "file-1", "ver-2", "matter-1", "folder-1", parts[1].media, parts[1].body)
 	cases := []portabledocuments.ImportRequest{
 		renamed,
 		moved,

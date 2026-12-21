@@ -94,7 +94,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, files.PortableOriginal{
 			Name: name, MatterID: matter, MediaType: media, Size: int64(len(document.Body)), SHA256: myCaseDigest(document.Body),
 			InstallationID: install, SourceSystem: "mycase", DatasetID: fileDataset,
-			SourceFileID: "doc-" + id, SourceVersionID: "ver-" + id, ArchiveSHA256: archiveDigest, MyCaseBundle: true,
+			SourceFileID: "doc-" + id, SourceVersionID: "ver-" + id, ArchiveSHA256: archiveDigest,
 			AuthorizeCommit: func(ctx context.Context) error {
 				authorizationErr = app.lockMyCaseAdministrator(ctx, p)
 				return authorizationErr

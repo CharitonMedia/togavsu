@@ -43,9 +43,6 @@ type PortableOriginal struct {
 	SourceVersionID string
 	ArchiveSHA256   string
 	SourceSavedAt   time.Time
-	// MyCaseBundle reuses an original from the same case folder across
-	// split uploads.
-	MyCaseBundle bool
 	// AuthorizeCommit optionally rechecks the initiating actor inside the
 	// file transaction after storage. An error rolls back the new original.
 	AuthorizeCommit func(context.Context) error
@@ -194,9 +191,6 @@ func portableActor(p domain.Principal) error {
 }
 
 func validPortableOriginal(in PortableOriginal) error {
-	if in.MyCaseBundle && in.SourceSystem != "mycase" {
-		return domain.Invalid("source", "the bundle must be a MyCase export")
-	}
 	if in.MatterID == "" {
 		return domain.Invalid("matter_id", "a portable original needs a matter")
 	}
@@ -282,14 +276,14 @@ func spaces(value string) bool {
 }
 
 type storedOriginal struct {
-	FileID, VersionID, SHA, Media, Matter, Folder, Name, Archive, SourceVersion, CreatedBy string
-	Size                                                                                   int64
+	FileID, VersionID, SHA, Media, Matter, Folder, Name, SourceVersion, CreatedBy string
+	Size, Number                                                                  int64
 }
 
 func samePortableOriginal(row storedOriginal, in PortableOriginal) bool {
 	return row.SHA == in.SHA256 && row.Size == in.Size && row.Media == in.MediaType &&
 		row.Matter == string(in.MatterID) && row.Folder == string(in.FolderID) && row.Name == in.Name &&
-		(row.Archive == in.ArchiveSHA256 || in.MyCaseBundle) && row.SourceVersion == in.SourceVersionID && row.FileID != "" && row.VersionID != ""
+		row.Number == int64(zero)+1 && row.SourceVersion == in.SourceVersionID && row.FileID != "" && row.VersionID != ""
 }
 
 func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal) (storedOriginal, bool, error) {
@@ -297,11 +291,11 @@ func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal)
 		return storedOriginal{}, false, err
 	}
 	var row storedOriginal
-	err := s.st.row(ctx, `SELECT file_id, version_id, sha256, size_bytes, media_type, matter_id, folder_id, display_name, archive_sha256, source_version_id, created_by
+	err := s.st.row(ctx, `SELECT file_id, version_id, sha256, size_bytes, media_type, matter_id, folder_id, display_name, source_version_id, source_version_number, created_by
 		FROM portable_document_provenance
 		WHERE source_system = ? AND dataset_id = ? AND source_file_id = ?`,
 		in.SourceSystem, in.DatasetID, in.SourceFileID,
-	).Scan(&row.FileID, &row.VersionID, &row.SHA, &row.Size, &row.Media, &row.Matter, &row.Folder, &row.Name, &row.Archive, &row.SourceVersion, &row.CreatedBy)
+	).Scan(&row.FileID, &row.VersionID, &row.SHA, &row.Size, &row.Media, &row.Matter, &row.Folder, &row.Name, &row.SourceVersion, &row.Number, &row.CreatedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedOriginal{}, false, nil
 	}

@@ -86,7 +86,7 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 	if err != nil || filed.File.Name != "Tender Letter.pdf" || filed.File.FolderID == nil || *filed.File.FolderID != folder.ID {
 		t.Fatalf("Doc Tender filing: %+v %v", filed, err)
 	}
-	restoredReq := req
+	restoredReq := importRequest(repackPortableArchive(t, body), string(e.OpenMatter()), string(folder.ID), id, "Letter.pdf")
 	restoredReq.Identity.InstallationID = "restored-installation"
 	again, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), restoredReq)
 	if err != nil {
@@ -672,6 +672,28 @@ func zipArchive(t *testing.T, streams, blobs map[string]string) []byte {
 		t.Fatal(err)
 	}
 	if _, err := io.WriteString(writer, checksums.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func repackPortableArchive(t *testing.T, body []byte) []byte {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+	for _, member := range reader.File {
+		if err := archive.Copy(member); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.SetComment("Repacked for a new upload"); err != nil {
 		t.Fatal(err)
 	}
 	if err := archive.Close(); err != nil {
