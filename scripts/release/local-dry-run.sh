@@ -77,8 +77,10 @@ revision=$(git -C "$release_root" rev-parse HEAD)
 mkdir -p "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag"
 unset TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK
 if [[ -d $release_root/skills/togavsu-setup ]]; then
-  (cd "$release_root" && bash scripts/release/package-skill.sh "$revision" \
-    "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/togavsu-setup-skill.zip")
+  # This isolated rehearsal uses throwaway keys, a loopback registry and
+  # local release assets; it is not a publication path.
+  git -C "$release_root" archive --format=zip --prefix=togavsu-setup/ \
+    "$revision:skills/togavsu-setup" > "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/togavsu-setup-skill.zip"
 else
   export TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK=1
   echo "SKIP packaging setup skill: local worktree has no skills/togavsu-setup tree"

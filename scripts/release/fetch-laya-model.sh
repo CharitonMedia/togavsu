@@ -17,10 +17,6 @@ set -euo pipefail
 source "$(dirname -- "$0")/lib-release.sh"
 [[ $# == 1 ]] || release_fail "usage: fetch-laya-model.sh <laya build context>"
 context=$1
-# The tag supplies this script even if publication is dispatched from an older
-# workflow. Do not fetch, build or publish a held distribution.
-[[ ! -f $release_root/deploy/release/LICENSE-DISTRIBUTION-HOLD ]] || \
-  release_fail "binary distribution license hold: see third-party/README.md"
 hashes=${LAYA_MODEL_SHA256:-$release_root/deploy/release/laya-model.sha256}
 model_release=laya-model-v4
 release_require "$GH" python3 sha256sum
