@@ -1425,6 +1425,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "trust_flat_fee_applications":
 		required["trust_entry"], required["matter"] = "trust_ledger", "matters"
 	case "payment_plans":
+		if presentDocumentRef(fields["cancelled_by"]) {
+			required["cancelled_by"] = "users"
+		}
 		_ = json.Unmarshal(fields["destination"], &row.planDestination)
 		_ = json.Unmarshal(fields["processor"], &row.planProcessor)
 		required["matter"], required["payer_contact"] = "matters", "contacts"
@@ -1502,7 +1505,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		var status string
 		_ = json.Unmarshal(fields["status"], &status)
-		if status == "resolved" || presentDocumentRef(fields["resolved_at"]) || presentDocumentRef(fields["resolved_by"]) {
+		resolvedAt := string(bytes.TrimSpace(fields["resolved_at"]))
+		hasResolutionDate := presentDocumentRef(fields["resolved_at"]) && resolvedAt != "0" && resolvedAt != `"0"`
+		if status == "resolved" || hasResolutionDate || presentDocumentRef(fields["resolved_by"]) {
 			required["resolved_by"] = "users"
 		}
 	case "trust_ledger":
@@ -1620,7 +1625,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			(row.entity == "payments" && (name == "replenishment_request" || name == "payment_plan")) ||
 			(row.entity == "file_renditions" && name == "made_by") ||
 			(row.entity == "invoices" && (name == "document_of_record_file" || name == "document_of_record_version")) ||
-			(row.entity == "payment_plans" && name == "down_payment") ||
+			(row.entity == "payment_plans" && (name == "down_payment" || name == "cancelled_by")) ||
 			(row.entity == "invoice_lines" && name == "fee_item") ||
 			(row.entity == "fee_items" && name == "practice_area") ||
 			(row.entity == "court_profiles" && name == "verified_by") ||
@@ -1984,6 +1989,17 @@ func holdSorted(ctx context.Context, open, held map[string]*decoded, allocs paym
 	return moved, nil
 }
 
+func originalPaymentTrustEntry(row *decoded, open, held map[string]*decoded) *decoded {
+	id := row.trustEntryID
+	if id == "" && row.reversalEntryID != "" {
+		reversal := knownDependency("trust_ledger", row.reversalEntryID, open, held)
+		if reversal != nil && reversal.trustReversal {
+			id = reversal.trustReversalOf
+		}
+	}
+	return knownDependency("trust_ledger", id, open, held)
+}
+
 func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 	for _, dep := range row.deps {
 		key := recordKey(dep.entity, dep.id)
@@ -1993,7 +2009,7 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 	}
 	if row.entity == "payments" && row.invoiceID == "" && !row.invoiceWithheld &&
 		(row.paymentStatus == "completed" || row.paymentStatus == "reversed") {
-		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
+		entry := originalPaymentTrustEntry(row, open, held)
 		if entry != nil && (entry.trustKind == "transfer" || entry.trustKind == "transfer_to_operating") {
 			return true
 		}
@@ -2300,11 +2316,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				conflictingKnownIDs(row.amount, reversal.amount)) {
 			return true
 		}
-		originalID := row.trustEntryID
-		if originalID == "" {
-			originalID = reversal.trustReversalOf
-		}
-		original := knownDependency("trust_ledger", originalID, open, held)
+		original := originalPaymentTrustEntry(row, open, held)
 		if original == nil {
 			return false
 		}

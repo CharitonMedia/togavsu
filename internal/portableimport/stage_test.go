@@ -2490,6 +2490,8 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 			`{"id":"charged-default-processor","destination":"trust","status":"active","down_payment_cents":"1000","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"setup-failed","destination":"operating","status":"setup_failed","processor":"lawpay","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"module-setup-failed","destination":"trust","status":"setup_failed","processor":"test-processor","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"missing-canceller","destination":"trust","status":"cancelled","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"},"cancelled_by":{"entity":"users","id":"missing"}}`,
+			`{"id":"withheld-canceller","destination":"trust","status":"cancelled","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"},"cancelled_by":{"withheld":"outside_scope"}}`,
 		),
 	}
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
@@ -2497,6 +2499,8 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "payment_plans", "charged-plan") ||
 		!hasFinding(preview, "missing_dependency", "payment_plans", "charged-default-processor") ||
 		!hasFinding(preview, "missing_dependency", "payment_plans", "module-setup-failed") ||
+		!hasFinding(preview, "missing_dependency", "payment_plans", "missing-canceller") ||
+		hasFinding(preview, "missing_dependency", "payment_plans", "withheld-canceller") ||
 		hasFinding(preview, "missing_dependency", "payment_plans", "trust-plan") {
 		t.Fatalf("incorrect plan invoice link requirements: %+v", preview.Findings)
 	}
@@ -2660,6 +2664,11 @@ func TestInferredTrustTransferAndDepositInvoiceRules(t *testing.T) {
 	transfer.invoiceWithheld = true
 	if absentRequiredRecord(transfer, open, nil) {
 		t.Fatal("explicit invoice withholding was ignored")
+	}
+	open[recordKey("trust_ledger", "reversal")] = &decoded{trustReversal: true, trustReversalOf: "transfer"}
+	reversed := &decoded{entity: "payments", paymentStatus: "reversed", paymentDestination: "operating", reversalEntryID: "reversal", trustEntryWithheld: true, partial: true}
+	if !absentRequiredRecord(reversed, open, nil) {
+		t.Fatal("reversed transfer accepted without an invoice when the reversal identified its original entry")
 	}
 	receipt := &decoded{entity: "payments", paymentStatus: "completed", trustEntryID: "deposit", invoiceID: "invoice", matterID: "matter", amount: "100", currency: "USD"}
 	if code, _ := paymentReason(context.Background(), receipt, open, nil, paymentAllocations{}); code != "reconciliation_mismatch" {
