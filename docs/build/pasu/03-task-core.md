@@ -34,7 +34,8 @@ both the task and recipient. All 7 write operations also honor the core REST/MCP
 idempotency header. A content-free inbox event is visible only to the named
 recipient in activity or timeline; modules do not receive it. Canonical task
 events contain no task/comment text, file pins or private handoff IDs. The
-append-only audit ledger records actor and changes. Attachment history stores
+append-only audit ledger records actor and changes. Audit access inherits the
+underlying task or inbox read scope. Attachment history stores
 only opaque old/new file-version references, with current task and exact file
 authorization enforced again when an audit reader tries to retrieve them.
 

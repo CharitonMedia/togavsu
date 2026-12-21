@@ -31,6 +31,7 @@ type Service struct {
 	// moduleOn is the module runtime's installed-and-enabled check (SetModuleCheck).
 	moduleOn          func(ctx context.Context, module string) (bool, error)
 	paymentReadable   func(context.Context, domain.Principal, domain.Event) bool
+	pasuAudit         func(context.Context, domain.Principal, string, domain.ID) bool
 	pasuArtifactAudit func(context.Context, domain.Principal, domain.ID, string) bool
 	// recordMatter names the matter of another service's audit row (SetAuditMatter).
 	recordMatter func(ctx context.Context, entity string, id domain.ID) (domain.ID, bool)

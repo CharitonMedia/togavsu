@@ -25,7 +25,7 @@ func (a *App) openPasuTasks() {
 		},
 		VerifyArtifact: a.verifyPasuArtifact,
 	}
-	a.Practice.SetPasuArtifactAudit(a.PasuTasks.CanReadArtifactAudit)
+	a.Practice.SetPasuAudit(a.PasuTasks.CanReadAudit, a.PasuTasks.CanReadArtifactAudit)
 }
 
 func (a *App) verifyPasuArtifact(ctx context.Context, p domain.Principal, matter *domain.ID, ref pasutasks.Artifact) error {

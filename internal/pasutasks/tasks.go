@@ -215,6 +215,35 @@ func (s *Service) ReplayTask(ctx context.Context, p domain.Principal, saved Task
 	return s.project(ctx, p, saved), nil
 }
 
+// CanReadAudit applies the native record's current access rule before a
+// generic audit endpoint can show a Pasu row. File pins have an extra check.
+func (s *Service) CanReadAudit(ctx context.Context, p domain.Principal, entity string, id domain.ID) bool {
+	var taskID domain.ID
+	scope := taskRead
+	switch entity {
+	case "pasu_task":
+		taskID = id
+	case "pasu_task_comment":
+		if authorize(p, taskRead) != nil || s.q(ctx).QueryRowContext(ctx,
+			`SELECT task_id FROM pasu_task_comments WHERE id=$1`, id).Scan(&taskID) != nil {
+			return false
+		}
+	case domain.PasuInboxEventRecord:
+		scope = inboxRead
+		// Match inbox inspection authorization, not generic event authorization.
+		// Scoped admins may inspect addressed receipts; the event feed is owner-only.
+		if authorize(p, scope) != nil || s.q(ctx).QueryRowContext(ctx,
+			`SELECT task_id FROM pasu_inbox WHERE id=$1 AND (recipient_id=$2 OR $3)`,
+			id, p.UserID, p.HasRole(domain.RoleAdmin)).Scan(&taskID) != nil {
+			return false
+		}
+	default:
+		return false
+	}
+	_, err := s.accessibleTask(ctx, p, taskID, scope)
+	return err == nil
+}
+
 func bounds(raw int, cursor domain.ID) (int, domain.ID, error) {
 	if raw < domain.APIPageSizeMin-1 || raw > domain.APIPageSizeCeiling {
 		return 0, "", domain.Invalid("limit", "choose a limit from 1 to 10000")

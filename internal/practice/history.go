@@ -39,7 +39,9 @@ func (s *Service) History(ctx context.Context, p domain.Principal, entity string
 		if !row.MatterID.IsZero() && !s.visibleMatter(ctx, p, row.MatterID) {
 			continue
 		}
-		out = append(out, s.historyRow(ctx, p, row))
+		if s.auditRecordAllows(ctx, p, row.Entry) {
+			out = append(out, s.historyRow(ctx, p, row))
+		}
 	}
 	return out, nil
 }
@@ -319,12 +321,6 @@ func (s *Service) eventContact(ctx context.Context, row domain.Event) (domain.ID
 	default:
 		return "", false
 	}
-}
-
-// SetPasuArtifactAudit connects protected attachment history to the native
-// task and file policy. Without a resolver, opaque references stay redacted.
-func (s *Service) SetPasuArtifactAudit(check func(context.Context, domain.Principal, domain.ID, string) bool) {
-	s.pasuArtifactAudit = check
 }
 
 func (s *Service) historyRow(ctx context.Context, p domain.Principal, row storedAudit) HistoryRow {

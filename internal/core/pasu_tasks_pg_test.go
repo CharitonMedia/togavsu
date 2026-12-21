@@ -344,6 +344,41 @@ func TestPGPasuServiceRequiresOperationScopes(t *testing.T) {
 	if err := svc.CanReplayInbox(ctx, inboxWriter, accepted, true); err != nil {
 		t.Fatalf("same recipient couldn't replay accepted receipt: %v", err)
 	}
+	comment, err := svc.Comment(ctx, writer, task.ID, "Synthetic protected audit comment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditOnly := d.token(map[string]any{"name": "Audit only", "scopes": []string{"audit:read"}})
+	taskAudit := d.token(map[string]any{"name": "Task audit", "scopes": []string{"audit:read", "pasu_tasks:read"}})
+	inboxAudit := d.token(map[string]any{"name": "Inbox audit", "scopes": []string{"audit:read", "pasu_inbox:read"}})
+	for _, row := range items(t, auditOnly.must(http.StatusOK, "GET", "/api/v1/audit-log", nil)) {
+		if kind, _ := row["entity_type"].(string); strings.HasPrefix(kind, "pasu_") {
+			t.Fatalf("unfiltered audit list revealed scoped Pasu records: %v", row)
+		}
+	}
+	call := mcpCall(auditOnly, toolName(t, "GET", "/api/v1/audit-log"), map[string]any{"query": map[string]any{"entity_type": domain.PasuInboxEventRecord, "entity_id": item.ID}})
+	if strings.Contains(call.body, `"isError":true`) || strings.Contains(call.body, string(item.ID)) {
+		t.Fatalf("MCP audit-only caller reached the private receipt: %s", call.body)
+	}
+	for _, record := range []struct {
+		kind        string
+		id          domain.ID
+		allow, deny *client
+	}{
+		{"pasu_task", task.ID, taskAudit, inboxAudit},
+		{"pasu_task_comment", comment.ID, taskAudit, inboxAudit},
+		{domain.PasuInboxEventRecord, item.ID, inboxAudit, taskAudit},
+	} {
+		path := "/api/v1/audit-log?entity_type=" + record.kind + "&entity_id=" + string(record.id)
+		for _, denied := range []*client{auditOnly, record.deny} {
+			if got := items(t, denied.must(http.StatusOK, "GET", path, nil)); len(got) != 0 {
+				t.Fatalf("audit token lacked underlying %s read scope but could inspect rows: %v", record.kind, got)
+			}
+		}
+		if got := items(t, record.allow.must(http.StatusOK, "GET", path, nil)); len(got) == 0 {
+			t.Fatalf("authorized bearer did not get %s audit rows", record.kind)
+		}
+	}
 }
 
 func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
@@ -442,13 +477,42 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 	if !strings.Contains(allowed, ver) || !strings.Contains(allowed, version2) || strings.Contains(allowed, "Synthetic replacement body") {
 		t.Fatalf("authorized audit does not distinguish opaque pins safely: %s", allowed)
 	}
+	full := d.token(map[string]any{"name": "Pasu audit with file capability", "scopes": []string{"audit:read", "pasu_tasks:read", "files:read"}})
+	if got := full.must(http.StatusOK, "GET", historyPath, nil).body; !strings.Contains(got, ver) || !strings.Contains(got, version2) {
+		t.Fatalf("authorized bearer could not reconstruct the same pin history: %s", got)
+	}
+	call := mcpCall(full, toolName(t, "GET", "/api/v1/audit-log"), map[string]any{"query": map[string]any{"entity_type": "pasu_task", "entity_id": task}})
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, ver) || !strings.Contains(call.body, version2) {
+		t.Fatalf("authorized MCP audit did not match REST: %s", call.body)
+	}
 	nofile := d.token(map[string]any{"name": "Pasu audit without file capability", "scopes": []string{"audit:read", "pasu_tasks:read"}})
 	if denied := nofile.must(http.StatusOK, "GET", historyPath, nil).body; strings.Contains(denied, ver) || strings.Contains(denied, version2) || !strings.Contains(denied, "redacted") {
 		t.Fatalf("audit reader without file access discovered an immutable version: %s", denied)
 	}
+	uiPins := func() string {
+		t.Helper()
+		ui := d.admin.must(http.StatusOK, "GET", "/admin?tab=system", nil).body
+		_, panel, ok := strings.Cut(ui, "<h2>Audit log</h2>")
+		if !ok {
+			t.Fatal("admin System tab omitted its Audit log panel")
+		}
+		return strings.SplitN(panel, "</section>", 2)[0]
+	}
+	if got := uiPins(); !strings.Contains(got, ver) || !strings.Contains(got, version2) {
+		t.Fatal("admin System tab did not expose currently authorized historical pins")
+	}
 	d.atty.must(http.StatusOK, "POST", "/api/v1/files/"+file2+"/trash", nil)
-	if revoked := d.admin.must(http.StatusOK, "GET", historyPath, nil).body; strings.Contains(revoked, file2) || strings.Contains(revoked, version2) {
-		t.Fatalf("audit history exposed a now-revoked file pin: %s", revoked)
+	for _, principal := range []*client{d.admin, full} {
+		if revoked := principal.must(http.StatusOK, "GET", historyPath, nil).body; strings.Contains(revoked, file2) || strings.Contains(revoked, version2) {
+			t.Fatalf("audit REST history exposed a now-revoked file pin: %s", revoked)
+		}
+	}
+	if revoked := uiPins(); strings.Contains(revoked, file2) || strings.Contains(revoked, version2) {
+		t.Fatal("admin System tab audit exposed a now-revoked file pin")
+	}
+	call = mcpCall(full, toolName(t, "GET", "/api/v1/audit-log"), map[string]any{"query": map[string]any{"entity_type": "pasu_task", "entity_id": task}})
+	if strings.Contains(call.body, `"isError":true`) || strings.Contains(call.body, file2) || strings.Contains(call.body, version2) {
+		t.Fatalf("MCP audit exposed a now-revoked file pin or stopped the audit entirely: %s", call.body)
 	}
 }
 
