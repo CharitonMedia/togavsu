@@ -217,7 +217,10 @@ func internalCategoryIPs(host string, ips []netip.Addr, secure bool, link []neti
 			// Private DNS alone cannot authorize plaintext: a missing Compose
 			// alias can fall through to a firm's DNS and resolve elsewhere.
 			if !ip.IsPrivate() || (!secure && !slices.ContainsFunc(link, func(p netip.Prefix) bool {
-				return p.Contains(ip) && ip != p.Addr() && ip != p.Masked().Addr()
+				// The shipped bridge has no host-side IP. Also reject the default
+				// reserved gateway address in case a local override assigns one.
+				network := p.Masked().Addr()
+				return p.Contains(ip) && ip != p.Addr() && ip != network && ip != network.Next()
 			})) {
 				return false
 			}

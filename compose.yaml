@@ -123,7 +123,7 @@ services:
       UPSTREAM_FILE: /runtime/upstream
       DOCKER_SOCKET: /var/run/docker.sock
       TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules
-      TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_category_model
+      TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private
       TOGAVSU_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_default
       TOGAVSU_APPSECRETS_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_appsecrets
       TOGAVSU_ADMINSECRETS_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_adminsecrets
@@ -322,8 +322,12 @@ networks:
     internal: true
   # Only core and the category model share this one, and it has no way out.
   category_model:
+    # Keep the legacy bridge intact during upgrades; its options can't change in place.
+    name: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private
     internal: true
+    enable_ipv6: false
     driver: bridge
     driver_opts:
       com.docker.network.container_iface_prefix: tgvdec
+      com.docker.network.bridge.inhibit_ipv4: "true"
   marketplace_scanner: {}

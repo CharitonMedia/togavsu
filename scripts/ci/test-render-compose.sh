@@ -77,7 +77,9 @@ for channel in ("public", "candidate"):
         assert ":" + record["tag"] + "@sha256:" in block, service
     assert index_line in rendered
     assert "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules" in rendered
-    assert "TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_category_model" in rendered
+    assert "TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private" in rendered
+    assert "name: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private" in rendered
+    assert 'com.docker.network.bridge.inhibit_ipv4: "true"' in rendered
     assert "networks:\n  modules:\n    internal: true" in rendered
     for service in ("core", "postgres"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]

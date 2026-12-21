@@ -55,6 +55,7 @@ mkdir -p "$work/bin" "$work/keys" "$work/index" "$work/dl"
 chmod 755 "$work" "$work/index"
 loadpid=
 images=
+legacy_category=
 compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/override.yaml" "$@"; }
 cleanup() {
   status=$?
@@ -73,6 +74,9 @@ cleanup() {
   done
   if [ -f "$work/override.yaml" ]; then
     compose down -v --remove-orphans >/dev/null 2>&1 || true
+  fi
+  if [ -n "$legacy_category" ]; then
+    "$docker" network rm "$legacy_category" >/dev/null 2>&1 || true
   fi
   if [ "${TOGAVSU_UPD_KEEP_IMAGES:-0}" != "1" ]; then
     for img in $images; do
@@ -192,8 +196,12 @@ services:
         condition: service_healthy
 EOF
 compose down -v --remove-orphans >/dev/null 2>&1 || true
+# The new Compose network must not reuse an existing bridge from a prior install.
+legacy_category=$("$docker" network create --internal "${project}_category_model")
 echo "starting compose project $project"
 compose up -d --no-build --wait --wait-timeout 300
+[ "$("$docker" network inspect --format '{{index .Options "com.docker.network.bridge.inhibit_ipv4"}}/{{.EnableIPv6}}' "${project}_decision_private")" = "true/false" ] \
+  || fail "the marked decision bridge can assign an address to the host"
 
 i=0
 until curl -skf "$base/api/v1/health" >/dev/null; do

@@ -22,11 +22,13 @@ required = [
     "deploy/core.Dockerfile",
     "togavsu.role: core",
     "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules",
-    "TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_category_model",
+    "TOGAVSU_CATEGORY_MODEL_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private",
     "networks:\n  modules:\n    internal: true",
 ]
 required += [
-    "  category_model:\n    internal: true\n    driver: bridge\n    driver_opts:\n      com.docker.network.container_iface_prefix: tgvdec",
+    '    name: ${COMPOSE_PROJECT_NAME:-togavsu}_decision_private\n    internal: true\n    enable_ipv6: false\n'
+    '    driver: bridge\n    driver_opts:\n      com.docker.network.container_iface_prefix: tgvdec\n'
+    '      com.docker.network.bridge.inhibit_ipv4: "true"',
     '  laya:\n    profiles: ["laya"]\n',
     "    image: ${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}\n    user: \"65532:65532\"\n    networks: [category_model]\n",
     "        aliases: [togavsu-core-modules]\n      category_model: {}\n",

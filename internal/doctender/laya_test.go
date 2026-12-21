@@ -100,6 +100,8 @@ func TestCategoryHTTPClientUsesOnlyDirectInternalAddresses(t *testing.T) {
 		{"laya-decision", []string{"172.19.0.3", "192.168.50.5"}, false, link, false},
 		{"laya-decision", []string{"192.168.50.5"}, false, link, false},
 		{"laya-decision", []string{"172.19.0.3"}, false, nil, false},
+		{"laya-decision", []string{"172.19.0.1"}, false, link, false},
+		{"laya-decision", []string{"172.19.0.3", "fd00::1"}, false, link, false},
 		{"laya-decision", []string{"172.19.0.2"}, false, link, false},
 		{"laya-decision", []string{"127.0.0.1"}, false, link, false},
 		{"laya-decision", nil, false, link, false},

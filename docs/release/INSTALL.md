@@ -182,7 +182,7 @@ Update the supervisor and Compose files together before your next core-only upda
    - **Signed release:** Verify the pinned Laya image digest as shown above, then run `docker compose --profile laya pull laya`.
    - **Source install:** From the source checkout, run `docker compose --profile laya build laya`. This builds the CPU runtime locally and does not use or verify a signed image.
 
-   Then run `docker compose --profile laya up -d --pull never laya` from the install folder.
+   Then run `docker compose --profile laya up -d --pull never --force-recreate laya` from the install folder. This moves an older Laya container onto the new private network without deleting its mounted model folder.
 4. Check that the runtime loaded the model. The container being up isn't enough:
 
    ```sh
@@ -207,7 +207,8 @@ To turn the limits on, in this order:
 1. Copy the new release's `compose.yaml` and its matching `deploy/` files from the install zip over the old ones. Keep the existing volumes.
 2. Pull and check the new images with [Check a release's signatures](#check-a-releases-signatures) before you start them.
 3. Recreate the supervisor on the new image and module network settings: `docker compose up -d --force-recreate supervisor`
-4. Apply the rest of the new Compose configuration: `docker compose up -d --wait`. This recreates the core on the modules network. Restarting the old core container doesn't add that network.
+4. Apply the rest of the new Compose configuration: `docker compose up -d --wait`. This recreates the core on the modules and private decision networks. Restarting the old core container doesn't add those networks.
+5. An older Laya container can stay running on the old network because it is now optional. If you are keeping Laya, follow [the optional Laya setup steps](#enable-the-optional-laya-runtime) to recreate it on the new network. If you are turning it off, clear the category model address and stop the old container with `docker compose --profile laya stop laya`. Neither step requires deleting the old bridge, your mounted models or any volumes.
 
 The core then logs `module_egress=enabled` at startup and clears the admin notice. Later core updates use the new supervisor's module network setup.
 

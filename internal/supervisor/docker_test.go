@@ -102,7 +102,7 @@ func TestStartCoreReproducesComposeSpec(t *testing.T) {
 	defer srv.Close()
 	image := testReleaseImage
 	t.Setenv("TOGAVSU_DOMAIN", "firm.example")
-	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules", CategoryModelNetwork: "togavsu_category_model"}
+	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules", CategoryModelNetwork: "togavsu_decision_private"}
 	if err := rt.Pull(context.Background(), image); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestStartCoreReproducesComposeSpec(t *testing.T) {
 	}
 	body := string(raw)
 	endpoints := created["NetworkingConfig"].(map[string]any)["EndpointsConfig"].(map[string]any)
-	if _, ok := endpoints["togavsu_category_model"]; !ok || len(endpoints) != 3 {
+	if _, ok := endpoints["togavsu_decision_private"]; !ok || len(endpoints) != 3 {
 		t.Fatalf("replacement core networks: %v", endpoints)
 	}
 	for _, want := range []string{
@@ -470,8 +470,8 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 		for _, want := range []string{
 			"TOGAVSU_DOCKER_NETWORK: " + project + "_default",
 			"TOGAVSU_MODULE_NETWORK: " + project + "_modules",
-			"TOGAVSU_CATEGORY_MODEL_NETWORK: " + project + "_category_model",
-			"name: " + project + "_category_model",
+			"TOGAVSU_CATEGORY_MODEL_NETWORK: " + project + "_decision_private",
+			"name: " + project + "_decision_private",
 			"name: " + project + "_modules",
 			"TOGAVSU_APPSECRETS_VOLUME: " + project + "_appsecrets",
 			"name: " + project + "_appsecrets",
@@ -491,7 +491,7 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 			case "TOGAVSU_MODULE_NETWORK":
 				return project + "_modules"
 			case "TOGAVSU_CATEGORY_MODEL_NETWORK":
-				return project + "_category_model"
+				return project + "_decision_private"
 			case "TOGAVSU_DOCKER_NETWORK":
 				return project + "_default"
 			case "TOGAVSU_APPSECRETS_VOLUME":
@@ -505,7 +505,7 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.ModuleNetwork != project+"_modules" || cfg.CategoryModelNetwork != project+"_category_model" || cfg.DockerNetwork != project+"_default" || cfg.AppSecretsVolume != project+"_appsecrets" {
+		if cfg.ModuleNetwork != project+"_modules" || cfg.CategoryModelNetwork != project+"_decision_private" || cfg.DockerNetwork != project+"_default" || cfg.AppSecretsVolume != project+"_appsecrets" {
 			t.Fatalf("config %+v", cfg)
 		}
 		if got := CoreBinds(CoreVolumes{AppSecrets: cfg.AppSecretsVolume, Data: cfg.CoreDataVolume, MailOutbox: project + "_mail_outbox"}); len(got) != 4 || got[0] != project+"_appsecrets:/appsecrets:ro" ||
