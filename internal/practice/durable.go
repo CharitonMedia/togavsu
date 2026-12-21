@@ -43,6 +43,7 @@ type Durable struct {
 	committedClient  atomic.Pointer[Memory]
 	wmu              sync.Mutex
 	seq              int64
+	pendingUnitSeq   int64
 	pending          []pendingPracticeWrite
 	pendingSnapshots atomic.Int64
 	mixedCustomBatch *mixedCustomReservation
@@ -61,6 +62,7 @@ type pendingPracticeWrite struct {
 }
 
 type pendingPracticeRecord struct {
+	unit int64
 	kind string
 	id   string
 	body []byte
@@ -387,7 +389,13 @@ func (d *Durable) BillingClients(ctx context.Context, matter domain.ID) ([]Billi
 func (d *Durable) CommittedContactSnapshot(ctx context.Context) (*Memory, error) {
 	var zero int64
 	if d.pendingSnapshots.Load() == zero {
-		return d.committedClient.Load(), nil
+		current := d.committedClient.Load()
+		current.mu.Lock()
+		defer current.mu.Unlock()
+		return &Memory{
+			matters: maps.Clone(current.matters), parties: maps.Clone(current.parties), contacts: maps.Clone(current.contacts),
+			emails: maps.Clone(current.emails), addresses: maps.Clone(current.addresses), phones: maps.Clone(current.phones),
+		}, nil
 	}
 	return d.ReadCommittedContactSnapshot(ctx)
 }
@@ -509,26 +517,24 @@ func appendOnlyRecord(kind string) bool {
 	}
 }
 
-// Re-read the owning transaction's current view rather than replaying saved
-// bodies that a rollback to a savepoint may already have discarded.
-func readPendingRecords(ctx context.Context, pending pendingPracticeWrite) ([]pendingPracticeRecord, error) {
-	seen := make(map[[2]string]bool)
+// A transaction-level advisory lock taken after a write is released if its
+// savepoint rolls back. Recovery can check the witness on its own connection.
+const pendingUnitLock = "hashtextextended('togavsu.practice.pending:' || $1::text || ':' || $2::bigint::text, 0)"
+
+func survivingPendingRecords(ctx context.Context, tx audit.Querier, pending pendingPracticeWrite) ([]pendingPracticeRecord, error) {
 	var result []pendingPracticeRecord
-	for _, record := range pending.records {
-		key := [2]string{record.kind, record.id}
-		if seen[key] {
-			continue
+	var lastUnit int64
+	var released bool
+	for _, row := range pending.records {
+		if row.unit != lastUnit {
+			if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock("+pendingUnitLock+")", pending.xid, row.unit).Scan(&released); err != nil {
+				return nil, err
+			}
+			lastUnit = row.unit
 		}
-		seen[key] = true
-		current := pendingPracticeRecord{kind: record.kind, id: record.id}
-		err := pending.tx.QueryRowContext(ctx, `SELECT seq, body FROM practice_records WHERE kind = $1 AND id = $2`,
-			record.kind, record.id).Scan(&current.seq, &current.body)
-		if errors.Is(err, sql.ErrNoRows) {
-			current.del = true
-		} else if err != nil {
-			return nil, err
+		if !released {
+			result = append(result, row)
 		}
-		result = append(result, current)
 	}
 	return result, nil
 }
@@ -1117,7 +1123,6 @@ func commitRecoveryTimeout() time.Duration { return time.Minute }
 // recoverCommit takes a fresh snapshot after the relevant transaction resolves.
 // The caller holds the in-process mutation lock.
 func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit, finishedXID string) error {
-	owner := audit.Tx(ctx, d.db)
 	recovery, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
 	defer cancel()
 	return d.withResolvedPracticeCommit(recovery, false, func(ctx context.Context, tx audit.Querier) error {
@@ -1128,7 +1133,7 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 		}
 		if !auditOnly {
 			var unresolved []pendingPracticeWrite
-			for i, pending := range d.pending {
+			for _, pending := range d.pending {
 				var inProgress bool
 				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(pg_xact_status($1::xid8) = 'in progress', false)`, pending.xid).Scan(&inProgress); err != nil {
 					return err
@@ -1136,25 +1141,11 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 				if !inProgress {
 					continue
 				}
-				if pending.tx == owner {
-					current, err := readPendingRecords(ctx, pending)
-					if errors.Is(err, sql.ErrTxDone) {
-						// Its finish callback will reconcile whichever outcome won.
-						continue
-					}
-					var state interface{ SQLState() string }
-					if errors.As(err, &state) && state.SQLState() == "25P02" {
-						// The caller must roll back the failed subtransaction.
-						continue
-					}
-					if err != nil {
-						return err
-					}
-					pending.records = current
-					d.pending[i].records = current
+				current, err := survivingPendingRecords(ctx, tx, pending)
+				if err != nil {
+					return err
 				}
-				// Preserve the last view of other unresolved writes without
-				// querying connections that may be in use by their owners.
+				pending.records = current
 				unresolved = append(unresolved, pending)
 			}
 			return d.loadSnapshot(ctx, tx, unresolved)
@@ -1353,16 +1344,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 }
 
 func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPracticeRecord) error {
-	for i := range d.pending {
-		if d.pending[i].tx == tx {
-			// A rollback to a savepoint can release the previous acquisition.
-			if err := lockJoinedPracticeCommit(ctx, tx, d.pending[i].xid); err != nil {
-				return err
-			}
-			d.pending[i].records = append(d.pending[i].records, list...)
-			return nil
-		}
-	}
+	idx := slices.IndexFunc(d.pending, func(pending pendingPracticeWrite) bool { return pending.tx == tx })
 	var xid string
 	if err := tx.QueryRowContext(ctx, `SELECT pg_current_xact_id()::text`).Scan(&xid); err != nil {
 		return err
@@ -1371,6 +1353,18 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 	// without blocking on any other open joined writes.
 	if err := lockJoinedPracticeCommit(ctx, tx, xid); err != nil {
 		return err
+	}
+	d.pendingUnitSeq++
+	unit := d.pendingUnitSeq
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock("+pendingUnitLock+")", xid, unit); err != nil {
+		return err
+	}
+	for i := range list {
+		list[i].unit = unit
+	}
+	if idx >= 0 {
+		d.pending[idx].records = append(d.pending[idx].records, list...)
+		return nil
 	}
 	d.pending = append(d.pending, pendingPracticeWrite{tx: tx, xid: xid, records: list})
 	var zero int64

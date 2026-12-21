@@ -248,15 +248,19 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 				key := recordKey{kind: it.RecordType, id: id}
 				seen := remoteFields[key]
 				if seen == nil {
-					seen = &forwardedCustomFields{first: i, definitions: make(map[domain.ID]bool), keys: make(map[string]bool)}
+					seen = &forwardedCustomFields{definitions: make(map[domain.ID]bool), keys: make(map[string]bool)}
 					remoteFields[key] = seen
-					forward = append(forward, i)
 				}
 				if err := seen.add(values); err != nil {
 					return nil, rejected(i, err)
 				}
-				if seen.first != i {
-					items[seen.first].Values = slices.Concat(items[seen.first].Values, it.Values)
+				// Combine adjacent values only. A later item must not take
+				// effect before a different record has accepted its write.
+				if i > 0 && items[i-1].RecordType == it.RecordType && items[i-1].RecordID == id {
+					previous := forward[len(forward)-1]
+					items[previous].Values = slices.Concat(items[previous].Values, it.Values)
+				} else {
+					forward = append(forward, i)
 				}
 				continue
 			}
@@ -347,7 +351,6 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 }
 
 type forwardedCustomFields struct {
-	first       int
 	definitions map[domain.ID]bool
 	keys        map[string]bool
 }

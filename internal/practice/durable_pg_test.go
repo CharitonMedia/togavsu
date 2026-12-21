@@ -744,6 +744,17 @@ func TestJoinedInvoiceMirrorReconcilesAfterSavepointRollback(t *testing.T) {
 		if _, err := conn.ExecContext(txCtx, "ROLLBACK TO SAVEPOINT invoice_mirror"); err != nil {
 			return err
 		}
+		store.wmu.Lock()
+		recoveryErr := store.recoverCommit(ctx, false, nil, "")
+		store.wmu.Unlock()
+		if recoveryErr != nil {
+			return recoveryErr
+		}
+		for _, current := range store.Invoices() {
+			if current.ID == invoice.ID {
+				t.Fatal("independent recovery replayed an invoice after savepoint rollback")
+			}
+		}
 		if _, err := conn.ExecContext(txCtx, "SAVEPOINT failed_write"); err != nil {
 			return err
 		}
