@@ -390,6 +390,49 @@ func (d *Durable) BillingClients(ctx context.Context, matter domain.ID) ([]Billi
 	return snapshot.BillingClients(matter), nil
 }
 
+func (d *Durable) isCommittedClientContact(ctx context.Context, contact domain.ID) (bool, error) {
+	var zero int64
+	if d.pendingSnapshots.Load() == zero {
+		snapshot := d.committedClient.Load()
+		if _, err := snapshot.Contact(ctx, contact); err != nil {
+			return false, err
+		}
+		return slices.ContainsFunc(snapshot.Parties("", contact), func(party domain.MatterParty) bool {
+			return party.Role == "client"
+		}), nil
+	}
+	rows, err := d.db.QueryContext(ctx, `SELECT kind, body FROM practice_records
+		WHERE kind = 'party' OR (kind = 'contact' AND id = $1)`, contact)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var exists, client bool
+	for rows.Next() {
+		var kind string
+		var raw []byte
+		if err := rows.Scan(&kind, &raw); err != nil {
+			return false, err
+		}
+		if kind == "contact" {
+			exists = true
+			continue
+		}
+		var party domain.MatterParty
+		if err := json.Unmarshal(raw, &party); err != nil {
+			return false, err
+		}
+		client = client || (party.ContactID == contact && party.Role == "client")
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, repository.ErrNotFound
+	}
+	return client, nil
+}
+
 func appendOnlyRecord(kind string) bool {
 	switch kind {
 	case "audit", "event", "close":
@@ -876,6 +919,11 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 	}
 	u := &unit{d: private}
 	var snapshotAudits []storedAudit
+	if !auditOnly {
+		var zero int64
+		d.pendingSnapshots.Add(zero + 1)
+		defer d.pendingSnapshots.Add(zero - 1)
+	}
 	if err := audit.WithTx(context.WithValue(ctx, unitKey{}, u), d.db, func(ctx context.Context) error {
 		if err := fn(ctx, &local); err != nil {
 			return err
@@ -1129,6 +1177,9 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		}
 		return err
 	}
+	var zero int64
+	d.pendingSnapshots.Add(zero + 1)
+	defer d.pendingSnapshots.Add(zero - 1)
 	err := audit.WithTx(ctx, d.db, func(ctx context.Context) error {
 		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
 			return err

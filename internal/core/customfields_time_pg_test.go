@@ -271,6 +271,10 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		t.Fatalf("duplicate definitions reached the replacement: %d %s", r.code, r.body)
 	}
 
+	if r := bulk(item("time_entry", one, phase, "x"), item("time_entry", one, phase, "y")); r.code != http.StatusUnprocessableEntity || len(mod.writes()) != 0 {
+		t.Fatalf("duplicate definitions across items reached the replacement: %d %s", r.code, r.body)
+	}
+
 	// A record the module does not have is not_found before any module write.
 	if r := bulk(item("matter", open, room, "1A"), item("time_entry", one, phase, "x"), item("time_entry", missing, phase, "y")); r.code != http.StatusNotFound {
 		t.Fatalf("batch with a missing time entry: %d %s", r.code, r.body)

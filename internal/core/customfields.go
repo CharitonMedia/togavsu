@@ -205,6 +205,11 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	ctx := r.Context()
 	var core []practice.CustomWrite
 	var forward []int
+	type recordKey struct {
+		kind string
+		id   domain.ID
+	}
+	remoteFields := make(map[recordKey]*forwardedCustomFields)
 	for i, it := range items {
 		if _, err := domain.ParseID(string(it.RecordID)); err != nil {
 			return nil, rejected(i, domain.Invalid("record_id", "record_id is a UUID"))
@@ -220,7 +225,13 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		switch it.RecordType {
 		case practice.RecordTimeEntry, practice.RecordExpense:
 			if replaced != "" {
-				if err := checkForwardedCustomValues(values); err != nil {
+				key := recordKey{kind: it.RecordType, id: it.RecordID}
+				seen := remoteFields[key]
+				if seen == nil {
+					seen = &forwardedCustomFields{definitions: make(map[domain.ID]bool), keys: make(map[string]bool)}
+					remoteFields[key] = seen
+				}
+				if err := seen.add(values); err != nil {
 					return nil, rejected(i, err)
 				}
 				forward = append(forward, i)
@@ -273,7 +284,18 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		for _, item := range core {
 			switch item.Target.RecordType {
 			case practice.RecordTimeEntry, practice.RecordExpense:
-				return response, a.Billing.WithCurrentCustomTargets(ctx, p, core, save)
+				return response, a.Settings.WithTimeRouting(func() error {
+					if a.ext != nil {
+						module, err := a.ext.Modules.Replacement(ctx, modules.DomainTime)
+						if err != nil {
+							return err
+						}
+						if module != "" {
+							return domain.Conflict("The time replacement changed. Retry the request.")
+						}
+					}
+					return a.Billing.WithCurrentCustomTargets(ctx, p, core, save)
+				})
 			}
 		}
 		return response, save(core)
@@ -287,19 +309,22 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	return response, nil
 }
 
+type forwardedCustomFields struct {
+	definitions map[domain.ID]bool
+	keys        map[string]bool
+}
+
 // Check all forwarded values before the first PUT, including identities that
 // are needed to match the module's confirmation to the submitted fields.
-func checkForwardedCustomValues(values []practice.CustomInput) error {
-	definitions := make(map[domain.ID]bool, len(values))
-	keys := make(map[string]bool, len(values))
+func (seen *forwardedCustomFields) add(values []practice.CustomInput) error {
 	for _, field := range values {
 		if _, err := domain.ParseID(string(field.DefinitionID)); err != nil || strings.TrimSpace(field.Key) == "" {
 			return domain.Invalid("values", "Each module custom field needs a definition ID and key.")
 		}
-		if definitions[field.DefinitionID] || keys[field.Key] {
+		if seen.definitions[field.DefinitionID] || seen.keys[field.Key] {
 			return domain.Invalid("values", "A module custom field can be set once per record.")
 		}
-		definitions[field.DefinitionID], keys[field.Key] = true, true
+		seen.definitions[field.DefinitionID], seen.keys[field.Key] = true, true
 	}
 	return nil
 }

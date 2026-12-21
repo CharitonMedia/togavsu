@@ -610,6 +610,9 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if err != nil || len(rows) != 1 || rows[0].Matter.ID != matter.ID {
 			t.Fatalf("joined grant not visible through the client list: %+v, %v", rows, err)
 		}
+		if readable, err := svc.IsClientContact(ctx, party.ContactID); err != nil || readable {
+			t.Fatalf("books contact authorization used a pending grant: %t, %v", readable, err)
+		}
 		outside, err := store.clientMatterAccess(ctx, party.ContactID, "", 30, time.Now())
 		if err != nil || outside[matter.ID] {
 			t.Fatalf("open grant was visible outside the transaction: %v, %v", outside, err)

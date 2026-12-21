@@ -82,6 +82,10 @@ func (s *Service) IsClientContact(ctx context.Context, contact domain.ID) (bool,
 	if contact.IsZero() {
 		return false, nil
 	}
+	if store, ok := s.db.(*Durable); ok {
+		client, err := store.isCommittedClientContact(ctx, contact)
+		return client, missing(err, "contact")
+	}
 	if _, err := s.db.Contact(ctx, contact); err != nil {
 		return false, missing(err, "contact")
 	}

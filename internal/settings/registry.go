@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
@@ -146,6 +147,7 @@ type Auditor interface {
 
 // Registry reads and writes settings. Get always reads the store, so a change applies on the next request.
 type Registry struct {
+	timeRouting              sync.RWMutex
 	store                    Store
 	audit                    Auditor
 	now                      func() time.Time
@@ -299,7 +301,18 @@ func (r *Registry) List(ctx context.Context) ([]Entry, error) {
 // Only an admin may write. Any other principal returns before the store or the audit log changes.
 // Saving practice.case_number_examples also derives and stores practice.case_number_patterns
 // in the same transaction (one audit entry each).
+// WithTimeRouting holds the time replacement setting stable until fn returns.
+func (r *Registry) WithTimeRouting(fn func() error) error {
+	r.timeRouting.RLock()
+	defer r.timeRouting.RUnlock()
+	return fn()
+}
+
 func (r *Registry) Set(ctx context.Context, key, value string, who domain.Principal) (Change, error) {
+	if key == "modules.replace_time" {
+		r.timeRouting.Lock()
+		defer r.timeRouting.Unlock()
+	}
 	def, err := r.definition(key)
 	if err != nil {
 		return Change{}, err
@@ -434,6 +447,13 @@ func (r *Registry) Check(ctx context.Context, updates []Update) error {
 // returns FieldErrors naming each refused key. The writes then commit in one transaction,
 // and each changed value is audited with its old and new value, as Set does.
 func (r *Registry) SetMany(ctx context.Context, updates []Update, who domain.Principal) ([]Change, error) {
+	for _, update := range updates {
+		if update.Key == "modules.replace_time" {
+			r.timeRouting.Lock()
+			defer r.timeRouting.Unlock()
+			break
+		}
+	}
 	if who.UserID.IsZero() {
 		return nil, ErrActor
 	}
