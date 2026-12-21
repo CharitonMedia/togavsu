@@ -587,6 +587,24 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			}
 		}
 	})
+	t.Run("full folder requires a matter", func(t *testing.T) {
+		withFolders := mapsClone(streams)
+		withFolders["folders"] = jsonl(
+			`{"id":"null-matter","name":"Folder","matter":null}`,
+			`{"id":"omitted-matter","name":"Folder"}`,
+			`{"id":"withheld-matter","name":"Folder","matter":{"withheld":"outside_scope"}}`,
+			`{"id":"id-only"}`,
+		)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: withFolders, extra: map[string]string{path: documentBody},
+		}))
+		if !hasFinding(preview, "missing_dependency", "folders", "null-matter") ||
+			!hasFinding(preview, "missing_dependency", "folders", "omitted-matter") ||
+			hasFinding(preview, "missing_dependency", "folders", "withheld-matter") ||
+			hasFinding(preview, "missing_dependency", "folders", "id-only") {
+			t.Fatalf("unexpected folder findings: %+v", preview.Findings)
+		}
+	})
 	t.Run("missing trash actor", func(t *testing.T) {
 		for _, actor := range []string{"", `"trashed_by":null,`, `"trashed_by":{"entity":"users","id":"missing"},`} {
 			trashed := mapsClone(streams)
@@ -1949,10 +1967,11 @@ func TestHeldContactChannelsAndTrustReconciliationsCheckReferences(t *testing.T)
 		"contact_phones":    jsonl(`{"id":"phone-missing","contact":{"entity":"contacts","id":"missing"}}`),
 		"contact_addresses": jsonl(`{"id":"address-resolved","contact":{"entity":"contacts","id":"c1"}}`),
 		"contact_tags":      jsonl(`{"id":"tag-missing","contact":{"entity":"contacts","id":"missing"}}`),
-		"payment_plans":     jsonl(`{"id":"plan-1","matter":{"entity":"matters","withheld":true,"reason":"outside_scope"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
+		"payment_plans":     jsonl(`{"id":"plan-1","processor":"lawpay","matter":{"entity":"matters","withheld":true,"reason":"outside_scope"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
 		"payment_plan_occurrences": jsonl(
 			`{"id":"occurrence-missing","plan":{"entity":"payment_plans","id":"missing"}}`,
 			`{"id":"paid-no-payment","status":"paid","plan":{"entity":"payment_plans","id":"plan-1"}}`,
+			`{"id":"wrong-processor","status":"pending","processor":"another-processor","plan":{"entity":"payment_plans","id":"plan-1"}}`,
 			`{"id":"taken-withheld-payment","status":"taken","plan":{"entity":"payment_plans","id":"plan-1"},"payment":{"entity":"payments","withheld":true,"reason":"outside_scope"}}`,
 		),
 		"trust_accounts": jsonl(`{"id":"account-1","name":"IOLTA","currency":"USD"}`),
@@ -1975,6 +1994,7 @@ func TestHeldContactChannelsAndTrustReconciliationsCheckReferences(t *testing.T)
 		hasFinding(preview, "missing_dependency", "contact_addresses", "address-resolved") ||
 		!hasFinding(preview, "missing_dependency", "contact_tags", "tag-missing") ||
 		!hasFinding(preview, "missing_dependency", "payment_plan_occurrences", "paid-no-payment") ||
+		!hasFinding(preview, "invalid_dependency", "payment_plan_occurrences", "wrong-processor") ||
 		hasFinding(preview, "missing_dependency", "payment_plan_occurrences", "taken-withheld-payment") ||
 		!hasFinding(preview, "missing_dependency", "payment_plan_occurrences", "occurrence-missing") ||
 		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-no-report") ||

@@ -109,6 +109,7 @@ type decoded struct {
 	trustEntryWithheld         bool
 	invoiceStatus              string
 	planDestination            string
+	planProcessor              string
 	paymentStatus              string
 	postedOccurrence           bool
 	paymentDestination         string
@@ -826,7 +827,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 			return err
 		}
 		// Recovered financial values also stay resident even without a projection.
-		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) + len(row.matchGroupID) + len(row.matchAction) +
+		financialBytes := len(row.paymentStatus) + len(row.paymentDestination) + len(row.paymentMethod) + len(row.planDestination) + len(row.planProcessor) + len(row.matchGroupID) + len(row.matchAction) +
 			len(row.refundStatus) + len(row.invoiceStatus) + len(row.trustEffectiveDate) + len(row.trustKind) + len(row.amount) + len(row.currency) + len(row.unappliedAmount)
 		if err := p.addProjection(lim, financialBytes); err != nil {
 			return err
@@ -1205,6 +1206,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["trust_entry"], required["matter"] = "trust_ledger", "matters"
 	case "payment_plans":
 		_ = json.Unmarshal(fields["destination"], &row.planDestination)
+		_ = json.Unmarshal(fields["processor"], &row.planProcessor)
 		required["matter"], required["payer_contact"] = "matters", "contacts"
 		var status string
 		_ = json.Unmarshal(fields["status"], &status)
@@ -1234,6 +1236,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["plan"], required["invoice"] = "payment_plans", "invoices"
 	case "payment_plan_occurrences":
 		required["plan"] = "payment_plans"
+		_ = json.Unmarshal(fields["processor"], &row.planProcessor)
 		var status string
 		_ = json.Unmarshal(fields["status"], &status)
 		row.postedOccurrence = status == "paid" || status == "taken"
@@ -1337,9 +1340,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.rendition = &meta
 		}
 	case "folders":
-		if presentDocumentRef(fields["matter"]) {
-			required["matter"] = "matters"
-		}
+		// ID-only folders are accepted by the preview decoder. Full records
+		// require a matter or explicit withholding.
+		required["matter"] = "matters"
 	case "files":
 		canonical = canonicalFileFields(fields)
 		optional := map[string]string{
@@ -1952,6 +1955,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			return false
 		}
 		if row.entity == "payment_plan_invoices" && plan.planDestination == "trust" {
+			return true
+		}
+		if row.entity == "payment_plan_occurrences" && conflictingKnownIDs(row.planProcessor, plan.planProcessor) {
 			return true
 		}
 		if target == nil {
