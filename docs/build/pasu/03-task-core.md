@@ -30,11 +30,16 @@ Direct assignment and task edits take a current version. Accepting an inbox item
 assigns an existing open task and records the accepted version atomically; it does
 not mark the task done, duplicate a task, or reverse later deliberate assignments
 on replay. A send request key is scoped to the authenticated sender and bound to
-both the task and recipient. No generic activity event broadcasts an inbox receipt
-or comment; the private append-only audit ledger records actor and operation.
+both the task and recipient. All 7 write operations also honor the core REST/MCP
+idempotency header. A content-free inbox event is visible only to the named
+recipient in activity or timeline; modules do not receive it. Canonical task
+events contain no task/comment text, file pins or private handoff IDs. The
+append-only audit ledger records actor and changes.
 
 Pasu task/matter scopes preserve existing staff-wide matter access, excluding
-client and accountant-only roles; inbox read/accept rules are distinct. Send and
+client and accountant-only roles; changes returning an existing task need read
+and write scopes for a bearer. An unchanged edit creates no revision. Inbox
+read/accept rules are distinct. Send and
 new accept honor the PASU-02 admission guard, while retained reads, prior
 acceptance receipts and ordinary task writes continue when Inbox is disabled.
 Stage links have a native verifier interface but no public write endpoint. PASU-07
@@ -52,6 +57,6 @@ Scoped check before hosted CI: Go format, whitespace, OpenAPI/MCP generation and
 Stage 1 inventory generation. Composed tests cover fresh setup, ordinary upgrade,
 matter and office tasks, actor restrictions, direct assignment, stale revision,
 atomic concurrent accept, later assignment survival, undo/re-enable behavior,
-immutable artifact ACL/revocation and REST/MCP parity. The hosted suite is required
+immutable artifact revocation/restoration, private event receipts and REST/MCP parity. The hosted suite is required
 to establish that they pass. No navigation, board UI, bot side effects or deployment
 are in this PR; presentation and notification delivery are carried by later stages.

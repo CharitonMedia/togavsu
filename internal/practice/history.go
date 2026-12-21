@@ -64,7 +64,7 @@ func (s *Service) Timeline(ctx context.Context, p domain.Principal, matter domai
 		if clientView && !row.ClientVisible {
 			continue
 		}
-		if !pasuEventAllows(p, row) || !s.fileEventAllows(ctx, p, row) || !s.moneyEventAllows(ctx, p, row) {
+		if !s.pasuEventAllows(ctx, p, row) || !s.fileEventAllows(ctx, p, row) || !s.moneyEventAllows(ctx, p, row) {
 			continue
 		}
 		out = append(out, s.timelineRow(ctx, row))
@@ -208,14 +208,35 @@ func (s *Service) moneyEventAllows(ctx context.Context, p domain.Principal, row 
 	return s.paymentReadable(ctx, p, row)
 }
 
-func pasuEventAllows(p domain.Principal, row domain.Event) bool {
-	return row.RecordType != "pasu_task" || (pasutasks.RequireStaff(p) == nil &&
-		(p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "pasu_tasks:read")))
+func (s *Service) pasuEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	switch row.RecordType {
+	case "pasu_task":
+		return pasutasks.RequireStaff(p) == nil &&
+			(p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "pasu_tasks:read"))
+	case domain.PasuInboxEventRecord:
+		if row.Action != domain.PasuInboxEventAction || pasutasks.RequireStaff(p) != nil ||
+			(p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_inbox:read")) {
+			return false
+		}
+		// A session or scoped bearer sees only its own events. The separate admin
+		// inbox inspection endpoint does not grant access here. No viewer-supplied
+		// recipient can be used to look up this event's actual authorized recipient.
+		r, ok := s.db.(interface {
+			PasuInboxEventRecipient(context.Context, domain.ID, domain.ID) (bool, error)
+		})
+		if !ok {
+			return false
+		}
+		owned, err := r.PasuInboxEventRecipient(ctx, row.RecordID, p.UserID)
+		return err == nil && owned
+	default:
+		return true
+	}
 }
 
 // feedAllows hides unreadable payments, matters, contacts and attorney-only files.
 func (s *Service) feedAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
-	if !pasuEventAllows(p, row) {
+	if !s.pasuEventAllows(ctx, p, row) {
 		return false
 	}
 	if !s.moneyEventAllows(ctx, p, row) {

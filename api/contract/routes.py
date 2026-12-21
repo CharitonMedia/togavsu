@@ -240,6 +240,7 @@ def _pasu_tasks(api: Contract) -> None:
     read = ["pasu_tasks:read"]
     write = ["pasu_tasks:write"]
     event_scope = {"event_read_scopes": read}
+    edit = [*write, *read]
     api.add("get", tasks, operation_id="listPasuTasks", summary="List canonical Pasu tasks",
             description="Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter_id narrows either view.",
             scopes=read, paginate=True, query=["matter_id"], extra_parameters=[{
@@ -253,14 +254,14 @@ def _pasu_tasks(api: Contract) -> None:
             description="Reads the same task used across firm, personal and matter views. Inaccessible artifact and stage references are omitted.",
             scopes=read, response="PasuTask", writes=False, **opts)
     api.add("patch", task, operation_id="updatePasuTask", summary="Update a Pasu task",
-            description="Changes task details or state only against the current task version. A stale version returns conflict.",
-            scopes=write, body="PasuTaskEdit", response="PasuTask", events=["pasu_task.updated"], extra_access=event_scope, **opts)
+            description="Changes task details or state only against the current task version. A stale version returns conflict. An unchanged normalized edit returns the existing version.",
+            scopes=edit, body="PasuTaskEdit", response="PasuTask", events=["pasu_task.updated"], extra_access=event_scope, **opts)
     api.add("post", task + "/assignment", operation_id="assignPasuTask", summary="Change a Pasu task assignment",
             description="Assigns an active firm staff user or clears the assignment with null; rejects a stale task version.",
-            scopes=write, body="PasuTaskAssignment", response="PasuTask", events=["pasu_task.assigned"], extra_access=event_scope, **opts)
+            scopes=edit, body="PasuTaskAssignment", response="PasuTask", events=["pasu_task.assigned"], extra_access=event_scope, **opts)
     api.add("post", task + "/artifact", operation_id="linkPasuTaskArtifact", summary="Attach an immutable artifact reference",
             description="Links an accessible native file version in the same matter or office scope. Null removes only the link, not the file; rejects a stale task version.",
-            scopes=[*write, "files:read"], body="PasuTaskArtifactWrite", response="PasuTask", events=["pasu_task.updated"], extra_access=event_scope, **opts)
+            scopes=[*edit, "files:read"], body="PasuTaskArtifactWrite", response="PasuTask", events=["pasu_task.updated"], extra_access=event_scope, **opts)
     api.add("get", task + "/comments", operation_id="listPasuTaskComments", summary="List Pasu task comments",
             description="Returns comments on the canonical task with the same role and matter access.",
             scopes=read, paginate=True, response_schema=_page("PasuTaskComment"), writes=False, **opts)
@@ -274,8 +275,9 @@ def _pasu_tasks(api: Contract) -> None:
                 "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "Recipient for an admin inspection.",
             }], response_schema=_page("PasuInboxItem"), writes=False, **opts)
     api.add("post", inbox, operation_id="sendPasuInboxHandoff", summary="Send a Pasu task handoff",
-            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response.",
+            description="Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules.",
             scopes=["pasu_inbox:write"], body="PasuInboxSend", response="PasuInboxItem", success="201",
+            events=["pasu_inbox.received"], extra_access={"event_read_scopes": []},
             extra_responses={"200": {"description": "Replay of the original handoff", "content": {
                 "application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}},
             }}}, **opts)

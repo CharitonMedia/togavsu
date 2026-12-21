@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
@@ -53,6 +54,11 @@ func TestPGPasuTaskViewsAndMCP(t *testing.T) {
 	bearer := d.token(map[string]any{"name": "Pasu read-only", "scopes": []string{"pasu_tasks:read"}})
 	bearer.must(http.StatusOK, "GET", path, nil)
 	bearer.must(http.StatusForbidden, "PATCH", path, map[string]any{"version": 1, "state": "done"})
+	writer := d.token(map[string]any{"name": "Pasu write-only", "scopes": []string{"pasu_tasks:write", "files:read"}})
+	writer.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Write-only may create its own task"})
+	writer.must(http.StatusForbidden, "PATCH", path, map[string]any{"version": 1, "state": "open"})
+	writer.must(http.StatusForbidden, "POST", path+"/assignment", map[string]any{"version": 1, "assignee_id": d.staffID})
+	writer.must(http.StatusForbidden, "POST", path+"/artifact", map[string]any{"version": 1, "artifact": nil})
 
 	comment := d.atty.must(http.StatusCreated, "POST", path+"/comments", map[string]any{"body": "Synthetic internal comment"})
 	if rows := items(t, d.staff.must(http.StatusOK, "GET", path+"/comments", nil)); len(rows) != 1 || rows[0]["id"] != comment.json["id"] || rows[0]["task_id"] != task {
@@ -136,6 +142,10 @@ func TestPGPasuWriteIdempotencyAndSafeEvents(t *testing.T) {
 	edit := map[string]any{"version": 1, "lane": "review", "priority": "high", "due_on": "2027-02-01", "description": "Synthetic private description"}
 	d.staff.must(http.StatusOK, "PATCH", path, edit)
 	d.staff.must(http.StatusConflict, "PATCH", path, edit)
+	unchanged := d.staff.must(http.StatusOK, "PATCH", path, map[string]any{"version": 2, "title": "  Synthetic private task title  "})
+	if num(t, unchanged.json, "version") != 2 {
+		t.Fatalf("normalized no-op patch changed the task revision: %s", unchanged.body)
+	}
 	rows, err := d.app.Audit.ForEntity(context.Background(), "pasu_task", domain.ID(task))
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +183,8 @@ func TestPGPasuWriteIdempotencyAndSafeEvents(t *testing.T) {
 
 func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
-	task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic handoff"}).json, "id")
+	matter, _ := d.matter("Synthetic handoff matter", "", nil)
+	task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic handoff", "matter_id": matter}).json, "id")
 	path := pasuTaskPath + "/" + task
 	body := map[string]any{"task_id": task, "recipient_id": d.staffID, "request_key": "synthetic-1"}
 	item := d.atty.must(http.StatusCreated, "POST", pasuInboxPath, body)
@@ -183,6 +194,22 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 		t.Fatalf("send replay created a duplicate: %s", got.body)
 	}
 	d.atty.must(http.StatusConflict, "POST", pasuInboxPath, map[string]any{"task_id": task, "recipient_id": d.attyID, "request_key": "synthetic-1"})
+	for _, feed := range []string{"/api/v1/events?matter_id=" + matter, "/api/v1/matters/" + matter + "/timeline"} {
+		recipient := d.staff.must(http.StatusOK, "GET", feed, nil).body
+		if strings.Count(recipient, domain.PasuInboxEventAction) != 1 || !strings.Contains(recipient, id) {
+			t.Fatalf("recipient should see the one durable handoff event in %s: %s", feed, recipient)
+		}
+		for _, caller := range []*client{d.atty, d.admin} {
+			other := caller.must(http.StatusOK, "GET", feed, nil).body
+			if strings.Contains(other, domain.PasuInboxEventAction) || strings.Contains(other, id) {
+				t.Fatalf("feed disclosed another user's handoff in %s: %s", feed, other)
+			}
+		}
+	}
+	if scopes, known, err := api.CoreEventReadScopes(domain.PasuInboxEventAction); err != nil || !known || len(scopes) != 0 {
+		t.Fatalf("recipient-only event must be absent from module delivery: %v %t %v", scopes, known, err)
+	}
+
 	d.atty.must(http.StatusNotFound, "GET", pasuInboxPath+"?recipient_id="+d.staffID, nil)
 	if got := items(t, d.atty.must(http.StatusOK, "GET", pasuInboxPath, nil)); len(got) != 0 {
 		t.Fatalf("sender could read the recipient's private inbox: %v", got)
@@ -270,16 +297,17 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 	if got := d.staff.must(http.StatusOK, "GET", path, nil); !strings.Contains(got.body, ver) {
 		t.Fatalf("staff could not read originally accessible pin: %s", got.body)
 	}
-	d.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+fileID, map[string]any{"attorney_only": true})
+	d.atty.must(http.StatusOK, "POST", "/api/v1/files/"+fileID+"/trash", nil)
 	d.staff.must(http.StatusNotFound, "POST", path+"/artifact", map[string]any{"version": 2, "artifact": body["artifact"]})
 	if got := d.staff.do("POST", path+"/artifact", body, "Idempotency-Key", "artifact-pin"); got.code != http.StatusOK || strings.Contains(got.body, ver) || strings.Contains(got.body, fileID) {
 		t.Fatalf("cached link receipt did not revalidate revoked file access: %d %s", got.code, got.body)
 	}
-	if got := d.atty.must(http.StatusOK, "GET", path, nil); !strings.Contains(got.body, ver) || got.json["state"] != "open" {
-		t.Fatalf("missing immutable version pin: %s", got.body)
-	}
 	if got := d.staff.must(http.StatusOK, "GET", path, nil); strings.Contains(got.body, ver) || strings.Contains(got.body, fileID) {
 		t.Fatalf("task exposed a forbidden artifact: %s", got.body)
+	}
+	d.atty.must(http.StatusOK, "POST", "/api/v1/files/"+fileID+"/restore", nil)
+	if got := d.atty.must(http.StatusOK, "GET", path, nil); !strings.Contains(got.body, ver) || got.json["state"] != "open" || num(t, got.json, "version") != 2 {
+		t.Fatalf("native file restoration did not recover the same immutable task pin: %s", got.body)
 	}
 	token := d.token(map[string]any{"name": "synthetic-task-only", "scopes": []string{"pasu_tasks:read"}})
 	if got := token.must(http.StatusOK, "GET", path, nil); strings.Contains(got.body, ver) {

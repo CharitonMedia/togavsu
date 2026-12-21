@@ -13854,7 +13854,8 @@
         "pasu-tasks"
       ],
       "scopes": [
-        "pasu_tasks:write"
+        "pasu_tasks:write",
+        "pasu_tasks:read"
       ],
       "roles": [
         "admin",
@@ -13889,7 +13890,8 @@
         "pasu-tasks"
       ],
       "scopes": [
-        "pasu_tasks:write"
+        "pasu_tasks:write",
+        "pasu_tasks:read"
       ],
       "roles": [
         "admin",
@@ -13925,6 +13927,7 @@
       ],
       "scopes": [
         "pasu_tasks:write",
+        "pasu_tasks:read",
         "files:read"
       ],
       "roles": [

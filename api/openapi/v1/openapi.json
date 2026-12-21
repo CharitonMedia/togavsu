@@ -45942,7 +45942,7 @@
       "patch": {
         "operationId": "updatePasuTask",
         "summary": "Update a Pasu task",
-        "description": "Changes task details or state only against the current task version. A stale version returns conflict.",
+        "description": "Changes task details or state only against the current task version. A stale version returns conflict. An unchanged normalized edit returns the existing version.",
         "tags": [
           "Pasu"
         ],
@@ -46011,7 +46011,8 @@
             "staff"
           ],
           "scopes": [
-            "pasu_tasks:write"
+            "pasu_tasks:write",
+            "pasu_tasks:read"
           ],
           "public": false,
           "client": "deny",
@@ -46141,7 +46142,8 @@
             "staff"
           ],
           "scopes": [
-            "pasu_tasks:write"
+            "pasu_tasks:write",
+            "pasu_tasks:read"
           ],
           "public": false,
           "client": "deny",
@@ -46272,6 +46274,7 @@
           ],
           "scopes": [
             "pasu_tasks:write",
+            "pasu_tasks:read",
             "files:read"
           ],
           "public": false,
@@ -46727,7 +46730,7 @@
       "post": {
         "operationId": "sendPasuInboxHandoff",
         "summary": "Send a Pasu task handoff",
-        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response.",
+        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules.",
         "tags": [
           "Pasu"
         ],
@@ -46801,10 +46804,13 @@
           ],
           "public": false,
           "client": "deny",
-          "event_exemption": "Writes the recipient’s inbox and audit receipt without exposing the handoff in the general activity stream.",
+          "event_read_scopes": [],
+          "events_on": "commit",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [],
+        "x-togavsu-events": [
+          "pasu_inbox.received"
+        ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -110381,6 +110387,7 @@
     "pasu_task.comment_added": [
       "pasu_tasks:read"
     ],
+    "pasu_inbox.received": [],
     "file.created": [
       "files:read"
     ],
@@ -113960,6 +113967,7 @@
     "notification.deleted",
     "notification.read",
     "notification_preferences.updated",
+    "pasu_inbox.received",
     "pasu_task.assigned",
     "pasu_task.comment_added",
     "pasu_task.created",

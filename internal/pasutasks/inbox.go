@@ -133,7 +133,10 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 			return err
 		}
 		created = true
-		return s.record(ctx, p, "pasu_inbox", item.ID, "sent", "", "true")
+		if err := s.record(ctx, p, "pasu_inbox", item.ID, "sent", "", "true"); err != nil {
+			return err
+		}
+		return s.event(ctx, p, domain.PasuInboxEventRecord, item.ID, t.MatterID, domain.PasuInboxEventAction, "Pasu task handed off")
 	})
 	if err != nil {
 		return InboxItem{}, false, err

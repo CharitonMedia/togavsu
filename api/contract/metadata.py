@@ -1022,7 +1022,6 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
-    "sendPasuInboxHandoff": "Writes the recipient’s inbox and audit receipt without exposing the handoff in the general activity stream.",
 
     "cancelScheduledRestore": (
         "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "

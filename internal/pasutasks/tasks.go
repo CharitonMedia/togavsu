@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -281,6 +282,10 @@ func (s *Service) record(ctx context.Context, p domain.Principal, entity string,
 // taskEvent publishes a staff-only event without task text, comment IDs, artifacts
 // or inbox metadata. The caller's transaction owns both the event and mutation.
 func (s *Service) taskEvent(ctx context.Context, p domain.Principal, t Task, action, summary string) error {
+	return s.event(ctx, p, "pasu_task", t.ID, t.MatterID, action, summary)
+}
+
+func (s *Service) event(ctx context.Context, p domain.Principal, recordType string, recordID domain.ID, matter *domain.ID, action, summary string) error {
 	id, err := domain.NewID()
 	if err != nil {
 		return err
@@ -289,7 +294,7 @@ func (s *Service) taskEvent(ctx context.Context, p domain.Principal, t Task, act
 	return db.PublishEvent(ctx, s.q(ctx), domain.Event{
 		Meta:      domain.Meta{ID: id, CreatedAt: at, UpdatedAt: at, CreatedBy: p.EventActor()},
 		ActorKind: p.EventActorKind(), ActorID: p.EventActor(), Action: action,
-		RecordType: "pasu_task", RecordID: t.ID, MatterID: exactID(t.MatterID), Summary: summary,
+		RecordType: recordType, RecordID: recordID, MatterID: exactID(matter), Summary: summary,
 	})
 }
 
@@ -385,6 +390,11 @@ func (s *Service) lockedChange(ctx context.Context, p domain.Principal, rawID do
 	if err := RequireStaff(p); err != nil {
 		return Task{}, err
 	}
+	// Versioned changes return the existing task, so a write-only token
+	// cannot query its description by making a nominal state change.
+	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_tasks:read") {
+		return Task{}, domain.Forbidden("reading the existing task requires pasu_tasks:read")
+	}
 	id, err := idFor("task_id", rawID)
 	if err != nil {
 		return Task{}, domain.NotFound("task")
@@ -430,6 +440,9 @@ func (s *Service) Update(ctx context.Context, p domain.Principal, id domain.ID, 
 		applyText(&t.DueOn, e.DueOn)
 		if err := checkTask(t); err != nil {
 			return err
+		}
+		if *t == old {
+			return nil // no semantic edit, no new version, audit entry or event
 		}
 		_, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_tasks SET title=$1,description=$2,state=$3,lane=$4,priority=$5,
 			due_on=NULLIF($6,'')::date,updated_at=$7,version=version+1 WHERE id=$8`,
