@@ -1124,7 +1124,7 @@ func checkBalanceContinuity(targets []*target, rep *report) {
 		key.end = time.Date(year, month, day-1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 		preceding := byEnd[key]
 		if !next.openingSet && !next.statementUse && next.closingID == "" &&
-			next.movementID != "" && next.movementOK && len(preceding) == int(1) {
+			next.movementID != "" && next.movementOK && len(preceding)-1 == int(0) {
 			previous := preceding[0]
 			if opening, ok := continuityClosing(previous, carried); ok {
 				closing, err := opening.Add(next.movement)
