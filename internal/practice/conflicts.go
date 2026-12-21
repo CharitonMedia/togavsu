@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -250,9 +251,12 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 			}
 			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason, recipient)
 			hit.NoGo = &result
-			// Keep the staff-visible outcome even if the destructive sequence rolled back.
-			if err := s.db.SaveHit(ctx, hit); err != nil {
-				return hit, err
+			// Refund or delivery may have happened after the request was cancelled.
+			persistCtx, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
+			saveErr := s.db.SaveHit(persistCtx, hit)
+			cancel()
+			if saveErr != nil {
+				return hit, saveErr
 			}
 		}
 	}

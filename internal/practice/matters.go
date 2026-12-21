@@ -294,12 +294,20 @@ func (s *Service) CountAccessEndedMatters(ctx context.Context, p domain.Principa
 	}
 	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
 	now := s.clock()
+	store := s.db
+	if durable, ok := store.(*Durable); ok {
+		snapshot, err := durable.ReadCommittedContactSnapshot(ctx)
+		if err != nil {
+			return 0, err
+		}
+		store = snapshot
+	}
 	var n int
-	for _, party := range s.db.Parties(domain.ID(""), user.ContactID) {
+	for _, party := range store.Parties(domain.ID(""), user.ContactID) {
 		if party.Role != "client" {
 			continue
 		}
-		row, err := s.db.Matter(ctx, party.MatterID)
+		row, err := store.Matter(ctx, party.MatterID)
 		if err != nil {
 			continue
 		}

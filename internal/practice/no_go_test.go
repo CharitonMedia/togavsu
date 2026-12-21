@@ -10,6 +10,54 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
+func TestNoGoPersistsRefundOutcomeAfterRequestCancellation(t *testing.T) {
+	ctx := context.Background()
+	mem := NewMemory()
+	svc, err := NewWithSettings(mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(1), domain.RoleAdmin)
+	attorney := person(tid(2), domain.RoleAttorney)
+	putUser(t, mem, admin, "Synthetic admin")
+	putUser(t, mem, attorney, "Synthetic attorney")
+	area := makeArea(t, svc, admin, "Synthetic area")
+	matter := makeMatter(t, svc, admin, area, "Synthetic intake", "")
+	contact, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Synthetic client"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddEmail(ctx, admin, contact.ID, "home", "synthetic@example.test", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddParty(ctx, admin, matter.ID, PartyInput{ContactID: contact.ID, Role: "client", Primary: true}); err != nil {
+		t.Fatal(err)
+	}
+	hitID := tid(51)
+	if err := mem.AppendRun(ctx, ConflictRun{ID: tid(50), MatterID: matter.ID, Hits: []Hit{{ID: hitID}}}); err != nil {
+		t.Fatal(err)
+	}
+	request, cancel := context.WithCancel(ctx)
+	defer cancel()
+	refundedAt := svc.clock()
+	svc.SetNoGo(NoGoDeps{
+		Payment: func(context.Context, domain.ID) (*NoGoPayment, error) {
+			return &NoGoPayment{RefundConfirmationID: "confirmed-refund", RefundedAt: &refundedAt}, nil
+		},
+		SendEmail: func(context.Context, string, string, string) error {
+			cancel()
+			return context.Canceled
+		},
+	})
+	if _, err := svc.DecideConflict(request, attorney, hitID, DecisionNoGo, "Synthetic reason"); err != nil {
+		t.Fatal(err)
+	}
+	_, stored, found := mem.FindHit(hitID)
+	if !found || stored.NoGo == nil || !strings.Contains(strings.Join(stored.NoGo.Errors, " "), "confirmed-refund") {
+		t.Fatalf("cancelled request lost the refund outcome: %+v", stored.NoGo)
+	}
+}
+
 func TestNoGoUsesEarliestReviewOrMatterCreation(t *testing.T) {
 	ctx := context.Background()
 	mem := NewMemory()
