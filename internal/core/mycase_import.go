@@ -104,6 +104,12 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			return result, authorizationErr
 		}
 		switch {
+		case audit.CommitOutcomeUnknown(err):
+			result.FilesUnconfirmed++
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "The filing outcome could not be confirmed. Check the linked matter before adding this document manually."})
+		case errors.Is(err, files.ErrPortableConflict):
+			result.FilesSkipped++
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "This MyCase file conflicts with a previously filed version or destination. Compare them before filing another copy."})
 		case err != nil:
 			result.FilesSkipped++
 			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "Could not file this original."})
