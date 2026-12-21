@@ -152,7 +152,7 @@ func TestStagePartialPaymentRejectsTotal(t *testing.T) {
 	raw := buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":  jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
-		"payments": jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":true,"amount":{"minor_units":"434343","currency":"USD"}}`),
+		"payments": jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":true,"amount":{"minor_units":"434343","currency":"USD"}}`),
 	}})
 	store := NewStore()
 	preview := mustStage(t, store, raw)
@@ -220,7 +220,7 @@ func checkStageCrossMatterPayment(t *testing.T, amount, invoiceExtra string) {
 		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":             jsonl(`{"id":"matter-1","title":"A","client":{"entity":"contacts","id":"c1"}}`, `{"id":"matter-2","title":"B","client":{"entity":"contacts","id":"c1"}}`),
 		"invoices":            jsonl(`{"id":"invoice-2","matter":{"entity":"matters","id":"matter-2"},"number":"2000","issued_on":"2024-03-01","currency":"USD"` + invoiceExtra + `}`),
-		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":true}`),
+		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":true}`),
 		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-2"},"amount":` + amount + `}`),
 	}})
 	store := NewStore()
@@ -994,7 +994,7 @@ func TestStageAllocationCurrencyMatchesInvoice(t *testing.T) {
 		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":             jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
 		"invoices":            jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"EUR"}`),
-		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"10000","currency":"USD"}}`),
+		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":false,"amount":{"minor_units":"10000","currency":"USD"}}`),
 		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"10000","currency":"USD"}}`),
 	}})
 	store := NewStore()
@@ -1028,7 +1028,7 @@ func checkStagePartialCrossCurrency(t *testing.T, paymentExtra string) {
 		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":             jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
 		"invoices":            jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"EUR"}`),
-		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":true}`),
+		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":true}`),
 		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"` + paymentExtra + `},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"6000","currency":"USD"}}`),
 	}}))
 	payment := findRecord(t, preview, "payments", "payment-1")
@@ -1080,8 +1080,8 @@ func TestStagePaymentsUseOnlyTheirAllocations(t *testing.T) {
 			`{"id":"invoice-2","matter":{"entity":"matters","id":"matter-1"},"number":"1002","issued_on":"2024-03-01","currency":"USD"}`,
 		),
 		"payments": jsonl(
-			`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"1000","currency":"USD"}}`,
-			`{"id":"payment-2","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"2000","currency":"USD"}}`,
+			`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":false,"amount":{"minor_units":"1000","currency":"USD"}}`,
+			`{"id":"payment-2","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":false,"amount":{"minor_units":"2000","currency":"USD"}}`,
 		),
 		"payment_allocations": jsonl(
 			`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"1000","currency":"USD"}}`,
@@ -1105,7 +1105,7 @@ func TestStageHeldAllocationBlocksItsPayment(t *testing.T) {
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":  jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
 		"invoices": jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"USD"}`),
-		"payments": jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"1000","currency":"USD"}}`),
+		"payments": jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":false,"amount":{"minor_units":"1000","currency":"USD"}}`),
 		"payment_allocations": jsonl(
 			`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"600","currency":"USD"}}`,
 			`{"id":"alloc-2","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-missing"},"amount":{"minor_units":"400","currency":"USD"}}`,
@@ -1141,7 +1141,7 @@ func checkStageMalformedAllocation(t *testing.T, paymentRef, amount, finding str
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":  jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
 		"invoices": jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"USD"}`),
-		"payments": jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"1000","currency":"USD"}}`),
+		"payments": jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":false,"amount":{"minor_units":"1000","currency":"USD"}}`),
 		"payment_allocations": jsonl(
 			`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"1000","currency":"USD"}}`,
 			`{"id":"alloc-2","payment":`+paymentRef+`,"invoice":{"entity":"invoices","id":"invoice-1"},"amount":`+amount+`}`,
@@ -1221,7 +1221,7 @@ func TestStageConcurrentHeldAllocations(t *testing.T) {
 		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":             jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
 		"invoices":            jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"EUR"}`),
-		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":"100","currency":"USD"}}`),
+		"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":false,"amount":{"minor_units":"100","currency":"USD"}}`),
 		"payment_allocations": jsonl(lines...),
 	}})
 	shared := NewStore()
@@ -1372,14 +1372,24 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		"matters":        jsonl(`{"id":"m1","title":"Synthetic Matter","client":{"entity":"contacts","id":"c1"}}`),
 		"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
 		"trust_ledger":   jsonl(`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`),
+		"payment_refunds": jsonl(
+			`{"id":"refund-missing","payment":{"entity":"payments","id":"missing"}}`,
+			`{"id":"refund-resolved","payment":{"entity":"payments","id":"pay-resolved"}}`,
+		),
+		"users": jsonl(`{"id":"user-1"}`),
 		"payments": jsonl(
+			`{"id":"pay-no-contact","matter":{"entity":"matters","id":"m1"},"amount":{"minor_units":"100","currency":"USD"}}`,
+			`{"id":"pay-withheld-contact","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"partial":true}`,
+			`{"id":"pay-null-contact","matter":{"entity":"matters","id":"m1"},"contact":null,"amount":{"minor_units":"100","currency":"USD"}}`,
 			`{"id":"pay-1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"missing"},"amount":{"minor_units":"100","currency":"USD"}}`,
-			`{"id":"pay-invoice","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
-			`{"id":"pay-trust","matter":{"entity":"matters","id":"m1"},"trust_entry":{"entity":"trust_ledger","id":"missing"}}`,
-			`{"id":"pay-resolved","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"inv-1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"pay-invoice","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"missing"}}`,
+			`{"id":"pay-trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"missing"}}`,
+			`{"id":"pay-resolved","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"inv-1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
 		),
 		"invoices": jsonl(`{"id":"inv-1","matter":{"entity":"matters","id":"m1"},"number":"1001","issued_on":"2026-01-01","currency":"USD"}`),
 		"time_entries": jsonl(
+			`{"id":"time-missing-user","matter":{"entity":"matters","id":"m1"},"user":{"entity":"users","id":"missing"}}`,
+			`{"id":"time-resolved-user","matter":{"entity":"matters","id":"m1"},"user":{"entity":"users","id":"user-1"}}`,
 			`{"id":"time-missing","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
 			`{"id":"time-resolved","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"inv-1"}}`,
 			`{"id":"time-withheld","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"}}`,
@@ -1392,6 +1402,14 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 	}}))
 	if !hasFinding(preview, "missing_dependency", "trust_ledger", "entry-1") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-1") ||
+		!hasFinding(preview, "missing_dependency", "payments", "pay-no-contact") ||
+		!hasFinding(preview, "withheld_required_reference", "payments", "pay-withheld-contact") ||
+		hasFinding(preview, "missing_dependency", "payments", "pay-withheld-contact") ||
+		!hasFinding(preview, "missing_dependency", "payments", "pay-null-contact") ||
+		!hasFinding(preview, "missing_dependency", "payment_refunds", "refund-missing") ||
+		hasFinding(preview, "missing_dependency", "payment_refunds", "refund-resolved") ||
+		!hasFinding(preview, "missing_dependency", "time_entries", "time-missing-user") ||
+		hasFinding(preview, "missing_dependency", "time_entries", "time-resolved-user") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-invoice") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-trust") ||
 		!hasFinding(preview, "unsupported_field", "payments", "pay-resolved") ||
@@ -1480,7 +1498,7 @@ func coreArchive(t *testing.T, exportID string) []byte {
 			"time_entries":        jsonl(`{"id":"time-1","matter":{"entity":"matters","id":"matter-1"},"work_date":"2024-02-03","minutes":90,"description":"Review"}`),
 			"invoices":            jsonl(`{"id":"invoice-1","matter":{"entity":"matters","id":"matter-1"},"number":"1001","issued_on":"2024-03-01","currency":"USD"}`),
 			"invoice_lines":       jsonl(`{"id":"line-1","invoice":{"entity":"invoices","id":"invoice-1"},"description":"Fees","amount":{"minor_units":"` + bigMinor + `","currency":"USD"}}`),
-			"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":true,"effective_date":"2024-03-15"}`),
+			"payments":            jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"contact-1"},"partial":true,"effective_date":"2024-03-15"}`),
 			"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"payment-1"},"invoice":{"entity":"invoices","id":"invoice-1"},"amount":{"minor_units":"6000","currency":"USD"}}`),
 			"trust_accounts":      jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
 			"trust_ledger": jsonl(
@@ -1500,7 +1518,7 @@ func coreArchive(t *testing.T, exportID string) []byte {
 
 func paymentArchive(t *testing.T, total, first, second string) []byte {
 	t.Helper()
-	payment := fmt.Sprintf(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"partial":false,"amount":{"minor_units":%q,"currency":"USD"}}`, total)
+	payment := fmt.Sprintf(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":false,"amount":{"minor_units":%q,"currency":"USD"}}`, total)
 	return buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":  jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),

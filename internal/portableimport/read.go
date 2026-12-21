@@ -225,7 +225,9 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			}
 			// These records stay held, but their relationships
 			// are part of archive integrity.
-			if entity.Entity != "file_links" && entity.Entity != "file_renditions" && entity.Entity != "expenses" {
+			switch entity.Entity {
+			case "file_links", "file_renditions", "expenses", "payment_refunds", "users":
+			default:
 				continue
 			}
 		}
@@ -659,16 +661,16 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "time_entries":
 		required["matter"] = "matters"
+		if presentDocumentRef(fields["user"]) {
+			required["user"] = "users"
+		}
 		if presentDocumentRef(fields["invoice"]) {
 			required["invoice"] = "invoices"
 		}
 	case "invoices":
 		required["matter"] = "matters"
 	case "payments":
-		required["matter"] = "matters"
-		if presentDocumentRef(fields["contact"]) {
-			required["contact"] = "contacts"
-		}
+		required["matter"], required["contact"] = "matters", "contacts"
 		if presentDocumentRef(fields["invoice"]) {
 			required["invoice"] = "invoices"
 		}
@@ -686,6 +688,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["receipt"]) {
 			required["receipt"] = "files"
 		}
+	case "payment_refunds":
+		required["payment"] = "payments"
 	case "invoice_lines":
 		required["invoice"] = "invoices"
 	case "payment_allocations":
@@ -1200,7 +1204,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFile(line)
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
-	case "file_links", "file_renditions", "expenses":
+	case "file_links", "file_renditions", "expenses", "payment_refunds", "users":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
@@ -1408,6 +1412,7 @@ func decodePayment(line []byte) (*decoded, error) {
 	var row struct {
 		ID            string `json:"id"`
 		Matter        ref    `json:"matter"`
+		Contact       ref    `json:"contact"`
 		Amount        *money `json:"amount"`
 		Partial       bool   `json:"partial"`
 		EffectiveDate string `json:"effective_date"`
@@ -1422,7 +1427,12 @@ func decodePayment(line []byte) (*decoded, error) {
 	if !ok && code == "malformed_record" {
 		return heldRow("payments", row.ID, code, message), nil
 	}
-	proj := paymentBody{ID: row.ID, Matter: matter, Partial: row.Partial, EffectiveDate: row.EffectiveDate}
+	contact, contactDeps, payerCode, payerMessage, payerOK := requiredRef(row.Contact, "contacts")
+	if !payerOK && payerCode == "malformed_record" {
+		return heldRow("payments", row.ID, payerCode, payerMessage), nil
+	}
+	proj := paymentBody{ID: row.ID, Matter: matter, Contact: contact, Partial: row.Partial, EffectiveDate: row.EffectiveDate}
+	deps = append(deps, contactDeps...)
 	body, err := accepted("payments", row.ID, proj, deps, row.Partial)
 	if err != nil || body == nil {
 		return body, err
@@ -1453,6 +1463,8 @@ func decodePayment(line []byte) (*decoded, error) {
 	}
 	if !ok {
 		body.holdCode, body.holdMessage = code, message
+	} else if !payerOK {
+		body.holdCode, body.holdMessage = payerCode, payerMessage
 	}
 	return body, nil
 }
@@ -2000,6 +2012,7 @@ type lineBody struct {
 type paymentBody struct {
 	ID            string           `json:"id"`
 	Matter        refProjection    `json:"matter"`
+	Contact       refProjection    `json:"contact"`
 	Partial       bool             `json:"partial"`
 	EffectiveDate string           `json:"effective_date,omitempty"`
 	Amount        *moneyProjection `json:"amount,omitempty"`
