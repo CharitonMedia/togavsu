@@ -444,21 +444,40 @@ func TestPGPasuOrdinaryNoticeDoesNotInheritAccountantTrustAccess(t *testing.T) {
 		f.attyID, trust.NotifyTrustFlag, matter).Scan(&financial); err != nil {
 		t.Fatal(err)
 	}
+	native := []string{financial}
+	for kind, link := range map[string]string{
+		"payment_plan_attention":    "/billing/plans/" + matter,
+		"invoice_autopay_attention": "/billing/invoices/" + matter,
+	} {
+		if err := f.app.planNotify(t.Context(), []domain.ID{domain.ID(f.attyID)}, kind, "Synthetic billing attention", link, domain.ID(matter)); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		if err := f.app.Pool.QueryRow(`SELECT id FROM core.notifications WHERE user_id=$1 AND kind=$2 AND matter_id=$3`,
+			f.attyID, kind, matter).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		native = append(native, id)
+	}
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+f.attyID, map[string]any{"roles": []string{"accountant"}})
 	for _, id := range ordinary {
 		f.atty.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+id, nil)
 		f.atty.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+id+"/read", nil)
 		f.atty.must(http.StatusNotFound, "DELETE", "/api/v1/notifications/"+id, nil)
 	}
-	f.atty.must(http.StatusOK, "GET", "/api/v1/notifications/"+financial, nil)
+	for _, id := range native {
+		f.atty.must(http.StatusOK, "GET", "/api/v1/notifications/"+id, nil)
+	}
 	f.atty.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
 	for _, id := range ordinary {
 		if n := f.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at=0`, id); n != 1 {
 			t.Fatal("accountant bulk acknowledgement consumed an ordinary matter notice")
 		}
 	}
-	if n := f.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at<>0`, financial); n != 1 {
-		t.Fatal("accountant lost ordinary native trust notice authority")
+	for _, id := range native {
+		if n := f.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at<>0`, id); n != 1 {
+			t.Fatal("accountant lost existing native financial notice authority")
+		}
 	}
 }
 
