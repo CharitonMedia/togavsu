@@ -37,7 +37,7 @@ func TestMyCaseImportPageIsPOSTOnly(t *testing.T) {
 		if name != "mycase_import.html" {
 			t.Fatalf("%s: page %q, want the read-only form", method, name)
 		}
-		if res, ok := page.(*MyCaseResult); !ok || res != nil {
+		if res, ok := page.(myCasePageData); !ok || res.Result != nil {
 			t.Fatalf("%s: page %+v, want a nil result", method, page)
 		}
 		if calls != before {
@@ -60,7 +60,7 @@ func TestMyCaseImportPageIsPOSTOnly(t *testing.T) {
 	if name != "mycase_import.html" {
 		t.Fatalf("POST: page %q", name)
 	}
-	if _, ok := page.(*MyCaseResult); !ok {
+	if res, ok := page.(myCasePageData); !ok || res.Result == nil {
 		t.Fatalf("POST: page %+v, want a result", page)
 	}
 	if calls != 1 {

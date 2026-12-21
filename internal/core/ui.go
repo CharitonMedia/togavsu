@@ -222,6 +222,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	dh.Backups = &backupsAdmin{app: app}
 	dh.Portable = &portableReviewAdmin{app: app}
 	dh.MyCaseImport = app.importMyCase
+	dh.MyCaseReview = app.listMyCaseReview
 	dh.PaymentProcessors = func(ctx context.Context) ([]dashboard.PaymentProcessorChoice, error) {
 		out := []dashboard.PaymentProcessorChoice{{ID: billing.BuiltinLawPay, Label: "LawPay (built in)"}}
 		if app.Modules == nil {

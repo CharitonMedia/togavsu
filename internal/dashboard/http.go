@@ -49,6 +49,7 @@ type Handler struct {
 	Portable PortableReviewAdmin
 	// MyCaseImport runs the direct administrator upload.
 	MyCaseImport func(*http.Request, domain.Principal) (MyCaseResult, error)
+	MyCaseReview func(context.Context, domain.Principal) ([]MyCaseReview, error)
 	// Idem runs one write once per caller, operation and Idempotency-Key, replaying the
 	// stored response and refusing a reused key whose body changed. The core sets it to
 	// its stored-response table. Nil runs the write on every request.

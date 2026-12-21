@@ -46,6 +46,7 @@ func (s *Service) createMatter(ctx context.Context, p domain.Principal, in Matte
 	}
 	if imported {
 		row.OpenedOn = in.OpenedOn
+		row.BillingType = in.BillingType
 	}
 	format := s.setting(ctx, "firm.matter_number_format", domain.MatterNumberFormat)
 	year := s.clock().Year()
@@ -629,11 +630,11 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if billing == "" {
 		billing = prev.BillingType
 	}
-	if billing == "" {
+	if billing == "" && create {
 		billing = BillingHourly
 	}
 	switch billing {
-	case BillingFlat, BillingHourly, BillingMixed, BillingContingency, BillingProBono:
+	case "", BillingFlat, BillingHourly, BillingMixed, BillingContingency, BillingProBono:
 	default:
 		return domain.Matter{}, domain.Invalid("billing_type", "unknown billing type")
 	}
@@ -674,7 +675,7 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	}
 	opened := in.OpenedOn
 	if opened == "" {
-		if prev.OpenedOn != "" {
+		if !create {
 			opened = prev.OpenedOn
 		} else {
 			opened = s.clock().Format("2006-01-02")

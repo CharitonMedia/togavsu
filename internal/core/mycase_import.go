@@ -69,7 +69,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 	if err != nil {
 		return result, domain.Invalid("archive", "The MyCase ZIP could not be read. Check cases.csv, the folder paths, and the upload size.")
 	}
-	if len(bundle.Cases) == 0 && len(bundle.Documents) == 0 && bundle.Unmatched == int(0) && len(bundle.ClientLinks) == 0 && !bundle.InvalidClientLinks {
+	if len(bundle.Cases) == 0 && len(bundle.Documents) == 0 && len(bundle.UnassignedDocuments) == 0 && len(bundle.ClientLinks) == 0 && !bundle.InvalidClientLinks {
 		return result, domain.Invalid("archive", "The MyCase ZIP has no cases or documents.")
 	}
 	dataset := upload.datasetID
@@ -77,12 +77,12 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 	if err != nil {
 		return result, err
 	}
-	result.FilesSkipped = bundle.Unmatched
 	archiveDigest := hex.EncodeToString(digest.Sum(nil))
 	// Existing file provenance uses a source token. The digest makes the
 	// operator's dataset label a stable token even if it contains spaces.
 	fileDataset := myCaseDigest([]byte(dataset))
-	for _, document := range bundle.Documents {
+	var holdingMatter domain.ID
+	for _, document := range slices.Concat(bundle.Documents, bundle.UnassignedDocuments) {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
@@ -90,10 +90,21 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			document.CaseID = document.TitleFolder
 		}
 		matter := mappings[document.CaseID]
-		if matter.IsZero() {
-			result.FilesSkipped++
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "No matter is linked to this MyCase ID."})
-			continue
+		held := matter.IsZero()
+		if held {
+			if holdingMatter.IsZero() {
+				area, err := app.myCaseReviewArea(ctx, p)
+				if err != nil {
+					return result, err
+				}
+				// The reserved key exceeds the maximum length of a native case ID.
+				key := "firm-documents-" + strings.Repeat("-", 256)
+				holdingMatter, _, err = app.saveMyCaseMatter(ctx, p, dataset, portablemycase.CaseRow{ID: key, Title: "MyCase Firm Documents"}, area, "", []myCaseReview{{"documents", "", "Review firm documents and any unassigned original files."}})
+				if err != nil {
+					return result, err
+				}
+			}
+			matter = holdingMatter
 		}
 		name := path.Base(document.RelativePath)
 		media := mime.TypeByExtension(path.Ext(name))
@@ -155,6 +166,9 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			result.FilesAlreadyFiled++
 		default:
 			result.FilesFiled++
+			if held {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "Saved in MyCase Firm Documents. Review the file's placement."})
+			}
 			if changedSource || document.AlternatePath != "" {
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "Another document used this source path. Both files were kept."})
 			}
@@ -272,39 +286,62 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 			byName[area.Name] = area.ID
 		}
 	}
+	var reviewArea domain.ID
 	for _, c := range cases {
 		if !mappings[c.ID].IsZero() {
 			result.MattersReused++
 			continue
 		}
+		var review []myCaseReview
 		area := byName[c.PracticeArea]
-		if c.Title == "" || area.IsZero() || ambiguous[c.PracticeArea] {
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case needs a name and one matching active Togavsu practice area."})
-			continue
+		if area.IsZero() || ambiguous[c.PracticeArea] {
+			if reviewArea.IsZero() {
+				reviewArea, err = app.myCaseReviewArea(ctx, p)
+				if err != nil {
+					return nil, err
+				}
+			}
+			area = reviewArea
+			review = append(review, myCaseReview{"practice_area", c.PracticeArea, "Select a practice area."})
+		}
+		if c.Title == "" {
+			c.Title = "MyCase " + c.ID
+			review = append(review, myCaseReview{"name", "", "The MyCase matter name was missing."})
 		}
 		if c.ClosedRejected != "" {
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case's closed status could not be read. The matter was skipped."})
-			continue
+			review = append(review, myCaseReview{"status", c.ClosedRejected, "Review the MyCase closed status."})
 		}
 		billing, supported := myCaseBillingType(c.BillingType)
 		if !supported {
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case has a blank or unsupported Billing Type. The matter was skipped."})
-			continue
+			review = append(review, myCaseReview{"billing_type", *c.BillingType, "Review the blank or unsupported Billing Type."})
 		}
 		if c.BillingType == nil {
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The export has no Billing Type column. The matter uses Togavsu's hourly default."})
+			review = append(review, myCaseReview{"billing_type", "", "The export has no Billing Type column."})
 		}
 		if c.OpenDateRejected != "" {
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseOpenDateReason})
+			review = append(review, myCaseReview{"opened_on", c.OpenDateRejected, myCaseOpenDateReason})
 		}
 		if warning := myCaseClosingDateWarning(c); warning != "" {
-			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: warning})
+			review = append(review, myCaseReview{"closed_on", c.ClosedDateRejected + c.ClosedDate, warning})
 		}
-		matter, reused, err := app.saveMyCaseMatter(ctx, p, dataset, c, area, billing)
+		matter, reused, err := app.saveMyCaseMatter(ctx, p, dataset, c, area, billing, review)
 		var problem *domain.APIError
+		if errors.As(err, &problem) && problem.Code == domain.CodeValidation && area != reviewArea {
+			if reviewArea.IsZero() {
+				reviewArea, err = app.myCaseReviewArea(ctx, p)
+				if err != nil {
+					return nil, err
+				}
+			}
+			review = append(review, myCaseReview{"practice_area", c.PracticeArea, problem.Message})
+			matter, reused, err = app.saveMyCaseMatter(ctx, p, dataset, c, reviewArea, billing, review)
+		}
 		if errors.As(err, &problem) && problem.Code == domain.CodeValidation {
 			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: problem.Message})
 			continue
+		}
+		for _, entry := range review {
+			result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: entry.reason})
 		}
 		if err != nil {
 			return nil, err
@@ -319,9 +356,67 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 	return mappings, nil
 }
 
+type myCaseReview struct {
+	field, sourceValue, reason string
+}
+
+func (app *App) listMyCaseReview(ctx context.Context, p domain.Principal) ([]dashboard.MyCaseReview, error) {
+	if err := reviewAdmin(p); err != nil {
+		return nil, err
+	}
+	if app.Pool == nil {
+		return nil, reviewUnavailable()
+	}
+	rows, err := app.Pool.QueryContext(ctx, `SELECT review.matter_id, link.dataset_id, matter.name, review.field, review.source_value, review.reason
+		FROM core.mycase_needs_review review
+		JOIN core.mycase_matter_mapping link ON link.matter_id = review.matter_id
+		JOIN core.matters matter ON matter.id = review.matter_id
+		WHERE review.resolved_at IS NULL
+		ORDER BY link.dataset_id, matter.name, review.matter_id, review.field`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []dashboard.MyCaseReview
+	for rows.Next() {
+		var entry dashboard.MyCaseReview
+		if err := rows.Scan(&entry.MatterID, &entry.DatasetID, &entry.MatterName, &entry.Field, &entry.SourceValue, &entry.Reason); err != nil {
+			return nil, err
+		}
+		result = append(result, entry)
+	}
+	return result, rows.Err()
+}
+
+// myCaseReviewArea provides an editable category for matters missing a mapping.
+func (app *App) myCaseReviewArea(ctx context.Context, p domain.Principal) (domain.ID, error) {
+	const name = "MyCase Needs Review"
+	var id domain.ID
+	err := app.Store.Transact(ctx, app.Practice, func(ctx context.Context, service *practice.Service) error {
+		db := audit.Conn(ctx, app.Pool)
+		if _, err := db.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('togavsu.mycase_review_area', 0))"); err != nil {
+			return err
+		}
+		areas, err := service.ListAreas(ctx, p)
+		if err != nil {
+			return err
+		}
+		for _, area := range areas {
+			if area.Active && area.Name == name {
+				id = area.ID
+				return nil
+			}
+		}
+		area, err := service.CreateArea(ctx, p, name, "", nil)
+		id = area.ID
+		return err
+	})
+	return id, err
+}
+
 // Each source case commits independently. Recheck its mapping under the
 // dataset lock so overlapping imports cannot create a second destination.
-func (app *App) saveMyCaseMatter(ctx context.Context, p domain.Principal, dataset string, c portablemycase.CaseRow, area domain.ID, billing string) (domain.ID, bool, error) {
+func (app *App) saveMyCaseMatter(ctx context.Context, p domain.Principal, dataset string, c portablemycase.CaseRow, area domain.ID, billing string, review []myCaseReview) (domain.ID, bool, error) {
 	var saved domain.ID
 	var reused bool
 	err := app.Store.Transact(ctx, app.Practice, func(ctx context.Context, service *practice.Service) error {
@@ -340,7 +435,11 @@ func (app *App) saveMyCaseMatter(ctx context.Context, p domain.Principal, datase
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate, BillingType: billing})
+		input := practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate, BillingType: billing}
+		if c.ClosedRejected != "" {
+			input.Status = practice.StatusOnHold
+		}
+		matter, err := service.CreateImportedMatter(ctx, p, input)
 		if err != nil {
 			return err
 		}
@@ -356,6 +455,12 @@ func (app *App) saveMyCaseMatter(ctx context.Context, p domain.Principal, datase
 		if _, err := db.ExecContext(ctx, `INSERT INTO core.mycase_matter_mapping (dataset_id, case_id, matter_id)
 				VALUES ($1, $2, $3)`, dataset, c.ID, matter.ID); err != nil {
 			return err
+		}
+		for _, entry := range review {
+			if _, err := db.ExecContext(ctx, `INSERT INTO core.mycase_needs_review (matter_id, field, source_value, reason)
+				VALUES ($1, $2, $3, $4)`, matter.ID, entry.field, entry.sourceValue, entry.reason); err != nil {
+				return err
+			}
 		}
 		if _, err := app.Audit.Record(ctx, p, audit.Change{
 			Entity: "mycase_matter_mapping", EntityID: matter.ID, Field: "source_mapping",

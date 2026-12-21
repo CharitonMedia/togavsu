@@ -1,8 +1,9 @@
 {{define "mycase_import.html"}}{{template "shell-top" .}}
 <p><a href="/admin?tab=migration">Migration import</a></p>
-{{with .Page}}
+{{with .Page.Result}}
 <section class="card" aria-labelledby="mycase-result">
 <h2 id="mycase-result">Import result</h2>
+<p><a href="/admin/portable-import/mycase#mycase-review">Open the saved review list</a></p>
 <p role="status">Matters created: {{.MattersCreated}}. Existing matters reused: {{.MattersReused}}. Documents filed: {{.FilesFiled}}. Already filed: {{.FilesAlreadyFiled}}. Skipped: {{.FilesSkipped}}.{{if .FilesUnconfirmed}} Filing outcome unconfirmed: {{.FilesUnconfirmed}}.{{end}}</p>
 {{if .Issues}}
 <table>
@@ -10,6 +11,15 @@
 <tbody>{{range .Issues}}<tr><td>{{.CaseID}}</td><td>{{.File}}</td><td>{{.Reason}}</td></tr>{{end}}</tbody>
 </table>
 {{end}}
+</section>
+{{end}}
+{{with .Page.Review}}
+<section class="card" aria-labelledby="mycase-review">
+<h2 id="mycase-review">Needs review</h2>
+<table>
+<thead><tr><th scope="col">Matter</th><th scope="col">Dataset</th><th scope="col">Field</th><th scope="col">MyCase value</th><th scope="col">Reason</th></tr></thead>
+<tbody>{{range .}}<tr><td><a href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a></td><td>{{.DatasetID}}</td><td>{{.Field}}</td><td>{{.SourceValue}}</td><td>{{.Reason}}</td></tr>{{end}}</tbody>
+</table>
 </section>
 {{end}}
 <form class="card" method="post" action="/admin/portable-import/mycase" enctype="multipart/form-data">

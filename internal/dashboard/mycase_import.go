@@ -29,6 +29,15 @@ type MyCaseIssue struct {
 	Reason string
 }
 
+type MyCaseReview struct {
+	MatterID, DatasetID, MatterName, Field, SourceValue, Reason string
+}
+
+type myCasePageData struct {
+	Result *MyCaseResult
+	Review []MyCaseReview
+}
+
 func (h *Handler) myCasePage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
 	const templateName = "mycase_import.html"
 	const title = "Import MyCase matters and files"
@@ -40,7 +49,15 @@ func (h *Handler) myCasePage(w http.ResponseWriter, r *http.Request, p domain.Pr
 	}
 	// ServeMux's GET pattern also matches HEAD. Both render the form.
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return templateName, title, (*MyCaseResult)(nil), nil
+		var page myCasePageData
+		if h.MyCaseReview != nil {
+			review, err := h.MyCaseReview(r.Context(), p)
+			if err != nil {
+				return "", "", nil, err
+			}
+			page.Review = review
+		}
+		return templateName, title, page, nil
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "GET, HEAD, POST")
@@ -52,5 +69,5 @@ func (h *Handler) myCasePage(w http.ResponseWriter, r *http.Request, p domain.Pr
 	if err != nil {
 		return "", "", nil, err
 	}
-	return templateName, title, &result, nil
+	return templateName, title, myCasePageData{Result: &result}, nil
 }

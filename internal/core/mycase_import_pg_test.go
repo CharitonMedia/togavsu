@@ -132,7 +132,7 @@ func TestDirectMyCaseImportContinuesAfterMatterValidation(t *testing.T) {
 		{"7001/First.txt", "first original"},
 		{"7003/Second.txt", "second original"},
 	})
-	if response.code != http.StatusOK || !strings.Contains(response.body, "Matters created: 2. Existing matters reused: 0. Documents filed: 2.") || !strings.Contains(response.body, "7002") {
+	if response.code != http.StatusOK || !strings.Contains(response.body, "Matters created: 3. Existing matters reused: 0. Documents filed: 2.") || !strings.Contains(response.body, "7002") {
 		t.Fatalf("partially valid import = %d %s", response.code, response.body)
 	}
 }
@@ -168,10 +168,10 @@ func TestDirectMyCaseImportFilesIntoMatchingMatter(t *testing.T) {
 		{"7001/Second.txt", "second synthetic original"},
 		{"7002/NoMapping.txt", "unmatched synthetic original"},
 	})
-	if again.code != http.StatusOK || !strings.Contains(again.body, "Documents filed: 3. Already filed: 1. Skipped: 1.") {
+	if again.code != http.StatusOK || !strings.Contains(again.body, "Documents filed: 4. Already filed: 1. Skipped: 0.") {
 		t.Fatalf("split import: %d %s %s", again.code, again.loc, again.body)
 	}
-	if d.count(`SELECT count(*) FROM matters`) != before+1 ||
+	if d.count(`SELECT count(*) FROM matters`) != before+2 ||
 		d.count(`SELECT count(*) FROM files WHERE matter_id = $1`, matter) != 4 {
 		t.Fatal("the split import must reuse the matter and add only the new matched files")
 	}
@@ -482,13 +482,13 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 		{"7001/Closed.txt", "filed into the closed matter"},
 		{"7005/Open.txt", "filed into the created matter"},
 	})
-	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 5.") ||
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 6.") ||
 		!strings.Contains(first.body, "Documents filed: 2.") || !strings.Contains(first.body, "Skipped: 0.") {
 		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
 	}
 	for _, want := range []string{
 		"has no closing date",
-		"closed status could not be read",
+		"Review the MyCase closed status",
 		"Closed Date is not a YYYY-MM-DD date",
 		"has a Closed Date without a closed status",
 	} {
@@ -496,11 +496,15 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 			t.Fatalf("import did not report %q: %d %s %s", want, first.code, first.loc, first.body)
 		}
 	}
-	if d.count(`SELECT count(*) FROM matters`) != before+5 {
-		t.Fatal("only cases with valid lifecycle values should be created")
+	if d.count(`SELECT count(*) FROM matters`) != before+6 {
+		t.Fatal("all cases should be created")
 	}
-	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7002'`, dataset) != 0 {
-		t.Fatal("a case with unknown closed status received a mapping")
+	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping link
+		JOIN core.matters m ON m.id = link.matter_id
+		JOIN core.mycase_needs_review review ON review.matter_id = m.id
+		WHERE link.dataset_id = $1 AND link.case_id = '7002'
+		  AND m.status = 'on_hold' AND review.field = 'status' AND review.source_value = 'MAYBE' `, dataset) != 1 {
+		t.Fatal("expected the case with unknown closed status to be saved on hold and flagged")
 	}
 
 	var status, closedOn string
@@ -538,11 +542,15 @@ func TestDirectMyCaseImportPreservesBillingTypes(t *testing.T) {
 			"7004,Synthetic Unknown,Probate,Unrecognized\n" +
 			"7005,Synthetic Blank,Probate,\n"},
 	})
-	if result.code != http.StatusOK || !strings.Contains(result.body, "Matters created: 3.") ||
+	if result.code != http.StatusOK || !strings.Contains(result.body, "Matters created: 5.") ||
 		!strings.Contains(result.body, "blank or unsupported Billing Type") {
 		t.Fatalf("billing import: %d %s", result.code, result.body)
 	}
-	for id, want := range map[string]string{"7001": "flat", "7002": "contingency", "7003": "pro_bono"} {
+	review := d.admin.do("GET", dashboard.MyCaseImportPath, nil)
+	if review.code != http.StatusOK || !strings.Contains(review.body, "Needs review") || !strings.Contains(review.body, "Unrecognized") {
+		t.Fatal("expected the saved billing review on a separate request")
+	}
+	for id, want := range map[string]string{"7001": "flat", "7002": "contingency", "7003": "pro_bono", "7004": "", "7005": ""} {
 		var got string
 		err := d.app.Pool.QueryRow(`SELECT m.billing_type FROM core.matters m
 			JOIN core.mycase_matter_mapping link ON link.matter_id = m.id

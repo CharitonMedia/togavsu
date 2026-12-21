@@ -70,11 +70,12 @@ type CaseRow struct {
 }
 
 type CaseBundle struct {
-	Cases              []CaseRow
-	Documents          []CaseDocument
-	Unmatched          int
-	ClientLinks        map[string][]CaseClient
-	InvalidClientLinks bool
+	Cases               []CaseRow
+	Documents           []CaseDocument
+	UnassignedDocuments []CaseDocument
+	Unmatched           int
+	ClientLinks         map[string][]CaseClient
+	InvalidClientLinks  bool
 }
 
 type CaseClient struct {
@@ -175,6 +176,16 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 	casePaths := make(map[[2]string]bool)
 	memberOccurrences := make(map[string]int)
 	for _, file := range originals {
+		occurrence := memberOccurrences[file.name]
+		memberOccurrences[file.name]++
+		if strings.HasPrefix(file.name, "Mycase-docs-backup/Firm Documents/") {
+			document := CaseDocument{RelativePath: strings.TrimPrefix(file.name, "Mycase-docs-backup/"), Body: file.body}
+			if occurrence > 0 {
+				document.AlternatePath = strconv.Itoa(occurrence)
+			}
+			bundle.UnassignedDocuments = append(bundle.UnassignedDocuments, document)
+			continue
+		}
 		member, savedBackup := strings.CutPrefix(file.name, "Mycase-docs-backup/Cases/")
 		if !savedBackup {
 			member, _ = strings.CutPrefix(file.name, "Cases/")
@@ -195,18 +206,22 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 		}
 		if !ok || !validNativeCaseID(caseID) {
 			bundle.Unmatched++
+			document := CaseDocument{RelativePath: file.name, Body: file.body}
+			if occurrence > 0 {
+				document.AlternatePath = strconv.Itoa(occurrence)
+			}
+			bundle.UnassignedDocuments = append(bundle.UnassignedDocuments, document)
 			continue
 		}
 		key := [2]string{caseID, relative}
 		document := CaseDocument{CaseID: caseID, RelativePath: relative, Body: file.body, TitleFolder: titleFolder}
 		if casePaths[key] {
 			document.AlternatePath = file.name
-			if occurrence := memberOccurrences[file.name]; occurrence > int(0) {
+			if occurrence > 0 {
 				document.AlternatePath += "\x00" + strconv.Itoa(occurrence)
 			}
 		}
 		casePaths[key] = true
-		memberOccurrences[file.name]++
 		bundle.Documents = append(bundle.Documents, document)
 	}
 	return bundle, nil
