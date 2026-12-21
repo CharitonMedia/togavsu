@@ -2307,20 +2307,32 @@ func TestPartialArchiveDoesNotExcuseAnOrphanedUnmatch(t *testing.T) {
 
 func TestConflictAuditAndPlanPaymentReferences(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-		"contacts":                    jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic Contact","archived":false}`),
-		"matters":                     jsonl(`{"id":"m1","title":"Synthetic matter","client":{"entity":"contacts","id":"c1"}}`),
-		"core.conflict_audit_records": jsonl(`{"id":"audit","matter":{"entity":"matters","id":"missing"}}`),
-		"payment_plans":               jsonl(`{"id":"plan","destination":"operating","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
+		"contacts": jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic Contact","archived":false}`),
+		"matters":  jsonl(`{"id":"m1","title":"Synthetic matter","client":{"entity":"contacts","id":"c1"}}`),
+		"core.conflict_audit_records": jsonl(
+			`{"id":"audit","matter":{"entity":"matters","id":"missing"}}`,
+			`{"id":"audit-contact","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"missing"}}`,
+			`{"id":"audit-decider","matter":{"entity":"matters","id":"m1"},"decided_by":"missing-user"}`,
+		),
+		"payment_plans": jsonl(`{"id":"plan","destination":"operating","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
 		"payments": jsonl(
 			`{"id":"no-matter","destination":"operating","status":"completed","contact":{"entity":"contacts","id":"c1"},"payment_plan":{"entity":"payment_plans","id":"plan"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"failed","destination":"operating","status":"failed","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"payment_plan":{"entity":"payment_plans","id":"plan"},"amount":{"currency":"USD","minor_units":"100"}}`,
 		),
-		"payment_plan_occurrences": jsonl(`{"id":"paid","status":"paid","plan":{"entity":"payment_plans","id":"plan"},"payment":{"entity":"payments","id":"failed"}}`),
+		"payment_plan_occurrences": jsonl(
+			`{"id":"paid","status":"paid","plan":{"entity":"payment_plans","id":"plan"},"payment":{"entity":"payments","id":"failed"}}`,
+			`{"id":"taken","status":"taken","plan":{"entity":"payment_plans","withheld":true,"reason":"outside_scope"},"payment":{"entity":"payments","id":"failed"}}`,
+		),
+		"payment_refunds": jsonl(`{"id":"refund","status":"completed","payment":{"entity":"payments","id":"failed"},"amount":{"currency":"USD","minor_units":"100"}}`),
 	}}))
 	for _, want := range []struct{ code, entity, id string }{
 		{"missing_dependency", "core.conflict_audit_records", "audit"},
+		{"missing_dependency", "core.conflict_audit_records", "audit-contact"},
+		{"missing_dependency", "core.conflict_audit_records", "audit-decider"},
 		{"missing_dependency", "payments", "no-matter"},
 		{"invalid_dependency", "payment_plan_occurrences", "paid"},
+		{"invalid_dependency", "payment_plan_occurrences", "taken"},
+		{"invalid_dependency", "payment_refunds", "refund"},
 	} {
 		if !hasFinding(preview, want.code, want.entity, want.id) {
 			t.Fatalf("missing finding %+v: %+v", want, preview.Findings)

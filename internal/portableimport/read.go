@@ -973,6 +973,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["matter"], required["contact"] = "matters", "contacts"
 	case "conflict_audit_records", "core.conflict_audit_records":
 		required["matter"] = "matters"
+		for name, entity := range map[string]string{"contact": "contacts", "contact_id": "contacts", "decided_by": "users"} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
+		}
 	case "conflict_records":
 		if presentDocumentRef(fields["matter"]) {
 			required["matter"] = "matters"
@@ -1320,7 +1325,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		entity := required[name]
 		var deps []depRef
 		var code string
-		if row.entity == "files" || row.entity == "file_versions" || row.entity == "folders" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") ||
+		if row.entity == "conflict_audit_records" || row.entity == "core.conflict_audit_records" {
+			var id string
+			if json.Unmarshal(fields[name], &id) == nil && validID(id) {
+				deps = []depRef{{entity: entity, id: id}}
+			} else {
+				_, deps, code, _, _ = documentRef(fields[name], entity, false)
+			}
+		} else if row.entity == "files" || row.entity == "file_versions" || row.entity == "folders" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") ||
 			(row.entity == "trust_reconciliation_signoffs" && (name == "report_file" || name == "report_version")) ||
 			row.entity == "file_quarantine_marks" || row.entity == "doc_tender_results" || row.entity == "doc_tender_exceptions" || row.entity == "doc_tender_units" ||
 			(row.entity == "doc_tender_group_members" && name == "file") ||
@@ -1866,6 +1878,11 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				target = knownDependency(dep.entity, dep.id, open, held)
 			}
 		}
+		// A completed charge can be reversed later without erasing the history
+		// that the installment was paid. A withheld plan cannot hide a known failure.
+		if row.postedOccurrence && target != nil && cannotSupportPostedBilling(target.paymentStatus) {
+			return true
+		}
 		if plan == nil {
 			return false
 		}
@@ -1874,11 +1891,6 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		if target == nil {
 			return false
-		}
-		// A completed charge can be reversed later without erasing the history
-		// that the installment was paid.
-		if row.postedOccurrence && target.paymentStatus != "" && target.paymentStatus != "completed" && target.paymentStatus != "reversed" {
-			return true
 		}
 		return conflictingKnownIDs(plan.matterID, target.matterID) ||
 			conflictingKnownIDs(plan.clientID, target.clientID) || conflictingKnownIDs(plan.planDestination, target.paymentDestination) ||
@@ -1990,7 +2002,11 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		return false
 	}
-	if row.entity == "payment_refunds" && row.refundStatus == "completed" && row.trustEntryID != "" {
+	if row.entity == "payment_refunds" && row.refundStatus == "completed" {
+		payment := knownDependency("payments", row.paymentID, open, held)
+		if payment != nil && cannotSupportPostedBilling(payment.paymentStatus) {
+			return true
+		}
 		if row.duplicateBillingTrustEntry {
 			return true
 		}
@@ -2003,7 +2019,6 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			(entry.amount != "" && row.amount != "" && !oppositeMinorUnits(row.amount, entry.amount)) {
 			return true
 		}
-		payment := knownDependency("payments", row.paymentID, open, held)
 		if payment == nil {
 			return false
 		}
@@ -2093,6 +2108,10 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 	}
 	version := knownDependency("file_versions", row.currentVersion, open, held)
 	return version != nil && conflictingKnownIDs(version.fileID, row.sourceID)
+}
+
+func cannotSupportPostedBilling(status string) bool {
+	return status != "" && status != "completed" && status != "reversed"
 }
 
 func paymentNamesAnotherPlan(payment *decoded, planID string) bool {
