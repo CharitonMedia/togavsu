@@ -158,14 +158,19 @@ func TestStagePartialPaymentRejectsTotal(t *testing.T) {
 	raw := buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
 		"matters":  jsonl(`{"id":"matter-1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
-		"payments": jsonl(`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":true,"amount":{"minor_units":"434343","currency":"USD"}}`),
+		"payments": jsonl(
+			`{"id":"payment-1","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"partial":true,"amount":{"minor_units":"434343","currency":"USD"}}`,
+			`{"id":"payment-2","matter":{"entity":"matters","id":"matter-1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","partial":true,"amount":{"minor_units":"434343","currency":"USD"}}`,
+		),
 	}})
 	store := NewStore()
 	preview := mustStage(t, store, raw)
-	if jobProjection(store, "payments", "payment-1") != nil {
+	if jobProjection(store, "payments", "payment-1") != nil || jobProjection(store, "payments", "payment-2") != nil {
 		t.Fatal("disclosed partial total was stored")
 	}
-	if !hasFinding(preview, "partial_payment_discloses_total", "payments", "payment-1") || strings.Contains(previewJSON(t, preview), "434343") {
+	if !hasFinding(preview, "partial_payment_discloses_total", "payments", "payment-1") ||
+		!hasFinding(preview, "partial_payment_discloses_total", "payments", "payment-2") ||
+		strings.Contains(previewJSON(t, preview), "434343") {
 		t.Fatalf("findings %#v", preview.Findings)
 	}
 	if jobCount(store) != 2 {
@@ -264,6 +269,22 @@ func TestStageFileFailures(t *testing.T) {
 			t.Fatalf("findings %#v", preview.Findings)
 		}
 		assertHidden(t, preview, "documents/file-1/ver-1/original")
+	})
+	t.Run("missing member and parent file", func(t *testing.T) {
+		streams := mapsClone(base)
+		delete(streams, "files")
+		streams["file_versions"] = version(good, len(body))
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
+		var missingBytes, missingReference bool
+		for _, finding := range preview.Findings {
+			if finding.Code == "missing_dependency" && finding.Entity == "file_versions" && finding.SourceID == "ver-1" {
+				missingBytes = missingBytes || finding.MissingDocumentBytes
+				missingReference = missingReference || !finding.MissingDocumentBytes
+			}
+		}
+		if !missingBytes || !missingReference {
+			t.Fatalf("expected missing bytes and missing parent file findings: %+v", preview.Findings)
+		}
 	})
 	t.Run("checksum", func(t *testing.T) {
 		streams := mapsClone(base)

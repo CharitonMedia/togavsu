@@ -3310,7 +3310,7 @@ Arrange: category_model_address on the Doc Tender tab has been changed away from
 
 Action: Press Reset to default on category_model_address and issue the next request.
 
-Expect: category_model_address is back to its inventoried default: http://laya:8000.
+Expect: category_model_address is back to its inventoried default: empty.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -5628,7 +5628,7 @@ Arrange: category_model_address was changed away from its inventoried default.
 
 Action: Reset category_model_address and read it.
 
-Expect: A value of category_model_address other than http://laya:8000 fails the criterion.
+Expect: A value of category_model_address other than empty fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

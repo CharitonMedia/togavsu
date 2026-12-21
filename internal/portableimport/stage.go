@@ -318,7 +318,6 @@ func publicPreview(in parsedArchive, records map[string]storedRecord, readyDispo
 	for _, finding := range in.findings {
 		if row := knownDependency(finding.Entity, finding.SourceID, in.open, in.held); row != nil {
 			finding.SourceRow = row.sourceRow
-			finding.MissingDocumentBytes = finding.Code == "missing_dependency" && row.missingDocumentBytes
 		}
 		finding.Message = shapeMessage(finding.Code)
 		findings = append(findings, finding)

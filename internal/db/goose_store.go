@@ -37,6 +37,7 @@ func knownMovedMigrations() []movedMigration {
 		{owner: CoreOwner, from: 201, to: 1801},                           // matter intake, moved to the LawPay range
 		{owner: CoreOwner, from: 1991, to: 2000},                          // Doc Tender labels, moved above field-key so it runs after 1990
 		{owner: CoreOwner, from: 1950, to: 2000},                          // the same, from a branch build numbered 1950
+		{owner: CoreOwner, from: 2460, to: 2461, reusedFromVersion: true}, // preserve provenance already applied by migration-branch installs
 		{owner: CoreOwner, from: 2440, to: 2441, reusedFromVersion: true}, // portable contact provenance, moved to free main's 2440
 	}
 }

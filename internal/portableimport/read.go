@@ -327,7 +327,11 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 		if err := ctx.Err(); err != nil {
 			return parsedArchive{}, err
 		}
-		if row.holdCode != "missing_dependency" && (row.brokenRef || absentRequiredRecord(row, parsed.open, parsed.held)) {
+		if row.missingDocumentBytes && row.holdCode != "missing_dependency" {
+			parsed.addFinding(Finding{Code: "missing_dependency", Entity: row.entity, SourceID: row.sourceID, MissingDocumentBytes: true})
+		}
+		if (row.holdCode != "missing_dependency" || row.missingDocumentBytes) &&
+			((row.brokenRef && !row.missingDocumentBytes) || absentRequiredRecord(row, parsed.open, parsed.held)) {
 			parsed.addFinding(Finding{Code: "missing_dependency", Entity: row.entity, SourceID: row.sourceID})
 		}
 		if row.holdCode != "invalid_dependency" && invalidRequiredRelationship(row, parsed.open, parsed.held) {
@@ -1487,6 +1491,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 		}
 		// A disclosed partial amount is held out of the projection, but it
 		// still establishes evidence for linked installments and ledger rows.
+		if row.partial && presentDocumentRef(fields["amount"]) && row.holdCode != "partial_payment_discloses_total" {
+			p.addFinding(Finding{Code: "partial_payment_discloses_total", Entity: row.entity, SourceID: row.sourceID})
+		}
 		var suppliedAmount money
 		if _, err := decodeStrict(fields["amount"], &suppliedAmount); err == nil {
 			row.amount, row.currency, _ = canonicalMoney(suppliedAmount)

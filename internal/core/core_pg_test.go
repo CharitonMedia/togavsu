@@ -14,6 +14,7 @@ import (
 	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
@@ -573,6 +574,58 @@ func TestBearerScopesMCPAndSettings(t *testing.T) {
 	if r := admin.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/list"}, "X-CSRF-Token", ""); r.code != http.StatusForbidden {
 		t.Fatalf("cookie MCP without csrf: %d", r.code)
 	}
+
+	t.Run("decision model settings require an administrator on every surface", func(t *testing.T) {
+		const key = "doctender.laya_url"
+		const endpoint = "http://laya-decision:8000"
+		staff, _ := enrollUser(t, app, srv.URL, admin, "Taylor", "taylor@firm.example", domain.RoleStaff)
+		staff.must(http.StatusOK, "GET", "/api/v1/me", nil)
+		tool := toolName(t, "PATCH", "/api/v1/settings/{setting_key}")
+		for setting, value := range map[string]string{key: endpoint, "ai.categorizing_model": "chosen-category-model"} {
+			path := "/api/v1/settings/" + setting
+			before := admin.must(http.StatusOK, "GET", path, nil).json["value"]
+			req := map[string]any{"value": value}
+			mcpArgs := map[string]any{"path": map[string]any{"setting_key": setting}, "body": req}
+			form := url.Values{"value": {value}}
+			tab := settings.TabAI
+			if setting == key {
+				tab = settings.TabDocTender
+			}
+			bulkForm := url.Values{"tab": {tab}, "keys": {setting}, setting + ":value": {value}}
+			staff.must(http.StatusForbidden, "POST", "/admin/settings", bulkForm)
+			// The dashboard's single-setting form reports denial through its error redirect,
+			// unlike the REST endpoint, which returns a JSON 403.
+			deniedForm := staff.must(http.StatusSeeOther, "POST", "/admin/settings/"+setting, form)
+			target, err := url.Parse(deniedForm.loc)
+			if err != nil || target.Path != "/admin" || target.Query().Get("error") != domain.ReasonRole {
+				t.Fatalf("non-admin form did not report a role denial: %q", deniedForm.loc)
+			}
+			if r := staff.must(http.StatusForbidden, "PATCH", path, req); r.json["code"] != domain.CodeForbidden {
+				t.Fatalf("non-admin REST update did not report a role denial: %s", r.body)
+			}
+			if denied := mcpCall(staff, tool, mcpArgs); !strings.Contains(denied.body, `"isError":true`) || !strings.Contains(denied.body, "forbidden") {
+				t.Fatalf("non-admin MCP update of %s: %s", setting, denied.body)
+			}
+			if r := admin.must(http.StatusOK, "GET", path, nil); r.json["value"] != before {
+				t.Fatalf("unauthorized setting change: %s", r.body)
+			}
+			if then := mcpCall(admin, tool, mcpArgs); strings.Contains(then.body, `"isError":true`) {
+				t.Fatalf("admin MCP update of %s: %s", setting, then.body)
+			}
+			if r := admin.must(http.StatusOK, "GET", path, nil); r.json["value"] != value {
+				t.Fatalf("admin decision setting not saved: %s", r.body)
+			}
+			admin.must(http.StatusOK, "POST", path+"/reset", nil)
+			admin.must(http.StatusSeeOther, "POST", "/admin/settings", bulkForm)
+			if r := admin.must(http.StatusOK, "GET", path, nil); r.json["value"] != value {
+				t.Fatalf("admin UI decision setting not saved: %s", r.body)
+			}
+			admin.must(http.StatusOK, "POST", path+"/reset", nil)
+		}
+		if r := admin.must(http.StatusOK, "GET", "/api/v1/settings/"+key, nil); r.json["value"] != "" || r.json["default"] != "" {
+			t.Fatalf("new install or reset should not opt in to the decision service: %s", r.body)
+		}
+	})
 
 	// AC-029: the rate limit setting takes effect on the next request, is logged, and resets.
 	key := "security.api_rate_per_minute"
