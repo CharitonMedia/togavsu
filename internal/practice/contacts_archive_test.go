@@ -755,6 +755,44 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 	if len(got) != 1 || got[0].Value != "accepted" {
 		t.Fatalf("correct-area value did not commit: %+v", got)
 	}
+	for _, lostReply := range []bool{false, true} {
+		key := "mixed-success"
+		if lostReply {
+			key = "mixed-lost-reply"
+		}
+		var sends int
+		replyLost := errors.New("synthetic reply lost after commit")
+		response := map[string]int{"updated": 1}
+		first, err := svc.Idempotent(ctx, admin, key, "mixed-custom-test", items, func(finish func(context.Context, any) error) (any, error) {
+			err := svc.SetRecordsCustomWithForwardingAndComplete(ctx, admin, items, func(context.Context) error {
+				sends++
+				return nil
+			}, response, finish)
+			if err != nil {
+				return nil, err
+			}
+			if lostReply {
+				store.wmu.Lock()
+				recoveryErr := store.recoverCommit(ctx, false, nil, "")
+				store.wmu.Unlock()
+				if recoveryErr != nil {
+					return nil, recoveryErr
+				}
+				return nil, replyLost
+			}
+			return response, nil
+		})
+		if lostReply && !errors.Is(err, replyLost) || !lostReply && (err != nil || string(first) != `{"updated":1}`) {
+			t.Fatalf("first keyed call (lost reply %t): %s, %v", lostReply, first, err)
+		}
+		replayed, err := svc.Idempotent(ctx, admin, key, "mixed-custom-test", items, func(func(context.Context, any) error) (any, error) {
+			t.Fatal("a committed batch forwarded again")
+			return nil, nil
+		})
+		if err != nil || string(replayed) != `{"updated":1}` || sends != 1 {
+			t.Fatalf("replay (lost reply %t): %s, sent %d, %v", lostReply, replayed, sends, err)
+		}
+	}
 }
 
 func TestMatterMutationAndReplayCommitTogether(t *testing.T) {

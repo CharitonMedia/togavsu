@@ -615,7 +615,7 @@ func (m *Memory) adopt(f *Memory) {
 	m.idx, m.gidx, m.sidx, m.keys, m.picks = nil, nil, nil, nil, nil
 	// Pending idempotency reservations belong to requests still running in this process.
 	for k, rec := range m.idem {
-		if rec.Pending {
+		if _, committed := f.idem[k]; rec.Pending && !committed {
 			f.idem[k] = rec
 		}
 	}

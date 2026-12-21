@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"log"
+	"maps"
 	"sort"
 	"time"
 
@@ -228,9 +229,10 @@ func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []fla
 			}
 		}
 	}
+	linkedCoverage := maps.Clone(covered)
 	sort.Slice(legacy, func(i, j int) bool { return legacy[i].ID < legacy[j].ID })
 	for _, payment := range legacy {
-		if err := s.reconcileLegacyFeeCredit(t, payment, applications, covered); err != nil {
+		if err := s.reconcileLegacyFeeCredit(t, payment, applications, covered, linkedCoverage); err != nil {
 			return err
 		}
 	}
@@ -247,13 +249,14 @@ func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []fla
 
 // reconcileLegacyFeeCredit preserves a receipt when active applications still
 // cover it. It corrects the payer only when one application can be identified.
-func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications []flatFeeCredit, covered map[domain.ID]domain.Cents) error {
+func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications []flatFeeCredit, covered, linkedCoverage map[domain.ID]domain.Cents) error {
 	remaining := payment.AmountCents
 	used := make(map[domain.ID]domain.Cents)
 	var first flatFeeCredit
 	var candidates, payerCandidates int
 	for _, application := range applications {
-		if application.AppliedAt.IsZero() || payment.CreatedAt.IsZero() || application.AppliedAt.After(payment.CreatedAt) {
+		if application.AppliedAt.IsZero() || payment.CreatedAt.IsZero() || application.AppliedAt.After(payment.CreatedAt) ||
+			linkedCoverage[application.EntryID] >= application.Amount {
 			continue
 		}
 		candidates++
