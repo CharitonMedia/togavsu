@@ -2210,12 +2210,18 @@ func TestTrustEvidenceCannotBeReusedOrPredateItsDeposit(t *testing.T) {
 	second := &decoded{entity: "payments", sourceID: "second", paymentStatus: "completed", trustEntryID: "deposit"}
 	open := map[string]*decoded{recordKey("trust_ledger", "deposit"): deposit, recordKey("payments", "first"): first}
 	held := map[string]*decoded{recordKey("payments", "second"): second}
-	markDuplicateTrustPayments(open, held)
+	markDuplicateBillingTrustEntries(open, held)
 	if !invalidRequiredRelationship(first, open, held) || !invalidRequiredRelationship(second, open, held) {
 		t.Fatal("shared trust deposit did not invalidate both payments")
 	}
 	if !invalidRequiredRelationship(reversal, open, held) {
 		t.Fatal("reversal before its deposit passed")
+	}
+	firstRefund := &decoded{entity: "payment_refunds", refundStatus: "completed", trustEntryID: "refund"}
+	secondRefund := &decoded{entity: "payment_refunds", refundStatus: "completed", trustEntryID: "refund"}
+	markDuplicateBillingTrustEntries(map[string]*decoded{"first-refund": firstRefund, "second-refund": secondRefund})
+	if !invalidRequiredRelationship(firstRefund, nil, nil) || !invalidRequiredRelationship(secondRefund, nil, nil) {
+		t.Fatal("shared refund entry did not invalidate both refunds")
 	}
 	reversal.trustEffectiveDate = deposit.trustEffectiveDate
 	if invalidRequiredRelationship(reversal, open, held) {
@@ -2332,6 +2338,11 @@ func TestDocTenderRenditionMustMatchTheResultVersion(t *testing.T) {
 		t.Fatal("accepted a rendition of another version")
 	}
 	rendition.deps[0].id = "v1"
+	rendition.rendition = &renditionMember{Kind: "pdf_preview"}
+	if !invalidRequiredRelationship(result, nil, held) {
+		t.Fatal("accepted a PDF preview as Markdown")
+	}
+	rendition.rendition.Kind = "markdown"
 	if invalidRequiredRelationship(result, nil, held) {
 		t.Fatal("rejected a rendition of the same version")
 	}

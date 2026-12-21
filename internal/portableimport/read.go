@@ -69,56 +69,56 @@ type parsedArchive struct {
 }
 
 type decoded struct {
-	entity                string
-	sourceID              string
-	projection            []byte
-	deps                  []depRef
-	brokenRef             bool
-	posting               string
-	postingReason         string
-	reconciliation        string
-	matterID              string
-	fileID                string
-	fileRefWithheld       bool
-	currentVersion        string
-	currentRefProvided    bool
-	versionNumber         *uint64
-	canonicalDoc          bool
-	quarantined           bool
-	paymentID             string
-	paymentRefWithheld    bool
-	allocationReversal    bool
-	invoiceID             string
-	invoiceWithheld       bool
-	accountID             string
-	clientID              string
-	reconciliationID      string
-	nextReconciliationID  string
-	reconciliationSigned  bool
-	trustKind             string
-	trustEntryID          string
-	duplicateTrustPayment bool
-	trustEffectiveDate    string
-	reversalEntryID       string
-	trustReversalOf       string
-	trustEntryWithheld    bool
-	invoiceStatus         string
-	planDestination       string
-	paymentStatus         string
-	paymentDestination    string
-	paymentMethod         string
-	refundStatus          string
-	unappliedAmount       string
-	invalidUnapplied      bool
-	trustReversal         bool
-	duplicateReversal     bool
-	currency              string
-	amount                string
-	partial               bool
-	member                string
-	rendition             *renditionMember
-	holdCode              string
-	holdMessage           string
+	entity                     string
+	sourceID                   string
+	projection                 []byte
+	deps                       []depRef
+	brokenRef                  bool
+	posting                    string
+	postingReason              string
+	reconciliation             string
+	matterID                   string
+	fileID                     string
+	fileRefWithheld            bool
+	currentVersion             string
+	currentRefProvided         bool
+	versionNumber              *uint64
+	canonicalDoc               bool
+	quarantined                bool
+	paymentID                  string
+	paymentRefWithheld         bool
+	allocationReversal         bool
+	invoiceID                  string
+	invoiceWithheld            bool
+	accountID                  string
+	clientID                   string
+	reconciliationID           string
+	nextReconciliationID       string
+	reconciliationSigned       bool
+	trustKind                  string
+	trustEntryID               string
+	duplicateBillingTrustEntry bool
+	trustEffectiveDate         string
+	reversalEntryID            string
+	trustReversalOf            string
+	trustEntryWithheld         bool
+	invoiceStatus              string
+	planDestination            string
+	paymentStatus              string
+	paymentDestination         string
+	paymentMethod              string
+	refundStatus               string
+	unappliedAmount            string
+	invalidUnapplied           bool
+	trustReversal              bool
+	duplicateReversal          bool
+	currency                   string
+	amount                     string
+	partial                    bool
+	member                     string
+	rendition                  *renditionMember
+	holdCode                   string
+	holdMessage                string
 }
 
 type renditionMember struct {
@@ -283,7 +283,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	parsed.holdInconsistentDocumentVersions()
 	markDuplicateReversals(parsed.open, parsed.held)
-	markDuplicateTrustPayments(parsed.open, parsed.held)
+	markDuplicateBillingTrustEntries(parsed.open, parsed.held)
 	parsed.requireOperatingPlanInvoices()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
@@ -1218,6 +1218,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				required[name] = entity
 			}
 		}
+		var category string
+		if raw := fields["category"]; presentDocumentRef(raw) && json.Unmarshal(raw, &category) != nil {
+			required["category"] = "doc_categories"
+		}
 		if canonical {
 			required["current_version"] = "file_versions"
 		}
@@ -1672,17 +1676,18 @@ func markDuplicateReversals(groups ...map[string]*decoded) {
 	}
 }
 
-func markDuplicateTrustPayments(groups ...map[string]*decoded) {
+func markDuplicateBillingTrustEntries(groups ...map[string]*decoded) {
 	first := make(map[string]*decoded)
 	for _, group := range groups {
 		for _, payment := range group {
-			if payment.entity != "payments" || payment.trustEntryID == "" ||
-				(payment.paymentStatus != "completed" && payment.paymentStatus != "reversed") {
+			postedPayment := payment.entity == "payments" && (payment.paymentStatus == "completed" || payment.paymentStatus == "reversed")
+			postedRefund := payment.entity == "payment_refunds" && payment.refundStatus == "completed"
+			if payment.trustEntryID == "" || (!postedPayment && !postedRefund) {
 				continue
 			}
 			if other := first[payment.trustEntryID]; other != nil {
-				other.duplicateTrustPayment = true
-				payment.duplicateTrustPayment = true
+				other.duplicateBillingTrustEntry = true
+				payment.duplicateBillingTrustEntry = true
 			} else {
 				first[payment.trustEntryID] = payment
 			}
@@ -1746,7 +1751,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return false
 	}
 	if row.entity == "payments" {
-		if row.duplicateTrustPayment {
+		if row.duplicateBillingTrustEntry {
 			return true
 		}
 		for _, dep := range row.deps {
@@ -1887,6 +1892,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return false
 	}
 	if row.entity == "payment_refunds" && row.refundStatus == "completed" && row.trustEntryID != "" {
+		if row.duplicateBillingTrustEntry {
+			return true
+		}
 		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
 		if entry == nil {
 			return false
@@ -1931,7 +1939,13 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				continue
 			}
 			rendition := knownDependency(dep.entity, dep.id, open, held)
-			if rendition != nil && slices.ContainsFunc(rendition.deps, func(parent depRef) bool {
+			if rendition == nil {
+				continue
+			}
+			if rendition.rendition != nil && conflictingKnownIDs("markdown", rendition.rendition.Kind) {
+				return true
+			}
+			if slices.ContainsFunc(rendition.deps, func(parent depRef) bool {
 				return parent.entity == "file_versions" && conflictingKnownIDs(row.currentVersion, parent.id)
 			}) {
 				return true
