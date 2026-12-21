@@ -237,7 +237,8 @@ func (a *App) extend(h http.Handler) http.Handler {
 			}
 		}
 		if d := modules.DomainOf(r.URL.Path); d != "" {
-			if module, err := a.ext.Modules.Replacement(r.Context(), d); err == nil && module != "" {
+			module, err := a.ext.Modules.Replacement(r.Context(), d)
+			if modules.ExpectedReplacement(r.Context()) != "" || (err == nil && module != "") {
 				r = memoCaller(r)
 				if !a.gateReplaced(w, r) {
 					return

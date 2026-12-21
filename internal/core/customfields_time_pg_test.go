@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,8 @@ replaces: time
 type extTimeModule struct {
 	known  map[string]bool
 	refuse string
+	cut    string
+	onGet  func(*http.Request)
 	down   atomic.Bool
 	mu     sync.Mutex
 	puts   []string
@@ -81,10 +84,19 @@ func (m *extTimeModule) handler(t *testing.T) http.Handler {
 			_, _ = w.Write([]byte(`{"code":"not_found","message":"time entry"}`))
 			return
 		}
+		if r.Method == http.MethodGet && m.onGet != nil {
+			m.onGet(r)
+		}
 		if custom && r.Method == http.MethodPut {
 			m.mu.Lock()
 			m.puts = append(m.puts, id)
 			m.mu.Unlock()
+			if id == m.cut {
+				const part = `{"id":`
+				w.Header().Set("Content-Length", strconv.Itoa(len(part)+len("missing response")))
+				_, _ = w.Write([]byte(part))
+				return
+			}
 			if id == m.refuse {
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = w.Write([]byte(`{"code":"validation","message":"refused"}`))
@@ -116,8 +128,21 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		}
 		return string(id)
 	}
-	one, two, refused, missing := newID(), newID(), newID(), newID()
-	mod := &extTimeModule{known: map[string]bool{one: true, two: true, refused: true}, refuse: refused}
+	one, two, refused, missing, cut := newID(), newID(), newID(), newID(), newID()
+	var switchOnRead atomic.Bool
+	admin := x.adminP()
+	mod := &extTimeModule{
+		known:  map[string]bool{one: true, two: true, refused: true, cut: true},
+		refuse: refused,
+		cut:    cut,
+		onGet: func(r *http.Request) {
+			if switchOnRead.Swap(false) {
+				if _, err := x.app.Modules.SwitchDomain(r.Context(), admin, modules.DomainTime, ""); err != nil {
+					t.Errorf("switch time back to core: %v", err)
+				}
+			}
+		},
+	}
 	x.rt.Handle("time-plus", mod.handler(t))
 	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extTimeManifest))); problem != "" {
 		t.Fatalf("install time-plus: %s", problem)
@@ -179,5 +204,22 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	}
 	if roomValue() != "2B" {
 		t.Fatalf("a refused batch wrote the core item: %v", roomValue())
+	}
+
+	if r := bulk(item("matter", open, room, "4D"), item("time_entry", cut, phase, "z")); r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "complete response") {
+		t.Fatalf("truncated module response: %d %s", r.code, r.body)
+	}
+	if roomValue() != "2B" {
+		t.Fatalf("a truncated module response left the core item visible: %v", roomValue())
+	}
+
+	before := len(mod.writes())
+	switchOnRead.Store(true)
+	if r := bulk(item("matter", open, room, "5E"), item("time_entry", one, phase, "z")); r.code != http.StatusUnprocessableEntity ||
+		!strings.Contains(r.body, "replacement module changed") {
+		t.Fatalf("replacement changed during the batch: %d %s", r.code, r.body)
+	}
+	if len(mod.writes()) != before || roomValue() != "2B" {
+		t.Fatalf("routing change wrote module or core values: %v, %v", mod.writes(), roomValue())
 	}
 }

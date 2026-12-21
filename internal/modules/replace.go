@@ -249,6 +249,19 @@ func httpMethod(m string) bool {
 // Principal resolves the caller of a request for the router. Nil means unauthenticated.
 type Principal func(*http.Request) (domain.Principal, error)
 
+type expectedReplacementKey struct{}
+
+// WithExpectedReplacement binds an internal request to its preflighted module.
+func WithExpectedReplacement(ctx context.Context, module string) context.Context {
+	return context.WithValue(ctx, expectedReplacementKey{}, module)
+}
+
+// ExpectedReplacement returns the module an internal request was bound to.
+func ExpectedReplacement(ctx context.Context) string {
+	module, _ := ctx.Value(expectedReplacementKey{}).(string)
+	return module
+}
+
 // Router sends a replaced domain's API calls and screens to the module, and everything
 // else to next (PRD 9.5). The module gets a context token for the viewer instead of the
 // core session cookie or bearer token. The core's handlers never see the request, so
@@ -256,11 +269,22 @@ type Principal func(*http.Request) (domain.Principal, error)
 func (s *Service) Router(principal Principal, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d := DomainOf(r.URL.Path)
-		if d == "" {
+		expected := ExpectedReplacement(r.Context())
+		if d == "" && expected == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
 		module, err := s.Replacement(r.Context(), d)
+		if expected != "" {
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			if module != expected {
+				writeErr(w, domain.Conflict("The replacement module changed. Retry the request."))
+				return
+			}
+		}
 		if err != nil || module == "" {
 			if err != nil {
 				log.Printf("modules: replacement lookup for %s: %v", d, err)

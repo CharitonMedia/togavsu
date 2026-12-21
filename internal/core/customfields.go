@@ -178,14 +178,19 @@ func forwardPath(it customBulkItem) string {
 	return path + url.PathEscape(string(it.RecordID))
 }
 
-// inner serves one request through the core's own routing with the caller's
-// credentials, as /mcp dispatches, so a replaced domain reaches its module.
-func (a *App) inner(r *http.Request, method, path string, body []byte) (*httptest.ResponseRecorder, error) {
+// callCustomReplacement goes through the core's gates with the caller's
+// credentials and requires the replacement selected for this batch.
+func (a *App) callCustomReplacement(r *http.Request, module, method, path string, body []byte) (*httptest.ResponseRecorder, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(r.Context(), method, path, rd)
+	ctx := modules.WithExpectedReplacement(r.Context(), module)
+	// ReverseProxy aborts incomplete copies only with a server context.
+	if ctx.Value(http.ServerContextKey) == nil {
+		ctx = context.WithValue(ctx, http.ServerContextKey, &http.Server{})
+	}
+	req, err := http.NewRequestWithContext(ctx, method, path, rd)
 	if err != nil {
 		return nil, err
 	}
@@ -197,16 +202,19 @@ func (a *App) inner(r *http.Request, method, path string, body []byte) (*httptes
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	rec := httptest.NewRecorder()
-	a.Handler().ServeHTTP(rec, req)
-	return rec, nil
+	rec := &moduleRecorder{ResponseRecorder: httptest.NewRecorder()}
+	a.serveModule(rec, req)
+	if rec.aborted || rec.over {
+		return nil, domain.Invalid("record_id", "Module "+module+" did not return a complete response.")
+	}
+	return rec.ResponseRecorder, nil
 }
 
 // resolveForwarded reads a forwarded item's record from the module that replaces time
 // (getTimeEntry or getExpense) and writes nothing. A missing record is not_found; a
 // module that cannot answer rejects the batch.
 func (a *App) resolveForwarded(r *http.Request, module string, it customBulkItem) error {
-	rec, err := a.inner(r, http.MethodGet, forwardPath(it), nil)
+	rec, err := a.callCustomReplacement(r, module, http.MethodGet, forwardPath(it), nil)
 	if err != nil {
 		return err
 	}
@@ -225,7 +233,7 @@ func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem) e
 	if err != nil {
 		return err
 	}
-	rec, err := a.inner(r, http.MethodPut, forwardPath(it)+"/custom-fields", raw)
+	rec, err := a.callCustomReplacement(r, module, http.MethodPut, forwardPath(it)+"/custom-fields", raw)
 	if err != nil {
 		return err
 	}
