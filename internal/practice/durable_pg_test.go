@@ -394,6 +394,100 @@ func TestTransactRefreshesMemoryAfterCommitError(t *testing.T) {
 	}
 }
 
+func TestJoinedCommitFailureRestoresContact(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact := domain.Contact{Meta: domain.Meta{ID: tid(70)}, Kind: "person", FullName: "Stored contact"}
+	if err := store.InsertContact(ctx, contact); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`CREATE FUNCTION fail_joined_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'synthetic joined commit failure'; END $$`,
+		`CREATE CONSTRAINT TRIGGER fail_joined_commit AFTER UPDATE ON practice_records
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'contact')
+			EXECUTE FUNCTION fail_joined_commit()`,
+	} {
+		if _, err := pool.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	attempted := contact
+	attempted.FullName = "Attempted update"
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		return store.UpdateContact(txCtx, attempted)
+	})
+	if !audit.CommitOutcomeUnknown(err) {
+		t.Fatalf("expected a deferred commit error, got %v", err)
+	}
+	got, err := store.Contact(ctx, contact.ID)
+	if err != nil || got.FullName != contact.FullName {
+		t.Fatalf("contact after failed outer commit = %q, error %v", got.FullName, err)
+	}
+}
+
+func TestStartupWaitsForJoinedPracticeWrite(t *testing.T) {
+	pool := requirePG(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact := domain.Contact{Meta: domain.Meta{ID: tid(71)}, Kind: "person", FullName: "Joined contact"}
+	type openedStore struct {
+		store *Durable
+		err   error
+	}
+	startup := make(chan openedStore, 1)
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		if err := store.InsertContact(txCtx, contact); err != nil {
+			return err
+		}
+		go func() {
+			restarted, err := OpenDurable(ctx, pool, nil)
+			startup <- openedStore{store: restarted, err: err}
+		}()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			var waiting bool
+			err := pool.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks
+				WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				AND locktype = 'advisory' AND mode = 'ExclusiveLock' AND NOT granted)`).Scan(&waiting)
+			if err != nil || waiting {
+				return err
+			}
+			select {
+			case <-startup:
+				t.Fatal("startup finished before the joined write committed")
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case opened := <-startup:
+		if opened.err != nil {
+			t.Fatal(opened.err)
+		}
+		got, err := opened.store.Contact(ctx, contact.ID)
+		if err != nil || got.FullName != contact.FullName {
+			t.Fatalf("startup contact = %q, error %v", got.FullName, err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
 func TestCommitRecoverySkipsResolvedPendingWrite(t *testing.T) {
 	ctx := context.Background()
 	pool := requirePG(t)

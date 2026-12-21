@@ -48,10 +48,9 @@ type Durable struct {
 var _ Store = (*Durable)(nil)
 
 type pendingPracticeWrite struct {
-	tx       *sql.Tx
-	xid      string
-	records  []pendingPracticeRecord
-	replayed bool
+	tx      *sql.Tx
+	xid     string
+	records []pendingPracticeRecord
 }
 
 type pendingPracticeRecord struct {
@@ -101,7 +100,7 @@ func drop(kind string, id domain.ID) record { return record{kind: kind, id: stri
 // ownership; it may be nil in tests.
 func OpenDurable(ctx context.Context, pool *sql.DB, users func(context.Context, domain.ID) (domain.User, error)) (*Durable, error) {
 	d := &Durable{db: pool, ledger: audit.NewPostgres(pool), users: users}
-	if err := d.withResolvedPracticeCommit(ctx, d.loadRecords); err != nil {
+	if err := d.withResolvedPracticeCommit(ctx, true, d.loadRecords); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -553,6 +552,10 @@ func lockPracticeCommit(ctx context.Context, tx audit.Querier) error {
 	return err
 }
 
+// Startup takes this lock exclusively. Joined writers share it so regular
+// practice transactions and open joined writers can still run concurrently.
+const practiceStartupLock = `hashtextextended('togavsu.practice.startup', 0)`
+
 func lockJoinedPracticeCommit(ctx context.Context, tx audit.Querier, xid string) error {
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('togavsu.practice.joined:' || $1::text, 0))`, xid)
 	return err
@@ -563,7 +566,7 @@ func lockJoinedPracticeCommit(ctx context.Context, tx audit.Querier, xid string)
 func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit, finishedXID string) error {
 	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return d.withResolvedPracticeCommit(audit.Detach(recovery), func(ctx context.Context, tx audit.Querier) error {
+	return d.withResolvedPracticeCommit(audit.Detach(recovery), false, func(ctx context.Context, tx audit.Querier) error {
 		if finishedXID != "" {
 			if err := lockJoinedPracticeCommit(ctx, tx, finishedXID); err != nil {
 				return err
@@ -575,15 +578,13 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 		}
 		if !auditOnly {
 			var unresolved []pendingPracticeWrite
-			for i := range d.pending {
-				pending := &d.pending[i]
+			for _, pending := range d.pending {
 				var inProgress bool
 				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(pg_xact_status($1::xid8) = 'in progress', false)`, pending.xid).Scan(&inProgress); err != nil {
 					return err
 				}
 				if inProgress {
-					pending.replayed = true
-					unresolved = append(unresolved, *pending)
+					unresolved = append(unresolved, pending)
 				}
 			}
 			return d.loadSnapshot(ctx, tx, unresolved)
@@ -608,11 +609,18 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 	})
 }
 
-func (d *Durable) withResolvedPracticeCommit(ctx context.Context, read func(context.Context, audit.Querier) error) error {
+func (d *Durable) withResolvedPracticeCommit(ctx context.Context, startup bool, read func(context.Context, audit.Querier) error) error {
 	return audit.WithTx(ctx, d.db, func(ctx context.Context) error {
 		tx := audit.Conn(ctx, d.db)
 		if _, err := tx.ExecContext(ctx, `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`); err != nil {
 			return err
+		}
+		// A joined writer can invoke a practice-owned transaction while open.
+		// Let joined writers finish before holding the practice commit lock.
+		if startup {
+			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(`+practiceStartupLock+`)`); err != nil {
+				return err
+			}
 		}
 		if err := lockPracticeCommit(ctx, tx); err != nil {
 			return err
@@ -668,7 +676,10 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 	}
 	if tx := audit.Tx(ctx, d.db); tx != nil {
 		var persisted []pendingPracticeRecord
-		err := d.persistUnit(ctx, list, audits, pre, &persisted)
+		_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(`+practiceStartupLock+`)`)
+		if err == nil {
+			err = d.persistUnit(ctx, list, audits, pre, &persisted)
+		}
 		if err == nil && len(persisted) != 0 {
 			err = d.trackPending(ctx, tx, persisted)
 		}
@@ -710,13 +721,11 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 		return err
 	}
 	d.pending = append(d.pending, pendingPracticeWrite{tx: tx, xid: xid, records: list})
-	audit.OnFinish(ctx, tx, func(after context.Context) {
+	audit.OnFinishResult(ctx, tx, func(after context.Context, commitAcknowledged bool) {
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
-		i := slices.IndexFunc(d.pending, func(item pendingPracticeWrite) bool { return item.tx == tx })
-		replayed := d.pending[i].replayed
-		d.pending = slices.Delete(d.pending, i, i+1)
-		if replayed {
+		d.pending = slices.DeleteFunc(d.pending, func(item pendingPracticeWrite) bool { return item.tx == tx })
+		if !commitAcknowledged {
 			if err := d.recoverCommit(after, false, nil, xid); err != nil {
 				stopUnstored(fmt.Errorf("practice: cannot reconcile a finished joined transaction: %w", err))
 			}

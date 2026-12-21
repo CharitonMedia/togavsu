@@ -30,9 +30,8 @@ type txKey struct{}
 type txValue struct {
 	pool *sql.DB
 	tx   *sql.Tx
-	// done holds what OnFinish registered, run once the transaction has committed or
-	// rolled back.
-	done *[]func(context.Context)
+	// done holds callbacks to run after the transaction finishes.
+	done *[]func(context.Context, bool)
 }
 
 // WithTx runs fn in one transaction on pool. Audit appends and the store writes they
@@ -60,11 +59,12 @@ func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn
 	if err != nil {
 		return err
 	}
-	var done []func(context.Context)
+	var done []func(context.Context, bool)
+	var commitAcknowledged bool
 	defer func() {
 		_ = tx.Rollback()
 		for _, f := range done {
-			f(context.WithoutCancel(ctx))
+			f(context.WithoutCancel(ctx), commitAcknowledged)
 		}
 	}()
 	if err := fn(context.WithValue(ctx, txKey{}, txValue{pool: pool, tx: tx, done: &done})); err != nil {
@@ -76,6 +76,7 @@ func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn
 	if err := tx.Commit(); err != nil {
 		return &commitError{cause: err}
 	}
+	commitAcknowledged = true
 	return nil
 }
 
@@ -85,6 +86,12 @@ func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn
 // A change that spans another session's prepared transaction uses it to commit or roll
 // back that part as the core's transaction did.
 func OnFinish(ctx context.Context, tx *sql.Tx, f func(context.Context)) bool {
+	return OnFinishResult(ctx, tx, func(after context.Context, _ bool) { f(after) })
+}
+
+// OnFinishResult also reports whether Commit returned success. False means the
+// commit failed, was not attempted, or completed without acknowledgement.
+func OnFinishResult(ctx context.Context, tx *sql.Tx, f func(context.Context, bool)) bool {
 	v, ok := ctx.Value(txKey{}).(txValue)
 	if !ok || v.tx == nil || v.tx != tx || v.done == nil {
 		return false
