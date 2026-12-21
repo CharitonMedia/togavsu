@@ -75,6 +75,10 @@ release_write_local_gh "$GH"
 tag=v0.0.0-alpha.1.rc.1
 revision=$(git -C "$release_root" rev-parse HEAD)
 mkdir -p "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag"
+# Offline fixtures for the loopback-only mock GitHub service.
+mkdir -p "$LOCAL_RELEASES_DIR/sources/$ORG/togavsu"
+jq -n --arg sha "$revision" '{sha:$sha}' > "$LOCAL_RELEASES_DIR/sources/$ORG/togavsu/$tag.commit.json"
+printf '[{"name":"cosign.pub"}]\n' > "$LOCAL_RELEASES_DIR/sources/$ORG/togavsu/$revision.release-tree.json"
 unset TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK
 if [[ -d $release_root/skills/togavsu-setup ]]; then
   # This isolated rehearsal uses throwaway keys, a loopback registry and

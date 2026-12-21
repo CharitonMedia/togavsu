@@ -67,7 +67,7 @@ for job in (publish_job, attach_job, index_job):
 for job in (attach_job, index_job):
     assert job.index(hold) < job.index("Download the tag's recorded digests")
     assert job.index("Download the tag's recorded digests") < job.index("Match recorded digests to the checked-out release revision") < job.index("Install cosign")
-    assert "'.revision == $revision'" in job
+    assert 'jq -es --arg revision' in job and 'length == 1' in job and '.revision == $revision' in job
 guard = 'if [ "$REF" != "refs/tags/$TAG" ]; then'
 assert guard in index_job and "REF: ${{ github.ref }}" in index_job
 assert index_job.index(guard) < index_job.index("actions/checkout@"), "tag guard must run before checkout"
