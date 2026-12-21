@@ -314,6 +314,8 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | ical | `GET` | `/api/v1/ical-feeds/{feed_id}` | `getIcalFeed` | required:getIcalFeed | admin, attorney, staff | calendar:read |
 | ical | `POST` | `/api/v1/ical-feeds/{feed_id}/revoke` | `revokeIcalFeed` | required:revokeIcalFeed | admin, attorney, staff | calendar:write |
 | ical | `GET` | `/ical/{secret}.ics` | `downloadIcal` | required:downloadIcal | public | none |
+| pasu-tasks | `GET` | `/api/v1/pasu/notices` | `listPasuNoticeHistory` | required:listPasuNoticeHistory | admin, attorney, staff, accountant | notifications:read |
+| pasu-tasks | `GET` | `/api/v1/pasu/notices/{notification_id}` | `getPasuNoticeHistory` | required:getPasuNoticeHistory | admin, attorney, staff, accountant | notifications:read |
 | pasu-tasks | `GET` | `/api/v1/pasu/tasks` | `listPasuTasks` | required:listPasuTasks | admin, attorney, staff | pasu_tasks:read |
 | pasu-tasks | `POST` | `/api/v1/pasu/tasks` | `createPasuTask` | required:createPasuTask | admin, attorney, staff | pasu_tasks:write |
 | pasu-tasks | `GET` | `/api/v1/pasu/tasks/{task_id}` | `getPasuTask` | required:getPasuTask | admin, attorney, staff | pasu_tasks:read |
@@ -579,4 +581,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
 
-Operations: 573.
+Operations: 575.

@@ -16,3 +16,7 @@ An admin can use **Set starting layout** while customizing to set a role's start
 
 ### If a tab is missing
 In [Administrative > AI and inference](/admin?tab=ai), the Pasu settings control each surface separately. Turning off **Kanban & Inbox** hides the boards and Inbox without deleting tasks, handoffs, or saved setups. Conventional tasks still work. **Bots** and **Chat** may appear when their respective switches are on. Worker runs and chat conversations aren't available from these tabs yet; opening them doesn't start a worker or contact an AI provider.
+
+## Pasu notice history {#pasu-notice-history}
+<!-- template: trust/pasu-history.html | path: /pasu/notices, /pasu/notices/{notification_id} | where: Notifications > My Pasu notice history | keywords: historical notices, dismissed, audit, archive -->
+Open **My Pasu notice history** from Notifications to find a notice after it leaves your bell. The archive shows the original notice and its recorded actions. The current item link still follows today's permissions. Administrators can inspect the firm's notices without changing anyone's read state.

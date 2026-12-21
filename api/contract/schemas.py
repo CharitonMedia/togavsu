@@ -3319,6 +3319,14 @@ SCHEMAS = _register(
             "A notification for one user.",
         ),
 
+        "PasuNoticeHistory": _obj({
+            "notice": _ref("Notification"),
+            "actions": _arr(_obj({"at": _dt(), "actor_id": {"type": "string"}, "label": {"type": "string"}},
+                                 ["at", "actor_id", "label"])),
+            "source_id": _uuid(),
+            "current_link": {"type": "string"},
+        }, ["notice", "actions"], "An original Pasu notice and its retained action metadata."),
+
         "ModuleMailWrite": {
             "type": "object",
             "additionalProperties": False,

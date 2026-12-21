@@ -264,9 +264,10 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 		t.Fatal(err)
 	}
 	path := "/pasu/notices/" + string(note)
+	apiPath := "/api/v1" + path
 	live := d.atty.must(http.StatusOK, "GET", "/api/v1/notifications/"+string(note), nil)
-	if got := str(t, live.json, "link"); got != path {
-		t.Fatalf("live notice link = %q, want %q", got, path)
+	if got := str(t, live.json, "link"); got != apiPath {
+		t.Fatalf("live notice link = %q, want %q", got, apiPath)
 	}
 	d.admin.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+string(note)+"/read", nil)
 	d.atty.must(http.StatusOK, "POST", "/api/v1/notifications/"+string(note)+"/read", nil)
@@ -282,11 +283,11 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 		d.attyID, "%"+task+"%", note).Scan(&newer); err != nil {
 		t.Fatal(err)
 	}
-	newerPath := "/pasu/notices/" + string(newer)
+	newerPath := "/api/v1/pasu/notices/" + string(newer)
 	newerREST := d.atty.must(http.StatusOK, "GET", "/api/v1/notifications/"+string(newer), nil)
 	newerMCP := mcpCall(d.atty, toolName(t, "GET", "/api/v1/notifications/{notification_id}"),
 		map[string]any{"path": map[string]any{"notification_id": newer}})
-	if newerPath == path || newerREST.json["link"] != newerPath || !strings.Contains(newerMCP.body, newerPath) {
+	if newerPath == apiPath || newerREST.json["link"] != newerPath || !strings.Contains(newerMCP.body, newerPath) {
 		t.Fatal("distinct notices did not keep distinct REST and MCP history links")
 	}
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": false})
@@ -296,7 +297,24 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 		t.Fatal("history did not preserve the notice independently of newer task contents")
 	}
 	d.staff.must(http.StatusNotFound, "GET", path, nil)
+	d.staff.must(http.StatusNotFound, "GET", apiPath, nil)
 	d.admin.must(http.StatusOK, "GET", path, nil)
+	taskToken := d.token(map[string]any{"name": "Synthetic archive task read", "scopes": []string{"notifications:read", "pasu_tasks:read"}})
+	inboxToken := d.token(map[string]any{"name": "Synthetic archive inbox read", "scopes": []string{"notifications:read", "pasu_inbox:read"}})
+	archive := taskToken.must(http.StatusOK, "GET", apiPath, nil)
+	if archive.json["source_id"] != task || !strings.Contains(archive.body, "Notice dismissed") ||
+		strings.Contains(archive.body, "Synthetic original task") {
+		t.Fatal("archive API did not return the original notice and only safe metadata")
+	}
+	mcpArchive := mcpCall(taskToken, toolName(t, "GET", "/api/v1/pasu/notices/{notification_id}"),
+		map[string]any{"path": map[string]any{"notification_id": note}})
+	if strings.Contains(mcpArchive.body, `"isError":true`) || !strings.Contains(mcpArchive.body, "Notice dismissed") {
+		t.Fatal("archive MCP tool did not return the retained notice")
+	}
+	inboxToken.must(http.StatusNotFound, "GET", apiPath, nil)
+	if list := taskToken.must(http.StatusOK, "GET", "/api/v1/pasu/notices?view=firm", nil); !strings.Contains(list.body, apiPath) {
+		t.Fatal("firm archive API did not include the original notice")
+	}
 	if got := d.admin.must(http.StatusOK, "GET", "/pasu/notices?view=firm", nil).body; !strings.Contains(got, path) {
 		t.Fatal("admin could not find another recipient's historical notice")
 	}
@@ -321,6 +339,10 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+d.attyID, map[string]any{"roles": []string{"accountant"}})
 	d.atty.must(http.StatusOK, "GET", path, nil)
 	d.atty.must(http.StatusSeeOther, "GET", "/pasu?view=my&focus_task="+task, nil)
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+d.attyID, map[string]any{"roles": []string{"client"}})
+	d.atty.must(http.StatusNotFound, "GET", path, nil)
+	d.atty.must(http.StatusForbidden, "GET", "/pasu/notices", nil)
+	d.atty.must(http.StatusForbidden, "GET", "/pasu?view=my&focus_task="+task, nil)
 	var correctionActor, correctionSummary string
 	if err := d.app.Pool.QueryRow(`SELECT actor_id, summary FROM core.events
 		WHERE record_id=$1 AND action='pasu_task.updated'`, task).Scan(&correctionActor, &correctionSummary); err != nil ||
@@ -957,7 +979,7 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	check := func(c *client, seesTask, seesReceipt bool) {
 		t.Helper()
 		got := c.must(http.StatusOK, "GET", "/api/v1/notifications?read=false", nil).body
-		if strings.Contains(got, "/pasu/notices/"+taskNoteID) != seesTask || strings.Contains(got, "/pasu/notices/"+noteID) != seesReceipt {
+		if strings.Contains(got, "/api/v1/pasu/notices/"+taskNoteID) != seesTask || strings.Contains(got, "/api/v1/pasu/notices/"+noteID) != seesReceipt {
 			t.Fatal("Pasu notification did not respect the caller's current task/inbox scope")
 		}
 	}
@@ -1052,7 +1074,7 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	if err := d.app.Pool.QueryRow("SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2", owner, "%"+intervening+"%").Scan(&interveningID); err != nil {
 		t.Fatal(err)
 	}
-	if len(unreadRows) != 1 || !strings.Contains(unread.body, "/pasu/notices/"+interveningID) {
+	if len(unreadRows) != 1 || !strings.Contains(unread.body, "/api/v1/pasu/notices/"+interveningID) {
 		t.Fatal("retry of older acknowledgement read a newly arrived notice")
 	}
 	interveningNotice := str(t, unreadRows[0], "id")

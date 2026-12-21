@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -11,6 +12,7 @@ import (
 )
 
 const pasuHistoryPath = "/pasu/notices"
+const pasuHistoryAPIPath = "/api/v1/pasu/notices"
 
 // Recovered rows without positive native origin still receive native checks
 // on live surfaces, but do not gain expanded historical access.
@@ -20,13 +22,15 @@ const archivedPasuNoticeSQL = nativePasuNoticeSQL + ` AND EXISTS (
 		AND e.action='` + domain.PasuNoticeCreatedEvent + `')`
 
 type pasuHistoryEvent struct {
-	At    time.Time
-	Actor string
-	Label string
+	At    time.Time `json:"at"`
+	Actor string    `json:"actor_id"`
+	Label string    `json:"label"`
 }
 
 func canReadPasuHistory(p domain.Principal) bool {
-	return !p.UserID.IsZero() && p.Source == domain.SourceUI
+	return !p.UserID.IsZero() && (p.Source == domain.SourceUI ||
+		(p.Source == domain.SourceAPIToken && slices.Contains(p.Scopes, "notifications:read"))) &&
+		(p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff) || p.HasRole(domain.RoleAccountant))
 }
 
 func canInspectPasuHistory(p domain.Principal) bool {
@@ -42,7 +46,7 @@ func (n Notification) PasuHistoryPath() string {
 
 func (n Notification) withPasuHistoryLink() Notification {
 	if path := n.PasuHistoryPath(); path != "" {
-		n.Link = path
+		n.Link = pasuHistoryAPIPath + "/" + string(n.ID)
 	}
 	return n
 }
@@ -51,7 +55,7 @@ func (n Notification) withPasuHistoryLink() Notification {
 // history entry. Old shared destinations with multiple matches open the archive
 // instead of guessing which historical notice the old link meant.
 func (s *Service) HistoricalPasuLink(ctx context.Context, p domain.Principal, original string) (string, error) {
-	if !canReadPasuHistory(p) {
+	if !canReadPasuHistory(p) || p.Source != domain.SourceUI {
 		return "", nil
 	}
 	rows, err := audit.QueryRows(ctx, s.q(ctx), scanNotification,
@@ -60,43 +64,48 @@ func (s *Service) HistoricalPasuLink(ctx context.Context, p domain.Principal, or
 	if err != nil || len(rows) == 0 {
 		return "", err
 	}
-	if len(rows) > 1 {
+	switch len(rows) {
+	case 1:
+		return rows[0].PasuHistoryPath(), nil
+	default:
 		return pasuHistoryPath, nil
 	}
-	return rows[0].PasuHistoryPath(), nil
 }
 
-// pasuNoticeHistoryPage is independent of current board, task and receipt
-// state. It renders only the stored notice, not the current task contents.
-func (h *Handler) pasuNoticeHistoryPage(w http.ResponseWriter, r *http.Request) {
-	p, err := h.Principal(r)
-	if err != nil {
-		h.fail(w, r, err)
-		return
+type pasuArchiveEntry struct {
+	Notice      Notification       `json:"notice"`
+	Actions     []pasuHistoryEvent `json:"actions"`
+	Source      string             `json:"source_id,omitempty"`
+	CurrentLink string             `json:"current_link,omitempty"`
+}
+
+func pasuArchiveScopes(p domain.Principal) (tasks, inbox bool) {
+	if p.Source == domain.SourceUI {
+		return true, true
 	}
-	id := pathID(r, "notification_id")
-	ctx := r.Context()
-	filter := ` WHERE id=$1 AND user_id=$2 AND ` + archivedPasuNoticeSQL
-	args := []any{id, p.UserID}
-	if canInspectPasuHistory(p) {
-		filter = ` WHERE id=$1 AND ` + archivedPasuNoticeSQL
-		args = []any{id}
-	}
+	return slices.Contains(p.Scopes, "pasu_tasks:read"), slices.Contains(p.Scopes, "pasu_inbox:read")
+}
+
+const pasuArchiveScopeSQL = ` AND (($4 AND n.link LIKE '/pasu?focus_task=%') OR
+	($5 AND n.link LIKE '/pasu?focus_receipt=%'))`
+
+func (s *Service) pasuArchiveEntry(ctx context.Context, p domain.Principal, id domain.ID) (pasuArchiveEntry, error) {
+	var entry pasuArchiveEntry
 	if !canReadPasuHistory(p) || id.IsZero() {
-		h.fail(w, r, domain.NotFound("notification"))
-		return
+		return entry, domain.NotFound("notification")
 	}
-	rows, err := audit.QueryRows(ctx, h.Svc.q(ctx), scanNotification, notificationColumns+filter, args...)
-	if err != nil || len(rows) == 0 {
-		if err == nil {
-			err = domain.NotFound("notification")
-		}
-		h.fail(w, r, err)
-		return
+	tasks, inbox := pasuArchiveScopes(p)
+	rows, err := audit.QueryRows(ctx, s.q(ctx), scanNotification, notificationColumns+
+		` WHERE n.id=$1 AND (n.user_id=$2 OR $3) AND `+archivedPasuNoticeSQL+pasuArchiveScopeSQL,
+		id, p.UserID, canInspectPasuHistory(p), tasks, inbox)
+	if err != nil {
+		return entry, err
 	}
-	v := &view{Title: "Pasu notice history", Path: r.URL.Path, PasuNoticeHistory: &rows[0],
-		Zone: h.Svc.zone(ctx), CanInspectPasuHistory: canInspectPasuHistory(p)}
-	v.PasuHistoryEvents, err = audit.QueryRows(ctx, h.Svc.q(ctx), func(row audit.RowScanner) (pasuHistoryEvent, error) {
+	if len(rows) == 0 {
+		return entry, domain.NotFound("notification")
+	}
+	entry.Notice = rows[0]
+	actions, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (pasuHistoryEvent, error) {
 		var event pasuHistoryEvent
 		var timestamp int64
 		var action string
@@ -117,50 +126,86 @@ func (h *Handler) pasuNoticeHistoryPage(w http.ResponseWriter, r *http.Request) 
 		domain.PasuNoticeEventRecord, domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord,
 		domain.PasuNoticeCreatedEvent, domain.PasuNoticeReadEvent, domain.PasuNoticeDeletedEvent, domain.APIPageSizeDefault)
 	if err != nil {
-		h.fail(w, r, err)
-		return
+		return entry, err
 	}
-	if original, err := url.Parse(rows[0].Link); err == nil && !original.IsAbs() && original.Host == "" && original.Path == "/pasu" {
+	entry.Actions = actions
+	if entry.Actions == nil {
+		entry.Actions = []pasuHistoryEvent{}
+	}
+	if original, err := url.Parse(entry.Notice.Link); err == nil && !original.IsAbs() && original.Host == "" && original.Path == "/pasu" {
 		source := original.Query().Get("focus_task")
 		if source == "" {
 			source = original.Query().Get("focus_receipt")
 		}
 		if record, err := domain.ParseID(source); err == nil && !record.IsZero() {
-			v.PasuHistoricalSource = string(record)
+			entry.Source = string(record)
 			q := original.Query()
 			q.Set("live", "1")
 			original.RawQuery = q.Encode()
-			v.PasuCurrentLink = original.RequestURI()
+			entry.CurrentLink = original.RequestURI()
 		}
 	}
+	return entry, nil
+}
+
+func (s *Service) pasuArchivePage(ctx context.Context, p domain.Principal, firm bool, cursor string, limit int) (Page[Notification], error) {
+	if !canReadPasuHistory(p) || (firm && !canInspectPasuHistory(p)) {
+		return Page[Notification]{}, domain.Forbidden("this notice archive is not available to this caller")
+	}
+	tasks, inbox := pasuArchiveScopes(p)
+	if !tasks && !inbox {
+		return Page[Notification]{}, domain.Forbidden("Pasu task or inbox read scope is required")
+	}
+	limit, err := s.pageLimit(ctx, limit)
+	if err != nil {
+		return Page[Notification]{}, err
+	}
+	query := notificationColumns + ` WHERE ` + archivedPasuNoticeSQL + ` AND ($2 = n.user_id OR $3)` + pasuArchiveScopeSQL
+	args := []any{limit + 1, p.UserID, firm, tasks, inbox}
+	if cursor != "" {
+		id, err := domain.ParseID(cursor)
+		if err != nil || id.IsZero() {
+			return Page[Notification]{}, domain.Invalid("cursor", "Invalid notice history cursor.")
+		}
+		query += ` AND n.id < $6`
+		args = append(args, id)
+	}
+	rows, err := audit.QueryRows(ctx, s.q(ctx), scanNotification, query+` ORDER BY n.id DESC LIMIT $1`, args...)
+	if err != nil {
+		return Page[Notification]{}, err
+	}
+	page := Page[Notification]{Items: rows, Limit: limit}
+	if len(rows) > limit {
+		page.Items, page.NextCursor = rows[:limit], string(rows[limit-1].ID)
+	}
+	return page, nil
+}
+
+func (h *Handler) pasuNoticeHistoryPage(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Principal(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	entry, err := h.Svc.pasuArchiveEntry(r.Context(), p, pathID(r, "notification_id"))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v := &view{Title: "Pasu notice history", Path: r.URL.Path, PasuNoticeHistory: &entry.Notice,
+		Zone: h.Svc.zone(r.Context()), CanInspectPasuHistory: canInspectPasuHistory(p),
+		PasuHistoryEvents: entry.Actions, PasuHistoricalSource: entry.Source, PasuCurrentLink: entry.CurrentLink}
 	h.renderPasuHistory(w, r, v)
 }
 
 func (h *Handler) pasuNotesArchivePage(w http.ResponseWriter, r *http.Request) {
 	p, err := h.Principal(r)
-	firm := r.URL.Query().Get("view") == "firm"
-	if err != nil || !canReadPasuHistory(p) || (firm && !canInspectPasuHistory(p)) {
-		if err == nil {
-			err = domain.Forbidden("this notice archive is not available to this caller")
-		}
+	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	const pageSize = domain.APIPageSizeDefault
-	cursor := r.URL.Query().Get("cursor")
-	query := notificationColumns + ` WHERE ` + archivedPasuNoticeSQL
-	args := []any{pageSize + 1, p.UserID, firm}
-	query += ` AND ($2 = n.user_id OR $3)`
-	if cursor != "" {
-		id, err := domain.ParseID(cursor)
-		if err != nil || id.IsZero() {
-			h.fail(w, r, domain.Invalid("cursor", "Invalid notice history cursor."))
-			return
-		}
-		query += ` AND n.id < $4`
-		args = append(args, id)
-	}
-	rows, err := audit.QueryRows(r.Context(), h.Svc.q(r.Context()), scanNotification, query+` ORDER BY n.id DESC LIMIT $1`, args...)
+	firm := r.URL.Query().Get("view") == "firm"
+	page, err := h.Svc.pasuArchivePage(r.Context(), p, firm, r.URL.Query().Get("cursor"), 0)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -169,16 +214,37 @@ func (h *Handler) pasuNotesArchivePage(w http.ResponseWriter, r *http.Request) {
 	if firm {
 		title = "Firm Pasu notice history"
 	}
-	v := &view{Title: title, Path: r.URL.Path, Notes: rows, CanInspectPasuHistory: canInspectPasuHistory(p), Zone: h.Svc.zone(r.Context())}
-	if len(rows) > pageSize {
-		v.Notes = rows[:pageSize]
-		q := url.Values{"cursor": {string(v.Notes[len(v.Notes)-1].ID)}}
+	v := &view{Title: title, Path: r.URL.Path, Notes: page.Items, CanInspectPasuHistory: canInspectPasuHistory(p), Zone: h.Svc.zone(r.Context())}
+	if page.NextCursor != "" {
+		q := url.Values{"cursor": {page.NextCursor}}
 		if firm {
 			q.Set("view", "firm")
 		}
 		v.OlderPasuNotices = pasuHistoryPath + "?" + q.Encode()
 	}
 	h.renderPasuHistory(w, r, v)
+}
+
+func (h *Handler) getPasuNoticeHistory(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	w.Header().Set("Cache-Control", "no-store")
+	entry, err := h.Svc.pasuArchiveEntry(r.Context(), p, pathID(r, "notification_id"))
+	entry.Notice = entry.Notice.withPasuHistoryLink()
+	writeResult(w, http.StatusOK, entry, err)
+}
+
+func (h *Handler) listPasuNoticeHistory(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	w.Header().Set("Cache-Control", "no-store")
+	limit, err := limitOf(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	q := r.URL.Query()
+	page, err := h.Svc.pasuArchivePage(r.Context(), p, q.Get("view") == "firm", q.Get("cursor"), limit)
+	for i := range page.Items {
+		page.Items[i] = page.Items[i].withPasuHistoryLink()
+	}
+	writePage(w, page, err)
 }
 
 func (h *Handler) renderPasuHistory(w http.ResponseWriter, r *http.Request, v *view) {
