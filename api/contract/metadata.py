@@ -1009,7 +1009,6 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
-    "putPasuAiConnections": "Writes only the protected registry and an attributable audit row; no external event discloses inference account configuration.",
     "cancelScheduledRestore": (
         "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "
         "getRestoreNotice shows users that it was called off."

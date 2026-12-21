@@ -120,6 +120,42 @@ for (const pg of plan.pages) {
         labels.some(label => label.scrollWidth > label.clientWidth + 1));
       if (overflow) problems.push("A permission label overflows its column");
       await page.click(first + ' [data-approve-all]');
+    } else if (pg.action === "pasu-inference") {
+      const panel = "[data-pasu-inference]";
+      const form = panel + " [data-connection]";
+      const status = async (want) => {
+        await page.waitForFunction((sel, text) => document.querySelector(sel)?.textContent === text,
+          {timeout: 20000}, panel + " [data-state]", want);
+      };
+      await status("Named inference connections loaded.");
+      await page.click(panel + " details summary");
+      for (const [field, value] of Object.entries({
+        id: "browser-fixture", endpoint_id: "local-fixture", account_id: "private-fixture",
+        base_url: pg.query, key: "synthetic-pasu-browser-key"
+      })) {
+        await page.type(form + ' [name="' + field + '"]', value);
+      }
+      await page.click(form + ' [type="submit"]');
+      await status("Saved browser-fixture. Only current route approvals will be used.");
+      if (await page.$eval(form + ' [name="key"]', field => field.value !== "")) {
+        problems.push("Pasu credential field was not cleared after save");
+      }
+      const firstRow = panel + " [data-connections] tr:first-child";
+      await page.click(firstRow + " button:nth-of-type(2)");
+      await status("Discovered 1 models for browser-fixture.");
+      const models = await page.$$eval(panel + " datalist option", items => items.map(o => o.value));
+      if (models.length !== 1 || models[0] !== "qc-local-model") problems.push("Pasu check did not expose the synthetic model");
+      const catalogGrantRows = await page.$$eval(panel + " [data-markers] tr", items => items.length);
+      if (catalogGrantRows !== 0) problems.push("Pasu catalog discovery silently granted model access");
+
+      const reload = panel + " [data-reload]";
+      await page.focus(reload);
+      await page.keyboard.press("Enter");
+      await status("Named inference connections loaded.");
+      page.once("dialog", dialog => { void dialog.accept(); });
+      await page.click(firstRow + " button:nth-of-type(3)");
+      await status("Disconnected browser-fixture.");
+      if (await page.$(firstRow + " button:nth-of-type(2)")) problems.push("Disconnected Pasu connection still offers a check");
     } else if (pg.action === "collapse") {
       await page.click("#sidebar-toggle");
       await new Promise((r) => setTimeout(r, 400));

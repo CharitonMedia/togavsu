@@ -41,13 +41,13 @@ func TestPasuTransportDiscoveryAndOneShotPrivacy(t *testing.T) {
 	defer server.Close()
 	tr := PasuTransport{Timeout: 2 * time.Second}
 	local := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
-	models, err := tr.Discover(context.Background(), local, "")
+	models, err := tr.Discover(context.Background(), local, func(context.Context) (string, error) { return "", nil })
 	if err != nil || len(models) != 1 || models[0] != "synthetic" || discover.Load() != 1 {
 		t.Fatalf("discover %v err %v", models, err)
 	}
 	req := Request{Parts: []Part{{Text: "synthetic confidential marker"}}}
 	d := inference.Dispatch{Connection: local, Model: "synthetic"}
-	_, err = tr.Call(context.Background(), d, "", req)
+	_, _, err = tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, req)
 	if !errors.Is(err, inference.ErrProvider) || calls.Load() != 1 {
 		t.Fatalf("redirect was followed: calls %d err %v", calls.Load(), err)
 	}
@@ -55,7 +55,7 @@ func TestPasuTransportDiscoveryAndOneShotPrivacy(t *testing.T) {
 
 func TestPasuTransportPublicDNSIsPinnedAndPrivateAnswersAreRefused(t *testing.T) {
 	ctx := context.Background()
-	c := inference.Connection{Provider: inference.Compatible, BaseURL: "https://inference.example.test/v1"}
+	c := inference.Connection{Provider: inference.Compatible, BaseURL: "https://inference.example.test/v1", CredentialRef: "fixture"}
 	lookups, dials := 0, 0
 	tr := PasuTransport{Timeout: time.Second,
 		Resolve: func(_ context.Context, host string) ([]net.IPAddr, error) {
@@ -72,14 +72,14 @@ func TestPasuTransportPublicDNSIsPinnedAndPrivateAnswersAreRefused(t *testing.T)
 			}
 			return nil, errors.New("synthetic dial stop")
 		}}
-	_, err := tr.Discover(ctx, c, "synthetic-key")
+	_, err := tr.Discover(ctx, c, func(context.Context) (string, error) { return "synthetic-key", nil })
 	if err == nil || lookups != 1 || dials != 1 {
 		t.Fatalf("resolve=%d dial=%d error=%v", lookups, dials, err)
 	}
 	tr.Resolve = func(context.Context, string) ([]net.IPAddr, error) {
 		return []net.IPAddr{{IP: net.ParseIP("1.1.1.1")}, {IP: net.ParseIP("169.254.1.2")}}, nil
 	}
-	_, err = tr.Discover(ctx, c, "synthetic-key")
+	_, err = tr.Discover(ctx, c, func(context.Context) (string, error) { return "synthetic-key", nil })
 	if !errors.Is(err, inference.ErrDenied) || dials != 1 {
 		t.Fatalf("reserved peer admitted: dial=%d err=%v", dials, err)
 	}
@@ -93,8 +93,63 @@ func TestPasuTransportRawFailureIsNotPropagated(t *testing.T) {
 	defer server.Close()
 	tr := PasuTransport{Timeout: time.Second}
 	d := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "synthetic"}
-	_, err := tr.Call(context.Background(), d, "", Request{Parts: []Part{{Text: "synthetic prompt"}}})
+	_, _, err := tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, Request{Parts: []Part{{Text: "synthetic prompt"}}})
 	if !errors.Is(err, inference.ErrRetryableProvider) || strings.Contains(err.Error(), "privileged-content") {
 		t.Fatalf("raw failure: %v", err)
+	}
+}
+
+func TestPasuDiscoveryRejectsMissingShapeAndSecretIdentifiers(t *testing.T) {
+	const key = "synthetic-fixture-credential"
+	authorize := func(context.Context) (string, error) { return key, nil }
+	for _, tc := range []struct {
+		name   string
+		answer string
+		ok     bool
+	}{
+		{"empty object", "{}", false},
+		{"error object", `{"error":{"message":"synthetic error body"}}`, false},
+		{"null array", `{"data":null}`, false},
+		{"echo", `{"data":[{"id":"private-` + key + `"},{"id":"public-model"}]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer "+key {
+					t.Error("expected scoped fixture key")
+				}
+				_, _ = w.Write([]byte(tc.answer))
+			}))
+			defer s.Close()
+			tr := PasuTransport{Timeout: time.Second}
+			models, err := tr.Discover(context.Background(), inference.Connection{Provider: inference.Local, BaseURL: s.URL + "/v1", CredentialRef: "fixture"}, authorize)
+			if tc.ok {
+				if err != nil || len(models) != 1 || models[0] != "public-model" {
+					t.Fatal("discovery exposed credential or dropped public model")
+				}
+			}
+			if !tc.ok && !errors.Is(err, inference.ErrProvider) {
+				t.Fatalf("malformed discovery success: %v", err)
+			}
+		})
+	}
+}
+
+func TestPasuTransportLateAuthorizationDeniesBeforeWire(t *testing.T) {
+	var checks, dials atomic.Int32
+	tr := PasuTransport{Timeout: time.Second,
+		Resolve: func(context.Context, string) ([]net.IPAddr, error) {
+			checks.Add(1)
+			return []net.IPAddr{{IP: net.ParseIP("1.1.1.1")}}, nil
+		},
+		Dial: func(context.Context, string, string) (net.Conn, error) { dials.Add(1); return nil, inference.ErrDenied }}
+	d := inference.Dispatch{Connection: inference.Connection{Provider: inference.Compatible, BaseURL: "https://synthetic.example.test/v1", CredentialRef: "fixture"}, Model: "fixture-model"}
+	_, sent, err := tr.Call(context.Background(), d, func(context.Context) (string, error) {
+		if checks.Load() != 1 {
+			t.Fatal("late authorization ran before endpoint was resolved")
+		}
+		return "", inference.ErrDenied
+	}, Request{Parts: []Part{{Text: "synthetic matter fixture"}}})
+	if !errors.Is(err, inference.ErrDenied) || sent || dials.Load() != 0 {
+		t.Fatalf("late policy refusal reached wire: %v %v %d", err, sent, dials.Load())
 	}
 }

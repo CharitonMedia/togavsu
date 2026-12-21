@@ -53,14 +53,14 @@ _DISCOVERY = _obj({"connection_id": _TEXT, "revision": _REV, "models": {"type": 
 
 def add_pasu_inference_routes(api) -> None:
     common = dict(tag="AI", features=["ai"], roles=["admin"], scopes=["ai:admin"])
-    api.add("get", "/api/v1/ai/connections", operation_id="listPasuAiConnections",
-            summary="List named AI connections",
+    api.add("get", "/api/v1/ai/connections", operation_id="getPasuAiRegistry",
+            summary="Get the named AI connection registry",
             description="Returns admin configuration, approved route markers and provenance, never credentials.",
             response_schema=_VIEW, writes=False, **common)
     api.add("put", "/api/v1/ai/connections", operation_id="putPasuAiConnections",
             summary="Update named AI connections",
             description="Atomically replaces the specified registry revision. Writes sealed credentials and admin audit metadata without echoing any key.",
-            body_schema=_WRITE, response_schema=_VIEW, **common)
+            body_schema=_WRITE, response_schema=_VIEW, events=["setting.updated"], **common)
     api.add("post", "/api/v1/ai/connections/check", operation_id="checkPasuAiConnection",
             summary="Check a named AI connection and discover models",
             description="Checks the stored connection revision without sending prompts or changing approval or data policy.",

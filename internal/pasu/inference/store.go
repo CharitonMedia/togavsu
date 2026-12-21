@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
+	"fmt"
 	"strings"
 	"time"
 	"unicode"
@@ -41,7 +41,7 @@ func NewStore(rows settings.Store, key []byte, now func() time.Time) (*Store, er
 }
 
 func credentialRef(c Connection) string {
-	return c.ID + "." + strconv.FormatUint(c.Revision, 10)
+	return c.ID + "." + fmt.Sprint(c.Revision)
 }
 
 func confidential(ctx context.Context, rows settings.Store, key string) (string, bool, error) {
@@ -66,7 +66,7 @@ func readRegistry(ctx context.Context, tx settings.Store) (Registry, error) {
 		return Registry{}, err
 	}
 	if !found {
-		return Registry{Revision: 1}, nil
+		return Registry{Revision: domain.PasuEmptyRegistryRevision}, nil
 	}
 	var r Registry
 	if json.Unmarshal([]byte(raw), &r) != nil || r.Validate() != nil {
@@ -86,7 +86,7 @@ func (s *Store) Current(ctx context.Context) (Registry, error) {
 }
 
 func validCredential(v string) bool {
-	return v != "" && len(v) <= 8192 && strings.IndexFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) < 0
+	return v != "" && len(v) <= domain.PasuInferenceCredentialMaxBytes && strings.IndexFunc(v, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) == -1
 }
 
 // Change replaces one registry revision atomically with its exact connection
@@ -167,7 +167,7 @@ func (s *Store) Change(ctx context.Context, p domain.Principal, expected uint64,
 			return ErrConfig
 		}
 		return logger.LogChange(ctx, settings.Change{
-			Key: registryRow, Old: strconv.FormatUint(old.Revision, 10), New: strconv.FormatUint(next.Revision, 10),
+			Key: registryRow, Old: fmt.Sprint(old.Revision), New: fmt.Sprint(next.Revision),
 			Actor: p.UserID, Role: string(domain.RoleAdmin), Source: p.Source, TokenID: p.TokenID, ModuleID: p.ModuleID, At: now,
 		})
 	})

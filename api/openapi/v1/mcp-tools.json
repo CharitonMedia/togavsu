@@ -24049,7 +24049,7 @@
       }
     },
     {
-      "name": "listPasuAiConnections",
+      "name": "getPasuAiRegistry",
       "method": "GET",
       "path": "/api/v1/ai/connections",
       "features": [

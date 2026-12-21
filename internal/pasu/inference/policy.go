@@ -31,6 +31,8 @@ const (
 	BotStage Operation = "bot_stage"
 )
 
+const noRevision = uint64(0)
+
 type DataClass string
 
 const (
@@ -141,7 +143,7 @@ type Receipt struct {
 }
 
 func opaque(s string) bool {
-	if s == "" || len(s) > 128 {
+	if s == "" || len(s) > domain.PasuInferenceReferenceMaxBytes {
 		return false
 	}
 	for _, ch := range s {
@@ -152,10 +154,10 @@ func opaque(s string) bool {
 	return s != "." && s != ".."
 }
 
-func modelID(s string) bool {
-	return s != "" && len(s) <= 256 && strings.IndexFunc(s, func(ch rune) bool {
+func ValidModelID(s string) bool {
+	return s != "" && len(s) <= domain.PasuInferenceModelMaxBytes && strings.IndexFunc(s, func(ch rune) bool {
 		return unicode.IsControl(ch) || unicode.IsSpace(ch)
-	}) < 0
+	}) == -1
 }
 
 func knownOperation(op Operation) bool {
@@ -172,7 +174,7 @@ func LocalIP(ip netip.Addr) bool {
 }
 
 func (c Connection) valid() bool {
-	if !opaque(c.ID) || len(c.ID) > 96 || c.Revision == 0 || !opaque(c.EndpointID) || !opaque(c.AccountID) {
+	if !opaque(c.ID) || len(c.ID) > domain.PasuConnectionNameMaxBytes || c.Revision == noRevision || !opaque(c.EndpointID) || !opaque(c.AccountID) {
 		return false
 	}
 	u, err := url.Parse(c.BaseURL)
@@ -206,7 +208,7 @@ func (c Connection) valid() bool {
 // Validate rejects a malformed registry or duplicate identity. Old/mismatched
 // evidence is not valid permission; Evaluate converts it to Unknown.
 func (r Registry) Validate() error {
-	if r.Revision == 0 {
+	if r.Revision == noRevision {
 		return ErrConfig
 	}
 	connections := make(map[string]Connection, len(r.Connections))
@@ -219,8 +221,8 @@ func (r Registry) Validate() error {
 	routes := make(map[Key]struct{}, len(r.Approvals))
 	for _, a := range r.Approvals {
 		k := a.Route
-		if connections[k.ConnectionID].Revision != k.ConnectionRevision || k.ConnectionRevision == 0 ||
-			a.Revision == 0 || !modelID(k.Model) || !knownOperation(k.Operation) {
+		if connections[k.ConnectionID].Revision != k.ConnectionRevision || k.ConnectionRevision == noRevision ||
+			a.Revision == noRevision || !ValidModelID(k.Model) || !knownOperation(k.Operation) {
 			return ErrConfig
 		}
 		if _, exists := routes[k]; exists {
@@ -233,7 +235,7 @@ func (r Registry) Validate() error {
 
 func (e *Evidence) marker(now time.Time, k Key, c Connection) Marker {
 	if e == nil || e.Route != k || e.EndpointID != c.EndpointID || e.AccountID != c.AccountID ||
-		e.Revision == 0 || e.Source != "admin" || e.Verifier.IsZero() || !opaque(e.ReferenceID) ||
+		e.Revision == noRevision || e.Source != "admin" || e.Verifier.IsZero() || !opaque(e.ReferenceID) ||
 		now.IsZero() || e.CheckedAt.IsZero() || e.EffectiveAt.IsZero() || e.ExpiresAt.IsZero() ||
 		e.CheckedAt.After(now) || now.Before(e.EffectiveAt) || !now.Before(e.ExpiresAt) || e.Conditions.Exclusion {
 		return Unknown
@@ -243,7 +245,7 @@ func (e *Evidence) marker(now time.Time, k Key, c Connection) Marker {
 		return Unknown
 	}
 	if v.Retention != "zero" && v.Retention != "limited" && v.Retention != "applies" && v.Retention != "unknown" ||
-		(v.Retention == "limited") != (v.RetentionDays > 0) {
+		(v.Retention == "limited") != (v.RetentionDays > uint(noRevision)) {
 		return Unknown
 	}
 	// Explicitly contradictory retained/used training data cannot attest zero.

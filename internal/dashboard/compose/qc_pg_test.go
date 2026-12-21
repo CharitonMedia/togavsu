@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -164,6 +165,25 @@ func TestUIVisualQC(t *testing.T) {
 		add(qcPage{Name: "settings-" + tab + "-phone", Role: "admin", Path: "/admin?tab=" + tab, Width: 390, Height: 844, Full: true})
 		add(qcPage{Name: "settings-" + tab + "-phone-advanced", Role: "admin", Path: "/admin?tab=" + tab + "&advanced=1", Width: 390, Height: 844, Full: true})
 	}
+	// Named inference uses an isolated synthetic model catalog. Opening/saving a
+	// page may never call it; one explicit Check models action must do so.
+	var pasuChecks atomic.Int32
+	pasuModels := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pasuChecks.Add(1)
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" || r.ContentLength > 0 ||
+			r.Header.Get("Authorization") != "Bearer synthetic-pasu-browser-key" {
+			http.Error(w, "unexpected synthetic catalog request", http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"qc-local-model"}]}`)
+	}))
+	defer pasuModels.Close()
+	add(qcPage{Name: "pasu-inference-phone", Role: "admin", Path: "/admin?tab=ai", Action: "pasu-inference",
+		Query: pasuModels.URL + "/v1", Width: 390, Height: 844, Full: true,
+		Texts:  []string{"Named inference connections", "Disconnected browser-fixture."},
+		Absent: []string{"synthetic-pasu-browser-key"}})
+	add(qcPage{Name: "pasu-inference-staff-refused", Role: "staff", Path: "/admin?tab=ai",
+		Expect: http.StatusForbidden, Absent: []string{"Named inference connections"}})
 	// Desk-fix marketplace catalog: Modules tab at phone width with three listings.
 	seedMarketplaceListings(t, e)
 	add(qcPage{Name: "modules-marketplace-phone", Role: "admin", Path: "/admin?tab=modules", Width: 390, Height: 844, Full: true})
@@ -200,6 +220,9 @@ func TestUIVisualQC(t *testing.T) {
 	runQCPlan(t, e, pages, out, mods, map[string]*client{
 		"admin": e.admin, "attorney": e.atty, "staff": e.staff, "accountant": e.acct, "client": cl, "anonymous": nil,
 	})
+	if calls := pasuChecks.Load(); calls != 1 {
+		t.Fatalf("Pasu model catalog received %d requests; want only the explicit check", calls)
+	}
 	// The Backups tab's Work saved after a restore panel, over a fake supervisor
 	// (carryover_qc_pg_test.go): its own core, so the rest keeps no supervisor.
 	t.Run("carryover", func(t *testing.T) { runCarryQC(t, out, mods) })

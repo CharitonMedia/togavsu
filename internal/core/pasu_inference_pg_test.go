@@ -41,11 +41,40 @@ func TestPGPasuNamedConnections(t *testing.T) {
 	c := pasuConnectionView{ID: "fixture-one", Revision: 1, Provider: inference.Local, EndpointID: "local-endpoint", BaseURL: server.URL + "/v1", AccountID: "local-account", Mode: "local", Enabled: true, HasCredential: true}
 	req := map[string]any{"expected_revision": 1, "revision": 2, "connections": []pasuConnectionView{c},
 		"approvals": []inference.Approval{}, "credentials": map[string]string{c.ID: "synthetic-key-one"}}
-	create := f.admin.must(http.StatusOK, "PUT", path, req)
+	create := f.admin.do("PUT", path, req, "Idempotency-Key", "synthetic-registry-write")
+	if create.code != http.StatusOK {
+		t.Fatalf("expected accepted registry write: %v", create.json)
+	}
+	replayed := f.admin.do("PUT", path, req, "Idempotency-Key", "synthetic-registry-write")
+	if replayed.code != http.StatusOK || replayed.json["revision"] != float64(2) {
+		t.Fatal("same keyed write did not replay")
+	}
+	req["revision"] = 3
+	if changed := f.admin.do("PUT", path, req, "Idempotency-Key", "synthetic-registry-write"); changed.code != http.StatusConflict ||
+		changed.json["code"] != domain.CodeIdempotencyConflict {
+		t.Fatal("changed keyed write did not conflict")
+	}
+	req["revision"] = 2
+	var requestHash, idemResponse string
+	if err := f.app.Pool.QueryRow("SELECT request_hash,response FROM core_idempotency WHERE operation='putPasuAiConnections'").Scan(&requestHash, &idemResponse); err != nil ||
+		strings.Contains(requestHash, "synthetic-key-one") || strings.Contains(idemResponse, "synthetic-key-one") || strings.Contains(idemResponse, "credential_ref") {
+		t.Fatal("idempotency persistence exposed credential material")
+	}
 	for _, body := range []string{create.body, f.admin.must(http.StatusOK, "GET", path, nil).body,
 		f.admin.must(http.StatusOK, "GET", "/api/v1/settings", nil).body} {
 		if strings.Contains(body, "synthetic-key-one") || strings.Contains(body, "credential_ref") {
 			t.Fatal("an admin response exposed a secret or storage ref")
+		}
+	}
+	adminTool := mcpCall(f.admin, "getPasuAiRegistry", map[string]any{})
+	if failed, out := mcpResult(t, adminTool); failed || out["revision"] != float64(2) ||
+		strings.Contains(adminTool.body, "synthetic-key-one") || strings.Contains(adminTool.body, "credential_ref") {
+		t.Fatal("Admin MCP read did not match the secret-free REST response.")
+	}
+	staffTool := mcpCall(f.staff, "getPasuAiRegistry", map[string]any{})
+	if staffTool.json["error"] == nil {
+		if failed, _ := mcpResult(t, staffTool); !failed {
+			t.Fatal("Non-admin MCP read was not denied.")
 		}
 	}
 	stored := []string{}
@@ -73,7 +102,12 @@ func TestPGPasuNamedConnections(t *testing.T) {
 			t.Fatal("stored inference material was not sealed")
 		}
 	}
-	before := f.admin.must(http.StatusOK, "POST", path+"/check", map[string]any{"connection_id": c.ID, "revision": 1})
+	checkBody := map[string]any{"connection_id": c.ID, "revision": 1}
+	before := f.admin.do("POST", path+"/check", checkBody, "Idempotency-Key", "synthetic-catalog-check")
+	repeated := f.admin.do("POST", path+"/check", checkBody, "Idempotency-Key", "synthetic-catalog-check")
+	if before.code != http.StatusOK || repeated.code != http.StatusOK || repeated.json["ok"] != true {
+		t.Fatal("keyed check did not succeed and replay")
+	}
 	if checks.Load() != 1 || before.json["ok"] != true || !strings.Contains(before.body, "fixture-model") {
 		t.Fatalf("discovery failed: %v", before.json)
 	}
@@ -83,7 +117,9 @@ func TestPGPasuNamedConnections(t *testing.T) {
 	c.HasCredential = false
 	f.admin.must(http.StatusOK, "PUT", path, map[string]any{"expected_revision": 2, "revision": 3, "connections": []pasuConnectionView{c},
 		"approvals": []inference.Approval{}})
-	f.admin.must(http.StatusForbidden, "POST", path+"/check", map[string]any{"connection_id": c.ID, "revision": 1})
+	if repeated := f.admin.do("POST", path+"/check", checkBody, "Idempotency-Key", "synthetic-catalog-check"); repeated.code != http.StatusForbidden {
+		t.Fatal("revoked connection replayed catalog status")
+	}
 	if checks.Load() != 1 {
 		t.Fatalf("stale/revoked check reached provider: %d", checks.Load())
 	}
@@ -165,6 +201,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	}))
 	defer second.Close()
 	f := newFin(t)
+	actor := domain.Principal{UserID: domain.ID(f.adminID), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
 	var connections []pasuConnectionView
 	var approvals []inference.Approval
 	now := f.app.now().UTC()
@@ -189,23 +226,56 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		}
 		return nil
 	}
-	answer, attempts, err := f.app.callPasuInference(context.Background(), req, prompt, grant)
+	answer, attempts, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
 	if err != nil || answer.Text != "synthetic second response" || answer.PromptTokens != 3 || answer.CompletionTokens != 4 ||
 		primaryCalls.Load() != 1 || secondaryCalls.Load() != 1 || len(attempts) != 2 {
 		t.Fatalf("approved fallback: primary %d secondary %d attempts %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
+	}
+	if !answer.FellBack {
+		t.Fatal("response did not mark fallback")
+	}
+	var tokens int
+	var logUser string
+	if err := f.app.Pool.QueryRow("SELECT prompt_tokens,user_id FROM ai_call_log WHERE task='pasu.bot_stage'").Scan(&tokens, &logUser); err != nil || tokens != 3 || logUser != f.adminID {
+		t.Fatalf("native usage log lost token count or attribution: %d %q %v", tokens, logUser, err)
 	}
 	if !attempts[1].Receipt.FellBack || attempts[1].Receipt.ConnectionID != b.ConnectionID ||
 		attempts[1].Receipt.AccountID != connections[1].AccountID ||
 		attempts[1].Receipt.Marker != inference.Private {
 		t.Fatalf("receipt did not identify actual allowed fallback: %#v", attempts[1].Receipt)
 	}
+	checkpoint := inference.Checkpoint{RunID: "synthetic-run", StageID: "draft", ScopeID: "synthetic-matter", ContractRevision: "contract-v2",
+		Previous: a, Inputs: []inference.PinnedInput{{RecordID: "synthetic-record", VersionID: "record-v3"}}}
+	storedVersion := "record-v3"
+	verify := func(_ context.Context, cp inference.Checkpoint, k inference.Key, class inference.DataClass) error {
+		if cp.RunID != checkpoint.RunID || cp.ContractRevision != checkpoint.ContractRevision || cp.ScopeID != checkpoint.ScopeID ||
+			len(cp.Inputs) != 1 || cp.Inputs[0].RecordID != "synthetic-record" || cp.Inputs[0].VersionID != storedVersion || k != b || class != inference.Protected {
+			return inference.ErrDenied
+		}
+		return nil
+	}
+	resumed, resumeEvidence, err := f.app.resumePasuInference(context.Background(), actor, checkpoint, b, inference.Protected, prompt, verify)
+	if err != nil || resumed.Model != b.Model || len(resumeEvidence) != 1 || resumeEvidence[0].Receipt.FellBack || secondaryCalls.Load() != 2 {
+		t.Fatalf("authorized alternate checkpoint resume did not land on the pinned route: %v", err)
+	}
+	storedVersion = "record-v4"
+	if _, _, err := f.app.resumePasuInference(context.Background(), actor, checkpoint, b, inference.Protected, prompt, verify); !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 2 {
+		t.Fatalf("changed pinned source resumed: %v", err)
+	}
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": false})
+	if _, attempts, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant); !errors.Is(err, inference.ErrDenied) ||
+		len(attempts) != 0 || primaryCalls.Load() != 1 || secondaryCalls.Load() != 2 {
+		t.Fatalf("disabled bot inference reached transport or produced an attempt: %d/%d, %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
+	}
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.chat_enabled", map[string]any{"value": false})
 	revokeWhilePrimary.Store(true)
-	_, attempts, err = f.app.callPasuInference(context.Background(), req, prompt, grant)
-	if !errors.Is(err, inference.ErrDenied) || primaryCalls.Load() != 2 || secondaryCalls.Load() != 1 || len(attempts) != 1 {
+	_, attempts, err = f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
+	if !errors.Is(err, inference.ErrDenied) || primaryCalls.Load() != 2 || secondaryCalls.Load() != 2 || len(attempts) != 1 {
 		t.Fatalf("fallback after scope revoked: primary %d secondary %d attempts %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
 	}
-	_, attempts, err = f.app.callPasuInference(context.Background(), inference.Request{Primary: b, Class: inference.Protected}, prompt, grant)
-	if !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 1 || len(attempts) != 0 {
+	_, attempts, err = f.app.callPasuInference(context.Background(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant)
+	if !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 2 || len(attempts) != 0 {
 		t.Fatalf("resuming revoked alternative reached transport: secondary %d attempts %d, %v", secondaryCalls.Load(), len(attempts), err)
 	}
 }

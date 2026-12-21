@@ -1,18 +1,24 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 func (a *App) pasuInferenceRoutes(m *http.ServeMux) {
@@ -101,17 +107,21 @@ func (a *App) listPasuConnections(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, viewPasuRegistry(view, a.now()))
 }
 
-func strictPasuJSON(r *http.Request, dst any) error {
-	d := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+func strictPasuJSON(r *http.Request, dst any) ([]byte, error) {
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, domain.PasuInferenceReplyMaxBytes))
+	if err != nil {
+		return nil, domain.Invalid("body", "Inference settings request is unreadable.")
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if err := d.Decode(dst); err != nil {
-		return domain.Invalid("body", "Use the inference connection request fields.")
+		return nil, domain.Invalid("body", "Use the inference connection request fields.")
 	}
 	var extra any
 	if err := d.Decode(&extra); err != io.EOF {
-		return domain.Invalid("body", "Send exactly one JSON object.")
+		return nil, domain.Invalid("body", "Send exactly one JSON object.")
 	}
-	return nil
+	return raw, nil
 }
 
 func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credentials map[string]string, actor domain.Principal, now time.Time) (inference.Registry, map[string]string, error) {
@@ -177,34 +187,52 @@ func (a *App) changePasuConnections(w http.ResponseWriter, r *http.Request) {
 		Approvals        []inference.Approval `json:"approvals"`
 		Credentials      map[string]string    `json:"credentials"`
 	}
-	if err := strictPasuJSON(r, &input); err != nil {
+	raw, err := strictPasuJSON(r, &input)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	store, err := a.inferenceStore()
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
+	if input.Connections == nil || input.Approvals == nil {
+		writeErr(w, domain.Invalid("connections", "Send connections and approvals arrays, even when empty."))
 		return
 	}
-	old, err := store.Current(r.Context())
+	digest := hmac.New(sha256.New, a.setupKey)
+	_, _ = digest.Write([]byte("pasu.connection.idempotency:"))
+	_, _ = digest.Write(raw)
+	res, _, err := a.idempotentTx(r.Context(), actor, "putPasuAiConnections", r.Header.Get("Idempotency-Key"), digest.Sum(nil), func(ctx context.Context) (idemResult, error) {
+		var rows settings.Store = db.SettingsStore{DB: a.Pool, Dialect: "postgres"}
+		if tx := audit.Tx(ctx, a.Pool); tx != nil {
+			rows = db.SettingsInTx(tx, "postgres")
+		}
+		store, err := inference.NewStore(rows, a.setupKey, a.now)
+		if err != nil {
+			return idemResult{}, pasuInferenceErr(err)
+		}
+		old, err := store.Current(ctx)
+		if err != nil {
+			return idemResult{}, pasuInferenceErr(err)
+		}
+		if old.Revision != input.ExpectedRevision {
+			return idemResult{}, pasuInferenceErr(inference.ErrStale)
+		}
+		next, keys, err := preparePasuRegistry(old, pasuRegistryView{Revision: input.Revision, Connections: input.Connections, Approvals: input.Approvals}, input.Credentials, actor, a.now())
+		if err == nil {
+			err = store.Change(ctx, actor, input.ExpectedRevision, next, keys)
+		}
+		if err != nil {
+			return idemResult{}, pasuInferenceErr(err)
+		}
+		if err := a.publish(ctx, actor, "setting.updated", "setting", domain.ID("pasu.ai_connections"), "Updated Pasu inference configuration"); err != nil {
+			return idemResult{}, err
+		}
+		return idemResult{Status: http.StatusOK, Body: viewPasuRegistry(next, a.now())}, nil
+	})
 	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	if old.Revision != input.ExpectedRevision {
-		writeErr(w, pasuInferenceErr(inference.ErrStale))
-		return
-	}
-	new, keys, err := preparePasuRegistry(old, pasuRegistryView{Revision: input.Revision, Connections: input.Connections, Approvals: input.Approvals}, input.Credentials, actor, a.now())
-	if err == nil {
-		err = store.Change(r.Context(), actor, input.ExpectedRevision, new, keys)
-	}
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
+		writeErr(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, viewPasuRegistry(new, a.now()))
+	writeJSON(w, res.Status, res.Body)
 }
 
 func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
@@ -221,21 +249,12 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 		ConnectionID string `json:"connection_id"`
 		Revision     uint64 `json:"revision"`
 	}
-	if err := strictPasuJSON(r, &input); err != nil {
+	raw, err := strictPasuJSON(r, &input)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	store, err := a.inferenceStore()
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	var c inference.Connection
-	var credential string
-	err = store.CheckConnection(r.Context(), actor, input.ConnectionID, input.Revision, func(v inference.Connection, k string) error {
-		c, credential = v, k
-		return nil
-	})
 	if err != nil {
 		writeErr(w, pasuInferenceErr(err))
 		return
@@ -245,16 +264,37 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}
-	ids, err := transport.Discover(r.Context(), c, credential)
-	if err != nil && !errors.Is(err, inference.ErrProvider) {
+	var c inference.Connection
+	if err := store.CheckConnection(r.Context(), actor, input.ConnectionID, input.Revision, func(v inference.Connection, _ string) error { c = v; return nil }); err != nil {
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}
-	if ids == nil {
-		ids = []string{}
+	res, _, err := a.idempotentTx(r.Context(), actor, "checkPasuAiConnection", r.Header.Get("Idempotency-Key"), raw, func(ctx context.Context) (idemResult, error) {
+		ids, err := transport.Discover(ctx, c, func(ctx context.Context) (string, error) {
+			var key string
+			err := store.CheckConnection(ctx, actor, c.ID, c.Revision, func(v inference.Connection, k string) error {
+				if v != c {
+					return inference.ErrDenied
+				}
+				key = k
+				return nil
+			})
+			return key, err
+		})
+		if err != nil && !errors.Is(err, inference.ErrProvider) {
+			return idemResult{}, pasuInferenceErr(err)
+		}
+		if ids == nil {
+			ids = []string{}
+		}
+		return idemResult{Status: http.StatusOK, Body: map[string]any{"connection_id": c.ID, "revision": input.Revision, "models": ids, "checked_at": a.now().UTC(), "ok": err == nil}}, nil
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"connection_id": c.ID, "revision": input.Revision, "models": ids, "checked_at": a.now().UTC(), "ok": err == nil})
+	writeJSON(w, res.Status, res.Body)
 }
 
 func (a *App) pasuTransport(ctx context.Context) (doctender.PasuTransport, error) {
@@ -272,7 +312,25 @@ func (a *App) pasuTransport(ctx context.Context) (doctender.PasuTransport, error
 // callPasuInference is the single internal entry point for Pasu chat and bot
 // runs. The owning service supplies authorize, bound to the current verified
 // actor and exact context scope, not to a request-body classification or grant.
-func (a *App) callPasuInference(ctx context.Context, req inference.Request, prompt doctender.Request, authorize func(context.Context, inference.Key, inference.DataClass) error) (doctender.Response, []inference.Attempt, error) {
+func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req inference.Request, prompt doctender.Request, authorize func(context.Context, inference.Key, inference.DataClass) error) (doctender.Response, []inference.Attempt, error) {
+	if authorize == nil || actor.UserID.IsZero() || a.DocTender == nil {
+		return doctender.Response{}, nil, inference.ErrConfig
+	}
+	grant := func(ctx context.Context, k inference.Key, class inference.DataClass) error {
+		var surface pasu.Surface
+		switch k.Operation {
+		case inference.Chat:
+			surface = pasu.Chat
+		case inference.BotStage:
+			surface = pasu.Bots
+		default:
+			return inference.ErrDenied
+		}
+		if err := pasu.Require(ctx, a.Settings, surface); err != nil {
+			return err
+		}
+		return authorize(ctx, k, class)
+	}
 	store, err := a.inferenceStore()
 	if err != nil {
 		return doctender.Response{}, nil, inference.ErrConfig
@@ -282,28 +340,54 @@ func (a *App) callPasuInference(ctx context.Context, req inference.Request, prom
 		return doctender.Response{}, nil, err
 	}
 	var answer doctender.Response
+	var first doctender.Route
 	gateway := inference.Gateway{
-		Current: store.Current, CheckGrant: authorize, Now: a.now,
+		Current: store.Current, CheckGrant: grant, Now: a.now,
 		Send: func(ctx context.Context, d inference.Dispatch) ([]byte, error) {
-			var key string
-			if err := store.WithCredential(ctx, d, func(s string) error {
-				key = s
-				return nil
-			}); err != nil {
-				if errors.Is(err, inference.ErrDenied) {
-					return nil, inference.ErrDenied
+			got, sent, err := transport.Call(ctx, d, func(ctx context.Context) (string, error) {
+				selected := inference.Key{ConnectionID: d.Connection.ID, ConnectionRevision: d.Connection.Revision, Model: d.Model, Operation: d.Operation}
+				if err := grant(ctx, selected, d.Class); err != nil {
+					return "", inference.ErrDenied
 				}
-				return nil, inference.ErrConfig
+				var key string
+				err := store.WithCredential(ctx, d, func(secret string) error { key = secret; return nil })
+				if err != nil && !errors.Is(err, inference.ErrDenied) {
+					return "", inference.ErrConfig
+				}
+				return key, err
+			}, prompt)
+			if !sent {
+				return nil, err
 			}
-			selected := inference.Key{ConnectionID: d.Connection.ID, ConnectionRevision: d.Connection.Revision, Model: d.Model, Operation: d.Operation}
-			if err := authorize(ctx, selected, d.Class); err != nil {
-				return nil, inference.ErrDenied
+			auditCtx, finishAudit := context.WithTimeout(context.WithoutCancel(ctx), domain.PasuInferenceAuditGrace)
+			defer finishAudit()
+			if !d.Receipt.FellBack {
+				first = doctender.Route{Provider: string(d.Connection.Provider), Model: d.Model}
+				if d.Connection.Provider == inference.Compatible {
+					first.Provider = doctender.ProviderCompatible
+				}
 			}
-			got, err := transport.Call(ctx, d, key, prompt)
-			if err == nil {
-				answer = got
+			if err != nil {
+				// Unknown usage is not zero. Record the attempted route and outcome
+				// without sending raw provider diagnostics into the audit trail.
+				if logErr := a.recordPasuAttempt(auditCtx, actor, d.Receipt, false); logErr != nil {
+					return nil, logErr
+				}
+				return nil, err
 			}
-			return nil, err
+			got.FellBack = d.Receipt.FellBack
+			previous := doctender.Route{}
+			if got.FellBack {
+				previous = first
+			}
+			if err := a.DocTender.CallLog()(domain.WithAIActor(auditCtx, actor), "pasu."+string(d.Operation), got, previous, prompt.FileID, prompt.MatterID); err != nil {
+				return nil, inference.ErrProvider
+			}
+			if err := a.recordPasuAttempt(auditCtx, actor, d.Receipt, true); err != nil {
+				return nil, err
+			}
+			answer = got
+			return nil, nil
 		},
 	}
 	res, err := gateway.Call(ctx, req)
@@ -311,4 +395,35 @@ func (a *App) callPasuInference(ctx context.Context, req inference.Request, prom
 		return doctender.Response{}, res.Attempts, err
 	}
 	return answer, res.Attempts, nil
+}
+
+// recordPasuAttempt stores only secret-free route/attestation metadata. Existing
+// AI call logging remains the single source of successful token/cost figures.
+func (a *App) recordPasuAttempt(ctx context.Context, actor domain.Principal, receipt inference.Receipt, ok bool) error {
+	value, err := json.Marshal(struct {
+		Route   inference.Receipt `json:"route"`
+		Success bool              `json:"success"`
+	}{receipt, ok})
+	if err != nil {
+		return inference.ErrProvider
+	}
+	id, err := domain.NewID()
+	if err != nil {
+		return inference.ErrProvider
+	}
+	if _, err := a.Audit.Record(ctx, actor, audit.Change{Entity: "pasu_ai_attempt", EntityID: id, Field: "route", New: string(value)}); err != nil {
+		return inference.ErrProvider
+	}
+	return nil
+}
+
+// resumePasuInference takes the worker service's persisted, versioned stage
+// state. Checkpoint verification and the gateway's live route policy both run
+// before a resumed request can use a different model.
+func (a *App) resumePasuInference(ctx context.Context, actor domain.Principal, cp inference.Checkpoint, model inference.Key, class inference.DataClass, prompt doctender.Request, verify func(context.Context, inference.Checkpoint, inference.Key, inference.DataClass) error) (doctender.Response, []inference.Attempt, error) {
+	req, grant, err := inference.ResumeGrant(cp, model, class, verify)
+	if err != nil {
+		return doctender.Response{}, nil, err
+	}
+	return a.callPasuInference(ctx, actor, req, prompt, grant)
 }

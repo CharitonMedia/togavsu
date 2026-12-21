@@ -294,3 +294,17 @@ const (
 	ModuleLayoutIDMaxLen  = 32
 	ModuleLayoutTitleMax  = 80
 )
+
+// Pasu inference protocol bounds, not firm preferences. Connection names leave
+// room for a revision suffix in the sealed credential reference. The wire cap
+// bounds provider-controlled replies before decoding, and credential length
+// bounds what the core will place in an HTTP header.
+const (
+	PasuConnectionNameMaxBytes             = 96
+	PasuInferenceReferenceMaxBytes         = 128
+	PasuInferenceModelMaxBytes             = 256
+	PasuInferenceCredentialMaxBytes        = 8192
+	PasuInferenceReplyMaxBytes             = 1 << 20
+	PasuInferenceAuditGrace                = 5 * time.Second
+	PasuEmptyRegistryRevision       uint64 = 1
+)

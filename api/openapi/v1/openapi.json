@@ -83180,8 +83180,8 @@
     },
     "/api/v1/ai/connections": {
       "get": {
-        "operationId": "listPasuAiConnections",
-        "summary": "List named AI connections",
+        "operationId": "getPasuAiRegistry",
+        "summary": "Get the named AI connection registry",
         "description": "Returns admin configuration, approved route markers and provenance, never credentials.",
         "tags": [
           "AI"
@@ -83563,7 +83563,7 @@
         "x-togavsu-writes": false,
         "x-togavsu-mcp": {
           "parity": "required",
-          "tool": "listPasuAiConnections",
+          "tool": "getPasuAiRegistry",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",
@@ -83979,10 +83979,12 @@
           ],
           "public": false,
           "client": "deny",
-          "event_exemption": "Writes only the protected registry and an attributable audit row; no external event discloses inference account configuration.",
+          "events_on": "commit",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [],
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
@@ -25,8 +26,6 @@ type PasuTransport struct {
 	Resolve func(context.Context, string) ([]net.IPAddr, error)
 	Dial    func(context.Context, string, string) (net.Conn, error)
 }
-
-const pasuMaxWireReply = 1 << 20
 
 func pasuProvider(c inference.Connection) (string, error) {
 	switch c.Provider {
@@ -43,14 +42,14 @@ func pasuProvider(c inference.Connection) (string, error) {
 	}
 }
 
-func (p PasuTransport) client(ctx context.Context, c inference.Connection, key string) (string, *http.Client, error) {
+func (p PasuTransport) client(ctx context.Context, c inference.Connection, expectKey bool) (string, *http.Client, error) {
 	if demo.Enabled {
 		return "", nil, inference.ErrDenied
 	}
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
-	if p.Timeout <= 0 {
+	if p.Timeout <= zeroDuration {
 		return "", nil, inference.ErrConfig
 	}
 	u, err := url.Parse(c.BaseURL)
@@ -74,12 +73,12 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, key s
 		// Local HTTP is only an explicit pinned IP with the standard API base;
 		// a plain remote network address never receives an API key.
 		if parseErr != nil || addr.Zone() != "" || !inference.LocalIP(addr) || strings.TrimSuffix(u.Path, "/") != "/v1" ||
-			u.Scheme != "https" && u.Scheme != "http" || u.Scheme == "http" && key != "" && !addr.IsLoopback() {
+			u.Scheme != "https" && u.Scheme != "http" || u.Scheme == "http" && expectKey && !addr.IsLoopback() {
 			return "", nil, inference.ErrDenied
 		}
 		peers = []netip.Addr{addr.Unmap()}
 	default:
-		if u.Scheme != "https" || key == "" {
+		if u.Scheme != "https" || !expectKey {
 			return "", nil, inference.ErrDenied
 		}
 		switch c.Provider {
@@ -152,7 +151,12 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, key s
 
 type pasuRoundTripper struct {
 	transport http.RoundTripper
+	authorize func(context.Context) (string, error)
+	provider  string
+	expectKey bool
 	status    int
+	key       string
+	started   bool
 }
 
 type pasuBoundedBody struct {
@@ -161,88 +165,111 @@ type pasuBoundedBody struct {
 }
 
 func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
-	resp, err := p.transport.RoundTrip(r)
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	if p.authorize == nil {
+		return nil, inference.ErrDenied
+	}
+	key, err := p.authorize(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	if p.expectKey != (key != "") {
+		return nil, inference.ErrDenied
+	}
+	req := r.Clone(r.Context())
+	(&Router{}).auth(req, p.provider, key)
+	p.key, p.started = key, true
+	resp, err := p.transport.RoundTrip(req)
 	if err == nil {
 		p.status = resp.StatusCode
-		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, pasuMaxWireReply), resp.Body}
+		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, domain.PasuInferenceReplyMaxBytes), resp.Body}
 	}
 	return resp, err
 }
 
 // Call selects exactly one vetted named connection. It reuses the existing
 // provider wire formats without using Router.Call or its fallback behavior.
-func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, key string, req Request) (Response, error) {
+func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), req Request) (ans Response, sent bool, err error) {
 	// This one-shot adapter is text/vision chat only; speech/media exports
 	// must not silently route through a capability they did not approve.
 	if req.Task == TaskTranscription {
-		return Response{}, inference.ErrConfig
+		return Response{}, false, inference.ErrConfig
 	}
 	provider, err := pasuProvider(d.Connection)
 	if err != nil {
-		return Response{}, err
+		return Response{}, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
-	base, client, err := p.client(ctx, d.Connection, key)
+	base, client, err := p.client(ctx, d.Connection, d.Connection.CredentialRef != "")
 	if err != nil {
-		return Response{}, err
+		return Response{}, false, err
 	}
-	wire := &pasuRoundTripper{transport: client.Transport}
+	wire := &pasuRoundTripper{transport: client.Transport, authorize: authorize, provider: provider, expectKey: d.Connection.CredentialRef != ""}
+	defer func() { sent = wire.started }()
 	client.Transport = wire
 	r := &Router{HTTP: client}
 	route := Route{Provider: provider, Model: d.Model}
 	if req.System != "" {
 		req.System += "\n\n" + dataRule
 	}
-	var ans Response
 	if provider == ProviderAnthropic {
-		ans, err = r.anthropic(ctx, base, key, route, req)
+		ans, err = r.anthropic(ctx, base, "", route, req)
 	} else {
-		ans, err = r.chat(ctx, base, key, route, req)
+		ans, err = r.chat(ctx, base, "", route, req)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) && wire.status == 0 {
-				return Response{}, inference.ErrRetryableProvider
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) && wire.started && wire.status == zero {
+				return Response{}, false, inference.ErrRetryableProvider
 			}
-			return Response{}, ctx.Err()
+			return Response{}, false, ctx.Err()
 		}
 		switch {
+		case errors.Is(err, inference.ErrConfig):
+			return Response{}, false, inference.ErrConfig
 		case errors.Is(err, inference.ErrDenied):
-			return Response{}, inference.ErrDenied
+			return Response{}, false, inference.ErrDenied
 		case errors.Is(err, inference.ErrRetryableProvider), wire.status == http.StatusRequestTimeout,
 			wire.status == http.StatusTooManyRequests, wire.status >= http.StatusInternalServerError:
-			return Response{}, inference.ErrRetryableProvider
+			return Response{}, false, inference.ErrRetryableProvider
 		default:
-			return Response{}, inference.ErrProvider
+			return Response{}, false, inference.ErrProvider
 		}
 	}
 	if strings.TrimSpace(ans.Text) == "" {
-		return Response{}, inference.ErrRetryableProvider
+		return Response{}, false, inference.ErrRetryableProvider
 	}
 	ans.Provider, ans.Model = provider, d.Model
-	return ans, nil
+	return ans, wire.started, nil
 }
 
 // Discover reads only model identifiers, not model input, using the same
 // vetted network boundary. It never upgrades or grants route privacy.
-func (p PasuTransport) Discover(ctx context.Context, c inference.Connection, key string) ([]string, error) {
+func (p PasuTransport) Discover(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, error) {
 	provider, err := pasuProvider(c)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
-	base, client, err := p.client(ctx, c, key)
+	expectKey := c.CredentialRef != ""
+	base, client, err := p.client(ctx, c, expectKey)
 	if err != nil {
 		return nil, err
 	}
+	wire := &pasuRoundTripper{transport: client.Transport, authorize: authorize, provider: provider, expectKey: expectKey}
+	client.Transport = wire
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
 	if err != nil {
 		return nil, inference.ErrConfig
 	}
-	(&Router{}).auth(req, provider, key)
 	resp, err := client.Do(req)
+	if errors.Is(err, inference.ErrDenied) {
+		return nil, inference.ErrDenied
+	}
 	if err != nil {
 		return nil, inference.ErrProvider
 	}
@@ -250,14 +277,16 @@ func (p PasuTransport) Discover(ctx context.Context, c inference.Connection, key
 	if resp.StatusCode != http.StatusOK {
 		return nil, inference.ErrProvider
 	}
-	var out struct{ Data []struct{ ID string } }
-	if err := json.NewDecoder(io.LimitReader(resp.Body, pasuMaxWireReply)).Decode(&out); err != nil {
+	var out struct {
+		Data *[]struct{ ID string } `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Data == nil {
 		return nil, inference.ErrProvider
 	}
 	seen := map[string]bool{}
 	ids := []string{}
-	for _, v := range out.Data {
-		if v.ID == "" || len(v.ID) > 256 || strings.ContainsAny(v.ID, " \t\r\n") || seen[v.ID] {
+	for _, v := range *out.Data {
+		if !inference.ValidModelID(v.ID) || seen[v.ID] || wire.key != "" && strings.Contains(v.ID, wire.key) {
 			continue
 		}
 		seen[v.ID] = true
