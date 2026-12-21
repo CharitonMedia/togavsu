@@ -460,6 +460,11 @@ class UpdaterAcceptanceImages(unittest.TestCase):
             _exe(tools / "docker", """printf '%s\\n' "$*" >> "$TEST_DOCKER_LOG"
 case "$1" in
   info | ps | image) :;;
+  network) case "$2" in
+    create) printf 'fake-%s\n' "$4";;
+    rm) :;;
+    *) exit 2;;
+  esac;;
   build) case "$*" in *' -') cat >> "$TEST_DOCKER_LOG";; esac;;
   run) case "$*" in
     *cosign.pub) cat "$TEST_RELEASE_KEY";;
@@ -487,6 +492,8 @@ esac
                     self.assertIn(f"image: {project}-core:1.0.0", calls)
                     self.assertIn(f"image: {project}-supervisor:local", calls)
                     self.assertIn(f"image rm -f {project}-core:1.0.0", calls)
+                    self.assertIn(f"network create --internal {project}_category_model", calls)
+                    self.assertIn(f"network rm fake-{project}_category_model", calls)
                     self.assertNotIn(other, calls)
 
 

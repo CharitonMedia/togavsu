@@ -204,13 +204,11 @@ A nightly core update can arrive before you've updated the install's Compose fil
 
 To turn the limits on, in this order:
 
-1. Copy the new release's `compose.yaml` and its matching `deploy/` files from the install zip over the old ones. Keep the existing volumes.
-2. Pull and check the new images with [Check a release's signatures](#check-a-releases-signatures) before you start them.
-3. Recreate the supervisor on the new image and module network settings: `docker compose up -d --force-recreate supervisor`
-4. Apply the rest of the new Compose configuration: `docker compose up -d --wait`. This recreates the core on the modules and private decision networks. Restarting the old core container doesn't add those networks.
-5. An older Laya container can stay running on the old network because it is now optional. If you are keeping Laya, follow [the optional Laya setup steps](#enable-the-optional-laya-runtime) to recreate it on the new network. If you are turning it off, clear the category model address and stop the old container with `docker compose --profile laya stop laya`. Neither step requires deleting the old bridge, your mounted models or any volumes.
-
-The core then logs `module_egress=enabled` at startup and clears the admin notice. Later core updates use the new supervisor's module network setup.
+1. Take a backup and schedule a maintenance window with no update or restore running. Record the version the firm is serving. If the firm uses an optional decision service, pause Doc Tender in **Administrative > Doc Tender** before maintenance and keep it paused until you verify that service again. This avoids sending queued files to the AI fallback while the service is offline. Keep a copy of the old install files and keep the existing volumes.
+2. Copy the new release's `compose.yaml` and matching `deploy/` files from the install zip into the existing project folder. [Pull and verify the new images](#check-a-releases-signatures). Make sure the release you copied is not older than the version already serving.
+3. From the same Compose project, run `sh deploy/upgrade/recompose-core.sh` (use WSL on Windows and include your usual Compose project options if you use them). Requests pause during this step. A plain `docker compose up` can start a second core after a nightly update. The maintenance script stops the current serving core even if Compose did not create it, clears Caddy's saved upstream, and starts one Compose core on the new networks. It keeps any supervisor-owned core stopped for diagnosis, along with the backups and all volumes. If it stops with an error, inspect the reported step before starting any other core.
+4. Open the site and confirm `/api/v1/health` shows the expected version. The core logs `module_egress=enabled` at startup and clears the admin notice. Later updates use the new supervisor's network setup.
+5. An older Laya container can stay running on the old network because it is now optional. If you are keeping Laya, follow [the optional Laya setup steps](#enable-the-optional-laya-runtime) to recreate it on the new network. If you are turning it off, clear the category model address and stop the old container with `docker compose --profile laya stop laya`. Neither step requires deleting the old bridge, your mounted models or any volumes. If Doc Tender was on before maintenance, turn it back on only after the service you are keeping passes its health check, or after you have cleared the optional address and confirmed the desired categorizing model on the AI tab.
 
 ## Backups run every night and before every update
 

@@ -66684,10 +66684,11 @@
                 "anthropic",
                 "openai",
                 "compatible",
-                "local"
+                "local",
+                "laya"
               ]
             },
-            "description": "AI provider filter."
+            "description": "AI call log provider filter; laya is the optional decision service."
           },
           {
             "name": "module_id",

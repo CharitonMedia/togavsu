@@ -353,4 +353,20 @@ for status, reason, image, key in want:
         sys.exit("no %s %s entry for %s in %s" % (status, reason or "", image, fields))
 print("update history: %d entries; applied 2.0.0, refused unsigned, wrong-key (signature) and failing health check" % len(fields))
 EOF
+# Rehearse the documented full-Compose maintenance handoff after the live
+# core has become a supervisor-owned container rather than a Compose service.
+# Use 2.0.0 for the Compose replacement too, never roll the running firm back.
+sed "s|image: $core_repo:1.0.0|image: $core_repo:2.0.0|" "$work/override.yaml" > "$work/recompose.yaml"
+DOCKER="$docker" sh "$root/deploy/upgrade/recompose-core.sh" -p "$project" \
+  -f "$root/compose.yaml" -f "$work/recompose.yaml" || fail "full-Compose upgrade after automatic update"
+maintenance_core=$(compose ps -q core)
+[ -n "$maintenance_core" ] && [ "$maintenance_core" != "$core_after" ] || fail "maintenance did not adopt a Compose core"
+[ "$("$docker" inspect --format '{{.State.Running}}' "$core_after")" = "false" ] || fail "previous serving core was not retained and stopped"
+for i in $(seq 1 30); do
+  [ "$(version)" = "2.0.0" ] && break
+  [ "$i" -lt 30 ] || fail "Caddy is not serving the recomposed 2.0.0 core"
+  sleep 1
+done
+probe_category_network "$maintenance_core"
 echo "PASS AC-016: zero failed requests across the 1.0.0 -> 2.0.0 swap and three refused bad images; 2.0.0 kept serving"
+echo "PASS planned Compose maintenance: Caddy serves one Compose core on the marked decision network after an automatic swap"
