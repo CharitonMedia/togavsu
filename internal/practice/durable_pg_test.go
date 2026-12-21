@@ -444,6 +444,14 @@ func TestStartupWaitsForJoinedPracticeWrite(t *testing.T) {
 		err   error
 	}
 	startup := make(chan openedStore, 1)
+	other := make(chan error, 1)
+	waitingForLock := func(mode string) (bool, error) {
+		var waiting bool
+		err := pool.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks
+			WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND locktype = 'advisory' AND mode = $1 AND NOT granted)`, mode).Scan(&waiting)
+		return waiting, err
+	}
 	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
 		if err := store.InsertContact(txCtx, contact); err != nil {
 			return err
@@ -454,22 +462,34 @@ func TestStartupWaitsForJoinedPracticeWrite(t *testing.T) {
 		}()
 		ticker := time.NewTicker(10 * time.Millisecond)
 		defer ticker.Stop()
-		for {
-			var waiting bool
-			err := pool.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks
-				WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
-				AND locktype = 'advisory' AND mode = 'ExclusiveLock' AND NOT granted)`).Scan(&waiting)
-			if err != nil || waiting {
-				return err
+		for _, mode := range []string{"ExclusiveLock", "ShareLock"} {
+			for {
+				waiting, err := waitingForLock(mode)
+				if err != nil {
+					return err
+				}
+				if waiting {
+					break
+				}
+				select {
+				case <-startup:
+					t.Fatal("startup finished before the joined write committed")
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-ticker.C:
+				}
 			}
-			select {
-			case <-startup:
-				t.Fatal("startup finished before the joined write committed")
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-ticker.C:
+			if mode == "ExclusiveLock" {
+				go func() {
+					other <- audit.WithTx(ctx, pool, func(otherCtx context.Context) error {
+						row := domain.Contact{Meta: domain.Meta{ID: tid(72)}, Kind: "person", FullName: "Second writer"}
+						return store.InsertContact(otherCtx, row)
+					})
+				}()
 			}
 		}
+		contact.FullName = "Joined contact updated"
+		return store.UpdateContact(txCtx, contact)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -485,6 +505,51 @@ func TestStartupWaitsForJoinedPracticeWrite(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+	select {
+	case err := <-other:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}
+
+func TestJoinedCommitRecoveryReloadsCommittedEdit(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := domain.Contact{Meta: domain.Meta{ID: tid(73)}, Kind: "person", FullName: "Old contact"}
+	if err := store.InsertContact(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	updated := old
+	updated.FullName = "Committed joined contact"
+	var xid string
+	if err := audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		if err := store.UpdateContact(txCtx, updated); err != nil {
+			return err
+		}
+		xid = store.pending[0].xid
+		// Simulate an independent transaction publishing its committed view
+		// while the joined edit is still uncommitted.
+		return store.Memory.UpdateContact(ctx, old)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store.wmu.Lock()
+	err = store.recoverCommit(ctx, false, nil, xid)
+	store.wmu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Contact(ctx, old.ID)
+	if err != nil || got.FullName != updated.FullName {
+		t.Fatalf("contact recovered after lost commit acknowledgement = %q, error %v", got.FullName, err)
 	}
 }
 

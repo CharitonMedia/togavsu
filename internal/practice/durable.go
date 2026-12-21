@@ -386,6 +386,7 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 	if d.unitOf(ctx) != nil {
 		return ctx, func(err error) error { return err }
 	}
+	startupErr := d.joinPracticeStartup(ctx)
 	if !d.wmu.TryLock() {
 		noteMutationWait()
 		d.wmu.Lock()
@@ -393,6 +394,9 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 	u := &unit{d: d}
 	return context.WithValue(ctx, unitKey{}, u), func(err error) error {
 		defer d.wmu.Unlock()
+		if err == nil {
+			err = startupErr
+		}
 		if err != nil {
 			if len(u.recs) > 0 || len(u.audits) > 0 {
 				d.reload(ctx)
@@ -556,6 +560,14 @@ func lockPracticeCommit(ctx context.Context, tx audit.Querier) error {
 // practice transactions and open joined writers can still run concurrently.
 const practiceStartupLock = `hashtextextended('togavsu.practice.startup', 0)`
 
+func (d *Durable) joinPracticeStartup(ctx context.Context) error {
+	if tx := audit.Tx(ctx, d.db); tx != nil {
+		_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(`+practiceStartupLock+`)`)
+		return err
+	}
+	return nil
+}
+
 func lockJoinedPracticeCommit(ctx context.Context, tx audit.Querier, xid string) error {
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('togavsu.practice.joined:' || $1::text, 0))`, xid)
 	return err
@@ -569,10 +581,6 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 	return d.withResolvedPracticeCommit(audit.Detach(recovery), false, func(ctx context.Context, tx audit.Querier) error {
 		if finishedXID != "" {
 			if err := lockJoinedPracticeCommit(ctx, tx, finishedXID); err != nil {
-				return err
-			}
-			var committed bool
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(pg_xact_status($1::xid8) = 'committed', false)`, finishedXID).Scan(&committed); err != nil || committed {
 				return err
 			}
 		}
@@ -646,6 +654,9 @@ var stopUnstored = func(err error) { log.Fatal(err) }
 func (d *Durable) write(ctx context.Context, op func() error, recs func() []record, audits []domain.AuditEntry) error {
 	u := d.unitOf(ctx)
 	if u == nil {
+		if err := d.joinPracticeStartup(ctx); err != nil {
+			return err
+		}
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
 	}
@@ -676,10 +687,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 	}
 	if tx := audit.Tx(ctx, d.db); tx != nil {
 		var persisted []pendingPracticeRecord
-		_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(`+practiceStartupLock+`)`)
-		if err == nil {
-			err = d.persistUnit(ctx, list, audits, pre, &persisted)
-		}
+		err := d.persistUnit(ctx, list, audits, pre, &persisted)
 		if err == nil && len(persisted) != 0 {
 			err = d.trackPending(ctx, tx, persisted)
 		}
