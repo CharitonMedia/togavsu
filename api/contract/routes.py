@@ -1683,6 +1683,31 @@ def _practice(api: Contract) -> None:
         response="ConflictCheck",
         events=["conflict_check.decided"],
         extra_access=MATTER,
+        extra_responses={
+            "500": {
+                "description": "The No-Go ran, but its outcome could not be saved. Reconcile any completed refund before retrying.",
+                "content": {"application/json": {"schema": {
+                    "type": "object",
+                    "properties": {
+                        "code": {"const": "no_go_outcome_unsaved"},
+                        "message": {"type": "string"},
+                        "no_go": {
+                            "type": "object",
+                            "properties": {
+                                "success": {"type": "boolean"},
+                                "audit_record_id": {"type": "string"},
+                                "outcome_unknown": {"type": "boolean"},
+                                "errors": {"type": "array", "items": {"type": "string"}},
+                            },
+                            "required": ["success", "errors"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "required": ["code", "message", "no_go"],
+                    "additionalProperties": False,
+                }}},
+            },
+        },
     )
     _admin_lists(api)
     api.add(
@@ -1742,7 +1767,8 @@ def _practice(api: Contract) -> None:
             "four. time_entry and expense items follow putTimeEntryCustomFields and putExpenseCustomFields, "
             "including the time replacement domain; matter and contact items stay on the core. Every item is "
             "authorized and routed before any write. When a module holds the time domain, the core writes no "
-            "time_entry or expense values. If the module is unavailable during validation, the batch is rejected "
+            "time_entry or expense values. A batch forwarded to the replacement can update fields on one module "
+            "record only and cannot include core records. If the module is unavailable during validation, the batch is rejected "
             "before writing. One inaccessible matter rejects the batch with not_found and writes nothing. "
             "If a module write may have succeeded, the batch returns conflict. Reusing its idempotency key "
             "does not send the module writes again."

@@ -193,8 +193,13 @@ func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []fla
 		active[application.EntryID] = application
 	}
 	covered := make(map[domain.ID]domain.Cents, len(applications))
+	var legacy []Payment
 	for _, payment := range append(own, synced...) {
 		entry := payment.TrustEntryID
+		if payment.TrustSynced && entry.IsZero() {
+			legacy = append(legacy, payment)
+			continue
+		}
 		application, live := active[entry]
 		if live && (!payment.TrustSynced || payment.ContactID == application.ClientID) {
 			covered[entry], err = covered[entry].Add(payment.AmountCents)
@@ -221,6 +226,12 @@ func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []fla
 			}
 		}
 	}
+	sort.Slice(legacy, func(i, j int) bool { return legacy[i].ID < legacy[j].ID })
+	for _, payment := range legacy {
+		if err := s.reconcileLegacyFeeCredit(t, payment, applications, covered); err != nil {
+			return err
+		}
+	}
 	for _, application := range applications {
 		application.Amount -= covered[application.EntryID]
 		if positive(int64(application.Amount)) {
@@ -228,6 +239,43 @@ func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []fla
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// reconcileLegacyFeeCredit preserves a historic receipt when the same payer's
+// active applications still cover it. An unambiguous match can also be linked.
+func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications []flatFeeCredit, covered map[domain.ID]domain.Cents) error {
+	remaining := payment.AmountCents
+	var matches []flatFeeCredit
+	var candidates int
+	for _, application := range applications {
+		available := application.Amount - covered[application.EntryID]
+		if application.ClientID != payment.ContactID || !positive(int64(available)) {
+			continue
+		}
+		candidates++
+		if !positive(int64(remaining)) {
+			continue
+		}
+		used := min(remaining, available)
+		matches = append(matches, flatFeeCredit{EntryID: application.EntryID, Amount: used})
+		remaining -= used
+	}
+	if positive(int64(remaining)) {
+		return s.unsettle(t, payment, "", "match flat-fee credit to the trust ledger")
+	}
+	for _, match := range matches {
+		covered[match.EntryID] += match.Amount
+	}
+	if onlyOne(candidates) && len(matches) != 0 {
+		// Preserve the payment, receipt date, and invoice state.
+		before := payment
+		payment.TrustEntryID = matches[0].EntryID
+		if err := t.put(kindPayment, payment.ID, payment); err != nil {
+			return err
+		}
+		return t.diff("payment", payment.ID, before, payment, "link existing flat-fee credit to the trust ledger")
 	}
 	return nil
 }

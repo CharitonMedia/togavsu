@@ -249,6 +249,43 @@ func TestRealTrustPageApplyCreditsSentFeeInvoice(t *testing.T) {
 	}
 }
 
+func TestRealTrustResyncPreservesHistoricalFeeCredit(t *testing.T) {
+	r := realTrustFx(t)
+	m, payer := r.matter("Historical credit", "flat", 500_00, 0)
+	r.deposit(m.ID, payer, 1000_00)
+	invoice := r.sent(m.ID)
+	r.hook.Bind(nil)
+	applied, err := r.trustApply(m.ID, payer, 500_00)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := r.now
+	r.now = now.AddDate(0, -1, 0)
+	err = r.svc.write(r.ctx, r.staff, func(t *txn) error {
+		return r.svc.creditFee(t, m, flatFeeCredit{ClientID: payer, Amount: 500_00})
+	})
+	r.now = now
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := r.svc.Payments(r.ctx, r.accountant, PaymentFilter{InvoiceID: invoice.ID})
+	if err != nil || len(before) != 1 || !before[0].TrustEntryID.IsZero() {
+		t.Fatalf("expected one unlinked past receipt: %+v, %v", before, err)
+	}
+	paidBefore := r.inv(invoice.ID)
+	if err := r.svc.SyncFlatFee(r.ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	after, err := r.svc.Payments(r.ctx, r.accountant, PaymentFilter{InvoiceID: invoice.ID})
+	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || after[0].ReceivedOn != before[0].ReceivedOn ||
+		after[0].TrustEntryID != applied.Entry.ID || after[0].Status != PayCompleted {
+		t.Fatalf("resync changed the historical receipt: before %+v, after %+v, %v", before, after, err)
+	}
+	if paidAfter := r.inv(invoice.ID); paidAfter.Status != paidBefore.Status || paidAfter.BalanceDueCents != paidBefore.BalanceDueCents {
+		t.Fatalf("linking changed the invoice state: %+v", paidAfter)
+	}
+}
+
 // A draft billed before the trust-page apply is credited when it is sent, so the client is
 // not asked for the fee.
 func TestRealTrustPageApplyBeforeSendCreditsOnSend(t *testing.T) {
