@@ -587,7 +587,7 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 	if err := store.InsertEmail(ctx, email); err != nil {
 		t.Fatal(err)
 	}
-	address := domain.ContactAddress{Meta: domain.Meta{ID: tid(96)}, ContactID: party.ContactID, Line1: "Committed address"}
+	address := domain.ContactAddress{Meta: domain.Meta{ID: tid(96)}, ContactID: party.ContactID, Primary: true, Line1: "Committed address"}
 	if err := store.InsertAddress(ctx, address); err != nil {
 		t.Fatal(err)
 	}
