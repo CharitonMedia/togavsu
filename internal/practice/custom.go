@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -210,17 +211,8 @@ type CustomWrite struct {
 
 // SetRecordsCustom is SetRecordCustom for several records in one practice unit: every
 // value of every record commits, or none does (custom-field-values:bulk).
-func (s *Service) SetRecordsCustom(ctx context.Context, p domain.Principal, items []CustomWrite) error {
-	return s.SetRecordsCustomBeforeCommit(ctx, p, items, nil)
-}
-
-// SetRecordsCustomBeforeCommit stages the local writes before running before.
-// A failed local admission or validation never calls before.
-func (s *Service) SetRecordsCustomBeforeCommit(ctx context.Context, p domain.Principal, items []CustomWrite, before func(context.Context) error) (err error) {
+func (s *Service) SetRecordsCustom(ctx context.Context, p domain.Principal, items []CustomWrite) (err error) {
 	if len(items) == 0 {
-		if before != nil {
-			return before(ctx)
-		}
 		return nil
 	}
 	ctx, done := s.unit(ctx)
@@ -230,13 +222,33 @@ func (s *Service) SetRecordsCustomBeforeCommit(ctx context.Context, p domain.Pri
 			return err
 		}
 	}
-	if before != nil {
-		if store, ok := s.db.(txStore); ok {
-			return store.InTx(ctx, before)
-		}
-		return before(ctx)
-	}
 	return nil
+}
+
+// SetRecordsCustomWithForwarding reserves local admission before sending a
+// mixed batch, then commits the local values privately after forwarding.
+func (s *Service) SetRecordsCustomWithForwarding(ctx context.Context, p domain.Principal, items []CustomWrite, forward func(context.Context) error) error {
+	if forward == nil {
+		return s.SetRecordsCustom(ctx, p, items)
+	}
+	if len(items) == 0 {
+		return forward(ctx)
+	}
+	store, ok := s.db.(*Durable)
+	if !ok || audit.Tx(ctx, store.db) != nil || store.unitOf(ctx) != nil {
+		return ErrTransactionOpen
+	}
+	release, err := store.reserveMixedCustomBatch(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := forward(ctx); err != nil {
+		return err
+	}
+	return store.Transact(ctx, s, func(ctx context.Context, local *Service) error {
+		return local.SetRecordsCustom(ctx, p, items)
+	})
 }
 
 // Idempotent runs fn once for an Idempotency-Key: the same caller, operation and request

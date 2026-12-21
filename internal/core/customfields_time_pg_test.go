@@ -37,6 +37,7 @@ type extTimeModule struct {
 	refuse string
 	cut    string
 	onGet  func(*http.Request)
+	onPut  func(string)
 	down   atomic.Bool
 	mu     sync.Mutex
 	puts   []string
@@ -91,6 +92,9 @@ func (m *extTimeModule) handler(t *testing.T) http.Handler {
 			m.mu.Lock()
 			m.puts = append(m.puts, id)
 			m.mu.Unlock()
+			if m.onPut != nil {
+				m.onPut(id)
+			}
 			if id == m.cut {
 				const part = `{"id":`
 				w.Header().Set("Content-Length", strconv.Itoa(len(part)+len("missing response")))
@@ -129,12 +133,33 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		return string(id)
 	}
 	one, two, refused, missing, cut := newID(), newID(), newID(), newID(), newID()
+	roomValue := func() any {
+		t.Helper()
+		g := x.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+open, nil)
+		list, _ := g.json["custom_fields"].([]any)
+		for _, v := range list {
+			if m := v.(map[string]any); m["definition_id"] == room {
+				return m["value"]
+			}
+		}
+		return nil
+	}
+	type duringModuleWrite struct {
+		value  any
+		audits int
+	}
+	seen := make(chan duringModuleWrite, 1)
 	var switchOnRead atomic.Bool
 	admin := x.adminP()
 	mod := &extTimeModule{
 		known:  map[string]bool{one: true, two: true, refused: true, cut: true},
 		refuse: refused,
 		cut:    cut,
+		onPut: func(id string) {
+			if id == refused {
+				seen <- duringModuleWrite{value: roomValue(), audits: len(x.app.Store.Audits())}
+			}
+		},
 		onGet: func(r *http.Request) {
 			if switchOnRead.Swap(false) {
 				if _, err := x.app.Modules.SwitchDomain(r.Context(), admin, modules.DomainTime, ""); err != nil {
@@ -157,17 +182,6 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	}
 	bulk := func(items ...map[string]any) resp {
 		return x.staff.do("POST", "/api/v1/custom-field-values:bulk", map[string]any{"items": items})
-	}
-	roomValue := func() any {
-		t.Helper()
-		g := x.staff.must(http.StatusOK, "GET", "/api/v1/matters/"+open, nil)
-		list, _ := g.json["custom_fields"].([]any)
-		for _, v := range list {
-			if m := v.(map[string]any); m["definition_id"] == room {
-				return m["value"]
-			}
-		}
-		return nil
 	}
 
 	// A record the module does not have is not_found before any module write.
@@ -199,8 +213,12 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 
 	// A module that refuses an item's values rejects the batch and the core's item stays
 	// unwritten (the documented ceiling: the module keeps a value it already accepted).
+	beforeRefusal := len(x.app.Store.Audits())
 	if r := bulk(item("matter", open, room, "3C"), item("time_entry", refused, phase, "z")); r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "batch_rejected") {
 		t.Fatalf("batch the module refused: %d %s", r.code, r.body)
+	}
+	if observation := <-seen; observation.value != "2B" || observation.audits != beforeRefusal {
+		t.Fatalf("module observed unpublished values or audit rows: %+v", observation)
 	}
 	if roomValue() != "2B" {
 		t.Fatalf("a refused batch wrote the core item: %v", roomValue())

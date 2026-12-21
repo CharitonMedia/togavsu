@@ -163,7 +163,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 			return nil
 		}
 	}
-	if err := a.Practice.SetRecordsCustomBeforeCommit(ctx, p, core, before); err != nil {
+	if err := a.Practice.SetRecordsCustomWithForwarding(ctx, p, core, before); err != nil {
 		return nil, err
 	}
 	return map[string]any{"updated": len(items)}, nil

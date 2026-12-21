@@ -38,9 +38,10 @@ type Durable struct {
 	ledger *audit.Postgres
 	users  func(context.Context, domain.ID) (domain.User, error)
 
-	wmu     sync.Mutex
-	seq     int64
-	pending []pendingPracticeWrite
+	wmu              sync.Mutex
+	seq              int64
+	pending          []pendingPracticeWrite
+	mixedCustomBatch bool
 	// project mirrors referenced rows into their section 5 tables (project.go).
 	project bool
 }
@@ -394,6 +395,26 @@ func (d *Durable) hasForeignPending(tx *sql.Tx) bool {
 	return false
 }
 
+// A mixed batch reserves admission against joined writes while its module
+// calls run. Ordinary practice operations use their own transactions and
+// can proceed, including module callbacks.
+func (d *Durable) reserveMixedCustomBatch(ctx context.Context) (func(), error) {
+	d.wmu.Lock()
+	defer d.wmu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if d.mixedCustomBatch || len(d.pending) != 0 {
+		return nil, pendingWriteConflict()
+	}
+	d.mixedCustomBatch = true
+	return func() {
+		d.wmu.Lock()
+		d.mixedCustomBatch = false
+		d.wmu.Unlock()
+	}, nil
+}
+
 // Begin starts a unit of work for one service mutation. Store writes made with the
 // returned context are applied to Memory and buffered; done(err) commits them all in one
 // transaction when err is nil, and otherwise discards them by reloading Memory. done
@@ -407,8 +428,11 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 		noteMutationWait()
 		d.wmu.Lock()
 	}
-	if startupErr == nil && ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(audit.Tx(ctx, d.db)) {
-		startupErr = pendingWriteConflict()
+	if startupErr == nil {
+		tx := audit.Tx(ctx, d.db)
+		if (tx != nil && d.mixedCustomBatch) || (ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)) {
+			startupErr = pendingWriteConflict()
+		}
 	}
 	u := &unit{d: d, setupErr: startupErr}
 	return context.WithValue(ctx, unitKey{}, u), func(err error) error {
@@ -696,7 +720,8 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 		}
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
-		if !canFinishWhilePending && d.hasForeignPending(audit.Tx(ctx, d.db)) {
+		tx := audit.Tx(ctx, d.db)
+		if (tx != nil && d.mixedCustomBatch) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
 			return pendingWriteConflict()
 		}
 	} else if u.setupErr != nil {

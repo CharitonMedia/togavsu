@@ -571,7 +571,7 @@ func TestCompletedPracticeWorkCanFinishDuringUnrelatedJoinedWrite(t *testing.T) 
 		if err := store.PutInvoice(ctx, invoice); err != nil {
 			return err
 		}
-		if err := svc.SetRecordsCustomBeforeCommit(ctx, admin, nil, func(context.Context) error {
+		if err := svc.SetRecordsCustomWithForwarding(ctx, admin, nil, func(context.Context) error {
 			return nil
 		}); err != nil {
 			return err
