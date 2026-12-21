@@ -245,11 +245,13 @@ func TestPasuWorkspacePreferenceCharacterLimits(t *testing.T) {
 	}
 }
 
-func TestPGPasuHistoricalMatterFiltersCannotFileNewTasks(t *testing.T) {
+func TestPGPasuHistoricalMatterFiltersCannotFileNewTasksAcrossInterfaces(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	closed, _ := d.matter("Synthetic closed task matter", "", nil)
 	archived, _ := d.matter("Synthetic archived task matter", "", nil)
-	noGo, _ := d.matter("Synthetic no-go task matter", "", nil)
+	const fixtureMailbox = "pasu-nogo@example.test"
+	const fixtureName = "Pasu Synthetic Conflict"
+	noGo, _ := d.matter(fixtureName, fixtureMailbox, nil)
 	active, _ := d.matter("Synthetic pickable matter", "", nil)
 
 	original := map[string]string{}
@@ -263,16 +265,22 @@ func TestPGPasuHistoricalMatterFiltersCannotFileNewTasks(t *testing.T) {
 	d.atty.must(http.StatusOK, "POST", "/api/v1/matters/"+archived+"/archive", nil)
 	ctx := context.Background()
 	p := domain.Principal{UserID: domain.ID(d.attyID), Roles: []domain.Role{domain.RoleAttorney}, Source: domain.SourceUI}
-	if _, err := d.app.Practice.CreateConflict(ctx, p, practice.ConflictInput{Name: "Pasu Synthetic Conflict", Reason: "Synthetic fixture", Scope: "matter"}); err != nil {
+	if _, err := d.app.Practice.CreateConflict(ctx, p, practice.ConflictInput{Name: fixtureName, Reason: "Synthetic fixture", Scope: "matter"}); err != nil {
 		t.Fatal(err)
 	}
-	run, err := d.app.Practice.RunConflictCheck(ctx, p, domain.ID(noGo), "Pasu Synthetic Conflict")
+	run, err := d.app.Practice.RunConflictCheck(ctx, p, domain.ID(noGo), fixtureName)
 	if err != nil || len(run.Hits) == 0 {
 		t.Fatalf("could not seed synthetic No-Go matter: %v", err)
 	}
-	d.atty.must(http.StatusOK, "POST", "/api/v1/conflict-checks/"+string(run.ID)+"/decisions", map[string]any{
+	decision := d.atty.must(http.StatusOK, "POST", "/api/v1/conflict-checks/"+string(run.ID)+"/decisions", map[string]any{
 		"hit_id": run.Hits[0].ID, "decision": "no_go", "reason": "Synthetic no-go",
 	})
+	noGoResult, ok := decision.json["no_go"].(map[string]any)
+	if !ok || noGoResult["success"] != true ||
+		d.atty.must(http.StatusOK, "GET", "/api/v1/matters/"+noGo, nil).json["status"] != practice.StatusConflictNoGo ||
+		len(d.smtp.to(fixtureMailbox)) != 1 {
+		t.Fatal("synthetic No-Go transition or loopback-only mail setup did not succeed")
+	}
 
 	choices := regexp.MustCompile(`(?s)<select id="pasu-new-matter" name="task_matter_id">(.*?)</select>`)
 	for _, id := range []string{closed, archived, noGo, active} {
@@ -294,6 +302,12 @@ func TestPGPasuHistoricalMatterFiltersCannotFileNewTasks(t *testing.T) {
 			t.Fatal("filtering a historical matter lost its existing task")
 		}
 		d.atty.must(http.StatusBadRequest, "POST", "/pasu/actions/create", form)
+		draft := map[string]any{"title": "Synthetic stale matter creation", "matter_id": id}
+		d.atty.must(http.StatusBadRequest, "POST", pasuTaskPath, draft)
+		refusal := mcpCall(d.atty, toolName(t, "POST", pasuTaskPath), map[string]any{"body": draft})
+		if !strings.Contains(refusal.body, `"isError":true`) || !strings.Contains(refusal.body, "matter_id") {
+			t.Fatal("MCP did not enforce the same new-task matter policy")
+		}
 		rows := items(t, d.atty.must(http.StatusOK, "GET", pasuTaskPath+"?matter_id="+id, nil))
 		if len(rows) != 1 || rows[0]["id"] != original[id] {
 			t.Fatalf("native refusal lost or added a historical task: %v", rows)

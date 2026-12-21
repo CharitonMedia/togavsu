@@ -45785,7 +45785,7 @@
       "post": {
         "operationId": "createPasuTask",
         "summary": "Create a canonical Pasu task",
-        "description": "Creates one task in an authorized matter or in the general office. An initial assignee must be an active firm staff user.",
+        "description": "Creates one task in the general office or in a readable matter available for new work. Closed, archived and Conflict No-Go matters can still be used to read existing tasks, but do not accept new tasks. An initial assignee must be an active firm staff user.",
         "tags": [
           "Pasu"
         ],

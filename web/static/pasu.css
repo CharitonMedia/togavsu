@@ -16,7 +16,12 @@
 .pasu-filter :is(input,select),.pasu-card-action :is(input,select) { max-inline-size: 100%; }
 .pasu-tabs a,.pasu-filter :is(input,select,button),.pasu-card-action :is(select,button),.pasu-new summary,.pasu-card-actions summary { min-block-size: 2.75rem; }
 .pasu-new summary,.pasu-card-actions summary { align-content: center; cursor: pointer; }
-.pasu-columns { container-type: inline-size; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .75rem; }
+/* A desktop board can be narrow too: users can resize it or move it to the side. */
+.pasu-panel,.area-pasu > section.card { container: pasu-board / inline-size; }
+.pasu-columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .75rem; }
+@container pasu-board (max-width: 36rem) {
+  .pasu-columns { grid-template-columns: minmax(0,1fr); }
+}
 .pasu-column { border-block-start: 2px solid currentColor; padding-block-start: .5rem; overflow-wrap: anywhere; }
 .pasu-column h3,.pasu-card h3,.pasu-card h4 { margin-block: .2rem .6rem; }
 .pasu-card { border: 1px solid currentColor; border-radius: .5rem; padding: .65rem; margin-block-end: .75rem; }

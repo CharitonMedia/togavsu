@@ -3,7 +3,9 @@ package core
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -16,6 +18,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 func (a *App) openPasuTasks() {
@@ -24,9 +27,29 @@ func (a *App) openPasuTasks() {
 		RequireInbox: func(ctx context.Context) error {
 			return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool)), a.Settings, pasu.KanbanInbox)
 		},
-		VerifyArtifact: a.verifyPasuArtifact,
+		RequireNewMatter: a.requireNewPasuMatter,
+		VerifyArtifact:   a.verifyPasuArtifact,
 	}
 	a.Practice.SetPasuAudit(a.PasuTasks.CanReadAudit, a.PasuTasks.CanReadArtifactAudit)
+}
+
+// requireNewPasuMatter is called after the canonical service has authorized
+// matter visibility. Lock the projected row in the creation transaction so
+// closure/archive/No-Go cannot race past the shared native picker policy.
+func (a *App) requireNewPasuMatter(ctx context.Context, id domain.ID) error {
+	var m domain.Matter
+	err := audit.Conn(ctx, a.Pool).QueryRowContext(ctx,
+		"SELECT status, archived <> 0 FROM matters WHERE id=$1 FOR SHARE", id).Scan(&m.Status, &m.Archived)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.NotFound("matter")
+	}
+	if err != nil {
+		return err
+	}
+	if !practice.PickableMatter(m) {
+		return domain.Invalid("matter_id", "Choose a matter available for new tasks.")
+	}
+	return nil
 }
 
 func (a *App) verifyPasuArtifact(ctx context.Context, p domain.Principal, matter *domain.ID, ref pasutasks.Artifact) error {

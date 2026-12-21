@@ -16,14 +16,15 @@ import (
 )
 
 type Service struct {
-	Pool           *sql.DB
-	Audit          *audit.Service
-	Access         access.Gate
-	Now            func() time.Time
-	RequireInbox   func(context.Context) error
-	VerifyArtifact VerifyArtifact
-	VerifyStage    VerifyStage
-	Notify         func(context.Context, Notice) error
+	Pool             *sql.DB
+	Audit            *audit.Service
+	Access           access.Gate
+	Now              func() time.Time
+	RequireInbox     func(context.Context) error
+	RequireNewMatter func(context.Context, domain.ID) error
+	VerifyArtifact   VerifyArtifact
+	VerifyStage      VerifyStage
+	Notify           func(context.Context, Notice) error
 }
 
 const (
@@ -443,6 +444,14 @@ func (s *Service) Create(ctx context.Context, p domain.Principal, d Draft) (Task
 	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
 		if err := s.allowMatter(ctx, p, matter); err != nil {
 			return err
+		}
+		if matter != nil {
+			if s.RequireNewMatter == nil {
+				return errors.New("pasu: new matter task policy is unavailable")
+			}
+			if err := s.RequireNewMatter(ctx, *matter); err != nil {
+				return err
+			}
 		}
 		if assignee != nil {
 			if err := s.activeStaff(ctx, "assignee_id", *assignee); err != nil {

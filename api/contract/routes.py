@@ -263,7 +263,7 @@ def _pasu_tasks(api: Contract) -> None:
                 "description": "Filter the firm board by one assignee (firm admin only).",
             }], response_schema=_page("PasuTask"), writes=False, **opts)
     api.add("post", tasks, operation_id="createPasuTask", summary="Create a canonical Pasu task",
-            description="Creates one task in an authorized matter or in the general office. An initial assignee must be an active firm staff user.",
+            description="Creates one task in the general office or in a readable matter available for new work. Closed, archived and Conflict No-Go matters can still be used to read existing tasks, but do not accept new tasks. An initial assignee must be an active firm staff user.",
             scopes=write, body="PasuTaskDraft", response="PasuTask", success="201", events=["pasu_task.created"], extra_access=event_scope, **opts)
     api.add("get", task, operation_id="getPasuTask", summary="Read a canonical Pasu task",
             description="Reads the same task used across firm, personal and matter views. Inaccessible artifact and stage references are omitted.",

@@ -28,8 +28,9 @@ Moving a card or accepting an Inbox item works with the existing task version.
 REST and MCP expose the same task filters and receipt-owned forwarding, with
 server-side role and receipt checks. Native matter pickers search beyond the
 initial page through the existing authorized lookup. Filters include readable
-historical matters; creation uses the practice pickable policy and refuses
-closed, archived, or Conflict No-Go matters.
+historical matters. Canonical creation (native, REST and MCP) uses the practice
+pickable policy and locks the current matter before refusing closed, archived,
+or Conflict No-Go records. Retained tasks remain readable.
 Admin inspection is bounded to the selected board or receipt owner's view; it
 does not switch credentials, mutate another person's layout, or allow acceptance
 as another user. Fresh assignment and handoff notices are in-app only, addressed
@@ -57,12 +58,15 @@ history is introduced by this stage.
 ## Validation
 
 Mounted fixtures are named TestPGPasuWorkspaceSwitchesAndRoles,
-TestPGPasuWorkspaceHandoffLayoutAndNotifications and
-TestPGPasuBoardContractAndFocusedNotifications. They use synthetic staff and
+TestPGPasuWorkspaceHandoffLayoutAndNotifications,
+TestPGPasuBoardContractAndFocusedNotifications and
+TestPGPasuHistoricalMatterFiltersCannotFileNewTasksAcrossInterfaces.
+They use synthetic staff and
 cover all eight combinations, native nav and route authorization, independent
 preset application, no foreign preference mutation, versioned actions, recipient
 scope and idempotent notices. The hosted UI visual QC runs
-TestPasuWorkspaceBrowser and archives desktop/mobile screenshots and pasu-qc.json;
-the touch test proves the actual pointer hit target stays above fixed navigation
-before submitting. No product checks were run on a user's machine. Exact hosted
+TestPasuWorkspaceBrowser and archives the default desktop, phone and customized
+narrow desktop main/side screenshots, plus pasu-qc.json. The touch test proves
+its pointer hits above fixed navigation, and both narrow desktop layouts verify
+usable select/button bounds, keyboard focus and no extra state change. No product checks were run on a user's machine. Exact hosted
 execution and independent review are required before readiness.

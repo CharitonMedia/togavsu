@@ -742,15 +742,6 @@ func (u *UI) createPasuForm(r *http.Request, p domain.Principal, sel pasuSelecti
 		if err := pasu.Require(ctx, a.Settings, pasu.KanbanInbox); err != nil {
 			return idemResult{}, err
 		}
-		if draft.MatterID != nil {
-			m, err := a.Practice.GetMatter(ctx, p, *draft.MatterID)
-			if err != nil {
-				return idemResult{}, err
-			}
-			if !practice.PickableMatter(m.Matter) {
-				return idemResult{}, domain.Invalid("task_matter_id", "Choose a matter available for new tasks.")
-			}
-		}
 		_, err := a.PasuTasks.Create(ctx, p, draft)
 		// The form's receipt contains no record data to disclose on replay.
 		return idemResult{Status: http.StatusSeeOther, Body: struct{}{}}, err
