@@ -90,6 +90,7 @@ type decoded struct {
 	invoiceWithheld      bool
 	accountID            string
 	clientID             string
+	reconciliationID     string
 	reconciliationSigned bool
 	trustKind            string
 	trustEntryID         string
@@ -964,7 +965,22 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "trust_flag_parts":
 		required["flag"], required["matter"] = "trust_flags", "matters"
 	case "trust_flags":
-		required["trust_entry"], required["matter"], required["client"] = "trust_ledger", "matters", "contacts"
+		required["trust_entry"] = "trust_ledger"
+		var scope string
+		_ = json.Unmarshal(fields["scope"], &scope)
+		switch scope {
+		case "account":
+			required["account"] = "trust_accounts"
+		case "client":
+			required["client"] = "contacts"
+		default:
+			required["matter"], required["client"] = "matters", "contacts"
+		}
+		for name, entity := range map[string]string{"matter": "matters", "client": "contacts", "account": "trust_accounts"} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
+		}
 		if presentDocumentRef(fields["resolved_by"]) {
 			required["resolved_by"] = "users"
 		}
@@ -1055,8 +1071,15 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			row.paymentRefWithheld = code == "withheld_required_reference"
 		}
 		row.deps = append(row.deps, deps...)
+		if row.entity == "trust_reconciliations" && name == "account" && len(deps) != 0 {
+			row.accountID = deps[0].id
+		}
 		if row.entity == "trust_reconciliation_signoffs" && len(deps) != 0 {
 			switch name {
+			case "account":
+				row.accountID = deps[0].id
+			case "reconciliation":
+				row.reconciliationID = deps[0].id
 			case "report_file":
 				row.fileID = deps[0].id
 			case "report_version":
@@ -1453,9 +1476,19 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			}
 		}
 		for _, dep := range row.deps {
-			if dep.entity == "trust_reconciliation_signoffs" {
+			switch dep.entity {
+			case "trust_reconciliations":
+				recon := knownDependency(dep.entity, dep.id, open, held)
+				if recon != nil && conflictingKnownIDs(row.accountID, recon.accountID) {
+					return true
+				}
+			case "trust_reconciliation_signoffs":
 				prior := knownDependency(dep.entity, dep.id, open, held)
-				return prior != nil && (dep.id == row.sourceID || !prior.reconciliationSigned)
+				if prior != nil && (dep.id == row.sourceID || !prior.reconciliationSigned ||
+					conflictingKnownIDs(row.accountID, prior.accountID) ||
+					conflictingKnownIDs(row.reconciliationID, prior.reconciliationID)) {
+					return true
+				}
 			}
 		}
 		return false
@@ -1565,8 +1598,12 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "a payment allocation has an invalid dependency"
 		}
 		switch allocation.holdCode {
-		case "dependency_held", "unsupported_posting":
+		case "unsupported_posting":
 			allocationHold = allocation.holdCode
+		case "dependency_held":
+			if allocationHold != "unsupported_posting" {
+				allocationHold = allocation.holdCode
+			}
 		case "withheld_required_reference":
 			if allocationHold == "" {
 				allocationHold = allocation.holdCode
@@ -1607,6 +1644,13 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		len(openAllocs) != 0 || len(heldAllocs) != 0) {
 		return "reconciliation_mismatch", "trust deposits do not pay invoices directly"
 	}
+	if row.paymentDestination == "operating" && row.invoiceID != "" {
+		invoice := knownDependency("invoices", row.invoiceID, open, held)
+		if invoice != nil && (conflictingKnownIDs(invoice.currency, row.currency) ||
+			conflictingKnownIDs(invoice.matterID, row.matterID)) {
+			return "reconciliation_mismatch", "direct invoice payment does not match the invoice"
+		}
+	}
 	if len(openAllocs) == 0 && len(heldAllocs) == 0 {
 		if row.invoiceID == "" {
 			if entry != nil && entry.trustKind == "deposit" {
@@ -1620,11 +1664,6 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "withheld_required_reference", "direct invoice reference is withheld"
 		}
 		if row.paymentDestination == "operating" && row.invoiceID != "" {
-			invoice := knownDependency("invoices", row.invoiceID, open, held)
-			if invoice != nil && (conflictingKnownIDs(invoice.currency, row.currency) ||
-				conflictingKnownIDs(invoice.matterID, row.matterID)) {
-				return "reconciliation_mismatch", "direct invoice payment does not match the invoice"
-			}
 			return "", ""
 		}
 		if row.paymentDestination == "operating" && row.invoiceID == "" && row.trustEntryID == "" &&
