@@ -2079,7 +2079,8 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 		}
 	}
 	if row.entity == "payments" && row.trustEntryID == "" && !row.trustEntryWithheld &&
-		(row.paymentStatus == "completed" || row.paymentStatus == "reversed") && isTrustPayment(row, open, held) {
+		(row.trustPlanPayment || row.paymentStatus == "completed" || row.paymentStatus == "reversed") &&
+		isTrustPayment(row, open, held) {
 		return true
 	}
 	if row.entity == "payment_refunds" && row.refundStatus == "completed" &&
@@ -2647,6 +2648,7 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	noteAllocations(ctx, openAllocs)
 	noteAllocations(ctx, heldAllocs)
 	crossMatter := spansMatters(row, open, held, openAllocs, heldAllocs)
+	trustReceipt := isTrustPayment(row, open, held)
 	var entry *decoded
 	if row.trustEntryID != "" {
 		key := recordKey("trust_ledger", row.trustEntryID)
@@ -2654,7 +2656,7 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		if entry == nil {
 			entry = held[key]
 		}
-		posted := row.paymentStatus == "completed" || row.paymentStatus == "reversed"
+		posted := row.trustPlanPayment || row.paymentStatus == "completed" || row.paymentStatus == "reversed"
 		if entry != nil && posted && row.paymentDestination == "operating" {
 			if conflictingKnownIDs(row.paymentMethod, "internal_transfer") ||
 				(entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating") {
@@ -2671,7 +2673,7 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 				return "reconciliation_mismatch", "trust transfer does not match the payment"
 			}
 		}
-		if entry != nil && posted && row.paymentDestination == "trust" &&
+		if entry != nil && posted && trustReceipt &&
 			entry.trustKind != "" && entry.trustKind != "deposit" {
 			return "reconciliation_mismatch", "trust receipt does not reference a deposit"
 		}
@@ -2685,7 +2687,6 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "trust deposit does not match the payment"
 		}
 	}
-	trustReceipt := isTrustPayment(row, open, held)
 	if trustReceipt && (row.invoiceID != "" || row.invoiceWithheld ||
 		len(openAllocs) != 0 || len(heldAllocs) != 0) {
 		return "reconciliation_mismatch", "trust deposits do not pay invoices directly"

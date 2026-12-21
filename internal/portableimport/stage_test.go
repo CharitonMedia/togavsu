@@ -2716,6 +2716,33 @@ func TestTrustPlanAndRefundRequireSeparateLedgerReferences(t *testing.T) {
 	}
 }
 
+func TestPaidTrustInstallmentValidatesLedgerEvidenceInArchive(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic Contact"}`),
+		"matters":  jsonl(`{"id":"m1","title":"Synthetic matter","client":{"entity":"contacts","id":"c1"}}`),
+		"users":    jsonl(`{"id":"u1"}`),
+		"trust_ledger": jsonl(
+			`{"id":"withdrawal","kind":"withdrawal","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"u1"},"effective_date":"2026-01-01","amount":{"currency":"USD","minor_units":"-100"}}`,
+		),
+		"payment_plans": jsonl(`{"id":"plan","destination":"trust","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
+		"payment_plan_occurrences": jsonl(
+			`{"id":"occ-missing","status":"paid","plan":{"entity":"payment_plans","id":"plan"},"payment":{"entity":"payments","id":"missing-ledger"}}`,
+			`{"id":"occ-withheld","status":"paid","plan":{"entity":"payment_plans","id":"plan"},"payment":{"entity":"payments","id":"withheld-ledger"}}`,
+			`{"id":"occ-wrong","status":"paid","plan":{"entity":"payment_plans","id":"plan"},"payment":{"entity":"payments","id":"wrong-ledger"}}`,
+		),
+		"payments": jsonl(
+			`{"id":"missing-ledger","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"withheld-ledger","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"wrong-ledger","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"withdrawal"}}`,
+		),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "payments", "missing-ledger") ||
+		hasFinding(preview, "missing_dependency", "payments", "withheld-ledger") ||
+		!hasFinding(preview, "reconciliation_mismatch", "payments", "wrong-ledger") {
+		t.Fatalf("unexpected trust installment checks: %+v", preview.Findings)
+	}
+}
+
 func TestFileLinksRequireMatchingKnownMatters(t *testing.T) {
 	link := &decoded{entity: "file_links", deps: []depRef{{"files", "a"}, {"files", "b"}}}
 	held := map[string]*decoded{
