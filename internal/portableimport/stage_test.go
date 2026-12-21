@@ -2855,6 +2855,18 @@ func TestPostedCashPaymentWithTrustAccountRequiresDeposit(t *testing.T) {
 	if absentRequiredRecord(payment, nil, nil) {
 		t.Fatal("an explicitly withheld deposit reference is allowed")
 	}
+	payment.accountID = ""
+	payment.trustAccountWithheld = true
+	payment.trustEntryWithheld = false
+	if !absentRequiredRecord(payment, nil, nil) {
+		t.Fatal("withholding a trust account does not waive the separate deposit reference")
+	}
+	payment.trustAccountWithheld = false
+	payment.trustEntryID = "withdrawal"
+	held := map[string]*decoded{recordKey("trust_ledger", "withdrawal"): {trustKind: "withdrawal"}}
+	if code, _ := paymentReason(context.Background(), payment, nil, held, paymentAllocations{}); code != "reconciliation_mismatch" {
+		t.Fatal("a cash receipt cannot reference a withdrawal")
+	}
 }
 
 func TestFlatFeeApplicationsCannotReuseTransfer(t *testing.T) {
@@ -2867,6 +2879,24 @@ func TestFlatFeeApplicationsCannotReuseTransfer(t *testing.T) {
 	}
 	if payment.duplicateBillingTrustEntry {
 		t.Fatal("a billing payment and flat-fee application can reference the same transfer")
+	}
+}
+
+func TestReopenUsesAccountFromOriginalSignoffReconciliation(t *testing.T) {
+	reopen := &decoded{entity: "trust_reconciliation_signoffs", accountID: "B", nextReconciliationID: "next",
+		deps: []depRef{{"trust_reconciliation_signoffs", "signoff"}, {"trust_reconciliations", "next"}}}
+	original := &decoded{accountID: "A"}
+	held := map[string]*decoded{
+		recordKey("trust_reconciliations", "original"):        original,
+		recordKey("trust_reconciliations", "next"):            {accountID: "B"},
+		recordKey("trust_reconciliation_signoffs", "signoff"): {reconciliationSigned: true, reconciliationID: "original"},
+	}
+	if !invalidRequiredRelationship(reopen, nil, held) {
+		t.Fatal("a reopen cannot change the account from the original signoff")
+	}
+	original.accountID = "B"
+	if invalidRequiredRelationship(reopen, nil, held) {
+		t.Fatal("a reopen on the original account must be accepted")
 	}
 }
 

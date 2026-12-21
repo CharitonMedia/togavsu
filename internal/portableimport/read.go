@@ -115,6 +115,7 @@ type decoded struct {
 	reversalEntryID            string
 	trustReversalOf            string
 	trustEntryWithheld         bool
+	trustAccountWithheld       bool
 	invoiceStatus              string
 	planDestination            string
 	planProcessor              string
@@ -1781,6 +1782,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			}
 		}
 		if row.entity == "payments" {
+			if (name == "account" || name == "trust_account") && code == "withheld_required_reference" {
+				row.trustAccountWithheld = true
+			}
 			if name == "trust_entry" {
 				row.trustEntryWithheld = code == "withheld_required_reference"
 			}
@@ -2084,7 +2088,7 @@ func isTrustPayment(row *decoded, open, held map[string]*decoded) bool {
 	if entry != nil && entry.trustKind == "deposit" {
 		return true
 	}
-	if row.accountID != "" && row.paymentMethod != "internal_transfer" &&
+	if (row.accountID != "" || row.trustAccountWithheld) && row.paymentMethod != "internal_transfer" &&
 		(entry == nil || (entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating")) {
 		return true
 	}
@@ -2566,11 +2570,17 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			if linked == nil {
 				continue
 			}
-			if conflictingKnownIDs(account, linked.accountID) {
+			linkedAccount := linked.accountID
+			if dep.entity == "trust_reconciliation_signoffs" && linkedAccount == "" {
+				if original := knownDependency("trust_reconciliations", linked.reconciliationID, open, held); original != nil {
+					linkedAccount = original.accountID
+				}
+			}
+			if conflictingKnownIDs(account, linkedAccount) {
 				return true
 			}
 			if account == "" {
-				account = linked.accountID
+				account = linkedAccount
 			}
 			if dep.entity == "trust_reconciliation_signoffs" && (dep.id == row.sourceID || !linked.reconciliationSigned ||
 				conflictingKnownIDs(row.reconciliationID, linked.reconciliationID) ||
@@ -2709,11 +2719,18 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 				return "reconciliation_mismatch", "an operating payment can reference only its trust transfer"
 			}
 		}
+		if entry != nil && posted {
+			transfer := entry.trustKind == "transfer" || entry.trustKind == "transfer_to_operating"
+			if entry.trustKind != "" && entry.trustKind != "deposit" && !transfer {
+				return "reconciliation_mismatch", "payment does not reference a trust deposit or transfer"
+			}
+			if (transfer && conflictingKnownIDs(row.paymentMethod, "internal_transfer")) ||
+				(row.paymentMethod == "internal_transfer" && entry.trustKind == "deposit") {
+				return "reconciliation_mismatch", "payment method does not match the trust ledger entry"
+			}
+		}
 		if entry != nil && posted && (row.paymentMethod == "internal_transfer" ||
 			entry.trustKind == "transfer" || entry.trustKind == "transfer_to_operating") {
-			if entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating" {
-				return "reconciliation_mismatch", "internal transfer does not reference a trust transfer"
-			}
 			if conflictingKnownIDs(entry.currency, row.currency) ||
 				(entry.amount != "" && row.amount != "" && !oppositeMinorUnits(entry.amount, row.amount)) {
 				return "reconciliation_mismatch", "trust transfer does not match the payment"
