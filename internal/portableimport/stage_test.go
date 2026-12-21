@@ -1856,6 +1856,7 @@ func TestTimerAndOperatingPaymentIntegrity(t *testing.T) {
 		"timers": jsonl(
 			`{"id":"timer-missing","user":{"entity":"users","id":"missing"}}`,
 			`{"id":"timer-resolved","user":{"entity":"users","id":"user-1"},"matter":null}`,
+			`{"id":"timer-stopped","stopped_at":"2026-01-01T01:00:00Z","user":{"entity":"users","id":"user-1"},"matter":null}`,
 		),
 		"invoices": jsonl(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":"USD"}`),
 		"payments": jsonl(
@@ -1875,6 +1876,7 @@ func TestTimerAndOperatingPaymentIntegrity(t *testing.T) {
 	}}))
 	if !hasFinding(preview, "missing_dependency", "timers", "timer-missing") ||
 		hasFinding(preview, "missing_dependency", "timers", "timer-resolved") ||
+		!hasFinding(preview, "missing_dependency", "timers", "timer-stopped") ||
 		!hasFinding(preview, "missing_dependency", "payments", "trust-missing-ledger") ||
 		hasFinding(preview, "missing_dependency", "payments", "trust-withheld-ledger") ||
 		hasFinding(preview, "missing_dependency", "payments", "contact-only") ||
@@ -2206,6 +2208,7 @@ func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
 		"payments": jsonl(
 			`{"id":"plan-payment","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"payment_plan":{"entity":"payment_plans","id":"plan"},"amount":{"minor_units":"100","currency":"USD"}}`,
 			`{"id":"trust-payment","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"replenishment_request":{"entity":"trust_replenishment_requests","id":"request"},"amount":{"minor_units":"100","currency":"USD"}}`,
+			`{"id":"operating-replenishment","status":"pending","destination":"operating","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c1"},"replenishment_request":{"entity":"trust_replenishment_requests","id":"request"},"amount":{"minor_units":"100","currency":"USD"}}`,
 		),
 	}
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
@@ -2217,6 +2220,7 @@ func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
 		{"missing_dependency", "doc_tender_results", "unknown-category"},
 		{"invalid_dependency", "payments", "plan-payment"},
 		{"invalid_dependency", "payments", "trust-payment"},
+		{"invalid_dependency", "payments", "operating-replenishment"},
 	} {
 		if !hasFinding(preview, want.code, want.entity, want.id) {
 			t.Fatalf("missing finding %+v: %+v", want, preview.Findings)
@@ -2424,6 +2428,7 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 			`{"id":"operating-plan","destination":"operating","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"trust-plan","destination":"trust","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"charged-plan","destination":"trust","status":"active","processor":"lawpay","down_payment_cents":"1000","down_payment":null,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"charged-default-processor","destination":"trust","status":"active","down_payment_cents":"1000","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"setup-failed","destination":"operating","status":"setup_failed","processor":"lawpay","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"module-setup-failed","destination":"trust","status":"setup_failed","processor":"test-processor","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 		),
@@ -2431,6 +2436,7 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
 	if !hasFinding(preview, "missing_dependency", "payment_plans", "operating-plan") ||
 		!hasFinding(preview, "missing_dependency", "payment_plans", "charged-plan") ||
+		!hasFinding(preview, "missing_dependency", "payment_plans", "charged-default-processor") ||
 		!hasFinding(preview, "missing_dependency", "payment_plans", "module-setup-failed") ||
 		hasFinding(preview, "missing_dependency", "payment_plans", "trust-plan") {
 		t.Fatalf("incorrect plan invoice link requirements: %+v", preview.Findings)

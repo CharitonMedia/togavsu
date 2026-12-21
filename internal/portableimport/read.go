@@ -1037,7 +1037,13 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "timers":
 		required["user"] = "users"
-		if presentDocumentRef(fields["matter"]) {
+		stopped := false
+		switch string(bytes.TrimSpace(fields["stopped_at"])) {
+		case "", "null", "0", `"0"`, `""`:
+		default:
+			stopped = true
+		}
+		if stopped || presentDocumentRef(fields["matter"]) {
 			required["matter"] = "matters"
 		}
 		if presentDocumentRef(fields["time_entry"]) {
@@ -1081,6 +1087,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if presentDocumentRef(fields["matter"]) || row.paymentDestination != "operating" ||
 			row.paymentMethod == "internal_transfer" || required["invoice"] != "" || required["payment_plan"] != "" ||
+			required["replenishment_request"] != "" ||
 			presentDocumentRef(fields["trust_entry"]) {
 			required["matter"] = "matters"
 		}
@@ -1188,9 +1195,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "payment_plans":
 		_ = json.Unmarshal(fields["destination"], &row.planDestination)
 		required["matter"], required["payer_contact"] = "matters", "contacts"
-		var status, processor string
+		var status string
 		_ = json.Unmarshal(fields["status"], &status)
-		_ = json.Unmarshal(fields["processor"], &processor)
 		var positiveDownPayment bool
 		if raw := bytes.TrimSpace(fields["down_payment_cents"]); presentDocumentRef(raw) {
 			minorUnits := string(raw)
@@ -1208,7 +1214,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		chargedDownPayment := false
 		switch status {
 		case "active", "past_due", "completed", "cancelled", "setup_failed":
-			chargedDownPayment = processor != "" && positiveDownPayment
+			chargedDownPayment = positiveDownPayment
 		}
 		if chargedDownPayment || presentDocumentRef(fields["down_payment"]) {
 			required["down_payment"] = "payments"
@@ -1903,6 +1909,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		for _, dep := range row.deps {
 			switch dep.entity {
 			case "payment_plans", "trust_replenishment_requests":
+				if dep.entity == "trust_replenishment_requests" && conflictingKnownIDs(row.paymentDestination, "trust") {
+					return true
+				}
 				target := knownDependency(dep.entity, dep.id, open, held)
 				if target != nil && (conflictingKnownIDs(row.matterID, target.matterID) ||
 					conflictingKnownIDs(row.clientID, target.clientID) ||
