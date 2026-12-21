@@ -1043,7 +1043,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440, 2451}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {

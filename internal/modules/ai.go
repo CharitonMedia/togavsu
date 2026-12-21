@@ -303,7 +303,11 @@ func (s *Service) AICalls(ctx context.Context, p domain.Principal, q AICallQuery
 	readable := map[string]bool{}
 	for {
 		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, task, provider, model, prompt_tokens, completion_tokens, cost_cents, fell_back,
-fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''), COALESCE(matter_id, ''), failed FROM core.ai_call_log
+fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''), COALESCE(matter_id, ''), COALESCE((
+	SELECT TRUE FROM core.audit_log AS outcome
+	WHERE outcome.entity = 'ai_call' AND outcome.entity_id = calls.id AND outcome.field = 'outcome' AND outcome.new_value = 'failed'
+	LIMIT 1
+), FALSE) FROM core.ai_call_log AS calls
 WHERE (CAST($1 AS text) = '' OR module_id = $1) AND (CAST($2 AS text) = '' OR task = $2) AND (CAST($3 AS text) = '' OR provider = $3)
 AND (CAST($4 AS text) = '' OR matter_id = $4)
 AND (CAST($5 AS bigint) = 0 OR created_at >= CAST($5 AS bigint)) AND (CAST($6 AS bigint) = 0 OR created_at < CAST($6 AS bigint))

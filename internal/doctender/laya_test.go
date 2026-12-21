@@ -208,6 +208,8 @@ func TestCategoryHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	}
 }
 
+const failedDecisionOutcome = " AND EXISTS (SELECT 1 FROM audit_log AS a WHERE a.entity = 'ai_call' AND a.entity_id = ai_call_log.id AND a.field = 'outcome' AND a.new_value = 'failed')"
+
 func TestPGCategoryServiceDiagnosticsStayOutOfMarkdown(t *testing.T) {
 	const diagnostic = "synthetic-service-only-diagnostic"
 	for _, tc := range []struct {
@@ -244,7 +246,7 @@ func TestPGCategoryServiceDiagnosticsStayOutOfMarkdown(t *testing.T) {
 			if !strings.Contains(md, tc.check) || strings.Contains(md, diagnostic) {
 				t.Fatalf("expected a sanitized category check %q in the Markdown copy", tc.check)
 			}
-			if n := e.aiCalls("provider = ? AND model = ? AND task = ? AND file_id = ? AND failed", "laya", "laya", TaskCategorizing, string(f.ID)); n != 1 {
+			if n := e.aiCalls("provider = ? AND model = ? AND task = ? AND file_id = ?"+failedDecisionOutcome, "laya", "laya", TaskCategorizing, string(f.ID)); n != 1 {
 				t.Fatalf("expected one sanitized decision-service call in the AI log, got %d", n)
 			}
 			if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", ProviderOpenAI, TaskCategorizing, string(f.ID)); n != 1 {
@@ -549,7 +551,7 @@ func TestCategoryModelStalls(t *testing.T) {
 	default:
 		t.Fatal("the stalled service did not receive the synthetic document")
 	}
-	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ? AND failed", "laya", TaskCategorizing, string(f.ID)); n != 1 {
+	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?"+failedDecisionOutcome, "laya", TaskCategorizing, string(f.ID)); n != 1 {
 		t.Fatalf("expected one log entry for the stalled service, got %d", n)
 	}
 	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", ProviderOpenAI, TaskCategorizing, string(f.ID)); n != 1 {

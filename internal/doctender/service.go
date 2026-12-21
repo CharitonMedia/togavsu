@@ -353,10 +353,29 @@ func (s *Service) logCall(ctx context.Context, task string, resp Response, fallb
 	}
 	cost := prices.costCents(resp.Model, resp.PromptTokens, resp.CompletionTokens)
 	userID, moduleID := aiLogActor(ctx)
-	_, err = s.d.Pool.ExecContext(ctx, db.Rebind(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
-cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id, failed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
-		id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
-		cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID), resp.Failed)
+	write := func(ctx context.Context, q audit.Querier) error {
+		_, err := q.ExecContext(ctx, db.Rebind(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
+cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
+			id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
+			cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID))
+		return err
+	}
+	if resp.Failed {
+		// A failure needs a separate append-only outcome: the existing AI
+		// call row has no result field. Commit both records together and do
+		// not change the sealed ledger schema used by existing backups.
+		err = s.tx(ctx, func(ctx context.Context) error {
+			if err := write(ctx, s.q(ctx)); err != nil {
+				return err
+			}
+			_, err := s.d.Audit.Record(ctx, s.d.System, audit.Change{
+				Entity: "ai_call", EntityID: id, Field: "outcome", New: "failed",
+			})
+			return err
+		})
+	} else {
+		err = write(ctx, s.d.Pool)
+	}
 	if err != nil {
 		return err
 	}
