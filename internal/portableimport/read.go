@@ -1459,12 +1459,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 		var partial bool
 		if raw, supplied := fields["partial"]; !supplied || json.Unmarshal(raw, &partial) == nil {
 			row.partial = partial
-			if !partial {
-				var amount money
-				if _, err := decodeStrict(fields["amount"], &amount); err == nil {
-					row.amount, row.currency, _ = canonicalMoney(amount)
-				}
-			}
+		}
+		// A disclosed partial amount is held out of the projection, but it
+		// still establishes evidence for linked installments and ledger rows.
+		var suppliedAmount money
+		if _, err := decodeStrict(fields["amount"], &suppliedAmount); err == nil {
+			row.amount, row.currency, _ = canonicalMoney(suppliedAmount)
 		}
 		if row.currency != "" && row.paymentDestination == "operating" {
 			var amount money
@@ -2564,7 +2564,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				return true
 			}
 		}
-		return conflictingKnownIDs(original.accountID, row.accountID) ||
+		return (trustTransferEntry(original) && row.amount != "" && original.amount != "" && !oppositeMinorUnits(row.amount, original.amount)) ||
+			conflictingKnownIDs(original.accountID, row.accountID) ||
 			conflictingKnownIDs(original.matterID, row.matterID) ||
 			conflictingKnownIDs(original.clientID, row.clientID) ||
 			conflictingKnownIDs(original.currency, row.currency) ||
@@ -3330,6 +3331,7 @@ func decodePayment(line []byte) (*decoded, error) {
 	body.paymentMatterWithheld = code == "withheld_required_reference"
 	body.clientID = contact.ID
 	if row.Partial && row.Amount != nil {
+		body.amount, body.currency, _ = canonicalMoney(*row.Amount)
 		body.holdCode = "partial_payment_discloses_total"
 		body.holdMessage = "partial payment includes an amount and that amount was not staged"
 		return body, nil

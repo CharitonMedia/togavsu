@@ -2767,10 +2767,18 @@ func TestInferredTrustTransferAndDepositInvoiceRules(t *testing.T) {
 	if !absentRequiredRecord(inferred, open, nil) {
 		t.Fatal("withholding the invoice does not waive transfer ledger evidence")
 	}
-	open[recordKey("trust_ledger", "reversal")] = &decoded{trustReversal: true, trustReversalOf: "transfer"}
+	open[recordKey("trust_ledger", "reversal")] = &decoded{trustReversal: true, trustReversalOf: "transfer", amount: "100"}
 	reversed := &decoded{entity: "payments", paymentStatus: "reversed", paymentDestination: "operating", reversalEntryID: "reversal", trustEntryWithheld: true, partial: true}
 	if !absentRequiredRecord(reversed, open, nil) {
 		t.Fatal("reversed transfer accepted without an invoice when the reversal identified its original entry")
+	}
+	reversed.invoiceID, reversed.amount = "invoice", "50"
+	if !invalidRequiredRelationship(reversed, open, nil) {
+		t.Fatal("withholding the transfer reference hid a payment amount inconsistent with the original transfer")
+	}
+	reversed.amount = "100"
+	if invalidRequiredRelationship(reversed, open, nil) {
+		t.Fatal("the matching payment amount was rejected")
 	}
 	receipt := &decoded{entity: "payments", paymentStatus: "completed", trustEntryID: "deposit", invoiceID: "invoice", matterID: "matter", amount: "100", currency: "USD"}
 	if code, _ := paymentReason(context.Background(), receipt, open, nil, paymentAllocations{}); code != "reconciliation_mismatch" {
