@@ -25,15 +25,16 @@ import (
 )
 
 const (
-	pasuPath      = "/pasu"
-	pasuLayoutID  = "pasu"
-	pasuMy        = "my"
-	pasuFirm      = "firm"
-	pasuInbox     = "inbox"
-	pasuBots      = "bots"
-	pasuChat      = "chat"
-	pasuMyPanel   = "my-board"
-	pasuFirmPanel = "firm-board"
+	pasuPath                = "/pasu"
+	pasuLayoutID            = "pasu"
+	pasuMy                  = "my"
+	pasuFirm                = "firm"
+	pasuInbox               = "inbox"
+	pasuBots                = "bots"
+	pasuChat                = "chat"
+	pasuMyPanel             = "my-board"
+	pasuFirmPanel           = "firm-board"
+	pasuSingleAssigneeField = 1
 )
 
 var pasuPageTemplate = template.Must(template.ParseFS(web.Pasu, "templates/pasu/page.html"))
@@ -772,7 +773,7 @@ func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelectio
 			_, err = svc.Update(ctx, p, task, pasutasks.Edit{Version: version, State: &state})
 			return "Task state saved.", err
 		case "assign":
-			if len(f["assignee_id"]) != 1 {
+			if len(f["assignee_id"]) != pasuSingleAssigneeField {
 				return "", domain.Invalid("assignee_id", "Choose an assignment or leave the current selection.")
 			}
 			_, err = svc.Assign(ctx, p, task, version, optionalPasuID(f.Get("assignee_id")))
