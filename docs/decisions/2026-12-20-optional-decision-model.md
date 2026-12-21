@@ -1,11 +1,11 @@
 # Optional decision model (Patrick, 2026-12-20)
 
-Laya is optional. The administrator chooses the categorizing model using the existing AI tab and task overrides, including approved local or remote providers. The optional internal decision endpoint is off by default. Preserve explicit firm settings, category rules, confidence checks, human locks, fallback, AI logging and review queue. No new provider or cross-firm service is introduced.
+New installations do not configure a category service or start Laya. After deterministic rules, Doc Tender uses the model selected under Administrative > AI > Categorizing model (or its task override) through the existing local and remote inference providers.
 
-This draft implements the settings/default and Compose opt-in. Before marking ready:
-- Align release requirements REL-01 and all release, installer, verify, signature, and local rehearsal scripts with an optional service whose release artifact contains no trained weights. The existing binary-distribution hold in PR #353 stays in place until independently cleared; do not release.
-- Decide whether to retain a signed empty-runtime Laya image or remove it from standard release assets; verify upgrades, install signatures, and opt-in local training/documentation, including no accidental legacy-weight fetch or copy.
-- Test clean default install without Laya, admin custom local/remote model choice via existing route, explicit Laya/compatible service opt-in, confidence fallback, custom categories, existing saved settings, and admin-only mutation across UI/API/MCP. Keep test data synthetic.
-- Update the API contract, PRD, release acceptance and help together; run normal CI and independent checkpoint. No merging before #353 is complete and this PR is ready.
+An administrator can opt into Laya or a compatible internal service by setting the Category model address. Doc Tender keeps confidence checks, deterministic rules, human locks, AI logging and review queue behavior. An unavailable service or an uncertain answer leaves the existing categorizing fallback in place.
 
-The default route is intentionally the existing categorizing-model path; this is not a second inference framework. Training files must remain within the firm's authorized data boundary.
+A core upgrade keeps explicitly saved settings. Previously configured firms that used the old implicit Laya address retain that address. The setting remains editable and resetting it now opts out. Before replacing an older Compose deployment, follow the installer instructions if the firm wants to keep using Laya.
+
+The signed Laya image contains the runtime only. It does not fetch or copy trained weights, and neither model files nor training data go in the install ZIP. An opt-in firm provides an authorized model via a local mount. Both optional profiles stay out of the default service graph. The release still records and verifies the runtime image digest.
+
+This decision supersedes only the Laya distribution clause of the Dec 8 decision. The binary-distribution hold from PR #353 and independent module licenses are unchanged. Acceptance here does not authorize a binary release.

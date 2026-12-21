@@ -33,16 +33,18 @@ notes = next(line for line in core_workflow.splitlines() if 'alpha-notice.md' in
 assert 'unsigned' not in notes and 'togavsu-install-$TAG.zip' in notes, notes
 assert 'module packages are signed with the Togavsu release key' not in notes and 'every module package is signed with the Chariton Media module key (deploy/release/module-key.pub)' in notes and 'images are signed with the Togavsu release key (deploy/release/cosign.pub)' in notes, notes
 assert '/blob/$TAG/docs/release/INSTALL.md' in notes, notes
-assert 'core, supervisor and Laya category model (togavsu-laya) images are signed' in notes, notes
+assert 'core, supervisor and optional Laya runtime (togavsu-laya) images are signed' in notes, notes
 print("core publish: skill and install zip packaged from the tag and uploaded with digests/compose; notes name the zip")
-# REL-01: the Laya model files are fetched and checked before ghcr.io login and before any build or push.
-fetch_command = 'run: bash scripts/release/fetch-laya-model.sh deploy/laya'
-publish_job = core_workflow[core_workflow.index("  publish:\n"):core_workflow.index("  attach-signature:\n")]
-assert publish_job.count(fetch_command) == 1, "publish must fetch the Laya model once"
-assert (publish_job.index("      - name: Refuse to replace recorded digests\n") < publish_job.index(fetch_command)
-        < publish_job.index("      - name: Log in to ghcr.io\n") < publish_job.index("      - name: Build and push\n"))
-assert "LAYA_MODEL_SHA256" not in core_workflow, "the release uses the committed deploy/release/laya-model.sha256"
-print("core publish: Laya model fetched and checked against the committed hashes before login, build or push")
+
+# REL-01: no legacy model fetch and no trained files from this worktree in the runtime build.
+assert "fetch-laya-model" not in core_workflow and "laya-model-v4" not in core_workflow
+dockerfile = (root / "deploy/laya/Dockerfile").read_text()
+dockerignore = (root / "deploy/laya/.dockerignore").read_text()
+assert [line for line in dockerignore.splitlines() if line and not line.startswith("#")] == [
+    "*", "!server.py", "!train.py", "!question.json"]
+assert [line for line in dockerfile.splitlines() if line.startswith(("COPY ", "ADD "))] == [
+    "COPY server.py train.py question.json /opt/laya/"]
+print("core publish: no Laya model fetch; runtime build only copies the three source files")
 index_job = core_workflow[core_workflow.index("  publish-index:\n"):]
 guard = 'if [ "$REF" != "refs/tags/$TAG" ]; then'
 assert guard in index_job and "REF: ${{ github.ref }}" in index_job

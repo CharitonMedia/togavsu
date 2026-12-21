@@ -134,5 +134,6 @@ assert not missing, missing
 assert {'togavsu/compose.yaml', 'togavsu/deploy/release/cosign.pub', 'togavsu/deploy/release/module-key.pub',
         'togavsu/deploy/trust/trust-local-certificate.ps1', 'togavsu/deploy/trust/trust-local-certificate.sh'} <= names
 assert not any('/controller/' in n or n.endswith('Dockerfile') for n in names), names
+assert not any('/laya/' in n or '/laya-models/' in n or n.endswith('.safetensors') for n in names), names
 PY
 echo "PASS package-install: this repository's release compose has every mounted deploy file and both trust scripts in the zip"

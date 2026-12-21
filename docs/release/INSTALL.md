@@ -152,10 +152,10 @@ Run these in the install folder. Start nothing until all three checks pass.
 
    ```sh
    docker compose pull
-   docker compose config --images
+   docker compose --profile laya --profile laya-train config --images
    ```
 
-2. Find the lines that start with `ghcr.io/charitonmedia/togavsu-core`, `ghcr.io/charitonmedia/togavsu-supervisor` and `ghcr.io/charitonmedia/togavsu-laya` (Doc Tender's category model). Each one reads `<name>:<tag>@sha256:<digest>`, with a 64-character digest. The core line shows twice, once for `migrate`, and the Laya line twice, once for `laya-train`; each pair is the same. If any line has no `@sha256:`, stop. That `compose.yaml` doesn't pin the signed images.
+2. Find the lines that start with `ghcr.io/charitonmedia/togavsu-core`, `ghcr.io/charitonmedia/togavsu-supervisor` and `ghcr.io/charitonmedia/togavsu-laya` (the optional category runtime). Each one reads `<name>:<tag>@sha256:<digest>`, with a 64-character digest. The core line shows twice, once for `migrate`, and the Laya line twice, once for `laya-train`; each pair is the same. If any line has no `@sha256:`, stop. That `compose.yaml` doesn't pin the signed images.
 3. Check each image by its digest. Put the digest from that image's line in place of `<digest>`:
 
    ```sh
@@ -164,9 +164,27 @@ Run these in the install folder. Start nothing until all three checks pass.
    cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-laya@sha256:<digest>
    ```
 
+The profiles in `config` only list the optional runtime. The ordinary `pull` and `up` don't pull or start Laya on a new install.
+
 Don't check by tag (`togavsu-core:<tag>`). A tag can move on the registry; Compose starts the digest written in `compose.yaml`.
 
 `--insecure-ignore-tlog=true` skips only a lookup in Sigstore's public log, which doesn't hold Togavsu's signatures. Cosign still checks each signature against the release key. If cosign isn't installed, step 4 of the setup skill (`skills/togavsu-setup/SKILL.md`) runs it in Docker.
+
+### Enable the optional Laya runtime
+
+The signed runtime has no trained model files. If your firm already uses Laya, a core-only update keeps its address and old Compose deployment. Before replacing those Compose files, keep a copy and make sure you have a model your firm is authorized to use. The new runtime cannot use weights baked into an old image.
+
+1. Put the authorized model in `laya-models/firm-model/` under your install folder. Keep the model's directory structure intact, including `model.safetensors`, `encoder/` and `tokenizer/`. Do not put client documents or training files in that model folder. Make the files readable by the runtime's container user (UID 65532).
+2. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/firm-model` in your existing `.env` file without changing the other settings.
+3. Verify the pinned Laya image digest as shown above. Run `docker compose --profile laya pull laya` and `docker compose --profile laya up -d --pull never laya` from the install folder.
+4. Check that the runtime loaded the model. The container being up isn't enough:
+
+   ```sh
+   docker compose --profile laya exec -T laya python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health').read().decode())"
+   ```
+
+   Look for `"ok": true` and the name of your model. If the check fails, leave the address unset for a new install or restore your previous working runtime.
+5. In **Administrative > Doc Tender**, set **Category model address** to `http://laya:8000`. Set **Categorizing model** under **Administrative > AI** for files the optional runtime can't classify. Clear the address to use the selected AI model for all categories not decided by a rule.
 
 ### Module network limits on existing installs
 

@@ -209,9 +209,11 @@ services:
     restart: unless-stopped
 
   # Doc Tender's category model (PRD 8.21). Answers which filing category a document
-  # belongs to. It runs on the processor; deploy/laya/compose.gpu.yaml puts it on an
+  # belongs to. Off by default and ships without model files. For an opted-in
+  # installation, mount only an authorized model folder. Runs on the processor;
+  # deploy/laya/compose.gpu.yaml puts a source build on an
   # NVIDIA graphics card. Internal network only. Doc Tender asks the language model
-  # instead whenever this service is down or unsure. A retrained model is a folder in
+  # instead whenever this service is down or unsure. Each model is a folder in
   # ./laya-models, chosen with TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/<folder>
   # (help topic doc-tender-category-model).
   laya:

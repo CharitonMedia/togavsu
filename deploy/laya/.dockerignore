@@ -1,2 +1,5 @@
-model.new/
-stage-model.sh
+# Only runtime sources enter the build context, never trained models or training data.
+*
+!server.py
+!train.py
+!question.json

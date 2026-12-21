@@ -1,6 +1,4 @@
-# Togavsu category model service (Doc Tender). Build with the model staged first:
-#   sh deploy/laya/stage-model.sh <model folder>
-#   docker build -f deploy/laya/Dockerfile -t togavsu-laya:local deploy/laya
+# Optional Doc Tender category runtime. Supply an authorized model at runtime via a bind mount.
 # The default build runs on the processor. For an NVIDIA graphics card, build with
 #   --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu124
 # (compose.gpu.yaml does this) and LAYA_DEVICE=auto uses the card when it is there.
@@ -14,11 +12,7 @@ RUN useradd --uid 65532 --no-create-home --shell /usr/sbin/nologin laya \
  && mkdir -p /opt/laya/model /var/lib/togavsu-laya \
  && chown 65532:65532 /var/lib/togavsu-laya
 
-# model.sha256 is written by stage-model.sh; when it is there the build checks every
-# staged file against it, so a damaged or swapped weight file stops the build.
-COPY server.py train.py question.json model.sha256* /opt/laya/
-COPY model/ /opt/laya/model/
-RUN if [ -f /opt/laya/model.sha256 ]; then cd /opt/laya/model && sha256sum -c --quiet /opt/laya/model.sha256; fi
+COPY server.py train.py question.json /opt/laya/
 
 ENV LAYA_MODEL_DIR=/opt/laya/model \
     LAYA_DEVICE=auto \
