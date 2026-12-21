@@ -433,8 +433,10 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		withException := mapsClone(streams)
 		withException["files"] += jsonl(`{"id":"other-file","name":"other.txt","matter":{"entity":"matters","id":"matter-1"}}`)
 		withException["doc_tender_exceptions"] = jsonl(`{"id":"exception","file":{"entity":"files","id":"other-file"},"file_version":{"entity":"file_versions","id":"ver-1"}}`)
+		withException["doc_tender_results"] = jsonl(`{"id":"result","file":{"entity":"files","id":"other-file"},"file_version":{"entity":"file_versions","id":"ver-1"}}`)
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: withException, extra: map[string]string{path: documentBody}}))
-		if !hasFinding(preview, "invalid_dependency", "doc_tender_exceptions", "exception") {
+		if !hasFinding(preview, "invalid_dependency", "doc_tender_exceptions", "exception") ||
+			!hasFinding(preview, "invalid_dependency", "doc_tender_results", "result") {
 			t.Fatalf("exception linked to another file's version: %+v", preview.Findings)
 		}
 	})
@@ -2085,6 +2087,8 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 			`{"id":"reversal-wrong-amount","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"50"}}`,
 			`{"id":"transfer-wrong-reversal","status":"reversed","method":"internal_transfer","destination":"operating","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"invoice":{"entity":"invoices","id":"i2"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"operating-deposit","status":"completed","method":"cash","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"missing-request","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"replenishment_request":{"entity":"trust_replenishment_requests","id":"missing"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"withheld-plan","status":"completed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"payment_plan":{"withheld":"outside_scope"},"amount":{"currency":"USD","minor_units":"100"}}`,
 		),
 		"payment_allocations": jsonl(`{"id":"allocation","payment":{"entity":"payments","id":"partial-deposit"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`),
 	}}))
@@ -2097,6 +2101,8 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 		!hasFinding(preview, "invalid_dependency", "payments", "reversal-wrong-amount") ||
 		!hasFinding(preview, "invalid_dependency", "payments", "transfer-wrong-reversal") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "operating-deposit") ||
+		!hasFinding(preview, "missing_dependency", "payments", "missing-request") ||
+		hasFinding(preview, "missing_dependency", "payments", "withheld-plan") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "partial-deposit") {
 		t.Fatalf("unexpected trust payment findings: %+v", preview.Findings)
 	}
@@ -2104,15 +2110,16 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 
 func TestHeldDocTenderRecordsCheckFileReferences(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-		"doc_tender_results":       jsonl(`{"id":"result","file_version":{"entity":"file_versions","id":"missing-version"}}`),
+		"doc_tender_results":       jsonl(`{"id":"result","file_version":{"entity":"file_versions","withheld":true,"reason":"outside_scope"},"file":{"entity":"files","id":"missing-file"},"markdown_rendition":{"entity":"file_renditions","id":"missing-markdown"}}`),
 		"doc_tender_exceptions":    jsonl(`{"id":"exception","file":{"entity":"files","id":"missing-file"}}`),
-		"doc_tender_groups":        jsonl(`{"id":"group"}`),
+		"doc_tender_groups":        jsonl(`{"id":"group","output_file":{"entity":"files","id":"missing-output"}}`),
 		"doc_tender_group_members": jsonl(`{"id":"member","group":{"entity":"doc_tender_groups","id":"group"},"file":{"entity":"files","id":"missing-file"}}`),
 		"doc_tender_units":         jsonl(`{"id":"unit","file_version":{"entity":"file_versions","id":"missing-version"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "doc_tender_results", "result") ||
 		!hasFinding(preview, "missing_dependency", "doc_tender_exceptions", "exception") ||
 		!hasFinding(preview, "missing_dependency", "doc_tender_units", "unit") ||
+		!hasFinding(preview, "missing_dependency", "doc_tender_groups", "group") ||
 		!hasFinding(preview, "missing_dependency", "doc_tender_group_members", "member") {
 		t.Fatalf("missing Doc Tender references were ignored: %+v", preview.Findings)
 	}

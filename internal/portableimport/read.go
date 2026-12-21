@@ -840,8 +840,15 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "trust_ledger_details":
 		required["trust_entry"] = "trust_ledger"
-	case "file_quarantine_marks", "doc_tender_results", "doc_tender_units":
+	case "file_quarantine_marks", "doc_tender_units":
 		required["file_version"] = "file_versions"
+	case "doc_tender_results":
+		required["file_version"] = "file_versions"
+		for name, entity := range map[string]string{"file": "files", "markdown_rendition": "file_renditions"} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
+		}
 	case "doc_tender_exceptions":
 		required["file"] = "files"
 		if presentDocumentRef(fields["file_version"]) {
@@ -853,6 +860,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["matter"]) {
 			required["matter"] = "matters"
 		}
+		if presentDocumentRef(fields["output_file"]) {
+			required["output_file"] = "files"
+		}
+
 	case "trust_evergreen":
 		required["matter"] = "matters"
 	case "referral_sources":
@@ -917,6 +928,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		_ = json.Unmarshal(fields["destination"], &row.paymentDestination)
 		_ = json.Unmarshal(fields["method"], &row.paymentMethod)
 		_ = json.Unmarshal(fields["trust_synced"], &trustSynced)
+		for name, entity := range map[string]string{
+			"replenishment_request": "trust_replenishment_requests",
+			"payment_plan":          "payment_plans",
+		} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
+		}
 		for _, name := range []string{"account", "trust_account"} {
 			if presentDocumentRef(fields[name]) {
 				required[name] = "trust_accounts"
@@ -1168,6 +1187,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			(row.entity == "trust_reconciliation_signoffs" && (name == "report_file" || name == "report_version")) ||
 			row.entity == "file_quarantine_marks" || row.entity == "doc_tender_results" || row.entity == "doc_tender_exceptions" || row.entity == "doc_tender_units" ||
 			(row.entity == "doc_tender_group_members" && name == "file") ||
+			(row.entity == "doc_tender_groups" && name == "output_file") ||
+			(row.entity == "payments" && (name == "replenishment_request" || name == "payment_plan")) ||
 			(row.entity == "file_renditions" && name == "made_by") {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical && entity != "users")
@@ -1210,7 +1231,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				row.currentVersion = deps[0].id
 			}
 		}
-		if row.entity == "doc_tender_exceptions" && len(deps) != 0 {
+		if (row.entity == "doc_tender_exceptions" || row.entity == "doc_tender_results") && len(deps) != 0 {
 			switch name {
 			case "file":
 				row.fileID = deps[0].id
@@ -1742,7 +1763,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return original != nil && (conflictingKnownIDs(entry.accountID, original.accountID) ||
 			conflictingKnownIDs(entry.matterID, original.matterID) || conflictingKnownIDs(entry.clientID, original.clientID))
 	}
-	if row.entity == "doc_tender_exceptions" {
+	if row.entity == "doc_tender_exceptions" || row.entity == "doc_tender_results" {
 		version := knownDependency("file_versions", row.currentVersion, open, held)
 		return version != nil && conflictingKnownIDs(row.fileID, version.fileID)
 	}
