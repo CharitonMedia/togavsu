@@ -203,6 +203,9 @@ func (s *Service) gateMatterShared(ctx context.Context, p domain.Principal, id d
 }
 
 func (s *Service) clientMatter(ctx context.Context, p domain.Principal, matterID domain.ID) bool {
+	if !p.HasRole(domain.RoleClient) {
+		return false
+	}
 	user, err := s.db.User(ctx, p.UserID)
 	if err != nil || user.ContactID.IsZero() {
 		return false
@@ -262,6 +265,9 @@ func (s *Service) batchViewFor(ctx context.Context, p domain.Principal) (*batchV
 		return nil, false
 	}
 	b := &batchView{user: p.UserID, client: map[domain.ID]bool{}}
+	if !p.HasRole(domain.RoleClient) {
+		return b, true
+	}
 	if user, err := s.db.User(ctx, p.UserID); err == nil && !user.ContactID.IsZero() {
 		if d, ok := s.db.(*Durable); ok {
 			days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)

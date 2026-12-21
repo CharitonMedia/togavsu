@@ -248,4 +248,8 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	if len(mod.writes()) != before || roomValue() != "2B" {
 		t.Fatalf("routing change wrote module or core values: %v, %v", mod.writes(), roomValue())
 	}
+	r = x.staff.do("POST", "/api/v1/custom-field-values:bulk", cutBatch, "Idempotency-Key", "module-reply-cut")
+	if r.code != http.StatusConflict || !strings.Contains(r.body, "may have saved") || roomValue() != "2B" {
+		t.Fatalf("uncertain batch retried after switching back to core: %d %s", r.code, r.body)
+	}
 }

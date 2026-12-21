@@ -165,23 +165,40 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 // PostgreSQL statement. Shared Memory can contain changes awaiting an outer
 // transaction's commit. Only that transaction may use those grants.
 func (d *Durable) clientMatterAccess(ctx context.Context, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]bool, error) {
-	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT DISTINCT matter.id, matter.body::jsonb->>'Status', matter.body::jsonb->>'ClosedOn'
-		FROM practice_records party
-		JOIN practice_records matter ON matter.kind = 'matter' AND matter.id = party.body::jsonb->>'MatterID'
-		WHERE party.kind = 'party' AND party.body::jsonb->>'Role' = 'client'
-		  AND party.body::jsonb->>'ContactID' = $1 AND ($2 = '' OR matter.id = $2)`, contact, matter)
+	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT kind, id, body FROM practice_records
+		WHERE kind = 'party' OR (kind = 'matter' AND ($1 = '' OR id = $1))
+		ORDER BY kind DESC`, matter)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	grants := make(map[domain.ID]bool)
 	visible := make(map[domain.ID]bool)
+	// Party rows precede matter rows. Both come from the same statement snapshot.
 	for rows.Next() {
+		var kind string
 		var id domain.ID
-		var status, closedOn string
-		if err := rows.Scan(&id, &status, &closedOn); err != nil {
+		var body []byte
+		if err := rows.Scan(&kind, &id, &body); err != nil {
 			return nil, err
 		}
-		visible[id] = domain.ClientAccessActive(status, closedOn, days, now)
+		if kind == "party" {
+			var party domain.MatterParty
+			if err := json.Unmarshal(body, &party); err != nil {
+				return nil, err
+			}
+			if party.ContactID == contact && party.Role == "client" {
+				grants[party.MatterID] = true
+			}
+			continue
+		}
+		if grants[id] {
+			var row domain.Matter
+			if err := json.Unmarshal(body, &row); err != nil {
+				return nil, err
+			}
+			visible[id] = domain.ClientAccessActive(row.Status, row.ClosedOn, days, now)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

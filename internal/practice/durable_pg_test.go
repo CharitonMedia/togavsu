@@ -571,7 +571,7 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	party := domain.MatterParty{Meta: domain.Meta{ID: tid(92)}, MatterID: matter.ID, ContactID: tid(93), Role: "client"}
+	party := domain.MatterParty{Meta: domain.Meta{ID: tid(92)}, MatterID: matter.ID, ContactID: tid(93), Role: "client", Notes: "legacy\x00note"}
 	if err := store.InsertContact(ctx, domain.Contact{Meta: domain.Meta{ID: party.ContactID}, Kind: KindPerson, FullName: "Synthetic client"}); err != nil {
 		t.Fatal(err)
 	}

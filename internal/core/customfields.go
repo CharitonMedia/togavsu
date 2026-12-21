@@ -85,12 +85,19 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 	const op = "bulk_custom_field_values"
 	key := r.Header.Get("Idempotency-Key")
 	out, err := a.Practice.Idempotent(r.Context(), p, key, op, body, func() (any, error) {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		receipt, found, err := a.idemStored(r.Context(), p, customModuleBatchOp, key, raw)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			return customModuleBatchReplay(receipt)
+		}
 		for _, item := range body.Items {
 			if replaced != "" && (item.RecordType == practice.RecordTimeEntry || item.RecordType == practice.RecordExpense) {
-				raw, err := json.Marshal(body)
-				if err != nil {
-					return nil, err
-				}
 				return a.reserveCustomModuleBatch(r.Context(), p, key, raw, func() (any, error) {
 					return a.writeCustomBatch(r, p, body.Items, replaced)
 				})
@@ -110,26 +117,24 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(out)
 }
 
+const customModuleBatchOp = "bulk_custom_field_values_module"
+
 var errCustomModuleOutcome = errors.New("A module may have saved values. Check the affected records before submitting another batch.")
 
 func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, key string, body []byte, write func() (any, error)) (any, error) {
 	if key == "" {
 		return write()
 	}
-	const op = "bulk_custom_field_values_module"
 	// Commit a receipt before the first module request. Losing the response,
 	// the core transaction, or this process must never send the batch again.
-	receipt, replay, err := a.idempotentTx(ctx, p, op, key, body, func(context.Context) (idemResult, error) {
+	receipt, replay, err := a.idempotentTx(ctx, p, customModuleBatchOp, key, body, func(context.Context) (idemResult, error) {
 		return idemResult{Status: http.StatusConflict, Body: nil}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	if replay {
-		if receipt.Status == http.StatusCreated {
-			return receipt.Body, nil
-		}
-		return nil, errCustomModuleOutcome
+		return customModuleBatchReplay(receipt)
 	}
 	out, err := write()
 	after := context.WithoutCancel(ctx)
@@ -137,7 +142,7 @@ func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, 
 		if !errors.Is(err, errCustomModuleOutcome) {
 			if _, releaseErr := a.Pool.ExecContext(after, `DELETE FROM core_idempotency
 				WHERE actor=$1 AND operation=$2 AND idem_key=$3 AND request_hash=$4 AND status=$5`,
-				idempotencyActor(p), op, key, idemHash(body), http.StatusConflict); releaseErr != nil {
+				idempotencyActor(p), customModuleBatchOp, key, idemHash(body), http.StatusConflict); releaseErr != nil {
 				log.Printf("custom fields: could not release module batch receipt: %v", releaseErr)
 			}
 		}
@@ -149,10 +154,17 @@ func (a *App) reserveCustomModuleBatch(ctx context.Context, p domain.Principal, 
 	}
 	if _, err := a.Pool.ExecContext(after, `UPDATE core_idempotency SET status=$1,response=$2
 		WHERE actor=$3 AND operation=$4 AND idem_key=$5 AND request_hash=$6 AND status=$7`,
-		http.StatusCreated, string(response), idempotencyActor(p), op, key, idemHash(body), http.StatusConflict); err != nil {
+		http.StatusCreated, string(response), idempotencyActor(p), customModuleBatchOp, key, idemHash(body), http.StatusConflict); err != nil {
 		log.Printf("custom fields: could not store module batch result: %v", err)
 	}
 	return out, nil
+}
+
+func customModuleBatchReplay(receipt idemResult) (any, error) {
+	if receipt.Status == http.StatusCreated {
+		return receipt.Body, nil
+	}
+	return nil, errCustomModuleOutcome
 }
 
 func rejected(i int, err error) error {

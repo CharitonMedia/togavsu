@@ -147,10 +147,14 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 	} else {
 		sort.Slice(idx, func(i, j int) bool { return matterOrder(&all[idx[i]], &all[idx[j]]) })
 	}
+	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
+	if batch, ok := s.batchViewFor(ctx, p); ok {
+		visible = func(id domain.ID) bool { return s.visibleIn(ctx, batch, p, id) }
+	}
 	skip := q.Offset
 	for _, i := range idx {
 		row := all[i]
-		if !s.visibleMatter(ctx, p, row.ID) {
+		if !visible(row.ID) {
 			continue
 		}
 		if skip > 0 {
