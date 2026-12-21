@@ -28,6 +28,7 @@ func TestMyCaseDocumentBundleReadsExportedCaseTitle(t *testing.T) {
 	}
 	row := bundle.Cases[0]
 	if row.ID != "7001" || row.Title != "Synthetic Estate" || row.PracticeArea != "Probate" ||
+		row.BillingType == nil || *row.BillingType != "Hourly" ||
 		bundle.Documents[0].CaseID != row.ID {
 		t.Fatalf("case=%+v document=%+v", row, bundle.Documents[0])
 	}
