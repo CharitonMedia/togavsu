@@ -431,9 +431,11 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 	})
 	t.Run("resolved held links use one finding per stream", func(t *testing.T) {
 		linkStreams := mapsClone(streams)
+		linkStreams["files"] += jsonl(`{"id":"file-2","name":"second.txt","matter":{"entity":"matters","id":"matter-1"}}`,
+			`{"id":"file-3","name":"third.txt","matter":{"entity":"matters","id":"matter-1"}}`)
 		linkStreams["file_links"] = jsonl(
-			`{"id":"link-1","from_file":{"entity":"files","id":"file-1"},"to_file":{"entity":"files","id":"file-1"},"kind":"photo_of"}`,
-			`{"id":"link-2","from_file":{"entity":"files","id":"file-1"},"to_file":{"entity":"files","id":"file-1"},"kind":"photo_of"}`,
+			`{"id":"link-1","from_file":{"entity":"files","id":"file-2"},"to_file":{"entity":"files","id":"file-1"},"kind":"photo_of"}`,
+			`{"id":"link-2","from_file":{"entity":"files","id":"file-3"},"to_file":{"entity":"files","id":"file-1"},"kind":"photo_of"}`,
 		)
 		store := NewStore()
 		store.maxFindings = 1

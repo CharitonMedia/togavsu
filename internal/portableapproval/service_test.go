@@ -404,6 +404,26 @@ func TestContactLinkRequiresExistingTargetOrWithholding(t *testing.T) {
 	}
 }
 
+func TestMatterCustomContactLinkRequiresTargetOrWithholding(t *testing.T) {
+	for _, tc := range []struct {
+		name, link string
+		eligible   bool
+	}{
+		{"missing target", `"value":"missing"`, false},
+		{"withheld target", `"withheld":{"reason":"outside_scope"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			matter := fmt.Sprintf(`{"id":"matter-1","title":"Synthetic matter","client":{"entity":"contacts","id":"c-ready"},"custom_fields":[{"definition_id":"related","key":"related","label":"Related contact","type":"contact",%s}]}`, tc.link)
+			raw := archiveWithStreams(t, "export-1", map[string][]string{"matters": {matter}}, contactLine("c-ready", secretName, ""))
+			fx := newFixture(t, raw)
+			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
+			if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
+				t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
+			}
+		})
+	}
+}
+
 func TestContactWithUnresolvedSourceFieldsCannotBeApproved(t *testing.T) {
 	ctx := context.Background()
 	fx := newFixture(t, archive(t, "export-1",

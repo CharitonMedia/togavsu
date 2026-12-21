@@ -575,9 +575,9 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if err != nil {
 			return err
 		}
-		if entity == "contacts" {
-			var valid bool
-			row.deps, valid = contactLinkDependencies(line)
+		if entity == "contacts" || entity == "matters" {
+			deps, valid := contactLinkDependencies(line)
+			row.deps = append(row.deps, deps...)
 			if !valid {
 				if row.holdCode == "" {
 					row.holdCode = "missing_dependency"
