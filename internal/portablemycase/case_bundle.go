@@ -187,7 +187,7 @@ func readCaseClients(ctx context.Context, body []byte, companies bool, links map
 		return false
 	}
 	id := slices.Index(header, "MyCase ID")
-	if id < 0 || slices.Contains(header[id+1:], "MyCase ID") {
+	if id < int(0) || slices.Contains(header[id+1:], "MyCase ID") {
 		return false
 	}
 	var columns []int
@@ -214,7 +214,7 @@ func readCaseClients(ctx context.Context, body []byte, companies bool, links map
 			continue
 		}
 		cell := func(column int) string {
-			if column < 0 {
+			if column < int(0) {
 				return ""
 			}
 			return strings.TrimSpace(row[column])
