@@ -117,7 +117,7 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 		if !samePortableOriginal(existing, in) {
 			return PortableImported{}, ErrPortableConflict
 		}
-		view, err := s.replayPortableOriginal(ctx, p, existing)
+		view, err := s.replayPortableOriginal(ctx, p, existing, in.SourceSavedAt)
 		if err != nil {
 			return PortableImported{}, err
 		}
@@ -162,7 +162,7 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 				return PortableImported{}, loadErr
 			}
 			if found && samePortableOriginal(again, in) {
-				replay, replayErr := s.replayPortableOriginal(ctx, p, again)
+				replay, replayErr := s.replayPortableOriginal(ctx, p, again, in.SourceSavedAt)
 				if replayErr != nil {
 					return PortableImported{}, replayErr
 				}
@@ -327,7 +327,7 @@ func matchesPortableFiling(f fileRow, name, folder string) bool {
 		(f.Name == name || !isLocked(f, "name"))
 }
 
-func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal) (FileView, error) {
+func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal, row storedOriginal, sourceSavedAt time.Time) (FileView, error) {
 	f, err := s.loadFile(ctx, domain.ID(row.FileID))
 	if err != nil {
 		return FileView{}, ErrPortableConflict
@@ -345,7 +345,8 @@ func (s *Service) replayPortableOriginal(ctx context.Context, p domain.Principal
 		return FileView{}, ErrPortableConflict
 	}
 	v := versions[0]
-	if v.ID != domain.ID(row.VersionID) || v.Number != int(zero)+1 || v.SHA256 != row.SHA || v.SizeBytes != row.Size || v.MediaType != row.Media || v.SavedBy != f.CreatedBy {
+	if v.ID != domain.ID(row.VersionID) || v.Number != int(zero)+1 || v.SHA256 != row.SHA || v.SizeBytes != row.Size || v.MediaType != row.Media || v.SavedBy != f.CreatedBy ||
+		(!sourceSavedAt.IsZero() && v.SavedAt != us(sourceSavedAt)) {
 		return FileView{}, ErrPortableConflict
 	}
 	body, err := s.open(ctx, versionObject(v))

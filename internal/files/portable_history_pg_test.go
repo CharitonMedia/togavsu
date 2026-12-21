@@ -169,12 +169,16 @@ func TestPortableHistoryChangedInput(t *testing.T) {
 		parts[0],
 		{id: "ver-2b", media: "text/plain", body: parts[1].body},
 	}, "")
+	stampChanged := slices.Clone(parts)
+	stampChanged[0].savedAt = historySavedAt(t, 0).Add(time.Hour)
+	changedHistory := historyArchive(t, "file-1", "matter-1", "folder-1", "ver-2", stampChanged, "")
 	single := singleArchive(t, "file-1", "ver-2", "matter-1", "folder-1", parts[1].media, parts[1].body)
 	cases := []portabledocuments.ImportRequest{
 		renamed,
 		moved,
 		importRequest(changed, string(e.OpenMatter()), string(folder.ID), id, "History.pdf"),
 		importRequest(replaced, string(e.OpenMatter()), string(folder.ID), id, "History.pdf"),
+		importRequest(changedHistory, string(e.OpenMatter()), string(folder.ID), id, "History.pdf"),
 		importRequest(single, string(e.OpenMatter()), string(folder.ID), id, "History.pdf"),
 	}
 	for i, next := range cases {
@@ -511,6 +515,7 @@ func assertHistory(t *testing.T, e *files.TestEnv, got portabledocuments.Importe
 
 type historyPart struct {
 	id, media, body string
+	savedAt         time.Time
 	number          int
 	omit            bool
 }
@@ -533,8 +538,12 @@ func historyArchive(t *testing.T, fileID, matterID, folderID, current string, pa
 		if number == 0 {
 			number = i + 1
 		}
+		savedAt := part.savedAt
+		if savedAt.IsZero() {
+			savedAt = historySavedAt(t, i)
+		}
 		versions[i] = fmt.Sprintf(`{"id":%q,"file":{"entity":"files","id":%q},"number":%d,"media_type":%q,"size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
-			part.id, fileID, number, part.media, len(part.body), shaHex([]byte(part.body)), historySavedAt(t, i).Format(time.RFC3339Nano))
+			part.id, fileID, number, part.media, len(part.body), shaHex([]byte(part.body)), savedAt.Format(time.RFC3339Nano))
 		if !part.omit {
 			blobs["documents/"+fileID+"/"+part.id+"/original"] = part.body
 		}

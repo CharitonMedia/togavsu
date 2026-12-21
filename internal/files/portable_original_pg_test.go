@@ -105,6 +105,11 @@ func TestPortableOriginalBytesProvenanceAndReplay(t *testing.T) {
 		t.Fatal("replay changed bytes")
 	}
 
+	stampChanged := singleArchiveAt(t, "file-1", "ver-1", "matter-1", "folder-1", "application/pdf", portableBody, "2026-12-17T15:30:00Z")
+	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), importRequest(stampChanged, string(e.OpenMatter()), string(folder.ID), id, "Letter.pdf")); !errors.Is(err, files.ErrPortableConflict) {
+		t.Fatalf("changed source save time: %v", err)
+	}
+
 	renamed := req
 	renamed.Review.DisplayName = "Other.pdf"
 	if _, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), renamed); !errors.Is(err, files.ErrPortableConflict) {
@@ -621,12 +626,17 @@ func importRequest(body []byte, matter, folder string, id portabledocuments.Iden
 
 func singleArchive(t *testing.T, fileID, versionID, matterID, folderID, media, body string) []byte {
 	t.Helper()
+	return singleArchiveAt(t, fileID, versionID, matterID, folderID, media, body, portableSavedAt)
+}
+
+func singleArchiveAt(t *testing.T, fileID, versionID, matterID, folderID, media, body, savedAt string) []byte {
+	t.Helper()
 	folder := "null"
 	streams := map[string]string{
 		"matters": `{"id":"` + matterID + `"}`,
 		"files":   `{"id":"` + fileID + `","current_version":{"entity":"file_versions","id":"` + versionID + `"},"matter":{"entity":"matters","id":"` + matterID + `"},"contact":null,"folder":null}`,
 		"file_versions": fmt.Sprintf(`{"id":%q,"file":{"entity":"files","id":%q},"number":1,"media_type":%q,"size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
-			versionID, fileID, media, len(body), shaHex([]byte(body)), portableSavedAt),
+			versionID, fileID, media, len(body), shaHex([]byte(body)), savedAt),
 	}
 	if folderID != "" {
 		folder = `{"entity":"folders","id":"` + folderID + `"}`

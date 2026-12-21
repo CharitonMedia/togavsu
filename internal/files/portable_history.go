@@ -96,7 +96,7 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		if !samePortableHistory(existing, in) {
 			return PortableHistoryImported{}, ErrPortableConflict
 		}
-		view, versions, err := s.replayPortableHistory(ctx, p, existing)
+		view, versions, err := s.replayPortableHistory(ctx, p, existing, in.Versions)
 		if err != nil {
 			return PortableHistoryImported{}, err
 		}
@@ -209,7 +209,7 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 				return PortableHistoryImported{}, loadErr
 			}
 			if found && samePortableHistory(again, in) {
-				view, versions, replayErr := s.replayPortableHistory(ctx, p, again)
+				view, versions, replayErr := s.replayPortableHistory(ctx, p, again, in.Versions)
 				if replayErr != nil {
 					return PortableHistoryImported{}, replayErr
 				}
@@ -368,7 +368,7 @@ func (s *Service) loadPortableHistory(ctx context.Context, in PortableHistory) (
 	return row, true, nil
 }
 
-func (s *Service) replayPortableHistory(ctx context.Context, p domain.Principal, row storedHistory) (FileView, []ImportedHistoryVersion, error) {
+func (s *Service) replayPortableHistory(ctx context.Context, p domain.Principal, row storedHistory, source []PortableHistoryVersion) (FileView, []ImportedHistoryVersion, error) {
 	f, err := s.loadFile(ctx, domain.ID(row.fileID))
 	if err != nil {
 		return FileView{}, nil, ErrPortableConflict
@@ -388,7 +388,9 @@ func (s *Service) replayPortableHistory(ctx context.Context, p domain.Principal,
 	out := make([]ImportedHistoryVersion, len(versions))
 	for i, version := range versions {
 		got := row.versions[i]
-		if version.ID != domain.ID(got.VersionID) || int64(version.Number) != got.Number || version.SHA256 != got.SHA || version.SizeBytes != got.Size || version.MediaType != got.Media || version.SavedBy != f.CreatedBy {
+		sourceSavedAt := source[i].SourceSavedAt
+		if version.ID != domain.ID(got.VersionID) || int64(version.Number) != got.Number || version.SHA256 != got.SHA || version.SizeBytes != got.Size || version.MediaType != got.Media || version.SavedBy != f.CreatedBy ||
+			(!sourceSavedAt.IsZero() && version.SavedAt != us(sourceSavedAt)) {
 			return FileView{}, nil, ErrPortableConflict
 		}
 		body, err := s.open(ctx, versionObject(version))
