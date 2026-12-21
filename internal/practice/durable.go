@@ -90,7 +90,7 @@ func OpenDurable(ctx context.Context, pool *sql.DB, users func(context.Context, 
 
 func (d *Durable) load(ctx context.Context) error {
 	m := NewMemory()
-	rows, err := d.db.QueryContext(ctx, `SELECT kind, id, seq, body FROM practice_records ORDER BY seq`)
+	rows, err := audit.Conn(ctx, d.db).QueryContext(ctx, `SELECT kind, id, seq, body FROM practice_records ORDER BY seq`)
 	if err != nil {
 		return err
 	}
@@ -415,9 +415,9 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		return private.persistUnit(ctx, u.recs, u.audits, u.pre)
 	}); err != nil {
 		if audit.CommitOutcomeUnknown(err) {
-			// The database may have committed despite the missing acknowledgment.
-			// Refresh the live snapshot before allowing another mutation or retry.
-			d.reload(ctx)
+			if recoveryErr := d.recoverCommit(ctx); recoveryErr != nil {
+				stopUnstored(fmt.Errorf("practice: cannot reload after an uncertain commit: %w", recoveryErr))
+			}
 		}
 		return err
 	}
@@ -432,6 +432,21 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 		d.seq = private.seq
 	}
 	return nil
+}
+
+// recoverCommit waits for practice record writers to finish before taking a
+// fresh snapshot. The caller holds the in-process mutation lock.
+func (d *Durable) recoverCommit(ctx context.Context) error {
+	return audit.WithTx(context.WithoutCancel(ctx), d.db, func(ctx context.Context) error {
+		tx := audit.Conn(ctx, d.db)
+		if _, err := tx.ExecContext(ctx, `SET TRANSACTION ISOLATION LEVEL READ COMMITTED`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE practice_records IN SHARE MODE`); err != nil {
+			return err
+		}
+		return d.load(ctx)
+	})
 }
 
 // Reload discards Memory changes whose Postgres rows another service's transaction rolled
