@@ -1108,24 +1108,42 @@ func checkBalanceContinuity(targets []*target, rep *report) {
 		key.start = ""
 		byEnd[key] = append(byEnd[key], item)
 	}
-	for _, next := range targets {
-		if !next.openingSet || !next.openingOK {
-			continue
-		}
-		// Periods include their start and end dates. Only compare adjacent
-		// periods for the same account, client, matter, and currency.
+	// Validate earlier periods first so a verified closing balance can
+	// carry through consecutive movement-only periods.
+	ordered := append([]*target(nil), targets...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].key.start < ordered[j].key.start })
+	carried := make(map[*target]domain.Cents)
+	for _, next := range ordered {
 		start, err := time.Parse(time.DateOnly, next.key.start)
 		if err != nil {
 			continue
 		}
 		key := next.key
 		key.start = ""
-		year, month, day := start.Date()
-		key.end = time.Date(year, month, day-1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
-		for _, previous := range byEnd[key] {
+		key.end = start.AddDate(0, 0, -1).Format(time.DateOnly)
+		preceding := byEnd[key]
+		if !next.openingSet && !next.statementUse && next.closingID == "" &&
+			next.movementID != "" && next.movementOK && len(preceding) == 1 {
+			previous := preceding[0]
+			if opening, ok := continuityClosing(previous, carried); ok {
+				closing, err := opening.Add(next.movement)
+				if err != nil {
+					next.local = true
+					rep.add(CodeOverflow, next.movementID)
+				} else {
+					carried[next] = closing
+				}
+			}
+		}
+		if !next.openingSet || !next.openingOK {
+			continue
+		}
+		for _, previous := range preceding {
 			statementMismatch := previous.statementUse && previous.statementOK && previous.statement != next.opening
 			closingMismatch := previous.closingID != "" && previous.closingOK && previous.closing != next.opening
-			if statementMismatch || closingMismatch {
+			inferred, hasInferred := carried[previous]
+			movementMismatch := hasInferred && inferred != next.opening
+			if statementMismatch || closingMismatch || movementMismatch {
 				previous.local = true
 				next.local = true
 				for _, id := range next.openingIDs {
@@ -1137,9 +1155,23 @@ func checkBalanceContinuity(targets []*target, rep *report) {
 				if closingMismatch {
 					rep.add(CodeBalanceMismatch, previous.closingID)
 				}
+				if movementMismatch {
+					rep.add(CodeBalanceMismatch, previous.movementID)
+				}
 			}
 		}
 	}
+}
+
+func continuityClosing(item *target, carried map[*target]domain.Cents) (domain.Cents, bool) {
+	if item.statementUse && item.statementOK {
+		return item.statement, item.closingID == "" || !item.closingOK || item.closing == item.statement
+	}
+	if item.closingID != "" && item.closingOK {
+		return item.closing, true
+	}
+	closing, ok := carried[item]
+	return closing, ok
 }
 
 func balanceDiff(opening, counted, target domain.Cents, sourceID string, rep *report) (domain.Cents, bool) {
