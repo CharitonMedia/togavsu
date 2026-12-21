@@ -2362,6 +2362,13 @@ func TestTrustEvidenceCannotBeReusedOrPredateItsDeposit(t *testing.T) {
 	if code, _ := paymentReason(context.Background(), operating, open, held, paymentAllocations{}); code != "reconciliation_mismatch" {
 		t.Fatal("an operating payment with no explicit status accepted a trust deposit")
 	}
+	operating.paymentDestination = "trust"
+	for _, status := range []string{"failed", "pending"} {
+		operating.paymentStatus = status
+		if code, _ := paymentReason(context.Background(), operating, open, held, paymentAllocations{}); code != "reconciliation_mismatch" {
+			t.Fatalf("a %s payment accepted a posted trust deposit", status)
+		}
+	}
 	if !invalidRequiredRelationship(reversal, open, held) {
 		t.Fatal("reversal before its deposit passed")
 	}
@@ -2560,7 +2567,7 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 			`{"id":"charged-plan","destination":"trust","status":"active","processor":"lawpay","down_payment_cents":"1000","down_payment":null,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"charged-default-processor","destination":"trust","status":"active","down_payment_cents":"1000","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"setup-failed","destination":"operating","status":"setup_failed","processor":"lawpay","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
-			`{"id":"module-setup-failed","destination":"trust","status":"setup_failed","processor":"test-processor","down_payment_cents":1000,"matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"module-setup-failed","destination":"trust","status":"setup_failed","processor":"test-processor","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"missing-canceller","destination":"trust","status":"cancelled","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"},"cancelled_by":{"entity":"users","id":"missing"}}`,
 			`{"id":"absent-canceller","destination":"trust","status":"cancelled","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"withheld-canceller","destination":"trust","status":"cancelled","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"},"cancelled_by":{"withheld":"outside_scope"}}`,
@@ -3000,6 +3007,15 @@ func TestReopenUsesAccountFromOriginalSignoffReconciliation(t *testing.T) {
 	original.accountID = "B"
 	if invalidRequiredRelationship(reopen, nil, held) {
 		t.Fatal("a reopen on the original account must be accepted")
+	}
+	next := held[recordKey("trust_reconciliations", "next")]
+	original.statementOn, next.statementOn = "2026-01-31", "2026-02-28"
+	if !invalidRequiredRelationship(reopen, nil, held) {
+		t.Fatal("a reopen cannot change the reconciliation statement date")
+	}
+	next.statementOn = original.statementOn
+	if invalidRequiredRelationship(reopen, nil, held) {
+		t.Fatal("the next reconciliation for the same statement date was rejected")
 	}
 }
 

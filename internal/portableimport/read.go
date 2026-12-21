@@ -100,6 +100,7 @@ type decoded struct {
 	matchAction                string
 	clientID                   string
 	reconciliationID           string
+	statementOn                string
 	nextReconciliationID       string
 	reconciliationSigned       bool
 	forbiddenSignoffRef        bool
@@ -1238,6 +1239,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 		required["contact"] = "contacts"
 	case "trust_reconciliations", "bank_statement_imports", "bank_csv_mappings":
 		required["account"] = "trust_accounts"
+		if row.entity == "trust_reconciliations" {
+			_ = json.Unmarshal(fields["statement_on"], &row.statementOn)
+		}
 	case "bank_statement_lines":
 		required["account"], required["import"] = "trust_accounts", "bank_statement_imports"
 	case "trust_matches":
@@ -1597,7 +1601,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 		// Processors record the down payment even when recurring setup fails.
 		chargedDownPayment := false
 		switch status {
-		case "active", "past_due", "completed", "cancelled", "setup_failed":
+		case "setup_failed":
+			chargedDownPayment = true
+		case "active", "past_due", "completed", "cancelled":
 			chargedDownPayment = positiveDownPayment
 		}
 		if chargedDownPayment || presentDocumentRef(fields["down_payment"]) {
@@ -1615,6 +1621,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 			required["payment"] = "payments"
 		}
 	case "trust_reconciliation_signoffs":
+		_ = json.Unmarshal(fields["statement_on"], &row.statementOn)
 		required["account"], required["reconciliation"] = "trust_accounts", "trust_reconciliations"
 		for name, entity := range map[string]string{"report_file": "files", "report_version": "file_versions", "signoff": "trust_reconciliation_signoffs", "next_reconciliation": "trust_reconciliations"} {
 			if presentDocumentRef(fields[name]) {
@@ -2655,7 +2662,7 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				return true
 			}
 		}
-		account := row.accountID
+		account, statementOn := row.accountID, row.statementOn
 		for _, dep := range row.deps {
 			if dep.entity != "trust_reconciliations" && dep.entity != "trust_reconciliation_signoffs" {
 				continue
@@ -2664,17 +2671,28 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			if linked == nil {
 				continue
 			}
-			linkedAccount := linked.accountID
-			if dep.entity == "trust_reconciliation_signoffs" && linkedAccount == "" {
+			linkedAccount, linkedStatement := linked.accountID, linked.statementOn
+			if dep.entity == "trust_reconciliation_signoffs" {
 				if original := knownDependency("trust_reconciliations", linked.reconciliationID, open, held); original != nil {
-					linkedAccount = original.accountID
+					if conflictingKnownIDs(linkedStatement, original.statementOn) {
+						return true
+					}
+					if linkedStatement == "" {
+						linkedStatement = original.statementOn
+					}
+					if linkedAccount == "" {
+						linkedAccount = original.accountID
+					}
 				}
 			}
-			if conflictingKnownIDs(account, linkedAccount) {
+			if conflictingKnownIDs(account, linkedAccount) || conflictingKnownIDs(statementOn, linkedStatement) {
 				return true
 			}
 			if account == "" {
 				account = linkedAccount
+			}
+			if statementOn == "" {
+				statementOn = linkedStatement
 			}
 			if dep.entity == "trust_reconciliation_signoffs" && (dep.id == row.sourceID || !linked.reconciliationSigned ||
 				conflictingKnownIDs(row.reconciliationID, linked.reconciliationID) ||
@@ -2805,6 +2823,9 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		entry = open[key]
 		if entry == nil {
 			entry = held[key]
+		}
+		if entry != nil && (entry.trustKind == "deposit" || trustTransferEntry(entry)) && cannotSupportPostedBilling(row.paymentStatus) {
+			return "reconciliation_mismatch", "payment status contradicts its posted trust entry"
 		}
 		posted := postedPayment(row, entry)
 		if entry != nil && posted && row.paymentDestination == "operating" {
