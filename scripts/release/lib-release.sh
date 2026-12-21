@@ -262,7 +262,7 @@ def option(name):
 
 try:
     if args[:1] == ['api']:
-        parts = args[1].split('/')
+        parts = args[1].split('/', 4)
         if len(parts) != 5 or parts[0] != 'repos':
             raise ValueError('unexpected API route')
         repo = root / 'sources' / parts[1] / parts[2]
@@ -270,7 +270,7 @@ try:
             sys.stdout.buffer.write((repo / (parts[4] + '.tar.gz')).read_bytes())
         elif parts[3] == 'commits':
             print((repo / (parts[4] + '.commit.json')).read_text())
-        elif parts[3] == 'contents' and parts[4].startswith('release?ref='):
+        elif parts[3] == 'contents' and parts[4].startswith('deploy/release?ref='):
             revision = parts[4].split('=', 1)[1]
             if len(revision) != 40 or any(x not in '0123456789abcdef' for x in revision):
                 raise ValueError('unexpected release tree revision')
