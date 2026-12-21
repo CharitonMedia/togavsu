@@ -28,7 +28,7 @@ type layaAnswer struct {
 	Confidence float64 `json:"confidence"`
 	Model      string  `json:"model"`
 	Device     string  `json:"device"`
-	responded  bool
+	attempted  bool
 }
 
 // layaTextChars is how much of the document the model reads.
@@ -69,21 +69,21 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	client := categoryHTTPClient(s.d.Laya)
 	resp, err := client.Do(req)
 	if err != nil {
-		return layaAnswer{}, fmt.Errorf("category model request failed")
+		return layaAnswer{attempted: true}, fmt.Errorf("category model request failed")
 	}
 	defer resp.Body.Close()
 	// These errors become a published Markdown check note, so neither a
 	// response body nor untrusted parser diagnostics may be copied into them.
 	if resp.StatusCode != http.StatusOK {
-		return layaAnswer{responded: true}, fmt.Errorf("category model answered %d", resp.StatusCode)
+		return layaAnswer{attempted: true}, fmt.Errorf("category model answered %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if err != nil {
-		return layaAnswer{responded: true}, fmt.Errorf("category model answer could not be read")
+		return layaAnswer{attempted: true}, fmt.Errorf("category model answer could not be read")
 	}
-	a := layaAnswer{Confidence: -1, responded: true}
+	a := layaAnswer{Confidence: -1, attempted: true}
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return layaAnswer{responded: true}, fmt.Errorf("category model answer was not valid JSON")
+		return layaAnswer{attempted: true}, fmt.Errorf("category model answer was not valid JSON")
 	}
 	return a, nil
 }

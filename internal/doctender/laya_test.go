@@ -3,6 +3,7 @@ package doctender
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -435,9 +436,16 @@ func TestCategoryTrainingFile(t *testing.T) {
 // A category model that answers more slowly than the AI tab's wait is treated as down:
 // the language model picks the category.
 func TestCategoryModelStalls(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvWithLaya(t, false)
 	release := make(chan struct{})
+	received := make(chan struct{}, 1)
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n, err := io.Copy(io.Discard, r.Body); err == nil && n > 0 {
+			select {
+			case received <- struct{}{}:
+			default:
+			}
+		}
 		select {
 		case <-release:
 		case <-r.Context().Done():
@@ -453,6 +461,17 @@ func TestCategoryModelStalls(t *testing.T) {
 	}
 	if _, how := e.categoryHow(string(f.ID)); how != "model" {
 		t.Fatalf("decided by %s", how)
+	}
+	select {
+	case <-received:
+	default:
+		t.Fatal("the stalled service did not receive the synthetic document")
+	}
+	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", "laya", TaskCategorizing, string(f.ID)); n != 1 {
+		t.Fatalf("expected one log entry for the stalled service, got %d", n)
+	}
+	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", ProviderOpenAI, TaskCategorizing, string(f.ID)); n != 1 {
+		t.Fatalf("expected one log entry for the fallback, got %d", n)
 	}
 }
 

@@ -410,8 +410,8 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		note := ""
 		decision, categoryErr := s.askLaya(ctx, w.file.Name, c.Body)
 		modelID := layaModel(decision)
-		if decision.responded {
-			// Log delivery even if the service returned no usable decision.
+		if decision.attempted {
+			// A service may receive the document even if we get no response headers.
 			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: modelID}, Route{}, w.file.ID, w.job.MatterID); err != nil {
 				return unitWork{}, err
 			}
