@@ -41,7 +41,7 @@ type Durable struct {
 	wmu              sync.Mutex
 	seq              int64
 	pending          []pendingPracticeWrite
-	mixedCustomBatch bool
+	mixedCustomBatch *mixedCustomReservation
 	// project mirrors referenced rows into their section 5 tables (project.go).
 	project bool
 }
@@ -395,24 +395,79 @@ func (d *Durable) hasForeignPending(tx *sql.Tx) bool {
 	return false
 }
 
-// A mixed batch reserves admission against joined writes while its module
-// calls run. Ordinary practice operations use their own transactions and
-// can proceed, including module callbacks.
-func (d *Durable) reserveMixedCustomBatch(ctx context.Context) (func(), error) {
+type mixedCustomReservationKey struct{}
+
+type mixedCustomReservation struct {
+	targets  map[domain.ID]struct{}
+	contacts map[domain.ID]struct{}
+}
+
+// Reserve local validation inputs while the module request is in flight.
+// Unrelated ordinary writes can continue without waiting for the module.
+func (d *Durable) reserveMixedCustomBatch(ctx context.Context, items []CustomWrite) (context.Context, func(), error) {
 	d.wmu.Lock()
 	defer d.wmu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return ctx, nil, err
 	}
-	if d.mixedCustomBatch || len(d.pending) != 0 {
-		return nil, pendingWriteConflict()
+	if d.mixedCustomBatch != nil || len(d.pending) != 0 {
+		return ctx, nil, pendingWriteConflict()
 	}
-	d.mixedCustomBatch = true
-	return func() {
+	reservation := &mixedCustomReservation{targets: map[domain.ID]struct{}{}, contacts: map[domain.ID]struct{}{}}
+	for _, item := range items {
+		reservation.targets[item.Target.RecordID] = struct{}{}
+		if item.Target.RecordType == RecordContact {
+			reservation.contacts[item.Target.RecordID] = struct{}{}
+		}
+		for _, value := range item.Values {
+			if id, err := domain.ParseID(strings.TrimSpace(value.Value)); err == nil {
+				reservation.contacts[id] = struct{}{}
+			}
+		}
+	}
+	for id := range reservation.contacts {
+		reservation.targets[id] = struct{}{}
+		for _, party := range d.Memory.Parties("", id) {
+			reservation.targets[party.MatterID] = struct{}{}
+		}
+	}
+	d.mixedCustomBatch = reservation
+	return context.WithValue(ctx, mixedCustomReservationKey{}, reservation), func() {
 		d.wmu.Lock()
-		d.mixedCustomBatch = false
+		d.mixedCustomBatch = nil
 		d.wmu.Unlock()
 	}, nil
+}
+
+func (d *Durable) mixedCustomBlocksWrite(ctx context.Context, rows []record, hooks []func(context.Context) error) bool {
+	reservation := d.mixedCustomBatch
+	if reservation == nil || ctx.Value(mixedCustomReservationKey{}) == reservation {
+		return false
+	}
+	if len(hooks) != 0 {
+		return true
+	}
+	for _, row := range rows {
+		var id domain.ID
+		switch row.kind {
+		case "field":
+			return true
+		case "matter", "contact":
+			id = domain.ID(row.id)
+		case "party":
+			// Moving a party can change access to its former or new contact.
+			if len(reservation.contacts) != 0 {
+				return true
+			}
+		case "value":
+			_, recordID, _ := strings.Cut(row.id, "|")
+			id = domain.ID(recordID)
+		}
+		if _, reserved := reservation.targets[id]; reserved {
+			return true
+		}
+	}
+	return false
 }
 
 // Begin starts a unit of work for one service mutation. Store writes made with the
@@ -430,7 +485,7 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 	}
 	if startupErr == nil {
 		tx := audit.Tx(ctx, d.db)
-		if (tx != nil && d.mixedCustomBatch) || (ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)) {
+		if (tx != nil && d.mixedCustomBatch != nil) || (ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)) {
 			startupErr = pendingWriteConflict()
 		}
 	}
@@ -577,7 +632,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 				snapshotAudits = append(snapshotAudits, row)
 			}
 		}
-		if d.pendingBlocksWrite(ctx, nil, u.recs, u.pre) {
+		if d.pendingBlocksWrite(ctx, nil, u.recs, u.pre) || d.mixedCustomBlocksWrite(ctx, u.recs, u.pre) {
 			return pendingWriteConflict()
 		}
 		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
@@ -721,7 +776,7 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
 		tx := audit.Tx(ctx, d.db)
-		if (tx != nil && d.mixedCustomBatch) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
+		if (tx != nil && d.mixedCustomBatch != nil) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
 			return pendingWriteConflict()
 		}
 	} else if u.setupErr != nil {
@@ -790,7 +845,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		return nil
 	}
 	tx := audit.Tx(ctx, d.db)
-	if d.pendingBlocksWrite(ctx, tx, list, pre) {
+	if d.pendingBlocksWrite(ctx, tx, list, pre) || d.mixedCustomBlocksWrite(ctx, list, pre) {
 		d.reload(ctx)
 		return pendingWriteConflict()
 	}

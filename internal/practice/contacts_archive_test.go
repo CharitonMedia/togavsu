@@ -635,15 +635,48 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 	if !errors.Is(err, rollback) || target.Area != otherArea {
 		t.Fatalf("stale target = %+v, transaction error %v", target, err)
 	}
-	forwarded := false
-	err = svc.SetRecordsCustomWithForwarding(ctx, admin, []CustomWrite{{
+	items := []CustomWrite{{
 		Target: target, Values: []CustomInput{{DefinitionID: field.ID, Value: "only for the other area"}},
-	}}, func(context.Context) error {
+	}}
+	if err := svc.SetRecordsCustom(ctx, admin, items); err == nil {
+		t.Fatal("core-only batch accepted a rolled-back matter area")
+	}
+	forwarded := false
+	err = svc.SetRecordsCustomWithForwarding(ctx, admin, items, func(context.Context) error {
 		forwarded = true
 		return nil
 	})
 	if err == nil || forwarded {
 		t.Fatalf("stale custom target forwarded = %t, error %v", forwarded, err)
+	}
+
+	field, err = svc.CreateField(ctx, admin, FieldDef{
+		RecordType: RecordMatter, Label: "Stored-area note", FieldType: FieldText,
+		PracticeAreaIDs: []domain.ID{committedArea},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items[0].Values = []CustomInput{{DefinitionID: field.ID, Value: "accepted"}}
+	err = svc.SetRecordsCustomWithForwarding(ctx, admin, items, func(context.Context) error {
+		edited := matter
+		edited.PracticeAreaID = otherArea
+		var conflict *domain.APIError
+		if err := store.UpdateMatter(ctx, edited); !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
+			t.Errorf("competing matter edit returned %v, want conflict", err)
+		}
+		if _, err := svc.RetireField(ctx, admin, field.ID); !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
+			t.Errorf("competing field retirement returned %v, want conflict", err)
+		}
+		_, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Unrelated contact"})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := store.Values(matter.ID)
+	if len(got) != 1 || got[0].Value != "accepted" {
+		t.Fatalf("correct-area value did not commit: %+v", got)
 	}
 }
 

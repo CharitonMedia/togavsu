@@ -218,6 +218,14 @@ func (s *Service) SetRecordsCustom(ctx context.Context, p domain.Principal, item
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	for _, it := range items {
+		if it.Target.RecordType == RecordMatter || it.Target.RecordType == RecordContact {
+			target, err := s.CustomTargetFor(ctx, p, it.Target.RecordType, it.Target.RecordID)
+			if err != nil {
+				return err
+			}
+			target.Action = it.Target.Action
+			it.Target = target
+		}
 		if err := s.saveCustomAs(ctx, p, it.Target, it.Values); err != nil {
 			return err
 		}
@@ -238,42 +246,35 @@ func (s *Service) SetRecordsCustomWithForwarding(ctx context.Context, p domain.P
 	if !ok || audit.Tx(ctx, store.db) != nil || store.unitOf(ctx) != nil {
 		return ErrTransactionOpen
 	}
-	release, err := store.reserveMixedCustomBatch(ctx)
+	reservationCtx, release, err := store.reserveMixedCustomBatch(ctx, items)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if err := store.Transact(ctx, s, func(ctx context.Context, local *Service) error {
-		_, err := local.resolveMixedCustomTargets(ctx, p, items)
-		return err
+	if err := store.Transact(reservationCtx, s, func(ctx context.Context, local *Service) error {
+		return local.checkMixedCustomTargets(ctx, p, items)
 	}); err != nil {
 		return err
 	}
 	if err := forward(ctx); err != nil {
 		return err
 	}
-	return store.Transact(ctx, s, func(ctx context.Context, local *Service) error {
-		current, err := local.resolveMixedCustomTargets(ctx, p, items)
-		if err != nil {
-			return err
-		}
-		return local.SetRecordsCustom(ctx, p, current)
+	return store.Transact(reservationCtx, s, func(ctx context.Context, local *Service) error {
+		return local.SetRecordsCustom(ctx, p, items)
 	})
 }
 
-func (s *Service) resolveMixedCustomTargets(ctx context.Context, p domain.Principal, items []CustomWrite) ([]CustomWrite, error) {
-	resolved := make([]CustomWrite, 0, len(items))
+func (s *Service) checkMixedCustomTargets(ctx context.Context, p domain.Principal, items []CustomWrite) error {
 	for _, item := range items {
 		target, err := s.CustomTargetFor(ctx, p, item.Target.RecordType, item.Target.RecordID)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := s.CheckCustom(ctx, p, target, item.Values); err != nil {
-			return nil, err
+			return err
 		}
-		resolved = append(resolved, CustomWrite{Target: target, Values: item.Values})
 	}
-	return resolved, nil
+	return nil
 }
 
 // Idempotent runs fn once for an Idempotency-Key: the same caller, operation and request

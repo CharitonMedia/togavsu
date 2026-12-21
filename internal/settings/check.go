@@ -471,6 +471,9 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/practice/durable.go"):
 		// Fixed deadline for resolving an uncertain database commit.
 		return fn == "recoverCommit"
+	case strings.HasSuffix(slash, "internal/core/customfields.go"):
+		// Fixed safety bound for holding a mixed-batch reservation.
+		return fn == "customBatchForwardingContext"
 	case strings.HasSuffix(slash, "internal/core/demo.go"):
 		// The public demo reset promise is fixed at the next UTC hour.
 		return fn == "demoBanner"

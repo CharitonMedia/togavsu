@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -147,9 +148,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	}
 	forwardRequest := r
 	if len(forward) != 0 {
-		// Use the firm's module response budget across the whole forwarded batch,
-		// including response bodies. Mixed-batch admission must always expire.
-		forwardCtx, cancel := context.WithTimeout(ctx, a.settingSeconds(ctx, "modules.tool_call_seconds"))
+		forwardCtx, cancel := customBatchForwardingContext(ctx)
 		defer cancel()
 		forwardRequest = r.WithContext(forwardCtx)
 	}
@@ -175,6 +174,12 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		return nil, err
 	}
 	return map[string]any{"updated": len(items)}, nil
+}
+
+// Bound the time local validation inputs can be reserved for a stalled
+// replacement. The bot tool-call limit applies separately to MCP calls.
+func customBatchForwardingContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, time.Minute)
 }
 
 // forwardPath is the time domain's path for a forwarded item's record.
