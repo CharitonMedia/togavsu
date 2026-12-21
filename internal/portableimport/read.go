@@ -101,6 +101,7 @@ type decoded struct {
 	trustReversalOf      string
 	trustEntryWithheld   bool
 	invoiceStatus        string
+	operatingPlan        bool
 	paymentStatus        string
 	paymentDestination   string
 	paymentMethod        string
@@ -280,6 +281,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 	}
 	parsed.holdInconsistentDocumentVersions()
 	markDuplicateReversals(parsed.open, parsed.held)
+	parsed.requireOperatingPlanInvoices()
 	if err := parsed.checkAllocationReversalCycles(ctx, lim); err != nil {
 		return parsedArchive{}, err
 	}
@@ -354,6 +356,29 @@ func (p *parsedArchive) checkAllocationReversalCycles(ctx context.Context, lim l
 		}
 	}
 	return nil
+}
+
+func (p *parsedArchive) requireOperatingPlanInvoices() {
+	if p.completeness != "complete" {
+		return
+	}
+	// Plan-invoice links are inspected for integrity but not staged for posting.
+	linked := make(map[string]bool)
+	for _, row := range p.held {
+		if row.entity != "payment_plan_invoices" {
+			continue
+		}
+		for _, dep := range row.deps {
+			if dep.entity == "payment_plans" {
+				linked[dep.id] = true
+			}
+		}
+	}
+	for _, row := range p.held {
+		if row.entity == "payment_plans" && row.operatingPlan && !linked[row.sourceID] {
+			row.brokenRef = true
+		}
+	}
 }
 
 func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim limits) error {
@@ -1057,6 +1082,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "trust_flat_fee_applications":
 		required["trust_entry"], required["matter"] = "trust_ledger", "matters"
 	case "payment_plans":
+		var destination string
+		_ = json.Unmarshal(fields["destination"], &destination)
+		row.operatingPlan = destination == "operating"
 		required["matter"], required["payer_contact"] = "matters", "contacts"
 		if presentDocumentRef(fields["down_payment"]) {
 			required["down_payment"] = "payments"
@@ -1723,10 +1751,17 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 	}
 	if row.entity == "invoices" {
-		version := knownDependency("file_versions", row.currentVersion, open, held)
-		if version != nil && conflictingKnownIDs(row.fileID, version.fileID) {
-			return true
+		fileID := row.fileID
+		if version := knownDependency("file_versions", row.currentVersion, open, held); version != nil {
+			if conflictingKnownIDs(fileID, version.fileID) {
+				return true
+			}
+			if fileID == "" {
+				fileID = version.fileID
+			}
 		}
+		file := knownDependency("files", fileID, open, held)
+		return file != nil && conflictingKnownIDs(row.matterID, file.matterID)
 	}
 	if row.entity == "trust_flags" {
 		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
@@ -1754,7 +1789,10 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return entry != nil && (conflictingKnownIDs(row.matterID, entry.matterID) ||
 			entry.trustKind != "" && entry.trustKind != "transfer_to_operating" && entry.trustKind != "transfer")
 	}
-	if row.entity == "payments" && row.paymentStatus == "reversed" && row.reversalEntryID != "" {
+	if row.entity == "payments" && row.reversalEntryID != "" {
+		if row.paymentStatus != "" && row.paymentStatus != "reversed" {
+			return true
+		}
 		reversal := knownDependency("trust_ledger", row.reversalEntryID, open, held)
 		if reversal == nil {
 			return false

@@ -2221,6 +2221,53 @@ func TestInvoiceDocumentsAndPaymentPlanIdentities(t *testing.T) {
 	}
 }
 
+func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
+	streams := map[string]string{
+		"contacts": jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic Contact","archived":false}`),
+		"matters":  jsonl(`{"id":"m1","title":"Synthetic matter","client":{"entity":"contacts","id":"c1"}}`),
+		"payment_plans": jsonl(
+			`{"id":"operating-plan","destination":"operating","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"trust-plan","destination":"trust","matter":{"entity":"matters","id":"m1"},"payer_contact":{"entity":"contacts","id":"c1"}}`,
+		),
+	}
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
+	if !hasFinding(preview, "missing_dependency", "payment_plans", "operating-plan") ||
+		hasFinding(preview, "missing_dependency", "payment_plans", "trust-plan") {
+		t.Fatalf("incorrect plan invoice link requirements: %+v", preview.Findings)
+	}
+	partial := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams, completeness: "partial"}))
+	if hasFinding(partial, "missing_dependency", "payment_plans", "operating-plan") {
+		t.Fatalf("partial archive required omitted invoice links: %+v", partial.Findings)
+	}
+	streams["invoices"] = jsonl(`{"id":"inv","number":"101","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`)
+	streams["payment_plan_invoices"] = jsonl(`{"id":"plan-link","plan":{"entity":"payment_plans","id":"operating-plan"},"invoice":{"entity":"invoices","id":"inv"}}`)
+	linked := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
+	if hasFinding(linked, "missing_dependency", "payment_plans", "operating-plan") {
+		t.Fatalf("linked operating plan was reported missing its invoice: %+v", linked.Findings)
+	}
+}
+
+func TestInvoiceDocumentMatterAndPaymentReversalStatus(t *testing.T) {
+	doc := &decoded{entity: "invoices", matterID: "m1", currentVersion: "v1"}
+	payment := &decoded{entity: "payments", paymentStatus: "completed", trustEntryID: "entry", reversalEntryID: "entry"}
+	held := map[string]*decoded{
+		recordKey("files", "f1"):           {matterID: "m2"},
+		recordKey("file_versions", "v1"):   {fileID: "f1"},
+		recordKey("trust_ledger", "entry"): {trustKind: "deposit"},
+	}
+	if !invalidRequiredRelationship(doc, nil, held) {
+		t.Fatal("accepted invoice document from another matter")
+	}
+	if !invalidRequiredRelationship(payment, nil, held) {
+		t.Fatal("accepted reversal evidence on a completed payment")
+	}
+	doc.matterID = "m2"
+	payment.reversalEntryID = ""
+	if invalidRequiredRelationship(doc, nil, held) || invalidRequiredRelationship(payment, nil, held) {
+		t.Fatal("rejected consistent invoice or payment relationship")
+	}
+}
+
 func TestDocTenderRenditionMustMatchTheResultVersion(t *testing.T) {
 	result := &decoded{entity: "doc_tender_results", currentVersion: "v1", deps: []depRef{{entity: "file_renditions", id: "markdown"}}}
 	rendition := &decoded{deps: []depRef{{entity: "file_versions", id: "v2"}}}
