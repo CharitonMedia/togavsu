@@ -13,21 +13,58 @@ Expand existing Doc-Tender/core router and AI settings; named multi-instance con
 
 Every bot stage context load and dispatch must use the existing authorization and approved-route policy. A checkpoint may resume with another explicitly permitted model; recheck current scope/classification, privacy and tool grants on resume, with actual route receipts. Limit context to stage inputs/references; no bypass via an external ICM script, RAG or unapproved fallback.
 
-## Setup workflow
+## Firm-hosted provider setup and model selection
 
-Use the same separation as the OpenMausBot and T3 Code provider flows: add a named
-provider connection once, get the model IDs the connection reports, and use that
-list for model selection. In Pasu, the desktop admin board manages the firm's
-approved models and the contract record for each model. Chat and Bots pick from
-that list; a picker refresh on open is not a policy or record edit. Model discovery
-reads only the connection's model list, without a prompt. The final local
-authorization and credential reads use one database transaction that ends before
-provider I/O. No general firm data-handling policy editor is in this delivery.
+One Pasu server owns connection records, credentials, provider status and the
+firm's approved model inventory. Desktop browsers administer this shared
+setup; staff do not install or authenticate providers on their workstations.
+A private model server on the firm's network is an endpoint the Pasu host
+connects to, not the browser's localhost.
 
-The model record describes the provider terms on file, not settings Pasu changes
-at the provider. Only an explicit admin action changes the record, normally at
-setup or when the contract changes. The firm event log attributes that action and
-keeps old/new nonsecret record fields; never log keys or contract text.
+On the desktop admin board: choose the provider type, give the connection a
+display name and stable identity, then show only that provider's setup needs.
+A private local endpoint takes an address and only needs a key if the endpoint
+requires one. An API provider uses its write-only key. An approved native
+adapter uses the provider's sign-in on the Pasu host, never extracted browser
+credentials. Show the next useful action and a clear Ready or Needs setup
+state. Document unsupported native adapters as unsupported rather than
+inventing account support or quietly choosing paid API access. Support native
+adapters only where verified and permitted; don't copy upstream installers or
+add an unrequested auth integration in this pass.
+
+The server catalogs selectable models by connection ID, connection revision
+and provider model ID. Keep discovery, administrator approvals and a chat or
+bot's current selection separate. The catalog path is metadata only and
+publishes no keys, raw provider replies, or matter content. The picker starts
+with the last known catalog and refreshes availability once on open, without
+periodic polling. Coalesce duplicate requests for the same connection revision
+and discard results for an old revision. A transient catalog error is not
+confirmation that a model disappeared. Retain a saved model that is now known
+unavailable, label it clearly, and do not send a turn on it. On send, validate
+the chosen connection and model against current local authorization, approvals
+and availability. Keep the draft on rejection; never silently switch, probe
+every provider on Send, or make a billable test call to populate the picker.
+
+Finish local authorization and credential reads in a short transaction, with
+the current surface checked after any wait for scope authorization. Do not
+start provider I/O inside a caller-owned database transaction; commit owning
+state first, then start the turn. Do not keep a database connection or registry
+lock while waiting on a provider. A model's contract record describes the
+terms on file, not settings changed at the provider or a general firm policy.
+Only explicit admin edits can change that record. The existing append-only
+firm event log records the actor and old/new nonsecret terms. Checking models
+or a sign-in status never changes the contract record or approves a model.
+
+**Responsibility:** PASU-05 owns server-side setup, model inventory and access
+checks. The existing PASU-06 and PASU-07 PRs consume that service for the Chat
+prompt and bot-header pickers; do not add their UI or a firm policy editor to
+this PR. Preserve legacy Doc Tender/module routing, no main merge or deploy
+in this draft, and verify through the existing hosted synthetic checks.
+
+**Implementation references (pinned):**
+
+- OpenMausBot: [cached versus live model refresh and selection](https://github.com/milind-soni/OpenMausBot/blob/a227aaf37b518e173c0a81a146ed89b6ae01c901/src/components/ModelPicker.tsx#L326-L354) and [provider-instance setup and authentication](https://github.com/milind-soni/OpenMausBot/blob/a227aaf37b518e173c0a81a146ed89b6ae01c901/server/routes/instances.ts#L491-L529). Use its server ownership and provider-specific next-action pattern.
+- T3 Code: [provider setup flow](https://github.com/pingdotgg/t3code/blob/adc4877315ccc6fa61d583e9e1b9775843a85ef9/apps/web/src/components/settings/AddProviderInstanceDialog.tsx), [catalog-only picker refresh](https://github.com/pingdotgg/t3code/blob/adc4877315ccc6fa61d583e9e1b9775843a85ef9/apps/web/src/components/chat/ProviderModelPicker.tsx#L145-L161), [selection identity](https://github.com/pingdotgg/t3code/blob/adc4877315ccc6fa61d583e9e1b9775843a85ef9/packages/contracts/src/modelSelection.ts#L8-L13), and [exact selection sent with the turn](https://github.com/pingdotgg/t3code/blob/adc4877315ccc6fa61d583e9e1b9775843a85ef9/apps/web/src/components/chat/useComposerSend.ts#L1726-L1750). Borrow these patterns, not a workstation-local deployment or unrelated features.
 
 ## Acceptance criteria
 Fake providers and approved synthetic route: multiple connections, status, cancellation, redacted logs, denied route/fallback, evidence expiry, admin authorization, no regressions in Doc-Tender/module AI routing. Do not mark unverified providers ZDR.
