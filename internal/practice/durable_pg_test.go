@@ -653,6 +653,15 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 		if err := store.UpdateAddress(txCtx, changedAddress); err != nil {
 			return err
 		}
+		booksContact, err := svc.BooksContact(ctx, party.ContactID)
+		if err != nil || booksContact.Email != email.Email || booksContact.BillingAddress == nil ||
+			booksContact.BillingAddress.Line1 != address.Line1 {
+			t.Fatalf("books contact showed pending contact details: %+v, %v", booksContact, err)
+		}
+		booksMatter, err := svc.BooksMatter(ctx, client, matter.ID)
+		if err != nil || booksMatter.Name != matter.Name || booksMatter.ClientContactID != string(party.ContactID) {
+			t.Fatalf("books matter showed a pending party or name: %+v, %v", booksMatter, err)
+		}
 		recipients, err := store.BillingClients(ctx, matter.ID)
 		if err != nil {
 			return err

@@ -174,6 +174,7 @@ func TestCustomModuleMustConfirmSubmittedValues(t *testing.T) {
 		{`[]`, false},
 		{`[null]`, false},
 		{`[{"definition_id":"` + definition + `","key":"phase","value":"other"}]`, false},
+		{`[{"definition_id":"` + definition + `","key":"other","value":"intake"}]`, false},
 		{`[{"definition_id":"` + definition + `","key":"phase","value":"intake"}]`, true},
 		{`[{"definition_id":"` + definition + `","key":"phase","value":" intake "}]`, true},
 	} {

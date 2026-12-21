@@ -156,7 +156,7 @@ func (d *Durable) loadSnapshot(ctx context.Context, conn audit.Querier, pendingW
 	// Keep the permission rows from the database before replaying joined writes.
 	committed := &Memory{
 		matters: maps.Clone(m.matters), parties: maps.Clone(m.parties), contacts: maps.Clone(m.contacts),
-		emails: maps.Clone(m.emails), addresses: maps.Clone(m.addresses),
+		emails: maps.Clone(m.emails), addresses: maps.Clone(m.addresses), phones: maps.Clone(m.phones),
 	}
 	if err := overlayPending(m, pendingWrites, recordSeq); err != nil {
 		return err
@@ -340,6 +340,13 @@ func (d *Durable) publishClientRows(list []record) {
 				snapshot.addresses[id] = rec.body.(domain.ContactAddress)
 			}
 			snapshot.idx = nil
+		case "phone":
+			if rec.del {
+				delete(snapshot.phones, id)
+			} else {
+				snapshot.phones[id] = rec.body.(domain.ContactPhone)
+			}
+			snapshot.idx = nil
 		case "email":
 			if rec.del {
 				delete(snapshot.emails, id)
@@ -367,8 +374,22 @@ func (d *Durable) BillingClients(ctx context.Context, matter domain.ID) ([]Billi
 	}
 	// An invoice must use committed data even when its own transaction can read
 	// pending business changes. Read all recipient rows in one statement.
+	snapshot, err := d.readBooksSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return snapshot.BillingClients(matter), nil
+}
+
+// readBooksSnapshot reads committed billing and contact details in one SQL
+// statement while a practice commit is still being reconciled.
+func (d *Durable) readBooksSnapshot(ctx context.Context) (*Memory, error) {
+	var zero int64
+	if d.pendingSnapshots.Load() == zero {
+		return d.committedClient.Load(), nil
+	}
 	rows, err := d.db.QueryContext(ctx, `SELECT kind,id,body FROM practice_records
-		WHERE kind IN ('party','contact','email','address')`)
+		WHERE kind IN ('matter','party','contact','email','address','phone')`)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +408,7 @@ func (d *Durable) BillingClients(ctx context.Context, matter domain.ID) ([]Billi
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	return snapshot.BillingClients(matter), nil
+	return snapshot, nil
 }
 
 func (d *Durable) isCommittedClientContact(ctx context.Context, contact domain.ID) (bool, error) {
@@ -1228,7 +1249,7 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 			}
 			accessChanged = slices.ContainsFunc(item.records, func(rec pendingPracticeRecord) bool {
 				switch rec.kind {
-				case "matter", "party", "email", "contact", "address":
+				case "matter", "party", "email", "contact", "address", "phone":
 					return true
 				default:
 					return false

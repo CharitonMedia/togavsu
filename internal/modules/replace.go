@@ -76,6 +76,16 @@ func contractPaths(d string) ([]string, error) {
 // that names a module that isn't enabled or doesn't declare the domain leaves the core
 // serving it.
 func (s *Service) Replacement(ctx context.Context, d string) (string, error) {
+	return s.replacement(ctx, d, false)
+}
+
+// ReplacementForWrite requires the selected handler to be resolved before a
+// caller decides where to commit data.
+func (s *Service) ReplacementForWrite(ctx context.Context, d string) (string, error) {
+	return s.replacement(ctx, d, true)
+}
+
+func (s *Service) replacement(ctx context.Context, d string, strict bool) (string, error) {
 	key, ok := domainSetting[d]
 	if !ok {
 		return "", invalid("domain", "time, trust, or calendar")
@@ -85,6 +95,9 @@ func (s *Service) Replacement(ctx context.Context, d string) (string, error) {
 		return "", err
 	}
 	in, err := s.Installed(ctx, id)
+	if err != nil && strict {
+		return "", fmt.Errorf("resolve replacement for %s: %w", d, err)
+	}
 	if err != nil || !in.Enabled || in.Manifest.Replaces != d {
 		log.Printf("modules: %s names %q, which isn't an enabled %s replacement; the core serves %s", key, id, d, d)
 		return "", nil
@@ -274,7 +287,7 @@ func (s *Service) Router(principal Principal, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		module, err := s.Replacement(r.Context(), d)
+		module, err := s.replacement(r.Context(), d, expected != "")
 		if expected != "" {
 			if err != nil {
 				writeErr(w, err)

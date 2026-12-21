@@ -94,7 +94,7 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 	}
 	replaced := ""
 	if a.ext != nil {
-		if replaced, err = a.ext.Modules.Replacement(r.Context(), modules.DomainTime); err != nil {
+		if replaced, err = a.ext.Modules.ReplacementForWrite(r.Context(), modules.DomainTime); err != nil {
 			writeErr(w, err)
 			return
 		}
@@ -286,7 +286,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 			case practice.RecordTimeEntry, practice.RecordExpense:
 				return response, a.Settings.WithTimeRouting(func() error {
 					if a.ext != nil {
-						module, err := a.ext.Modules.Replacement(ctx, modules.DomainTime)
+						module, err := a.ext.Modules.ReplacementForWrite(ctx, modules.DomainTime)
 						if err != nil {
 							return err
 						}
@@ -420,6 +420,9 @@ func confirmedCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitt
 		confirmed := fieldsByKey[key]
 		if definition != "" {
 			confirmed = fieldsByID[definition]
+		}
+		if returnedKey, _ := confirmed["key"].(string); returnedKey != key {
+			return false
 		}
 		expected, err := practice.CustomInputs([]map[string]any{field})
 		if err != nil {
