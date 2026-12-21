@@ -2780,6 +2780,21 @@ func TestOperatingPlanAllocationRequiresSelectedInvoice(t *testing.T) {
 	}
 }
 
+func TestPostedTransferRequiresEvidenceWithoutExplicitStatus(t *testing.T) {
+	payment := &decoded{entity: "payments", paymentMethod: "internal_transfer", postedPlanPayment: true, partial: true}
+	if !absentRequiredRecord(payment, nil, nil) {
+		t.Fatal("posted transfer accepted without invoice or ledger evidence")
+	}
+	payment.invoiceWithheld = true
+	if !absentRequiredRecord(payment, nil, nil) {
+		t.Fatal("invoice withholding masked the missing ledger entry")
+	}
+	payment.trustEntryWithheld = true
+	if absentRequiredRecord(payment, nil, nil) {
+		t.Fatal("explicit invoice and ledger withholding was ignored")
+	}
+}
+
 func TestPaidOccurrencesEstablishPostedOwnershipEvenWithWithholding(t *testing.T) {
 	first := &decoded{entity: "payments", paymentDestination: "trust", partial: true}
 	second := &decoded{entity: "payments", paymentDestination: "trust", partial: true}
