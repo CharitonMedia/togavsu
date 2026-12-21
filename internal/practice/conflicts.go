@@ -211,6 +211,7 @@ func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal,
 
 // DecideConflict records an attorney decision. The reason is attorney-only.
 func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (Hit, error) {
+	var recipient noGoRecipient
 	if decision == DecisionNoGo {
 		if !p.HasRole(domain.RoleAttorney) {
 			return Hit{}, domain.Forbidden("only an attorney may record No-Go")
@@ -230,9 +231,11 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				}
 				defer release()
 			}
-			if err := s.checkNoGo(ctx, run.MatterID); err != nil {
+			prepared, err := s.prepareNoGo(ctx, run.MatterID)
+			if err != nil {
 				return Hit{}, err
 			}
+			recipient = prepared
 		}
 	}
 	hit, err := s.decideConflict(ctx, p, hitID, decision, reason)
@@ -245,7 +248,7 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 					conflictType = "client_level"
 				}
 			}
-			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason)
+			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason, recipient)
 			hit.NoGo = &result
 			// Keep the staff-visible outcome even if the destructive sequence rolled back.
 			if err := s.db.SaveHit(ctx, hit); err != nil {

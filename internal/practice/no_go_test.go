@@ -40,7 +40,11 @@ func TestNoGoUsesEarliestReviewOrMatterCreation(t *testing.T) {
 	})
 	check := func(want time.Time) {
 		t.Helper()
-		result := svc.executeNoGo(ctx, admin, m.ID, "matter_level", "Synthetic")
+		recipient, err := svc.prepareNoGo(ctx, m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := svc.executeNoGo(ctx, admin, m.ID, "matter_level", "Synthetic", recipient)
 		if !result.Success || !record.SubmittedAt.Equal(m.CreatedAt) || !record.CheckRunAt.Equal(want) || !record.FlagSurfacedAt.Equal(want) {
 			t.Fatalf("timestamp source: result=%+v record=%+v want=%v", result, record, want)
 		}
@@ -119,7 +123,11 @@ func TestCheckpoint7NoGoEmailMatchesRefundOutcome(t *testing.T) {
 				LockPortal: func(context.Context, domain.ID) (bool, error) { return false, nil },
 				SealAudit:  func(_ context.Context, _ domain.Meta, r NoGoAudit) error { record = r; return nil },
 			})
-			result := svc.executeNoGo(ctx, atty, m.ID, "matter_level", "private reason")
+			recipient, err := svc.prepareNoGo(ctx, m.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := svc.executeNoGo(ctx, atty, m.ID, "matter_level", "private reason", recipient)
 			if !result.Success {
 				t.Fatalf("%+v", result)
 			}

@@ -54,7 +54,7 @@ func (s *Service) planScheduleText(plan PaymentPlan) string {
 // sendPlanOffer emails the payer the plan and the portal link to review and authorize it.
 func (s *Service) sendPlanOffer(ctx context.Context, plan PaymentPlan) {
 	ctx = context.WithoutCancel(ctx)
-	to := s.contactEmail(ctx, plan.PayerContactID)
+	to := s.planPayerEmail(ctx, plan.MatterID, plan.PayerContactID)
 	if to == "" {
 		return
 	}
@@ -158,7 +158,7 @@ func (s *Service) mailPlanStaff(ctx context.Context, plan PaymentPlan, who, subj
 func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ PlanOccurrence) {
 	ctx = context.WithoutCancel(ctx)
 	plan = s.viewPlan(ctx, plan, nil)
-	if to := s.contactEmail(ctx, plan.PayerContactID); to != "" {
+	if to := s.planPayerEmail(ctx, plan.MatterID, plan.PayerContactID); to != "" {
 		text := fmt.Sprintf("The installment of %s due %s on your payment plan with %s didn't go through.\n\n", planMoney(occ.AmountCents), occ.DueOn, s.firmName(ctx))
 		if link := s.planLink(ctx, plan, true); link != "" {
 			text += "To use a different card or bank account for the rest of the plan, sign in to your client portal here:\n" + link + "\n"

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -136,7 +137,7 @@ func (s *Service) buildPlan(ctx context.Context, in PlanInput, processor string)
 	if in.PayerContactID.IsZero() || !s.isParty(m.ID, in.PayerContactID) {
 		return PaymentPlan{}, domain.Invalid("payer_contact_id", "Pick a payer who is a contact on this matter.")
 	}
-	if s.contactEmail(ctx, in.PayerContactID) == "" {
+	if s.planPayerEmail(ctx, m.ID, in.PayerContactID) == "" {
 		return PaymentPlan{}, domain.Invalid("payer_contact_id", "The payer needs an email address on their contact, so the plan can be sent.")
 	}
 	down, installment, count, err := planAmounts(in.TotalCents, in.DownPaymentCents, in.InstallmentCents, in.InstallmentCount)
@@ -461,22 +462,23 @@ func (s *Service) contactName(ctx context.Context, id domain.ID) string {
 	return ""
 }
 
-// contactEmail is the contact's current email, primary first.
-func (s *Service) contactEmail(ctx context.Context, contact domain.ID) string {
-	today := s.today(ctx)
-	var pick string
-	for _, e := range s.d.Practice.Emails(contact) {
-		if e.Email == "" || e.EffectiveTo != "" && e.EffectiveTo < today || e.EffectiveFrom != "" && e.EffectiveFrom > today {
-			continue
+// planPayerEmail resolves the payer's eligibility and address in committed data.
+func (s *Service) planPayerEmail(ctx context.Context, matter, contact domain.ID) string {
+	store := s.d.Practice
+	if durable, ok := store.(interface {
+		CommittedContactSnapshot(context.Context) (*practice.Memory, error)
+	}); ok {
+		snapshot, err := durable.CommittedContactSnapshot(ctx)
+		if err != nil {
+			logPlan("payer contact snapshot: %v", err)
+			return ""
 		}
-		if pick == "" || e.Primary {
-			pick = e.Email
-		}
-		if e.Primary {
-			break
-		}
+		store = snapshot
 	}
-	return pick
+	if len(store.Parties(matter, contact)) == 0 {
+		return ""
+	}
+	return contactEmailOn(store.Emails(contact), s.today(ctx))
 }
 
 // viewPlan adds names and the installment list. Recorded occurrences come first by date;

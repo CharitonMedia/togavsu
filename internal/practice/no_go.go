@@ -68,44 +68,17 @@ type NoGoAudit struct {
 	FieldsRetained            []string     `json:"fields_retained"`
 }
 
-func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter domain.ID, conflictType, reason string) NoGoResult {
+type noGoRecipient struct {
+	contact     domain.Contact
+	email       string
+	submittedAt time.Time
+}
+
+func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter domain.ID, conflictType, reason string, recipient noGoRecipient) NoGoResult {
 	result := NoGoResult{Errors: []string{}}
-	store := s.db
-	if durable, ok := store.(*Durable); ok {
-		snapshot, err := durable.loadCommittedContactSnapshot(ctx)
-		if err != nil {
-			result.Errors = append(result.Errors, err.Error())
-			return result
-		}
-		store = snapshot
-	}
-	m, err := store.Matter(ctx, matter)
-	if err != nil {
-		result.Errors = append(result.Errors, err.Error())
-		return result
-	}
-	var contact domain.Contact
-	for _, party := range store.Parties(matter, "") {
-		if party.Role == "client" {
-			contact, err = store.Contact(ctx, party.ContactID)
-			break
-		}
-	}
-	email := ""
-	for _, v := range store.Emails(contact.ID) {
-		if v.EffectiveTo == "" {
-			email = v.Email
-			if v.Primary {
-				break
-			}
-		}
-	}
-	if contact.ID.IsZero() || email == "" {
-		result.Errors = append(result.Errors, "Client email for matter not found")
-		return result
-	}
+	contact, email := recipient.contact, recipient.email
 	now := s.clock()
-	record := NoGoAudit{MatterID: matter, ContactID: contact.ID, DecidedBy: actorID(p), ClientName: contact.FullName, ClientEmail: email, ConflictType: conflictType, ConflictReason: reason, ConflictFlag: true, SubmittedAt: m.CreatedAt, CheckRunAt: m.CreatedAt, FlagSurfacedAt: m.CreatedAt, DecisionAt: now,
+	record := NoGoAudit{MatterID: matter, ContactID: contact.ID, DecidedBy: actorID(p), ClientName: contact.FullName, ClientEmail: email, ConflictType: conflictType, ConflictReason: reason, ConflictFlag: true, SubmittedAt: recipient.submittedAt, CheckRunAt: recipient.submittedAt, FlagSurfacedAt: recipient.submittedAt, DecisionAt: now,
 		FieldsDeleted: []string{"intake_dob", "opposing_party", "situation_brief", "intake_flags"}, FieldsRetained: []string{"full_name", "email", "phone", "conflict_flag", "audit_timestamps"}}
 	if at, ok := s.db.EarliestConflictReview(matter); ok {
 		record.CheckRunAt, record.FlagSurfacedAt = at, at
@@ -155,7 +128,7 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 		}
 		return ""
 	}(), note, firm)
-	if err = s.noGo.SendEmail(ctx, email, firm+" — Important Notice", text); err != nil {
+	if err := s.noGo.SendEmail(ctx, email, firm+" — Important Notice", text); err != nil {
 		result.Errors = append(result.Errors, "Email error: "+err.Error())
 		addRefundOutcome(&result, record)
 		return result
@@ -232,22 +205,57 @@ func addRefundOutcome(result *NoGoResult, record NoGoAudit) {
 }
 
 // checkNoGo refuses to start before the decision or any external effect is recorded.
-func (s *Service) checkNoGo(ctx context.Context, matter domain.ID) error {
-	for _, party := range s.db.Parties(matter, "") {
+// prepareNoGo binds preflight and delivery to one committed recipient.
+func (s *Service) prepareNoGo(ctx context.Context, matter domain.ID) (noGoRecipient, error) {
+	store := s.db
+	if durable, ok := store.(*Durable); ok {
+		snapshot, err := durable.loadCommittedContactSnapshot(ctx)
+		if err != nil {
+			return noGoRecipient{}, err
+		}
+		store = snapshot
+	}
+	row, err := store.Matter(ctx, matter)
+	if err != nil {
+		return noGoRecipient{}, err
+	}
+	var client domain.MatterParty
+	for _, party := range store.Parties(matter, "") {
 		if party.Role != "client" {
 			continue
 		}
-		for _, email := range s.db.Emails(party.ContactID) {
-			if email.EffectiveTo == "" && email.Email != "" {
-				if s.noGo.CheckMail != nil {
-					return s.noGo.CheckMail(ctx)
-				}
-				return nil
-			}
+		if client.ContactID.IsZero() || (party.Primary && !client.Primary) ||
+			(party.Primary == client.Primary && party.ContactID < client.ContactID) {
+			client = party
 		}
-		break
 	}
-	return domain.Conflict("Client email for matter not found")
+	if client.ContactID.IsZero() {
+		return noGoRecipient{}, domain.Conflict("Client email for matter not found")
+	}
+	contact, err := store.Contact(ctx, client.ContactID)
+	if err != nil {
+		return noGoRecipient{}, err
+	}
+	var email domain.ContactEmail
+	today := s.today(ctx)
+	for _, candidate := range store.Emails(contact.ID) {
+		if candidate.Email == "" || !effectiveOn(candidate.EffectiveFrom, candidate.EffectiveTo, today) {
+			continue
+		}
+		if email.Email == "" || (candidate.Primary && !email.Primary) ||
+			(candidate.Primary == email.Primary && candidate.ID < email.ID) {
+			email = candidate
+		}
+	}
+	if email.Email == "" {
+		return noGoRecipient{}, domain.Conflict("Client email for matter not found")
+	}
+	if s.noGo.CheckMail != nil {
+		if err := s.noGo.CheckMail(ctx); err != nil {
+			return noGoRecipient{}, err
+		}
+	}
+	return noGoRecipient{contact: contact, email: email.Email, submittedAt: row.CreatedAt}, nil
 }
 
 // NoGoAuditRecord includes the immutable seal and the only appendable field.
