@@ -19,5 +19,15 @@ Synthetic queue/restart, idempotency, disabled/revoked/cancelled runs, no unauth
 
 Provision default and create/archive extra bots, enforce admin worker publishing vs user invocation, preserve history, queue excess work and measure idle/active footprint of 10+ logical identities. Cold restart or approved model switch resumes from scoped checkpoint with no duplicated side effect; deny traversal, unauthorized cross-scope read/write, untrusted instruction/tool elevation, disabled bots and revoked routes.
 
+### Model and effort picker
+
+- Display **Model · Effort** in the compact bot header. A Thinking control changes supported effort independently without requiring model reselection.
+- Reuse #363’s shared picker and view model, including catalog refresh, exact selection identity, provider browsing, effort capability rules, responsive layout, accessibility and visible states. Chat-specific behavior introduces no runtime dependency.
+- Apply changes only to the next newly submitted turn permitted by existing grants. Capture its exact selection at admission. Subsequent picker changes cannot retarget queued or running work, including after restart.
+- Keep unavailable saved choices visible and blocked. Preserve unsent input, issue no inference request, enqueue no work and never fall back.
+- Verify that selection changes leave admin worker defaults, published profiles, grants, resource limits and existing checkpoint/resume authorization unchanged.
+
+**Comparison references** — [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/a227aaf37b518e173c0a81a146ed89b6ae01c901/src/components/ModelPicker.tsx#L465-L492) · [T3 Code](https://github.com/pingdotgg/t3code/blob/adc4877315ccc6fa61d583e9e1b9775843a85ef9/apps/web/src/components/chat/ProviderModelPicker.tsx#L145-L161)
+
 ## Validation
 No implementation or tests have been performed. Before ready for review, provide actual test commands and results, failure paths, UI QC where applicable, exact revision, simplification/debt review and pending checks. Do not merge a planning-only draft as completed functionality.
