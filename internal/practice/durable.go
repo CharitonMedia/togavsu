@@ -1362,7 +1362,8 @@ func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []pendingPr
 	for i := range list {
 		list[i].unit = unit
 	}
-	if idx >= 0 {
+	const notFound = -1
+	if idx != notFound {
 		d.pending[idx].records = append(d.pending[idx].records, list...)
 		return nil
 	}

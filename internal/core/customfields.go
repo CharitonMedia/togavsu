@@ -256,7 +256,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 				}
 				// Combine adjacent values only. A later item must not take
 				// effect before a different record has accepted its write.
-				if i > 0 && items[i-1].RecordType == it.RecordType && items[i-1].RecordID == id {
+				if len(forward) != 0 && items[i-1].RecordType == it.RecordType && items[i-1].RecordID == id {
 					previous := forward[len(forward)-1]
 					items[previous].Values = slices.Concat(items[previous].Values, it.Values)
 				} else {
