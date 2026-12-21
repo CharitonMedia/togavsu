@@ -2153,6 +2153,51 @@ func TestBillingReferencesRejectOtherMatters(t *testing.T) {
 	}
 }
 
+func TestDeclaredDocumentAndPaymentDependencies(t *testing.T) {
+	streams := map[string]string{
+		"contacts": jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic Contact","archived":false}`),
+		"matters": jsonl(
+			`{"id":"m1","title":"First","client":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"m2","title":"Second","client":{"entity":"contacts","id":"c1"}}`,
+		),
+		"files":                        jsonl(`{"id":"f1","name":"Synthetic","matter":{"entity":"matters","id":"m1"}}`),
+		"file_links":                   jsonl(`{"id":"link","from_file":{"entity":"files","id":"f1"},"to_file":{"entity":"files","id":"f1"},"kind":"conversion_of"}`),
+		"doc_tender_exceptions":        jsonl(`{"id":"exception","status":"resolved","file":{"entity":"files","id":"f1"},"resolved_by":{"entity":"users","id":"missing-user"}}`),
+		"doc_tender_results":           jsonl(`{"id":"result","file_version":{"entity":"file_versions","withheld":true,"reason":"outside_scope"},"matter":{"entity":"matters","id":"missing-matter"}}`),
+		"payment_plans":                jsonl(`{"id":"plan","matter":{"entity":"matters","id":"m2"},"payer_contact":{"entity":"contacts","id":"c1"}}`),
+		"trust_replenishment_requests": jsonl(`{"id":"request","matter":{"entity":"matters","id":"m2"},"client":{"entity":"contacts","id":"c1"}}`),
+		"payments": jsonl(
+			`{"id":"plan-payment","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"payment_plan":{"entity":"payment_plans","id":"plan"},"amount":{"minor_units":"100","currency":"USD"}}`,
+			`{"id":"trust-payment","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"replenishment_request":{"entity":"trust_replenishment_requests","id":"request"},"amount":{"minor_units":"100","currency":"USD"}}`,
+		),
+	}
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
+	for _, want := range []struct{ code, entity, id string }{
+		{"invalid_dependency", "file_links", "link"},
+		{"missing_dependency", "doc_tender_exceptions", "exception"},
+		{"missing_dependency", "doc_tender_results", "result"},
+		{"invalid_dependency", "payments", "plan-payment"},
+		{"invalid_dependency", "payments", "trust-payment"},
+	} {
+		if !hasFinding(preview, want.code, want.entity, want.id) {
+			t.Fatalf("missing finding %+v: %+v", want, preview.Findings)
+		}
+	}
+}
+
+func TestDocTenderRenditionMustMatchTheResultVersion(t *testing.T) {
+	result := &decoded{entity: "doc_tender_results", currentVersion: "v1", deps: []depRef{{entity: "file_renditions", id: "markdown"}}}
+	rendition := &decoded{deps: []depRef{{entity: "file_versions", id: "v2"}}}
+	held := map[string]*decoded{recordKey("file_renditions", "markdown"): rendition}
+	if !invalidRequiredRelationship(result, nil, held) {
+		t.Fatal("accepted a rendition of another version")
+	}
+	rendition.deps[0].id = "v1"
+	if invalidRequiredRelationship(result, nil, held) {
+		t.Fatal("rejected a rendition of the same version")
+	}
+}
+
 func TestRefundAccountMustMatchPaymentWithWithheldLedgerEntry(t *testing.T) {
 	payment := &decoded{accountID: "account-1", trustEntryWithheld: true}
 	entry := &decoded{accountID: "account-2", trustKind: "refund"}

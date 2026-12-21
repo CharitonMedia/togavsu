@@ -844,15 +844,17 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["file_version"] = "file_versions"
 	case "doc_tender_results":
 		required["file_version"] = "file_versions"
-		for name, entity := range map[string]string{"file": "files", "markdown_rendition": "file_renditions"} {
+		for name, entity := range map[string]string{"file": "files", "matter": "matters", "suggested_matter": "matters", "markdown_rendition": "file_renditions"} {
 			if presentDocumentRef(fields[name]) {
 				required[name] = entity
 			}
 		}
 	case "doc_tender_exceptions":
 		required["file"] = "files"
-		if presentDocumentRef(fields["file_version"]) {
-			required["file_version"] = "file_versions"
+		for name, entity := range map[string]string{"file_version": "file_versions", "resolved_by": "users"} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
 		}
 	case "doc_tender_group_members":
 		required["group"], required["file"] = "doc_tender_groups", "files"
@@ -1292,7 +1294,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		if name == "matter" && len(deps) != 0 {
 			switch row.entity {
-			case "time_entries", "expenses", "fee_agreements", "files", "folders", "payment_plans", "trust_flags":
+			case "time_entries", "expenses", "fee_agreements", "files", "folders", "payment_plans", "trust_flags", "trust_replenishment_requests":
 				row.matterID = deps[0].id
 			}
 		}
@@ -1300,6 +1302,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			switch row.entity {
 			case "payment_plans":
 				if name == "payer_contact" {
+					row.clientID = deps[0].id
+				}
+			case "trust_replenishment_requests":
+				if name == "client" {
 					row.clientID = deps[0].id
 				}
 			case "trust_flags":
@@ -1657,6 +1663,17 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		return false
 	}
+	if row.entity == "payments" {
+		for _, dep := range row.deps {
+			switch dep.entity {
+			case "payment_plans", "trust_replenishment_requests":
+				target := knownDependency(dep.entity, dep.id, open, held)
+				if target != nil && (conflictingKnownIDs(row.matterID, target.matterID) || conflictingKnownIDs(row.clientID, target.clientID)) {
+					return true
+				}
+			}
+		}
+	}
 	if row.entity == "payment_plan_invoices" || row.entity == "payment_plan_occurrences" {
 		var plan, target *decoded
 		for _, dep := range row.deps {
@@ -1763,9 +1780,26 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return original != nil && (conflictingKnownIDs(entry.accountID, original.accountID) ||
 			conflictingKnownIDs(entry.matterID, original.matterID) || conflictingKnownIDs(entry.clientID, original.clientID))
 	}
+	if row.entity == "file_links" {
+		return len(row.deps) == 2 && row.deps[0].id == row.deps[1].id
+	}
 	if row.entity == "doc_tender_exceptions" || row.entity == "doc_tender_results" {
 		version := knownDependency("file_versions", row.currentVersion, open, held)
-		return version != nil && conflictingKnownIDs(row.fileID, version.fileID)
+		if version != nil && conflictingKnownIDs(row.fileID, version.fileID) {
+			return true
+		}
+		for _, dep := range row.deps {
+			if dep.entity != "file_renditions" {
+				continue
+			}
+			rendition := knownDependency(dep.entity, dep.id, open, held)
+			if rendition != nil && slices.ContainsFunc(rendition.deps, func(parent depRef) bool {
+				return parent.entity == "file_versions" && conflictingKnownIDs(row.currentVersion, parent.id)
+			}) {
+				return true
+			}
+		}
+		return false
 	}
 	if row.entity == "trust_reconciliation_signoffs" {
 		if row.nextReconciliationID != "" && row.nextReconciliationID == row.reconciliationID {
