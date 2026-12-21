@@ -1075,11 +1075,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "payments":
 		required["contact"] = "contacts"
-		var trustSynced bool
+		var trustSynced, matterFee bool
 		_ = json.Unmarshal(fields["status"], &row.paymentStatus)
 		_ = json.Unmarshal(fields["destination"], &row.paymentDestination)
 		_ = json.Unmarshal(fields["method"], &row.paymentMethod)
 		_ = json.Unmarshal(fields["trust_synced"], &trustSynced)
+		_ = json.Unmarshal(fields["matter_fee"], &matterFee)
 		for name, entity := range map[string]string{
 			"replenishment_request": "trust_replenishment_requests",
 			"payment_plan":          "payment_plans",
@@ -1110,7 +1111,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			required["trust_account"] = "trust_accounts"
 		}
 		postedTrustPayment := (row.paymentStatus == "completed" || row.paymentStatus == "reversed") &&
-			(row.paymentDestination == "trust" || (row.paymentMethod == "internal_transfer" && !trustSynced))
+			(row.paymentDestination == "trust" || (row.paymentMethod == "internal_transfer" && !(trustSynced && matterFee)))
 		if presentDocumentRef(fields["trust_entry"]) || postedTrustPayment || presentDocumentRef(fields["reversal_entry"]) {
 			required["trust_entry"] = "trust_ledger"
 		}
@@ -2149,20 +2150,24 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 				return true
 			}
 		}
+		account := row.accountID
 		for _, dep := range row.deps {
-			switch dep.entity {
-			case "trust_reconciliations":
-				recon := knownDependency(dep.entity, dep.id, open, held)
-				if recon != nil && conflictingKnownIDs(row.accountID, recon.accountID) {
-					return true
-				}
-			case "trust_reconciliation_signoffs":
-				prior := knownDependency(dep.entity, dep.id, open, held)
-				if prior != nil && (dep.id == row.sourceID || !prior.reconciliationSigned ||
-					conflictingKnownIDs(row.accountID, prior.accountID) ||
-					conflictingKnownIDs(row.reconciliationID, prior.reconciliationID)) {
-					return true
-				}
+			if dep.entity != "trust_reconciliations" && dep.entity != "trust_reconciliation_signoffs" {
+				continue
+			}
+			linked := knownDependency(dep.entity, dep.id, open, held)
+			if linked == nil {
+				continue
+			}
+			if conflictingKnownIDs(account, linked.accountID) {
+				return true
+			}
+			if account == "" {
+				account = linked.accountID
+			}
+			if dep.entity == "trust_reconciliation_signoffs" && (dep.id == row.sourceID || !linked.reconciliationSigned ||
+				conflictingKnownIDs(row.reconciliationID, linked.reconciliationID)) {
+				return true
 			}
 		}
 		return false
@@ -3171,11 +3176,13 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	if !ok && code == "malformed_record" {
 		return heldRow("file_versions", row.ID, code, message), nil
 	}
+	var savedBy *refProjection
 	if presentDocumentRef(row.SavedBy) {
-		_, saverDeps, saverCode, _, _ := documentRef(row.SavedBy, "users", false)
+		saver, saverDeps, saverCode, _, _ := documentRef(row.SavedBy, "users", false)
 		if saverCode == "malformed_record" {
 			return heldRow("file_versions", row.ID, saverCode, "file version saver reference is invalid"), nil
 		}
+		savedBy = &saver
 		deps = append(deps, saverDeps...)
 	}
 	memberPath, pathOK := documentPath(file.ID, row.ID)
@@ -3186,7 +3193,7 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		}
 	}
 	proj := fileVersionBody{ID: row.ID, File: file, SHA256: row.SHA256, Size: *size, MIME: media, Member: memberPath,
-		Number: row.Number, SavedAt: row.SavedAt, Quarantined: row.Quarantined}
+		Number: row.Number, SavedAt: row.SavedAt, SavedBy: savedBy, Quarantined: row.Quarantined}
 	body, err := accepted("file_versions", row.ID, proj, deps, false)
 	if err != nil || body == nil {
 		return body, err
@@ -3409,15 +3416,16 @@ type fileBody struct {
 }
 
 type fileVersionBody struct {
-	ID          string        `json:"id"`
-	File        refProjection `json:"file"`
-	SHA256      string        `json:"sha256"`
-	Size        uint64        `json:"size"`
-	MIME        string        `json:"mime"`
-	Member      string        `json:"member,omitempty"`
-	Number      *uint64       `json:"number,omitempty"`
-	SavedAt     string        `json:"saved_at,omitempty"`
-	Quarantined *bool         `json:"quarantined,omitempty"`
+	ID          string         `json:"id"`
+	File        refProjection  `json:"file"`
+	SHA256      string         `json:"sha256"`
+	Size        uint64         `json:"size"`
+	MIME        string         `json:"mime"`
+	Member      string         `json:"member,omitempty"`
+	Number      *uint64        `json:"number,omitempty"`
+	SavedAt     string         `json:"saved_at,omitempty"`
+	SavedBy     *refProjection `json:"saved_by,omitempty"`
+	Quarantined *bool          `json:"quarantined,omitempty"`
 }
 
 func accepted(entity, id string, body any, deps []depRef, partial bool) (*decoded, error) {
