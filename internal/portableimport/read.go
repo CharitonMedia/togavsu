@@ -699,6 +699,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "trust_ledger":
 		required["account"], required["matter"], required["client"] = "trust_accounts", "matters", "contacts"
+		if _, supplied := fields["user"]; supplied {
+			required["user"] = "users"
+		}
 		var kind string
 		_ = json.Unmarshal(fields["kind"], &kind)
 		row.trustReversal = kind == "reversal"
@@ -777,7 +780,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				row.matterID = deps[0].id
 			}
 		}
-		if row.entity == "trust_ledger" && (name == "matter" || name == "client") &&
+		if row.entity == "trust_ledger" && (name == "matter" || name == "client" || name == "user") &&
 			code == "withheld_required_reference" && row.holdCode == "" {
 			row.holdCode = code
 		}
@@ -1099,11 +1102,17 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	if allocationCurrencyMismatch(ctx, row, open, openAllocs) {
 		return "reconciliation_mismatch", "allocation currency does not match the invoice"
 	}
-	if len(heldAllocs) != 0 {
-		return "reconciliation_mismatch", "a payment allocation is not ready"
-	}
 	if allocs.held[""] != nil {
 		return "reconciliation_mismatch", "a held allocation could not be linked to a payment"
+	}
+	if len(heldAllocs) != 0 {
+		for _, allocation := range heldAllocs {
+			if allocation.holdCode != "withheld_required_reference" || allocation.brokenRef ||
+				absentRequiredRecord(allocation, open, held) || invalidRequiredRelationship(allocation, open, held) {
+				return "reconciliation_mismatch", "a payment allocation is not ready"
+			}
+		}
+		return "withheld_required_reference", "a payment allocation has a withheld reference"
 	}
 	if row.partial {
 		return "", ""
@@ -1590,6 +1599,7 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 		Account       ref    `json:"account"`
 		Matter        ref    `json:"matter"`
 		Client        ref    `json:"client"`
+		User          *ref   `json:"user"`
 		Amount        money  `json:"amount"`
 		Kind          string `json:"kind"`
 		EffectiveDate string `json:"effective_date"`
@@ -1613,6 +1623,13 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 	matter, _, _, _, _ := requiredRef(row.Matter, "matters")
 	proj := trustEntryBody{ID: row.ID, Account: account, Client: client, Matter: matter,
 		Amount: moneyProjection{amount, currency}, Kind: row.Kind, EffectiveDate: row.EffectiveDate}
+	if row.User != nil {
+		user, _, userCode, userMessage, userOK := requiredRef(*row.User, "users")
+		if !userOK && userCode == "malformed_record" {
+			return heldRow("trust_ledger", row.ID, userCode, userMessage), nil
+		}
+		proj.User = &user
+	}
 	switch row.Kind {
 	case "deposit", "withdrawal", "refund", "adjustment":
 		if row.ReversalOf != nil {
@@ -2036,6 +2053,7 @@ type trustEntryBody struct {
 	Account       refProjection   `json:"account"`
 	Client        refProjection   `json:"client"`
 	Matter        refProjection   `json:"matter"`
+	User          *refProjection  `json:"user,omitempty"`
 	Amount        moneyProjection `json:"amount"`
 	Kind          string          `json:"kind"`
 	EffectiveDate string          `json:"effective_date"`

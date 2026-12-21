@@ -1371,7 +1371,11 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		"contacts":       jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic Contact"}`),
 		"matters":        jsonl(`{"id":"m1","title":"Synthetic Matter","client":{"entity":"contacts","id":"c1"}}`),
 		"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
-		"trust_ledger":   jsonl(`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`),
+		"trust_ledger": jsonl(
+			`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"entry-missing-user","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"missing"}}`,
+			`{"id":"entry-withheld-user","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
+		),
 		"payment_refunds": jsonl(
 			`{"id":"refund-missing","payment":{"entity":"payments","id":"missing"}}`,
 			`{"id":"refund-resolved","payment":{"entity":"payments","id":"pay-resolved"}}`,
@@ -1401,6 +1405,9 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"pay-1"},"invoice":{"entity":"invoices","id":"inv-1"},"amount":{"minor_units":"100","currency":"USD"},"reversal_of":{"entity":"payment_allocations","id":"missing"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "trust_ledger", "entry-1") ||
+		!hasFinding(preview, "missing_dependency", "trust_ledger", "entry-missing-user") ||
+		!hasFinding(preview, "withheld_required_reference", "trust_ledger", "entry-withheld-user") ||
+		hasFinding(preview, "missing_dependency", "trust_ledger", "entry-withheld-user") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-1") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-no-contact") ||
 		!hasFinding(preview, "withheld_required_reference", "payments", "pay-withheld-contact") ||
@@ -1423,6 +1430,21 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "expenses", "expense-2") ||
 		!hasFinding(preview, "missing_dependency", "payment_allocations", "alloc-1") {
 		t.Fatalf("held financial rows concealed broken ownership: %+v", preview.Findings)
+	}
+}
+
+func TestWithheldAllocationHoldsPaymentWithoutReconciliationMismatch(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":            jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":             jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"payments":            jsonl(`{"id":"p1","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"partial":true}`),
+		"payment_allocations": jsonl(`{"id":"a1","payment":{"entity":"payments","id":"p1"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"},"amount":{"minor_units":"100","currency":"USD"}}`),
+	}}))
+	if !hasFinding(preview, "withheld_required_reference", "payment_allocations", "a1") ||
+		!hasFinding(preview, "withheld_required_reference", "payments", "p1") ||
+		hasFinding(preview, "reconciliation_mismatch", "payments", "p1") ||
+		findRecord(t, preview, "payments", "p1").Disposition != "held" {
+		t.Fatalf("withheld allocation did not hold the payment cleanly: %+v", preview.Findings)
 	}
 }
 
