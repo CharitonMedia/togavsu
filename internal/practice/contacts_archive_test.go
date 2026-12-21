@@ -242,16 +242,36 @@ func TestContactsZIPKeepsPracticeChangesInAnOuterTransaction(t *testing.T) {
 
 func TestPracticeCommitFailurePreservesOuterEdit(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		export bool
-	}{{"audit-only export", true}, {"ordinary practice transaction", false}} {
+		name string
+		fail func(context.Context, *Durable, *Service, domain.Principal, domain.ID) error
+	}{
+		{"audit-only export", func(ctx context.Context, store *Durable, svc *Service, p domain.Principal, id domain.ID) error {
+			return store.transactAuditSnapshot(ctx, svc, func(ctx context.Context, local *Service) error {
+				return recordSyntheticExport(ctx, local, p, id)
+			})
+		}},
+		{"ordinary practice transaction", func(ctx context.Context, store *Durable, svc *Service, p domain.Principal, id domain.ID) error {
+			return store.Transact(ctx, svc, func(ctx context.Context, local *Service) error {
+				return recordSyntheticExport(ctx, local, p, id)
+			})
+		}},
+		{"standalone practice write", func(ctx context.Context, _ *Durable, svc *Service, p domain.Principal, id domain.ID) error {
+			return recordSyntheticExport(ctx, svc, p, id)
+		}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkPracticeCommitFailurePreservesOuterEdit(t, tc.export)
+			checkPracticeCommitFailurePreservesOuterEdit(t, tc.fail)
 		})
 	}
 }
 
-func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, export bool) {
+func recordSyntheticExport(ctx context.Context, svc *Service, p domain.Principal, id domain.ID) error {
+	return svc.record(ctx, p, []change{{
+		Entity: "contact_export", EntityID: id, Field: "synthetic", New: "attempted export", SkipEvent: true,
+	}})
+}
+
+func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, fail func(context.Context, *Durable, *Service, domain.Principal, domain.ID) error) {
 	t.Helper()
 	ctx := context.Background()
 	pool := requirePG(t)
@@ -285,7 +305,6 @@ func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, export bool) {
 			t.Fatal(err)
 		}
 	}
-	handler := testHandler(t, svc).Routes()
 	const changed = "Updated contact"
 	if err := audit.WithTx(ctx, pool, func(txCtx context.Context) error {
 		if _, err := svc.UpdateContact(txCtx, admin, row.ID, ContactInput{Kind: KindPerson, FullName: changed}); err != nil {
@@ -295,22 +314,8 @@ func checkPracticeCommitFailurePreservesOuterEdit(t *testing.T, export bool) {
 		if err := store.SaveHit(txCtx, hit); err != nil {
 			return err
 		}
-		if !export {
-			err := store.Transact(ctx, svc, func(ctx context.Context, local *Service) error {
-				return local.record(ctx, admin, []change{{
-					Entity: "contact_export", EntityID: row.ID, Field: "synthetic", New: "attempted export", SkipEvent: true,
-				}})
-			})
-			if !audit.CommitOutcomeUnknown(err) {
-				t.Errorf("expected a deferred commit error, got %v", err)
-			}
-			return nil
-		}
-		response := httptest.NewRecorder()
-		req := authReq(http.MethodGet, "/api/v1/contacts?format=zip", nil, admin)
-		handler.ServeHTTP(response, req.WithContext(ctx))
-		if response.Code != http.StatusInternalServerError {
-			t.Errorf("archive response %d: %s", response.Code, response.Body.String())
+		if err := fail(ctx, store, svc, admin, row.ID); !audit.CommitOutcomeUnknown(err) {
+			t.Errorf("expected a deferred commit error, got %v", err)
 		}
 		return nil
 	}); err != nil {

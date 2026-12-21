@@ -48,6 +48,7 @@ var _ Store = (*Durable)(nil)
 
 type pendingPracticeWrite struct {
 	tx      *sql.Tx
+	xid     string
 	records []record
 }
 
@@ -540,7 +541,17 @@ func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAud
 	defer cancel()
 	return d.withResolvedPracticeCommit(recovery, func(ctx context.Context, tx audit.Querier) error {
 		if !auditOnly {
-			return d.loadSnapshot(ctx, tx, d.pending)
+			var unresolved []pendingPracticeWrite
+			for _, pending := range d.pending {
+				var inProgress bool
+				if err := tx.QueryRowContext(ctx, `SELECT COALESCE(pg_xact_status($1::xid8) = 'in progress', false)`, pending.xid).Scan(&inProgress); err != nil {
+					return err
+				}
+				if inProgress {
+					unresolved = append(unresolved, pending)
+				}
+			}
+			return d.loadSnapshot(ctx, tx, unresolved)
 		}
 		// An export owns only its audit rows. Other transactions can have
 		// live edits that have not reached a committed snapshot yet.
@@ -617,18 +628,52 @@ func (d *Durable) commit(ctx context.Context, list []record, audits []domain.Aud
 
 // commitWith is commit that first runs pre in the same transaction (InTx).
 func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain.AuditEntry, pre []func(context.Context) error) error {
-	if err := d.persistUnit(ctx, list, audits, pre); err != nil {
-		d.reload(ctx)
+	if len(list) == 0 && len(audits) == 0 && len(pre) == 0 {
+		return nil
+	}
+	if tx := audit.Tx(ctx, d.db); tx != nil {
+		err := d.persistUnit(ctx, list, audits, pre)
+		if err == nil && len(list) != 0 {
+			err = d.trackPending(ctx, tx, list)
+		}
+		if err != nil {
+			d.reload(ctx)
+		}
 		return err
 	}
-	if tx := audit.Tx(ctx, d.db); tx != nil && len(list) != 0 {
-		d.pending = append(d.pending, pendingPracticeWrite{tx: tx, records: list})
-		audit.OnFinish(ctx, tx, func(context.Context) {
-			d.wmu.Lock()
-			defer d.wmu.Unlock()
-			d.pending = slices.DeleteFunc(d.pending, func(item pendingPracticeWrite) bool { return item.tx == tx })
-		})
+	err := audit.WithTx(ctx, d.db, func(ctx context.Context) error {
+		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
+			return err
+		}
+		return d.persistUnit(ctx, list, audits, pre)
+	})
+	if audit.CommitOutcomeUnknown(err) {
+		if recoveryErr := d.recoverCommit(ctx, false, nil); recoveryErr != nil {
+			stopUnstored(fmt.Errorf("practice: cannot reload after an uncertain commit: %w", recoveryErr))
+		}
+	} else if err != nil {
+		d.reload(ctx)
 	}
+	return err
+}
+
+func (d *Durable) trackPending(ctx context.Context, tx *sql.Tx, list []record) error {
+	for i := range d.pending {
+		if d.pending[i].tx == tx {
+			d.pending[i].records = append(d.pending[i].records, list...)
+			return nil
+		}
+	}
+	var xid string
+	if err := tx.QueryRowContext(ctx, `SELECT pg_current_xact_id()::text`).Scan(&xid); err != nil {
+		return err
+	}
+	d.pending = append(d.pending, pendingPracticeWrite{tx: tx, xid: xid, records: list})
+	audit.OnFinish(ctx, tx, func(context.Context) {
+		d.wmu.Lock()
+		defer d.wmu.Unlock()
+		d.pending = slices.DeleteFunc(d.pending, func(item pendingPracticeWrite) bool { return item.tx == tx })
+	})
 	return nil
 }
 

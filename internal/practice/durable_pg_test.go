@@ -393,6 +393,55 @@ func TestTransactRefreshesMemoryAfterCommitError(t *testing.T) {
 	}
 }
 
+func TestCommitRecoverySkipsResolvedPendingWrite(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(9), domain.RoleAdmin)
+	putUser(t, store.Memory, admin, "Recovery Admin")
+	contact, err := svc.CreateContact(ctx, admin, ContactInput{Kind: KindPerson, FullName: "Original contact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending pendingPracticeWrite
+	if err := audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		if _, err := svc.UpdateContact(txCtx, admin, contact.ID, ContactInput{Kind: KindPerson, FullName: "Earlier edit"}); err != nil {
+			return err
+		}
+		if len(store.pending) != 1 {
+			t.Fatalf("expected one tracked outer transaction, got %d", len(store.pending))
+		}
+		pending = store.pending[0]
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const newer = "Newer committed edit"
+	if _, err := svc.UpdateContact(ctx, admin, contact.ID, ContactInput{Kind: KindPerson, FullName: newer}); err != nil {
+		t.Fatal(err)
+	}
+	store.wmu.Lock()
+	// Simulate the completed outer transaction whose finish callback has
+	// not acquired the mutation lock yet.
+	store.pending = append(store.pending, pending)
+	err = store.recoverCommit(ctx, false, nil)
+	store.wmu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := svc.GetContact(ctx, admin, contact.ID)
+	if err != nil || current.FullName != newer {
+		t.Fatalf("recovered name = %q, error %v", current.FullName, err)
+	}
+}
+
 // TestServiceMutationIsOneTransaction: when the audit append of a service mutation fails,
 // none of that mutation's rows persist, in Memory, in Postgres or after a restart. Before
 // the unit of work, UpdateMatter and CloseMatter committed the matter row, the close record
