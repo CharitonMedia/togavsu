@@ -731,6 +731,54 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 	}
 }
 
+func TestMatterMutationAndReplayCommitTogether(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(9), domain.RoleAdmin, domain.RoleAttorney)
+	putUser(t, store.Memory, admin, "Export Admin")
+	area := makeArea(t, svc, admin, "Probate")
+	matter, err := makeMatterErr(svc, admin, area, "Matter to archive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`CREATE FUNCTION fail_archive_replay() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'synthetic replay failure'; END $$`,
+		`CREATE CONSTRAINT TRIGGER fail_archive_replay AFTER INSERT ON practice_records
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'idem')
+			EXECUTE FUNCTION fail_archive_replay()`,
+	} {
+		if _, err := pool.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var replay map[string]any
+	_, hold, err := svc.idemBegin(ctx, admin, "atomic-archive", "archive_matter", string(matter.ID), nil, &replay)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.abort()
+	_, err = svc.matterMutationReplay(ctx, admin, matter.ID, hold, func(ctx context.Context) error {
+		_, err := svc.ArchiveMatter(ctx, admin, matter.ID)
+		return err
+	})
+	if !audit.CommitOutcomeUnknown(err) {
+		t.Fatalf("expected rejected archive replay commit, got %v", err)
+	}
+	got, err := store.Matter(ctx, matter.ID)
+	if err != nil || got.Archived {
+		t.Fatalf("archive after replay rollback = %t, error %v", got.Archived, err)
+	}
+}
+
 func TestContactsZIPBufferLimit(t *testing.T) {
 	archive := contactsZIPBuffer{limit: 4}
 	if n, err := archive.Write([]byte("1234")); n != 4 || err != nil {

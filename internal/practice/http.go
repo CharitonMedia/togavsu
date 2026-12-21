@@ -1022,18 +1022,11 @@ func (h *Handler) reopenJSON(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, replay)
 		return
 	}
-	matter, err := h.Svc.ReopenMatter(r.Context(), p, id, body.Reason)
+	doc, err := h.Svc.matterMutationReplay(r.Context(), p, id, hold, func(ctx context.Context) error {
+		_, err := h.Svc.ReopenMatter(ctx, p, id, body.Reason)
+		return err
+	})
 	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	view, err := h.Svc.GetMatter(r.Context(), p, matter.ID)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	doc := matterItem(view)
-	if err := hold.finish(r.Context(), doc); err != nil {
 		writeErr(w, err)
 		return
 	}
