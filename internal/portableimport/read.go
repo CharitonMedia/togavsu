@@ -239,7 +239,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			switch entity.Entity {
 			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
 				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
-				"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "trust_flag_parts":
+				"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs":
 			default:
 				continue
 			}
@@ -793,7 +793,13 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			required["matter"] = "matters"
 		}
 	case "conflict_reviews":
-		required["matter"], required["conflict_record"], required["decided_by"] = "matters", "conflict_records", "users"
+		required["matter"], required["decided_by"] = "matters", "users"
+		// Reviews of contact and matter-party hits have no conflict-record ID.
+		for name, entity := range map[string]string{"conflict_record": "conflict_records", "contact": "contacts", "matter_party": "matter_parties"} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
+		}
 	case "notes":
 		if presentDocumentRef(fields["matter"]) || !presentDocumentRef(fields["contact"]) {
 			required["matter"] = "matters"
@@ -834,6 +840,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			(row.paymentDestination == "trust" || (row.paymentMethod == "internal_transfer" && !trustSynced))
 		if presentDocumentRef(fields["trust_entry"]) || postedTrustPayment {
 			required["trust_entry"] = "trust_ledger"
+		}
+		if presentDocumentRef(fields["reversal_entry"]) ||
+			(row.paymentStatus == "reversed" && !trustSynced && (postedTrustPayment || required["trust_entry"] != "")) {
+			required["reversal_entry"] = "trust_ledger"
 		}
 		var partial bool
 		if raw, supplied := fields["partial"]; !supplied || json.Unmarshal(raw, &partial) == nil {
@@ -922,6 +932,18 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["matter"], required["payer_contact"] = "matters", "contacts"
 	case "payment_plan_invoices":
 		required["plan"], required["invoice"] = "payment_plans", "invoices"
+	case "payment_plan_occurrences":
+		required["plan"] = "payment_plans"
+		if presentDocumentRef(fields["payment"]) {
+			required["payment"] = "payments"
+		}
+	case "trust_reconciliation_signoffs":
+		required["account"], required["reconciliation"] = "trust_accounts", "trust_reconciliations"
+		for name, entity := range map[string]string{"report_file": "files", "report_version": "file_versions", "signoff": "trust_reconciliation_signoffs", "next_reconciliation": "trust_reconciliations"} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
+		}
 	case "trust_flag_parts":
 		required["flag"], required["matter"] = "trust_flags", "matters"
 	case "trust_flags":
@@ -1352,7 +1374,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			if target != nil && (target.trustReversal ||
 				conflictingKnownIDs(row.accountID, target.accountID) ||
 				conflictingKnownIDs(row.clientID, target.clientID) ||
-				conflictingKnownIDs(row.matterID, target.matterID)) {
+				conflictingKnownIDs(row.matterID, target.matterID) ||
+				(row.amount != "" && target.amount != "" && !oppositeMinorUnits(row.amount, target.amount))) {
 				return true
 			}
 		}
@@ -1362,12 +1385,23 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return slices.Contains(row.deps, depRef{entity: "payment_allocations", id: row.sourceID})
 	}
 	if row.entity == "payment_refunds" && row.refundStatus == "completed" && row.trustEntryID != "" {
-		key := recordKey("trust_ledger", row.trustEntryID)
-		entry := open[key]
+		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
 		if entry == nil {
-			entry = held[key]
+			return false
 		}
-		return entry != nil && entry.trustKind != "" && entry.trustKind != "refund"
+		if entry.trustKind != "" && entry.trustKind != "refund" {
+			return true
+		}
+		payment := knownDependency("payments", row.paymentID, open, held)
+		if payment == nil {
+			return false
+		}
+		if conflictingKnownIDs(entry.matterID, payment.matterID) || conflictingKnownIDs(entry.clientID, payment.clientID) {
+			return true
+		}
+		original := knownDependency("trust_ledger", payment.trustEntryID, open, held)
+		return original != nil && (conflictingKnownIDs(entry.accountID, original.accountID) ||
+			conflictingKnownIDs(entry.matterID, original.matterID) || conflictingKnownIDs(entry.clientID, original.clientID))
 	}
 	if row.entity != "files" || row.currentVersion == "" {
 		return false
@@ -1378,6 +1412,25 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		version = held[key]
 	}
 	return version != nil && version.fileID != "" && version.fileID != row.sourceID
+}
+
+func knownDependency(entity, id string, open, held map[string]*decoded) *decoded {
+	key := recordKey(entity, id)
+	if row := open[key]; row != nil {
+		return row
+	}
+	return held[key]
+}
+
+// Amounts have already been parsed and normalized as signed integers.
+func oppositeMinorUnits(a, b string) bool {
+	if a == "0" {
+		return b == "0"
+	}
+	if unsigned, negative := strings.CutPrefix(a, "-"); negative {
+		return unsigned == b
+	}
+	return "-"+a == b
 }
 
 func conflictingKnownIDs(a, b string) bool {
@@ -1617,7 +1670,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFileVersion(line, members, checksums)
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
-		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "trust_flag_parts":
+		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
