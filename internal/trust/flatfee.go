@@ -86,6 +86,32 @@ func (s *Service) collected(ctx context.Context, matter domain.ID) (int64, error
 	return *v, nil
 }
 
+// ActiveFlatFeeApplications returns the ledger attribution for unreversed fee applications.
+func (s *Service) ActiveFlatFeeApplications(ctx context.Context, who domain.Principal, matter domain.ID) ([]Entry, error) {
+	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, matter); err != nil {
+		return nil, err
+	}
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT e.id, e.client_id, a.amount_cents
+		FROM trust_flat_fee_applications a
+		JOIN trust_ledger e ON e.id = a.trust_entry_id
+		WHERE a.matter_id = $1
+		AND NOT EXISTS (SELECT 1 FROM trust_ledger r WHERE r.reverses_id = e.id)
+		ORDER BY a.created_at, a.id`, string(matter))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var entries []Entry
+	for rows.Next() {
+		var entry Entry
+		if err := rows.Scan(&entry.ID, &entry.ClientID, &entry.AmountCents); err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, rows.Err()
+}
+
 // ApplyFlatFee moves the confirmed flat fee from trust to operating: one
 // transfer_to_operating entry, recorded as the matter's flat-fee application, after which
 // the worklist shows Collected. The amount is required; the UI prefills the fee. Only an

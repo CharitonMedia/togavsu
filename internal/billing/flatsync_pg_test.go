@@ -183,7 +183,15 @@ func TestRealTrustOutsidePaymentCannotSettleFlatFee(t *testing.T) {
 // from trust again. A trust-page reversal reopens it.
 func TestRealTrustPageApplyCreditsSentFeeInvoice(t *testing.T) {
 	r := realTrustFx(t)
-	m, c := r.matter("Sent-first will", "flat", 500_00, 0)
+	m, _ := r.matter("Sent-first will", "flat", 500_00, 0)
+	payer, err := r.ps.CreateContact(r.ctx, r.staff, practice.ContactInput{Kind: "person", GivenName: "Second", FamilyName: "Client"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := payer.ID
+	if _, err := r.ps.AddParty(r.ctx, r.staff, m.ID, practice.PartyInput{ContactID: c, Role: "client"}); err != nil {
+		t.Fatal(err)
+	}
 	r.deposit(m.ID, c, 1000_00)
 	inv := r.sent(m.ID)
 	if !r.agingHas(inv.ID) || !r.unpaidWarning(m.ID) {
@@ -213,7 +221,8 @@ func TestRealTrustPageApplyCreditsSentFeeInvoice(t *testing.T) {
 		t.Fatal("billing took the fee from trust a second time")
 	}
 	pays, err := r.svc.Payments(r.ctx, r.accountant, PaymentFilter{InvoiceID: inv.ID})
-	if err != nil || len(pays) != 1 || !pays[0].TrustSynced || pays[0].AmountCents != 500_00 {
+	if err != nil || len(pays) != 1 || !pays[0].TrustSynced || pays[0].AmountCents != 500_00 ||
+		pays[0].ContactID != c || pays[0].TrustEntryID != res.Entry.ID {
 		t.Fatalf("credit: %+v %v", pays, err)
 	}
 	// The credit is trust's; it is reversed only on the trust page.

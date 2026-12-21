@@ -63,6 +63,18 @@ func (l *TrustLink) FlatFeeCollected(ctx context.Context, matter domain.ID) (dom
 	return domain.Cents(st.CollectedCents), nil
 }
 
+func (l *TrustLink) activeFlatFeeCredits(ctx context.Context, matter domain.ID) ([]flatFeeCredit, error) {
+	entries, err := l.Svc.ActiveFlatFeeApplications(ctx, domain.SystemPrincipal(), matter)
+	if err != nil {
+		return nil, err
+	}
+	credits := make([]flatFeeCredit, 0, len(entries))
+	for _, entry := range entries {
+		credits = append(credits, flatFeeCredit{EntryID: entry.ID, ClientID: entry.ClientID, Amount: domain.Cents(entry.AmountCents)})
+	}
+	return credits, nil
+}
+
 func (l *TrustLink) posted(joined bool, res trust.PostResult) TrustPosted {
 	return TrustPosted{EntryID: res.Entry.ID, Result: res, Pending: joined, Effects: res}
 }

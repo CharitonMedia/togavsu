@@ -95,6 +95,15 @@ func (s *Service) syncFlatFee(t *txn, m domain.Matter) error {
 	if m.BillingType != billingFlat || s.d.Trust == nil {
 		return nil
 	}
+	if ledger, ok := s.d.Trust.(interface {
+		activeFlatFeeCredits(context.Context, domain.ID) ([]flatFeeCredit, error)
+	}); ok {
+		applications, err := ledger.activeFlatFeeCredits(t.ctx, m.ID)
+		if err != nil {
+			return err
+		}
+		return s.syncFlatFeeCredits(t, m, applications)
+	}
 	applied, err := s.d.Trust.FlatFeeCollected(t.ctx, m.ID)
 	if err != nil {
 		return err
@@ -155,7 +164,72 @@ func (s *Service) syncFlatFee(t *txn, m domain.Matter) error {
 	if have >= target {
 		return nil
 	}
-	return s.creditFee(t, m, target-have)
+	clients, err := s.committedClientParties(t.ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	credit := flatFeeCredit{Amount: target - have}
+	if len(clients) > 0 {
+		credit.ClientID = clients[0]
+	}
+	return s.creditFee(t, m, credit)
+}
+
+type flatFeeCredit struct {
+	EntryID  domain.ID
+	ClientID domain.ID
+	Amount   domain.Cents
+}
+
+// syncFlatFeeCredits reconciles by ledger entry, including when a reversal and
+// a replacement leave the total collected unchanged.
+func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []flatFeeCredit) error {
+	own, synced, err := s.feePayments(t.ctx, m.ID)
+	if err != nil {
+		return err
+	}
+	active := make(map[domain.ID]flatFeeCredit, len(applications))
+	for _, application := range applications {
+		active[application.EntryID] = application
+	}
+	covered := make(map[domain.ID]domain.Cents, len(applications))
+	for _, payment := range append(own, synced...) {
+		entry := payment.TrustEntryID
+		application, live := active[entry]
+		if live && (!payment.TrustSynced || payment.ContactID == application.ClientID) {
+			covered[entry], err = covered[entry].Add(payment.AmountCents)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if !live && !entry.IsZero() {
+			reversal, err := s.d.Trust.Reversal(t.ctx, m.ID, entry)
+			if err != nil {
+				return err
+			}
+			if reversal.IsZero() {
+				continue
+			}
+			if err := s.unsettle(t, payment, reversal, "fee application reversed on the trust page"); err != nil {
+				return err
+			}
+		} else if payment.TrustSynced {
+			// Rebuild older aggregate credits and credits whose payer disagrees with the ledger.
+			if err := s.unsettle(t, payment, "", "match flat-fee credit to the trust ledger"); err != nil {
+				return err
+			}
+		}
+	}
+	for _, application := range applications {
+		application.Amount -= covered[application.EntryID]
+		if positive(int64(application.Amount)) {
+			if err := s.creditFee(t, m, application); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // unsettle marks a fee payment reversed and returns its amount to the invoice balance.
@@ -181,7 +255,7 @@ func (s *Service) unsettle(t *txn, row Payment, reversal domain.ID, reason strin
 // creditFee credits up to amount of a trust-page fee application to the open fee invoice.
 // With no open fee invoice (none yet, a draft, or one already paid) nothing is credited;
 // the next sync after the invoice is sent credits it.
-func (s *Service) creditFee(t *txn, m domain.Matter, amount domain.Cents) error {
+func (s *Service) creditFee(t *txn, m domain.Matter, application flatFeeCredit) error {
 	inv, billed, err := s.flatFeeInvoice(t.ctx, m.ID)
 	if err != nil || !billed {
 		return err
@@ -194,7 +268,7 @@ func (s *Service) creditFee(t *txn, m domain.Matter, amount domain.Cents) error 
 	if err != nil {
 		return err
 	}
-	credit := min(amount, owed, inv.BalanceDueCents)
+	credit := min(application.Amount, owed, inv.BalanceDueCents)
 	if !positive(int64(credit)) {
 		return nil
 	}
@@ -202,15 +276,12 @@ func (s *Service) creditFee(t *txn, m domain.Matter, amount domain.Cents) error 
 	if err != nil {
 		return err
 	}
-	client := domain.ID("")
-	if c := s.clientParties(m.ID); len(c) > 0 {
-		client = c[0]
-	}
 	desc := "Flat fee applied on the trust page, credited to invoice " + inv.Number
 	row := Payment{ReceivedOn: s.today(t.ctx), MatterFee: true, TrustSynced: true}
 	row.Payment = domain.Payment{
-		Meta: meta, ContactID: client, MatterID: m.ID, AmountCents: credit, Destination: DestOperating,
-		Method: MethodInternal, ReferenceNumber: "trust flat fee", Status: PayCompleted, InvoiceID: inv.ID,
+		Meta: meta, ContactID: application.ClientID, MatterID: m.ID, AmountCents: credit, Destination: DestOperating,
+		TrustEntryID: application.EntryID,
+		Method:       MethodInternal, ReferenceNumber: "trust flat fee", Status: PayCompleted, InvoiceID: inv.ID,
 		Source: sourceOf(t.p, ""),
 	}
 	if err := s.applyToInvoice(t, inv.ID, credit); err != nil {
