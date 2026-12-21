@@ -37,20 +37,22 @@ type AIAttempt struct {
 	TokensOut     int    `json:"tokens_out"`
 	CostMicroUSD  int64  `json:"cost_micro_usd"`
 	UsageReported *bool  `json:"usage_reported,omitempty"`
+	costEstimated *bool
 }
 
 // AICall is the API contract's AiCall.
 type AICall struct {
-	ID            domain.ID      `json:"id"`
-	CreatedAt     time.Time      `json:"created_at"`
-	CreatedBy     string         `json:"created_by"`
-	Task          string         `json:"task"`
-	Provider      string         `json:"provider"`
-	Model         string         `json:"model"`
-	TokensIn      int            `json:"tokens_in"`
-	TokensOut     int            `json:"tokens_out"`
-	CostMicroUSD  int64          `json:"cost_micro_usd"`
-	UsageReported *bool          `json:"usage_reported,omitempty"`
+	ID            domain.ID `json:"id"`
+	CreatedAt     time.Time `json:"created_at"`
+	CreatedBy     string    `json:"created_by"`
+	Task          string    `json:"task"`
+	Provider      string    `json:"provider"`
+	Model         string    `json:"model"`
+	TokensIn      int       `json:"tokens_in"`
+	TokensOut     int       `json:"tokens_out"`
+	CostMicroUSD  int64     `json:"cost_micro_usd"`
+	UsageReported *bool     `json:"usage_reported,omitempty"`
+	costEstimated *bool
 	FellBack      bool           `json:"fell_back"`
 	Attempts      []AIAttempt    `json:"attempts"`
 	Output        map[string]any `json:"output,omitempty"`
@@ -329,18 +331,13 @@ ORDER BY created_at DESC, id DESC LIMIT $9`, q.Module, q.Task, q.Provider, strin
 			c.CreatedAt, c.FellBack = time.UnixMicro(created).UTC(), fell == one
 			c.CostMicroUSD = cents * microUSDPerCent
 			if usage != "" {
-				reported := usage == "reported"
-				c.UsageReported = &reported
-			}
-			if c.FellBack {
-				var failedUsage *bool
-				if c.UsageReported != nil {
-					reported := false
-					failedUsage = &reported
+				c.applyPasuUsage(usage, fbProvider, fbModel)
+			} else {
+				if c.FellBack {
+					c.Attempts = append(c.Attempts, AIAttempt{Provider: fbProvider, Model: fbModel, Status: "failed"})
 				}
-				c.Attempts = append(c.Attempts, AIAttempt{Provider: fbProvider, Model: fbModel, Status: "failed", UsageReported: failedUsage})
+				c.Attempts = append(c.Attempts, AIAttempt{Provider: c.Provider, Model: c.Model, Status: "succeeded", TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD})
 			}
-			c.Attempts = append(c.Attempts, AIAttempt{Provider: c.Provider, Model: c.Model, Status: "succeeded", TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD, UsageReported: c.UsageReported})
 			switch {
 			case mod != "":
 				c.Requester = "module:" + mod

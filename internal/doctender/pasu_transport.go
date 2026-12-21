@@ -154,19 +154,19 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, expec
 }
 
 type pasuRoundTripper struct {
-	transport *http.Transport
-	authorize func(context.Context) (string, error)
-	intent    func(context.Context) error
-	provider  string
-	model     string
-	expectKey bool
-	status    int
-	key       string
-	started   bool
-	dialed    bool
-	written   atomic.Bool
-	capture   bool
-	reply     pasuWireReply
+	transport       *http.Transport
+	authorize       func(context.Context) (string, error)
+	intent          func(context.Context) error
+	provider        string
+	model           string
+	expectKey       bool
+	status          int
+	key             string
+	started         bool
+	networkDeadline bool
+	written         atomic.Bool
+	capture         bool
+	reply           pasuWireReply
 }
 
 type pasuWireReply struct {
@@ -247,9 +247,9 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	addr := net.JoinHostPort(host, port)
 	// The supplied dialer only uses the vetted peers collected at URL validation.
-	p.dialed = true
 	conn, err := p.transport.DialContext(ctx, "tcp", addr)
 	if err != nil {
+		p.networkDeadline = errors.Is(ctx.Err(), context.DeadlineExceeded)
 		return nil, err
 	}
 	transferred := false
@@ -262,6 +262,7 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
 		conn = tlsConn
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			p.networkDeadline = errors.Is(ctx.Err(), context.DeadlineExceeded)
 			return nil, err
 		}
 	}
@@ -357,7 +358,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) && wire.dialed && !wire.started {
+			if wire.networkDeadline {
 				return Response{}, PasuAttemptFacts{}, inference.ErrRetryableProvider
 			}
 			return Response{}, PasuAttemptFacts{}, ctx.Err()

@@ -58,8 +58,8 @@ func TestPGPasuNamedConnections(t *testing.T) {
 	req["revision"] = 2
 	var requestHash, idemResponse string
 	if err := f.app.Pool.QueryRow("SELECT request_hash,response FROM core_idempotency WHERE operation='putPasuAiConnections'").Scan(&requestHash, &idemResponse); err != nil ||
-		strings.Contains(requestHash, "synthetic-key-one") || strings.Contains(idemResponse, "synthetic-key-one") || strings.Contains(idemResponse, "credential_ref") {
-		t.Fatal("idempotency persistence exposed credential material")
+		strings.Contains(requestHash, "synthetic-key-one") || strings.TrimSpace(idemResponse) != "2" {
+		t.Fatal("idempotency did not retain only the opaque registry revision")
 	}
 	for _, body := range []string{create.body, f.admin.must(http.StatusOK, "GET", path, nil).body,
 		f.admin.must(http.StatusOK, "GET", "/api/v1/settings", nil).body} {
@@ -121,6 +121,9 @@ func TestPGPasuNamedConnections(t *testing.T) {
 	c.HasCredential = false
 	f.admin.must(http.StatusOK, "PUT", path, map[string]any{"expected_revision": 2, "revision": 3, "connections": []pasuConnectionView{c},
 		"approvals": []inference.Approval{}})
+	if replay := f.admin.do("PUT", path, req, "Idempotency-Key", "synthetic-registry-write"); replay.code != http.StatusConflict {
+		t.Fatal("superseded PUT replay disclosed a stale registry")
+	}
 	if repeated := f.admin.do("POST", path+"/check", checkBody, "Idempotency-Key", "synthetic-catalog-check"); repeated.code != http.StatusForbidden {
 		t.Fatal("revoked connection replayed catalog status")
 	}
@@ -153,6 +156,22 @@ func TestPasuAttestationAttributesCurrentAdmin(t *testing.T) {
 	rendered, err := json.Marshal(ui)
 	if err != nil || strings.Contains(string(rendered), "untrusted") {
 		t.Fatal("unverified claimant retained in evidence")
+	}
+	for _, malformed := range []func(*inference.Evidence){
+		func(v *inference.Evidence) { v.Revision = 0 },
+		func(v *inference.Evidence) { v.EndpointID = "" },
+		func(v *inference.Evidence) { v.AccountID = "wrong-account" },
+		func(v *inference.Evidence) { v.ReferenceID = "" },
+		func(v *inference.Evidence) { v.Conditions.Training = "not-a-policy" },
+		func(v *inference.Evidence) { v.Conditions.Retention = "not-a-policy" },
+	} {
+		bad := *e
+		malformed(&bad)
+		approval := a1
+		approval.Evidence = &bad
+		if _, _, err := preparePasuRegistry(inference.Registry{Revision: 1}, pasuRegistryView{Revision: 2, Connections: []pasuConnectionView{c}, Approvals: []inference.Approval{approval}}, nil, a, now); !errors.Is(err, inference.ErrConfig) {
+			t.Fatalf("malformed evidence was admitted: %#v", bad)
+		}
 	}
 }
 
@@ -189,10 +208,14 @@ func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 
 func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	var primaryCalls, secondaryCalls atomic.Int32
-	var revokeWhilePrimary, omitUsage atomic.Bool
+	var revokeWhilePrimary, omitUsage, pricedPrimary atomic.Bool
 	var revoked atomic.Bool
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		primaryCalls.Add(1)
+		if pricedPrimary.Load() {
+			_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"\"}}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}"))
+			return
+		}
 		if revokeWhilePrimary.Load() {
 			revoked.Store(true)
 		}
@@ -311,12 +334,31 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	if _, _, err := f.app.callPasuInference(context.Background(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant); err != nil {
 		t.Fatalf("a response with unreported usage should still succeed: %v", err)
 	}
+	omitUsage.Store(false)
+	pricedPrimary.Store(true)
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.model_prices", map[string]any{"value": map[string]any{
+		a.Model: map[string]any{"input": 1e6, "output": 1e6}, b.Model: map[string]any{"input": 1e6, "output": 1e6},
+	}})
+	if _, _, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant); err != nil {
+		t.Fatalf("metered empty answer should allow separately authorized fallback: %v", err)
+	}
 	all := items(t, f.admin.must(http.StatusOK, "GET", "/api/v1/ai/calls?task=pasu.bot_stage", nil))
-	var known, unknown bool
+	var known, unknown, combined bool
 	for _, row := range all {
 		switch row["usage_reported"] {
 		case true:
 			known = known || row["tokens_in"] == float64(3)
+			if row["fell_back"] == true && row["tokens_in"] == float64(5) && row["cost_micro_usd"] == float64(100000) {
+				attempts, ok := row["attempts"].([]any)
+				if !ok || len(attempts) != 2 {
+					t.Fatal("metered fallback lost one realized route")
+				}
+				first, ok := attempts[0].(map[string]any)
+				if !ok || first["model"] != a.Model || first["tokens_in"] != float64(2) || first["cost_micro_usd"] != float64(30000) {
+					t.Fatal("metered fallback did not preserve the failed primary accounting")
+				}
+				combined = true
+			}
 		case false:
 			for _, field := range []string{"tokens_in", "tokens_out", "cost_micro_usd"} {
 				if value, present := row[field]; !present || value != nil {
@@ -326,7 +368,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 			unknown = true
 		}
 	}
-	if !known || !unknown {
+	if !known || !unknown || !combined {
 		t.Fatal("mounted AI call history did not distinguish reported and unknown usage")
 	}
 }

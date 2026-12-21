@@ -59,7 +59,7 @@ def add_pasu_inference_routes(api) -> None:
             response_schema=_VIEW, writes=False, **common)
     api.add("put", "/api/v1/ai/connections", operation_id="putPasuAiConnections",
             summary="Update named AI connections",
-            description="Atomically replaces the specified registry revision. Writes sealed credentials and admin audit metadata without echoing any key.",
+            description="Atomically replaces the specified registry revision. Writes sealed credentials and admin audit metadata without echoing any key. A keyed replay rehydrates an unchanged current revision; if another edit superseded it, reload the current configuration instead.",
             body_schema=_WRITE, response_schema=_VIEW, events=["setting.updated"], **common)
     api.add("post", "/api/v1/ai/connections/check", operation_id="checkPasuAiConnection",
             summary="Check a named AI connection and discover models",

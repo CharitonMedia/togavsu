@@ -5038,7 +5038,7 @@
       "assertion_statements": [
         "self.assertIn(\"cost_micro_usd\", call[\"properties\"])",
         "self.assertIn(\"cost_micro_usd\", call[\"required\"])",
-        "self.assertEqual(call[\"properties\"][\"cost_micro_usd\"][\"type\"], \"integer\")",
+        "self.assertEqual({part[\"type\"] for part in call[\"properties\"][\"cost_micro_usd\"][\"anyOf\"]}, {\"integer\", \"null\"})",
         "self.assertIn(\"cost_micro_usd\", attempt[\"required\"])",
         "self.assertEqual(operation[\"x-togavsu-mcp\"][\"tool\"], \"createAiCall\")",
         "self.assertEqual(operation[\"x-togavsu-access\"][\"external_effects\"], [\"provider_invocation\", \"log_write\"])",

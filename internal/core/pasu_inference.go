@@ -43,6 +43,23 @@ type pasuConnectionView struct {
 	HasCredential bool               `json:"has_credential"`
 }
 
+func (c *pasuConnectionView) UnmarshalJSON(raw []byte) error {
+	type view pasuConnectionView
+	var x struct {
+		view
+		Enabled       *bool `json:"enabled"`
+		HasCredential *bool `json:"has_credential"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&x); err != nil || x.Enabled == nil || x.HasCredential == nil {
+		return inference.ErrConfig
+	}
+	*c = pasuConnectionView(x.view)
+	c.Enabled, c.HasCredential = *x.Enabled, *x.HasCredential
+	return nil
+}
+
 type pasuRegistryView struct {
 	Revision    uint64               `json:"revision"`
 	Connections []pasuConnectionView `json:"connections"`
@@ -144,6 +161,10 @@ func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credenti
 	if len(keys) != len(credentials) {
 		return inference.Registry{}, nil, inference.ErrConfig
 	}
+	byID := make(map[string]inference.Connection, len(desired.Connections))
+	for _, c := range desired.Connections {
+		byID[c.ID] = c
+	}
 	oldEvidence := map[inference.Key]*inference.Evidence{}
 	for _, approval := range old.Approvals {
 		oldEvidence[approval.Route] = approval.Evidence
@@ -162,7 +183,8 @@ func preparePasuRegistry(old inference.Registry, next pasuRegistryView, credenti
 			return inference.Registry{}, nil, inference.ErrConfig
 		}
 		e.Source, e.Verifier, e.CheckedAt = "admin", actor.UserID, now.UTC()
-		if e.Route != k || e.Conditions.Training == "" || e.Conditions.Retention == "" ||
+		selected := byID[k.ConnectionID]
+		if e.Route != k || e.EndpointID != selected.EndpointID || e.AccountID != selected.AccountID ||
 			e.ExpiresAt.IsZero() || !e.ExpiresAt.After(now) || e.EffectiveAt.IsZero() ||
 			!e.ExpiresAt.After(e.EffectiveAt) {
 			return inference.Registry{}, nil, inference.ErrConfig
@@ -200,7 +222,8 @@ func (a *App) changePasuConnections(w http.ResponseWriter, r *http.Request) {
 	digest := hmac.New(sha256.New, a.setupKey)
 	_, _ = digest.Write([]byte("pasu.connection.idempotency:"))
 	_, _ = digest.Write(raw)
-	res, _, err := a.idempotentTx(r.Context(), actor, "putPasuAiConnections", r.Header.Get("Idempotency-Key"), digest.Sum(nil), func(ctx context.Context) (idemResult, error) {
+	var committed inference.Registry
+	res, replay, err := a.idempotentTx(r.Context(), actor, "putPasuAiConnections", r.Header.Get("Idempotency-Key"), digest.Sum(nil), func(ctx context.Context) (idemResult, error) {
 		var rows settings.Store = db.SettingsStore{DB: a.Pool, Dialect: "postgres"}
 		if tx := audit.Tx(ctx, a.Pool); tx != nil {
 			rows = db.SettingsInTx(tx, "postgres")
@@ -226,14 +249,37 @@ func (a *App) changePasuConnections(w http.ResponseWriter, r *http.Request) {
 		if err := a.publish(ctx, actor, "setting.updated", "setting", domain.ID("pasu.ai_connections"), "Updated Pasu inference configuration"); err != nil {
 			return idemResult{}, err
 		}
-		return idemResult{Status: http.StatusOK, Body: viewPasuRegistry(next, a.now())}, nil
+		committed = next
+		return idemResult{Status: http.StatusOK, Body: next.Revision}, nil
 	})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
+	if replay {
+		var revision uint64
+		raw, ok := res.Body.(json.RawMessage)
+		if !ok || json.Unmarshal(raw, &revision) != nil || revision != input.Revision {
+			writeErr(w, pasuInferenceErr(inference.ErrStale))
+			return
+		}
+		store, err := a.inferenceStore()
+		if err != nil {
+			writeErr(w, pasuInferenceErr(err))
+			return
+		}
+		committed, err = store.Current(r.Context())
+		if err != nil {
+			writeErr(w, pasuInferenceErr(err))
+			return
+		}
+		if committed.Revision != revision {
+			writeErr(w, pasuInferenceErr(inference.ErrStale))
+			return
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, res.Status, res.Body)
+	writeJSON(w, res.Status, viewPasuRegistry(committed, a.now()))
 }
 
 var pasuDiscoveryAdmission = make(chan struct{}, domain.PasuDiscoveryConcurrency)
@@ -368,7 +414,7 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 		return doctender.Response{}, nil, err
 	}
 	var answer doctender.Response
-	var first doctender.Route
+	var first *doctender.PasuPriorAttempt
 	gateway := inference.Gateway{
 		Current: store.Current, CheckGrant: grant, Now: a.now,
 		Send: func(ctx context.Context, d inference.Dispatch) ([]byte, error) {
@@ -406,11 +452,12 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 			}
 			auditCtx, finishAudit := context.WithTimeout(context.WithoutCancel(audit.Detach(ctx)), domain.PasuInferenceAuditGrace)
 			defer finishAudit()
-			if !d.Receipt.FellBack {
-				first = doctender.Route{Provider: string(d.Connection.Provider), Model: d.Model}
+			if !d.Receipt.FellBack && err != nil {
+				p := string(d.Connection.Provider)
 				if d.Connection.Provider == inference.Compatible {
-					first.Provider = doctender.ProviderCompatible
+					p = doctender.ProviderCompatible
 				}
+				first = &doctender.PasuPriorAttempt{Route: doctender.Route{Provider: p, Model: d.Model}, Outcome: outcomeID, Facts: facts}
 			}
 			// Record a durable privacy receipt first, independent of later
 			// usage accounting and the caller's transaction.
@@ -421,7 +468,7 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 				return nil, err
 			}
 			got.FellBack = d.Receipt.FellBack
-			previous := doctender.Route{}
+			var previous *doctender.PasuPriorAttempt
 			if got.FellBack {
 				previous = first
 			}

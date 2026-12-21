@@ -55,7 +55,11 @@ func TestStorePrivateRowsAndRollback(t *testing.T) {
 	if err := s.Change(ctx, actor, base.Revision, r, secrets); err != nil {
 		t.Fatal(err)
 	}
-	if len(log) != 1 || log[0].Old != "1" || log[0].New != "2" || log[0].Actor != actor.UserID {
+	if len(log) != 1 || log[0].Actor != actor.UserID ||
+		!strings.Contains(log[0].Old, `"revision":1`) ||
+		!strings.Contains(log[0].New, `"allow_protected":true`) ||
+		strings.Contains(log[0].New, "example.test") || strings.Contains(log[0].New, "firm-a") ||
+		strings.Contains(log[0].New, "contract-record") || strings.Contains(log[0].New, "synthetic-provider-key") {
 		t.Fatalf("unexpected audit: %#v", log)
 	}
 	v, ok, err := raw.Get(ctx, registryRow)

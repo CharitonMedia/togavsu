@@ -124,6 +124,16 @@ type Evidence struct {
 	Conditions  Conditions `json:"conditions"`
 }
 
+func (e Evidence) validShape() bool {
+	training := e.Conditions.Training
+	retention := e.Conditions.Retention
+	return opaque(e.Route.ConnectionID) && e.Route.ConnectionRevision != noRevision && ValidModelID(e.Route.Model) && knownOperation(e.Route.Operation) &&
+		e.Revision != noRevision && opaque(e.EndpointID) && opaque(e.AccountID) && opaque(e.ReferenceID) &&
+		!e.EffectiveAt.IsZero() && !e.ExpiresAt.IsZero() && e.ExpiresAt.After(e.EffectiveAt) &&
+		(training == "allowed" || training == "not_allowed" || training == "unknown") &&
+		(retention == "zero" || retention == "limited" || retention == "applies" || retention == "unknown")
+}
+
 type Approval struct {
 	Route          Key       `json:"route"`
 	Revision       uint64    `json:"revision"`
@@ -131,6 +141,34 @@ type Approval struct {
 	AllowGeneral   bool      `json:"allow_general"`
 	AllowProtected bool      `json:"allow_protected"`
 	Evidence       *Evidence `json:"evidence,omitempty"`
+}
+
+// UnmarshalJSON distinguishes explicit denied grants from omitted/null
+// fields in the admin and backup registry.
+func (a *Approval) UnmarshalJSON(raw []byte) error {
+	var v struct {
+		Route          Key             `json:"route"`
+		Revision       uint64          `json:"revision"`
+		Approved       *bool           `json:"approved"`
+		AllowGeneral   *bool           `json:"allow_general"`
+		AllowProtected *bool           `json:"allow_protected"`
+		Evidence       json.RawMessage `json:"evidence"`
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&v); err != nil || v.Approved == nil || v.AllowGeneral == nil || v.AllowProtected == nil {
+		return ErrConfig
+	}
+	var evidence *Evidence
+	if len(v.Evidence) != 0 {
+		val := json.NewDecoder(bytes.NewReader(v.Evidence))
+		val.DisallowUnknownFields()
+		if err := val.Decode(&evidence); err != nil || evidence == nil {
+			return ErrConfig
+		}
+	}
+	*a = Approval{Route: v.Route, Revision: v.Revision, Approved: *v.Approved, AllowGeneral: *v.AllowGeneral, AllowProtected: *v.AllowProtected, Evidence: evidence}
+	return nil
 }
 
 // Registry is a fully validated read snapshot. Reload from authoritative
@@ -243,7 +281,7 @@ func (r Registry) Validate() error {
 	for _, a := range r.Approvals {
 		k := a.Route
 		if connections[k.ConnectionID].Revision != k.ConnectionRevision || k.ConnectionRevision == noRevision ||
-			a.Revision == noRevision || !ValidModelID(k.Model) || !knownOperation(k.Operation) {
+			a.Revision == noRevision || !ValidModelID(k.Model) || !knownOperation(k.Operation) || a.Evidence != nil && !a.Evidence.validShape() {
 			return ErrConfig
 		}
 		if _, exists := routes[k]; exists {

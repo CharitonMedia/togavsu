@@ -123,25 +123,32 @@ for (const pg of plan.pages) {
     } else if (pg.action === "pasu-inference") {
       const panel = "[data-pasu-inference]";
       const form = panel + " [data-connection]";
+      const click = async (selector, phase) => {
+        try {
+          await page.locator(selector).setTimeout(20000).click();
+        } catch (err) {
+          throw new Error(phase + ": " + err.message);
+        }
+      };
       const status = async (want) => {
         await page.waitForFunction((sel, text) => document.querySelector(sel)?.textContent === text,
           {timeout: 20000}, panel + " [data-state]", want);
       };
       await status("Named inference connections loaded.");
-      await page.click(panel + " details summary");
+      await click(panel + " details summary", "open connection form");
       for (const [field, value] of Object.entries({
         id: "browser-fixture", endpoint_id: "local-fixture", account_id: "private-fixture",
         base_url: pg.query, key: "synthetic-pasu-browser-key"
       })) {
         await page.type(form + ' [name="' + field + '"]', value);
       }
-      await page.click(form + ' [type="submit"]');
+      await click(form + ' [type="submit"]', "save connection");
       await status("Saved browser-fixture. Only current route approvals will be used.");
       if (await page.$eval(form + ' [name="key"]', field => field.value !== "")) {
         problems.push("Pasu credential field was not cleared after save");
       }
       const firstRow = panel + " [data-connections] tr:first-child";
-      await page.click(firstRow + " button:nth-of-type(2)");
+      await click(firstRow + " button:nth-of-type(2)", "check stored connection");
       await status("Discovered 1 models for browser-fixture.");
       const models = await page.$$eval(panel + " datalist option", items => items.map(o => o.value));
       if (models.length !== 1 || models[0] !== "qc-local-model") problems.push("Pasu check did not expose the synthetic model");
@@ -149,10 +156,22 @@ for (const pg of plan.pages) {
       if (catalogGrantRows !== 0) problems.push("Pasu catalog discovery silently granted model access");
 
       const route = panel + " [data-route]";
-      await page.click(panel + " details:nth-of-type(2) summary");
+      await click(panel + " details:nth-of-type(2) summary", "open approval form");
       await page.type(route + ' [name="model"]', "old-model");
       await page.type(route + ' [name="reference_id"]', "old-evidence");
-      await page.click(route + ' [name="allow_protected"]');
+      await click(route + ' [name="allow_protected"]', "set draft protected approval");
+      await page.select(route + ' [name="operation"]', "bot_stage");
+      if (await page.$eval(route, form => form.elements.reference_id.value || form.elements.allow_protected.checked)) {
+        problems.push("Pasu operation change retained another route's privacy attestation");
+      }
+      await page.type(route + ' [name="reference_id"]', "old-bot-evidence");
+      await click(route + ' [name="allow_protected"]', "set draft protected bot approval");
+      await page.type(route + ' [name="model"]', "-changed");
+      if (await page.$eval(route, form => form.elements.reference_id.value || form.elements.allow_protected.checked)) {
+        problems.push("Pasu model change retained another route's privacy attestation");
+      }
+      await page.type(route + ' [name="reference_id"]', "draft-evidence");
+      await click(route + ' [name="allow_protected"]', "set draft protected approval before reload");
       const reload = panel + " [data-reload]";
       await page.focus(reload);
       await page.keyboard.press("Enter");
@@ -161,7 +180,7 @@ for (const pg of plan.pages) {
         problems.push("Pasu reload retained a draft privacy attestation");
       }
       page.once("dialog", dialog => { void dialog.accept(); });
-      await page.click(firstRow + " button:nth-of-type(3)");
+      await click(firstRow + " button:nth-of-type(3)", "disconnect the stored fixture");
       await status("Disconnected browser-fixture.");
       if (await page.$(firstRow + " button:nth-of-type(2)")) problems.push("Disconnected Pasu connection still offers a check");
     } else if (pg.action === "collapse") {

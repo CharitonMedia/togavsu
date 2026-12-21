@@ -199,6 +199,36 @@ func TestPasuTransportRechecksConnectedPeerAndRequiresIntent(t *testing.T) {
 	}
 }
 
+func TestPasuTransportAdmissionDeadlineDoesNotAllowFallback(t *testing.T) {
+	for _, phase := range []string{"intent", "grant"} {
+		t.Run(phase, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+			defer server.Close()
+			checked := false
+			waitThenRefuse := func(ctx context.Context) error { <-ctx.Done(); return inference.ErrDenied }
+			tr := PasuTransport{Timeout: 250 * time.Millisecond}
+			_, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "fixture"},
+				func(ctx context.Context) (string, error) {
+					if checked && phase == "grant" {
+						return "", waitThenRefuse(ctx)
+					}
+					checked = true
+					return "", nil
+				}, func(ctx context.Context) error {
+					if phase == "intent" {
+						return waitThenRefuse(ctx)
+					}
+					return nil
+				}, Request{Parts: []Part{{Text: "synthetic request"}}})
+			if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, inference.ErrRetryableProvider) ||
+				facts.WireState != "not_sent" || calls.Load() != 0 {
+				t.Fatalf("local admission deadline was not terminal: %v %#v", err, facts)
+			}
+		})
+	}
+}
+
 func TestPasuProviderModelAndUsageValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name, meta                        string

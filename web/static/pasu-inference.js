@@ -96,6 +96,19 @@
     selectRoute(this.value.trim());
   });
 
+  function resetRouteApproval() {
+    var model = routes.elements.model.value;
+    var operation = routes.elements.operation.value;
+    var connection = routes.elements.connection_id.value;
+    routes.reset();
+    routes.elements.model.value = model;
+    routes.elements.operation.value = operation;
+    routes.elements.connection_id.value = connection;
+  }
+
+  routes.elements.model.addEventListener("input", resetRouteApproval);
+  routes.elements.operation.addEventListener("change", resetRouteApproval);
+
   function newer(other, connection) {
     return other.filter(function (c) {return c.id !== connection.id;}).concat([connection]);
   }
@@ -206,7 +219,7 @@
             retention: d.get("retention"), retention_days: Number(d.get("retention_days")) || 0, exclusion: d.has("exclusion")}};
       }
       if ((a.evidence || a.allow_protected) &&
-          !window.confirm("Approve " + k.model + " for account " + c.account_id + ", endpoint " + c.endpoint_id + " (connection revision " + c.revision + ")?")) return;
+          !window.confirm("Approve " + k.model + " for " + k.operation + " on account " + c.account_id + ", endpoint " + c.endpoint_id + " (connection revision " + c.revision + ")?")) return;
       paint(await saveChange(config.connections, config.approvals.filter(function (x) {return x !== old;}).concat([a])));
       show("Saved route approval. Check the effective marker below.");
     });

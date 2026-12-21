@@ -166,10 +166,10 @@ func (s *Store) Change(ctx context.Context, p domain.Principal, expected uint64,
 		if !ok {
 			return ErrConfig
 		}
-		return logger.LogChange(ctx, settings.Change{
-			Key: registryRow, Old: fmt.Sprint(old.Revision), New: fmt.Sprint(next.Revision),
+		return logPolicyChange(ctx, logger, settings.Change{
+			Key:   registryRow,
 			Actor: p.UserID, Role: string(domain.RoleAdmin), Source: p.Source, TokenID: p.TokenID, ModuleID: p.ModuleID, At: now,
-		})
+		}, old, next)
 	})
 }
 

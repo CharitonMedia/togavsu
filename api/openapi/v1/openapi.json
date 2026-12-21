@@ -83626,7 +83626,7 @@
       "put": {
         "operationId": "putPasuAiConnections",
         "summary": "Update named AI connections",
-        "description": "Atomically replaces the specified registry revision. Writes sealed credentials and admin audit metadata without echoing any key.",
+        "description": "Atomically replaces the specified registry revision. Writes sealed credentials and admin audit metadata without echoing any key. A keyed replay rehydrates an unchanged current revision; if another edit superseded it, reload the current configuration instead.",
         "tags": [
           "AI"
         ],
@@ -103432,7 +103432,7 @@
           },
           "usage_reported": {
             "type": "boolean",
-            "description": "Present for named Pasu routes; false means token counts and estimated cost were not available."
+            "description": "Present for named Pasu routes; false means not all applicable token counts were reported. A null cost means a full estimate is not available."
           },
           "tokens_in": {
             "anyOf": [
@@ -103461,7 +103461,7 @@
               {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Sum of attempt costs in millionths of a US dollar; 15000 is $0.015. Zero means the call had no configured estimate; null means usage was unavailable."
+                "description": "Sum of attempt costs in millionths of a US dollar; 15000 is $0.015. Named Pasu calls report null if an attempt lacks token counts or a configured price. Existing legacy rows preserve their previous numeric values."
               },
               {
                 "type": "null"
@@ -103516,7 +103516,7 @@
           },
           "usage_reported": {
             "type": "boolean",
-            "description": "Present for named Pasu routes; false means token counts and estimated cost were not available."
+            "description": "Present for named Pasu routes; false means not all applicable token counts were reported. A null cost means a full estimate is not available."
           },
           "tokens_in": {
             "anyOf": [
@@ -103545,7 +103545,7 @@
               {
                 "type": "integer",
                 "minimum": 0,
-                "description": "This attempt's cost in millionths of a US dollar, including a failed attempt that was billed; null means usage was unavailable."
+                "description": "This attempt's cost in millionths of a US dollar, including an unsuccessful attempt with reported usage. Named Pasu attempts report null if usage or pricing is unavailable."
               },
               {
                 "type": "null"
