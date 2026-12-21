@@ -8,6 +8,9 @@ import (
 
 const MyCaseImportPath = PortableReviewPath + "/mycase"
 
+// MyCaseArchiveBytes allows a full native backup while bounding decoded data.
+const MyCaseArchiveBytes = 2 << 30
+
 // MyCaseResult describes one direct import. Case and file names are shown
 // only in this response and do not go in a redirect URL.
 type MyCaseResult struct {
@@ -44,7 +47,7 @@ func (h *Handler) myCasePage(w http.ResponseWriter, r *http.Request, p domain.Pr
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return "", "", nil, nil
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, PortableReviewUploadBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, MyCaseArchiveBytes+(1<<20))
 	result, err := h.MyCaseImport(r, p)
 	if err != nil {
 		return "", "", nil, err

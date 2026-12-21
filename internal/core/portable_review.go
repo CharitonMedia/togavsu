@@ -1013,12 +1013,23 @@ type portableUpload struct {
 }
 
 func readPortableUpload(r *http.Request, max int64) (portableUpload, error) {
+	var archive bytes.Buffer
+	upload, _, err := readPortableForm(r, max, &archive)
+	if err != nil {
+		return portableUpload{}, err
+	}
+	upload.body = archive.Bytes()
+	return upload, nil
+}
+
+func readPortableForm(r *http.Request, max int64, destination io.Writer) (portableUpload, int64, error) {
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" || r.Body == nil {
-		return portableUpload{}, reviewRejected()
+		return portableUpload{}, 0, reviewRejected()
 	}
 	reader := multipart.NewReader(r.Body, params["boundary"])
-	var archive []byte
+	var size int64
+	var hasArchive bool
 	fields := make(map[string]string)
 	for {
 		part, err := reader.NextPart()
@@ -1026,43 +1037,44 @@ func readPortableUpload(r *http.Request, max int64) (portableUpload, error) {
 			break
 		}
 		if err != nil {
-			return portableUpload{}, archiveReadError(err)
+			return portableUpload{}, 0, archiveReadError(err)
 		}
 		name := part.FormName()
 		switch name {
 		case "archive":
-			if archive != nil {
-				return portableUpload{}, reviewRejected()
+			if hasArchive {
+				return portableUpload{}, 0, reviewRejected()
 			}
-			archive, err = io.ReadAll(io.LimitReader(part, max+1))
+			hasArchive = true
+			size, err = io.Copy(destination, io.LimitReader(part, max+1))
 			if err != nil {
-				return portableUpload{}, archiveReadError(err)
+				return portableUpload{}, 0, archiveReadError(err)
 			}
-			if int64(len(archive)) > max {
-				return portableUpload{}, reviewTooLarge()
+			if size > max {
+				return portableUpload{}, 0, reviewTooLarge()
 			}
 		case "source_format", "source_dataset_id":
 			if _, exists := fields[name]; exists || part.FileName() != "" {
-				return portableUpload{}, reviewRejected()
+				return portableUpload{}, 0, reviewRejected()
 			}
 			value, err := io.ReadAll(io.LimitReader(part, sourceLabelMax+1))
 			if err != nil {
-				return portableUpload{}, archiveReadError(err)
+				return portableUpload{}, 0, archiveReadError(err)
 			}
 			if len(value) > sourceLabelMax {
-				return portableUpload{}, reviewRejected()
+				return portableUpload{}, 0, reviewRejected()
 			}
 			fields[name] = string(value)
 		default:
 			if err := discardPart(part); err != nil {
-				return portableUpload{}, err
+				return portableUpload{}, 0, err
 			}
 		}
 	}
-	if len(archive) == 0 {
-		return portableUpload{}, reviewRejected()
+	if size == 0 {
+		return portableUpload{}, 0, reviewRejected()
 	}
-	return portableUpload{body: archive, format: fields["source_format"], datasetID: fields["source_dataset_id"]}, nil
+	return portableUpload{format: fields["source_format"], datasetID: fields["source_dataset_id"]}, size, nil
 }
 
 func (u portableUpload) canonicalArchive(ctx context.Context, job string) ([]byte, error) {

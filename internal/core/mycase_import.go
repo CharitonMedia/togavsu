@@ -7,9 +7,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"io"
 	"maps"
 	"mime"
 	"net/http"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -25,7 +27,7 @@ import (
 )
 
 // importMyCase handles one administrator-authorized upload. It parses the
-// native files in memory and uses the regular matter and file write services.
+// native files and uses the regular matter and file write services.
 func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyCaseResult, error) {
 	var result dashboard.MyCaseResult
 	if err := reviewAdmin(p); err != nil {
@@ -49,14 +51,21 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 	if provisional || recovery {
 		return result, reviewUnavailable()
 	}
-	upload, err := readPortableUpload(r, portableArchiveMax)
+	archive, err := os.CreateTemp("", "togavsu-mycase-*.zip")
+	if err != nil {
+		return result, err
+	}
+	defer os.Remove(archive.Name())
+	defer archive.Close()
+	digest := sha256.New()
+	upload, size, err := readPortableForm(r, dashboard.MyCaseArchiveBytes, io.MultiWriter(archive, digest))
 	if err != nil {
 		return result, err
 	}
 	if !sourceLabel(upload.datasetID) || !utf8.ValidString(upload.datasetID) || strings.ContainsFunc(upload.datasetID, unicode.IsControl) {
 		return result, domain.Invalid("source_dataset_id", "Enter the MyCase dataset ID for this import.")
 	}
-	bundle, err := portablemycase.ReadCaseBundle(ctx, bytes.NewReader(upload.body), int64(len(upload.body)), portableArchiveMax)
+	bundle, err := portablemycase.ReadCaseBundle(ctx, archive, size, dashboard.MyCaseArchiveBytes)
 	if err != nil {
 		return result, domain.Invalid("archive", "The MyCase ZIP could not be read. Check cases.csv, the folder paths, and the upload size.")
 	}
@@ -69,7 +78,7 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		return result, err
 	}
 	result.FilesSkipped = bundle.Unmatched
-	archiveDigest := myCaseDigest(upload.body)
+	archiveDigest := hex.EncodeToString(digest.Sum(nil))
 	// Existing file provenance uses a source token. The digest makes the
 	// operator's dataset label a stable token even if it contains spaces.
 	fileDataset := myCaseDigest([]byte(dataset))
