@@ -57,7 +57,7 @@ LOCK TABLE pasu_tasks, pasu_task_comments, pasu_inbox IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM pasu_tasks) THEN
+  IF EXISTS (SELECT 1 FROM pasu_tasks) OR EXISTS (SELECT 1 FROM pasu_task_comments) OR EXISTS (SELECT 1 FROM pasu_inbox) THEN
     RAISE EXCEPTION 'cannot roll back Pasu tasks with existing records';
   END IF;
 END;

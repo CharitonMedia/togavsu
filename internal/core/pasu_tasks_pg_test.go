@@ -98,6 +98,10 @@ func TestPGPasuTaskViewsAndMCP(t *testing.T) {
 	if got := d.staff.must(http.StatusOK, "GET", path, nil); got.json["state"] != "done" || got.json["assignee_id"] != d.attyID || num(t, got.json, "version") != 4 {
 		t.Fatalf("task did not survive restart: %v", got.json)
 	}
+	if err := tryPasuDown(t, d.app); err == nil || !strings.Contains(err.Error(), "cannot roll back Pasu tasks with existing records") {
+		t.Fatalf("populated Pasu down must refuse without deleting tasks: %v", err)
+	}
+	d.staff.must(http.StatusOK, "GET", path, nil)
 }
 
 func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
@@ -282,6 +286,22 @@ func TestPGPasuTaskMigrationOrdinaryCoreUpgrade(t *testing.T) {
 			t.Fatalf("missing upgraded table: %s %v", name, err)
 		}
 	}
+}
+
+func tryPasuDown(t *testing.T, a *App) error {
+	t.Helper()
+	ctx := context.Background()
+	all, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := a.Pool.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	spec := db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: all, OneTransaction: true}
+	return db.RevertConn(ctx, conn, spec, []int{2450})
 }
 
 func isPasuCode(err error, code string) bool {
