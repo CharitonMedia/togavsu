@@ -1146,6 +1146,13 @@ func (p *parsedArchive) readManifestWarnings(raw json.RawMessage) {
 
 var errRenditionExclusion = errors.New("invalid file rendition exclusion")
 
+func documentExclusionError(entity, message string) error {
+	if entity == "file_renditions" {
+		return fmt.Errorf("%w: %s", errRenditionExclusion, message)
+	}
+	return errors.New(message)
+}
+
 func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 	if raw == nil {
 		return nil
@@ -1164,7 +1171,7 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 			return errors.New("invalid manifest exclusion entity")
 		}
 		if rawSource, ok := fields["source"]; ok && json.Unmarshal(rawSource, &source) != nil {
-			return errors.New("invalid manifest exclusion source")
+			return documentExclusionError(entity, "invalid manifest exclusion source")
 		}
 		if strings.TrimSpace(entity) == "" && strings.TrimSpace(source) == "" {
 			return errors.New("manifest exclusion requires an entity or source")
@@ -1173,15 +1180,15 @@ func (p *parsedArchive) readDocumentExclusions(raw json.RawMessage) error {
 			continue
 		}
 		if entity != "" && source != "" {
-			return errors.New("ambiguous document exclusion scope")
+			return documentExclusionError(entity, "ambiguous document exclusion scope")
 		}
 		var reason string
 		if err := json.Unmarshal(fields["reason"], &reason); err != nil || !documentReasonToken(reason) {
-			return errors.New("invalid document exclusion reason")
+			return documentExclusionError(entity, "invalid document exclusion reason")
 		}
 		plannedOmission := source == "documents" && reason == "not_requested"
 		if !plannedOmission && p.completeness != "partial" {
-			return errors.New("document exclusions require partial archive coverage")
+			return documentExclusionError(entity, "document exclusions require partial archive coverage")
 		}
 		switch {
 		case entity == "documents", source == "documents":

@@ -324,12 +324,20 @@ func TestRefreshKeepsSealedContactsWithLegacyRenditionExclusions(t *testing.T) {
 	body := durableBody{Snapshot: raw, Preview: Preview{Records: []StagedRecord{
 		{Identity: Identity{Entity: "contacts", SourceID: "c1"}, Disposition: "inserted"},
 	}}}
-	if err := refreshStagedFindings(context.Background(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if findRecord(t, body.Preview, "contacts", "c1").Disposition != "inserted" ||
-		!hasFinding(body.Preview, "diagnostic_rendition_exclusion", "file_renditions", "") {
-		t.Fatalf("unexpected refreshed preview: %+v", body.Preview)
+	for _, snapshot := range [][]byte{raw, buildArchive(t, archiveOptions{
+		completeness: "partial",
+		streams:      map[string]string{"contacts": jsonl(`{"id":"c1","kind":"person","full_name":"Sealed Contact"}`)},
+		exclusions:   json.RawMessage(`[{"entity":"file_renditions","id":"r1"}]`),
+	})} {
+		body.Snapshot = snapshot
+		body.Preview.Findings = nil
+		if err := refreshStagedFindings(context.Background(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if findRecord(t, body.Preview, "contacts", "c1").Disposition != "inserted" ||
+			!hasFinding(body.Preview, "diagnostic_rendition_exclusion", "file_renditions", "") {
+			t.Fatalf("unexpected refreshed preview: %+v", body.Preview)
+		}
 	}
 }
 

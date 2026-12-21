@@ -259,7 +259,7 @@ func (s *Store) apply(ctx context.Context, in parsedArchive, lim limits) (Previe
 		disposition = "inserted"
 	}
 	preview := publicPreview(in, records, disposition)
-	preview.Findings = appendFindings(nil, lim.findings, preview.Findings...)
+	preview.Findings = appendFindings(make([]Finding, 0), lim.findings, preview.Findings...)
 	if built != nil {
 		if err := ctx.Err(); err != nil {
 			return Preview{}, err

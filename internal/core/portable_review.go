@@ -1108,6 +1108,9 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 			item.Problem = "This export omits the links between matters and their parties."
 			item.FollowUp = "Check the source matters and add any party links you need."
 		case "unreconciled_source":
+			if finding.Entity == "practice_records" {
+				item.Stream = "Practice records"
+			}
 			item.Problem = "The exporter did not reconcile these practice records against the source."
 			item.FollowUp = "Compare the imported records with the source before relying on their completeness."
 		case "stale_current_version":
