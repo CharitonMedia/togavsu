@@ -29,6 +29,17 @@ func (a *App) noticeMatterViews(ctx context.Context, p domain.Principal, lock bo
 	return a.Store.NoticeMatterViews(ctx, p, lock, days, a.now())
 }
 
+// requireCommittedPasuBoard is the final native UI write gate. Taking the
+// shared settings lock after the canonical write avoids reversing the
+// task-then-setting lock order; rejection rolls back the entire action.
+func (a *App) requireCommittedPasuBoard(ctx context.Context) error {
+	tx := audit.Tx(ctx, a.Pool)
+	if err := db.LockSettingRead(ctx, tx, string(pasu.KanbanInbox)); err != nil {
+		return err
+	}
+	return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, tx), a.Settings, pasu.KanbanInbox)
+}
+
 // pasuNoticesVisible uses current recipient/assignee and matter policy.
 // Writes additionally order themselves against board switch changes.
 func (a *App) pasuNoticesVisible(ctx context.Context, p domain.Principal, lockSource bool) func([]string) (map[string]bool, error) {

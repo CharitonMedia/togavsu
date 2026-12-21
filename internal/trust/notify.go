@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/smtp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -223,20 +224,29 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 	// window. A notification mutation already holds its SQL connection.
 	tx := audit.Tx(ctx, s.db)
 	ctx = db.SettingsReadInTx(ctx, s.db, tx)
-	if q.lockSource && who.HasRole(domain.RoleClient) {
+	if q.lockSource {
 		if tx == nil {
 			return nil, errors.New("trust: notice recipient locking requires the mutation transaction")
 		}
-		// Every matter check must see the same live linked contact. Keep
-		// identity relinking ordered against the whole write, including all
-		// pages of a bulk acknowledgement. Read-only views do not lock it.
-		var current domain.ID
-		err := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE id=$1 AND active=1 FOR SHARE`, who.UserID).Scan(&current)
+		// Keep roles, active status and the linked contact stable through
+		// the whole write. Grants added after request authentication never
+		// upgrade that principal; revoked roles fail closed.
+		var stored string
+		err := tx.QueryRowContext(ctx, `SELECT roles FROM users WHERE id=$1 AND active=1 FOR SHARE`, who.UserID).Scan(&stored)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, domain.Unauthenticated("sign in is required")
 		}
 		if err != nil {
 			return nil, err
+		}
+		current, err := domain.ParseRoles(stored)
+		if err != nil {
+			return nil, domain.Forbidden("the notification recipient's role changed")
+		}
+		for _, role := range who.Roles {
+			if !slices.Contains(current, role) {
+				return nil, domain.Forbidden("the notification recipient's role changed")
+			}
 		}
 	}
 	// Scope, read state and cursor narrow the SQL first. Advance the raw keyset
@@ -351,26 +361,34 @@ func (s *Service) noticeMatterReadable(ctx context.Context, who domain.Principal
 		}
 		access := domain.AccessInput{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: id,
 			ClientMatter: v.view.ClientMatter, SharedWithClient: v.view.ClientMatter}
-		if domain.Decide(who, access).Allow {
-			return true, nil
-		}
+		ordinary := domain.Decide(who, access).Allow
 		if !nativeFinancialNotice(n.Kind) {
-			return false, nil
+			return ordinary, nil
 		}
+		// Native financial kinds keep the accepted notice policy. This
+		// change does not grant or change access to their source records.
 		access.Resource = domain.ResTrust
-		if !domain.Decide(who, access).Allow {
-			return false, nil
+		financial := domain.Decide(who, access).Allow
+		if ordinary == financial {
+			return ordinary, nil
 		}
 		var generic bool
 		err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log
 			WHERE entity='notification' AND entity_id=$1 AND field='title' AND reason='notification.created')`, n.ID).Scan(&generic)
-		return !generic && err == nil, err
+		if err != nil {
+			return false, err
+		}
+		if generic {
+			return ordinary, nil
+		}
+		return financial, nil
 	}
 }
 
 func nativeFinancialNotice(kind string) bool {
 	switch kind {
-	case NotifyTrustFlag, NotifyReplenish, NotifyReconcile, "payment_plan_failed", "payment_plan_method_unknown":
+	case NotifyTrustFlag, NotifyReplenish, NotifyReconcile,
+		"payment_plan_failed", "payment_plan_method_unknown", "payment_plan_attention", "invoice_autopay_attention":
 		return true
 	default:
 		return false

@@ -294,11 +294,11 @@ func (s *Service) validate(viewer domain.Principal, page string, ws []LayoutWidg
 			return domain.Invalid(field+".widget_id", "panel "+w.WidgetID+" appears twice; list it once")
 		}
 		seen[w.WidgetID] = true
-		if w.X < fixed.GridOrigin || w.W < fixed.MinWidgetSize || w.X > GridColumns || w.W > GridColumns-w.X || w.Y < fixed.GridOrigin || w.H < fixed.MinWidgetSize {
+		if w.X < fixed.GridOrigin || w.W < fixed.MinWidgetSize || w.X+w.W > GridColumns || w.Y < fixed.GridOrigin || w.H < fixed.MinWidgetSize {
 			return domain.Invalid(field, "place the panel inside the 12-column grid: x and y 0 or more, w and h 1 or more, and x plus w no more than 12")
 		}
 		if def.ValidatePanel != nil {
-			if (w.X != domain.PanelMainX && w.X != sideX) ||
+			if (w.X != domain.PanelMainX && w.X != sideX) || w.X > GridColumns || w.W > GridColumns-w.X ||
 				(w.X == domain.PanelMainX && w.W > mainW) || w.H > fixed.MaxWidgetHeight {
 				return domain.Invalid(field, "place the panel in its column with a supported height")
 			}

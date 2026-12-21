@@ -628,7 +628,10 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			notice, err = u.applyPasuForm(r.WithContext(ctx), p, sel, action)
-			return err
+			if err != nil {
+				return err
+			}
+			return u.App.requireCommittedPasuBoard(ctx)
 		})
 	}
 	if err != nil {
@@ -706,9 +709,15 @@ func (u *UI) createPasuForm(r *http.Request, p domain.Principal, sel pasuSelecti
 			return idemResult{}, err
 		}
 		task, err := a.PasuTasks.Create(ctx, p, draft)
+		if err != nil {
+			return idemResult{}, err
+		}
+		if err := a.requireCommittedPasuBoard(ctx); err != nil {
+			return idemResult{}, err
+		}
 		// Only the internal receipt carries the task ID, to keep replay and
 		// task together on restore. The browser only receives the redirect.
-		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: task.ID}}, err
+		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: task.ID}}, nil
 	})
 	return "Task created.", err
 }

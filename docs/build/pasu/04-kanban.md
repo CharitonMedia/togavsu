@@ -55,10 +55,14 @@ Bulk acknowledgement applies the same current visibility rules as a single
 notice read, including matter-scoped notices that predate Pasu. Notice
 mutations hold shared locks on canonical Pasu task sources through commit,
 so a concurrently reassigned task is rechecked before acknowledging its notice.
-Legacy client matter notices likewise hold the recipient's identity row
-through the mutation, so one acknowledgement cannot span two linked contacts.
+Notice mutations hold and revalidate the recipient's active identity and
+authenticated roles; a client acknowledgement cannot span two linked
+contacts. Native task actions also recheck the board switch after using
+the canonical service, before committing any action, notice or receipt.
 Legacy ordinary matter notices use matter access, not broader accountant
-trust permissions. Native financial notices retain trust policy. Client
+trust permissions. The named native financial notices retain the
+accepted notification policy. Their originating billing and payer rules
+are unchanged; this stage adds no billing reachability. Client
 party membership and status come from committed practice records even
 while another practice unit is editing its in-memory state. The notice
 transaction orders the board switch against a mutation after source

@@ -248,6 +248,128 @@ func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
 	}
 }
 
+func TestPGPasuNoticeWritesWaitForRecipientRevocation(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	admin := testkit.Caller(t, d.app.Identity, d.admin.kit()).Principal
+	accounts, err := d.app.accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode   string
+		id     string
+		client *client
+	}{{"downgrade", d.attyID, d.atty}, {"deactivate", d.staffID, d.staff}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			viewer := testkit.Caller(t, d.app.Identity, tc.client.kit()).Principal
+			task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+				"title": "Synthetic role-race notice " + tc.mode, "assignee_id": tc.id,
+			}).json, "id")
+			var note domain.ID
+			if err := d.app.Pool.QueryRow(`SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2`,
+				tc.id, "%"+task+"%").Scan(&note); err != nil {
+				t.Fatal(err)
+			}
+			wait, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			done := make(chan pasuNoticeWriteResult, 1)
+			err := audit.WithTx(t.Context(), d.app.Pool, func(txCtx context.Context) error {
+				var pid int
+				if err := audit.Tx(txCtx, d.app.Pool).QueryRowContext(txCtx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+					return err
+				}
+				if tc.mode == "downgrade" {
+					roles := []domain.Role{domain.RoleAccountant}
+					if _, err := accounts.UpdateUser(txCtx, admin, domain.ID(tc.id), dashboard.UserInput{Roles: &roles}); err != nil {
+						return err
+					}
+				} else if err := accounts.DeactivateUser(txCtx, admin, domain.ID(tc.id)); err != nil {
+					return err
+				}
+				go func() {
+					if tc.mode == "downgrade" {
+						n, err := d.app.Trust.MarkRead(wait, viewer, note)
+						if n.Link != "" {
+							err = errors.New("revoked recipient received the private notice link")
+						}
+						done <- pasuNoticeWriteResult{err: err}
+					} else {
+						done <- pasuNoticeWriteResult{err: d.app.Trust.DeleteNotification(wait, viewer, note)}
+					}
+				}()
+				return waitForPasuNoticeLock(wait, d.app.Pool, pid, "%FROM users WHERE id=%FOR SHARE%", done)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-done:
+				want := http.StatusForbidden
+				if tc.mode == "deactivate" {
+					want = http.StatusUnauthorized
+				}
+				var problem *domain.APIError
+				if !errors.As(got.err, &problem) || problem.HTTPStatus() != want {
+					t.Fatalf("revoked recipient could act on its notice: %v", got.err)
+				}
+			case <-wait.Done():
+				t.Fatal(wait.Err())
+			}
+			if n := d.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at=0`, note); n != 1 {
+				t.Fatal("revoked notice was acknowledged or deleted")
+			}
+		})
+	}
+}
+
+func TestPGPasuNativeMoveRollsBackIfBoardTurnsOffWhileWaiting(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	admin := testkit.Caller(t, d.app.Identity, d.admin.kit()).Principal
+	task := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "Synthetic blocked native move",
+	}).json, "id")
+	wait, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	done := make(chan pasuNoticeWriteResult, 1)
+	err := audit.WithTx(t.Context(), d.app.Pool, func(txCtx context.Context) error {
+		tx := audit.Tx(txCtx, d.app.Pool)
+		var pid int
+		var held domain.ID
+		if err := tx.QueryRowContext(txCtx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(txCtx, `SELECT id FROM core.pasu_tasks WHERE id=$1 FOR UPDATE`, task).Scan(&held); err != nil {
+			return err
+		}
+		go func() {
+			r := d.staff.do("POST", "/pasu/actions/move", url.Values{
+				"view": {"firm"}, "task_id": {task}, "version": {"1"}, "new_state": {"done"},
+			})
+			done <- pasuNoticeWriteResult{count: r.code}
+		}()
+		if err := waitForPasuNoticeLock(wait, d.app.Pool, pid, "%FROM pasu_tasks WHERE id=%FOR UPDATE%", done); err != nil {
+			return err
+		}
+		_, err := d.app.Settings.Set(wait, string(pasu.KanbanInbox), "false", admin)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-done:
+		if got.count != http.StatusForbidden {
+			t.Fatalf("blocked native move did not honor switch-off: %d", got.count)
+		}
+	case <-wait.Done():
+		t.Fatal(wait.Err())
+	}
+	if n := d.count(`SELECT count(*) FROM core.pasu_tasks WHERE id=$1 AND state='open' AND version=1`, task); n != 1 {
+		t.Fatal("forbidden native move changed the canonical task")
+	}
+	d.staff.must(http.StatusOK, "PATCH", pasuTaskPath+"/"+task, map[string]any{"version": 1, "state": "done"})
+}
+
 func TestPGPasuNoticeLifecycleStaysOutOfSubscribedModule(t *testing.T) {
 	x := newExt(t)
 	const watcher = "pasu-notice-watcher"
