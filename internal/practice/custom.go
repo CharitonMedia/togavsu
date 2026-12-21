@@ -173,12 +173,12 @@ func (s *Service) SetRecordCustom(ctx context.Context, p domain.Principal, t Cus
 // with an audit row per value, when billing deletes a time entry. It joins the caller's
 // database transaction where there is one. Like SetRecordCustom it does not authorize.
 func (s *Service) ClearRecordCustom(ctx context.Context, p domain.Principal, t CustomTarget) (err error) {
+	ctx, done := s.unit(ctx)
+	defer func() { err = done(err) }()
 	rows := s.db.Values(t.RecordID)
 	if len(rows) == 0 {
 		return nil
 	}
-	ctx, done := s.unit(ctx)
-	defer func() { err = done(err) }()
 	if err := s.db.DeleteValues(ctx, t.RecordID); err != nil {
 		return err
 	}

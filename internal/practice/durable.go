@@ -1623,7 +1623,9 @@ func (d *Durable) PutValue(ctx context.Context, row FieldValue) error {
 		record{kind: "value", id: string(row.DefinitionID) + "|" + string(row.RecordID), body: row})
 }
 
-func (d *Durable) DeleteValues(ctx context.Context, recordID domain.ID) error {
+func (d *Durable) DeleteValues(ctx context.Context, recordID domain.ID) (err error) {
+	ctx, done := d.Begin(ctx)
+	defer func() { err = done(err) }()
 	rows := d.Memory.Values(recordID)
 	recs := make([]record, 0, len(rows))
 	for _, row := range rows {

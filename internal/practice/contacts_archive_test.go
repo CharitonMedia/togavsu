@@ -799,6 +799,25 @@ func TestMatterMutationAndReplayCommitTogether(t *testing.T) {
 	}
 }
 
+func TestArchiveMatterReplayRequiresCurrentWritePermission(t *testing.T) {
+	f := newContactFixture(t)
+	handler := &Handler{Svc: f.svc}
+	archive := func(p domain.Principal) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/matters/"+string(f.matter.ID)+"/archive", nil)
+		req.SetPathValue("matter_id", string(f.matter.ID))
+		req.Header.Set("Idempotency-Key", "archive-role-change")
+		rec := httptest.NewRecorder()
+		handler.archiveMatterJSON(rec, req, p)
+		return rec
+	}
+	if rec := archive(f.attorney); rec.Code != http.StatusOK {
+		t.Fatalf("initial archive returned %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := archive(person(f.attorney.UserID, domain.RoleClient)); rec.Code == http.StatusOK {
+		t.Fatal("a former attorney could replay the staff archive response")
+	}
+}
+
 func TestContactsZIPBufferLimit(t *testing.T) {
 	archive := contactsZIPBuffer{limit: 4}
 	if n, err := archive.Write([]byte("1234")); n != 4 || err != nil {

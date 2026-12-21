@@ -67,6 +67,7 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<20))
 	dec.DisallowUnknownFields()
+	dec.UseNumber()
 	if err := dec.Decode(&body); err != nil {
 		writeErr(w, domain.Invalid("items", "request body must be {\"items\": [...]}"))
 		return
@@ -447,7 +448,9 @@ func matchCustomRecord(rec *httptest.ResponseRecorder, id domain.ID, submitted [
 		ID           domain.ID        `json:"id"`
 		CustomFields []map[string]any `json:"custom_fields"`
 	}
-	if json.Unmarshal(rec.Body.Bytes(), &record) != nil || record.ID != id || record.CustomFields == nil {
+	decoder := json.NewDecoder(bytes.NewReader(rec.Body.Bytes()))
+	decoder.UseNumber()
+	if decoder.Decode(&record) != nil || decoder.Decode(new(any)) != io.EOF || record.ID != id || record.CustomFields == nil {
 		return false
 	}
 	fieldsByID := make(map[domain.ID]map[string]any, len(record.CustomFields))

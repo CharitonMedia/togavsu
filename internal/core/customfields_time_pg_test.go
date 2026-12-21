@@ -186,6 +186,16 @@ func TestCustomModuleMustConfirmSubmittedValues(t *testing.T) {
 	}
 }
 
+func TestCustomModuleConfirmationDistinguishesLargeIntegers(t *testing.T) {
+	const definition = "01951592-91de-70aa-8296-4c3f7e067cd8"
+	submitted := []map[string]any{{"definition_id": definition, "key": "amount", "value": json.Number("9007199254740992")}}
+	rec := httptest.NewRecorder()
+	_, _ = rec.WriteString(`{"id":"expected","custom_fields":[{"definition_id":"` + definition + `","key":"amount","value":9007199254740993}]}`)
+	if confirmedCustomRecord(rec, "expected", submitted) {
+		t.Fatal("a different integer was accepted as confirmation of the submitted value")
+	}
+}
+
 func TestCustomModulePreflightRejectsContradictoryFieldIdentities(t *testing.T) {
 	const definition = "01951592-91de-70aa-8296-4c3f7e067cd8"
 	const other = "01951592-91de-70aa-8296-4c3f7e067cd9"

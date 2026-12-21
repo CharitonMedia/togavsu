@@ -846,6 +846,13 @@ func (m *Memory) InsertReview(ctx context.Context, row domain.ConflictReview) er
 	return nil
 }
 
+func (m *Memory) ConflictReview(id domain.ID) (domain.ConflictReview, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	review, found := m.reviews[id]
+	return review, found
+}
+
 // EarliestConflictReview is the PMS audit timestamp source, independent of when
 // checks ran. Durable inherits this read over its loaded review records.
 func (m *Memory) EarliestConflictReview(matter domain.ID) (time.Time, bool) {

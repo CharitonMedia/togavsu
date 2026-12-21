@@ -1293,6 +1293,8 @@ func oneCustomValue(raw map[string]any) (string, error) {
 			found = v
 		case float64:
 			found = strconvTrim(v)
+		case json.Number:
+			found = v.String()
 		case bool:
 			if v {
 				found = "true"

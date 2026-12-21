@@ -262,6 +262,10 @@ func (h *Handler) archiveMatterJSON(w http.ResponseWriter, r *http.Request, p do
 	}
 	defer hold.abort()
 	if hit {
+		if err := h.Svc.gateMatter(r.Context(), p, id, domain.ActionWrite); err != nil {
+			writeErr(w, err)
+			return
+		}
 		writeJSON(w, http.StatusOK, replay)
 		return
 	}

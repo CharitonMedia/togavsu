@@ -233,6 +233,12 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 				defer release()
 			}
 			_, prior, found := s.db.FindHit(hitID)
+			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && (prior.NoGo.Success || prior.NoGo.OutcomeUnknown) {
+				review, ok := s.db.ConflictReview(prior.ReviewID)
+				if !ok || review.DecidedBy != actorID(p) || review.Reason != strings.TrimSpace(reason) {
+					return Hit{}, domain.Conflict("The recorded No-Go has a different decision maker or reason.")
+				}
+			}
 			if found && prior.Decision == DecisionNoGo && prior.NoGo != nil && prior.NoGo.Success {
 				payment, err := s.noGo.Payment(ctx, run.MatterID)
 				if err != nil {
