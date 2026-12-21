@@ -1733,6 +1733,9 @@ func TestTimerAndOperatingPaymentIntegrity(t *testing.T) {
 		),
 		"invoices": jsonl(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":"USD"}`),
 		"payments": jsonl(
+			`{"id":"trust-missing-ledger","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"trust","partial":true}`,
+			`{"id":"trust-withheld-ledger","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"trust","partial":true,"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"contact-only","matter":null,"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"operating","amount":{"minor_units":"100","currency":"USD"}}`,
 			`{"id":"transfer","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"status":"completed","method":"internal_transfer","destination":"operating","amount":{"minor_units":"100","currency":"USD"}}`,
 			`{"id":"unallocated","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"operating","amount":{"minor_units":"100","currency":"USD"}}`,
 			`{"id":"excess","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"operating","unapplied_cents":50,"amount":{"minor_units":"150","currency":"USD"}}`,
@@ -1744,6 +1747,10 @@ func TestTimerAndOperatingPaymentIntegrity(t *testing.T) {
 	}}))
 	if !hasFinding(preview, "missing_dependency", "timers", "timer-missing") ||
 		hasFinding(preview, "missing_dependency", "timers", "timer-resolved") ||
+		!hasFinding(preview, "missing_dependency", "payments", "trust-missing-ledger") ||
+		hasFinding(preview, "missing_dependency", "payments", "trust-withheld-ledger") ||
+		hasFinding(preview, "missing_dependency", "payments", "contact-only") ||
+		hasFinding(preview, "reconciliation_mismatch", "payments", "contact-only") ||
 		!hasFinding(preview, "missing_dependency", "payments", "transfer") ||
 		hasFinding(preview, "reconciliation_mismatch", "payments", "unallocated") ||
 		hasFinding(preview, "reconciliation_mismatch", "payments", "excess") {
@@ -1774,6 +1781,24 @@ func TestConflictReviewAndTrustRefundIntegrity(t *testing.T) {
 		hasFinding(preview, "missing_dependency", "payment_refunds", "refund-withheld") ||
 		hasFinding(preview, "missing_dependency", "payment_refunds", "refund-pending") {
 		t.Fatalf("unexpected findings: %+v", preview.Findings)
+	}
+}
+
+func TestHeldContactChannelsAndTrustReconciliationsCheckReferences(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":              jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"contact_emails":        jsonl(`{"id":"email-missing","contact":{"entity":"contacts","id":"missing"}}`),
+		"contact_phones":        jsonl(`{"id":"phone-missing","contact":{"entity":"contacts","id":"missing"}}`),
+		"contact_addresses":     jsonl(`{"id":"address-resolved","contact":{"entity":"contacts","id":"c1"}}`),
+		"contact_tags":          jsonl(`{"id":"tag-missing","contact":{"entity":"contacts","id":"missing"}}`),
+		"trust_reconciliations": jsonl(`{"id":"recon-missing","account":{"entity":"trust_accounts","id":"missing"}}`),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "contact_emails", "email-missing") ||
+		!hasFinding(preview, "missing_dependency", "contact_phones", "phone-missing") ||
+		hasFinding(preview, "missing_dependency", "contact_addresses", "address-resolved") ||
+		!hasFinding(preview, "missing_dependency", "contact_tags", "tag-missing") ||
+		!hasFinding(preview, "missing_dependency", "trust_reconciliations", "recon-missing") {
+		t.Fatalf("unexpected contact channel and trust findings: %+v", preview.Findings)
 	}
 }
 

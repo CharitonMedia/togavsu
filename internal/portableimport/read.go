@@ -238,7 +238,8 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			// are part of archive integrity.
 			switch entity.Entity {
 			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews":
+				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
+				"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations":
 			default:
 				continue
 			}
@@ -773,6 +774,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["signed_file"]) {
 			required["signed_file"] = "files"
 		}
+	case "contact_emails", "contact_phones", "contact_addresses", "contact_tags":
+		required["contact"] = "contacts"
+	case "trust_reconciliations":
+		required["account"] = "trust_accounts"
 	case "matters":
 		required["client"] = "contacts"
 	case "matter_parties":
@@ -806,16 +811,22 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	case "invoices":
 		required["matter"] = "matters"
 	case "payments":
-		required["matter"], required["contact"] = "matters", "contacts"
-		if presentDocumentRef(fields["invoice"]) {
-			required["invoice"] = "invoices"
-		}
+		required["contact"] = "contacts"
 		var trustSynced bool
 		_ = json.Unmarshal(fields["status"], &row.paymentStatus)
 		_ = json.Unmarshal(fields["destination"], &row.paymentDestination)
 		_ = json.Unmarshal(fields["method"], &row.paymentMethod)
 		_ = json.Unmarshal(fields["trust_synced"], &trustSynced)
-		if presentDocumentRef(fields["trust_entry"]) || (row.paymentMethod == "internal_transfer" && row.paymentStatus == "completed" && !trustSynced) {
+		if presentDocumentRef(fields["invoice"]) {
+			required["invoice"] = "invoices"
+		}
+		if presentDocumentRef(fields["matter"]) || row.paymentDestination != "operating" ||
+			row.paymentMethod == "internal_transfer" || required["invoice"] != "" || presentDocumentRef(fields["trust_entry"]) {
+			required["matter"] = "matters"
+		}
+		completedTrustPayment := row.paymentStatus == "completed" &&
+			(row.paymentDestination == "trust" || (row.paymentMethod == "internal_transfer" && !trustSynced))
+		if presentDocumentRef(fields["trust_entry"]) || completedTrustPayment {
 			required["trust_entry"] = "trust_ledger"
 		}
 		var partial bool
@@ -1585,7 +1596,8 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews":
+		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
+		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
