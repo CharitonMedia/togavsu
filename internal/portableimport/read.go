@@ -699,7 +699,7 @@ func (p *parsedArchive) markExcessRefundTotals() {
 			continue
 		}
 		payment := knownDependency("payments", row.paymentID, p.open, p.held)
-		if payment == nil || payment.partial || payment.amount == "" || conflictingKnownIDs(row.currency, payment.currency) {
+		if payment == nil || conflictingKnownIDs(row.currency, payment.currency) {
 			continue
 		}
 		if original := originalPaymentTrustEntry(payment, p.open, p.held); original != nil {
@@ -711,6 +711,9 @@ func (p *parsedArchive) markExcessRefundTotals() {
 					}
 				}
 			}
+		}
+		if payment.partial || payment.amount == "" {
+			continue
 		}
 		amount, ok := new(big.Int).SetString(row.amount, decimalBase())
 		if !ok || amount.Sign() <= int(0) {
@@ -892,8 +895,16 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 			if !pathSegment(row.sourceID) || (row.fileID != "" && !pathOK) {
 				row.brokenRef = true
 			}
+			_, excluded := p.excludedVersions[row.sourceID]
+			if pathOK && members[path] != nil && (row.quarantined || p.excludeDocuments || excluded) {
+				row.holdCode = "unexpected_document_bytes"
+				row.holdMessage = "the archive includes an original marked for exclusion or quarantine"
+				row.missingDocumentBytes = false
+				p.held[key] = row
+				delete(p.open, key)
+				continue
+			}
 			if !row.quarantined {
-				_, excluded := p.excludedVersions[row.sourceID]
 				if pathOK && members[path] == nil && !p.excludeDocuments && !excluded && row.projection == nil {
 					row.brokenRef = true
 					row.missingDocumentBytes = true
@@ -901,13 +912,7 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 				continue
 			}
 			row.missingDocumentBytes = false
-			if members[path] != nil {
-				if row.holdCode != "" && row.holdCode != "malformed_record" {
-					p.addFinding(Finding{Code: row.holdCode, Entity: row.entity, SourceID: row.sourceID})
-				}
-				row.holdCode = "malformed_record"
-				row.holdMessage = "the archive contains bytes for a quarantined file version"
-			} else if row.holdCode == "" || row.holdCode == "missing_dependency" && row.member != "" {
+			if row.holdCode == "" || row.holdCode == "missing_dependency" && row.member != "" {
 				row.holdCode = "withheld_required_reference"
 				row.holdMessage = "the file version is quarantined"
 			}
@@ -938,8 +943,8 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 		if _, excluded := p.excludedVersions[row.sourceID]; !p.excludeDocuments && !excluded {
 			continue
 		}
-		row.holdCode = "malformed_record"
-		row.holdMessage = "the archive contains bytes for an excluded file version"
+		row.holdCode = "unexpected_document_bytes"
+		row.holdMessage = "the archive includes an original marked for exclusion"
 		p.held[key] = row
 		delete(p.open, key)
 	}

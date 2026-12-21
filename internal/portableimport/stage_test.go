@@ -684,7 +684,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			streams: streams, extra: map[string]string{path: documentBody}, completeness: "partial",
 			exclusions: json.RawMessage(`[{"entity":"file_versions","id":"ver-1","reason":"quarantine"}]`),
 		}))
-		if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+		if !hasFinding(preview, "unexpected_document_bytes", "file_versions", "ver-1") {
 			t.Fatalf("excluded version bytes were accepted: %+v", preview.Findings)
 		}
 	})
@@ -744,7 +744,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		rendition := "documents/file-1/ver-1/renditions/rend-1"
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: marked, extra: map[string]string{path: documentBody, rendition: documentBody}}))
 		if !hasFinding(preview, "unreferenced_document", "", "") ||
-			!hasFinding(preview, "malformed_record", "file_versions", "ver-1") ||
+			!hasFinding(preview, "unexpected_document_bytes", "file_versions", "ver-1") ||
 			!hasFinding(preview, "unexpected_document_bytes", "file_renditions", "rend-1") {
 			t.Fatalf("quarantined document bytes were accepted: %+v", preview.Findings)
 		}
@@ -760,7 +760,7 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			marked["file_versions"] = strings.Replace(version, `"quarantined":false`, `"quarantined":true`, 1)
 			marked["file_quarantine_marks"] = jsonl(mark)
 			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: marked, extra: map[string]string{path: documentBody}}))
-			if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			if !hasFinding(preview, "unexpected_document_bytes", "file_versions", "ver-1") {
 				t.Fatalf("invalid quarantine mark released the original: %+v", preview.Findings)
 			}
 		}

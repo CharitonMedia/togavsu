@@ -395,7 +395,7 @@ func shapeMessage(code string) string {
 	case "unsupported_category":
 		return "the exporter omitted a requested category"
 	case "unexpected_document_bytes":
-		return "the archive includes a rendition marked for exclusion"
+		return "the archive includes document bytes marked for exclusion or quarantine"
 	case "malformed_record":
 		return "record does not match the staged shape"
 	case "unsupported_field":

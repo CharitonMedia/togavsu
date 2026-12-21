@@ -867,6 +867,9 @@ func applyRow(ctx context.Context, result *Result, spec memberSpec, row int, col
 			}
 			continue
 		}
+		if strings.TrimSpace(value) == "" {
+			continue
+		}
 		reason := column.reason
 		if reason == "" {
 			reason = kindUnsupportedCol

@@ -1092,7 +1092,7 @@ func portableAnomalies(findings []portableimport.Finding) []dashboard.PortableAn
 			item.Problem = "A document record is present, but its file is missing from the archive."
 			item.FollowUp = "Find the file in the source and upload it manually if it is needed."
 		case "unexpected_document_bytes":
-			item.Problem = "The archive includes a rendition that should have been withheld."
+			item.Problem = "The archive includes document bytes marked for exclusion or quarantine."
 			item.FollowUp = "Check the source quarantine or exclusion before filing this copy."
 		case "unsupported_category":
 			switch finding.Entity {
@@ -1318,7 +1318,9 @@ func myCaseSourceReview(report portablemycase.Report) portableimport.SourceRevie
 		recordGap(gap.Area, gap.Row, portablemycase.ReviewDiagnostic(gap.Code, gap.Field))
 	}
 	for _, finding := range report.Findings {
-		recordGap(finding.Area, finding.Row, portablemycase.ReviewDiagnostic(finding.Kind, finding.Field))
+		if finding.Kind != "formula_prefix" {
+			recordGap(finding.Area, finding.Row, portablemycase.ReviewDiagnostic(finding.Kind, finding.Field))
+		}
 	}
 	for _, unresolved := range report.Unresolved {
 		recordGap(unresolved.Area, unresolved.Row, "")
