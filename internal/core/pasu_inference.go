@@ -391,12 +391,22 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 		}
 		defer release()
 	}
+	recheck := func() error {
+		return a.withPasuConnectionRecord(ctx, func(ctx context.Context, locked *inference.Store) error {
+			return locked.CheckConnection(ctx, actor, c.ID, c.Revision, func(current inference.Connection, _ string) error {
+				if current != c {
+					return inference.ErrDenied
+				}
+				return a.pasuStillAdmin(ctx, actor)
+			})
+		})
+	}
 	if replay, found, err := a.idemStored(ctx, actor, op, key, raw); err != nil || found {
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		if err := a.pasuStillAdmin(ctx, actor); err != nil {
+		if err := recheck(); err != nil {
 			writeErr(w, pasuInferenceErr(err))
 			return
 		}
@@ -436,6 +446,10 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
+	}
+	if err := recheck(); err != nil {
+		writeErr(w, pasuInferenceErr(err))
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, res.Status, res.Body)
@@ -536,6 +550,9 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 						if err := checkModel(ctx, locked, selected); err != nil {
 							return err
 						}
+						if err := authorize(ctx, selected, d.Class); err != nil {
+							return inference.ErrDenied
+						}
 						key = secret
 						return nil
 					})
@@ -610,11 +627,31 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 	return answer, res.Attempts, nil
 }
 
+// Attempt history identifies the selected route and governing revisions
+// without exposing the firm's account, endpoint or evidence reference.
+type pasuAuditRoute struct {
+	inference.Key
+	Provider         inference.Provider `json:"provider"`
+	PolicyRevision   uint64             `json:"policy_revision"`
+	ApprovalRevision uint64             `json:"approval_revision"`
+	EvidenceRevision uint64             `json:"evidence_revision,omitzero"`
+	Marker           inference.Marker   `json:"marker"`
+	FellBack         bool               `json:"fell_back"`
+}
+
+func pasuAuditRouteFor(r inference.Receipt) pasuAuditRoute {
+	return pasuAuditRoute{
+		Key:      inference.Key{ConnectionID: r.ConnectionID, ConnectionRevision: r.ConnectionRevision, Model: r.Model, Operation: r.Operation},
+		Provider: r.Provider, PolicyRevision: r.PolicyRevision, ApprovalRevision: r.ApprovalRevision, EvidenceRevision: r.EvidenceRevision,
+		Marker: r.Marker, FellBack: r.FellBack,
+	}
+}
+
 // startPasuAttempt writes the intended named route before any HTTP request
 // bytes may leave. An incomplete intent never claims delivery. Attempt IDs
 // also identify the append-only AI call row on a successful response.
 func (a *App) startPasuAttempt(ctx context.Context, actor domain.Principal, receipt inference.Receipt) (domain.ID, error) {
-	payload, err := json.Marshal(receipt)
+	payload, err := json.Marshal(pasuAuditRouteFor(receipt))
 	if err != nil {
 		return "", inference.ErrConfig
 	}
@@ -632,10 +669,10 @@ func (a *App) startPasuAttempt(ctx context.Context, actor domain.Principal, rece
 // native AI call history is the sole source of estimated cost figures.
 func (a *App) recordPasuAttempt(ctx context.Context, actor domain.Principal, id domain.ID, receipt inference.Receipt, facts doctender.PasuAttemptFacts, ok bool) error {
 	value, err := json.Marshal(struct {
-		Route   inference.Receipt          `json:"route"`
+		Route   pasuAuditRoute             `json:"route"`
 		Facts   doctender.PasuAttemptFacts `json:"facts"`
 		Success bool                       `json:"success"`
-	}{receipt, facts, ok})
+	}{pasuAuditRouteFor(receipt), facts, ok})
 	if err != nil {
 		return inference.ErrProvider
 	}

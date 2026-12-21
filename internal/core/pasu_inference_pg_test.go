@@ -500,6 +500,12 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		!strings.Contains(outcome, `"wire_state":"request_written"`) || strings.Contains(outcome, "synthetic stage packet") {
 		t.Fatalf("missing or unsafe timeout receipt: %v", err)
 	}
+	var exposed int
+	if err := f.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity='pasu_ai_attempt' AND field IN ('intent','outcome')
+		AND (new_value LIKE '%audit-reference%' OR new_value LIKE '%route-first-endpoint%' OR new_value LIKE '%route-first-account%'
+		OR new_value LIKE '%route-second-endpoint%' OR new_value LIKE '%route-second-account%')`).Scan(&exposed); err != nil || exposed != 0 {
+		t.Fatalf("private connection metadata reached attempt history: %d, %v", exposed, err)
+	}
 }
 
 func TestPGPasuModelRecordEditRetainsOldAndNewTerms(t *testing.T) {

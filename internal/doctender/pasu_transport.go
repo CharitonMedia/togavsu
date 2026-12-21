@@ -466,12 +466,11 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 }
 
 func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *pasuRoundTripper, base, provider string) ([]string, bool, error) {
-	const maxPages = 8
 	seen := map[string]bool{}
 	cursors := map[string]bool{}
 	ids := []string{}
 	cursor := ""
-	for range maxPages {
+	for range domain.PasuInferenceCatalogMaxPages {
 		path := base + "/models"
 		if cursor != "" {
 			path += "?after_id=" + url.QueryEscape(cursor)
@@ -495,7 +494,7 @@ func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *p
 		var out struct {
 			Data    *[]struct{ ID string } `json:"data"`
 			Error   json.RawMessage        `json:"error"`
-			HasMore bool                   `json:"has_more"`
+			HasMore *bool                  `json:"has_more"`
 			Next    string                 `json:"next"`
 			LastID  string                 `json:"last_id"`
 		}
@@ -515,12 +514,16 @@ func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *p
 				ids = append(ids, v.ID)
 			}
 		}
-		if !out.HasMore && out.Next == "" {
+		if provider == ProviderAnthropic && out.HasMore == nil {
+			return nil, false, inference.ErrProvider
+		}
+		hasMore := out.HasMore != nil && *out.HasMore
+		if !hasMore && out.Next == "" {
 			return ids, true, nil
 		}
 		// Claude documents after_id/last_id. OpenAI's model list has
 		// no documented cursor. Never request provider-supplied URLs.
-		if provider != ProviderAnthropic || !out.HasMore {
+		if provider != ProviderAnthropic || !hasMore {
 			return ids, false, nil
 		}
 		page := *out.Data
