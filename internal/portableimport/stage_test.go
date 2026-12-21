@@ -718,8 +718,18 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 		marked["file_renditions"] = jsonl(fmt.Sprintf(`{"id":"rend-1","file_version":{"entity":"file_versions","id":"ver-1"},"size_bytes":%d,"sha256":"%x"}`, len(documentBody), sum))
 		rendition := "documents/file-1/ver-1/renditions/rend-1"
 		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: marked, extra: map[string]string{path: documentBody, rendition: documentBody}}))
-		if !hasFinding(preview, "unreferenced_document", "", "") {
-			t.Fatalf("quarantined rendition bytes were accepted: %+v", preview.Findings)
+		if !hasFinding(preview, "unreferenced_document", "", "") ||
+			!hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+			t.Fatalf("quarantined document bytes were accepted: %+v", preview.Findings)
+		}
+	})
+	t.Run("released original still requires bytes", func(t *testing.T) {
+		marked := mapsClone(streams)
+		marked["file_versions"] = strings.Replace(version, `"quarantined":false`, `"quarantined":true`, 1)
+		marked["file_quarantine_marks"] = jsonl(`{"id":"release","file_version":{"entity":"file_versions","id":"ver-1"},"created_at":"2026-01-03T00:00:00Z","quarantined":false}`)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: marked, completeness: "partial"}))
+		if !hasFinding(preview, "missing_dependency", "file_versions", "ver-1") {
+			t.Fatalf("released version was accepted without original bytes: %+v", preview.Findings)
 		}
 	})
 	t.Run("malformed canonical version requires current version", func(t *testing.T) {
@@ -2327,7 +2337,7 @@ func TestTrustEvidenceCannotBeReusedOrPredateItsDeposit(t *testing.T) {
 	}
 	firstRefund := &decoded{entity: "payment_refunds", refundStatus: "completed", trustEntryID: "refund"}
 	secondRefund := &decoded{entity: "payment_refunds", refundStatus: "completed", trustEntryID: "refund"}
-	markDuplicateBillingTrustEntries(map[string]*decoded{"first-refund": firstRefund, "second-refund": secondRefund})
+	markDuplicateBillingTrustEntries(map[string]*decoded{"first-refund": firstRefund, "second-refund": secondRefund}, nil)
 	if !invalidRequiredRelationship(firstRefund, nil, nil) || !invalidRequiredRelationship(secondRefund, nil, nil) {
 		t.Fatal("shared refund entry did not invalidate both refunds")
 	}
@@ -2702,6 +2712,20 @@ func TestInferredTrustTransferAndDepositInvoiceRules(t *testing.T) {
 	if absentRequiredRecord(transfer, open, nil) {
 		t.Fatal("explicit invoice withholding was ignored")
 	}
+	transfer.invoiceWithheld = false
+	transfer.invoiceID = "invoice"
+	transfer.amount = "50"
+	if code, _ := paymentReason(context.Background(), transfer, open, nil, paymentAllocations{}); code != "reconciliation_mismatch" {
+		t.Fatal("transfer evidence without a status did not enforce the transfer amount")
+	}
+	inferred := &decoded{entity: "payments", paymentStatus: "completed", paymentDestination: "operating", accountID: "account", partial: true}
+	if !absentRequiredRecord(inferred, open, nil) {
+		t.Fatal("an operating payment naming a trust account needs an invoice and ledger evidence")
+	}
+	inferred.invoiceWithheld = true
+	if !absentRequiredRecord(inferred, open, nil) {
+		t.Fatal("withholding the invoice does not waive transfer ledger evidence")
+	}
 	open[recordKey("trust_ledger", "reversal")] = &decoded{trustReversal: true, trustReversalOf: "transfer"}
 	reversed := &decoded{entity: "payments", paymentStatus: "reversed", paymentDestination: "operating", reversalEntryID: "reversal", trustEntryWithheld: true, partial: true}
 	if !absentRequiredRecord(reversed, open, nil) {
@@ -2920,7 +2944,7 @@ func TestFlatFeeApplicationsCannotReuseTransfer(t *testing.T) {
 	first := &decoded{entity: "trust_flat_fee_applications", trustEntryID: "transfer"}
 	second := &decoded{entity: "trust_flat_fee_applications", trustEntryID: "transfer"}
 	payment := &decoded{entity: "payments", paymentStatus: "completed", trustEntryID: "transfer"}
-	markDuplicateBillingTrustEntries(map[string]*decoded{"first": first, "second": second, "payment": payment})
+	markDuplicateBillingTrustEntries(map[string]*decoded{"first": first, "second": second, "payment": payment}, nil)
 	if !invalidRequiredRelationship(first, nil, nil) || !invalidRequiredRelationship(second, nil, nil) {
 		t.Fatal("the same transfer was accepted for two flat-fee applications")
 	}

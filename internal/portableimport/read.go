@@ -734,7 +734,6 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 		number        uint64
 	}
 	seen := map[renditionSlot]*renditionMember{}
-	latestMarks := p.latestQuarantineMarks()
 	for _, row := range p.held {
 		if row.entity != "file_renditions" {
 			continue
@@ -767,11 +766,7 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 			continue
 		}
 		_, parentExcluded := p.excludedVersions[versionID]
-		quarantined := version.quarantined
-		if mark := latestMarks[versionID]; mark != nil {
-			quarantined = *mark.quarantineMark
-		}
-		wantBytes := !p.excludeDocuments && !excluded && !parentExcluded && !quarantined
+		wantBytes := !p.excludeDocuments && !excluded && !parentExcluded && !version.quarantined
 		if version.fileID == "" && version.fileRefWithheld && !wantBytes {
 			// The parent version exists and the bytes are explicitly
 			// excluded. Without a file ID no member can be claimed.
@@ -828,6 +823,34 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 		key := recordKey("file_versions", id)
 		if p.open[key] == nil && p.held[key] == nil {
 			return errors.New("document exclusion references a missing file version")
+		}
+	}
+	latest := p.latestQuarantineMarks()
+	for _, rows := range []map[string]*decoded{p.held, p.open} {
+		for key, row := range rows {
+			if row.entity != "file_versions" {
+				continue
+			}
+			if mark := latest[row.sourceID]; mark != nil {
+				row.quarantined = *mark.quarantineMark
+			}
+			path, pathOK := documentPath(row.fileID, row.sourceID)
+			if !row.quarantined {
+				_, excluded := p.excludedVersions[row.sourceID]
+				if pathOK && members[path] == nil && !p.excludeDocuments && !excluded && row.projection == nil {
+					row.brokenRef = true
+				}
+				continue
+			}
+			if members[path] != nil {
+				row.holdCode = "malformed_record"
+				row.holdMessage = "the archive contains bytes for a quarantined file version"
+			} else if row.holdCode == "" || row.holdCode == "missing_dependency" && row.member != "" {
+				row.holdCode = "withheld_required_reference"
+				row.holdMessage = "the file version is quarantined"
+			}
+			p.held[key] = row
+			delete(p.open, key)
 		}
 	}
 	for _, row := range p.held {
@@ -1094,12 +1117,12 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 			// Check the complete ownership contract, even when the ledger
 			// record's shape can be staged.
 			row.deps = nil
-			row.brokenRef = !p.recoverRequiredReferences(row, line, members) || row.brokenRef
+			row.brokenRef = !p.recoverRequiredReferences(row, line) || row.brokenRef
 			if row.brokenRef && row.holdCode == "" {
 				row.holdCode = "missing_dependency"
 			}
 		} else if row.holdCode != "" && row.projection == nil {
-			row.brokenRef = !p.recoverRequiredReferences(row, line, members) || row.brokenRef
+			row.brokenRef = !p.recoverRequiredReferences(row, line) || row.brokenRef
 		}
 		switch entity {
 		case "notes":
@@ -1175,7 +1198,7 @@ func checkRequiredActor(row *decoded, line []byte, field string) {
 
 // A shape error can stop a decoder before it reads otherwise valid references.
 // Recover only the known relationship fields, without accepting the record.
-func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, members map[string]*zip.File) bool {
+func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) bool {
 	fields, err := portabledata.ReadJSONObject(line, "staged record")
 	if err != nil {
 		return false
@@ -1924,13 +1947,6 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			valid = false
 		}
 	}
-	if row.entity == "file_versions" && row.fileID != "" {
-		path, pathOK := documentPath(row.fileID, row.sourceID)
-		_, excluded := p.excludedVersions[row.sourceID]
-		if !pathOK || (members[path] == nil && !p.excludeDocuments && !excluded && !row.quarantined) {
-			valid = false
-		}
-	}
 	return valid
 }
 
@@ -2124,8 +2140,12 @@ func originalPaymentTrustEntry(row *decoded, open, held map[string]*decoded) *de
 	return knownDependency("trust_ledger", id, open, held)
 }
 
-func postedPayment(row *decoded) bool {
-	return row.postedByRelatedRecord || row.paymentStatus == "completed" || row.paymentStatus == "reversed"
+func trustTransferEntry(entry *decoded) bool {
+	return entry != nil && (entry.trustKind == "transfer" || entry.trustKind == "transfer_to_operating")
+}
+
+func postedPayment(row, entry *decoded) bool {
+	return row.postedByRelatedRecord || row.paymentStatus == "completed" || row.paymentStatus == "reversed" || trustTransferEntry(entry)
 }
 
 func isTrustPayment(row *decoded, open, held map[string]*decoded) bool {
@@ -2169,9 +2189,9 @@ func absentRequiredRecord(row *decoded, open, held map[string]*decoded) bool {
 	}
 	if row.entity == "payments" {
 		entry := originalPaymentTrustEntry(row, open, held)
-		ledgerTransfer := entry != nil && (entry.trustKind == "transfer" || entry.trustKind == "transfer_to_operating")
-		transfer := ledgerTransfer || row.paymentMethod == "internal_transfer"
-		posted := postedPayment(row) || ledgerTransfer
+		transfer := trustTransferEntry(entry) || row.paymentMethod == "internal_transfer" ||
+			(row.paymentDestination == "operating" && (row.accountID != "" || row.trustAccountWithheld))
+		posted := postedPayment(row, entry)
 		if posted && transfer && row.invoiceID == "" && !row.invoiceWithheld {
 			return true
 		}
@@ -2243,11 +2263,12 @@ func markDuplicateReversals(groups ...map[string]*decoded) {
 	}
 }
 
-func markDuplicateBillingTrustEntries(groups ...map[string]*decoded) {
+func markDuplicateBillingTrustEntries(open, held map[string]*decoded) {
+	groups := []map[string]*decoded{open, held}
 	first := make(map[depRef]*decoded)
 	for _, group := range groups {
 		for _, payment := range group {
-			postedCharge := payment.entity == "payments" && postedPayment(payment)
+			postedCharge := payment.entity == "payments" && postedPayment(payment, originalPaymentTrustEntry(payment, open, held))
 			postedRefund := payment.entity == "payment_refunds" && payment.refundStatus == "completed"
 			flatFeeApplication := payment.entity == "trust_flat_fee_applications"
 			if !postedCharge && !postedRefund && !flatFeeApplication {
@@ -2771,7 +2792,7 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		if entry == nil {
 			entry = held[key]
 		}
-		posted := postedPayment(row)
+		posted := postedPayment(row, entry)
 		if entry != nil && posted && row.paymentDestination == "operating" {
 			if conflictingKnownIDs(row.paymentMethod, "internal_transfer") ||
 				(entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating") {
@@ -3705,15 +3726,6 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		return body, nil
 	}
 	member := members[memberPath]
-	if body.quarantined {
-		body.holdCode = "withheld_required_reference"
-		body.holdMessage = "the file version is quarantined"
-		if member != nil {
-			body.holdCode = "malformed_record"
-			body.holdMessage = "the archive contains bytes for a quarantined file version"
-		}
-		return body, nil
-	}
 	if member == nil {
 		body.holdCode = "missing_dependency"
 		body.holdMessage = "a required dependency is missing"
