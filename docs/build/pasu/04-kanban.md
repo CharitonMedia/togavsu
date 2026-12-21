@@ -82,6 +82,25 @@ saved preferences. Conventional staff task access stays independent. Bots and
 Chat each honor their own switch, but no runtime worker, model call, or chat
 history is introduced by this stage.
 
+## Switch and transaction coverage
+
+The writer takes the existing settings lock exclusively. Fresh actions take
+its shared side after their canonical locks and before commit. A disable
+committed while an action waits wins; a disable arriving after the shared
+lock waits for that already authorized action. No action is promoted to a
+different interface or retried through an OFF switch.
+
+| Surface | Authorization and ordering | When Kanban/Inbox is OFF |
+| --- | --- | --- |
+| Native create | Early page gate; same core keyed transaction as canonical creation; shared gate after matter/assignee checks, before commit of task, notice or replay record | No fresh native task; an existing form replay has no effect or private body |
+| Native move/assign | Early page gate; canonical task/version and assignee checks; shared gate before the action transaction commits | No card movement, reassignment or notice from a blocked native action |
+| Native/REST/MCP Send and Delegate | Early Inbox gate and scoped source/recipient; shared gate after task and active recipient locks, before fresh receipt, audit, event or notice | No fresh handoff; existing sender-key and transport replay behavior is not changed |
+| Native/REST/MCP Accept | Task and owned-receipt locks first; existing accepted replay remains a read; fresh assignment and active recipient check, then shared gate before committing the acceptance tuple | A blocked fresh acceptance rolls back assignment, version, audit, events and acceptance; recorded authorized replays never reassign |
+| Conventional task REST/MCP | Existing staff/matter/version checks; not an Inbox admission or a native board action | Authorized task/list/comment/link operations remain available; they do not produce Pasu notices while OFF |
+| Read paths | Board/inbox views and Pasu notices respect the live switch plus current ownership/matter scope; canonical retained Inbox reads keep the existing authorized history contract | No disabled board UI or private notice/event; only supported authorized historical and conventional reads |
+| Notice mutations and retries | Current recipient and source locks, then shared gate for new Pasu acknowledgement or deletion; matched key replay has no effect | Pending Pasu acknowledgement or deletion is rejected or omits hidden rows; ordinary authorized notices remain independent |
+| Presentation and sibling tabs | Native preferences are the viewer's own layout; the role-scoped layout registry grants no task authority. Bots/Chat keep independent switches and do not execute in this stage | Preserve layouts and presets; disabled panels hide; no canonical effect or sibling runtime |
+
 ## Validation
 
 Mounted fixtures are named TestPGPasuWorkspaceSwitchesAndRoles,

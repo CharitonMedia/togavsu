@@ -240,6 +240,13 @@ func (s *Service) Accept(ctx context.Context, p domain.Principal, raw domain.ID,
 		if err := s.assign(ctx, p, t, &p.UserID); err != nil {
 			return err
 		}
+		if s.RequireFreshInbox != nil {
+			// Assignment waited for the active assignee under this
+			// transaction. A disable during that wait rolls it all back.
+			if err := s.RequireFreshInbox(ctx); err != nil {
+				return err
+			}
+		}
 		item, err = scanInbox(s.q(ctx).QueryRowContext(ctx, `UPDATE pasu_inbox
 			SET accepted_at=$1,updated_at=$1,accepted_task_version=$2 WHERE id=$3 RETURNING `+inboxColumns, s.Now().UnixMicro(), t.Version+1, id))
 		if err != nil {

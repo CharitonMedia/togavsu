@@ -19,7 +19,7 @@ func (a *App) noticeRecipientRoles(ctx context.Context, id domain.ID) (string, e
 }
 
 func (a *App) noticeMatterViews(ctx context.Context, p domain.Principal, lock bool) (func([]domain.ID) (map[domain.ID]domain.MatterView, error), error) {
-	return a.Store.NoticeMatterViews(ctx, p, lock, a.now())
+	return a.Store.NoticeMatterViews(ctx, p, lock, a.now().UTC())
 }
 
 // requireCommittedPasuBoard is the final native UI write gate. Taking the

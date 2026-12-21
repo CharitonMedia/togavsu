@@ -322,7 +322,7 @@ func TestPGPasuNoticeWritesWaitForRecipientRevocation(t *testing.T) {
 	}
 }
 
-func TestPGPasuSharedForwardRejectsSwitchOffWhileWaiting(t *testing.T) {
+func TestPGPasuSharedInboxMutationsRejectsSwitchOffWhileWaiting(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	admin := testkit.Caller(t, d.app.Identity, d.admin.kit()).Principal
 	task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
@@ -331,15 +331,20 @@ func TestPGPasuSharedForwardRejectsSwitchOffWhileWaiting(t *testing.T) {
 	receipt := str(t, d.admin.must(http.StatusCreated, "POST", pasuInboxPath, map[string]any{
 		"task_id": task, "recipient_id": d.attyID, "request_key": "synthetic-forward-source",
 	}).json, "id")
-	for _, mode := range []string{"rest", "mcp"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct{ action, mode string }{{"delegate", "rest"}, {"delegate", "mcp"}, {"accept", "rest"}, {"accept", "mcp"}} {
+		t.Run(tc.action+"/"+tc.mode, func(t *testing.T) {
 			d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": true})
 			wait, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
 			done := make(chan pasuNoticeWriteResult, 1)
-			key := "synthetic-forward-switch-" + mode
+			key := "synthetic-forward-switch-" + tc.mode
 			input := map[string]any{"recipient_id": d.staffID, "request_key": key}
-			tool := toolName(t, "POST", pasuInboxPath+"/{inbox_id}/delegate")
+			heldUser := d.staffID
+			if tc.action == "accept" {
+				heldUser = d.attyID
+				input = map[string]any{"version": 1}
+			}
+			tool := toolName(t, "POST", pasuInboxPath+"/{inbox_id}/"+tc.action)
 			err := audit.WithTx(t.Context(), d.app.Pool, func(txCtx context.Context) error {
 				tx := audit.Tx(txCtx, d.app.Pool)
 				var pid int
@@ -347,12 +352,12 @@ func TestPGPasuSharedForwardRejectsSwitchOffWhileWaiting(t *testing.T) {
 				if err := tx.QueryRowContext(txCtx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 					return err
 				}
-				if err := tx.QueryRowContext(txCtx, `SELECT id FROM core.users WHERE id=$1 FOR UPDATE`, d.staffID).Scan(&id); err != nil {
+				if err := tx.QueryRowContext(txCtx, `SELECT id FROM core.users WHERE id=$1 FOR UPDATE`, heldUser).Scan(&id); err != nil {
 					return err
 				}
 				go func() {
-					if mode == "rest" {
-						r := d.atty.do("POST", pasuInboxPath+"/"+receipt+"/delegate", input)
+					if tc.mode == "rest" {
+						r := d.atty.do("POST", pasuInboxPath+"/"+receipt+"/"+tc.action, input)
 						done <- pasuNoticeWriteResult{count: r.code}
 					} else {
 						r := mcpCall(d.atty, tool, map[string]any{"path": map[string]any{"inbox_id": receipt}, "body": input})
@@ -374,8 +379,8 @@ func TestPGPasuSharedForwardRejectsSwitchOffWhileWaiting(t *testing.T) {
 			}
 			select {
 			case got := <-done:
-				if got.err != nil || (mode == "rest" && got.count != http.StatusForbidden) {
-					t.Fatalf("forward was not refused: %d %v", got.count, got.err)
+				if got.err != nil || (tc.mode == "rest" && got.count != http.StatusForbidden) {
+					t.Fatalf("shared inbox mutation was not refused: %d %v", got.count, got.err)
 				}
 			case <-wait.Done():
 				t.Fatal(wait.Err())
@@ -383,7 +388,21 @@ func TestPGPasuSharedForwardRejectsSwitchOffWhileWaiting(t *testing.T) {
 			if n := d.count(`SELECT count(*) FROM core.pasu_inbox WHERE sender_id=$1 AND request_key=$2`, d.attyID, key); n != 0 {
 				t.Fatal("refused forward left a persisted handoff")
 			}
+			if n := d.count(`SELECT count(*) FROM core.pasu_inbox WHERE id=$1 AND accepted_at IS NULL`, receipt); n != 1 {
+				t.Fatal("refused acceptance updated its receipt")
+			}
+			if n := d.count(`SELECT count(*) FROM core.pasu_tasks WHERE id=$1 AND version=1`, task); n != 1 {
+				t.Fatal("refused acceptance advanced the canonical task version")
+			}
 		})
+	}
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": true})
+	path := pasuInboxPath + "/" + receipt + "/accept"
+	d.atty.must(http.StatusOK, "POST", path, map[string]any{"version": 1})
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": false})
+	d.atty.must(http.StatusOK, "POST", path, map[string]any{"version": 1})
+	if n := d.count(`SELECT count(*) FROM core.pasu_tasks WHERE id=$1 AND version=2`, task); n != 1 {
+		t.Fatal("authorized existing acceptance replay changed the canonical task")
 	}
 }
 
@@ -547,6 +566,46 @@ func TestPGPasuOrdinaryNoticeDoesNotInheritAccountantTrustAccess(t *testing.T) {
 		if n := f.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at<>0`, id); n != 1 {
 			t.Fatal("accountant lost existing native financial notice authority")
 		}
+	}
+}
+
+func TestPGPasuClientNoticeExpiryUsesUTCDay(t *testing.T) {
+	// Local evening still falls on the previous calendar date, exactly
+	// when failing to normalize UTC would extend a client's old access.
+	at := time.Date(2026, 12, 22, 0, 15, 0, 0, time.UTC).In(time.FixedZone("synthetic UTC-6", -6*60*60))
+	f := newFin(t, func(c *Config) { c.NoBackground = true; c.Now = func() time.Time { return at } })
+	matter, contact := f.matter("Synthetic UTC access window", "pasu-utc@client.example", nil)
+	kit, user := testkit.EnrollUser(t, f.app.Identity, f.srv.URL, f.admin.kit(),
+		"Synthetic UTC client", "pasu-utc@client.example", domain.ID(contact), domain.RoleClient)
+	viewer := wrapClient(kit)
+	res := f.admin.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
+		"user_id": user, "kind": "synthetic.utc", "title": "Synthetic UTC expiring notice", "link": "/", "matter_id": matter,
+	})
+	ids, ok := res.json["notification_ids"].([]any)
+	if !ok || len(ids) != 1 {
+		t.Fatalf("missing UTC notice: %s", res.body)
+	}
+	id := ids[0].(string)
+	row, err := f.app.Store.Matter(t.Context(), domain.ID(matter))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeAt := func(daysAgo int) {
+		t.Helper()
+		row.Status, row.ClosedOn = "closed", at.UTC().AddDate(0, 0, -daysAgo).Format("2006-01-02")
+		if err := f.app.Store.UpdateMatter(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closeAt(domain.ClientAccessDaysAfterClose)
+	viewer.must(http.StatusOK, "GET", "/api/v1/notifications/"+id, nil)
+	closeAt(domain.ClientAccessDaysAfterClose + 1)
+	viewer.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+id, nil)
+	viewer.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+id+"/read", nil)
+	viewer.must(http.StatusNotFound, "DELETE", "/api/v1/notifications/"+id, nil)
+	viewer.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
+	if n := f.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at=0`, id); n != 1 {
+		t.Fatal("local-time boundary allowed an expired notice to change")
 	}
 }
 
