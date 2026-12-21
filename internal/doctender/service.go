@@ -112,8 +112,8 @@ type Deps struct {
 	// Docs converts Word-family documents (wordcraft-cli).
 	Docs DocConverter
 	// Laya is the client for the category model service (doctender.laya_url). Nil uses
-	// http.DefaultClient; the request is bound to the job's context, with no timeout of
-	// its own.
+	// http.DefaultClient. Redirects are refused. The request is bound to the job's
+	// context and has no timeout of its own.
 	Laya *http.Client
 	// System is Doc Tender's principal: Source system with the user id written to
 	// saved_by and made_by.

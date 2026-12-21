@@ -176,7 +176,11 @@ The signed runtime has no trained model files. If your firm already uses Laya, a
 
 1. Put the authorized model in `laya-models/firm-model/` under your install folder. Keep the model's directory structure intact, including `model.safetensors`, `encoder/` and `tokenizer/`. Do not put client documents or training files in that model folder. Make the files readable by the runtime's container user (UID 65532).
 2. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/firm-model` in your existing `.env` file without changing the other settings.
-3. Verify the pinned Laya image digest as shown above. Run `docker compose --profile laya pull laya` and `docker compose --profile laya up -d --pull never laya` from the install folder.
+3. Prepare the runtime for your install type:
+   - **Signed release:** Verify the pinned Laya image digest as shown above, then run `docker compose --profile laya pull laya`.
+   - **Source install:** From the source checkout, run `docker compose --profile laya build laya`. This builds the CPU runtime locally and does not use or verify a signed image.
+
+   Then run `docker compose --profile laya up -d --pull never laya` from the install folder.
 4. Check that the runtime loaded the model. The container being up isn't enough:
 
    ```sh

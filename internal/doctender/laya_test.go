@@ -78,6 +78,21 @@ JOIN file_versions v ON v.id = r.file_version_id WHERE v.file_id = $1 ORDER BY r
 	return key, how
 }
 
+func TestCategoryHTTPClientDoesNotFollowRedirects(t *testing.T) {
+	called := false
+	injected := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		called = true
+		return nil
+	}}
+	client := categoryHTTPClient(injected)
+	if err := client.CheckRedirect(nil, nil); err != http.ErrUseLastResponse || called {
+		t.Fatalf("category redirects must be refused: %v, underlying callback called: %t", err, called)
+	}
+	if err := injected.CheckRedirect(nil, nil); err != nil || !called {
+		t.Fatal("category redirect policy must not change the shared client")
+	}
+}
+
 // A fresh install uses the administrator's Categorizing selection through the
 // existing provider router. The providers are loopback fakes, not live services.
 func TestCategoryModelFreshInstallUsesAdminSelection(t *testing.T) {

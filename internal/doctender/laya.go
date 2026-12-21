@@ -63,10 +63,7 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 		return layaAnswer{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := s.d.Laya
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client := categoryHTTPClient(s.d.Laya)
 	resp, err := client.Do(req)
 	if err != nil {
 		return layaAnswer{}, err
@@ -84,6 +81,18 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 		return layaAnswer{}, fmt.Errorf("unreadable category model answer: %w", err)
 	}
 	return a, nil
+}
+
+// Only send document text to the address already checked by InternalAddress.
+func categoryHTTPClient(client *http.Client) http.Client {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	noRedirects := *client
+	noRedirects.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return noRedirects
 }
 
 var errLayaOff = fmt.Errorf("the category model is turned off")

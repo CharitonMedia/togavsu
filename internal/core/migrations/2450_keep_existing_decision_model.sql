@@ -3,20 +3,25 @@
 -- when its default changes. Reference settings and the setup form run after
 -- migration on a fresh install. The firm name and backup passphrase (the last
 -- first-run setting written) distinguish a configured install from a fresh one.
-WITH kept AS (
-  INSERT INTO settings (id, created_at, updated_at, created_by, key, value)
-  SELECT 'doctender.laya_url.2450', t.now, t.now, '019b76da-a800-7000-8000-000000000001',
-    'doctender.laya_url', 'http://laya:8000'
+-- Postgres 17 has no uuidv7(): use the current millisecond prefix and version
+-- nibble, retaining the variant and 74 random bits of a fresh RFC UUID.
+WITH stamp AS (
+  SELECT now, lpad(to_hex(now / 1000), 12, '0') AS ms
   FROM (SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint AS now) t
+), kept AS (
+  INSERT INTO settings (id, created_at, updated_at, created_by, key, value)
+  SELECT substr(ms, 1, 8) || '-' || substr(ms, 9, 4) || '-7' || substr(gen_random_uuid()::text, 16),
+    now, now, '019b76da-a800-7000-8000-000000000001', 'doctender.laya_url', 'http://laya:8000'
+  FROM stamp
   WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'firm.name' AND value <> '')
     AND EXISTS (SELECT 1 FROM settings WHERE key = 'backups.passphrase' AND value <> '')
     AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'doctender.laya_url')
-  RETURNING created_at, created_by, key, value
+  RETURNING id, created_at, created_by, key, value
 )
 INSERT INTO audit_log (id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason)
-SELECT gen_random_uuid()::text, created_at, created_at, created_by, created_by,
+SELECT substr(id, 1, 15) || substr(gen_random_uuid()::text, 16), created_at, created_at, created_by, created_by,
   '', 'system', 'setting', encode(sha256(convert_to('setting:' || key, 'UTF8')), 'hex'),
-  'value', value, value, 'migration 2450: keep the existing Doc Tender decision route'
+  key, value, value, 'migration 2450: keep the existing Doc Tender decision route'
 FROM kept;
 
 -- +goose Down

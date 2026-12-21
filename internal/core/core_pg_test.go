@@ -578,6 +578,7 @@ func TestBearerScopesMCPAndSettings(t *testing.T) {
 		const key = "doctender.laya_url"
 		const endpoint = "http://laya-decision:8000"
 		staff, _ := enrollUser(t, app, srv.URL, admin, "Taylor", "taylor@firm.example", domain.RoleStaff)
+		staff.must(http.StatusOK, "GET", "/api/v1/me", nil)
 		tool := toolName(t, "PATCH", "/api/v1/settings/{setting_key}")
 		for setting, value := range map[string]string{key: endpoint, "ai.categorizing_model": "chosen-category-model"} {
 			path := "/api/v1/settings/" + setting
@@ -585,8 +586,16 @@ func TestBearerScopesMCPAndSettings(t *testing.T) {
 			req := map[string]any{"value": value}
 			mcpArgs := map[string]any{"path": map[string]any{"setting_key": setting}, "body": req}
 			form := url.Values{"value": {value}}
-			staff.must(http.StatusForbidden, "POST", "/admin/settings/"+setting, form)
-			staff.must(http.StatusForbidden, "PATCH", path, req)
+			// The dashboard's form reports denial through its error redirect,
+			// unlike the REST endpoint, which returns a JSON 403.
+			deniedForm := staff.must(http.StatusSeeOther, "POST", "/admin/settings/"+setting, form)
+			target, err := url.Parse(deniedForm.loc)
+			if err != nil || target.Path != "/admin" || target.Query().Get("error") != domain.ReasonRole {
+				t.Fatalf("non-admin form did not report a role denial: %q", deniedForm.loc)
+			}
+			if r := staff.must(http.StatusForbidden, "PATCH", path, req); r.json["code"] != domain.CodeForbidden {
+				t.Fatalf("non-admin REST update did not report a role denial: %s", r.body)
+			}
 			if denied := mcpCall(staff, tool, mcpArgs); !strings.Contains(denied.body, `"isError":true`) || !strings.Contains(denied.body, "forbidden") {
 				t.Fatalf("non-admin MCP update of %s: %s", setting, denied.body)
 			}

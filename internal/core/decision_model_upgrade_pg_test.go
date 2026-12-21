@@ -4,9 +4,11 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
@@ -77,6 +79,26 @@ WHERE entity = 'setting' AND entity_id = $1 AND source = 'system' AND old_value 
 			}
 			if (n == 1) != tc.kept || n > 1 {
 				t.Fatalf("upgrade audit rows = %d, kept = %t", n, tc.kept)
+			}
+			if tc.kept {
+				for _, q := range []string{
+					"SELECT id, created_at FROM settings WHERE key = $1",
+					"SELECT id, created_at FROM audit_log WHERE entity = 'setting' AND source = 'system' AND field = $1 AND old_value = new_value",
+				} {
+					var raw string
+					var micros int64
+					if err := pool.QueryRowContext(ctx, q, key).Scan(&raw, &micros); err != nil {
+						t.Fatal(err)
+					}
+					id, err := domain.ParseID(raw)
+					if err != nil {
+						t.Fatalf("migration created a non-UUIDv7 record ID: %q", raw)
+					}
+					stamp, err := id.Time()
+					if err != nil || !stamp.Equal(time.UnixMicro(micros).Truncate(time.Millisecond)) {
+						t.Fatalf("record ID timestamp %v does not match created_at %d: %v", stamp, micros, err)
+					}
+				}
 			}
 		})
 	}
