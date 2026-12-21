@@ -3,6 +3,7 @@ package practice
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -99,6 +100,9 @@ func (h *Handler) buildContactsArchive(r *http.Request, p domain.Principal, snap
 		source = portabledata.ContactsArchiveSource{System: "togavsu", DatasetID: dataset}
 	}
 	if err := portabledata.WriteContactsArchive(ctx, archive, string(exportID), version, snap.clock(), source, records); err != nil {
+		if errors.Is(err, portabledata.ErrProjectionLimit) {
+			return domain.Principal{}, 0, &domain.APIError{Code: "too_large", Message: "Contacts ZIP is too large. Narrow the contact filters and try again."}
+		}
 		return domain.Principal{}, 0, err
 	}
 	reader := bytes.NewReader(archive.data.Bytes())
