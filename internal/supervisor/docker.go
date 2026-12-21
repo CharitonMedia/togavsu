@@ -50,10 +50,11 @@ var errDockerNotModified = errors.New("container already running")
 // DockerRuntime talks to the engine over the socket. The core container does
 // not get this client.
 type DockerRuntime struct {
-	Client        *http.Client
-	BaseURL       string
-	ModuleNetwork string
-	Network       string
+	Client               *http.Client
+	BaseURL              string
+	ModuleNetwork        string
+	CategoryModelNetwork string
+	Network              string
 	// Volumes are the installer volumes a replacement core and the update migrator
 	// mount (CoreBinds, MigrateBinds); empty names take the togavsu project defaults.
 	Volumes CoreVolumes
@@ -498,8 +499,15 @@ func (d *DockerRuntime) CreateCore(ctx context.Context, image, name string) (Con
 			},
 		},
 	}
-	if d.ModuleNetwork != "" {
-		body["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{d.Network: map[string]any{}, d.ModuleNetwork: map[string]any{"Aliases": []string{"core", moduleproxy.CoreAlias}}}}
+	if d.ModuleNetwork != "" || d.CategoryModelNetwork != "" {
+		endpoints := map[string]any{d.Network: map[string]any{}}
+		if d.ModuleNetwork != "" {
+			endpoints[d.ModuleNetwork] = map[string]any{"Aliases": []string{"core", moduleproxy.CoreAlias}}
+		}
+		if d.CategoryModelNetwork != "" {
+			endpoints[d.CategoryModelNetwork] = map[string]any{}
+		}
+		body["NetworkingConfig"] = map[string]any{"EndpointsConfig": endpoints}
 	}
 
 	var created struct {

@@ -17,40 +17,41 @@ import (
 // defaults only; LiveSettings replaces them with the admin page settings once
 // the database can be read.
 type Config struct {
-	Token              string
-	FieldKey           []byte
-	Listen             string
-	DataDir            string
-	MailOutboxDir      string
-	BackupDir          string
-	Passphrase         string
-	PassphraseFile     string
-	DatabaseURL        string
-	AdminDatabaseURL   string
-	CaddyAdminURL      string
-	CaddyAdminSocket   string
-	UpstreamFile       string
-	DockerSocket       string
-	ModuleNetwork      string
-	DockerNetwork      string
-	AppSecretsVolume   string
-	AdminSecretsVolume string
-	BackupKeyVolume    string
-	CoreDataVolume     string
-	MailOutboxVolume   string
-	FirmTimezone       string
-	ReleaseIndexURL    string
-	CosignBin          string
-	CosignKey          string
-	CosignFlags        []string
-	UpdateWindowStart  string
-	UpdateWindowEnd    string
-	BackupTime         string
-	TestRestoreDay     int
-	LocalRetentionDays int
-	LogRetentionDays   int
-	LogDir             string
-	UpdatesPaused      bool
+	Token                string
+	FieldKey             []byte
+	Listen               string
+	DataDir              string
+	MailOutboxDir        string
+	BackupDir            string
+	Passphrase           string
+	PassphraseFile       string
+	DatabaseURL          string
+	AdminDatabaseURL     string
+	CaddyAdminURL        string
+	CaddyAdminSocket     string
+	UpstreamFile         string
+	DockerSocket         string
+	ModuleNetwork        string
+	CategoryModelNetwork string
+	DockerNetwork        string
+	AppSecretsVolume     string
+	AdminSecretsVolume   string
+	BackupKeyVolume      string
+	CoreDataVolume       string
+	MailOutboxVolume     string
+	FirmTimezone         string
+	ReleaseIndexURL      string
+	CosignBin            string
+	CosignKey            string
+	CosignFlags          []string
+	UpdateWindowStart    string
+	UpdateWindowEnd      string
+	BackupTime           string
+	TestRestoreDay       int
+	LocalRetentionDays   int
+	LogRetentionDays     int
+	LogDir               string
+	UpdatesPaused        bool
 	// RestoreMaxBytes bounds an archive uploaded for a restore or fetched
 	// from a destination. RESTORE_MAX_BYTES, default DefaultMaxImportBytes.
 	RestoreMaxBytes int64
@@ -62,29 +63,33 @@ func Load() (Config, error) {
 
 func LoadFrom(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		Listen:             envDefault(getenv, "SUPERVISOR_LISTEN", ":8081"),
-		DataDir:            envDefault(getenv, "SUPERVISOR_DATA", "/var/lib/togavsu"),
-		MailOutboxDir:      envDefault(getenv, "SUPERVISOR_MAIL_OUTBOX", MailOutboxDir),
-		CaddyAdminSocket:   envDefault(getenv, "CADDY_ADMIN_SOCKET", "/run/caddy-admin/admin.sock"),
-		DockerSocket:       envDefault(getenv, "DOCKER_SOCKET", "/var/run/docker.sock"),
-		ModuleNetwork:      envDefault(getenv, "TOGAVSU_MODULE_NETWORK", "togavsu_modules"),
-		DockerNetwork:      envDefault(getenv, "TOGAVSU_DOCKER_NETWORK", "togavsu_default"),
-		AppSecretsVolume:   envDefault(getenv, "TOGAVSU_APPSECRETS_VOLUME", "togavsu_appsecrets"),
-		AdminSecretsVolume: envDefault(getenv, "TOGAVSU_ADMINSECRETS_VOLUME", "togavsu_adminsecrets"),
-		BackupKeyVolume:    envDefault(getenv, "TOGAVSU_BACKUPKEY_VOLUME", "togavsu_backupkey"),
-		CoreDataVolume:     envDefault(getenv, "TOGAVSU_CORE_DATA_VOLUME", "togavsu_core_data"),
-		MailOutboxVolume:   envDefault(getenv, "TOGAVSU_MAIL_OUTBOX_VOLUME", "togavsu_mail_outbox"),
-		FirmTimezone:       envDefault(getenv, "FIRM_TIMEZONE", "UTC"),
-		ReleaseIndexURL:    getenv("TOGAVSU_RELEASE_INDEX"),
-		CosignBin:          envDefault(getenv, "COSIGN_BIN", "cosign"),
-		CosignKey:          getenv("COSIGN_KEY"),
-		UpdateWindowStart:  envDefault(getenv, "UPDATE_WINDOW_START", "02:00"),
-		UpdateWindowEnd:    envDefault(getenv, "UPDATE_WINDOW_END", "04:00"),
-		BackupTime:         envDefault(getenv, "BACKUP_TIME", "01:00"),
-		TestRestoreDay:     envInt(getenv, "TEST_RESTORE_DAY", 1),
-		LocalRetentionDays: envInt(getenv, "BACKUP_RETENTION_DAYS", 30),
-		LogRetentionDays:   envInt(getenv, "LOG_RETENTION_DAYS", 400),
-		UpdatesPaused:      getenv("UPDATES_PAUSED") == "1" || strings.EqualFold(getenv("UPDATES_PAUSED"), "true"),
+		Listen:               envDefault(getenv, "SUPERVISOR_LISTEN", ":8081"),
+		DataDir:              envDefault(getenv, "SUPERVISOR_DATA", "/var/lib/togavsu"),
+		MailOutboxDir:        envDefault(getenv, "SUPERVISOR_MAIL_OUTBOX", MailOutboxDir),
+		CaddyAdminSocket:     envDefault(getenv, "CADDY_ADMIN_SOCKET", "/run/caddy-admin/admin.sock"),
+		DockerSocket:         envDefault(getenv, "DOCKER_SOCKET", "/var/run/docker.sock"),
+		ModuleNetwork:        envDefault(getenv, "TOGAVSU_MODULE_NETWORK", "togavsu_modules"),
+		CategoryModelNetwork: strings.TrimSpace(getenv("TOGAVSU_CATEGORY_MODEL_NETWORK")),
+		DockerNetwork:        envDefault(getenv, "TOGAVSU_DOCKER_NETWORK", "togavsu_default"),
+		AppSecretsVolume:     envDefault(getenv, "TOGAVSU_APPSECRETS_VOLUME", "togavsu_appsecrets"),
+		AdminSecretsVolume:   envDefault(getenv, "TOGAVSU_ADMINSECRETS_VOLUME", "togavsu_adminsecrets"),
+		BackupKeyVolume:      envDefault(getenv, "TOGAVSU_BACKUPKEY_VOLUME", "togavsu_backupkey"),
+		CoreDataVolume:       envDefault(getenv, "TOGAVSU_CORE_DATA_VOLUME", "togavsu_core_data"),
+		MailOutboxVolume:     envDefault(getenv, "TOGAVSU_MAIL_OUTBOX_VOLUME", "togavsu_mail_outbox"),
+		FirmTimezone:         envDefault(getenv, "FIRM_TIMEZONE", "UTC"),
+		ReleaseIndexURL:      getenv("TOGAVSU_RELEASE_INDEX"),
+		CosignBin:            envDefault(getenv, "COSIGN_BIN", "cosign"),
+		CosignKey:            getenv("COSIGN_KEY"),
+		UpdateWindowStart:    envDefault(getenv, "UPDATE_WINDOW_START", "02:00"),
+		UpdateWindowEnd:      envDefault(getenv, "UPDATE_WINDOW_END", "04:00"),
+		BackupTime:           envDefault(getenv, "BACKUP_TIME", "01:00"),
+		TestRestoreDay:       envInt(getenv, "TEST_RESTORE_DAY", 1),
+		LocalRetentionDays:   envInt(getenv, "BACKUP_RETENTION_DAYS", 30),
+		LogRetentionDays:     envInt(getenv, "LOG_RETENTION_DAYS", 400),
+		UpdatesPaused:        getenv("UPDATES_PAUSED") == "1" || strings.EqualFold(getenv("UPDATES_PAUSED"), "true"),
+	}
+	if cfg.CategoryModelNetwork != "" && (cfg.CategoryModelNetwork == cfg.DockerNetwork || cfg.CategoryModelNetwork == cfg.ModuleNetwork) {
+		return Config{}, fmt.Errorf("TOGAVSU_CATEGORY_MODEL_NETWORK must be a separate network: %w", ErrBadRequest)
 	}
 	cfg.BackupDir = envDefault(getenv, "BACKUP_DIR", cfg.DataDir+"/backups")
 	cfg.UpstreamFile = envDefault(getenv, "UPSTREAM_FILE", cfg.DataDir+"/upstream")

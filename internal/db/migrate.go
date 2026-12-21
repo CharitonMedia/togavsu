@@ -434,7 +434,25 @@ func pendingReusedVersion(spec ApplySpec, applied map[int]bool) bool {
 		}
 		return onlyMigrationGap(spec.Migrations, applied, old, latest)
 	}
-	return false
+	// Main can already have the decision-model migration when the independent
+	// portable import migration tail arrives. Only those additive tables may
+	// fill the older gaps for that upgrade.
+	if spec.Owner != CoreOwner || !applied[2460] {
+		return false
+	}
+	var portableGap bool
+	for _, migration := range spec.Migrations {
+		if migration.Version >= latest || applied[migration.Version] {
+			continue
+		}
+		switch migration.Version {
+		case 2441, 2450, 2451:
+			portableGap = true
+		default:
+			return false
+		}
+	}
+	return portableGap
 }
 
 func onlyMigrationGap(migrations []Migration, applied map[int]bool, old, latest int) bool {

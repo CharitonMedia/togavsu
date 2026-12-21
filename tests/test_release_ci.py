@@ -451,6 +451,69 @@ class NonDemoHealth(unittest.TestCase):
 
 
 class UpdaterAcceptanceImages(unittest.TestCase):
+    def test_recompose_stops_only_a_running_member_of_the_exact_project_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory)
+            docker = tools / "docker"
+            _exe(docker, """printf '%s\\n' "$*" >> "$TEST_DOCKER_LOG"
+case "$1" in
+  compose)
+    shift 3
+    case "$1" in
+      ps) if [ "$4" = caddy ]; then echo ca00; else echo ca01; fi;;
+      stop) :;;
+      run) test "$(cat "$TEST_STATE")" = stopped;;
+      up) echo replaced > "$TEST_STATE";;
+      *) exit 2;;
+    esac;;
+  network)
+    case "$4" in
+      '{{.Id}}') test "$5" = fixture_default && echo dea0;;
+      *com.docker.compose.project*) test "$5" = dea0 && echo fixture/default;;
+      *Containers*)
+        test "$5" = dea0 || exit 2
+        if [ -f "$TEST_STATE" ]; then
+          case "$(cat "$TEST_STATE")" in replaced) echo ca01;; stopped) echo ca00;; esac
+        else
+          echo ca00
+          echo aaa0
+        fi;;
+      *) exit 2;;
+    esac;;
+  inspect)
+    case "$4" in
+      ca00) case "$3" in *project*) echo fixture;; esac;;
+      aaa0) if [ "$TEST_SCENARIO" = active ]; then echo core; fi;;
+      ca01) if [ "$3" = '{{.Id}}' ]; then echo ca01; else echo core; fi;;
+      *) exit 2;;
+    esac;;
+  # Simulate a loose daemon-wide name filter matching a different firm's core.
+  ps) echo bbb0;;
+  stop) test "$2" = aaa0 && echo stopped > "$TEST_STATE";;
+  *) exit 2;;
+esac
+""")
+            for scenario in ("active", "other_project_only"):
+                with self.subTest(scenario=scenario):
+                    log = tools / f"{scenario}.log"
+                    result = subprocess.run(
+                        ["sh", "deploy/upgrade/recompose-core.sh", "-p", "fixture"],
+                        cwd=ROOT, capture_output=True, text=True,
+                        env=dict(os.environ, DOCKER=str(docker), TEST_DOCKER_LOG=str(log),
+                                 TEST_STATE=str(tools / f"{scenario}.state"), TEST_SCENARIO=scenario),
+                    )
+                    calls = log.read_text()
+                    self.assertIn("dea0", calls)
+                    self.assertNotIn("bbb0", calls)
+                    if scenario == "active":
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertIn("stop aaa0", calls.splitlines())
+                        self.assertIn("Only the Compose core is running", result.stdout)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("no changes made", result.stderr)
+                        self.assertNotIn("stop", calls)
+
     def test_each_project_uses_its_own_builds_in_compose_and_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             tools = Path(directory)
@@ -460,6 +523,11 @@ class UpdaterAcceptanceImages(unittest.TestCase):
             _exe(tools / "docker", """printf '%s\\n' "$*" >> "$TEST_DOCKER_LOG"
 case "$1" in
   info | ps | image) :;;
+  network) case "$2" in
+    create) printf 'fake-%s\n' "$4";;
+    rm) :;;
+    *) exit 2;;
+  esac;;
   build) case "$*" in *' -') cat >> "$TEST_DOCKER_LOG";; esac;;
   run) case "$*" in
     *cosign.pub) cat "$TEST_RELEASE_KEY";;
@@ -487,6 +555,8 @@ esac
                     self.assertIn(f"image: {project}-core:1.0.0", calls)
                     self.assertIn(f"image: {project}-supervisor:local", calls)
                     self.assertIn(f"image rm -f {project}-core:1.0.0", calls)
+                    self.assertIn(f"network create --internal {project}_category_model", calls)
+                    self.assertIn(f"network rm fake-{project}_category_model", calls)
                     self.assertNotIn(other, calls)
 
 

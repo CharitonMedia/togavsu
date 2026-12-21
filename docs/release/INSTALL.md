@@ -152,10 +152,10 @@ Run these in the install folder. Start nothing until all three checks pass.
 
    ```sh
    docker compose pull
-   docker compose config --images
+   docker compose --profile laya --profile laya-train config --images
    ```
 
-2. Find the lines that start with `ghcr.io/charitonmedia/togavsu-core`, `ghcr.io/charitonmedia/togavsu-supervisor` and `ghcr.io/charitonmedia/togavsu-laya` (Doc Tender's category model). Each one reads `<name>:<tag>@sha256:<digest>`, with a 64-character digest. The core line shows twice, once for `migrate`, and the Laya line twice, once for `laya-train`; each pair is the same. If any line has no `@sha256:`, stop. That `compose.yaml` doesn't pin the signed images.
+2. Find the lines that start with `ghcr.io/charitonmedia/togavsu-core`, `ghcr.io/charitonmedia/togavsu-supervisor` and `ghcr.io/charitonmedia/togavsu-laya` (the optional category runtime). Each one reads `<name>:<tag>@sha256:<digest>`, with a 64-character digest. The core line shows twice, once for `migrate`, and the Laya line twice, once for `laya-train`; each pair is the same. If any line has no `@sha256:`, stop. That `compose.yaml` doesn't pin the signed images.
 3. Check each image by its digest. Put the digest from that image's line in place of `<digest>`:
 
    ```sh
@@ -164,9 +164,47 @@ Run these in the install folder. Start nothing until all three checks pass.
    cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-laya@sha256:<digest>
    ```
 
+The profiles in `config` only list the optional runtime. The ordinary `pull` and `up` don't pull or start Laya on a new install.
+
 Don't check by tag (`togavsu-core:<tag>`). A tag can move on the registry; Compose starts the digest written in `compose.yaml`.
 
 `--insecure-ignore-tlog=true` skips only a lookup in Sigstore's public log, which doesn't hold Togavsu's signatures. Cosign still checks each signature against the release key. If cosign isn't installed, step 4 of the setup skill (`skills/togavsu-setup/SKILL.md`) runs it in Docker.
+
+### Enable the optional Laya runtime
+
+The signed runtime has no trained model files. If your firm already uses Laya, keep a copy of the old Compose files and make sure you have a model your firm is authorized to use. The new runtime cannot use weights baked into an old image.
+
+Update the supervisor and Compose files together before your next core-only update (see [the decision-service upgrade steps below](#upgrade-an-install-that-uses-an-optional-decision-service)). An older supervisor does not attach a replacement core to the private decision-service network. Until that network is present, the core does not send documents to a plaintext Compose alias; it uses the AI tab's categorizing model instead.
+
+1. Put the authorized model in `laya-models/firm-model/` under your install folder. Keep the model's directory structure intact, including `model.safetensors`, `encoder/` and `tokenizer/`. Do not put client documents or training files in that model folder. Make the files readable by the runtime's container user (UID 65532).
+2. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/firm-model` in your existing `.env` file without changing the other settings.
+3. Prepare the runtime for your install type:
+   - **Signed release:** Verify the pinned Laya image digest as shown above, then run `docker compose --profile laya pull laya`.
+   - **Source install:** From the source checkout, run `docker compose --profile laya build laya`. This builds the CPU runtime locally and does not use or verify a signed image.
+
+   Then run `docker compose --profile laya up -d --pull never --force-recreate laya` from the install folder. This moves an older Laya container onto the new private network without deleting its mounted model folder.
+4. Check that the runtime loaded the model. The container being up isn't enough:
+
+   ```sh
+   docker compose --profile laya exec -T laya python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health').read().decode())"
+   ```
+
+   Look for `"ok": true` and the name of your model. If the check fails, leave the address unset for a new install or restore your previous working runtime.
+5. In **Administrative > Doc Tender**, set **Category model address** to `http://laya:8000`. Set **Categorizing model** under **Administrative > AI** for files the optional runtime can't classify. Clear the address to use the selected AI model for all categories not decided by a rule.
+
+### Use another internal decision service
+
+A compatible service can run under a Compose alias starting with `laya`, such as `http://laya-decision:8000`. For plaintext HTTP, put that service on the install's private `category_model` network. HTTP also works on loopback. A service elsewhere on the firm's private network must use HTTPS with a certificate the core trusts. Public addresses aren't accepted. Use the base address with no path, credentials, or query string.
+
+The service receives `POST /v1/categorize` with JSON fields `name` and `text`. Return HTTP 200 and JSON with a firm `category` key and a numeric `confidence` from 0 to 1. The `model` and `device` fields are optional. An unavailable service, an unknown category or a confidence below the firm's cutoff sends the decision to the categorizing model selected on the AI tab. Use an endpoint your firm authorizes to read document text.
+
+### Upgrade an install that uses an optional decision service
+
+1. Take a backup and schedule a maintenance window with no update or restore running. Record the version the firm is serving. If the firm uses an optional decision service, pause Doc Tender in **Administrative > Doc Tender** before maintenance and keep it paused until you verify that service again. This avoids sending queued files to the AI fallback while the service is offline. Keep a copy of the old install files and keep the existing volumes.
+2. Copy the new release's `compose.yaml` and matching `deploy/` files from the install zip into the existing project folder. [Pull and verify the new images](#check-a-releases-signatures). Make sure the release you copied is not older than the version already serving.
+3. From the same Compose project, run `sh deploy/upgrade/recompose-core.sh` (use WSL on Windows and include your usual Compose project options if you use them). Requests pause during this step. A plain `docker compose up` can start a second core after a nightly update. The maintenance script stops the current serving core even if Compose did not create it, clears Caddy's saved upstream, and starts one Compose core on the new networks. It keeps any supervisor-owned core stopped for diagnosis, along with the backups and all volumes. If it stops with an error, inspect the reported step before starting any other core.
+4. Open the site and confirm `/api/v1/health` shows the expected version. Future core updates keep the private decision network attached.
+5. An older Laya container can stay running on the old network because it is now optional. If you are keeping Laya, follow [the optional Laya setup steps](#enable-the-optional-laya-runtime) to recreate it on the new network. If you are turning it off, clear the category model address and stop the old container with `docker compose --profile laya stop laya`. Neither step requires deleting the old bridge, your mounted models or any volumes. If Doc Tender was on before maintenance, turn it back on only after the service you are keeping passes its health check, or after you have cleared the optional address and confirmed the desired categorizing model on the AI tab.
 
 ### Module network limits on existing installs
 

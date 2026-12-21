@@ -3,15 +3,20 @@
 # the four bootstrap values. The go.mod and cmd/core checks still fail the build if
 # those files are removed.
 ARG TOGAVSU_BUILD_TAGS=
-FROM golang:1.27-bookworm AS build
+FROM golang:1.27-bookworm AS distribution-check
+ARG TOGAVSU_VERSION=dev
+RUN --mount=type=bind,source=deploy/release,target=/release \
+    if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi
+
+FROM distribution-check AS build
 ARG TOGAVSU_BUILD_TAGS=
 WORKDIR /src
 COPY . .
 # TOGAVSU_VERSION is the release version /api/v1/health reports (internal/core.Version).
-ARG TOGAVSU_VERSION=dev
+ARG TOGAVSU_LOCAL_TEST_VERSION=
 RUN test -f go.mod \
     && test -d cmd/core \
-    && CGO_ENABLED=0 go build -tags "$TOGAVSU_BUILD_TAGS" -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=$TOGAVSU_VERSION" -o /out/core ./cmd/core
+    && CGO_ENABLED=0 go build -tags "$TOGAVSU_BUILD_TAGS" -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=${TOGAVSU_LOCAL_TEST_VERSION:-$TOGAVSU_VERSION}" -o /out/core ./cmd/core
 
 # The LawCraft pin alone. defaults.go changes often for other reasons; the editor stage
 # copies only this one-line file, and BuildKit caches a copy by its content, so LawCraft
@@ -64,6 +69,11 @@ RUN apt-get update \
 # owner, so the non-root core can write upload staging and the local-disk file store.
 RUN install -d -o 65532 -g 65532 -m 0700 /var/lib/togavsu-core
 COPY --from=build /out/core /usr/local/bin/core
+COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
+COPY third-party/ /usr/share/licenses/togavsu/third-party/
+COPY --from=build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
+COPY web/static/thirdparty/*-LICENSE.txt /usr/share/licenses/togavsu/web/
+COPY --from=editor /lawcraft/LICENSE-MIT /lawcraft/LICENSE-APACHE /lawcraft/NOTICE /usr/share/licenses/togavsu/third-party/lawcraft/
 # The core binary embeds the Noto fonts invoice and report PDFs print with
 # (internal/pdffont). The SIL Open Font License asks every copy to carry its terms and
 # the fonts' copyright notice, so the image ships the full text beside the binary.
@@ -76,7 +86,8 @@ RUN chmod 755 /usr/local/bin/core-entrypoint
 # The supervisor compares the togavsu.version label of the running and the advertised
 # core; the same build argument is the version compiled into the binary above.
 ARG TOGAVSU_VERSION=dev
-LABEL togavsu.role=core togavsu.version=$TOGAVSU_VERSION
+ARG TOGAVSU_LOCAL_TEST_VERSION=
+LABEL togavsu.role=core togavsu.version=${TOGAVSU_LOCAL_TEST_VERSION:-$TOGAVSU_VERSION}
 USER 65532:65532
 EXPOSE 8080
 # The supervisor swaps in a core only after Docker reports this check healthy, and waits
