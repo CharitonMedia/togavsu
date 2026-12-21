@@ -641,6 +641,19 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 	if err := svc.SetRecordsCustom(ctx, admin, items); err == nil {
 		t.Fatal("core-only batch accepted a rolled-back matter area")
 	}
+	for _, recordType := range []string{RecordTimeEntry, RecordExpense} {
+		field, err := svc.CreateField(ctx, admin, FieldDef{
+			RecordType: recordType, Label: "Billing area note", FieldType: FieldText,
+			PracticeAreaIDs: []domain.ID{otherArea},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		billingTarget := CustomTarget{RecordType: recordType, RecordID: tid(27), MatterID: matter.ID, Area: target.Area}
+		if err := svc.SetRecordCustom(ctx, admin, billingTarget, []CustomInput{{DefinitionID: field.ID, Value: "only for the other area"}}); err == nil {
+			t.Fatalf("%s accepted a rolled-back matter area", recordType)
+		}
+	}
 	forwarded := false
 	err = svc.SetRecordsCustomWithForwarding(ctx, admin, items, func(context.Context) error {
 		forwarded = true
@@ -658,9 +671,15 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 		t.Fatal(err)
 	}
 	items[0].Values = []CustomInput{{DefinitionID: field.ID, Value: "accepted"}}
-	releaseNoGo, err := store.reserveNoGo()
+	releaseNoGo, err := store.reserveNoGo(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		_, err := svc.CreateContact(txCtx, admin, ContactInput{Kind: KindPerson, FullName: "Joined contact"})
+		return err
+	}); !isCode(err, domain.CodeConflict) {
+		t.Errorf("joined write admitted during No-Go: %v", err)
 	}
 	forwarded = false
 	err = svc.SetRecordsCustomWithForwarding(ctx, admin, items, func(context.Context) error {
@@ -668,12 +687,17 @@ func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
 		return nil
 	})
 	releaseNoGo()
+	unitCtx, done := store.Begin(ctx)
+	_, nestedErr := store.reserveNoGo(unitCtx)
+	if err := done(nestedErr); !errors.Is(err, ErrTransactionOpen) {
+		t.Errorf("nested No-Go returned %v, want transaction already open", err)
+	}
 	var conflict *domain.APIError
 	if forwarded || !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
 		t.Fatalf("mixed batch during No-Go forwarded = %t, error %v", forwarded, err)
 	}
 	err = svc.SetRecordsCustomWithForwarding(ctx, admin, items, func(context.Context) error {
-		release, err := store.reserveNoGo()
+		release, err := store.reserveNoGo(ctx)
 		if err == nil {
 			release()
 			t.Fatal("No-Go was admitted while mixed forwarding was in progress")

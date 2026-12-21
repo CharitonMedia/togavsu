@@ -442,10 +442,13 @@ func (d *Durable) reserveMixedCustomBatch(ctx context.Context, items []CustomWri
 
 // No-Go must be able to finish its sealing hook after refunding and notifying
 // the client. It and mixed-batch forwarding cannot hold admission together.
-func (d *Durable) reserveNoGo() (func(), error) {
+func (d *Durable) reserveNoGo(ctx context.Context) (func(), error) {
+	if d.unitOf(ctx) != nil || audit.Tx(ctx, d.db) != nil {
+		return nil, ErrTransactionOpen
+	}
 	d.wmu.Lock()
 	defer d.wmu.Unlock()
-	if d.mixedCustomBatch != nil {
+	if d.mixedCustomBatch != nil || len(d.pending) != 0 {
 		return nil, pendingWriteConflict()
 	}
 	d.noGoInFlight++
@@ -454,6 +457,10 @@ func (d *Durable) reserveNoGo() (func(), error) {
 		d.noGoInFlight--
 		d.wmu.Unlock()
 	}, nil
+}
+
+func (d *Durable) blocksJoinedWrite(tx *sql.Tx) bool {
+	return tx != nil && (d.mixedCustomBatch != nil || d.noGoInFlight != int(0))
 }
 
 func (d *Durable) mixedCustomBlocksWrite(ctx context.Context, rows []record, hooks []func(context.Context) error) bool {
@@ -502,7 +509,7 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 	}
 	if startupErr == nil {
 		tx := audit.Tx(ctx, d.db)
-		if (tx != nil && d.mixedCustomBatch != nil) || (ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)) {
+		if d.blocksJoinedWrite(tx) || (ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)) {
 			startupErr = pendingWriteConflict()
 		}
 	}
@@ -793,7 +800,7 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
 		tx := audit.Tx(ctx, d.db)
-		if (tx != nil && d.mixedCustomBatch != nil) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
+		if d.blocksJoinedWrite(tx) || (!canFinishWhilePending && d.hasForeignPending(tx)) {
 			return pendingWriteConflict()
 		}
 	} else if u.setupErr != nil {

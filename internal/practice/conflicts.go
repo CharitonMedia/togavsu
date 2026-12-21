@@ -224,7 +224,7 @@ func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID 
 		}
 		if s.noGo != nil {
 			if store, ok := s.db.(*Durable); ok {
-				release, err := store.reserveNoGo()
+				release, err := store.reserveNoGo(ctx)
 				if err != nil {
 					return Hit{}, err
 				}

@@ -218,13 +218,20 @@ func (s *Service) SetRecordsCustom(ctx context.Context, p domain.Principal, item
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	for _, it := range items {
-		if it.Target.RecordType == RecordMatter || it.Target.RecordType == RecordContact {
+		switch it.Target.RecordType {
+		case RecordMatter, RecordContact:
 			target, err := s.CustomTargetFor(ctx, p, it.Target.RecordType, it.Target.RecordID)
 			if err != nil {
 				return err
 			}
 			target.Action = it.Target.Action
 			it.Target = target
+		case RecordTimeEntry, RecordExpense:
+			matter, err := s.db.Matter(ctx, it.Target.MatterID)
+			if err != nil {
+				return missing(err, "matter")
+			}
+			it.Target.Area = matter.PracticeAreaID
 		}
 		if err := s.saveCustomAs(ctx, p, it.Target, it.Values); err != nil {
 			return err
