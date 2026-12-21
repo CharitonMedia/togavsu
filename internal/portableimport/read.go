@@ -625,6 +625,8 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		switch entity {
 		case "notes":
 			checkRequiredActor(row, line, "author")
+		case "deadlines":
+			checkRequiredActor(row, line, "responsible_user")
 		case "time_entries", "trust_ledger":
 			checkRequiredActor(row, line, "user")
 		}
@@ -677,7 +679,7 @@ func checkRequiredActor(row *decoded, line []byte, field string) {
 		row.deps = append(row.deps, deps...)
 		if code == "malformed_record" {
 			row.brokenRef = true
-		} else if code != "" && row.holdCode == "" {
+		} else if code != "" && (row.holdCode == "" || row.holdCode == "unsupported_entity") {
 			row.holdCode, row.holdMessage = code, message
 		}
 	}
@@ -736,6 +738,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "payment_refunds":
 		required["payment"] = "payments"
+		if presentDocumentRef(fields["trust_entry"]) {
+			required["trust_entry"] = "trust_ledger"
+		}
 	case "invoice_lines":
 		required["invoice"] = "invoices"
 		var kind string
@@ -1153,7 +1158,8 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	heldAllocs := bucketItems(allocs.held[row.sourceID])
 	noteAllocations(ctx, openAllocs)
 	noteAllocations(ctx, heldAllocs)
-	if spansMatters(row, open, held, openAllocs, heldAllocs) {
+	crossMatter := spansMatters(row, open, held, openAllocs, heldAllocs)
+	if row.partial && crossMatter {
 		return "unsupported_posting", "payment allocations span more than one matter"
 	}
 	if allocationCurrencyMismatch(ctx, row, open, held, openAllocs) ||
@@ -1189,6 +1195,9 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			return "reconciliation_mismatch", "allocations do not equal the payment amount"
 		}
 	}
+	if crossMatter {
+		return "unsupported_posting", "payment allocations span more than one matter"
+	}
 	if len(heldAllocs) != 0 {
 		return "withheld_required_reference", "a payment allocation has a withheld reference"
 	}
@@ -1212,15 +1221,20 @@ func allocationCurrencyMismatch(ctx context.Context, payment *decoded, open, hel
 }
 
 func spansMatters(row *decoded, open, held map[string]*decoded, groups ...[]*decoded) bool {
+	matter := row.matterID
 	for _, allocs := range groups {
 		for _, alloc := range allocs {
 			invoice := open[recordKey("invoices", alloc.invoiceID)]
 			if invoice == nil {
 				invoice = held[recordKey("invoices", alloc.invoiceID)]
 			}
-			if invoice != nil && invoice.matterID != "" && invoice.matterID != row.matterID {
+			if invoice == nil || invoice.matterID == "" {
+				continue
+			}
+			if matter != "" && invoice.matterID != matter {
 				return true
 			}
+			matter = invoice.matterID
 		}
 	}
 	return false
