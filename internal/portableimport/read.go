@@ -2080,7 +2080,12 @@ func isTrustPayment(row *decoded, open, held map[string]*decoded) bool {
 	if row.trustFromRelatedRecord {
 		return true
 	}
-	if entry := originalPaymentTrustEntry(row, open, held); entry != nil && entry.trustKind == "deposit" {
+	entry := originalPaymentTrustEntry(row, open, held)
+	if entry != nil && entry.trustKind == "deposit" {
+		return true
+	}
+	if row.accountID != "" && row.paymentMethod != "internal_transfer" &&
+		(entry == nil || (entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating")) {
 		return true
 	}
 	for _, dep := range row.deps {
@@ -2180,12 +2185,13 @@ func markDuplicateReversals(groups ...map[string]*decoded) {
 }
 
 func markDuplicateBillingTrustEntries(groups ...map[string]*decoded) {
-	first := make(map[string]*decoded)
+	first := make(map[depRef]*decoded)
 	for _, group := range groups {
 		for _, payment := range group {
 			postedCharge := payment.entity == "payments" && postedPayment(payment)
 			postedRefund := payment.entity == "payment_refunds" && payment.refundStatus == "completed"
-			if !postedCharge && !postedRefund {
+			flatFeeApplication := payment.entity == "trust_flat_fee_applications"
+			if !postedCharge && !postedRefund && !flatFeeApplication {
 				continue
 			}
 			originalID := payment.trustEntryID
@@ -2202,11 +2208,17 @@ func markDuplicateBillingTrustEntries(groups ...map[string]*decoded) {
 				if entryID == "" {
 					continue
 				}
-				if other := first[entryID]; other != nil && other != payment {
+				// A flat-fee application and its billing mirror can describe the
+				// same transfer. Two applications cannot claim that transfer.
+				key := depRef{entity: "payments", id: entryID}
+				if flatFeeApplication {
+					key.entity = payment.entity
+				}
+				if other := first[key]; other != nil && other != payment {
 					other.duplicateBillingTrustEntry = true
 					payment.duplicateBillingTrustEntry = true
 				} else {
-					first[entryID] = payment
+					first[key] = payment
 				}
 			}
 		}
@@ -2387,8 +2399,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 	}
 	if row.entity == "trust_flat_fee_applications" {
 		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
-		return entry != nil && (conflictingKnownIDs(row.matterID, entry.matterID) ||
-			entry.trustKind != "" && entry.trustKind != "transfer_to_operating" && entry.trustKind != "transfer")
+		return row.duplicateBillingTrustEntry || (entry != nil && (conflictingKnownIDs(row.matterID, entry.matterID) ||
+			entry.trustKind != "" && entry.trustKind != "transfer_to_operating" && entry.trustKind != "transfer"))
 	}
 	if row.entity == "payments" && row.reversalEntryID != "" {
 		if row.paymentStatus != "" && row.paymentStatus != "reversed" {

@@ -2846,6 +2846,30 @@ func TestPaidOccurrencesEstablishPostedOwnershipEvenWithWithholding(t *testing.T
 	}
 }
 
+func TestPostedCashPaymentWithTrustAccountRequiresDeposit(t *testing.T) {
+	payment := &decoded{entity: "payments", accountID: "account", paymentMethod: "cash", paymentStatus: "completed", partial: true}
+	if !absentRequiredRecord(payment, nil, nil) {
+		t.Fatal("the payment's trust account establishes the need for a deposit")
+	}
+	payment.trustEntryWithheld = true
+	if absentRequiredRecord(payment, nil, nil) {
+		t.Fatal("an explicitly withheld deposit reference is allowed")
+	}
+}
+
+func TestFlatFeeApplicationsCannotReuseTransfer(t *testing.T) {
+	first := &decoded{entity: "trust_flat_fee_applications", trustEntryID: "transfer"}
+	second := &decoded{entity: "trust_flat_fee_applications", trustEntryID: "transfer"}
+	payment := &decoded{entity: "payments", paymentStatus: "completed", trustEntryID: "transfer"}
+	markDuplicateBillingTrustEntries(map[string]*decoded{"first": first, "second": second, "payment": payment})
+	if !invalidRequiredRelationship(first, nil, nil) || !invalidRequiredRelationship(second, nil, nil) {
+		t.Fatal("the same transfer was accepted for two flat-fee applications")
+	}
+	if payment.duplicateBillingTrustEntry {
+		t.Fatal("a billing payment and flat-fee application can reference the same transfer")
+	}
+}
+
 func TestReconciliationRejectsDuplicateSignoffs(t *testing.T) {
 	first := &decoded{entity: "trust_reconciliation_signoffs", reconciliationSigned: true, reconciliationID: "recon"}
 	second := &decoded{entity: "trust_reconciliation_signoffs", reconciliationSigned: true, reconciliationID: "recon"}
