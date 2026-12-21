@@ -1720,6 +1720,35 @@ func TestTrustDepositPaymentDoesNotRequireInvoiceAllocations(t *testing.T) {
 	}
 }
 
+func TestTimerAndOperatingPaymentIntegrity(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"matters":  jsonl(`{"id":"m1","title":"Synthetic","client":{"entity":"contacts","id":"c1"}}`),
+		"users":    jsonl(`{"id":"user-1"}`),
+		"timers": jsonl(
+			`{"id":"timer-missing","user":{"entity":"users","id":"missing"}}`,
+			`{"id":"timer-resolved","user":{"entity":"users","id":"user-1"},"matter":null}`,
+		),
+		"invoices": jsonl(`{"id":"i1","matter":{"entity":"matters","id":"m1"},"number":"1","issued_on":"2026-01-01","currency":"USD"}`),
+		"payments": jsonl(
+			`{"id":"transfer","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"status":"completed","method":"internal_transfer","destination":"operating","amount":{"minor_units":"100","currency":"USD"}}`,
+			`{"id":"unallocated","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"operating","amount":{"minor_units":"100","currency":"USD"}}`,
+			`{"id":"excess","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"status":"completed","destination":"operating","unapplied_cents":50,"amount":{"minor_units":"150","currency":"USD"}}`,
+		),
+		"payment_allocations": jsonl(
+			`{"id":"applied-transfer","payment":{"entity":"payments","id":"transfer"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}}`,
+			`{"id":"applied-excess","payment":{"entity":"payments","id":"excess"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"minor_units":"100","currency":"USD"}}`,
+		),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "timers", "timer-missing") ||
+		hasFinding(preview, "missing_dependency", "timers", "timer-resolved") ||
+		!hasFinding(preview, "missing_dependency", "payments", "transfer") ||
+		hasFinding(preview, "reconciliation_mismatch", "payments", "unallocated") ||
+		hasFinding(preview, "reconciliation_mismatch", "payments", "excess") {
+		t.Fatalf("unexpected timer and payment findings: %+v", preview.Findings)
+	}
+}
+
 func TestContactLinkIntegrityDoesNotCascadeHolds(t *testing.T) {
 	store := NewStore()
 	store.maxFindings = 1

@@ -93,6 +93,8 @@ type decoded struct {
 	trustEntryID       string
 	trustEntryWithheld bool
 	paymentStatus      string
+	paymentDestination string
+	unappliedAmount    string
 	trustReversal      bool
 	duplicateReversal  bool
 	currency           string
@@ -233,7 +235,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			// are part of archive integrity.
 			switch entity.Entity {
 			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications":
+				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers":
 			default:
 				continue
 			}
@@ -779,6 +781,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["contact"]) {
 			required["contact"] = "contacts"
 		}
+	case "timers":
+		required["user"] = "users"
+		if presentDocumentRef(fields["matter"]) {
+			required["matter"] = "matters"
+		}
+		if presentDocumentRef(fields["time_entry"]) {
+			required["time_entry"] = "time_entries"
+		}
 	case "time_entries":
 		required["matter"] = "matters"
 		if presentDocumentRef(fields["invoice"]) {
@@ -791,10 +801,15 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if presentDocumentRef(fields["invoice"]) {
 			required["invoice"] = "invoices"
 		}
-		if presentDocumentRef(fields["trust_entry"]) {
+		var method string
+		var trustSynced bool
+		_ = json.Unmarshal(fields["status"], &row.paymentStatus)
+		_ = json.Unmarshal(fields["destination"], &row.paymentDestination)
+		_ = json.Unmarshal(fields["method"], &method)
+		_ = json.Unmarshal(fields["trust_synced"], &trustSynced)
+		if presentDocumentRef(fields["trust_entry"]) || (method == "internal_transfer" && row.paymentStatus == "completed" && !trustSynced) {
 			required["trust_entry"] = "trust_ledger"
 		}
-		_ = json.Unmarshal(fields["status"], &row.paymentStatus)
 		var partial bool
 		if raw, supplied := fields["partial"]; !supplied || json.Unmarshal(raw, &partial) == nil {
 			row.partial = partial
@@ -803,6 +818,17 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 				if _, err := decodeStrict(fields["amount"], &amount); err == nil {
 					row.amount, row.currency, _ = canonicalMoney(amount)
 				}
+			}
+		}
+		if row.currency != "" && row.paymentDestination == "operating" {
+			var amount money
+			if presentDocumentRef(fields["unapplied"]) {
+				_, _ = decodeStrict(fields["unapplied"], &amount)
+			} else if raw := fields["unapplied_cents"]; len(raw) != 0 {
+				amount = money{MinorUnits: string(bytes.TrimSpace(raw)), Currency: row.currency}
+			}
+			if value, currency, err := canonicalMoney(amount); err == nil && currency == row.currency && !strings.HasPrefix(value, "-") {
+				row.unappliedAmount = value
 			}
 		}
 	case "expenses":
@@ -1387,6 +1413,10 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 				return "withheld_required_reference", "payment trust entry is withheld"
 			}
 		}
+		if row.paymentDestination == "operating" && row.invoiceID == "" && row.trustEntryID == "" &&
+			row.unappliedAmount == "" {
+			return "", ""
+		}
 		if row.paymentStatus == "pending" || row.paymentStatus == "failed" {
 			return "", ""
 		}
@@ -1406,6 +1436,10 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 				}
 				total.Add(total, amount)
 			}
+		}
+		if row.unappliedAmount != "" {
+			unapplied, _ := new(big.Int).SetString(row.unappliedAmount, decimalBase())
+			total.Add(total, unapplied)
 		}
 		if total.String() != row.amount {
 			return "reconciliation_mismatch", "allocations do not equal the payment amount"
@@ -1503,7 +1537,7 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
 	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications":
+		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers":
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
