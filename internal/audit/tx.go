@@ -39,6 +39,13 @@ func WithConnTx(ctx context.Context, pool *sql.DB, conn *sql.Conn, fn func(ctx c
 	return withTx(ctx, pool, func() (*sql.Tx, error) { return conn.BeginTx(ctx, nil) }, fn)
 }
 
+// WithReadSnapshot runs related queries on one committed PostgreSQL snapshot.
+func WithReadSnapshot(ctx context.Context, pool *sql.DB, fn func(context.Context) error) error {
+	return withTx(Detach(ctx), pool, func() (*sql.Tx, error) {
+		return pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	}, fn)
+}
+
 func withTx(ctx context.Context, pool *sql.DB, begin func() (*sql.Tx, error), fn func(ctx context.Context) error) error {
 	if Tx(ctx, pool) != nil {
 		return fn(ctx)

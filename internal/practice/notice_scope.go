@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,9 +18,8 @@ const noticeClientWindow = "client_access.days_after_close"
 // NoticeMatterViews authorizes one bounded batch against committed practice.
 // Each client batch reads identity, window, parties and matter status from
 // a single SQL snapshot, never mixing rows from distinct committed states.
-func (d *Durable) NoticeMatterViews(ctx context.Context, p domain.Principal, lock bool, now time.Time) (func([]domain.ID) (map[domain.ID]domain.MatterView, error), error) {
+func (d *Durable) NoticeMatterViews(ctx context.Context, p domain.Principal, lock bool, now time.Time, readInt func(context.Context, string) (int, error)) (func([]domain.ID) (map[domain.ID]domain.MatterView, error), error) {
 	client := p.HasRole(domain.RoleClient)
-	q := audit.Conn(ctx, d.db)
 	tail := " ORDER BY r.kind, r.id"
 	if lock && client {
 		tx := audit.Tx(ctx, d.db)
@@ -36,13 +34,14 @@ func (d *Durable) NoticeMatterViews(ctx context.Context, p domain.Principal, loc
 		tail += " FOR SHARE OF r"
 	}
 	type record struct {
-		kind, body       string
-		id               domain.ID
-		contact, setting sql.NullString
+		kind, body string
+		id         domain.ID
+		contact    sql.NullString
 	}
 	var contact sql.NullString
 	var seenContact bool
-	return func(ids []domain.ID) (map[domain.ID]domain.MatterView, error) {
+	read := func(ctx context.Context, ids []domain.ID) (map[domain.ID]domain.MatterView, error) {
+		q := audit.Conn(ctx, d.db)
 		out := make(map[domain.ID]domain.MatterView, len(ids))
 		if len(ids) == 0 {
 			return out, nil
@@ -66,17 +65,21 @@ func (d *Durable) NoticeMatterViews(ctx context.Context, p domain.Principal, loc
 			}
 			return out, nil
 		}
-		bindings = append([]any{p.UserID, noticeClientWindow}, bindings...)
+		tx := audit.Tx(ctx, d.db)
+		days, err := readInt(db.SettingsReadInTx(ctx, d.db, tx), noticeClientWindow)
+		if err != nil {
+			return nil, err
+		}
+		bindings = append([]any{p.UserID}, bindings...)
 		// The bound user's contact is used to narrow candidate JSON text;
 		// only decoded party records with the exact linked contact count.
-		query := `SELECT r.kind, r.id, r.body, u.contact_id, s.value FROM practice_records r
+		query := `SELECT r.kind, r.id, r.body, u.contact_id FROM practice_records r
 			JOIN users u ON u.id=? AND u.active=1
-			LEFT JOIN settings s ON s.key=?
 			WHERE (r.kind='matter' AND r.id IN (` + keys + `)) OR
 				(r.kind='party' AND r.body LIKE '%' || u.contact_id || '%')` + tail
 		rows, err := audit.QueryRows(ctx, q, func(row audit.RowScanner) (record, error) {
 			var r record
-			err := row.Scan(&r.kind, &r.id, &r.body, &r.contact, &r.setting)
+			err := row.Scan(&r.kind, &r.id, &r.body, &r.contact)
 			return r, err
 		}, db.Rebind(query, "postgres"), bindings...)
 		if err != nil {
@@ -107,13 +110,6 @@ func (d *Durable) NoticeMatterViews(ctx context.Context, p domain.Principal, loc
 			if !parties[r.id] {
 				continue
 			}
-			days := domain.ClientAccessDaysAfterClose
-			if r.setting.Valid {
-				days, err = strconv.Atoi(r.setting.String)
-				if err != nil {
-					return nil, err
-				}
-			}
 			var m struct{ Status, ClosedOn string }
 			if err := json.Unmarshal([]byte(r.body), &m); err != nil {
 				return nil, err
@@ -121,5 +117,17 @@ func (d *Durable) NoticeMatterViews(ctx context.Context, p domain.Principal, loc
 			out[r.id] = domain.MatterView{ClientMatter: domain.ClientAccessActive(m.Status, m.ClosedOn, days, now)}
 		}
 		return out, nil
+	}
+	return func(ids []domain.ID) (map[domain.ID]domain.MatterView, error) {
+		if !client || lock || len(ids) == 0 {
+			return read(ctx, ids)
+		}
+		var views map[domain.ID]domain.MatterView
+		err := audit.WithReadSnapshot(ctx, d.db, func(ctx context.Context) error {
+			var err error
+			views, err = read(ctx, ids)
+			return err
+		})
+		return views, err
 	}, nil
 }

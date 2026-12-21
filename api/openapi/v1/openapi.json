@@ -45583,7 +45583,7 @@
       "get": {
         "operationId": "listPasuNoticeHistory",
         "summary": "List retained Pasu notices",
-        "description": "Lists retained recipient notices whether or not their board item is still available. A bearer also needs the corresponding Pasu task or inbox read scope.",
+        "description": "Lists retained recipient notices whether or not their board item is still available. Firm sessions and personal API tokens only; no module delegation. A bearer also needs the corresponding Pasu task or inbox read scope.",
         "tags": [
           "Pasu"
         ],
@@ -45685,7 +45685,16 @@
           ],
           "public": false,
           "client": "deny",
-          "module_delegation": "delegated_viewer",
+          "module_delegation": "none",
+          "scope_combination": "per_item",
+          "record_type_scopes": {
+            "pasu_task": [
+              "pasu_tasks:read"
+            ],
+            "pasu_inbox": [
+              "pasu_inbox:read"
+            ]
+          },
           "page_size_setting": "api.page_size",
           "page_size_cap_setting": "api.max_page_size"
         },
@@ -45698,25 +45707,13 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
-            "credentials": {
-              "context_token": {
-                "header": "X-Togavsu-Context-Token",
-                "argument": "context_token",
-                "roles_from_arguments": false
-              }
-            },
-            "forbidden_header_overrides": [
-              "Authorization",
-              "Host"
-            ],
             "result": {
               "encoding": "json",
               "media_type": "application/json"
             },
             "arguments": [
               "path",
-              "query",
-              "context_token"
+              "query"
             ]
           }
         },
@@ -45734,7 +45731,7 @@
       "get": {
         "operationId": "getPasuNoticeHistory",
         "summary": "Read a retained Pasu notice",
-        "description": "Returns the retained notice and append-only lifecycle metadata, never the newer task body. Firm administrators may inspect other recipients. A bearer also needs the corresponding Pasu task or inbox read scope.",
+        "description": "Returns the retained notice and append-only lifecycle metadata, never the newer task body. Firm administrators may inspect other recipients. Firm sessions and personal API tokens only; no module delegation. A bearer also needs the corresponding Pasu task or inbox read scope.",
         "tags": [
           "Pasu"
         ],
@@ -45796,7 +45793,16 @@
           ],
           "public": false,
           "client": "deny",
-          "module_delegation": "delegated_viewer"
+          "module_delegation": "none",
+          "scope_combination": "per_item",
+          "record_type_scopes": {
+            "pasu_task": [
+              "pasu_tasks:read"
+            ],
+            "pasu_inbox": [
+              "pasu_inbox:read"
+            ]
+          }
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -45807,25 +45813,13 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
-            "credentials": {
-              "context_token": {
-                "header": "X-Togavsu-Context-Token",
-                "argument": "context_token",
-                "roles_from_arguments": false
-              }
-            },
-            "forbidden_header_overrides": [
-              "Authorization",
-              "Host"
-            ],
             "result": {
               "encoding": "json",
               "media_type": "application/json"
             },
             "arguments": [
               "path",
-              "query",
-              "context_token"
+              "query"
             ]
           }
         },

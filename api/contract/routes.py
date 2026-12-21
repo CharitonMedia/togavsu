@@ -237,15 +237,22 @@ def _pasu_tasks(api: Contract) -> None:
     task = tasks + "/{task_id}"
     inbox = "/api/v1/pasu/inbox"
     archive = "/api/v1/pasu/notices"
-    history = {"tag": "Pasu", "features": ["pasu-tasks"], "roles": FIRM, "scopes": ["notifications:read"], "writes": False}
+    history = {
+        "tag": "Pasu", "features": ["pasu-tasks"], "roles": FIRM, "scopes": ["notifications:read"],
+        "writes": False, "extra_access": {
+            "module_delegation": "none",
+            "scope_combination": "per_item",
+            "record_type_scopes": {"pasu_task": ["pasu_tasks:read"], "pasu_inbox": ["pasu_inbox:read"]},
+        },
+    }
     api.add("get", archive, operation_id="listPasuNoticeHistory", summary="List retained Pasu notices",
-            description="Lists retained recipient notices whether or not their board item is still available. A bearer also needs the corresponding Pasu task or inbox read scope.",
+            description="Lists retained recipient notices whether or not their board item is still available. Firm sessions and personal API tokens only; no module delegation. A bearer also needs the corresponding Pasu task or inbox read scope.",
             paginate=True, response_schema=_page("Notification"), extra_parameters=[{
                 "in": "query", "name": "view", "required": False, "schema": {"enum": ["mine", "firm"]},
                 "description": "Only an administrator may select the read-only firm archive.",
             }], **history)
     api.add("get", archive + "/{notification_id}", operation_id="getPasuNoticeHistory", summary="Read a retained Pasu notice",
-            description="Returns the retained notice and append-only lifecycle metadata, never the newer task body. Firm administrators may inspect other recipients. A bearer also needs the corresponding Pasu task or inbox read scope.",
+            description="Returns the retained notice and append-only lifecycle metadata, never the newer task body. Firm administrators may inspect other recipients. Firm sessions and personal API tokens only; no module delegation. A bearer also needs the corresponding Pasu task or inbox read scope.",
             response="PasuNoticeHistory", **history)
     opts = {"tag": "Pasu", "features": ["pasu-tasks"], "roles": STAFF}
     read = ["pasu_tasks:read"]

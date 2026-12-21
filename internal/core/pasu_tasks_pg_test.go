@@ -264,8 +264,8 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 		}
 		for _, inspector := range []*client{d.admin, eventAdmin} {
 			admin := inspector.must(http.StatusOK, "GET", feed, nil).body
-			if strings.Count(admin, domain.PasuInboxEventAction) != 1 || !strings.Contains(admin, id) {
-				t.Fatalf("administrator could not inspect the firm handoff in %s", feed)
+			if strings.Contains(admin, domain.PasuInboxEventAction) || strings.Contains(admin, id) {
+				t.Fatalf("ordinary feed showed another recipient's handoff in %s: %s", feed, admin)
 			}
 		}
 	}

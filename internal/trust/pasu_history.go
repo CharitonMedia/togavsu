@@ -114,12 +114,27 @@ func (s *Service) pasuArchivedNotice(ctx context.Context, p domain.Principal, id
 }
 
 func (s *Service) pasuArchiveEntry(ctx context.Context, p domain.Principal, id domain.ID) (pasuArchiveEntry, error) {
-	n, err := s.pasuArchivedNotice(ctx, p, id)
+	var entry pasuArchiveEntry
+	err := audit.WithReadSnapshot(ctx, s.db, func(ctx context.Context) error {
+		n, err := s.pasuArchivedNotice(ctx, p, id)
+		if err != nil {
+			return err
+		}
+		entry.Notice = n
+		entry.Actions, err = s.pasuArchiveActions(ctx, id)
+		return err
+	})
 	if err != nil {
 		return pasuArchiveEntry{}, err
 	}
-	entry := pasuArchiveEntry{Notice: n}
-	actions, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (pasuHistoryEvent, error) {
+	if entry.Actions == nil {
+		entry.Actions = []pasuHistoryEvent{}
+	}
+	return pasuArchiveSource(entry, p), nil
+}
+
+func (s *Service) pasuArchiveActions(ctx context.Context, id domain.ID) ([]pasuHistoryEvent, error) {
+	return audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (pasuHistoryEvent, error) {
 		var event pasuHistoryEvent
 		var timestamp int64
 		var action string
@@ -139,13 +154,9 @@ func (s *Service) pasuArchiveEntry(ctx context.Context, p domain.Principal, id d
 		ORDER BY created_at,id LIMIT $8`, id,
 		domain.PasuNoticeEventRecord, domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord,
 		domain.PasuNoticeCreatedEvent, domain.PasuNoticeReadEvent, domain.PasuNoticeDeletedEvent, domain.APIPageSizeDefault)
-	if err != nil {
-		return entry, err
-	}
-	entry.Actions = actions
-	if entry.Actions == nil {
-		entry.Actions = []pasuHistoryEvent{}
-	}
+}
+
+func pasuArchiveSource(entry pasuArchiveEntry, p domain.Principal) pasuArchiveEntry {
 	if original, err := url.Parse(entry.Notice.Link); err == nil && !original.IsAbs() && original.Host == "" && original.Path == "/pasu" {
 		source := original.Query().Get("focus_task")
 		if source == "" {
@@ -164,7 +175,7 @@ func (s *Service) pasuArchiveEntry(ctx context.Context, p domain.Principal, id d
 			// viewer, even when an administrator can inspect the archive.
 		}
 	}
-	return entry, nil
+	return entry
 }
 
 func (s *Service) pasuArchivePage(ctx context.Context, p domain.Principal, firm bool, cursor string, limit int) (Page[Notification], error) {

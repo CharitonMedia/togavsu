@@ -365,6 +365,30 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 	d.admin.must(http.StatusOK, "GET", path, nil)
 	taskToken := d.token(map[string]any{"name": "Synthetic archive task read", "scopes": []string{"notifications:read", "pasu_tasks:read"}})
 	inboxToken := d.token(map[string]any{"name": "Synthetic archive inbox read", "scopes": []string{"notifications:read", "pasu_inbox:read"}})
+	discover := func(p domain.Principal) bool {
+		for _, item := range d.app.listTools(p) {
+			if item["name"] != "getPasuNoticeHistory" {
+				continue
+			}
+			data, err := json.Marshal(item["inputSchema"])
+			if err != nil || strings.Contains(string(data), "context_token") {
+				t.Fatalf("archive discovery offered module delegation: %s %v", data, err)
+			}
+			return true
+		}
+		return false
+	}
+	viewer := domain.Principal{UserID: domain.ID(d.adminID), Roles: []domain.Role{domain.RoleAdmin}}
+	for _, source := range []domain.ActorSource{domain.SourceModule, domain.SourceService, domain.SourceAPIToken} {
+		viewer.Source, viewer.Scopes = source, []string{"notifications:read"}
+		if discover(viewer) {
+			t.Fatalf("archive discovered with unauthorized source or scopes: %s", source)
+		}
+	}
+	viewer.Scopes = []string{"notifications:read", "pasu_tasks:read"}
+	if !discover(viewer) {
+		t.Fatal("eligible personal token could not discover the archive")
+	}
 	archive := taskToken.must(http.StatusOK, "GET", apiPath, nil)
 	if archive.json["source_id"] != task || !strings.Contains(archive.body, "Notice dismissed") ||
 		strings.Contains(archive.body, "Synthetic original task") {
@@ -982,7 +1006,7 @@ func TestPGPasuBulkAcknowledgementUsesCurrentMatterScope(t *testing.T) {
 	// Initially the client was a party but the matter was expired. Reopen
 	// and remove that party together. Capturing facts from different epochs
 	// could combine the old party with the newly open matter.
-	reader, err := f.app.Store.NoticeMatterViews(t.Context(), viewer, false, f.app.now())
+	reader, err := f.app.Store.NoticeMatterViews(t.Context(), viewer, false, f.app.now(), f.app.intSetting)
 	if err != nil {
 		t.Fatal(err)
 	}
