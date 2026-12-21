@@ -363,10 +363,12 @@ func (m *Memory) restore(kind, id string, raw []byte) error {
 
 // unit collects the rows of one service mutation until it commits.
 type unit struct {
-	setupErr error
-	d        *Durable
-	recs     []record
-	audits   []domain.AuditEntry
+	setupErr         error
+	readOnlyReplay   bool
+	blockedByPending bool
+	d                *Durable
+	recs             []record
+	audits           []domain.AuditEntry
 	// pre runs inside the unit's commit transaction before its rows are written (InTx).
 	pre []func(context.Context) error
 }
@@ -507,16 +509,21 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 		noteMutationWait()
 		d.wmu.Lock()
 	}
+	var blockedByPending bool
 	if startupErr == nil {
 		tx := audit.Tx(ctx, d.db)
-		if d.blocksJoinedWrite(tx) || (ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)) {
+		blockedByPending = !d.blocksJoinedWrite(tx) && ctx.Value(finishIdempotencyKey{}) == nil && d.hasForeignPending(tx)
+		if d.blocksJoinedWrite(tx) || blockedByPending {
 			startupErr = pendingWriteConflict()
 		}
 	}
-	u := &unit{d: d, setupErr: startupErr}
+	u := &unit{d: d, setupErr: startupErr, blockedByPending: blockedByPending}
 	return context.WithValue(ctx, unitKey{}, u), func(err error) error {
 		defer d.wmu.Unlock()
 		if startupErr != nil {
+			if u.readOnlyReplay && len(u.recs) == 0 && len(u.audits) == 0 && len(u.pre) == 0 {
+				return err
+			}
 			return startupErr
 		}
 		if err != nil {
@@ -712,9 +719,8 @@ func lockJoinedPracticeCommit(ctx context.Context, tx audit.Querier, xid string)
 // recoverCommit takes a fresh snapshot after the relevant transaction resolves.
 // The caller holds the in-process mutation lock.
 func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit, finishedXID string) error {
-	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	return d.withResolvedPracticeCommit(audit.Detach(recovery), false, func(ctx context.Context, tx audit.Querier) error {
+	recovery := audit.Detach(context.WithoutCancel(ctx))
+	return d.withResolvedPracticeCommit(recovery, false, func(ctx context.Context, tx audit.Querier) error {
 		if finishedXID != "" {
 			if err := lockJoinedPracticeCommit(ctx, tx, finishedXID); err != nil {
 				return err
@@ -846,6 +852,10 @@ func (d *Durable) pendingBlocksWrite(ctx context.Context, tx *sql.Tx, list []rec
 		}
 		switch row.kind {
 		case "audit", "invoice", "trust", "idem":
+		case "marker":
+			if d.hasForeignRecord(tx, "marker", "") {
+				return true
+			}
 		case "run":
 			if ctx.Value(finishNoGoKey{}) == nil {
 				return true
@@ -1193,15 +1203,29 @@ func (d *Durable) EnsureMarkers(ctx context.Context, labels []string, at time.Ti
 	if all {
 		return ready(ctx)
 	}
-	return d.write(ctx, func() error { return d.Memory.EnsureMarkers(ctx, labels, at, actor, ids) }, func() []record {
-		var recs []record
+	var recs []record
+	return d.writeUnit(ctx, func() error {
+		if d.hasForeignRecord(audit.Tx(ctx, d.db), "marker", "") {
+			// A read can use the current marker catalog. Defer materialization
+			// until the other writer's label changes have settled.
+			return nil
+		}
+		var missingLabels []string
 		for _, label := range labels {
+			if _, ok := d.Memory.MarkerByLabel(label); !ok {
+				missingLabels = append(missingLabels, label)
+			}
+		}
+		if err := d.Memory.EnsureMarkers(ctx, missingLabels, at, actor, ids); err != nil {
+			return err
+		}
+		for _, label := range missingLabels {
 			if row, ok := d.Memory.MarkerByLabel(label); ok {
 				recs = append(recs, put("marker", row.ID, row))
 			}
 		}
-		return recs
-	}, nil)
+		return nil
+	}, func() []record { return recs }, nil, true)
 }
 
 func (d *Durable) PutMatterMarker(ctx context.Context, row MatterMarker) error {
@@ -1260,19 +1284,44 @@ func (d *Durable) DeleteMatterMarker(ctx context.Context, matter domain.ID, labe
 	return out, err
 }
 
-// An unresolved joined response belongs to its own transaction. Other
-// requests must wait for that outcome even if their view omits the response.
+func (d *Durable) hasForeignRecord(tx *sql.Tx, kind, id string) bool {
+	for _, pending := range d.pending {
+		if pending.tx == tx {
+			continue
+		}
+		for _, row := range pending.records {
+			if row.kind == kind && (id == "" || row.id == id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// A committed response can be replayed while unrelated writes are pending.
+// A response written by an unfinished transaction is only visible to its owner.
 func (d *Durable) IdemClaim(ctx context.Context, key string, rec idemRecord) (idemRecord, bool, error) {
-	if u := d.unitOf(ctx); u == nil {
+	u := d.unitOf(ctx)
+	if u == nil {
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
-	} else if u.setupErr != nil {
+	} else if u.setupErr != nil && !u.blockedByPending {
 		return idemRecord{}, false, u.setupErr
 	}
-	if d.hasForeignPending(audit.Tx(ctx, d.db)) {
+	tx := audit.Tx(ctx, d.db)
+	if d.hasForeignRecord(tx, "idem", key) {
 		return idemRecord{}, false, pendingWriteConflict()
 	}
-	return d.Memory.IdemClaim(ctx, key, rec)
+	if d.hasForeignPending(tx) {
+		if prior, ok := d.Memory.IdemGet(key); !ok || prior.Pending {
+			return idemRecord{}, false, pendingWriteConflict()
+		}
+	}
+	row, replay, err := d.Memory.IdemClaim(ctx, key, rec)
+	if u != nil && u.blockedByPending && replay && err == nil {
+		u.readOnlyReplay = true
+	}
+	return row, replay, err
 }
 
 func (d *Durable) IdemComplete(ctx context.Context, key string, rec idemRecord) error {

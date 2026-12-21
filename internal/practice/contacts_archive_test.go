@@ -507,6 +507,11 @@ func TestIndependentRetryCannotReplayUncommittedContact(t *testing.T) {
 	admin := person(tid(9), domain.RoleAdmin)
 	putUser(t, store.Memory, admin, "Export Admin")
 	input := ContactInput{Kind: KindPerson, FullName: "Test contact", IdempotencyKey: "joined-contact"}
+	committedInput := ContactInput{Kind: KindPerson, FullName: "Committed contact", IdempotencyKey: "committed-contact"}
+	committed, err := svc.CreateContact(ctx, admin, committedInput)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rollback := errors.New("roll back the contact")
 	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
 		if _, err := svc.CreateContact(txCtx, admin, input); err != nil {
@@ -516,6 +521,15 @@ func TestIndependentRetryCannotReplayUncommittedContact(t *testing.T) {
 		err := store.recoverCommit(ctx, false, nil, "")
 		store.wmu.Unlock()
 		if err != nil {
+			return err
+		}
+		replayed, err := svc.CreateContact(ctx, admin, committedInput)
+		if err != nil || replayed.ID != committed.ID {
+			t.Errorf("committed retry returned %q, error %v", replayed.ID, err)
+		}
+		if err := store.EnsureMarkers(ctx, []string{"Pending-safe marker"}, svc.clock(), admin.UserID, func() (domain.ID, error) {
+			return tid(29), nil
+		}); err != nil {
 			return err
 		}
 		_, err = svc.CreateContact(ctx, admin, input)
@@ -530,6 +544,9 @@ func TestIndependentRetryCannotReplayUncommittedContact(t *testing.T) {
 	}
 	if _, err := svc.CreateContact(ctx, admin, input); err != nil {
 		t.Fatalf("key was not released on rollback: %v", err)
+	}
+	if _, ok := store.MarkerByLabel("Pending-safe marker"); !ok {
+		t.Fatal("marker was not materialized during unrelated joined write")
 	}
 }
 
