@@ -168,7 +168,8 @@ func (s *Service) Notifications(ctx context.Context, who domain.Principal, read 
 	if err != nil {
 		return Page[Notification]{}, err
 	}
-	rows, err := s.ownNotifications(ctx, who, notificationSelection{read: read, cursor: cursor, limit: limit + 1})
+	withNext := limit + 1
+	rows, err := s.ownNotifications(ctx, who, notificationSelection{read: read, cursor: cursor, limit: &withNext})
 	if err != nil {
 		return Page[Notification]{}, err
 	}
@@ -193,7 +194,7 @@ type notificationSelection struct {
 	read     *bool
 	id       domain.ID
 	cursor   string
-	limit    int // visible rows; zero means all matching rows
+	limit    *int // visible rows; nil means all matching rows
 	pasuOnly bool
 }
 
@@ -215,7 +216,10 @@ func (s *Service) ownNotification(ctx context.Context, who domain.Principal, id 
 func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q notificationSelection) ([]Notification, error) {
 	// Scope, read state and cursor narrow the SQL first. Advance the raw keyset
 	// past hidden records without letting them count towards the visible limit.
-	batch := max(domain.APIPageSizeDefault, min(q.limit, domain.APIMaxPageSize))
+	batch := domain.APIPageSizeDefault
+	if q.limit != nil {
+		batch = max(batch, min(*q.limit, domain.APIMaxPageSize))
+	}
 	rd := &readable{s: s, who: who, seen: map[domain.ID]bool{}}
 	var pasuChecker func([]string) (map[string]bool, error)
 	var pasuPrepared bool
@@ -260,7 +264,7 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 			}
 			if ok {
 				out = append(out, n)
-				if q.limit > 0 && len(out) == q.limit {
+				if q.limit != nil && len(out) == *q.limit {
 					return out, nil
 				}
 			}
@@ -296,7 +300,7 @@ func scanNotification(row audit.RowScanner) (Notification, error) {
 		return Notification{}, err
 	}
 	n.CreatedAt, n.UpdatedAt = fromMicro(created), fromMicro(updated)
-	if read != 0 {
+	if read != int64(0) {
 		t := fromMicro(read)
 		n.ReadAt = &t
 	}

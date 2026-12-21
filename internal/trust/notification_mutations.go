@@ -57,7 +57,8 @@ func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.
 		if err != nil {
 			return err
 		}
-		if count == 0 {
+		var unchanged int64
+		if count == unchanged {
 			out, err = s.ownNotification(ctx, who, id)
 			return err
 		}
