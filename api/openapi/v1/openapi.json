@@ -97662,6 +97662,9 @@
           "appearance.body_font",
           "appearance.text_size",
           "appearance.mode",
+          "pasu.kanban_inbox_enabled",
+          "pasu.bots_enabled",
+          "pasu.chat_enabled",
           "ai.timeout",
           "ai.primary_provider",
           "ai.secondary_provider",
@@ -112068,6 +112071,33 @@
         "device"
       ],
       "help": "Light, dark, or matching the device, for users who haven't picked their own."
+    },
+    {
+      "key": "pasu.kanban_inbox_enabled",
+      "type": "boolean",
+      "tab": "ai",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Allow Pasu boards and new inbox actions. Turning this off keeps existing records and does not turn off conventional tasks."
+    },
+    {
+      "key": "pasu.bots_enabled",
+      "type": "boolean",
+      "tab": "ai",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Allow Pasu assistant and worker runs. Turning this on does not start work. Turning it off keeps bot definitions and history."
+    },
+    {
+      "key": "pasu.chat_enabled",
+      "type": "boolean",
+      "tab": "ai",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Allow interactive Pasu chat. Turning this off keeps saved conversations and filed records. It does not turn off bot inference."
     },
     {
       "key": "ai.timeout",
