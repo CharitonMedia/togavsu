@@ -915,7 +915,7 @@ func clientEmails(clients []practice.BillingClient, today string) []string {
 	for _, client := range clients {
 		var pick string
 		for _, e := range client.Emails {
-			if e.Email == "" || e.EffectiveTo != "" && e.EffectiveTo < today || e.EffectiveFrom != "" && e.EffectiveFrom > today {
+			if e.Email == "" || !domain.EffectiveOn(e.EffectiveFrom, e.EffectiveTo, today) {
 				continue
 			}
 			if pick == "" || e.Primary {

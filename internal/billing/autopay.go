@@ -2638,7 +2638,7 @@ func (s *Service) AutopayChargeDetail(ctx context.Context, id domain.ID) (*Autop
 func contactEmailOn(emails []domain.ContactEmail, today string) string {
 	pick := ""
 	for _, e := range emails {
-		if e.Email == "" || e.EffectiveTo != "" && e.EffectiveTo < today || e.EffectiveFrom != "" && e.EffectiveFrom > today {
+		if e.Email == "" || !domain.EffectiveOn(e.EffectiveFrom, e.EffectiveTo, today) {
 			continue
 		}
 		if pick == "" || e.Primary {

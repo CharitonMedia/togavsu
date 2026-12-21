@@ -831,7 +831,7 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("format") == "csv" {
-		if ClientOnly(p) {
+		if clientMatterOnly(p) {
 			writeErr(w, domain.Forbidden("csv export is not available to clients"))
 			return
 		}
@@ -850,7 +850,7 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	custom := customQuery(r)
-	if ClientOnly(p) && len(custom) != 0 {
+	if clientMatterOnly(p) && len(custom) != 0 {
 		writeErr(w, domain.Forbidden("Custom-field filters are unavailable to clients."))
 		return
 	}
@@ -1180,7 +1180,7 @@ func (h *Handler) matterItemsFor(ctx context.Context, p domain.Principal, rows [
 }
 
 func (h *Handler) matterItemFor(ctx context.Context, p domain.Principal, view MatterView) map[string]any {
-	if ClientOnly(p) {
+	if clientMatterOnly(p) {
 		return h.matterClientItem(ctx, view)
 	}
 	return matterItem(view)

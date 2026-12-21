@@ -104,7 +104,7 @@ func (s *Service) ExportMattersCSV(ctx context.Context, p domain.Principal) (str
 
 // exportMattersCSV exports the visible matters keep accepts by their archived flag.
 func (s *Service) exportMattersCSV(ctx context.Context, p domain.Principal, keep func(bool) bool) (string, error) {
-	if ClientOnly(p) {
+	if clientMatterOnly(p) {
 		return "", domain.Forbidden("csv export is not available to clients")
 	}
 	views, err := s.ListMatters(ctx, p, "", domain.ID(""))

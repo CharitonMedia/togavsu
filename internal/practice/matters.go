@@ -115,10 +115,16 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 	if err != nil {
 		return MatterView{}, missing(err, "matter")
 	}
-	if ClientOnly(p) {
+	if clientMatterOnly(p) {
 		return clientMatterView(row), nil
 	}
 	return s.matterView(ctx, p, row)
+}
+
+// An accountant role does not expand the matter access granted by the client role.
+func clientMatterOnly(p domain.Principal) bool {
+	return p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) &&
+		!p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff)
 }
 
 func clientMatterView(row domain.Matter) MatterView {
@@ -132,7 +138,7 @@ func clientMatterView(row domain.Matter) MatterView {
 func (s *Service) committedClientMatterViews(ctx context.Context, p domain.Principal, id domain.ID) (map[domain.ID]MatterView, *batchView, error) {
 	d, durable := s.db.(*Durable)
 	reader, own := s.Policy.Matters.(matterSource)
-	if !ClientOnly(p) || !durable || !own || reader.s != s {
+	if !clientMatterOnly(p) || !durable || !own || reader.s != s {
 		return nil, nil, nil
 	}
 	policy := &batchView{user: p.UserID, client: make(map[domain.ID]bool)}
@@ -203,7 +209,7 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 		}
 		idx = append(idx, i)
 	}
-	if ClientOnly(p) {
+	if clientMatterOnly(p) {
 		sort.Slice(idx, func(i, j int) bool { return clientMatterOrder(&all[idx[i]], &all[idx[j]]) })
 	} else {
 		sort.Slice(idx, func(i, j int) bool { return matterOrder(&all[idx[i]], &all[idx[j]]) })
@@ -228,7 +234,7 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 			return out, true, nil
 		}
 		view := MatterView{Matter: row}
-		if ClientOnly(p) {
+		if clientMatterOnly(p) {
 			view = clientMatterView(row)
 		} else if !q.Bare {
 			view, err = s.matterView(ctx, p, row)
@@ -265,7 +271,7 @@ func (s *Service) CountMatters(ctx context.Context, p domain.Principal, status s
 // gateMatterList authorizes a collection read. A client-only principal skips the
 // firm-wide matter gate and is filtered per matter by clientMatter (CORE-11).
 func (s *Service) gateMatterList(ctx context.Context, p domain.Principal) error {
-	if ClientOnly(p) {
+	if clientMatterOnly(p) {
 		return nil
 	}
 	_, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead})
@@ -275,7 +281,7 @@ func (s *Service) gateMatterList(ctx context.Context, p domain.Principal) error 
 // CountAccessEndedMatters counts closed matters where the client's linked contact is a
 // client party and the access window has ended (CORE-11).
 func (s *Service) CountAccessEndedMatters(ctx context.Context, p domain.Principal) (int, error) {
-	if !ClientOnly(p) {
+	if !clientMatterOnly(p) {
 		return 0, nil
 	}
 	user, err := s.db.User(ctx, p.UserID)

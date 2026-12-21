@@ -802,6 +802,20 @@ func (d *Durable) blocksJoinedWrite(tx *sql.Tx) bool {
 	return tx != nil && (d.mixedCustomBatch != nil || d.noGoInFlight != int(0))
 }
 
+// While a No-Go is delivering its notice, keep its possible recipients stable.
+func (d *Durable) noGoBlocksRecipientWrite(rows []record) bool {
+	if d.noGoInFlight == int(0) {
+		return false
+	}
+	for _, row := range rows {
+		switch row.kind {
+		case "party", "contact", "email":
+			return true
+		}
+	}
+	return false
+}
+
 func (d *Durable) mixedCustomBlocksWrite(ctx context.Context, rows []record, hooks []func(context.Context) error) bool {
 	reservation := d.mixedCustomBatch
 	if reservation == nil || ctx.Value(mixedCustomReservationKey{}) == reservation {
@@ -1005,7 +1019,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 				snapshotAudits = append(snapshotAudits, row)
 			}
 		}
-		if d.pendingBlocksWrite(ctx, nil, u.recs, u.pre) || d.mixedCustomBlocksWrite(ctx, u.recs, u.pre) {
+		if d.pendingBlocksWrite(ctx, nil, u.recs, u.pre) || d.mixedCustomBlocksWrite(ctx, u.recs, u.pre) || d.noGoBlocksRecipientWrite(u.recs) {
 			return pendingWriteConflict()
 		}
 		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
@@ -1161,7 +1175,7 @@ func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []
 	}
 	// Known writes can be refused before changing Memory, which is also
 	// read by callers that do not take the mutation lock.
-	if d.mixedCustomBlocksWrite(ctx, planned, nil) {
+	if d.mixedCustomBlocksWrite(ctx, planned, nil) || d.noGoBlocksRecipientWrite(planned) {
 		return pendingWriteConflict()
 	}
 	if err := op(); err != nil {
@@ -1231,7 +1245,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		return nil
 	}
 	tx := audit.Tx(ctx, d.db)
-	if d.pendingBlocksWrite(ctx, tx, list, pre) || d.mixedCustomBlocksWrite(ctx, list, pre) {
+	if d.pendingBlocksWrite(ctx, tx, list, pre) || d.mixedCustomBlocksWrite(ctx, list, pre) || d.noGoBlocksRecipientWrite(list) {
 		d.reload(ctx)
 		return pendingWriteConflict()
 	}

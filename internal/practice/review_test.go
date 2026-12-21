@@ -113,6 +113,12 @@ func TestClientSeesOnlySharedMatterItems(t *testing.T) {
 	if len(clientView.Parties) != 0 || len(clientView.CustomFields) != 0 || clientView.Close != nil {
 		t.Fatalf("client service view included private matter details: %+v", clientView)
 	}
+	mixed := client
+	mixed.Roles = []domain.Role{domain.RoleClient, domain.RoleAccountant}
+	mixedView, err := svc.GetMatter(ctx, mixed, matter.ID)
+	if err != nil || mixedView.Matter.ID != matter.ID || len(mixedView.Parties) != 0 || len(mixedView.CustomFields) != 0 {
+		t.Fatalf("accountant role broadened client matter projection: %+v, %v", mixedView, err)
+	}
 	if _, err := svc.ExportMattersCSV(ctx, client); !isCode(err, domain.CodeForbidden) {
 		t.Fatalf("client service call could export matters: %v", err)
 	}
