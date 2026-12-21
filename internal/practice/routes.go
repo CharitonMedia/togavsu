@@ -1,6 +1,7 @@
 package practice
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -133,17 +134,35 @@ func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request, p do
 		writeErr(w, err)
 		return
 	}
-	shown, err := h.Svc.GetContact(r.Context(), p, row.ID)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	doc, err := h.contactDocument(r.Context(), p, shown)
+	doc, err := h.createdContactDocument(r.Context(), p, row, in.IdempotencyKey != "")
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, doc)
+}
+
+func (h *Handler) createdContactDocument(ctx context.Context, p domain.Principal, stored domain.Contact, keyed bool) (map[string]any, error) {
+	if !keyed {
+		row, err := h.Svc.GetContact(ctx, p, stored.ID)
+		if err != nil {
+			return nil, err
+		}
+		return h.contactDocument(ctx, p, row)
+	}
+	if d, ok := h.Svc.db.(*Durable); ok {
+		d.wmu.Lock()
+		defer d.wmu.Unlock()
+		// Replays use the stored contact. The response's authorization and
+		// custom fields must also come from a committed view.
+		if d.hasForeignPending(nil) {
+			return nil, pendingWriteConflict()
+		}
+	}
+	if err := h.Svc.readableContact(ctx, p, stored.ID); err != nil {
+		return nil, err
+	}
+	return h.contactDocument(ctx, p, h.Svc.redactContact(ctx, p, stored))
 }
 
 func (h *Handler) updateContactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

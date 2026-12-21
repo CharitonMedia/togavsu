@@ -104,7 +104,7 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		bindDestination := func() error {
-			if !needsTime || key == "" {
+			if key == "" {
 				return nil
 			}
 			// Persist routing before any module write. The batch result can

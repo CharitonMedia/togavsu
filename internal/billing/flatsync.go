@@ -100,6 +100,17 @@ func (s *Service) syncFlatFee(t *txn, m domain.Matter) error {
 	if ledger, ok := s.d.Trust.(interface {
 		activeFlatFeeCredits(context.Context, domain.ID) ([]flatFeeCredit, error)
 	}); ok {
+		invoice, billed, err := s.flatFeeInvoice(t.ctx, m.ID)
+		if err != nil {
+			return err
+		}
+		if billed {
+			// Serialize on the invoice before reading credit coverage. A
+			// sync that waited must see the preceding sync's payments.
+			if err := s.lockInvoice(t, invoice.ID); err != nil {
+				return err
+			}
+		}
 		applications, err := ledger.activeFlatFeeCredits(t.ctx, m.ID)
 		if err != nil {
 			return err
@@ -208,6 +219,9 @@ func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []fla
 			covered[entry], err = covered[entry].Add(payment.AmountCents)
 			if err != nil {
 				return err
+			}
+			if covered[entry] > application.Amount {
+				return domain.Conflict("Existing fee payments exceed their trust application. Reconcile the payments before resyncing.")
 			}
 			continue
 		}
