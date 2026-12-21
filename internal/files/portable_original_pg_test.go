@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/portabledocuments"
@@ -256,6 +257,53 @@ func assertStagedOriginalsSealed(t *testing.T, e *files.TestEnv, before []string
 	}
 	if seen != len(originals) {
 		t.Fatalf("found %d staged objects, want %d", seen, len(originals))
+	}
+}
+
+func TestPortableImportsKeepOriginalsWhenCommitReturnsAnError(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		versions int
+	}{
+		{"single original", 1},
+		{"version history", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := files.OpenTestEnv(t)
+			ctx := context.Background()
+			for _, query := range []string{
+				`CREATE FUNCTION test_fail_file_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN RAISE EXCEPTION 'synthetic commit failure'; END $$`,
+				`CREATE CONSTRAINT TRIGGER test_fail_file_commit AFTER INSERT ON files
+					DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_fail_file_commit()`,
+			} {
+				if _, err := e.Pool().ExecContext(ctx, query); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := filepath.Join(e.Root(), "local")
+			before := len(diskObjects(t, root))
+			body := singleArchive(t, "file-1", "ver-1", "matter-1", "", "application/pdf", portableBody)
+			if tc.versions == 2 {
+				body = historyArchive(t, "file-1", "matter-1", "", "ver-2", []historyPart{
+					{id: "ver-1", media: "application/pdf", body: portableBody},
+					{id: "ver-2", media: "application/pdf", body: portableChanged},
+				}, "")
+			}
+			req := importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{
+				InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-commit-error",
+			}, "Letter.pdf")
+			_, err := portabledocuments.Import(ctx, e.Service(), e.Staff(), req)
+			if !audit.CommitOutcomeUnknown(err) || !strings.Contains(err.Error(), "synthetic commit failure") {
+				t.Fatalf("expected commit error, got %v", err)
+			}
+			if got := len(diskObjects(t, root)) - before; got != tc.versions {
+				t.Fatalf("retained %d originals after commit error, want %d", got, tc.versions)
+			}
+			if countRows(t, e, `SELECT count(*) FROM files`) != 0 {
+				t.Fatal("synthetic transaction should have rolled back")
+			}
+		})
 	}
 }
 

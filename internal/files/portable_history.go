@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -108,9 +109,9 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		return PortableHistoryImported{}, err
 	}
 	staged := make([]stagedOriginal, 0, len(in.Versions))
-	success := false
+	keepOriginals := false
 	defer func() {
-		if success {
+		if keepOriginals {
 			return
 		}
 		// Cancellation must not skip the delete. adapter reads the backend with
@@ -196,6 +197,7 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		return nil
 	})
 	if err != nil {
+		keepOriginals = audit.CommitOutcomeUnknown(err)
 		if portableUnique(err) {
 			again, found, loadErr := s.loadPortableHistory(ctx, in)
 			if loadErr != nil {
@@ -212,7 +214,7 @@ func (s *Service) ImportPortableHistory(ctx context.Context, p domain.Principal,
 		}
 		return PortableHistoryImported{}, err
 	}
-	success = true
+	keepOriginals = true
 	// The file arrives with its current version. Earlier versions remain history.
 	current := rows[len(rows)-1]
 	if b := batchOf(ctx); b != nil {
