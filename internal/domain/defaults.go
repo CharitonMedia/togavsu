@@ -306,5 +306,7 @@ const (
 	PasuInferenceCredentialMaxBytes        = 8192
 	PasuInferenceReplyMaxBytes             = 1 << 20
 	PasuInferenceAuditGrace                = 5 * time.Second
+	PasuDiscoveryConcurrency               = 1
+	PasuInferenceMaxReportedTokens         = 1<<31 - 1
 	PasuEmptyRegistryRevision       uint64 = 1
 )

@@ -11,6 +11,8 @@
   var edit = root.querySelector("[data-connection]");
   var routes = root.querySelector("[data-route]");
   var config;
+  var routeTarget;
+  var catalog = root.querySelector('datalist');
   var busy = false;
   var known = {
     unknown: "Unknown / unverified",
@@ -75,9 +77,24 @@
     edit.elements.base_url.value = connection.base_url;
     edit.elements.key.value = "";
     edit.elements.enabled.checked = connection.enabled;
-    routes.elements.connection_id.value = connection.id;
+    selectRoute(connection.id);
     edit.elements.base_url.focus();
   }
+
+  function selectRoute(id, force) {
+    var c = config && config.connections.find(function (row) { return row.id === id && row.enabled; });
+    var current = c && [c.id, c.revision, c.endpoint_id, c.account_id].join("/");
+    if (force || !current || current !== routeTarget) {
+      routes.reset();
+      catalog.replaceChildren();
+    }
+    routeTarget = current || null;
+    routes.elements.connection_id.value = id;
+  }
+
+  routes.elements.connection_id.addEventListener("change", function () {
+    selectRoute(this.value.trim());
+  });
 
   function newer(other, connection) {
     return other.filter(function (c) {return c.id !== connection.id;}).concat([connection]);
@@ -85,6 +102,7 @@
 
   function paint(next) {
     config = next;
+    selectRoute(routes.elements.connection_id.value.trim());
     rows.replaceChildren();
     markers.replaceChildren();
     config.connections.forEach(function (c) {
@@ -97,13 +115,12 @@
       if (!c.enabled) return;
       button(controls, "Check models", async function () {
         var result = await api("POST", "/check", {connection_id: c.id, revision: c.revision});
-        routes.elements.connection_id.value = c.id;
-        var list = root.querySelector("datalist");
-        list.replaceChildren();
+        selectRoute(c.id);
+        catalog.replaceChildren();
         result.models.forEach(function (m) {
           var option = document.createElement("option");
           option.value = m;
-          list.appendChild(option);
+          catalog.appendChild(option);
         });
         show(result.ok ? "Discovered " + result.models.length + " models for " + c.id + "." : "The connection check failed. Approvals were unchanged.");
       });
@@ -171,6 +188,10 @@
       if (!config) return;
       var c = config.connections.find(function (c) {return c.id === d.get("connection_id").trim() && c.enabled;});
       if (!c) throw new Error("Choose an enabled connection.");
+      if (routeTarget !== [c.id, c.revision, c.endpoint_id, c.account_id].join("/")) {
+        selectRoute(c.id, true);
+        throw new Error("The connection changed. Re-enter the model and any route evidence for the current connection.");
+      }
       var k = {connection_id: c.id, connection_revision: c.revision, model: d.get("model").trim(), operation: d.get("operation")};
       var old = config.approvals.find(function (a) {return a.route.connection_id === c.id && a.route.model === k.model && a.route.operation === k.operation;});
       var a = {route: k, revision: old ? old.revision + 1 : 1, approved: true,
@@ -184,13 +205,20 @@
           conditions: {private_processing: d.has("private_processing"), training: d.get("training"),
             retention: d.get("retention"), retention_days: Number(d.get("retention_days")) || 0, exclusion: d.has("exclusion")}};
       }
+      if ((a.evidence || a.allow_protected) &&
+          !window.confirm("Approve " + k.model + " for account " + c.account_id + ", endpoint " + c.endpoint_id + " (connection revision " + c.revision + ")?")) return;
       paint(await saveChange(config.connections, config.approvals.filter(function (x) {return x !== old;}).concat([a])));
       show("Saved route approval. Check the effective marker below.");
     });
   });
 
   function load() {
-    return run(async function () { paint(await api("GET", "")); show("Named inference connections loaded."); });
+    return run(async function () {
+      var next = await api("GET", "");
+      paint(next);
+      selectRoute(routes.elements.connection_id.value.trim(), true);
+      show("Named inference connections loaded.");
+    });
   }
 
   reload.addEventListener("click", load);

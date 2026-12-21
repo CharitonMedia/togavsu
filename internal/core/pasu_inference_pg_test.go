@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
@@ -102,6 +103,9 @@ func TestPGPasuNamedConnections(t *testing.T) {
 			t.Fatal("stored inference material was not sealed")
 		}
 	}
+	oldMax := f.app.Pool.Stats().MaxOpenConnections
+	f.app.Pool.SetMaxOpenConns(1)
+	defer f.app.Pool.SetMaxOpenConns(oldMax)
 	checkBody := map[string]any{"connection_id": c.ID, "revision": 1}
 	before := f.admin.do("POST", path+"/check", checkBody, "Idempotency-Key", "synthetic-catalog-check")
 	repeated := f.admin.do("POST", path+"/check", checkBody, "Idempotency-Key", "synthetic-catalog-check")
@@ -277,5 +281,26 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	_, attempts, err = f.app.callPasuInference(context.Background(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant)
 	if !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 2 || len(attempts) != 0 {
 		t.Fatalf("resuming revoked alternative reached transport: secondary %d attempts %d, %v", secondaryCalls.Load(), len(attempts), err)
+	}
+	// An enclosing file/run transaction cannot undo the fact that a
+	// provider already received the prompt.
+	revoked.Store(false)
+	var before, after int
+	const observed = `SELECT count(*) FROM audit_log WHERE entity = 'pasu_ai_attempt'`
+	if err := f.app.Pool.QueryRow(observed).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	abort := errors.New("synthetic enclosing transaction rollback")
+	err = audit.WithTx(context.Background(), f.app.Pool, func(ctx context.Context) error {
+		if _, _, err := f.app.callPasuInference(ctx, actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant); err != nil {
+			return err
+		}
+		return abort
+	})
+	if !errors.Is(err, abort) {
+		t.Fatalf("expected only simulated rollback, got %v", err)
+	}
+	if err := f.app.Pool.QueryRow(observed).Scan(&after); err != nil || after != before+1 {
+		t.Fatalf("attempt receipt did not survive rollback: %d to %d, %v", before, after, err)
 	}
 }

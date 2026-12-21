@@ -1,6 +1,7 @@
 package doctender
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -153,10 +154,56 @@ type pasuRoundTripper struct {
 	transport http.RoundTripper
 	authorize func(context.Context) (string, error)
 	provider  string
+	model     string
 	expectKey bool
 	status    int
 	key       string
 	started   bool
+	capture   bool
+	reply     pasuWireReply
+}
+
+type pasuWireReply struct {
+	Model *string `json:"model"`
+	Usage struct {
+		Prompt     *int `json:"prompt_tokens"`
+		Completion *int `json:"completion_tokens"`
+		Input      *int `json:"input_tokens"`
+		Output     *int `json:"output_tokens"`
+	} `json:"usage"`
+	valid bool
+}
+
+// PasuAttemptFacts reports only safe typed facts. Missing usage is not zero;
+// a reported model is distinct from the approved request's model.
+type PasuAttemptFacts struct {
+	Sent             bool `json:"sent"`
+	ModelReported    bool `json:"model_reported"`
+	ModelMatched     bool `json:"model_matched"`
+	UsageReported    bool `json:"usage_reported"`
+	PromptTokens     *int `json:"prompt_tokens,omitempty"`
+	CompletionTokens *int `json:"completion_tokens,omitempty"`
+}
+
+func (p *pasuRoundTripper) facts() (PasuAttemptFacts, bool) {
+	f := PasuAttemptFacts{Sent: p.started}
+	if !p.reply.valid {
+		return f, false
+	}
+	f.ModelReported = p.reply.Model != nil
+	f.ModelMatched = f.ModelReported && *p.reply.Model == p.model
+	in, out := p.reply.Usage.Prompt, p.reply.Usage.Completion
+	if p.provider == ProviderAnthropic {
+		in, out = p.reply.Usage.Input, p.reply.Usage.Output
+	}
+	valid := func(n *int) bool { return n == nil || *n >= zero && *n <= domain.PasuInferenceMaxReportedTokens }
+	if !valid(in) || !valid(out) {
+		return f, false
+	}
+	if in != nil && out != nil {
+		f.UsageReported, f.PromptTokens, f.CompletionTokens = true, in, out
+	}
+	return f, true
 }
 
 type pasuBoundedBody struct {
@@ -184,31 +231,43 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	resp, err := p.transport.RoundTrip(req)
 	if err == nil {
 		p.status = resp.StatusCode
-		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, domain.PasuInferenceReplyMaxBytes), resp.Body}
+		if p.capture {
+			raw, readErr := io.ReadAll(io.LimitReader(resp.Body, domain.PasuInferenceReplyMaxBytes+one))
+			_ = resp.Body.Close()
+			if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
+				return nil, inference.ErrProvider
+			}
+			if json.Unmarshal(raw, &p.reply) == nil {
+				p.reply.valid = true
+			}
+			resp.Body = io.NopCloser(bytes.NewReader(raw))
+		} else {
+			resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, domain.PasuInferenceReplyMaxBytes), resp.Body}
+		}
 	}
 	return resp, err
 }
 
 // Call selects exactly one vetted named connection. It reuses the existing
 // provider wire formats without using Router.Call or its fallback behavior.
-func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), req Request) (ans Response, sent bool, err error) {
+func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize func(context.Context) (string, error), req Request) (ans Response, facts PasuAttemptFacts, err error) {
 	// This one-shot adapter is text/vision chat only; speech/media exports
 	// must not silently route through a capability they did not approve.
 	if req.Task == TaskTranscription {
-		return Response{}, false, inference.ErrConfig
+		return Response{}, PasuAttemptFacts{}, inference.ErrConfig
 	}
 	provider, err := pasuProvider(d.Connection)
 	if err != nil {
-		return Response{}, false, err
+		return Response{}, PasuAttemptFacts{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
 	defer cancel()
 	base, client, err := p.client(ctx, d.Connection, d.Connection.CredentialRef != "")
 	if err != nil {
-		return Response{}, false, err
+		return Response{}, PasuAttemptFacts{}, err
 	}
-	wire := &pasuRoundTripper{transport: client.Transport, authorize: authorize, provider: provider, expectKey: d.Connection.CredentialRef != ""}
-	defer func() { sent = wire.started }()
+	wire := &pasuRoundTripper{transport: client.Transport, authorize: authorize, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", capture: true}
+	defer func() { facts, _ = wire.facts() }()
 	client.Transport = wire
 	r := &Router{HTTP: client}
 	route := Route{Provider: provider, Model: d.Model}
@@ -223,27 +282,34 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	if err != nil {
 		if ctx.Err() != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) && wire.started && wire.status == zero {
-				return Response{}, false, inference.ErrRetryableProvider
+				return Response{}, PasuAttemptFacts{}, inference.ErrRetryableProvider
 			}
-			return Response{}, false, ctx.Err()
+			return Response{}, PasuAttemptFacts{}, ctx.Err()
 		}
 		switch {
 		case errors.Is(err, inference.ErrConfig):
-			return Response{}, false, inference.ErrConfig
+			return Response{}, PasuAttemptFacts{}, inference.ErrConfig
 		case errors.Is(err, inference.ErrDenied):
-			return Response{}, false, inference.ErrDenied
+			return Response{}, PasuAttemptFacts{}, inference.ErrDenied
 		case errors.Is(err, inference.ErrRetryableProvider), wire.status == http.StatusRequestTimeout,
 			wire.status == http.StatusTooManyRequests, wire.status >= http.StatusInternalServerError:
-			return Response{}, false, inference.ErrRetryableProvider
+			return Response{}, PasuAttemptFacts{}, inference.ErrRetryableProvider
 		default:
-			return Response{}, false, inference.ErrProvider
+			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
 		}
 	}
+	facts, validUsage := wire.facts()
+	if !validUsage || facts.ModelReported && !facts.ModelMatched {
+		return Response{}, facts, inference.ErrProvider
+	}
+	if !facts.UsageReported {
+		ans.PromptTokens, ans.CompletionTokens = zero, zero
+	}
 	if strings.TrimSpace(ans.Text) == "" {
-		return Response{}, false, inference.ErrRetryableProvider
+		return Response{}, PasuAttemptFacts{}, inference.ErrRetryableProvider
 	}
 	ans.Provider, ans.Model = provider, d.Model
-	return ans, wire.started, nil
+	return ans, facts, nil
 }
 
 // Discover reads only model identifiers, not model input, using the same

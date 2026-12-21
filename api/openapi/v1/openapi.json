@@ -83253,7 +83253,18 @@
                           "has_credential": {
                             "type": "boolean"
                           }
-                        }
+                        },
+                        "required": [
+                          "id",
+                          "revision",
+                          "provider",
+                          "endpoint_id",
+                          "base_url",
+                          "account_id",
+                          "mode",
+                          "enabled",
+                          "has_credential"
+                        ]
                       }
                     },
                     "approvals": {
@@ -83285,7 +83296,13 @@
                                   "bot_stage"
                                 ]
                               }
-                            }
+                            },
+                            "required": [
+                              "connection_id",
+                              "connection_revision",
+                              "model",
+                              "operation"
+                            ]
                           },
                           "revision": {
                             "type": "integer",
@@ -83327,7 +83344,13 @@
                                       "bot_stage"
                                     ]
                                   }
-                                }
+                                },
+                                "required": [
+                                  "connection_id",
+                                  "connection_revision",
+                                  "model",
+                                  "operation"
+                                ]
                               },
                               "endpoint_id": {
                                 "type": "string",
@@ -83398,7 +83421,14 @@
                                   "exclusion": {
                                     "type": "boolean"
                                   }
-                                }
+                                },
+                                "required": [
+                                  "private_processing",
+                                  "training",
+                                  "retention",
+                                  "retention_days",
+                                  "exclusion"
+                                ]
                               }
                             },
                             "required": [
@@ -83525,7 +83555,13 @@
                         ]
                       }
                     }
-                  }
+                  },
+                  "required": [
+                    "revision",
+                    "connections",
+                    "approvals",
+                    "markers"
+                  ]
                 }
               }
             }
@@ -83668,7 +83704,18 @@
                           "has_credential": {
                             "type": "boolean"
                           }
-                        }
+                        },
+                        "required": [
+                          "id",
+                          "revision",
+                          "provider",
+                          "endpoint_id",
+                          "base_url",
+                          "account_id",
+                          "mode",
+                          "enabled",
+                          "has_credential"
+                        ]
                       }
                     },
                     "approvals": {
@@ -83700,7 +83747,13 @@
                                   "bot_stage"
                                 ]
                               }
-                            }
+                            },
+                            "required": [
+                              "connection_id",
+                              "connection_revision",
+                              "model",
+                              "operation"
+                            ]
                           },
                           "revision": {
                             "type": "integer",
@@ -83742,7 +83795,13 @@
                                       "bot_stage"
                                     ]
                                   }
-                                }
+                                },
+                                "required": [
+                                  "connection_id",
+                                  "connection_revision",
+                                  "model",
+                                  "operation"
+                                ]
                               },
                               "endpoint_id": {
                                 "type": "string",
@@ -83813,7 +83872,14 @@
                                   "exclusion": {
                                     "type": "boolean"
                                   }
-                                }
+                                },
+                                "required": [
+                                  "private_processing",
+                                  "training",
+                                  "retention",
+                                  "retention_days",
+                                  "exclusion"
+                                ]
                               }
                             },
                             "required": [
@@ -83940,7 +84006,13 @@
                         ]
                       }
                     }
-                  }
+                  },
+                  "required": [
+                    "revision",
+                    "connections",
+                    "approvals",
+                    "markers"
+                  ]
                 }
               }
             }
@@ -84077,7 +84149,18 @@
                         "has_credential": {
                           "type": "boolean"
                         }
-                      }
+                      },
+                      "required": [
+                        "id",
+                        "revision",
+                        "provider",
+                        "endpoint_id",
+                        "base_url",
+                        "account_id",
+                        "mode",
+                        "enabled",
+                        "has_credential"
+                      ]
                     }
                   },
                   "approvals": {
@@ -84109,7 +84192,13 @@
                                 "bot_stage"
                               ]
                             }
-                          }
+                          },
+                          "required": [
+                            "connection_id",
+                            "connection_revision",
+                            "model",
+                            "operation"
+                          ]
                         },
                         "revision": {
                           "type": "integer",
@@ -84151,7 +84240,13 @@
                                     "bot_stage"
                                   ]
                                 }
-                              }
+                              },
+                              "required": [
+                                "connection_id",
+                                "connection_revision",
+                                "model",
+                                "operation"
+                              ]
                             },
                             "endpoint_id": {
                               "type": "string",
@@ -84222,7 +84317,14 @@
                                 "exclusion": {
                                   "type": "boolean"
                                 }
-                              }
+                              },
+                              "required": [
+                                "private_processing",
+                                "training",
+                                "retention",
+                                "retention_days",
+                                "exclusion"
+                              ]
                             }
                           },
                           "required": [
@@ -84323,7 +84425,14 @@
                     "ok": {
                       "type": "boolean"
                     }
-                  }
+                  },
+                  "required": [
+                    "connection_id",
+                    "revision",
+                    "models",
+                    "checked_at",
+                    "ok"
+                  ]
                 }
               }
             }
@@ -84412,7 +84521,11 @@
                     "type": "integer",
                     "minimum": 1
                   }
-                }
+                },
+                "required": [
+                  "connection_id",
+                  "revision"
+                ]
               }
             }
           }

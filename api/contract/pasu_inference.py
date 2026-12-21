@@ -8,14 +8,14 @@ _BOOL = {"type": "boolean"}
 _STAMP = {"type": "string", "format": "date-time"}
 _PROVIDER = {"type": "string", "enum": ["openai", "anthropic", "openai_compatible", "local"]}
 _OPERATION = {"type": "string", "enum": ["chat", "bot_stage"]}
-_KEY = _obj({"connection_id": _TEXT, "connection_revision": _REV, "model": _TEXT, "operation": _OPERATION})
+_KEY = _obj({"connection_id": _TEXT, "connection_revision": _REV, "model": _TEXT, "operation": _OPERATION}, ["connection_id", "connection_revision", "model", "operation"])
 _CONDITIONS = _obj({
     "private_processing": _BOOL,
     "training": {"type": "string", "enum": ["allowed", "not_allowed", "unknown"]},
     "retention": {"type": "string", "enum": ["zero", "limited", "applies", "unknown"]},
     "retention_days": {"type": "integer", "minimum": 0},
     "exclusion": _BOOL,
-})
+}, ["private_processing", "training", "retention", "retention_days", "exclusion"])
 _EVIDENCE = _obj({
     "route": _KEY, "endpoint_id": _TEXT, "account_id": _TEXT, "revision": _REV,
     "source": {"type": "string", "enum": ["admin"]}, "verifier": _TEXT, "reference_id": _TEXT,
@@ -27,7 +27,7 @@ _APPROVAL = _obj({
 _CONNECTION = _obj({
     "id": _TEXT, "revision": _REV, "provider": _PROVIDER, "endpoint_id": _TEXT, "base_url": _TEXT, "account_id": _TEXT,
     "mode": {"type": "string", "enum": ["api_key", "local"]}, "enabled": _BOOL, "has_credential": _BOOL,
-})
+}, ["id", "revision", "provider", "endpoint_id", "base_url", "account_id", "mode", "enabled", "has_credential"])
 _RECEIPT = _obj({
     **_KEY["properties"],
     "provider": _PROVIDER, "endpoint_id": _TEXT, "account_id": _TEXT, "policy_revision": _REV,
@@ -43,12 +43,12 @@ _CONFIG = {
     "connections": {"type": "array", "items": _CONNECTION},
     "approvals": {"type": "array", "items": _APPROVAL},
 }
-_VIEW = _obj({**_CONFIG, "markers": {"type": "array", "items": _RECEIPT}})
+_VIEW = _obj({**_CONFIG, "markers": {"type": "array", "items": _RECEIPT}}, ["revision", "connections", "approvals", "markers"])
 _WRITE = _obj({**_CONFIG, "expected_revision": _REV,
     "credentials": {"type": "object", "additionalProperties": {"type": "string", "writeOnly": True}, "writeOnly": True},
 }, ["revision", "connections", "approvals", "expected_revision"])
-_CHECK = _obj({"connection_id": _TEXT, "revision": _REV})
-_DISCOVERY = _obj({"connection_id": _TEXT, "revision": _REV, "models": {"type": "array", "items": _TEXT}, "checked_at": _STAMP, "ok": _BOOL})
+_CHECK = _obj({"connection_id": _TEXT, "revision": _REV}, ["connection_id", "revision"])
+_DISCOVERY = _obj({"connection_id": _TEXT, "revision": _REV, "models": {"type": "array", "items": _TEXT}, "checked_at": _STAMP, "ok": _BOOL}, ["connection_id", "revision", "models", "checked_at", "ok"])
 
 
 def add_pasu_inference_routes(api) -> None:

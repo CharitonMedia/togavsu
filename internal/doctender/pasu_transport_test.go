@@ -143,13 +143,44 @@ func TestPasuTransportLateAuthorizationDeniesBeforeWire(t *testing.T) {
 		},
 		Dial: func(context.Context, string, string) (net.Conn, error) { dials.Add(1); return nil, inference.ErrDenied }}
 	d := inference.Dispatch{Connection: inference.Connection{Provider: inference.Compatible, BaseURL: "https://synthetic.example.test/v1", CredentialRef: "fixture"}, Model: "fixture-model"}
-	_, sent, err := tr.Call(context.Background(), d, func(context.Context) (string, error) {
+	_, facts, err := tr.Call(context.Background(), d, func(context.Context) (string, error) {
 		if checks.Load() != 1 {
 			t.Fatal("late authorization ran before endpoint was resolved")
 		}
 		return "", inference.ErrDenied
 	}, Request{Parts: []Part{{Text: "synthetic matter fixture"}}})
-	if !errors.Is(err, inference.ErrDenied) || sent || dials.Load() != 0 {
-		t.Fatalf("late policy refusal reached wire: %v %v %d", err, sent, dials.Load())
+	if !errors.Is(err, inference.ErrDenied) || facts.Sent || dials.Load() != 0 {
+		t.Fatalf("late policy refusal reached wire: %v %v %d", err, facts.Sent, dials.Load())
+	}
+}
+
+func TestPasuProviderModelAndUsageValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, meta                        string
+		wantErr, known, reported, matched bool
+	}{
+		{"approved response and known usage", `,"model":"selected","usage":{"prompt_tokens":3,"completion_tokens":2}`, false, true, true, true},
+		{"explicit different model", `,"model":"different","usage":{"prompt_tokens":3,"completion_tokens":2}`, true, true, true, false},
+		{"model omitted and usage unknown", "", false, false, false, false},
+		{"one counter omitted", `,"model":"selected","usage":{"prompt_tokens":3}`, false, false, true, true},
+		{"known zero is preserved", `,"model":"selected","usage":{"prompt_tokens":0,"completion_tokens":0}`, false, true, true, true},
+		{"negative compatibility usage", `,"model":"selected","usage":{"prompt_tokens":-1,"completion_tokens":3}`, true, false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"synthetic answer"}}]` + tc.meta + `}`))
+			}))
+			defer server.Close()
+			tr := PasuTransport{Timeout: time.Second}
+			ans, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "selected"},
+				func(context.Context) (string, error) { return "", nil }, Request{Parts: []Part{{Text: "synthetic"}}})
+			if (err != nil) != tc.wantErr || !facts.Sent || facts.UsageReported != tc.known || facts.ModelReported != tc.reported || facts.ModelMatched != tc.matched ||
+				(facts.PromptTokens != nil) != tc.known || (facts.CompletionTokens != nil) != tc.known {
+				t.Fatalf("answer %v facts %#v err %v", ans, facts, err)
+			}
+			if !tc.wantErr && ans.Model != "selected" {
+				t.Fatal("approved request did not retain selected model")
+			}
+		})
 	}
 }

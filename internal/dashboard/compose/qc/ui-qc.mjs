@@ -148,10 +148,18 @@ for (const pg of plan.pages) {
       const catalogGrantRows = await page.$$eval(panel + " [data-markers] tr", items => items.length);
       if (catalogGrantRows !== 0) problems.push("Pasu catalog discovery silently granted model access");
 
+      const route = panel + " [data-route]";
+      await page.click(panel + " details:nth-of-type(2) summary");
+      await page.type(route + ' [name="model"]', "old-model");
+      await page.type(route + ' [name="reference_id"]', "old-evidence");
+      await page.click(route + ' [name="allow_protected"]');
       const reload = panel + " [data-reload]";
       await page.focus(reload);
       await page.keyboard.press("Enter");
       await status("Named inference connections loaded.");
+      if (await page.$eval(route, form => form.elements.model.value || form.elements.reference_id.value || form.elements.allow_protected.checked)) {
+        problems.push("Pasu reload retained a draft privacy attestation");
+      }
       page.once("dialog", dialog => { void dialog.accept(); });
       await page.click(firstRow + " button:nth-of-type(3)");
       await status("Disconnected browser-fixture.");
