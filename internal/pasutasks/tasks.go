@@ -55,6 +55,28 @@ func RequireStaff(p domain.Principal) error {
 	return nil
 }
 
+const (
+	taskRead   = "pasu_tasks:read"
+	taskWrite  = "pasu_tasks:write"
+	inboxRead  = "pasu_inbox:read"
+	inboxWrite = "pasu_inbox:write"
+	fileRead   = "files:read"
+)
+
+func authorize(p domain.Principal, scopes ...string) error {
+	if err := RequireStaff(p); err != nil {
+		return err
+	}
+	if p.Source == domain.SourceAPIToken {
+		for _, scope := range scopes {
+			if !slices.Contains(p.Scopes, scope) {
+				return domain.Forbidden("missing Pasu operation scope: " + scope)
+			}
+		}
+	}
+	return nil
+}
+
 func idFor(field string, raw domain.ID) (domain.ID, error) {
 	id, err := domain.ParseID(string(raw))
 	if err != nil {
@@ -142,7 +164,7 @@ func (s *Service) task(ctx context.Context, id domain.ID, lock bool) (Task, erro
 // Public results never disclose inaccessible file or runtime references. The
 // task itself remains readable to staff on its normal matter or office scope.
 func (s *Service) project(ctx context.Context, p domain.Principal, t Task) Task {
-	if t.Artifact != nil && (s.VerifyArtifact == nil || s.VerifyArtifact(ctx, p, t.MatterID, *t.Artifact) != nil) {
+	if t.Artifact != nil && !s.artifactReadable(ctx, p, t.MatterID, *t.Artifact) {
 		t.Artifact = nil
 	}
 	if t.Stage != nil && (s.VerifyStage == nil || s.VerifyStage(ctx, p, t.MatterID, *t.Stage) != nil) {
@@ -152,7 +174,15 @@ func (s *Service) project(ctx context.Context, p domain.Principal, t Task) Task 
 }
 
 func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Task, error) {
-	if err := RequireStaff(p); err != nil {
+	t, err := s.accessibleTask(ctx, p, id, taskRead)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.project(ctx, p, t), nil
+}
+
+func (s *Service) accessibleTask(ctx context.Context, p domain.Principal, id domain.ID, scopes ...string) (Task, error) {
+	if err := authorize(p, scopes...); err != nil {
 		return Task{}, err
 	}
 	id, err := idFor("task_id", id)
@@ -166,14 +196,22 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Ta
 	if err := s.allowMatter(ctx, p, t.MatterID); err != nil {
 		return Task{}, err
 	}
-	return s.project(ctx, p, t), nil
+	return t, nil
 }
 
-// ReplayTask authorizes the current task before exposing a stored write receipt.
-func (s *Service) ReplayTask(ctx context.Context, p domain.Principal, saved Task) (Task, error) {
-	if _, err := s.Get(ctx, p, saved.ID); err != nil {
+// ReplayTask authorizes the current task and pin visibility for an authenticated
+// caller replaying their stored write receipt. A create returns its own content;
+// an edit returns preexisting content and therefore also needs task read scope.
+func (s *Service) ReplayTask(ctx context.Context, p domain.Principal, saved Task, created bool) (Task, error) {
+	scopes := []string{taskWrite}
+	if !created {
+		scopes = append(scopes, taskRead)
+	}
+	current, err := s.accessibleTask(ctx, p, saved.ID, scopes...)
+	if err != nil {
 		return Task{}, err
 	}
+	saved.MatterID = current.MatterID
 	return s.project(ctx, p, saved), nil
 }
 
@@ -205,7 +243,7 @@ func paged[T any](rows []T, limit int, id func(T) domain.ID) Page[T] {
 }
 
 func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Page[Task], error) {
-	if err := RequireStaff(p); err != nil {
+	if err := authorize(p, taskRead); err != nil {
 		return Page[Task]{}, err
 	}
 	limit, cursor, err := bounds(f.Limit, f.Cursor)
@@ -325,7 +363,7 @@ func (s *Service) auditTaskFields(ctx context.Context, p domain.Principal, old, 
 }
 
 func (s *Service) Create(ctx context.Context, p domain.Principal, d Draft) (Task, error) {
-	if err := RequireStaff(p); err != nil {
+	if err := authorize(p, taskWrite); err != nil {
 		return Task{}, err
 	}
 	matter, err := idOptional("matter_id", d.MatterID)
@@ -387,13 +425,8 @@ func applyText(dst *string, value *string) {
 }
 
 func (s *Service) lockedChange(ctx context.Context, p domain.Principal, rawID domain.ID, version int64, change func(context.Context, *Task) error) (Task, error) {
-	if err := RequireStaff(p); err != nil {
+	if err := authorize(p, taskRead, taskWrite); err != nil {
 		return Task{}, err
-	}
-	// Versioned changes return the existing task, so a write-only token
-	// cannot query its description by making a nominal state change.
-	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_tasks:read") {
-		return Task{}, domain.Forbidden("reading the existing task requires pasu_tasks:read")
 	}
 	id, err := idFor("task_id", rawID)
 	if err != nil {
@@ -427,10 +460,10 @@ func (s *Service) lockedChange(ctx context.Context, p domain.Principal, rawID do
 }
 
 func (s *Service) Update(ctx context.Context, p domain.Principal, id domain.ID, e Edit) (Task, error) {
-	if e.Title == nil && e.Description == nil && e.State == nil && e.Lane == nil && e.Priority == nil && e.DueOn == nil {
-		return Task{}, domain.Invalid("body", "provide at least one task field to update")
-	}
 	return s.lockedChange(ctx, p, id, e.Version, func(ctx context.Context, t *Task) error {
+		if e.Title == nil && e.Description == nil && e.State == nil && e.Lane == nil && e.Priority == nil && e.DueOn == nil {
+			return domain.Invalid("body", "provide at least one task field to update")
+		}
 		old := *t
 		applyText(&t.Title, e.Title)
 		applyText(&t.Description, e.Description)
@@ -475,9 +508,11 @@ func (s *Service) assign(ctx context.Context, p domain.Principal, t Task, assign
 }
 
 func (s *Service) Assign(ctx context.Context, p domain.Principal, id domain.ID, v int64, raw *domain.ID) (Task, error) {
-	assignee, err := idOptional("assignee_id", raw)
-	if err != nil {
-		return Task{}, err
-	}
-	return s.lockedChange(ctx, p, id, v, func(ctx context.Context, t *Task) error { return s.assign(ctx, p, *t, assignee) })
+	return s.lockedChange(ctx, p, id, v, func(ctx context.Context, t *Task) error {
+		assignee, err := idOptional("assignee_id", raw)
+		if err != nil {
+			return err
+		}
+		return s.assign(ctx, p, *t, assignee)
+	})
 }

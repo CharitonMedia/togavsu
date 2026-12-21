@@ -25,6 +25,7 @@ func (a *App) openPasuTasks() {
 		},
 		VerifyArtifact: a.verifyPasuArtifact,
 	}
+	a.Practice.SetPasuArtifactAudit(a.PasuTasks.CanReadArtifactAudit)
 }
 
 func (a *App) verifyPasuArtifact(ctx context.Context, p domain.Principal, matter *domain.ID, ref pasutasks.Artifact) error {
@@ -122,11 +123,11 @@ func pasuWrite[T any](a *App, w http.ResponseWriter, r *http.Request, p domain.P
 		}
 		switch v := any(value).(type) {
 		case pasutasks.Task:
-			res.Body, err = a.PasuTasks.ReplayTask(r.Context(), p, v)
+			res.Body, err = a.PasuTasks.ReplayTask(r.Context(), p, v, op == "createPasuTask")
 		case pasutasks.Comment:
-			_, err = a.PasuTasks.Get(r.Context(), p, v.TaskID)
+			err = a.PasuTasks.CanReplayComment(r.Context(), p, v.TaskID)
 		case pasutasks.InboxItem:
-			_, err = a.PasuTasks.Get(r.Context(), p, v.TaskID)
+			err = a.PasuTasks.CanReplayInbox(r.Context(), p, v, op == "acceptPasuInboxHandoff")
 		default:
 			err = domain.NotFound("receipt")
 		}

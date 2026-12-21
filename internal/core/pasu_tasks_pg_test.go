@@ -279,6 +279,73 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 	}
 }
 
+func TestPGPasuServiceRequiresOperationScopes(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	apiActor := func(scopes ...string) domain.Principal {
+		return domain.Principal{UserID: domain.ID(d.staffID), Roles: []domain.Role{domain.RoleStaff},
+			Source: domain.SourceAPIToken, Scopes: scopes}
+	}
+	svc := d.app.PasuTasks
+	writer := apiActor("pasu_tasks:write")
+	reader := apiActor("pasu_tasks:read")
+	draft := pasutasks.Draft{Title: "Synthetic scope test"}
+	task, err := svc.Create(ctx, writer, draft)
+	if err != nil {
+		t.Fatalf("create should accept write scope without read: %v", err)
+	}
+	mustDeny := func(op string, err error) {
+		t.Helper()
+		if !isPasuCode(err, domain.CodeForbidden) {
+			t.Fatalf("direct service %s must deny missing scope: %v", op, err)
+		}
+	}
+	replayed, err := svc.ReplayTask(ctx, writer, task, true)
+	if err != nil || replayed.ID != task.ID {
+		t.Fatalf("writer could not replay own create: %+v %v", replayed, err)
+	}
+	_, err = svc.Create(ctx, reader, draft)
+	mustDeny("create", err)
+	_, err = svc.Get(ctx, writer, task.ID)
+	mustDeny("get", err)
+	_, err = svc.List(ctx, writer, pasutasks.TaskQuery{})
+	mustDeny("list", err)
+	_, err = svc.Update(ctx, reader, task.ID, pasutasks.Edit{Version: 1})
+	mustDeny("edit", err)
+	_, err = svc.Assign(ctx, reader, task.ID, 1, &reader.UserID)
+	mustDeny("assign", err)
+	_, err = svc.LinkArtifact(ctx, apiActor("pasu_tasks:read", "pasu_tasks:write"), task.ID, 1, nil)
+	mustDeny("artifact", err)
+	_, err = svc.LinkStage(ctx, reader, task.ID, 1, pasutasks.Stage{})
+	mustDeny("stage", err)
+	_, err = svc.Comments(ctx, writer, task.ID, "", 1)
+	mustDeny("list comments", err)
+	_, err = svc.Comment(ctx, reader, task.ID, "Synthetic comment")
+	mustDeny("comment", err)
+	_, err = svc.Inbox(ctx, writer, "", "", 1)
+	mustDeny("inbox", err)
+	handoff := pasutasks.Handoff{TaskID: task.ID, RecipientID: writer.UserID, RequestKey: "scope-test"}
+	_, _, err = svc.Send(ctx, reader, handoff)
+	mustDeny("send", err)
+	inboxWriter := apiActor("pasu_inbox:write")
+	item, made, err := svc.Send(ctx, inboxWriter, handoff)
+	if err != nil || !made {
+		t.Fatalf("inbox write-only should be able to send a handoff: %t %v", made, err)
+	}
+	if err := svc.CanReplayInbox(ctx, inboxWriter, item, false); err != nil {
+		t.Fatalf("inbox write-only could not replay their send: %v", err)
+	}
+	_, err = svc.Accept(ctx, apiActor("pasu_inbox:read"), item.ID, 1)
+	mustDeny("accept", err)
+	accepted, err := svc.Accept(ctx, inboxWriter, item.ID, 1)
+	if err != nil || accepted.AcceptedAt == nil {
+		t.Fatalf("authorized recipient could not accept: %+v %v", accepted, err)
+	}
+	if err := svc.CanReplayInbox(ctx, inboxWriter, accepted, true); err != nil {
+		t.Fatalf("same recipient couldn't replay accepted receipt: %v", err)
+	}
+}
+
 func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	matter, _ := d.matter("Synthetic first matter", "", nil)
@@ -331,6 +398,17 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 	if _, err := runtimeTasks.LinkStage(context.Background(), p, domain.ID(wrong), 1, ref); !isPasuCode(err, domain.CodeNotFound) {
 		t.Fatalf("cross-matter checkpoint was not refused: %v", err)
 	}
+	stageEventCount := func() int {
+		t.Helper()
+		var count int
+		err := d.app.Pool.QueryRow(`SELECT count(*) FROM core.events
+			WHERE record_id=$1 AND action='pasu_task.updated'`, task).Scan(&count)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	before := stageEventCount()
 	linked, err := runtimeTasks.LinkStage(context.Background(), p, domain.ID(task), 2, ref)
 	if err != nil || linked.Stage == nil || linked.Version != 3 || linked.State != "open" {
 		t.Fatalf("valid checkpoint reference changed task state or was lost: %+v %v", linked, err)
@@ -338,6 +416,39 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 	staff := domain.Principal{UserID: domain.ID(d.staffID), Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}
 	if got, err := runtimeTasks.Get(context.Background(), staff, domain.ID(task)); err != nil || got.Stage != nil {
 		t.Fatalf("task exposed another user's checkpoint: %+v %v", got.Stage, err)
+	}
+	if stageEventCount() != before+1 {
+		t.Fatal("authorized stage attachment did not publish exactly one task update")
+	}
+	replacement := d.upload(d.atty, matter, "other-reference.txt", "text/plain", []byte("Synthetic replacement body"), nil)
+	file2, version2 := str(t, replacement, "id"), str(t, replacement, "current_version_id")
+	d.atty.must(http.StatusOK, "POST", path+"/artifact", map[string]any{"version": 3, "artifact": map[string]any{"file_id": file2, "version_id": version2}})
+	d.atty.must(http.StatusOK, "POST", path+"/artifact", map[string]any{"version": 4, "artifact": nil})
+	artifactHistory, err := d.app.Audit.ForEntity(context.Background(), "pasu_task", domain.ID(task))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"": fileID + ":" + ver, fileID + ":" + ver: file2 + ":" + version2, file2 + ":" + version2: ""}
+	for _, row := range artifactHistory {
+		if v, ok := want[row.OldValue]; ok && row.Field == pasutasks.ArtifactAuditField && row.NewValue == v {
+			delete(want, row.OldValue)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("immutable attachment history could not be reconstructed: %v", want)
+	}
+	historyPath := "/api/v1/audit-log?entity_type=pasu_task&entity_id=" + task
+	allowed := d.admin.must(http.StatusOK, "GET", historyPath, nil).body
+	if !strings.Contains(allowed, ver) || !strings.Contains(allowed, version2) || strings.Contains(allowed, "Synthetic replacement body") {
+		t.Fatalf("authorized audit does not distinguish opaque pins safely: %s", allowed)
+	}
+	nofile := d.token(map[string]any{"name": "Pasu audit without file capability", "scopes": []string{"audit:read", "pasu_tasks:read"}})
+	if denied := nofile.must(http.StatusOK, "GET", historyPath, nil).body; strings.Contains(denied, ver) || strings.Contains(denied, version2) || !strings.Contains(denied, "redacted") {
+		t.Fatalf("audit reader without file access discovered an immutable version: %s", denied)
+	}
+	d.atty.must(http.StatusOK, "POST", "/api/v1/files/"+file2+"/trash", nil)
+	if revoked := d.admin.must(http.StatusOK, "GET", historyPath, nil).body; strings.Contains(revoked, file2) || strings.Contains(revoked, version2) {
+		t.Fatalf("audit history exposed a now-revoked file pin: %s", revoked)
 	}
 }
 

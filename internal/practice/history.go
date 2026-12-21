@@ -321,6 +321,12 @@ func (s *Service) eventContact(ctx context.Context, row domain.Event) (domain.ID
 	}
 }
 
+// SetPasuArtifactAudit connects protected attachment history to the native
+// task and file policy. Without a resolver, opaque references stay redacted.
+func (s *Service) SetPasuArtifactAudit(check func(context.Context, domain.Principal, domain.ID, string) bool) {
+	s.pasuArtifactAudit = check
+}
+
 func (s *Service) historyRow(ctx context.Context, p domain.Principal, row storedAudit) HistoryRow {
 	name := string(row.Entry.ActorID)
 	if user, err := s.db.User(ctx, row.Entry.ActorID); err == nil && user.Name != "" {
@@ -331,6 +337,14 @@ func (s *Service) historyRow(ctx context.Context, p domain.Principal, row stored
 		Source: row.Entry.Source, Entity: row.Entry.Entity, EntityID: row.Entry.EntityID, Field: row.Entry.Field,
 		Old: row.Entry.OldValue, New: row.Entry.NewValue, Kind: kindOf(row.Entry.OldValue, row.Entry.NewValue),
 		Reason: row.Entry.Reason,
+	}
+	if row.Entry.Entity == "pasu_task" && row.Entry.Field == pasutasks.ArtifactAuditField {
+		for _, ref := range []string{out.Old, out.New} {
+			if ref != "" && (s.pasuArtifactAudit == nil || !s.pasuArtifactAudit(ctx, p, row.Entry.EntityID, ref)) {
+				out.Old, out.New, out.Redacted = Redacted, Redacted, true
+				break
+			}
+		}
 	}
 	// Also protect reads of audit rows written by older versions, without
 	// rewriting or deleting anything from the append-only ledger.

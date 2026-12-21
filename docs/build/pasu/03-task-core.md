@@ -34,11 +34,14 @@ both the task and recipient. All 7 write operations also honor the core REST/MCP
 idempotency header. A content-free inbox event is visible only to the named
 recipient in activity or timeline; modules do not receive it. Canonical task
 events contain no task/comment text, file pins or private handoff IDs. The
-append-only audit ledger records actor and changes.
+append-only audit ledger records actor and changes. Attachment history stores
+only opaque old/new file-version references, with current task and exact file
+authorization enforced again when an audit reader tries to retrieve them.
 
 Pasu task/matter scopes preserve existing staff-wide matter access, excluding
 client and accountant-only roles; changes returning an existing task need read
-and write scopes for a bearer. An unchanged edit creates no revision. Inbox
+and write scopes for a bearer; the native service enforces operation scopes
+independently of REST/MCP. An unchanged edit creates no revision. Inbox
 read/accept rules are distinct. Send and
 new accept honor the PASU-02 admission guard, while retained reads, prior
 acceptance receipts and ordinary task writes continue when Inbox is disabled.

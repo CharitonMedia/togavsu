@@ -2,6 +2,7 @@ package pasutasks
 
 import (
 	"context"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -38,7 +39,7 @@ func (s *Service) Comments(ctx context.Context, p domain.Principal, taskID, curs
 }
 
 func (s *Service) Comment(ctx context.Context, p domain.Principal, taskID domain.ID, raw string) (Comment, error) {
-	if err := RequireStaff(p); err != nil {
+	if err := authorize(p, taskWrite); err != nil {
 		return Comment{}, err
 	}
 	taskID, err := idFor("task_id", taskID)
@@ -78,9 +79,50 @@ func (s *Service) Comment(ctx context.Context, p domain.Principal, taskID domain
 	return c, nil
 }
 
+// CanReplayComment checks the original write scope and current task access.
+func (s *Service) CanReplayComment(ctx context.Context, p domain.Principal, taskID domain.ID) error {
+	_, err := s.accessibleTask(ctx, p, taskID, taskWrite)
+	return err
+}
+
+const ArtifactAuditField = "artifact_ref"
+
+func artifactAudit(ref *Artifact) string {
+	if ref == nil {
+		return ""
+	}
+	return string(ref.FileID) + ":" + string(ref.VersionID)
+}
+
+func (s *Service) artifactReadable(ctx context.Context, p domain.Principal, matter *domain.ID, ref Artifact) bool {
+	return s.VerifyArtifact != nil && authorize(p, fileRead) == nil && s.VerifyArtifact(ctx, p, matter, ref) == nil
+}
+
+// CanReadArtifactAudit applies current task and exact file-version access to a
+// historical audit value; it never returns a file identifier or its contents.
+func (s *Service) CanReadArtifactAudit(ctx context.Context, p domain.Principal, taskID domain.ID, raw string) bool {
+	t, err := s.accessibleTask(ctx, p, taskID, taskRead, fileRead)
+	if err != nil {
+		return false
+	}
+	file, version, found := strings.Cut(raw, ":")
+	if !found {
+		return false
+	}
+	f, err := idFor("file_id", domain.ID(file))
+	if err != nil {
+		return false
+	}
+	v, err := idFor("version_id", domain.ID(version))
+	return err == nil && s.artifactReadable(ctx, p, t.MatterID, Artifact{FileID: f, VersionID: v})
+}
+
 // LinkArtifact accepts one immutable file version, never bytes or a host path.
 // Passing nil clears the link, without modifying the file or its version.
 func (s *Service) LinkArtifact(ctx context.Context, p domain.Principal, id domain.ID, version int64, ref *Artifact) (Task, error) {
+	if err := authorize(p, taskRead, taskWrite, fileRead); err != nil {
+		return Task{}, err
+	}
 	return s.lockedChange(ctx, p, id, version, func(ctx context.Context, t *Task) error {
 		var fileID, versionID *domain.ID
 		if ref != nil {
@@ -95,9 +137,11 @@ func (s *Service) LinkArtifact(ctx context.Context, p domain.Principal, id domai
 			if err != nil {
 				return err
 			}
-			if err := s.VerifyArtifact(ctx, p, t.MatterID, Artifact{FileID: f, VersionID: v}); err != nil {
+			normalized := Artifact{FileID: f, VersionID: v}
+			if err := s.VerifyArtifact(ctx, p, t.MatterID, normalized); err != nil {
 				return err
 			}
+			ref = &normalized
 			fileID, versionID = &f, &v
 		}
 		_, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_tasks SET artifact_file_id=$1,artifact_version_id=$2,
@@ -105,7 +149,7 @@ func (s *Service) LinkArtifact(ctx context.Context, p domain.Principal, id domai
 		if err != nil {
 			return err
 		}
-		if err := s.record(ctx, p, "pasu_task", t.ID, "artifact_linked", flag(t.Artifact != nil), flag(ref != nil)); err != nil {
+		if err := s.record(ctx, p, "pasu_task", t.ID, ArtifactAuditField, artifactAudit(t.Artifact), artifactAudit(ref)); err != nil {
 			return err
 		}
 		return s.taskEvent(ctx, p, *t, "pasu_task.updated", "Pasu task updated")
@@ -148,6 +192,9 @@ func (s *Service) LinkStage(ctx context.Context, p domain.Principal, id domain.I
 		if err != nil {
 			return err
 		}
-		return s.record(ctx, p, "pasu_task", t.ID, "stage_linked", flag(t.Stage != nil), "true")
+		if err := s.record(ctx, p, "pasu_task", t.ID, "stage_linked", flag(t.Stage != nil), "true"); err != nil {
+			return err
+		}
+		return s.taskEvent(ctx, p, *t, "pasu_task.updated", "Pasu task updated")
 	})
 }
