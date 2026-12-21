@@ -117,6 +117,8 @@ func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
 		{"billed on both routes", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}`, []usage{{7, 3, true}, {5, 2, true}}, false},
 		{"reported zero", `{"choices":[],"usage":{"prompt_tokens":0,"completion_tokens":0}}`, "synthetic-unreadable-provider-response", []usage{{0, 0, true}, {0, 0, false}}, false},
 		{"secondary answers", `{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}`, `{"choices":[{"message":{"content":"{\"category\":\"court_filing\"}"}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}`, []usage{{7, 3, true}, {5, 2, true}}, false},
+		{"out-of-range counter", `{"choices":[],"usage":{"prompt_tokens":2147483648,"completion_tokens":3}}`, "", []usage{{0, 3, false}}, false},
+		{"secondary answers despite overflow", `{"choices":[],"usage":{"prompt_tokens":2147483647,"completion_tokens":3}}`, `{"choices":[{"message":{"content":"{\"category\":\"court_filing\"}"}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}`, []usage{{0, 3, false}, {1, 2, true}}, false},
 		{"HTTP error with billed usage", `{"error":"synthetic-upstream-diagnostic","usage":{"prompt_tokens":6,"completion_tokens":2}}`, "", []usage{{6, 2, true}}, true},
 		{"schema-invalid reply on both routes", `{"choices":[{"message":{"content":[]}}],"usage":{"prompt_tokens":11,"completion_tokens":"invalid"}}`, `{"choices":[{"message":{"content":{}}}],"usage":{"prompt_tokens":4,"completion_tokens":3}}`, []usage{{11, 0, false}, {4, 3, true}}, false},
 	} {
@@ -203,7 +205,7 @@ func TestPGTerminalCategoryTransportFailuresAreAudited(t *testing.T) {
 					state, model := "failed", "synthetic-primary-model"
 					if i == 1 {
 						model = "synthetic-secondary-model"
-						if tc.name == "secondary answers" {
+						if strings.HasPrefix(tc.name, "secondary answers") {
 							state = "succeeded"
 						}
 					}

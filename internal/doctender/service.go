@@ -376,11 +376,20 @@ func (s *Service) logCall(ctx context.Context, task string, resp Response, fallb
 	input, output := resp.PromptTokens, resp.CompletionTokens
 	accounting := CallAccounting{Reported: resp.usageReported}
 	if prior := resp.previousUsage; resp.auditUsage && prior != nil {
-		accounting.Previous = &AttemptUsage{Reported: prior.usageReported, TokensIn: prior.PromptTokens, TokensOut: prior.CompletionTokens,
-			CostCents: prices.costCents(prior.Model, prior.PromptTokens, prior.CompletionTokens)}
-		input += accounting.Previous.TokensIn
-		output += accounting.Previous.TokensOut
-		cost += accounting.Previous.CostCents
+		u := &AttemptUsage{Reported: prior.usageReported, TokensIn: prior.PromptTokens, TokensOut: prior.CompletionTokens}
+		// Preserve the final answer's counters. An earlier counter that
+		// cannot be safely included is unreported, not a measured zero.
+		if u.TokensIn > maxCategoryTokens-input {
+			u.TokensIn, u.Reported = zero, false
+		}
+		if u.TokensOut > maxCategoryTokens-output {
+			u.TokensOut, u.Reported = zero, false
+		}
+		u.CostCents = prices.costCents(prior.Model, u.TokensIn, u.TokensOut)
+		accounting.Previous = u
+		input += u.TokensIn
+		output += u.TokensOut
+		cost += u.CostCents
 	}
 	userID, moduleID := aiLogActor(ctx)
 	write := func(ctx context.Context, q audit.Querier) error {

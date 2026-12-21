@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"strings"
@@ -795,6 +796,9 @@ func (r *Router) do(req *http.Request, out any) error {
 // capture only numeric billing counters, separately from the answer schema.
 const categoryReplyLimit = 1 << 20
 
+// The sealed call log stores token totals as PostgreSQL INTEGER.
+const maxCategoryTokens = math.MaxInt32
+
 type categoryWireKey struct{}
 
 type categoryWireCapture struct {
@@ -830,7 +834,7 @@ func categoryWireUsage(raw []byte) Response {
 			value = envelope.Usage[alternate]
 		}
 		var count *int
-		if json.Unmarshal(value, &count) != nil || count == nil || *count < zero {
+		if json.Unmarshal(value, &count) != nil || count == nil || (*count < zero || *count > maxCategoryTokens) {
 			return nil
 		}
 		return count
