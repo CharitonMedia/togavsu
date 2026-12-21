@@ -622,7 +622,7 @@ func (h *Handler) sendNotification(w http.ResponseWriter, r *http.Request, p dom
 }
 
 func (h *Handler) readAll(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	if _, err := h.Svc.MarkAllRead(r.Context(), p); err != nil {
+	if _, err := h.Svc.markAllRead(r.Context(), p, idKey(r)); err != nil {
 		writeErr(w, err)
 		return
 	}

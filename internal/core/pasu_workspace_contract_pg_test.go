@@ -216,9 +216,36 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	if err := d.app.Pool.QueryRow("SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2", owner, "%"+task+"%").Scan(&taskNoteID); err != nil {
 		t.Fatal(err)
 	}
-	d.admin.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
-	d.admin.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
+	markAll := func(key string) {
+		t.Helper()
+		if got := d.admin.do("POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", key); got.code != http.StatusNoContent {
+			t.Fatalf("keyed bulk read failed: %d %s", got.code, got.body)
+		}
+	}
+	markAll("synthetic-original-notification-snapshot")
 	check(d.admin, false, false)
+	intervening := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "Synthetic notice after bulk acknowledgement", "assignee_id": owner,
+	}).json, "id")
+	replayMCP := mcpCall(d.admin, toolName(t, "POST", "/api/v1/notifications:read-all"),
+		map[string]any{"idempotency_key": "synthetic-original-notification-snapshot"})
+	if replayMCP.json["result"] == nil || strings.Contains(replayMCP.body, `"isError":true`) {
+		t.Fatalf("MCP did not replay the same bulk acknowledgement: %s", replayMCP.body)
+	}
+	markAll("synthetic-original-notification-snapshot")
+	unread := d.admin.must(http.StatusOK, "GET", "/api/v1/notifications?read=false", nil)
+	unreadRows := items(t, unread)
+	if len(unreadRows) != 1 || !strings.Contains(unread.body, intervening) {
+		t.Fatal("retry of older acknowledgement read a newly arrived notice")
+	}
+	interveningNotice := str(t, unreadRows[0], "id")
+	if eventCount(d.admin, interveningNotice, domain.PasuNoticeReadEvent) != 0 {
+		t.Fatal("retry emitted a new acknowledgement")
+	}
+	markAll("synthetic-fresh-notification-snapshot")
+	if eventCount(d.admin, interveningNotice, domain.PasuNoticeReadEvent) != 1 {
+		t.Fatal("new acknowledgement did not accept the current unread snapshot")
+	}
 	for _, id := range []string{noteID, taskNoteID} {
 		if eventCount(d.admin, id, domain.PasuNoticeReadEvent) != 1 || eventCount(d.staff, id, domain.PasuNoticeReadEvent) != 0 {
 			t.Fatal("single or bulk acknowledgement emitted the wrong number of visible private read events")
@@ -265,6 +292,18 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 	if eventCount(d.admin, noteID, domain.PasuNoticeCreatedEvent) != 0 {
 		t.Fatal("a deleted notice's active creation event still bypassed current ownership")
 	}
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": false})
+	for _, n := range items(t, d.admin.must(http.StatusOK, "GET", "/api/v1/notifications", nil)) {
+		if n["kind"] == domain.PasuTaskNoticeKind {
+			t.Fatal("feature-off still listed a retained Pasu notice")
+		}
+	}
+	if canSeeDeletion(inboxEventReader) || eventCount(d.admin, interveningNotice, domain.PasuNoticeReadEvent) != 0 {
+		t.Fatal("feature-off did not isolate retained Pasu lifecycle events")
+	}
+	d.admin.must(http.StatusForbidden, "GET", "/pasu?view=inbox", nil)
+	d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+task, nil)
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": true})
 	peer := d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
 		"title": "Synthetic revoked role notice", "assignee_id": d.attyID,
 	})

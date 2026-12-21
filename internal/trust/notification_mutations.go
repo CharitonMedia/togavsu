@@ -76,49 +76,65 @@ func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.
 // MarkAllRead acknowledges currently visible Pasu notices and preserves the
 // legacy behavior for other notification kinds. Each actual Pasu transition
 // is audited and appended once, atomically with the bulk write.
-func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (count int, err error) {
+func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (int, error) {
+	return s.markAllRead(ctx, who, "")
+}
+
+// Marking all read with a transport key acknowledges the original snapshot once;
+// a retry must not mark a handoff that arrived after that snapshot.
+func (s *Service) markAllRead(ctx context.Context, who domain.Principal, key string) (count int, err error) {
 	if who.UserID.IsZero() {
 		return 0, domain.Unauthenticated("sign in is required")
 	}
+	if len(key) > domain.IdempotencyKeyMaxChars {
+		return 0, domain.Invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters")
+	}
 	_, err = s.tx(ctx, func(ctx context.Context) error {
-		pasuIDs := []domain.ID{}
-		if s.PasuNoticesVisible != nil {
-			unread := false
-			visible, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread, pasuOnly: true})
-			if err != nil {
-				return err
-			}
-			for _, n := range visible {
-				pasuIDs = append(pasuIDs, n.ID)
-			}
-		}
-		ids, err := json.Marshal(pasuIDs)
-		if err != nil {
-			return err
-		}
-		type changed struct {
-			id   domain.ID
-			kind string
-		}
-		rows, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (changed, error) {
-			var c changed
-			err := row.Scan(&c.id, &c.kind)
-			return c, err
-		}, `UPDATE notifications SET read_at = $1, updated_at = $1
-			WHERE user_id = $2 AND read_at = 0 AND (kind <> $3 OR id::text IN (SELECT jsonb_array_elements_text($4::jsonb)))
-			RETURNING id, kind`, micro(s.now()), who.UserID, domain.PasuTaskNoticeKind, string(ids))
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			if row.kind == domain.PasuTaskNoticeKind {
-				if err := s.recordPasuNotificationChange(ctx, who, row.id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
-					return err
-				}
-			}
-		}
-		count = len(rows)
-		return nil
+		var err error
+		count, _, err = idem(ctx, s, who, "notifications.read_all", key, struct{}{}, func() (int, error) {
+			return s.markVisibleNotificationsRead(ctx, who)
+		})
+		return err
 	})
 	return count, err
+}
+
+func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.Principal) (int, error) {
+	pasuIDs := []domain.ID{}
+	if s.PasuNoticesVisible != nil {
+		unread := false
+		visible, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread, pasuOnly: true})
+		if err != nil {
+			return 0, err
+		}
+		for _, n := range visible {
+			pasuIDs = append(pasuIDs, n.ID)
+		}
+	}
+	ids, err := json.Marshal(pasuIDs)
+	if err != nil {
+		return 0, err
+	}
+	type changed struct {
+		id   domain.ID
+		kind string
+	}
+	rows, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (changed, error) {
+		var c changed
+		err := row.Scan(&c.id, &c.kind)
+		return c, err
+	}, `UPDATE notifications SET read_at = $1, updated_at = $1
+			WHERE user_id = $2 AND read_at = 0 AND (kind <> $3 OR id::text IN (SELECT jsonb_array_elements_text($4::jsonb)))
+			RETURNING id, kind`, micro(s.now()), who.UserID, domain.PasuTaskNoticeKind, string(ids))
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range rows {
+		if row.kind == domain.PasuTaskNoticeKind {
+			if err := s.recordPasuNotificationChange(ctx, who, row.id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return len(rows), nil
 }

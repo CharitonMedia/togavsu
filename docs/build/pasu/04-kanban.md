@@ -51,6 +51,7 @@ modules do not receive those events. Notification listing performs current
 authorization in keyset batches; a single record is read by ID and recipient.
 Native task creation uses the shared
 idempotency store; repeat submissions do not create another task or notice.
+A keyed bulk notice acknowledgement cannot acknowledge later arrivals on replay.
 
 The layout engine keeps independent working setups, named presets, user and role
 defaults, panel order/dimensions, bounded presentation filters, and column names
@@ -76,3 +77,20 @@ its pointer hits above fixed navigation, and both narrow desktop layouts verify
 usable select/button bounds, keyboard focus and no extra state change. A phone
 Inbox case verifies actual wrapping and reachable controls for a long handoff. No product checks were run on a user's machine. Exact hosted
 execution and independent review are required before readiness.
+
+## Privacy-preserving rollback
+
+1. Turn off the Kanban/Inbox setting on the guarded build. Retain canonical
+   tasks, notices, and event history. Test that the workspace is disabled and
+   Pasu notices/events are absent from account history and module deliveries
+   while ordinary authorized task reads still work.
+2. **Do not revert this whole change or boot an older binary after use.**
+   Historical notices contain private links and the old event consumer does not
+   recognize the new recipient-only record classes. Keep the trust notice
+   scope checks, practice feed checks and module exclusions in any rollback
+   build. A forward fix or a UI-only rollback can preserve them.
+3. Before approving any previous binary, verify on an isolated copy that no
+   native Pasu notice or private lifecycle event exists and that its consumers
+   cannot expose retained data. If any are present, the guarded rollback
+   build is mandatory; do not delete notice, task or audit records to pass the
+   prerequisite. Stage 04 performs no production revert or cleanup.
