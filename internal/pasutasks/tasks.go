@@ -1,0 +1,411 @@
+package pasutasks
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/CharitonMedia/togavsu/internal/access"
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+type Service struct {
+	Pool           *sql.DB
+	Audit          *audit.Service
+	Access         access.Gate
+	Now            func() time.Time
+	RequireInbox   func(context.Context) error
+	VerifyArtifact VerifyArtifact
+	VerifyStage    VerifyStage
+}
+
+const (
+	taskColumns = `id,matter_id,assignee_id,created_by,created_at,updated_at,version,title,description,state,lane,priority,
+		COALESCE(to_char(due_on,'YYYY-MM-DD'),''),source,artifact_file_id,artifact_version_id,run_id,stage_id,checkpoint_id`
+	taskConflict = "task changed; read the current version and retry"
+	defaultPage  = 50
+	maxPage      = 10000
+	maxTitle     = 250
+	maxText      = 16000
+	maxLane      = 80
+	maxKey       = 100
+)
+
+func (s *Service) q(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.Pool) }
+
+func humanStaff(p domain.Principal) bool {
+	return (p.Source == domain.SourceUI || p.Source == domain.SourceAPIToken) &&
+		p.ModuleID == "" && !p.UserID.IsZero() && staffRoles(p.Roles)
+}
+
+func staffRoles(roles []domain.Role) bool {
+	for _, role := range roles {
+		if role == domain.RoleAdmin || role == domain.RoleAttorney || role == domain.RoleStaff {
+			return true
+		}
+	}
+	return false
+}
+
+func requireStaff(p domain.Principal) error {
+	if !humanStaff(p) {
+		return domain.Forbidden("Pasu tasks require an authorized staff user")
+	}
+	return nil
+}
+
+func idFor(field string, raw domain.ID) (domain.ID, error) {
+	id, err := domain.ParseID(string(raw))
+	if err != nil {
+		return "", domain.Invalid(field, "expected a UUIDv7")
+	}
+	return id, nil
+}
+
+func idOptional(field string, raw *domain.ID) (*domain.ID, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	id, err := idFor(field, *raw)
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+func exactID(id *domain.ID) domain.ID {
+	if id == nil {
+		return ""
+	}
+	return *id
+}
+
+func (s *Service) allowMatter(ctx context.Context, p domain.Principal, id *domain.ID) error {
+	if id == nil {
+		return nil
+	}
+	return s.Access.VisibleMatter(ctx, p, *id)
+}
+
+func (s *Service) activeStaff(ctx context.Context, field string, id domain.ID) error {
+	var raw string
+	if err := s.q(ctx).QueryRowContext(ctx, `SELECT roles FROM users WHERE id=$1 AND active=1 FOR SHARE`, id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Invalid(field, "select an active staff user")
+		}
+		return err
+	}
+	roles, err := domain.ParseRoles(raw)
+	if err != nil {
+		return err
+	}
+	if !staffRoles(roles) {
+		return domain.Invalid(field, "select an active staff user")
+	}
+	return nil
+}
+
+func loadTask(row audit.RowScanner) (Task, error) {
+	var t Task
+	var created, updated int64
+	var file, ver, run, stage, checkpoint *domain.ID
+	err := row.Scan(&t.ID, &t.MatterID, &t.AssigneeID, &t.CreatedBy, &created, &updated, &t.Version,
+		&t.Title, &t.Description, &t.State, &t.Lane, &t.Priority, &t.DueOn, &t.Source, &file, &ver, &run, &stage, &checkpoint)
+	if err != nil {
+		return Task{}, err
+	}
+	t.CreatedAt, t.UpdatedAt = formatTime(created), formatTime(updated)
+	if file != nil && ver != nil {
+		t.Artifact = &Artifact{FileID: *file, VersionID: *ver}
+	}
+	if run != nil && stage != nil && checkpoint != nil {
+		t.Stage = &Stage{RunID: *run, StageID: *stage, CheckpointID: *checkpoint}
+	}
+	return t, nil
+}
+
+func formatTime(us int64) string { return domain.FormatUTC(time.UnixMicro(us)) }
+
+func (s *Service) task(ctx context.Context, id domain.ID, lock bool) (Task, error) {
+	query := `SELECT ` + taskColumns + ` FROM pasu_tasks WHERE id=$1`
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	t, err := loadTask(s.q(ctx).QueryRowContext(ctx, query, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Task{}, domain.NotFound("task")
+	}
+	return t, err
+}
+
+// Public results never disclose inaccessible file or runtime references. The
+// task itself remains readable to staff on its normal matter or office scope.
+func (s *Service) project(ctx context.Context, p domain.Principal, t Task) Task {
+	if t.Artifact != nil && (s.VerifyArtifact == nil || s.VerifyArtifact(ctx, p, t.MatterID, *t.Artifact) != nil) {
+		t.Artifact = nil
+	}
+	if t.Stage != nil && (s.VerifyStage == nil || s.VerifyStage(ctx, p, t.MatterID, *t.Stage) != nil) {
+		t.Stage = nil
+	}
+	return t
+}
+
+func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Task, error) {
+	if err := requireStaff(p); err != nil {
+		return Task{}, err
+	}
+	id, err := idFor("task_id", id)
+	if err != nil {
+		return Task{}, domain.NotFound("task")
+	}
+	t, err := s.task(ctx, id, false)
+	if err != nil {
+		return Task{}, err
+	}
+	if err := s.allowMatter(ctx, p, t.MatterID); err != nil {
+		return Task{}, err
+	}
+	return s.project(ctx, p, t), nil
+}
+
+func bounds(raw int, cursor domain.ID) (int, domain.ID, error) {
+	if raw < 0 || raw > maxPage {
+		return 0, "", domain.Invalid("limit", "choose a limit from 1 to 10000")
+	}
+	if raw == 0 {
+		raw = defaultPage
+	}
+	if cursor == "" {
+		return raw, "", nil
+	}
+	id, err := idFor("cursor", cursor)
+	return raw, id, err
+}
+
+func paged[T any](rows []T, limit int, id func(T) domain.ID) Page[T] {
+	if rows == nil {
+		rows = []T{}
+	}
+	var next *domain.ID
+	if len(rows) > limit {
+		rows = rows[:limit]
+		n := id(rows[limit-1])
+		next = &n
+	}
+	return Page[T]{Data: rows, Page: PageInfo{Limit: limit, NextCursor: next}}
+}
+
+func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Page[Task], error) {
+	if err := requireStaff(p); err != nil {
+		return Page[Task]{}, err
+	}
+	limit, cursor, err := bounds(f.Limit, f.Cursor)
+	if err != nil {
+		return Page[Task]{}, err
+	}
+	matter, err := idOptional("matter_id", f.Matter)
+	if err != nil {
+		return Page[Task]{}, err
+	}
+	if err := s.allowMatter(ctx, p, matter); err != nil {
+		return Page[Task]{}, err
+	}
+	// Staff have firm-wide matter access. Only the presentation filter changes;
+	// the returned rows and identifiers are always canonical tasks.
+	rows, err := audit.QueryRows(ctx, s.q(ctx), loadTask, `SELECT `+taskColumns+` FROM pasu_tasks
+		WHERE ($1='' OR id<$1) AND ($2='' OR matter_id=$2) AND (NOT $3 OR assignee_id=$4)
+		ORDER BY id DESC LIMIT $5`, cursor, exactID(matter), f.Mine, p.UserID, limit+1)
+	if err != nil {
+		return Page[Task]{}, err
+	}
+	out := paged(rows, limit, func(t Task) domain.ID { return t.ID })
+	for i := range out.Data {
+		out.Data[i] = s.project(ctx, p, out.Data[i])
+	}
+	return out, nil
+}
+
+func clean(s string, max int) (string, bool) {
+	v := strings.TrimSpace(s)
+	return v, utf8.ValidString(v) && utf8.RuneCountInString(v) <= max && !strings.ContainsRune(v, '\x00')
+}
+
+func choice(s string, permitted ...string) bool {
+	for _, option := range permitted {
+		if option == s {
+			return true
+		}
+	}
+	return false
+}
+
+func checkTask(t *Task) error {
+	var ok bool
+	if t.Title, ok = clean(t.Title, maxTitle); !ok || t.Title == "" {
+		return domain.Invalid("title", "enter a title up to 250 characters")
+	}
+	if t.Description, ok = clean(t.Description, maxText); !ok {
+		return domain.Invalid("description", "enter a description up to 16000 characters")
+	}
+	if t.Lane, ok = clean(t.Lane, maxLane); !ok || t.Lane == "" {
+		return domain.Invalid("lane", "enter a lane up to 80 characters")
+	}
+	if !choice(t.State, "open", "done", "waived") {
+		return domain.Invalid("state", "choose open, done or waived")
+	}
+	if !choice(t.Priority, "low", "normal", "high", "urgent") {
+		return domain.Invalid("priority", "choose low, normal, high or urgent")
+	}
+	if t.DueOn != "" {
+		due, err := time.Parse(time.DateOnly, t.DueOn)
+		if err != nil || due.Format(time.DateOnly) != t.DueOn || due.Year() < 1 {
+			return domain.Invalid("due_on", "enter a date as YYYY-MM-DD or leave it empty")
+		}
+	}
+	return nil
+}
+
+func (s *Service) record(ctx context.Context, p domain.Principal, entity string, id domain.ID, field, old, new string) error {
+	_, err := s.Audit.Record(ctx, p, audit.Change{Entity: entity, EntityID: id, Field: field, Old: old, New: new})
+	return err
+}
+
+func (s *Service) Create(ctx context.Context, p domain.Principal, d Draft) (Task, error) {
+	if err := requireStaff(p); err != nil {
+		return Task{}, err
+	}
+	matter, err := idOptional("matter_id", d.MatterID)
+	if err != nil {
+		return Task{}, err
+	}
+	assignee, err := idOptional("assignee_id", d.AssigneeID)
+	if err != nil {
+		return Task{}, err
+	}
+	t := Task{MatterID: matter, AssigneeID: assignee, CreatedBy: p.UserID, Title: d.Title, Description: d.Description,
+		Lane: d.Lane, Priority: d.Priority, DueOn: d.DueOn, State: "open", Source: "manual"}
+	if t.Lane == "" {
+		t.Lane = "todo"
+	}
+	if t.Priority == "" {
+		t.Priority = "normal"
+	}
+	if err := checkTask(&t); err != nil {
+		return Task{}, err
+	}
+	id, err := domain.NewID()
+	if err != nil {
+		return Task{}, err
+	}
+	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		if err := s.allowMatter(ctx, p, matter); err != nil {
+			return err
+		}
+		if assignee != nil {
+			if err := s.activeStaff(ctx, "assignee_id", *assignee); err != nil {
+				return err
+			}
+		}
+		at := s.Now().UnixMicro()
+		out, err := loadTask(s.q(ctx).QueryRowContext(ctx, `INSERT INTO pasu_tasks
+			(id,matter_id,assignee_id,created_by,created_at,updated_at,title,description,lane,priority,due_on)
+			VALUES ($1,$2,$3,$4,$5,$5,$6,$7,$8,$9,NULLIF($10,'')::date) RETURNING `+taskColumns,
+			id, matter, assignee, p.UserID, at, t.Title, t.Description, t.Lane, t.Priority, t.DueOn))
+		if err != nil {
+			return err
+		}
+		t = out
+		return s.record(ctx, p, "pasu_task", id, "created", "", "true")
+	})
+	return t, err
+}
+
+func applyText(dst *string, value *string) {
+	if value != nil {
+		*dst = *value
+	}
+}
+
+func (s *Service) lockedChange(ctx context.Context, p domain.Principal, rawID domain.ID, version int64, change func(context.Context, *Task) error) (Task, error) {
+	if err := requireStaff(p); err != nil {
+		return Task{}, err
+	}
+	id, err := idFor("task_id", rawID)
+	if err != nil {
+		return Task{}, domain.NotFound("task")
+	}
+	if version < 1 {
+		return Task{}, domain.Invalid("version", "provide the task's current version")
+	}
+	var out Task
+	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		t, err := s.task(ctx, id, true)
+		if err != nil {
+			return err
+		}
+		if err := s.allowMatter(ctx, p, t.MatterID); err != nil {
+			return err
+		}
+		if t.Version != version {
+			return domain.Conflict(taskConflict)
+		}
+		if err := change(ctx, &t); err != nil {
+			return err
+		}
+		out, err = s.task(ctx, id, false)
+		return err
+	})
+	if err != nil {
+		return Task{}, err
+	}
+	return s.project(ctx, p, out), nil
+}
+
+func (s *Service) Update(ctx context.Context, p domain.Principal, id domain.ID, e Edit) (Task, error) {
+	return s.lockedChange(ctx, p, id, e.Version, func(ctx context.Context, t *Task) error {
+		old := t.State
+		applyText(&t.Title, e.Title)
+		applyText(&t.Description, e.Description)
+		applyText(&t.State, e.State)
+		applyText(&t.Lane, e.Lane)
+		applyText(&t.Priority, e.Priority)
+		applyText(&t.DueOn, e.DueOn)
+		if err := checkTask(t); err != nil {
+			return err
+		}
+		_, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_tasks SET title=$1,description=$2,state=$3,lane=$4,priority=$5,
+			due_on=NULLIF($6,'')::date,updated_at=$7,version=version+1 WHERE id=$8`,
+			t.Title, t.Description, t.State, t.Lane, t.Priority, t.DueOn, s.Now().UnixMicro(), t.ID)
+		if err != nil {
+			return err
+		}
+		// Audit only the state pair; never place task text in the generic ledger.
+		return s.record(ctx, p, "pasu_task", t.ID, "updated", old, t.State)
+	})
+}
+
+func (s *Service) assign(ctx context.Context, p domain.Principal, t Task, assignee *domain.ID) error {
+	if assignee != nil {
+		if err := s.activeStaff(ctx, "assignee_id", *assignee); err != nil {
+			return err
+		}
+	}
+	_, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_tasks SET assignee_id=$1,version=version+1,updated_at=$2 WHERE id=$3`,
+		assignee, s.Now().UnixMicro(), t.ID)
+	if err != nil {
+		return err
+	}
+	return s.record(ctx, p, "pasu_task", t.ID, "assignment", string(exactID(t.AssigneeID)), string(exactID(assignee)))
+}
+
+func (s *Service) Assign(ctx context.Context, p domain.Principal, id domain.ID, v int64, raw *domain.ID) (Task, error) {
+	assignee, err := idOptional("assignee_id", raw)
+	if err != nil {
+		return Task{}, err
+	}
+	return s.lockedChange(ctx, p, id, v, func(ctx context.Context, t *Task) error { return s.assign(ctx, p, *t, assignee) })
+}

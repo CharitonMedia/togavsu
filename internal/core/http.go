@@ -71,6 +71,7 @@ func (a *App) routes() {
 	a.systemRoutes(m)
 	a.moduleMailRoutes(m)
 	a.eventRoutes(m)
+	a.pasuTaskRoutes(m)
 	a.fileShareRoutes(m)
 	a.aiProviderRoutes(m)
 	a.emailChangeRoutes(m)

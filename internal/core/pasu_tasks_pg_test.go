@@ -1,0 +1,268 @@
+package core
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
+	"github.com/CharitonMedia/togavsu/internal/pasutasks"
+)
+
+const (
+	pasuTaskPath  = "/api/v1/pasu/tasks"
+	pasuInboxPath = "/api/v1/pasu/inbox"
+)
+
+func TestPGPasuTaskViewsAndMCP(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	matter, _ := d.matter("Synthetic Pasu matter", "", nil)
+	create := d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+		"title": "Synthetic matter task", "matter_id": matter, "assignee_id": d.staffID,
+		"lane": "triage", "priority": "high", "due_on": "2027-01-01",
+	})
+	task := str(t, create.json, "id")
+	path := pasuTaskPath + "/" + task
+	office := d.atty.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic office task"})
+	officeID := str(t, office.json, "id")
+	if office.json["matter_id"] != nil || num(t, create.json, "version") != 1 {
+		t.Fatalf("new task contract: matter=%v office=%v", create.json, office.json)
+	}
+	for _, filter := range []string{"?scope=firm", "?scope=mine", "?matter_id=" + matter} {
+		rows := items(t, d.staff.must(http.StatusOK, "GET", pasuTaskPath+filter, nil))
+		if !ids(rows)[task] {
+			t.Fatalf("same canonical task not found via %s", filter)
+		}
+		if filter != "?scope=firm" && ids(rows)[officeID] {
+			t.Fatalf("office task outside filter %s", filter)
+		}
+	}
+	call := mcpCall(d.staff, toolName(t, "GET", pasuTaskPath+"/{task_id}"), map[string]any{"path": map[string]any{"task_id": task}})
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, task) {
+		t.Fatalf("MCP read did not find the same task: %s", call.body)
+	}
+	call = mcpCall(d.staff, toolName(t, "GET", pasuTaskPath), map[string]any{"query": map[string]any{"scope": "mine"}})
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, task) || strings.Contains(call.body, officeID) {
+		t.Fatalf("MCP role query did not apply the same my-task filter: %s", call.body)
+	}
+	d.acct.must(http.StatusForbidden, "GET", path, nil)
+	bearer := d.token(map[string]any{"name": "Pasu read-only", "scopes": []string{"pasu_tasks:read"}})
+	bearer.must(http.StatusOK, "GET", path, nil)
+	bearer.must(http.StatusForbidden, "PATCH", path, map[string]any{"version": 1, "state": "done"})
+
+	comment := d.atty.must(http.StatusCreated, "POST", path+"/comments", map[string]any{"body": "Synthetic internal comment"})
+	if rows := items(t, d.staff.must(http.StatusOK, "GET", path+"/comments", nil)); len(rows) != 1 || rows[0]["id"] != comment.json["id"] || rows[0]["task_id"] != task {
+		t.Fatalf("wrong comments: %v", rows)
+	}
+	call = mcpCall(d.staff, toolName(t, "PATCH", pasuTaskPath+"/{task_id}"), map[string]any{
+		"path": map[string]any{"task_id": task}, "body": map[string]any{"version": 1, "state": "done"},
+	})
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, "done") {
+		t.Fatalf("MCP update failed: %s", call.body)
+	}
+	d.staff.must(http.StatusConflict, "PATCH", path, map[string]any{"version": 1, "title": "Must not persist"})
+	back := d.admin.must(http.StatusOK, "GET", path, nil)
+	if back.json["state"] != "done" || back.json["title"] != create.json["title"] || num(t, back.json, "version") != 2 {
+		t.Fatalf("stale update overwrote canonical state: %v", back.json)
+	}
+	assigned := d.admin.must(http.StatusOK, "POST", path+"/assignment", map[string]any{"version": 2, "assignee_id": d.attyID})
+	if assigned.json["assignee_id"] != d.attyID || num(t, assigned.json, "version") != 3 {
+		t.Fatalf("direct assignment did not update the same task: %v", assigned.json)
+	}
+	// Arbitrary working Markdown and bare IDs are not inputs to the task API.
+	d.staff.must(http.StatusBadRequest, "PATCH", path, map[string]any{"version": 3, "run_id": task, "markdown": "state: open"})
+	d.restart()
+	if got := d.staff.must(http.StatusOK, "GET", path, nil); got.json["state"] != "done" || got.json["assignee_id"] != d.attyID {
+		t.Fatalf("task did not survive restart: %v", got.json)
+	}
+}
+
+func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic handoff"}).json, "id")
+	path := pasuTaskPath + "/" + task
+	body := map[string]any{"task_id": task, "recipient_id": d.staffID, "request_key": "synthetic-1"}
+	item := d.atty.must(http.StatusCreated, "POST", pasuInboxPath, body)
+	id := str(t, item.json, "id")
+	accept := pasuInboxPath + "/" + id + "/accept"
+	if got := d.atty.must(http.StatusOK, "POST", pasuInboxPath, body); got.json["id"] != id {
+		t.Fatalf("send replay created a duplicate: %s", got.body)
+	}
+	d.atty.must(http.StatusConflict, "POST", pasuInboxPath, map[string]any{"task_id": task, "recipient_id": d.attyID, "request_key": "synthetic-1"})
+	d.atty.must(http.StatusNotFound, "GET", pasuInboxPath+"?recipient_id="+d.staffID, nil)
+	if got := items(t, d.atty.must(http.StatusOK, "GET", pasuInboxPath, nil)); len(got) != 0 {
+		t.Fatalf("sender could read the recipient's private inbox: %v", got)
+	}
+	if got := items(t, d.admin.must(http.StatusOK, "GET", pasuInboxPath+"?recipient_id="+d.staffID, nil)); len(got) != 1 || got[0]["id"] != id {
+		t.Fatalf("admin inspection did not return the correct inbox: %v", got)
+	}
+	d.admin.must(http.StatusNotFound, "POST", accept, map[string]any{"version": 1})
+	d.staff.must(http.StatusConflict, "POST", accept, map[string]any{"version": 99})
+	otherItem := d.admin.must(http.StatusCreated, "POST", pasuInboxPath, map[string]any{
+		"task_id": task, "recipient_id": d.attyID, "request_key": "competing-assignment",
+	})
+	secondAccept := pasuInboxPath + "/" + str(t, otherItem.json, "id") + "/accept"
+
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+string(pasu.KanbanInbox), map[string]any{"value": false})
+	d.staff.must(http.StatusForbidden, "POST", accept, map[string]any{"version": 1})
+	d.atty.must(http.StatusForbidden, "POST", pasuInboxPath, map[string]any{"task_id": task, "recipient_id": d.staffID, "request_key": "synthetic-off"})
+	if got := items(t, d.staff.must(http.StatusOK, "GET", pasuInboxPath, nil)); len(got) != 1 || got[0]["accepted_at"] != nil {
+		t.Fatalf("disable changed retained inbox items: %v", got)
+	}
+	d.staff.must(http.StatusOK, "GET", path, nil)
+	d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Conventional task while inbox is off"})
+	d.admin.must(http.StatusOK, "POST", "/api/v1/settings/"+string(pasu.KanbanInbox)+"/reset", nil)
+
+	var results [2]resp
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Go(func() { results[i] = d.staff.do("POST", accept, map[string]any{"version": 1}) })
+	}
+	wg.Wait()
+	for _, got := range results {
+		if got.code != http.StatusOK || got.json["id"] != id || num(t, got.json, "accepted_task_version") != 2 {
+			t.Fatalf("concurrent accept was not a single durable replay: %d %s", got.code, got.body)
+		}
+	}
+	d.atty.must(http.StatusConflict, "POST", secondAccept, map[string]any{"version": 1})
+	v := d.staff.must(http.StatusOK, "GET", path, nil)
+	if num(t, v.json, "version") != 2 || v.json["state"] != "open" || v.json["assignee_id"] != d.staffID {
+		t.Fatalf("accept did not assign exactly once while keeping task open: %v", v.json)
+	}
+	d.admin.must(http.StatusOK, "POST", path+"/assignment", map[string]any{"version": 2, "assignee_id": d.attyID})
+	call := mcpCall(d.staff, toolName(t, "POST", pasuInboxPath+"/{inbox_id}/accept"), map[string]any{
+		"path": map[string]any{"inbox_id": id}, "body": map[string]any{"version": 1},
+	})
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, id) {
+		t.Fatalf("MCP replay failed: %s", call.body)
+	}
+	v = d.staff.must(http.StatusOK, "GET", path, nil)
+	if num(t, v.json, "version") != 3 || v.json["assignee_id"] != d.attyID {
+		t.Fatalf("replay reverted a later assignment: %v", v.json)
+	}
+	auditRows, err := d.app.Audit.ForEntity(context.Background(), "pasu_inbox", domain.ID(id))
+	if err != nil || len(auditRows) != 2 {
+		t.Fatalf("wanted send and accept audit rows, got %v (%v)", auditRows, err)
+	}
+	accepted := 0
+	for _, row := range auditRows {
+		if row.Field == "accepted" && row.ActorID == domain.ID(d.staffID) {
+			accepted++
+		}
+	}
+	if accepted != 1 {
+		t.Fatalf("missing recipient attribution: %v", auditRows)
+	}
+}
+
+func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	matter, _ := d.matter("Synthetic first matter", "", nil)
+	other, _ := d.matter("Synthetic second matter", "", nil)
+	file := d.upload(d.atty, matter, "reference.txt", "text/plain", []byte("synthetic reference"), nil)
+	fileID, ver := str(t, file, "id"), str(t, file, "current_version_id")
+	task := str(t, d.atty.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic artifact task", "matter_id": matter}).json, "id")
+	wrong := str(t, d.atty.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic wrong matter", "matter_id": other}).json, "id")
+	path := pasuTaskPath + "/" + task
+	body := map[string]any{"version": 1, "artifact": map[string]any{"file_id": fileID, "version_id": ver}}
+	d.atty.must(http.StatusNotFound, "POST", pasuTaskPath+"/"+wrong+"/artifact", body)
+	d.atty.must(http.StatusOK, "POST", path+"/artifact", body)
+	if got := d.staff.must(http.StatusOK, "GET", path, nil); !strings.Contains(got.body, ver) {
+		t.Fatalf("staff could not read originally accessible pin: %s", got.body)
+	}
+	d.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+fileID, map[string]any{"attorney_only": true})
+	d.staff.must(http.StatusNotFound, "POST", path+"/artifact", map[string]any{"version": 2, "artifact": body["artifact"]})
+	if got := d.atty.must(http.StatusOK, "GET", path, nil); !strings.Contains(got.body, ver) {
+		t.Fatalf("missing immutable version pin: %s", got.body)
+	}
+	if got := d.staff.must(http.StatusOK, "GET", path, nil); strings.Contains(got.body, ver) || strings.Contains(got.body, fileID) {
+		t.Fatalf("task exposed a forbidden artifact: %s", got.body)
+	}
+	token := d.token(map[string]any{"name": "synthetic-task-only", "scopes": []string{"pasu_tasks:read"}})
+	if got := token.must(http.StatusOK, "GET", path, nil); strings.Contains(got.body, ver) {
+		t.Fatal("task bearer without file scope discovered the version")
+	}
+	p := domain.Principal{UserID: domain.ID(d.attyID), Roles: []domain.Role{domain.RoleAttorney}, Source: domain.SourceUI}
+	ref := pasutasks.Stage{RunID: domain.ID(task), StageID: domain.ID(task), CheckpointID: domain.ID(task)}
+	if _, err := d.app.PasuTasks.LinkStage(context.Background(), p, domain.ID(task), 2, ref); !isPasuCode(err, domain.CodeForbidden) {
+		t.Fatalf("unbound runtime should fail closed: %v", err)
+	}
+	// Synthetic test adapter only. It models an exact matter/run grant and proves
+	// the task service calls authorization on both link and read. PASU-07 owns
+	// the real stage resolver and does not accept arbitrary client input.
+	runtimeTasks := *d.app.PasuTasks
+	runtimeTasks.VerifyStage = func(_ context.Context, who domain.Principal, m *domain.ID, got pasutasks.Stage) error {
+		if who.UserID != p.UserID || m == nil || string(*m) != matter || got != ref {
+			return domain.NotFound("stage checkpoint")
+		}
+		return nil
+	}
+	if _, err := runtimeTasks.LinkStage(context.Background(), p, domain.ID(wrong), 1, ref); !isPasuCode(err, domain.CodeNotFound) {
+		t.Fatalf("cross-matter checkpoint was not refused: %v", err)
+	}
+	linked, err := runtimeTasks.LinkStage(context.Background(), p, domain.ID(task), 2, ref)
+	if err != nil || linked.Stage == nil || linked.Version != 3 || linked.State != "open" {
+		t.Fatalf("valid checkpoint reference changed task state or was lost: %+v %v", linked, err)
+	}
+	staff := domain.Principal{UserID: domain.ID(d.staffID), Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}
+	if got, err := runtimeTasks.Get(context.Background(), staff, domain.ID(task)); err != nil || got.Stage != nil {
+		t.Fatalf("task exposed another user's checkpoint: %+v %v", got.Stage, err)
+	}
+}
+
+func TestPGPasuTaskMigrationOrdinaryCoreUpgrade(t *testing.T) {
+	ctx := context.Background()
+	dsn := testDSN(t)
+	pool, err := db.OpenPostgres(dsn, "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	all, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := make([]db.Migration, 0, len(all))
+	for _, m := range all {
+		if m.Version < 2450 {
+			before = append(before, m)
+		}
+	}
+	if err := db.Apply(ctx, pool, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: before}); err != nil {
+		t.Fatal(err)
+	}
+	var tableBefore bool
+	if err := pool.QueryRowContext(ctx, `SELECT to_regclass('core.pasu_tasks') IS NULL`).Scan(&tableBefore); err != nil || !tableBefore {
+		t.Fatalf("pre-Pasu schema should not have Pasu tasks: %v", err)
+	}
+	_, err = pool.ExecContext(ctx, `INSERT INTO core.settings (id,created_at,updated_at,created_by,key,value)
+		VALUES ($1,1,1,$1,'firm.name','Synthetic existing firm')`, domain.SystemUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := MigrateCount(ctx, dsn); err != nil || n != len(all)-len(before) {
+		t.Fatalf("ordinary upgrade migrated %d: %v", n, err)
+	}
+	if n, err := MigrateCount(ctx, dsn); err != nil || n != 0 {
+		t.Fatalf("repeat upgrade migrated %d: %v", n, err)
+	}
+	var firm string
+	if err := pool.QueryRowContext(ctx, `SELECT value FROM core.settings WHERE key='firm.name'`).Scan(&firm); err != nil || firm != "Synthetic existing firm" {
+		t.Fatalf("upgrade touched existing core data: %q %v", firm, err)
+	}
+	for _, name := range []string{"core.pasu_tasks", "core.pasu_task_comments", "core.pasu_inbox"} {
+		var installed bool
+		if err := pool.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&installed); err != nil || !installed {
+			t.Fatalf("missing upgraded table: %s %v", name, err)
+		}
+	}
+}
+
+func isPasuCode(err error, code string) bool {
+	e, ok := err.(*domain.APIError)
+	return ok && e.Code == code
+}

@@ -1,0 +1,202 @@
+package pasutasks
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+const inboxColumns = `id,task_id,sender_id,recipient_id,created_at,accepted_at,accepted_task_version`
+
+func scanInbox(row audit.RowScanner) (InboxItem, error) {
+	var item InboxItem
+	var created int64
+	var accepted *int64
+	err := row.Scan(&item.ID, &item.TaskID, &item.SenderID, &item.RecipientID, &created, &accepted, &item.AcceptedTaskVersion)
+	if err != nil {
+		return InboxItem{}, err
+	}
+	item.CreatedAt = formatTime(created)
+	if accepted != nil {
+		v := formatTime(*accepted)
+		item.AcceptedAt = &v
+	}
+	return item, nil
+}
+
+func (s *Service) gate(ctx context.Context) error {
+	if s.RequireInbox == nil {
+		return domain.Forbidden("Pasu inbox writes are not enabled")
+	}
+	return s.RequireInbox(ctx)
+}
+
+// Inbox defaults to the authorized user's recipient view. Admin can inspect
+// another recipient's inbox, but inspection does not grant acceptance authority.
+func (s *Service) Inbox(ctx context.Context, p domain.Principal, recipient, cursor domain.ID, size int) (Page[InboxItem], error) {
+	if err := requireStaff(p); err != nil {
+		return Page[InboxItem]{}, err
+	}
+	if recipient == "" {
+		recipient = p.UserID
+	}
+	recipient, err := idFor("recipient_id", recipient)
+	if err != nil {
+		return Page[InboxItem]{}, err
+	}
+	if recipient != p.UserID && !p.HasRole(domain.RoleAdmin) {
+		return Page[InboxItem]{}, domain.NotFound("inbox")
+	}
+	limit, cursor, err := bounds(size, cursor)
+	if err != nil {
+		return Page[InboxItem]{}, err
+	}
+	rows, err := audit.QueryRows(ctx, s.q(ctx), scanInbox, `SELECT `+inboxColumns+` FROM pasu_inbox
+		WHERE recipient_id=$1 AND ($2='' OR id<$2) ORDER BY id DESC LIMIT $3`, recipient, cursor, limit+1)
+	if err != nil {
+		return Page[InboxItem]{}, err
+	}
+	return paged(rows, limit, func(i InboxItem) domain.ID { return i.ID }), nil
+}
+
+func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (InboxItem, bool, error) {
+	if err := requireStaff(p); err != nil {
+		return InboxItem{}, false, err
+	}
+	taskID, err := idFor("task_id", in.TaskID)
+	if err != nil {
+		return InboxItem{}, false, err
+	}
+	recipient, err := idFor("recipient_id", in.RecipientID)
+	if err != nil {
+		return InboxItem{}, false, err
+	}
+	key, ok := clean(in.RequestKey, maxKey)
+	if !ok || key == "" {
+		return InboxItem{}, false, domain.Invalid("request_key", "provide a request key up to 100 characters")
+	}
+	id, err := domain.NewID()
+	if err != nil {
+		return InboxItem{}, false, err
+	}
+	var item InboxItem
+	var created bool
+	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		t, err := s.task(ctx, taskID, true)
+		if err != nil {
+			return err
+		}
+		if err := s.allowMatter(ctx, p, t.MatterID); err != nil {
+			return err
+		}
+		if err := s.gate(ctx); err != nil {
+			return err
+		}
+		find := func() (InboxItem, error) {
+			return scanInbox(s.q(ctx).QueryRowContext(ctx, `SELECT `+inboxColumns+`
+				FROM pasu_inbox WHERE sender_id=$1 AND request_key=$2`, p.UserID, key))
+		}
+		replay := func() error {
+			if item.TaskID != taskID || item.RecipientID != recipient {
+				return &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this request key already identifies a different handoff"}
+			}
+			return nil
+		}
+		item, err = find()
+		if err == nil {
+			return replay()
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if t.State != "open" {
+			return domain.Conflict("only an open task may be sent to an inbox")
+		}
+		if err := s.activeStaff(ctx, "recipient_id", recipient); err != nil {
+			return err
+		}
+		item, err = scanInbox(s.q(ctx).QueryRowContext(ctx, `INSERT INTO pasu_inbox
+			(id,task_id,sender_id,recipient_id,request_key,created_at) VALUES ($1,$2,$3,$4,$5,$6)
+			ON CONFLICT (sender_id,request_key) DO NOTHING RETURNING `+inboxColumns, id, taskID, p.UserID, recipient, key, s.Now().UnixMicro()))
+		if errors.Is(err, sql.ErrNoRows) {
+			// A same-sender request with this key raced on a different task.
+			item, err = find()
+			if err != nil {
+				return err
+			}
+			return replay()
+		}
+		if err != nil {
+			return err
+		}
+		created = true
+		return s.record(ctx, p, "pasu_inbox", item.ID, "sent", "", "true")
+	})
+	if err != nil {
+		return InboxItem{}, false, err
+	}
+	return item, created, nil
+}
+
+// Accept locks task then inbox, the same ordering as Send. A replay returns the
+// recorded acceptance even if a later action has changed the task assignee.
+func (s *Service) Accept(ctx context.Context, p domain.Principal, raw domain.ID, version int64) (InboxItem, error) {
+	if err := requireStaff(p); err != nil {
+		return InboxItem{}, err
+	}
+	id, err := idFor("inbox_id", raw)
+	if err != nil {
+		return InboxItem{}, domain.NotFound("inbox item")
+	}
+	if version < 1 {
+		return InboxItem{}, domain.Invalid("version", "provide the task's current version")
+	}
+	var item InboxItem
+	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		var taskID domain.ID
+		err := s.q(ctx).QueryRowContext(ctx, `SELECT task_id FROM pasu_inbox WHERE id=$1 AND recipient_id=$2`, id, p.UserID).Scan(&taskID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.NotFound("inbox item")
+		}
+		if err != nil {
+			return err
+		}
+		t, err := s.task(ctx, taskID, true)
+		if err != nil {
+			return err
+		}
+		if err := s.allowMatter(ctx, p, t.MatterID); err != nil {
+			return err
+		}
+		item, err = scanInbox(s.q(ctx).QueryRowContext(ctx, `SELECT `+inboxColumns+`
+			FROM pasu_inbox WHERE id=$1 AND recipient_id=$2 FOR UPDATE`, id, p.UserID))
+		if err != nil || item.AcceptedAt != nil {
+			return err
+		}
+		if err := s.gate(ctx); err != nil {
+			return err
+		}
+		if t.Version != version {
+			return domain.Conflict(taskConflict)
+		}
+		if t.State != "open" {
+			return domain.Conflict("only an open task may be accepted")
+		}
+		if err := s.assign(ctx, p, t, &p.UserID); err != nil {
+			return err
+		}
+		item, err = scanInbox(s.q(ctx).QueryRowContext(ctx, `UPDATE pasu_inbox
+			SET accepted_at=$1,accepted_task_version=$2 WHERE id=$3 RETURNING `+inboxColumns, s.Now().UnixMicro(), t.Version+1, id))
+		if err != nil {
+			return err
+		}
+		return s.record(ctx, p, "pasu_inbox", item.ID, "accepted", "", "true")
+	})
+	if err != nil {
+		return InboxItem{}, err
+	}
+	return item, nil
+}
