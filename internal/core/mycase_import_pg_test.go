@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -88,9 +89,8 @@ func TestDirectMyCaseImportLinksClientAndExportsMatter(t *testing.T) {
 		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Example Estate,Probate\n"},
 		{"people.csv", "MyCase ID,First Name,Last Name,Case Link IDs,Billing Case Link IDs,Case Link IDs\n901,Avery,Example,,7001,7001\n902,Avery,Example,,,\n"},
 		{"companies.csv", "MyCase ID,Company,Case Link IDs,Billing Case Link IDs\n901,Example Organization,7001,\n"},
-		{"togavsu-case-folders.csv", "MyCase ID,Folder\n7001,Example Estate\n"},
 		{"7001/Letter.txt", "original letter"},
-		{"Example Estate/Letter.txt", "different letter with the same name"},
+		{"7001/Letter.txt", "different letter with the same name"},
 	}
 	for range 2 {
 		response := postMyCaseBundle(t, d, dataset, entries)
@@ -102,8 +102,9 @@ func TestDirectMyCaseImportLinksClientAndExportsMatter(t *testing.T) {
 	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.count(`SELECT count(*) FROM core.matter_parties WHERE matter_id = $1 AND role = 'client'`, matter); got != 2 {
-		t.Fatalf("client relationships = %d, want 2", got)
+	parties, err := d.app.Practice.ListParties(t.Context(), d.adminP(), domain.ID(matter))
+	if err != nil || len(parties) != 2 || parties[0].Role != "client" || parties[1].Role != "client" || parties[0].ContactID == parties[1].ContactID {
+		t.Fatalf("client relationships = %+v, %v", parties, err)
 	}
 	if got := d.count(`SELECT count(*) FROM core.mycase_contact_mapping WHERE dataset_id = $1 AND source_id IN ('contacts:901', 'companies:901')`, dataset); got != 2 {
 		t.Fatalf("contact mappings = %d, want one person and one company", got)
@@ -116,6 +117,22 @@ func TestDirectMyCaseImportLinksClientAndExportsMatter(t *testing.T) {
 	if len(archive.File) != 3 || archive.File[0].Name != "matter.json" ||
 		!strings.HasSuffix(archive.File[1].Name, "/Letter.txt") || !strings.HasSuffix(archive.File[2].Name, "/Letter.txt") {
 		t.Fatalf("unexpected matter ZIP entries: %v", archive.File)
+	}
+	bodies := map[string]bool{}
+	for _, member := range archive.File[1:] {
+		file, err := member.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(file)
+		_ = file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodies[string(body)] = true
+	}
+	if !bodies["original letter"] || !bodies["different letter with the same name"] {
+		t.Fatal("the ZIP did not preserve both original documents")
 	}
 }
 

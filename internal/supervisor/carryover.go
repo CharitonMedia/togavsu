@@ -458,6 +458,7 @@ var carryMirrors = map[string]string{
 	"core.portable_document_provenance":         "file_id",
 	"core.portable_document_version_provenance": "version_id",
 	"core.mycase_matter_mapping":                "matter_id",
+	"core.mycase_contact_mapping":               "contact_id",
 }
 
 // CarryMirror reports whether a table copies practice or billing records, or is one of

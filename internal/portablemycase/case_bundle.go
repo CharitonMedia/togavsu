@@ -9,6 +9,7 @@ import (
 	"io"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -103,7 +104,8 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 			return CaseBundle{}, err
 		}
 		name, directory := strings.CutSuffix(member.Name, "/")
-		if !safeCasePath(name) || seen[name] || directory != member.Mode().IsDir() {
+		metadata := name == caseExportMember || name == caseFoldersMember || name == casePeopleMember || name == caseCompaniesMember
+		if !safeCasePath(name) || (seen[name] && (directory || metadata)) || directory != member.Mode().IsDir() {
 			return CaseBundle{}, errors.New("invalid or repeated MyCase ZIP path")
 		}
 		seen[name] = true
@@ -149,8 +151,14 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 	if err != nil {
 		return CaseBundle{}, err
 	}
-	slices.SortFunc(originals, func(left, right original) int { return strings.Compare(left.name, right.name) })
+	slices.SortFunc(originals, func(left, right original) int {
+		if order := strings.Compare(left.name, right.name); order != 0 {
+			return order
+		}
+		return bytes.Compare(left.body, right.body)
+	})
 	casePaths := make(map[[2]string]bool)
+	memberOccurrences := make(map[string]int)
 	for _, file := range originals {
 		folder, relative, ok := strings.Cut(file.name, "/")
 		caseID := folder
@@ -165,8 +173,12 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 		document := CaseDocument{CaseID: caseID, RelativePath: relative, Body: file.body}
 		if casePaths[key] {
 			document.AlternatePath = file.name
+			if occurrence := memberOccurrences[file.name]; occurrence > int(0) {
+				document.AlternatePath += "\x00" + strconv.Itoa(occurrence)
+			}
 		}
 		casePaths[key] = true
+		memberOccurrences[file.name]++
 		bundle.Documents = append(bundle.Documents, document)
 	}
 	return bundle, nil

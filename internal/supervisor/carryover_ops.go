@@ -440,7 +440,7 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 			if it.Op == CarryAdded && carryHasAll(it.SavedColumns, sourceKey) {
 				it.KeyColumns = sourceKey
 			}
-		case "core.portable_contact_duplicate", "core.portable_document_version_provenance":
+		case "core.portable_contact_duplicate", "core.portable_document_version_provenance", "core.mycase_contact_mapping":
 			it.History, it.Mirror = true, true
 		}
 		e := carryEval{item: it, base: CarryPending}
@@ -531,7 +531,7 @@ func (c *Carryover) evaluate(ctx context.Context, set CarrySet, st CarryState) (
 }
 
 func portableContactReceipt(table string) bool {
-	return table == "core.portable_contact_provenance" || table == "core.portable_contact_duplicate"
+	return table == "core.portable_contact_provenance" || table == "core.portable_contact_duplicate" || table == "core.mycase_contact_mapping"
 }
 
 func portableImportReservation(table string) bool {
@@ -544,7 +544,7 @@ type carryRecordRef struct{ table, kind, id string }
 func carryImportOwner(it CarryItem) (carryRecordRef, bool) {
 	var ref carryRecordRef
 	switch it.Table {
-	case "core.contacts", "core.portable_contact_provenance", "core.portable_contact_duplicate":
+	case "core.contacts", "core.portable_contact_provenance", "core.portable_contact_duplicate", "core.mycase_contact_mapping":
 		ref.table, ref.kind = "core.practice_records", "contact"
 	case "core.mycase_matter_mapping":
 		ref.table, ref.kind = "core.practice_records", "matter"

@@ -587,7 +587,7 @@ func (s *Service) Archive(ctx context.Context, p domain.Principal, req ArchiveRe
 	if req.MatterID != "" {
 		if err := s.tx(ctx, func(ctx context.Context) error {
 			for _, member := range members {
-				if err := s.logDownload(ctx, p, member.file, member.what); err != nil {
+				if err := s.record(ctx, p, "file", member.file.ID, "archive_download_started", "", member.what); err != nil {
 					return err
 				}
 			}
@@ -619,10 +619,8 @@ func (s *Service) Archive(ctx context.Context, p domain.Principal, req ArchiveRe
 		if err != nil {
 			return err
 		}
-		if req.MatterID == "" {
-			if err := s.logDownload(ctx, p, m.file, m.what); err != nil {
-				return err
-			}
+		if err := s.logDownload(ctx, p, m.file, m.what); err != nil {
+			return err
 		}
 	}
 	return zw.Close()

@@ -18,7 +18,7 @@ func TestPGPortableMigrationsUpgradeAfterDecisionModel(t *testing.T) {
 	plain, pool, migrations, dsn := smtpSecurityUpgradeDB(t)
 	mainMigrations := slices.DeleteFunc(slices.Clone(migrations), func(m db.Migration) bool {
 		switch m.Version {
-		case 2441, 2450, 2451, 2461, 2470:
+		case 2441, 2450, 2451, 2461, 2470, 2471:
 			return true
 		default:
 			return false
@@ -33,7 +33,7 @@ func TestPGPortableMigrationsUpgradeAfterDecisionModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := MigrateSealedVersions(ctx, dsn, testkit.AdminURL(t))
-	want := []int{2441, 2450, 2451, 2461, 2470}
+	want := []int{2441, 2450, 2451, 2461, 2470, 2471}
 	if err != nil || !slices.Equal(applied, want) {
 		t.Fatalf("portable upgrade after main applied %v, want %v: %v", applied, want, err)
 	}
