@@ -723,6 +723,28 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("quarantined document bytes were accepted: %+v", preview.Findings)
 		}
 	})
+	t.Run("invalid quarantine marks cannot release an original", func(t *testing.T) {
+		for _, mark := range []string{
+			`{"id":"undated","file_version":{"entity":"file_versions","id":"ver-1"},"quarantined":false}`,
+			`{"id":"malformed","file_version":{"entity":"file_versions","id":"ver-1"},"created_at":"2026-01-03T00:00:00Z","quarantined":"false"}`,
+		} {
+			marked := mapsClone(streams)
+			marked["file_versions"] = strings.Replace(version, `"quarantined":false`, `"quarantined":true`, 1)
+			marked["file_quarantine_marks"] = jsonl(mark)
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: marked, extra: map[string]string{path: documentBody}}))
+			if !hasFinding(preview, "malformed_record", "file_versions", "ver-1") {
+				t.Fatalf("invalid quarantine mark released the original: %+v", preview.Findings)
+			}
+		}
+	})
+	t.Run("unsupported version cannot mask an invalid original path", func(t *testing.T) {
+		invalid := mapsClone(streams)
+		invalid["file_versions"] = jsonl(fmt.Sprintf(`{"id":"ver/1","file":{"entity":"files","id":"file-1"},"sha256":"%x","size_bytes":%d,"media_type":"text/plain","number":1,"saved_at":"2026-01-01T00:00:00Z","quarantined":false,"unsupported":true}`, sum, len(documentBody)))
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: invalid}))
+		if !hasFinding(preview, "missing_dependency", "file_versions", "ver/1") {
+			t.Fatalf("unsupported version masked the invalid original path: %+v", preview.Findings)
+		}
+	})
 	t.Run("released original still requires bytes", func(t *testing.T) {
 		marked := mapsClone(streams)
 		marked["file_versions"] = strings.Replace(version, `"quarantined":false`, `"quarantined":true`, 1)
@@ -2932,10 +2954,12 @@ func TestStageChecksTrustEvidenceForCashPayments(t *testing.T) {
 		"payments": jsonl(
 			`{"id":"replenishment","status":"completed","method":"cash","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"replenishment_request":{"entity":"trust_replenishment_requests","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"operating","status":"completed","method":"cash","destination":"operating","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_account":{"entity":"trust_accounts","id":"account"}}`,
+			`{"id":"operating-withheld-request","status":"completed","method":"cash","destination":"operating","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"replenishment_request":{"entity":"trust_replenishment_requests","withheld":true,"reason":"outside_scope"}}`,
 		),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "payments", "replenishment") ||
-		!hasFinding(preview, "invalid_dependency", "payments", "operating") {
+		!hasFinding(preview, "invalid_dependency", "payments", "operating") ||
+		!hasFinding(preview, "invalid_dependency", "payments", "operating-withheld-request") {
 		t.Fatalf("unexpected findings: %+v", preview.Findings)
 	}
 }

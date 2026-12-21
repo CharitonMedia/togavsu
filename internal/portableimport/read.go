@@ -107,6 +107,7 @@ type decoded struct {
 	invalidPlanInvoice         bool
 	paymentMatterWithheld      bool
 	trustFromRelatedRecord     bool
+	hasReplenishmentRequest    bool
 	postedByRelatedRecord      bool
 	invalidLineSource          bool
 	excessRefundTotal          bool
@@ -801,7 +802,8 @@ func (p *parsedArchive) checkHeldRenditionMembers(members map[string]*zip.File, 
 func (p *parsedArchive) latestQuarantineMarks() map[string]*decoded {
 	latest := make(map[string]*decoded)
 	for _, mark := range p.held {
-		if mark.entity != "file_quarantine_marks" || mark.quarantineMark == nil {
+		if mark.entity != "file_quarantine_marks" || mark.quarantineMark == nil ||
+			mark.quarantineMarkedAt.IsZero() || mark.brokenRef {
 			continue
 		}
 		for _, dep := range mark.deps {
@@ -835,6 +837,9 @@ func (p *parsedArchive) holdExcludedDocumentVersions(members map[string]*zip.Fil
 				row.quarantined = *mark.quarantineMark
 			}
 			path, pathOK := documentPath(row.fileID, row.sourceID)
+			if !pathSegment(row.sourceID) || (row.fileID != "" && !pathOK) {
+				row.brokenRef = true
+			}
 			if !row.quarantined {
 				_, excluded := p.excludedVersions[row.sourceID]
 				if pathOK && members[path] == nil && !p.excludeDocuments && !excluded && row.projection == nil {
@@ -1269,12 +1274,17 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 		required["trust_entry"] = "trust_ledger"
 	case "file_quarantine_marks":
 		required["file_version"] = "file_versions"
-		_ = json.Unmarshal(fields["quarantined"], &row.quarantineMark)
+		var quarantined *bool
+		markErr := json.Unmarshal(fields["quarantined"], &quarantined)
 		if json.Unmarshal(fields["created_at"], &row.quarantineMarkedAt) != nil {
 			var micros int64
 			if json.Unmarshal(fields["created_at"], &micros) == nil && micros != int64(0) {
 				row.quarantineMarkedAt = time.UnixMicro(micros)
 			}
+		}
+		valid = markErr == nil && quarantined != nil && !row.quarantineMarkedAt.IsZero()
+		if valid {
+			row.quarantineMark = quarantined
 		}
 	case "doc_tender_units":
 		required["file_version"] = "file_versions"
@@ -1859,8 +1869,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte) boo
 			if (name == "account" || name == "trust_account") && code == "withheld_required_reference" {
 				row.trustAccountWithheld = true
 			}
-			if name == "replenishment_request" && code == "withheld_required_reference" {
-				row.trustFromRelatedRecord = true
+			if name == "replenishment_request" {
+				row.hasReplenishmentRequest = len(deps) != 0 || code == "withheld_required_reference"
 			}
 			if name == "trust_entry" {
 				row.trustEntryWithheld = code == "withheld_required_reference"
@@ -2155,7 +2165,7 @@ func isTrustPayment(row *decoded, open, held map[string]*decoded) bool {
 	if row.paymentDestination != "" {
 		return row.paymentDestination == "trust"
 	}
-	if row.trustFromRelatedRecord {
+	if row.trustFromRelatedRecord || row.hasReplenishmentRequest {
 		return true
 	}
 	entry := originalPaymentTrustEntry(row, open, held)
@@ -2364,7 +2374,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		return false
 	}
 	if row.entity == "payments" {
-		if row.duplicateBillingTrustEntry || row.invalidPlanInvoice {
+		if row.duplicateBillingTrustEntry || row.invalidPlanInvoice ||
+			(row.hasReplenishmentRequest && conflictingKnownIDs(row.paymentDestination, "trust")) {
 			return true
 		}
 		for _, dep := range row.deps {
