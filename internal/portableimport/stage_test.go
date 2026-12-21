@@ -1945,6 +1945,7 @@ func TestHeldContactChannelsAndTrustReconciliationsCheckReferences(t *testing.T)
 		"trust_reconciliation_signoffs": jsonl(
 			`{"id":"signoff-missing","reconciliation":{"entity":"trust_reconciliations","id":"missing"},"account":{"entity":"trust_accounts","id":"missing"}}`,
 			`{"id":"signoff-no-report","action":"signoff","reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"account":{"entity":"trust_accounts","id":"account-1"}}`,
+			`{"id":"signoff-unknown-action","action":"unknown","reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"account":{"entity":"trust_accounts","id":"account-1"}}`,
 			`{"id":"signoff-withheld-report","action":"signoff","reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"account":{"entity":"trust_accounts","id":"account-1"},"report_file":{"withheld":"outside_scope"},"report_version":{"withheld":"outside_scope"}}`,
 			`{"id":"reopen-no-evidence","action":"reopen","reconciliation":{"entity":"trust_reconciliations","id":"recon-1"},"account":{"entity":"trust_accounts","id":"account-1"}}`,
 		),
@@ -1963,6 +1964,7 @@ func TestHeldContactChannelsAndTrustReconciliationsCheckReferences(t *testing.T)
 		hasFinding(preview, "missing_dependency", "payment_plan_occurrences", "taken-withheld-payment") ||
 		!hasFinding(preview, "missing_dependency", "payment_plan_occurrences", "occurrence-missing") ||
 		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-no-report") ||
+		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-unknown-action") ||
 		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "reopen-no-evidence") ||
 		hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-withheld-report") ||
 		!hasFinding(preview, "missing_dependency", "trust_reconciliation_signoffs", "signoff-missing") ||
@@ -2055,6 +2057,8 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 			`{"id":"match-no-group","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"match-withheld-account","action":"match","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"match-withheld-member","action":"match","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"ledger":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"mixed-1","action":"match","group_id":"mixed","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"mixed-2","action":"match","group_id":"mixed","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"other-account"}}`,
 			`{"id":"unmatch-withheld-account","action":"unmatch","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"}}`,
 			`{"id":"cross-account-unmatch","action":"unmatch","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-2"}}`,
 		),
@@ -2074,6 +2078,8 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		hasFinding(preview, "missing_dependency", "trust_matches", "unmatch") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "incomplete-match") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "incomplete-unmatch") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "mixed-1") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "mixed-2") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "match-no-group") ||
 		hasFinding(preview, "missing_dependency", "trust_matches", "unmatch-withheld-account") ||
 		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
@@ -2431,8 +2437,8 @@ func TestOperatingPlanRequiresInvoiceLinksInCompleteArchive(t *testing.T) {
 	}
 	partial := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams, completeness: "partial"}))
 	if hasFinding(partial, "missing_dependency", "payment_plans", "operating-plan") ||
-		hasFinding(partial, "missing_dependency", "payment_plans", "charged-plan") {
-		t.Fatalf("partial archive required omitted invoice links: %+v", partial.Findings)
+		!hasFinding(partial, "missing_dependency", "payment_plans", "charged-plan") {
+		t.Fatalf("partial archive must require charged payments but may omit invoice links: %+v", partial.Findings)
 	}
 	streams["invoices"] = jsonl(`{"id":"inv","number":"101","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m1"}}`)
 	streams["payment_plan_invoices"] = jsonl(

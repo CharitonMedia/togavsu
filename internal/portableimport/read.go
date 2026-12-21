@@ -407,18 +407,24 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 		if group.members == nil {
 			group.members = make(map[depRef]struct{})
 		}
+		group.conflicting = group.conflicting || conflictingKnownIDs(group.account, row.accountID)
+		if group.account == "" {
+			group.account = row.accountID
+		}
 		for _, dep := range row.deps {
-			if (dep.entity == "trust_ledger" || dep.entity == "bank_statement_lines") &&
-				knownDependency(dep.entity, dep.id, p.open, p.held) != nil {
+			if dep.entity != "trust_ledger" && dep.entity != "bank_statement_lines" {
+				continue
+			}
+			if member := knownDependency(dep.entity, dep.id, p.open, p.held); member != nil {
 				group.members[dep] = struct{}{}
+				group.conflicting = group.conflicting || conflictingKnownIDs(group.account, member.accountID)
+				if group.account == "" {
+					group.account = member.accountID
+				}
 			}
 		}
 		if row.matchMemberWithheld {
 			group.withheld++
-		}
-		group.conflicting = group.conflicting || conflictingKnownIDs(group.account, row.accountID)
-		if group.account == "" {
-			group.account = row.accountID
 		}
 		groups[row.matchGroupID] = group
 	}
@@ -1202,7 +1208,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		chargedDownPayment := false
 		switch status {
 		case "active", "past_due", "completed", "cancelled", "setup_failed":
-			chargedDownPayment = p.completeness == "complete" && processor != "" && positiveDownPayment
+			chargedDownPayment = processor != "" && positiveDownPayment
 		}
 		if chargedDownPayment || presentDocumentRef(fields["down_payment"]) {
 			required["down_payment"] = "payments"
@@ -1232,6 +1238,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			required["report_file"], required["report_version"] = "files", "file_versions"
 		case "reopen":
 			required["signoff"], required["next_reconciliation"] = "trust_reconciliation_signoffs", "trust_reconciliations"
+		default:
+			valid = false
 		}
 	case "trust_flag_parts":
 		required["flag"], required["matter"] = "trust_flags", "matters"
