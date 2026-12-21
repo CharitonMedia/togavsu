@@ -420,7 +420,7 @@ func TestArchiveContactCannotPersistPendingRename(t *testing.T) {
 	}
 }
 
-func TestIndependentConflictCheckUsesStoredContactName(t *testing.T) {
+func TestIndependentMutationsWaitForJoinedPracticeWrites(t *testing.T) {
 	ctx := context.Background()
 	pool := requirePG(t)
 	store, err := OpenDurable(ctx, pool, nil)
@@ -447,27 +447,50 @@ func TestIndependentConflictCheckUsesStoredContactName(t *testing.T) {
 		if _, err := svc.UpdateContact(txCtx, admin, contact.ID, ContactInput{Kind: KindPerson, FullName: "Morgan Fisher"}); err != nil {
 			return err
 		}
+		if _, err := svc.AddEmail(txCtx, admin, contact.ID, "work", "first@example.test", "", true); err != nil {
+			return err
+		}
+		if _, err := svc.CreateMatter(txCtx, admin, MatterInput{Name: "Pending matter", PracticeAreaID: area, BillingType: BillingHourly}); err != nil {
+			return err
+		}
 		store.wmu.Lock()
 		err := store.recoverCommit(ctx, false, nil, "")
 		store.wmu.Unlock()
 		if err != nil {
 			return err
 		}
-		run, err := svc.RunConflictCheck(ctx, admin, matter.ID, contact.FullName)
-		if err != nil {
-			return err
+		_, err = svc.RunConflictCheck(ctx, admin, matter.ID, contact.FullName)
+		var conflict *domain.APIError
+		if !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
+			t.Errorf("conflict check while rename is pending returned %v, want conflict", err)
 		}
-		for _, hit := range run.Hits {
-			if hit.MatchedID == contact.ID && hit.Name == contact.FullName {
-				return rollback
-			}
+		_, err = svc.AddEmail(ctx, admin, contact.ID, "work", "second@example.test", "", true)
+		if !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
+			t.Errorf("email change during joined write returned %v, want conflict", err)
 		}
-		t.Errorf("conflict check omitted the stored contact: %+v", run.Hits)
+		_, err = makeMatterErr(svc, admin, area, "Independent matter")
+		if !errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict {
+			t.Errorf("matter creation during joined write returned %v, want conflict", err)
+		}
+		updated, err := svc.GetContact(txCtx, admin, contact.ID)
+		if err != nil || updated.FullName != "Morgan Fisher" {
+			t.Errorf("joined transaction read name %q, error %v", updated.FullName, err)
+		}
 		return rollback
 	})
 	if !errors.Is(err, rollback) {
 		t.Fatalf("rename returned %v, want rollback", err)
 	}
+	run, err := svc.RunConflictCheck(ctx, admin, matter.ID, contact.FullName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hit := range run.Hits {
+		if hit.MatchedID == contact.ID && hit.Name == contact.FullName {
+			return
+		}
+	}
+	t.Fatalf("conflict check omitted the stored contact: %+v", run.Hits)
 }
 
 func TestIndependentRetryCannotReplayUncommittedContact(t *testing.T) {

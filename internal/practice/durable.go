@@ -379,23 +379,16 @@ func (d *Durable) unitOf(ctx context.Context) *unit {
 	return u
 }
 
-// A mutation may read records it will not write. While it holds wmu, give it
-// the committed view plus its own joined writes, then restore the live view.
-func (d *Durable) prepareMutation(ctx context.Context) (bool, error) {
-	tx := audit.Tx(ctx, d.db)
-	var own []pendingPracticeWrite
-	foreign := false
+// Different rows can participate in one invariant, such as the primary
+// email for a contact or the next matter number. Defer independent writes
+// while a joined transaction can still change those invariants.
+func (d *Durable) hasForeignPending(tx *sql.Tx) bool {
 	for _, pending := range d.pending {
-		if pending.tx == tx {
-			own = append(own, pending)
-		} else {
-			foreign = true
+		if pending.tx != tx {
+			return true
 		}
 	}
-	if !foreign {
-		return false, nil
-	}
-	return true, d.loadSnapshot(ctx, d.db, own)
+	return false
 }
 
 // Begin starts a unit of work for one service mutation. Store writes made with the
@@ -411,16 +404,12 @@ func (d *Durable) Begin(ctx context.Context) (context.Context, func(error) error
 		noteMutationWait()
 		d.wmu.Lock()
 	}
-	var isolated bool
-	if startupErr == nil {
-		isolated, startupErr = d.prepareMutation(ctx)
+	if startupErr == nil && d.hasForeignPending(audit.Tx(ctx, d.db)) {
+		startupErr = pendingWriteConflict()
 	}
 	u := &unit{d: d, setupErr: startupErr}
 	return context.WithValue(ctx, unitKey{}, u), func(err error) error {
 		defer d.wmu.Unlock()
-		if isolated && startupErr == nil {
-			defer d.reload(ctx)
-		}
 		if startupErr != nil {
 			return startupErr
 		}
@@ -561,7 +550,7 @@ func (d *Durable) transact(ctx context.Context, service *Service, fn func(contex
 				snapshotAudits = append(snapshotAudits, row)
 			}
 		}
-		if d.overlapsPending(nil, u.recs) {
+		if d.pendingBlocksWrite(nil, u.recs, u.pre) {
 			return pendingWriteConflict()
 		}
 		if err := lockPracticeCommit(ctx, audit.Conn(ctx, d.db)); err != nil {
@@ -693,6 +682,10 @@ var stopUnstored = func(err error) { log.Fatal(err) }
 // write runs op on Memory, then commits recs (computed after op) and any audit rows. Inside
 // a unit the rows are buffered for the unit's commit instead.
 func (d *Durable) write(ctx context.Context, op func() error, recs func() []record, audits []domain.AuditEntry) error {
+	return d.writeUnit(ctx, op, recs, audits, false)
+}
+
+func (d *Durable) writeUnit(ctx context.Context, op func() error, recs func() []record, audits []domain.AuditEntry, auditOnly bool) error {
 	u := d.unitOf(ctx)
 	if u == nil {
 		if err := d.joinPracticeStartup(ctx); err != nil {
@@ -700,12 +693,8 @@ func (d *Durable) write(ctx context.Context, op func() error, recs func() []reco
 		}
 		d.wmu.Lock()
 		defer d.wmu.Unlock()
-		isolated, err := d.prepareMutation(ctx)
-		if err != nil {
-			return err
-		}
-		if isolated {
-			defer d.reload(ctx)
+		if !auditOnly && d.hasForeignPending(audit.Tx(ctx, d.db)) {
+			return pendingWriteConflict()
 		}
 	} else if u.setupErr != nil {
 		return u.setupErr
@@ -730,32 +719,25 @@ func (d *Durable) commit(ctx context.Context, list []record, audits []domain.Aud
 	return d.commitWith(ctx, list, audits, nil)
 }
 
-// A full-row write can include fields read from a joined transaction even
-// when it changes a different field. Reject the overlap until that transaction
-// finishes. Its finish callback keeps the records tracked until reconciliation.
-func (d *Durable) overlapsPending(tx *sql.Tx, list []record) bool {
-	if len(d.pending) == 0 || len(list) == 0 {
+// An audit append has no practice-row side effects and can commit from an
+// independent snapshot. Writes and hooks that change practice state must wait.
+func (d *Durable) pendingBlocksWrite(tx *sql.Tx, list []record, pre []func(context.Context) error) bool {
+	if !d.hasForeignPending(tx) {
 		return false
 	}
-	keys := make(map[[2]string]struct{}, len(list))
-	for _, row := range list {
-		keys[[2]string{row.kind, row.id}] = struct{}{}
+	if len(pre) != 0 {
+		return true
 	}
-	for _, pending := range d.pending {
-		if pending.tx == tx {
-			continue
-		}
-		for _, row := range pending.records {
-			if _, overlaps := keys[[2]string{row.kind, row.id}]; overlaps {
-				return true
-			}
+	for _, row := range list {
+		if row.kind != "audit" || row.del {
+			return true
 		}
 	}
 	return false
 }
 
 func pendingWriteConflict() error {
-	return domain.Conflict("Another transaction is updating this record. Retry after it finishes.")
+	return domain.Conflict("Another practice transaction is still in progress. Retry after it finishes.")
 }
 
 // commitWith is commit that first runs pre in the same transaction (InTx).
@@ -764,7 +746,7 @@ func (d *Durable) commitWith(ctx context.Context, list []record, audits []domain
 		return nil
 	}
 	tx := audit.Tx(ctx, d.db)
-	if d.overlapsPending(tx, list) {
+	if d.pendingBlocksWrite(tx, list, pre) {
 		d.reload(ctx)
 		return pendingWriteConflict()
 	}
@@ -1048,7 +1030,7 @@ func (d *Durable) AppendAudit(ctx context.Context, rows []storedAudit, events []
 	for _, ev := range events {
 		recs = append(recs, put("event", ev.ID, ev))
 	}
-	return d.write(ctx, func() error { return d.Memory.AppendAudit(ctx, rows, events) }, func() []record { return recs }, entries)
+	return d.writeUnit(ctx, func() error { return d.Memory.AppendAudit(ctx, rows, events) }, func() []record { return recs }, entries, len(events) == 0)
 }
 
 func (d *Durable) PutField(ctx context.Context, row FieldDef) error {
@@ -1154,8 +1136,8 @@ func (d *Durable) IdemClaim(ctx context.Context, key string, rec idemRecord) (id
 	} else if u.setupErr != nil {
 		return idemRecord{}, false, u.setupErr
 	}
-	if d.overlapsPending(audit.Tx(ctx, d.db), []record{{kind: "idem", id: key}}) {
-		return idemRecord{}, false, domain.Conflict("idempotency key is in progress")
+	if d.hasForeignPending(audit.Tx(ctx, d.db)) {
+		return idemRecord{}, false, pendingWriteConflict()
 	}
 	return d.Memory.IdemClaim(ctx, key, rec)
 }

@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -508,7 +510,10 @@ func TestStartupWaitsForJoinedPracticeWrite(t *testing.T) {
 	}
 	select {
 	case err := <-other:
-		if err != nil {
+		// The joined commit may have reached PostgreSQL before its finish
+		// callback clears the reservation in this process.
+		var conflict *domain.APIError
+		if err != nil && (!errors.As(err, &conflict) || conflict.HTTPStatus() != http.StatusConflict) {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
