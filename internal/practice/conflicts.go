@@ -386,9 +386,7 @@ func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID 
 	}
 	prevReason := hit.Reason
 	hit.Decision = decision
-	if decision != DecisionNoGo {
-		hit.NoGo = nil
-	}
+	hit.NoGo = nil
 	hit.Reason = review.Reason
 	hit.ReviewID = review.ID
 	if err := s.db.SaveHit(ctx, hit); err != nil {

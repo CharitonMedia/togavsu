@@ -248,18 +248,25 @@ func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []fla
 }
 
 // reconcileLegacyFeeCredit preserves a receipt when active applications still
-// cover it. It corrects the payer only when one application can be identified.
+// cover it. It corrects the payer when all eligible applications agree.
 func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications []flatFeeCredit, covered, linkedCoverage map[domain.ID]domain.Cents) error {
 	remaining := payment.AmountCents
 	used := make(map[domain.ID]domain.Cents)
 	var first flatFeeCredit
 	var candidates int
+	var payer domain.ID
+	var ambiguousPayer bool
 	for _, application := range applications {
 		if application.AppliedAt.IsZero() || payment.CreatedAt.IsZero() || application.AppliedAt.After(payment.CreatedAt) ||
 			linkedCoverage[application.EntryID] >= application.Amount {
 			continue
 		}
 		candidates++
+		if payer.IsZero() {
+			payer = application.ClientID
+		} else if payer != application.ClientID {
+			ambiguousPayer = true
+		}
 	}
 	for _, samePayer := range []bool{true, false} {
 		for _, application := range applications {
@@ -285,25 +292,33 @@ func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications
 	for entry, amount := range used {
 		covered[entry] += amount
 	}
-	if !onlyOne(len(used)) || !onlyOne(candidates) {
+	link := onlyOne(len(used)) && onlyOne(candidates)
+	if !link && (ambiguousPayer || payer.IsZero() || payment.ContactID == payer) {
 		return nil
 	}
 	// Preserve the receipt date and invoice state while publishing the correction.
 	before := payment
-	payment.TrustEntryID = first.EntryID
-	payment.ContactID = first.ClientID
+	if link {
+		payment.TrustEntryID = first.EntryID
+	}
+	payment.ContactID = payer
 	payment.UpdatedAt = s.now()
 	if err := t.put(kindPayment, payment.ID, payment); err != nil {
 		return err
 	}
-	const reason = "link existing flat-fee credit to the trust ledger"
+	reason := "correct the payer of an existing flat-fee credit"
+	if link {
+		reason = "link existing flat-fee credit to the trust ledger"
+	}
 	if err := t.diff("payment", payment.ID, before, payment, reason); err != nil {
 		return err
 	}
 	if err := t.event("payment.updated", "payment", payment.ID, payment.MatterID, reason, false); err != nil {
 		return err
 	}
-	linkedCoverage[first.EntryID] += payment.AmountCents
+	if link {
+		linkedCoverage[first.EntryID] += payment.AmountCents
+	}
 	return nil
 }
 

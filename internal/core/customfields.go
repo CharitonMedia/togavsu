@@ -103,6 +103,23 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 				return nil, err
 			}
 		}
+		if needsTime && key != "" {
+			// Persist routing before any module write. The batch result can
+			// still be pending after a lost reply or failed core commit.
+			bindingKey := idemHash([]byte("bulk_custom_field_values_destination/" + idempotencyActor(p) + "/" + key))
+			binding, err := a.Practice.Idempotent(r.Context(), p, bindingKey, "bulk_custom_field_values_destination", body,
+				func(func(context.Context, any) error) (any, error) { return replaced, nil })
+			if err != nil {
+				return nil, err
+			}
+			var destination string
+			if err := json.Unmarshal(binding, &destination); err != nil {
+				return nil, err
+			}
+			if destination != replaced {
+				return nil, domain.Conflict("The time replacement changed after this batch started. Check its original result before retrying.")
+			}
+		}
 		return a.writeCustomBatch(r, p, body.Items, replaced, key, finish)
 	})
 	if err != nil {

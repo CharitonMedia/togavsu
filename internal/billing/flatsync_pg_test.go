@@ -314,8 +314,8 @@ func checkHistoricalFeeCredits(t *testing.T, count int) {
 			if payment.TrustEntryID != ledgerID || payment.ContactID != payer {
 				t.Fatalf("expected the unique trust application to identify the payer: %+v", payment)
 			}
-		} else if !payment.TrustEntryID.IsZero() || payment.ContactID != primary {
-			t.Fatalf("resync guessed an application for an ambiguous receipt: %+v", payment)
+		} else if !payment.TrustEntryID.IsZero() || payment.ContactID != payer {
+			t.Fatalf("resync did not correct the payer independently of the ledger entry: %+v", payment)
 		}
 	}
 	if paidAfter := r.inv(invoice.ID); paidAfter.Status != paidBefore.Status || paidAfter.BalanceDueCents != paidBefore.BalanceDueCents {
