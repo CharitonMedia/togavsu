@@ -77,6 +77,9 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
+		if document.TitleFolder != "" && !mappings[document.TitleFolder].IsZero() {
+			document.CaseID = document.TitleFolder
+		}
 		matter := mappings[document.CaseID]
 		if matter.IsZero() {
 			result.FilesSkipped++
@@ -96,9 +99,20 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 		if err := app.Identity.StillHolds(ctx, p, domain.RoleAdmin); err != nil {
 			return result, err
 		}
+		var folderID domain.ID
+		if parent := path.Dir(document.RelativePath); parent != "." {
+			// Togavsu folders have one level. Retain the source hierarchy in the folder label.
+			folderName := strings.NewReplacer("%", "%25", " › ", "%E2%80%BA", "/", " › ").Replace(parent)
+			folder, err := app.docs.Files.FolderByName(ctx, p, matter, folderName)
+			if err != nil {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: document.CaseID, File: document.RelativePath, Reason: "The source folder could not be created. Check the document at the matter root."})
+			} else {
+				folderID = folder.ID
+			}
+		}
 		var authorizationErr error
 		original := files.PortableOriginal{
-			Name: name, MatterID: matter, MediaType: media, Size: int64(len(document.Body)), SHA256: myCaseDigest(document.Body),
+			Name: name, MatterID: matter, FolderID: folderID, MediaType: media, Size: int64(len(document.Body)), SHA256: myCaseDigest(document.Body),
 			InstallationID: install, SourceSystem: "mycase", DatasetID: fileDataset,
 			SourceFileID: "doc-" + id, SourceVersionID: "ver-" + id, ArchiveSHA256: archiveDigest, MyCaseBundle: true,
 			AuthorizeCommit: func(ctx context.Context) error {

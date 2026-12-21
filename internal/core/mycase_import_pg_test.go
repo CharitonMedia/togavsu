@@ -8,13 +8,109 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/supervisor"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
+
+func TestMyCaseMatterBackupRestore(t *testing.T) {
+	tool := func(env, fallback string) string {
+		if configured := os.Getenv(env); configured != "" {
+			return configured
+		}
+		bin, err := exec.LookPath(fallback)
+		if err != nil {
+			t.Skipf("%s is unavailable", fallback)
+		}
+		return bin
+	}
+	psql, dump := tool("TOGAVSU_PSQL", "psql"), tool("TOGAVSU_PG_DUMP", "pg_dump")
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	ctx := t.Context()
+	const dataset = "synthetic-mycase-restore"
+	const original = "synthetic archived letter"
+	entries := [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Example Estate,Probate\n"},
+		{"people.csv", "MyCase ID,First Name,Last Name,Case Link IDs\n901,Avery,Example,7001\n"},
+		{"Mycase-docs-backup/Cases/E/Example Estate/Correspondence/2026/Letter.txt", original},
+	}
+	response := postMyCaseBundle(t, d, dataset, entries)
+	if response.code != http.StatusOK || !strings.Contains(response.body, "Documents filed: 1.") {
+		t.Fatalf("MyCase import = %d %s", response.code, response.body)
+	}
+	dsn := d.cfg.DatabaseURL
+	const pass = "synthetic-mycase-backup-passphrase"
+	backup := &supervisor.Store{
+		Dir: t.TempDir(), Passphrase: pass, Dump: supervisor.DumpCommand(dump, dsn),
+		FieldKey: supervisor.DatabaseFieldKey(psql, dsn, d.cfg.Key),
+		FileBytes: func(ctx context.Context, w io.Writer) error {
+			_, err := d.app.Files.ExportBytes(ctx, d.adminP(), w, nil)
+			return err
+		},
+	}
+	meta, err := backup.Create(ctx, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(d.cfg.DataDir, "files")
+	if err := os.Rename(root, filepath.Join(d.cfg.DataDir, "files-before-restore")); err != nil {
+		t.Fatal(err)
+	}
+	err = backup.Restore(ctx, meta.ID, pass, func(ctx context.Context, payload supervisor.RestorePayload) error {
+		if err := supervisor.ApplyProductRestore(ctx, psql, testkit.AdminURL(t), dsn, d.cfg.Key, payload); err != nil {
+			return err
+		}
+		app, err := Open(ctx, d.cfg)
+		if err != nil {
+			return err
+		}
+		d.app = app
+		handler := app.Handler()
+		d.handler.Store(&handler)
+		stream, err := os.Open(payload.FileBytes)
+		if err != nil {
+			return err
+		}
+		defer stream.Close()
+		report, err := app.Files.RestoreBytes(ctx, d.adminP(), stream)
+		if err == nil && report.Restored == 0 {
+			return errors.New("restore did not recover any missing file bytes")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matter, file, version string
+	if err := d.app.Pool.QueryRow(`SELECT m.matter_id, p.file_id, p.version_id
+		FROM core.mycase_matter_mapping m JOIN core.portable_document_provenance p ON p.matter_id = m.matter_id
+		JOIN core.folders f ON f.id = p.folder_id
+		WHERE m.dataset_id = $1 AND m.case_id = '7001' AND f.name = 'Correspondence › 2026'`, dataset).Scan(&matter, &file, &version); err != nil {
+		t.Fatal(err)
+	}
+	parties, err := d.app.Practice.ListParties(ctx, d.adminP(), domain.ID(matter))
+	if err != nil || len(parties) != 1 || parties[0].Role != "client" {
+		t.Fatalf("restored client relationship = %+v, %v", parties, err)
+	}
+	if code, got := d.download(d.admin, file, version); code != http.StatusOK || string(got) != original {
+		t.Fatalf("restored download = %d %q", code, got)
+	}
+	response = postMyCaseBundle(t, d, dataset, entries)
+	if response.code != http.StatusOK || !strings.Contains(response.body, "Documents filed: 0. Already filed: 1.") {
+		t.Fatalf("replay after restore = %d %s", response.code, response.body)
+	}
+}
 
 func TestDirectMyCaseImportContinuesAfterMatterValidation(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
@@ -55,8 +151,9 @@ func TestDirectMyCaseImportFilesIntoMatchingMatter(t *testing.T) {
 	if err := d.app.Pool.QueryRow(`SELECT matter_id FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7001'`, dataset).Scan(&matter); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.app.Pool.QueryRow(`SELECT file_id, version_id FROM core.portable_document_provenance
-		WHERE matter_id = $1 AND folder_id = '' AND display_name = 'Letter.txt'`, matter).Scan(&file, &version); err != nil {
+	if err := d.app.Pool.QueryRow(`SELECT p.file_id, p.version_id FROM core.portable_document_provenance p
+		JOIN core.folders f ON f.id = p.folder_id
+		WHERE p.matter_id = $1 AND f.name = 'Correspondence' AND p.display_name = 'Letter.txt'`, matter).Scan(&file, &version); err != nil {
 		t.Fatal(err)
 	}
 	if code, got := d.download(d.admin, file, version); code != http.StatusOK || string(got) != "first synthetic original" {

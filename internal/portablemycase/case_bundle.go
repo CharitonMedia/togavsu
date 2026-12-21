@@ -32,6 +32,8 @@ type CaseDocument struct {
 	CaseID       string
 	RelativePath string
 	Body         []byte
+	// TitleFolder records a title-based match so a saved exact case ID can win.
+	TitleFolder string
 	// AlternatePath separates two members resolving to the same case path.
 	AlternatePath string
 }
@@ -182,11 +184,13 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 			folder, relative, ok = strings.Cut(relative, "/")
 		}
 		caseID := folder
+		var titleFolder string
 		if mapped, listed := folders[folder]; listed {
 			caseID = mapped
 		} else if !ids[folder] {
 			if mapped, known := titles[caseFolderTitle(folder)]; known {
 				caseID = mapped
+				titleFolder = folder
 			}
 		}
 		if !ok || !validNativeCaseID(caseID) {
@@ -194,7 +198,7 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 			continue
 		}
 		key := [2]string{caseID, relative}
-		document := CaseDocument{CaseID: caseID, RelativePath: relative, Body: file.body}
+		document := CaseDocument{CaseID: caseID, RelativePath: relative, Body: file.body, TitleFolder: titleFolder}
 		if casePaths[key] {
 			document.AlternatePath = file.name
 			if occurrence := memberOccurrences[file.name]; occurrence > int(0) {
@@ -213,7 +217,8 @@ func caseFolderTitle(value string) string {
 }
 
 func alphabeticCaseBucket(value string) bool {
-	if len(value) != int(1) {
+	const letterWidth = 1 << 0
+	if len(value) != letterWidth {
 		return false
 	}
 	return (value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')

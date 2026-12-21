@@ -119,3 +119,8 @@ do
   fi
 done
 rm -f "$log"
+
+# The full repository can exercise a real MyCase import through the core.
+if [ -d "$root/internal/core" ]; then
+  go test -count=1 -v ./internal/core/ -run '^TestMyCaseMatterBackupRestore$'
+fi
