@@ -5,6 +5,7 @@
   var endpoint = "/api/v1/ai/connections";
   var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
   var title = root.querySelector("[data-state]");
+  var reload = root.querySelector("[data-reload]");
   var rows = root.querySelector("[data-connections]");
   var markers = root.querySelector("[data-markers]");
   var edit = root.querySelector("[data-connection]");
@@ -107,6 +108,7 @@
         show(result.ok ? "Discovered " + result.models.length + " models for " + c.id + "." : "The connection check failed. Approvals were unchanged.");
       });
       button(controls, "Disconnect", async function () {
+        if (!window.confirm("Disconnect " + c.id + "? This revokes its route approvals and removes its saved key.")) return;
         var disconnected = Object.assign({}, c, {enabled: false, revision: c.revision + 1, has_credential: false});
         var remaining = config.approvals.filter(function (a) {return a.route.connection_id !== c.id;});
         paint(await saveChange(newer(config.connections, disconnected), remaining));
@@ -143,6 +145,7 @@
       if (!config) return;
       var id = d.get("id").trim();
       var old = config.connections.find(function (c) {return c.id === id;});
+      if (old && !window.confirm("Change " + id + "? Confirm replacing its route approvals and stored key.")) return;
       var provider = d.get("provider");
       var enabled = d.has("enabled");
       var c = {
@@ -186,5 +189,10 @@
     });
   });
 
-  run(async function () { paint(await api("GET", "")); show("Named inference connections loaded."); });
+  function load() {
+    return run(async function () { paint(await api("GET", "")); show("Named inference connections loaded."); });
+  }
+
+  reload.addEventListener("click", load);
+  load();
 })();
