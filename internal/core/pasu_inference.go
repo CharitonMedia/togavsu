@@ -381,6 +381,16 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	const op = "checkPasuAiConnection"
 	ctx, key := r.Context(), r.Header.Get("Idempotency-Key")
+	if key != "" {
+		// The firm runs one core. Reserve this request key before any provider
+		// call, without claiming a pooled connection during network I/O.
+		release, err := a.reservePasuCatalogCheck(ctx, idemLockName(actor, op, key))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		defer release()
+	}
 	if replay, found, err := a.idemStored(ctx, actor, op, key, raw); err != nil || found {
 		if err != nil {
 			writeErr(w, err)
@@ -397,7 +407,7 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 	// Credential preparation checks current admin status and the same named
 	// revision on the established connection, before any credential is sent.
 	// No database transaction is held over the actual provider request.
-	ids, err := a.refreshPasuInventory(ctx, transport, c, actor.UserID, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
+	ids, err := a.refreshPasuInventory(ctx, transport, c, actor, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
 		return locked.CheckConnection(ctx, actor, c.ID, c.Revision, func(v inference.Connection, k string) error {
 			if v != c {
 				return inference.ErrDenied
@@ -535,9 +545,6 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 				}
 				if err != nil {
 					return "", inference.ErrConfig
-				}
-				if err := checkModel(ctx, store, selected); err != nil {
-					return "", err
 				}
 				return key, nil
 			}, func(ctx context.Context) error {

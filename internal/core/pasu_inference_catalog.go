@@ -19,10 +19,31 @@ type pasuApprovedModel struct {
 	Availability inference.ModelAvailability `json:"availability"`
 }
 
+func (a *App) reservePasuCatalogCheck(ctx context.Context, key string) (func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		token := make(chan struct{})
+		prior, taken := a.pasuCatalogChecks.LoadOrStore(key, token)
+		if !taken {
+			return func() {
+				a.pasuCatalogChecks.Delete(key)
+				close(token)
+			}, nil
+		}
+		select {
+		case <-prior.(chan struct{}):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // refreshPasuInventory gives admin checks and workspace pickers the same
 // metadata path. Authorize before joining an in-flight request and again after
 // it returns. Do not publish or return results for a revoked connection.
-func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.PasuTransport, c inference.Connection, actor domain.ID,
+func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.PasuTransport, c inference.Connection, actor domain.Principal,
 	read func(context.Context, *inference.Store, func(string) error) error,
 ) ([]string, error) {
 	credential := func(ctx context.Context) (string, error) {
@@ -45,7 +66,11 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 			if discoveryErr != nil {
 				return discoveryErr
 			}
-			return locked.RememberCatalog(ctx, actor, c, found, complete)
+			changed, err := locked.RememberCatalog(ctx, actor, c, found, complete)
+			if err != nil || !changed {
+				return err
+			}
+			return a.publish(ctx, actor, "setting.updated", "setting", domain.ID("pasu.ai_model_availability"), "Updated Pasu model availability from provider metadata")
 		})
 		if err != nil {
 			return nil, false, err
@@ -148,7 +173,7 @@ func (a *App) refreshPasuApprovedModelsForRoute(ctx context.Context, actor domai
 		return err
 	}
 	d := inference.Dispatch{Connection: connection, Model: k.Model, Operation: k.Operation, Class: class, Receipt: receipt}
-	_, err = a.refreshPasuInventory(ctx, transport, connection, actor.UserID, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
+	_, err = a.refreshPasuInventory(ctx, transport, connection, actor, func(ctx context.Context, locked *inference.Store, use func(string) error) error {
 		if err := authorize(ctx, k, class); err != nil {
 			return inference.ErrDenied
 		}

@@ -86330,7 +86330,7 @@
       "post": {
         "operationId": "checkPasuAiConnection",
         "summary": "Check a named AI connection and discover models",
-        "description": "Checks the stored connection revision without sending prompts or changing approval or data policy.",
+        "description": "Checks the stored connection revision and saves changed model availability metadata. Does not send prompts or change route approvals or model contract terms.",
         "tags": [
           "AI"
         ],
@@ -86424,10 +86424,14 @@
             "ai:admin"
           ],
           "public": false,
-          "client": "deny"
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
         },
-        "x-togavsu-events": [],
-        "x-togavsu-writes": false,
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
           "tool": "checkPasuAiConnection",

@@ -67,5 +67,5 @@ def add_pasu_inference_routes(api) -> None:
             body_schema=_WRITE, response_schema=_VIEW, events=["setting.updated"], **common)
     api.add("post", "/api/v1/ai/connections/check", operation_id="checkPasuAiConnection",
             summary="Check a named AI connection and discover models",
-            description="Checks the stored connection revision without sending prompts or changing approval or data policy.",
-            body_schema=_CHECK, response_schema=_DISCOVERY, writes=False, **common)
+            description="Checks the stored connection revision and saves changed model availability metadata. Does not send prompts or change route approvals or model contract terms.",
+            body_schema=_CHECK, response_schema=_DISCOVERY, events=["setting.updated"], **common)

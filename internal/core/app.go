@@ -127,9 +127,10 @@ type App struct {
 	Trust    *trust.Service
 	Billing  *billing.Service
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
-	Calendar         *calendar.Service
-	PasuTasks        *pasutasks.Service
-	pasuModelCatalog inference.Catalog
+	Calendar          *calendar.Service
+	PasuTasks         *pasutasks.Service
+	pasuModelCatalog  inference.Catalog
+	pasuCatalogChecks sync.Map
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
 	CalSync   *calsync.Engine
 	Files     *files.Service

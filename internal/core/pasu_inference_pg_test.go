@@ -116,6 +116,11 @@ func TestPGPasuNamedConnections(t *testing.T) {
 	if checks.Load() != 1 || before.json["ok"] != true || !strings.Contains(before.body, "fixture-model") {
 		t.Fatalf("discovery failed: %v", before.json)
 	}
+	var observed int
+	if err := f.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity='setting' AND entity_id=$1 AND new_value::jsonb->>'models'='1'`,
+		"pasu.private.inference.catalog."+c.ID).Scan(&observed); err != nil || observed != 1 {
+		t.Fatalf("expected one sanitized catalog audit entry for original check and replay: %d, %v", observed, err)
+	}
 	checked := inference.Key{ConnectionID: c.ID, ConnectionRevision: c.Revision, Model: "fixture-model", Operation: inference.Chat}
 	if got := f.app.pasuModelCatalog.Availability(checked); got != inference.ModelAvailable {
 		t.Fatalf("server did not retain the recognized model: %s", got)

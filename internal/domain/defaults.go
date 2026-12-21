@@ -324,6 +324,7 @@ const (
 	PasuInferenceModelMaxBytes             = 256
 	PasuInferenceCredentialMaxBytes        = 8192
 	PasuInferenceReplyMaxBytes             = 1 << 20
+	PasuInferenceCatalogMaxModels          = 4096
 	PasuInferenceAuditGrace                = 5 * time.Second
 	PasuInferenceMaxReportedTokens         = 1<<31 - 1
 	PasuEmptyRegistryRevision       uint64 = 1
