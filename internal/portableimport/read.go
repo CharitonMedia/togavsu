@@ -252,7 +252,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 				return parsedArchive{}, err
 			}
 		}
-		if row.holdCode != "invalid_dependency" && invalidCurrentVersion(row, parsed.open, parsed.held) {
+		if row.holdCode != "invalid_dependency" && invalidRequiredRelationship(row, parsed.open, parsed.held) {
 			if err := parsed.addFinding(lim, Finding{Code: "invalid_dependency", Entity: row.entity, SourceID: row.sourceID}); err != nil {
 				return parsedArchive{}, err
 			}
@@ -910,7 +910,7 @@ func dependencyReason(_ context.Context, row *decoded, open, held map[string]*de
 	if absentRequiredRecord(row, open, held) {
 		return "missing_dependency"
 	}
-	if invalidCurrentVersion(row, open, held) {
+	if invalidRequiredRelationship(row, open, held) {
 		return "invalid_dependency"
 	}
 	var reason string
@@ -931,7 +931,10 @@ func dependencyReason(_ context.Context, row *decoded, open, held map[string]*de
 	return reason
 }
 
-func invalidCurrentVersion(row *decoded, open, held map[string]*decoded) bool {
+func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) bool {
+	if row.entity == "trust_ledger" {
+		return slices.Contains(row.deps, depRef{entity: "trust_ledger", id: row.sourceID})
+	}
 	if row.entity != "files" || row.currentVersion == "" {
 		return false
 	}

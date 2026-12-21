@@ -336,13 +336,26 @@ func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			party := fmt.Sprintf(`{"id":"party-1","contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"},"role":"client"%s}`, tc.fields)
-			raw := archiveWithParties(t, "export-1", []string{party}, contactLine("c-ready", secretName, ""))
+			raw := archiveWithStreams(t, "export-1", map[string][]string{"matter_parties": {party}}, contactLine("c-ready", secretName, ""))
 			fx := newFixture(t, raw)
 			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
 			if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
 				t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
 			}
 		})
+	}
+}
+
+func TestSelfReversingTrustEntryBlocksContactApproval(t *testing.T) {
+	const entry = `{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"reversal","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`
+	raw := archiveWithStreams(t, "export-1", map[string][]string{
+		"trust_accounts": {`{"id":"trust-1","name":"IOLTA","currency":"USD"}`},
+		"trust_ledger":   {entry},
+	}, contactLine("c-ready", secretName, ""))
+	fx := newFixture(t, raw)
+	offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
+	if err != nil || len(offer.Eligible) != 0 {
+		t.Fatalf("self-reversing trust entry left eligible contacts: %v, error %v", offer.Eligible, err)
 	}
 }
 
@@ -1679,10 +1692,10 @@ func contactLine(id, name, mode string) string {
 
 func archive(t *testing.T, exportID string, lines ...string) []byte {
 	t.Helper()
-	return archiveWithParties(t, exportID, nil, lines...)
+	return archiveWithStreams(t, exportID, nil, lines...)
 }
 
-func archiveWithParties(t *testing.T, exportID string, parties []string, lines ...string) []byte {
+func archiveWithStreams(t *testing.T, exportID string, streams map[string][]string, lines ...string) []byte {
 	t.Helper()
 	const schema = `{
   "type": "object",
@@ -1695,8 +1708,8 @@ func archiveWithParties(t *testing.T, exportID string, parties []string, lines .
   }
 }`
 	entities := []map[string]any{{"name": "contacts", "count": len(lines), "schema": "schemas/contacts.schema.json"}}
-	if len(parties) != 0 {
-		entities = append(entities, map[string]any{"name": "matter_parties", "count": len(parties), "schema": "schemas/matter_parties.schema.json"})
+	for name, rows := range streams {
+		entities = append(entities, map[string]any{"name": name, "count": len(rows), "schema": "schemas/" + name + ".schema.json"})
 	}
 	manifest, err := json.Marshal(map[string]any{
 		"format": "togavsu-portable-data", "format_version": 1, "export_id": exportID,
@@ -1714,9 +1727,9 @@ func archiveWithParties(t *testing.T, exportID string, parties []string, lines .
 		{"schemas/contacts.schema.json", schema},
 		{"data/contacts.jsonl", body},
 	}
-	if len(parties) != 0 {
-		members = append(members, struct{ name, contents string }{"schemas/matter_parties.schema.json", `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`},
-			struct{ name, contents string }{"data/matter_parties.jsonl", strings.Join(parties, "\n") + "\n"})
+	for name, rows := range streams {
+		members = append(members, struct{ name, contents string }{"schemas/" + name + ".schema.json", `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`},
+			struct{ name, contents string }{"data/" + name + ".jsonl", strings.Join(rows, "\n") + "\n"})
 	}
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
