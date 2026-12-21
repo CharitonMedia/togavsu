@@ -350,26 +350,30 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	if !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 2 || len(attempts) != 0 {
 		t.Fatalf("resuming revoked alternative reached transport: secondary %d attempts %d, %v", secondaryCalls.Load(), len(attempts), err)
 	}
-	// An enclosing file/run transaction cannot undo the fact that a
-	// provider already received the prompt.
+	// Owning data must commit before dispatch. An open caller transaction
+	// must not hold the only pool connection while the provider check starts.
 	revoked.Store(false)
 	var before, after int
 	const observed = `SELECT count(*) FROM audit_log WHERE entity = 'pasu_ai_attempt' AND field IN ('intent','outcome')`
 	if err := f.app.Pool.QueryRow(observed).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	abort := errors.New("synthetic enclosing transaction rollback")
+	nestedCalls := secondaryCalls.Load()
 	err = audit.WithTx(context.Background(), f.app.Pool, func(ctx context.Context) error {
-		if _, _, err := f.app.callPasuInference(ctx, actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant); err != nil {
-			return err
-		}
-		return abort
+		_, _, err := f.app.callPasuInference(ctx, actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant)
+		return err
 	})
-	if !errors.Is(err, abort) {
-		t.Fatalf("expected only simulated rollback, got %v", err)
+	if !errors.Is(err, inference.ErrConfig) || secondaryCalls.Load() != nestedCalls {
+		t.Fatalf("open caller transaction reached the provider: %v", err)
+	}
+	if err := f.app.Pool.QueryRow(observed).Scan(&after); err != nil || after != before {
+		t.Fatalf("unsent turn logged an attempt: %d to %d, %v", before, after, err)
+	}
+	if _, _, err := f.app.callPasuInference(context.Background(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant); err != nil {
+		t.Fatalf("could not dispatch after caller transaction closed: %v", err)
 	}
 	if err := f.app.Pool.QueryRow(observed).Scan(&after); err != nil || after != before+2 {
-		t.Fatalf("attempt receipt did not survive rollback: %d to %d, %v", before, after, err)
+		t.Fatalf("completed attempt was not recorded: %d to %d, %v", before, after, err)
 	}
 	omitUsage.Store(true)
 	if _, _, err := f.app.callPasuInference(context.Background(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant); err != nil {

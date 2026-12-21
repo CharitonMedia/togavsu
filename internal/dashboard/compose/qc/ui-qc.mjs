@@ -214,7 +214,15 @@ for (const pg of plan.pages) {
       if (await page.$eval(marker, row => !row.textContent.includes("Local / private infrastructure"))) {
         problems.push("Pasu evidence-backed Local approval did not display the private marker");
       }
-      await click(marker + " button", "revoke the exact approved route");
+      if (await page.$eval(marker, row => !row.textContent.includes("Protected matter data"))) {
+        problems.push("Pasu approval did not show the saved protected grant");
+      }
+      await click(marker + " [data-edit-approval]", "review the saved approval");
+      if (await page.$eval(route, form => form.elements.model.value !== "qc-local-model" ||
+        form.elements.reference_id.value !== "qc-private-evidence" || !form.elements.allow_protected.checked)) {
+        problems.push("Pasu approval editor did not reload the saved model record and grant");
+      }
+      await click(marker + " [data-revoke-approval]", "revoke the exact approved route");
       await status("Revoked approval for qc-local-model.");
       if (await page.$eval(marker, row => !row.textContent.includes("Blocked / unverified"))) {
         problems.push("Pasu revoked approval still displayed an approved marker");

@@ -64,6 +64,7 @@
     el.textContent = label;
     el.addEventListener("click", function () { run(handler); });
     cell.appendChild(el);
+    return el;
   }
 
   function saveChange(connections, approvals, credentials) {
@@ -116,6 +117,55 @@
   routes.elements.model.addEventListener("input", resetRouteApproval);
   routes.elements.operation.addEventListener("change", resetRouteApproval);
 
+  function localTime(value) {
+    var time = new Date(value);
+    if (!Number.isFinite(time.getTime())) return "";
+    return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+  }
+
+  function sameRoute(a, b) {
+    return a.connection_id === b.connection_id && a.connection_revision === b.connection_revision &&
+      a.model === b.model && a.operation === b.operation;
+  }
+
+  function editApproval(approval) {
+    var k = approval.route;
+    var c = config.connections.find(function (v) {
+      return v.enabled && v.id === k.connection_id && v.revision === k.connection_revision;
+    });
+    if (!c) throw new Error("This connection has changed. Reload model connections.");
+    selectRoute(k.connection_id, true);
+    routes.elements.model.value = k.model;
+    routes.elements.operation.value = k.operation;
+    routes.elements.allow_general.checked = approval.allow_general;
+    routes.elements.allow_protected.checked = approval.allow_protected;
+    var record = approval.evidence;
+    if (record) {
+      var terms = record.conditions;
+      routes.elements.reference_id.value = record.reference_id;
+      routes.elements.expires_at.value = localTime(record.expires_at);
+      routes.elements.private_processing.checked = terms.private_processing;
+      routes.elements.training.value = terms.training;
+      routes.elements.retention.value = terms.retention;
+      routes.elements.retention_days.value = terms.retention_days || "";
+      routes.elements.exclusion.checked = terms.exclusion;
+    }
+    routes.closest("details").open = true;
+    routes.elements.allow_general.focus();
+  }
+
+  function recordSummary(record) {
+    if (!record) return "No contract record";
+    var t = record.conditions;
+    var retention = {zero: "none", limited: t.retention_days + " days", applies: "applies", unknown: "unknown"}[t.retention];
+    var training = {allowed: "allowed", not_allowed: "not allowed", unknown: "unknown"}[t.training];
+    return "Training: " + training + " · Retention: " + retention +
+      (t.private_processing ? " · Verified private processing" : "") +
+      (t.exclusion ? " · Operation exception recorded" : "") +
+      " · Record " + record.reference_id + " · Effective " + new Date(record.effective_at).toLocaleString() +
+      " · Expires " + new Date(record.expires_at).toLocaleString();
+  }
+
   function newer(other, connection) {
     return other.filter(function (c) {return c.id !== connection.id;}).concat([connection]);
   }
@@ -156,19 +206,22 @@
       var row = markers.insertRow();
       var k = a.route;
       var found = config.markers.find(function (m) {
-        return m.connection_id === k.connection_id && m.model === k.model && m.operation === k.operation;
+        return sameRoute(m, k);
       });
       appendCell(row, k.connection_id + " / " + k.model + " / " + k.operation);
       appendCell(row, found ? (known[found.marker] || known.unknown) : "Blocked / unverified");
-      appendCell(row, found && found.evidence_ref ? found.evidence_ref + " · expires " + found.evidence_expires_at : "");
+      var scope = [a.allow_general ? "General" : "", a.allow_protected ? "Protected matter data" : ""].filter(Boolean);
+      appendCell(row, a.approved ? (scope.join(" / ") || "None") : "Revoked");
+      appendCell(row, recordSummary(a.evidence));
       var cell = appendCell(row, "");
       if (a.approved) {
+        button(cell, "Edit approval", function () { editApproval(a); }).dataset.editApproval = "";
         button(cell, "Revoke", async function () {
           var revoked = Object.assign({}, a, {revision: a.revision + 1, approved: false});
           var all = config.approvals.map(function (x) {return x === a ? revoked : x;});
           paint(await saveChange(config.connections, all));
           show("Revoked approval for " + k.model + ".");
-        });
+        }).dataset.revokeApproval = "";
       }
     });
   }
@@ -213,17 +266,23 @@
         throw new Error("The connection changed. Re-enter the model and any route evidence for the current connection.");
       }
       var k = {connection_id: c.id, connection_revision: c.revision, model: d.get("model").trim(), operation: d.get("operation")};
-      var old = config.approvals.find(function (a) {return a.route.connection_id === c.id && a.route.model === k.model && a.route.operation === k.operation;});
+      var old = config.approvals.find(function (a) {return sameRoute(a.route, k);});
       var a = {route: k, revision: old ? old.revision + 1 : 1, approved: true,
         allow_general: d.has("allow_general"), allow_protected: d.has("allow_protected")};
       var reference = d.get("reference_id").trim();
+      if (!reference && old && old.evidence && !window.confirm("Remove the contract record for " + k.model + "?")) return;
       if (reference) {
         var expires = new Date(d.get("expires_at"));
         if (!Number.isFinite(expires.getTime())) throw new Error("Enter the expiration date and time of the evidence.");
-        a.evidence = {route: k, endpoint_id: c.endpoint_id, account_id: c.account_id, revision: old && old.evidence ? old.evidence.revision + 1 : 1,
-          reference_id: reference, effective_at: new Date().toISOString(), expires_at: expires.toISOString(),
-          conditions: {private_processing: d.has("private_processing"), training: d.get("training"),
-            retention: d.get("retention"), retention_days: Number(d.get("retention_days")) || 0, exclusion: d.has("exclusion")}};
+        var prior = old && old.evidence;
+        var terms = {private_processing: d.has("private_processing"), training: d.get("training"),
+          retention: d.get("retention"), retention_days: Number(d.get("retention_days")) || 0, exclusion: d.has("exclusion")};
+        var unchanged = prior && prior.reference_id === reference &&
+          localTime(prior.expires_at) === localTime(expires) &&
+          Object.keys(terms).every(function (field) { return terms[field] === prior.conditions[field]; });
+        a.evidence = unchanged ? prior : {route: k, endpoint_id: c.endpoint_id, account_id: c.account_id,
+          revision: prior ? prior.revision + 1 : 1, reference_id: reference, effective_at: new Date().toISOString(),
+          expires_at: expires.toISOString(), conditions: terms};
       }
       if ((a.evidence || a.allow_protected) &&
           !window.confirm("Approve " + k.model + " for " + k.operation + " on account " + c.account_id + ", endpoint " + c.endpoint_id + " (connection revision " + c.revision + ")?")) return;

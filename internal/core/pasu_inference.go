@@ -34,6 +34,9 @@ func (a *App) inferenceStore() (*inference.Store, error) {
 // withPasuConnectionRecord gives the final local check one transaction for the
 // model record, credential and current authority. Return before provider I/O.
 func (a *App) withPasuConnectionRecord(ctx context.Context, fn func(context.Context, *inference.Store) error) error {
+	if audit.Tx(ctx, a.Pool) != nil {
+		return inference.ErrConfig
+	}
 	return audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
 		tx := audit.Tx(ctx, a.Pool)
 		store, err := inference.NewStore(db.SettingsInTx(tx, "postgres"), a.setupKey, a.now)
@@ -321,6 +324,10 @@ func (a *App) changePasuConnections(w http.ResponseWriter, r *http.Request) {
 var pasuDiscoveryAdmission = make(chan struct{}, domain.PasuDiscoveryConcurrency)
 
 func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
+	if audit.Tx(r.Context(), a.Pool) != nil {
+		writeErr(w, pasuInferenceErr(inference.ErrConfig))
+		return
+	}
 	actor, err := a.admin(r)
 	if err != nil {
 		writeErr(w, err)
@@ -443,22 +450,30 @@ func (a *App) pasuTransport(ctx context.Context) (doctender.PasuTransport, error
 	return doctender.PasuTransport{Timeout: duration}, nil
 }
 
+func pasuInferenceSurface(operation inference.Operation) (pasu.Surface, error) {
+	switch operation {
+	case inference.Chat:
+		return pasu.Chat, nil
+	case inference.BotStage:
+		return pasu.Bots, nil
+	default:
+		return "", inference.ErrDenied
+	}
+}
+
 // callPasuInference is the single internal entry point for Pasu chat and bot
 // runs. The owning service supplies authorize, bound to the current verified
 // actor and exact context scope, not to a request-body classification or grant.
 func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req inference.Request, prompt doctender.Request, authorize func(context.Context, inference.Key, inference.DataClass) error) (doctender.Response, []inference.Attempt, error) {
-	if authorize == nil || actor.UserID.IsZero() || a.DocTender == nil {
+	// Commit the caller's operation before starting a turn. Even with one
+	// pooled connection, a provider call cannot wait on its caller's locks.
+	if authorize == nil || actor.UserID.IsZero() || a.DocTender == nil || audit.Tx(ctx, a.Pool) != nil {
 		return doctender.Response{}, nil, inference.ErrConfig
 	}
 	grant := func(ctx context.Context, k inference.Key, class inference.DataClass) error {
-		var surface pasu.Surface
-		switch k.Operation {
-		case inference.Chat:
-			surface = pasu.Chat
-		case inference.BotStage:
-			surface = pasu.Bots
-		default:
-			return inference.ErrDenied
+		surface, err := pasuInferenceSurface(k.Operation)
+		if err != nil {
+			return err
 		}
 		if err := pasu.Require(ctx, a.Settings, surface); err != nil {
 			return err
@@ -486,10 +501,22 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 				}
 				var key string
 				err := a.withPasuConnectionRecord(ctx, func(ctx context.Context, locked *inference.Store) error {
+					if err := authorize(ctx, selected, d.Class); err != nil {
+						return inference.ErrDenied
+					}
+					// Check the switch after scope authorization has finished
+					// waiting. A previously committed disable wins.
+					surface, err := pasuInferenceSurface(selected.Operation)
+					if err != nil {
+						return err
+					}
+					if err := db.LockSettingRead(ctx, audit.Tx(ctx, a.Pool), string(surface)); err != nil {
+						return err
+					}
+					if err := pasu.Require(ctx, a.Settings, surface); err != nil {
+						return inference.ErrDenied
+					}
 					return locked.WithCredential(ctx, d, func(secret string) error {
-						if err := grant(ctx, selected, d.Class); err != nil {
-							return inference.ErrDenied
-						}
 						key = secret
 						return nil
 					})
