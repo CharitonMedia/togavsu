@@ -10,6 +10,8 @@ import (
 	"strconv"
 
 	"github.com/CharitonMedia/togavsu/internal/access"
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
@@ -18,7 +20,9 @@ import (
 func (a *App) openPasuTasks() {
 	a.PasuTasks = &pasutasks.Service{
 		Pool: a.Pool, Audit: a.Audit, Access: access.Gate{Policy: a.Practice.Policy}, Now: a.now,
-		RequireInbox:   func(ctx context.Context) error { return pasu.Require(ctx, a.Settings, pasu.KanbanInbox) },
+		RequireInbox: func(ctx context.Context) error {
+			return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool)), a.Settings, pasu.KanbanInbox)
+		},
 		VerifyArtifact: a.verifyPasuArtifact,
 	}
 }
@@ -75,12 +79,63 @@ func pasuResult(w http.ResponseWriter, value any, err error) {
 	writeJSON(w, http.StatusOK, value)
 }
 
-func pasuCreated(w http.ResponseWriter, value any, err error) {
+// pasuWrite shares the core transport idempotency contract across REST and MCP.
+func pasuWrite[T any](a *App, w http.ResponseWriter, r *http.Request, p domain.Principal, op string, body any, run func(context.Context) (int, T, error)) {
+	if err := pasutasks.RequireStaff(p); err != nil {
+		writeErr(w, err)
+		return
+	}
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" {
+		status, value, err := run(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, status, value)
+		return
+	}
+	request, err := json.Marshal(struct {
+		Path string
+		Body any
+	}{r.URL.Path, body})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, value)
+	res, replay, err := a.idempotentTx(r.Context(), p, op, key, request, func(ctx context.Context) (idemResult, error) {
+		status, value, err := run(ctx)
+		return idemResult{Status: status, Body: value}, err
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if replay {
+		// An idempotency receipt is not an access grant. Recheck the current task
+		// scope and project any historical pins through the existing resolver.
+		var value T
+		raw, ok := res.Body.(json.RawMessage)
+		if !ok || json.Unmarshal(raw, &value) != nil {
+			writeErr(w, domain.NotFound("receipt"))
+			return
+		}
+		switch v := any(value).(type) {
+		case pasutasks.Task:
+			res.Body, err = a.PasuTasks.ReplayTask(r.Context(), p, v)
+		case pasutasks.Comment:
+			_, err = a.PasuTasks.Get(r.Context(), p, v.TaskID)
+		case pasutasks.InboxItem:
+			_, err = a.PasuTasks.Get(r.Context(), p, v.TaskID)
+		default:
+			err = domain.NotFound("receipt")
+		}
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	writeJSON(w, res.Status, res.Body)
 }
 
 func (a *App) pasuLimit(r *http.Request) (int, error) {
@@ -158,8 +213,10 @@ func (a *App) pasuTaskCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	v, err := a.PasuTasks.Create(r.Context(), p, in)
-	pasuCreated(w, v, err)
+	pasuWrite(a, w, r, p, "createPasuTask", in, func(ctx context.Context) (int, pasutasks.Task, error) {
+		value, err := a.PasuTasks.Create(ctx, p, in)
+		return http.StatusCreated, value, err
+	})
 }
 
 func (a *App) pasuTaskGet(w http.ResponseWriter, r *http.Request) {
@@ -183,8 +240,10 @@ func (a *App) pasuTaskEdit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	v, err := a.PasuTasks.Update(r.Context(), p, pasuID(r, "task_id"), in)
-	pasuResult(w, v, err)
+	pasuWrite(a, w, r, p, "updatePasuTask", in, func(ctx context.Context) (int, pasutasks.Task, error) {
+		value, err := a.PasuTasks.Update(ctx, p, pasuID(r, "task_id"), in)
+		return http.StatusOK, value, err
+	})
 }
 
 func (a *App) pasuTaskAssign(w http.ResponseWriter, r *http.Request) {
@@ -206,8 +265,14 @@ func (a *App) pasuTaskAssign(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("assignee_id", "supply a user ID or null"))
 		return
 	}
-	v, err := a.PasuTasks.Assign(r.Context(), p, pasuID(r, "task_id"), in.Version, assignee)
-	pasuResult(w, v, err)
+	normalized := struct {
+		Version  int64
+		Assignee *domain.ID
+	}{in.Version, assignee}
+	pasuWrite(a, w, r, p, "assignPasuTask", normalized, func(ctx context.Context) (int, pasutasks.Task, error) {
+		value, err := a.PasuTasks.Assign(ctx, p, pasuID(r, "task_id"), in.Version, assignee)
+		return http.StatusOK, value, err
+	})
 }
 
 func (a *App) pasuTaskArtifact(w http.ResponseWriter, r *http.Request) {
@@ -229,8 +294,14 @@ func (a *App) pasuTaskArtifact(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("artifact", "supply a file and version ID or null"))
 		return
 	}
-	v, err := a.PasuTasks.LinkArtifact(r.Context(), p, pasuID(r, "task_id"), in.Version, ref)
-	pasuResult(w, v, err)
+	normalized := struct {
+		Version  int64
+		Artifact *pasutasks.Artifact
+	}{in.Version, ref}
+	pasuWrite(a, w, r, p, "linkPasuTaskArtifact", normalized, func(ctx context.Context) (int, pasutasks.Task, error) {
+		value, err := a.PasuTasks.LinkArtifact(ctx, p, pasuID(r, "task_id"), in.Version, ref)
+		return http.StatusOK, value, err
+	})
 }
 
 func (a *App) pasuTaskComments(w http.ResponseWriter, r *http.Request) {
@@ -261,8 +332,10 @@ func (a *App) pasuTaskComment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	v, err := a.PasuTasks.Comment(r.Context(), p, pasuID(r, "task_id"), in.Body)
-	pasuCreated(w, v, err)
+	pasuWrite(a, w, r, p, "commentOnPasuTask", in, func(ctx context.Context) (int, pasutasks.Comment, error) {
+		value, err := a.PasuTasks.Comment(ctx, p, pasuID(r, "task_id"), in.Body)
+		return http.StatusCreated, value, err
+	})
 }
 
 func (a *App) pasuInboxList(w http.ResponseWriter, r *http.Request) {
@@ -292,12 +365,14 @@ func (a *App) pasuInboxSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	v, created, err := a.PasuTasks.Send(r.Context(), p, in)
-	if created {
-		pasuCreated(w, v, err)
-		return
-	}
-	pasuResult(w, v, err)
+	pasuWrite(a, w, r, p, "sendPasuInboxHandoff", in, func(ctx context.Context) (int, pasutasks.InboxItem, error) {
+		value, created, err := a.PasuTasks.Send(ctx, p, in)
+		status := http.StatusOK
+		if created {
+			status = http.StatusCreated
+		}
+		return status, value, err
+	})
 }
 
 func (a *App) pasuInboxAccept(w http.ResponseWriter, r *http.Request) {
@@ -313,6 +388,8 @@ func (a *App) pasuInboxAccept(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	v, err := a.PasuTasks.Accept(r.Context(), p, pasuID(r, "inbox_id"), in.Version)
-	pasuResult(w, v, err)
+	pasuWrite(a, w, r, p, "acceptPasuInboxHandoff", in, func(ctx context.Context) (int, pasutasks.InboxItem, error) {
+		value, err := a.PasuTasks.Accept(ctx, p, pasuID(r, "inbox_id"), in.Version)
+		return http.StatusOK, value, err
+	})
 }

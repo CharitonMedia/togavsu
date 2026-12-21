@@ -10,6 +10,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/access"
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -45,7 +46,8 @@ func staffRoles(roles []domain.Role) bool {
 	return false
 }
 
-func requireStaff(p domain.Principal) error {
+// RequireStaff guards native Pasu reads, mutations and cached write receipts.
+func RequireStaff(p domain.Principal) error {
 	if !humanStaff(p) {
 		return domain.Forbidden("Pasu tasks require an authorized staff user")
 	}
@@ -149,7 +151,7 @@ func (s *Service) project(ctx context.Context, p domain.Principal, t Task) Task 
 }
 
 func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Task, error) {
-	if err := requireStaff(p); err != nil {
+	if err := RequireStaff(p); err != nil {
 		return Task{}, err
 	}
 	id, err := idFor("task_id", id)
@@ -164,6 +166,14 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Ta
 		return Task{}, err
 	}
 	return s.project(ctx, p, t), nil
+}
+
+// ReplayTask authorizes the current task before exposing a stored write receipt.
+func (s *Service) ReplayTask(ctx context.Context, p domain.Principal, saved Task) (Task, error) {
+	if _, err := s.Get(ctx, p, saved.ID); err != nil {
+		return Task{}, err
+	}
+	return s.project(ctx, p, saved), nil
 }
 
 func bounds(raw int, cursor domain.ID) (int, domain.ID, error) {
@@ -194,7 +204,7 @@ func paged[T any](rows []T, limit int, id func(T) domain.ID) Page[T] {
 }
 
 func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Page[Task], error) {
-	if err := requireStaff(p); err != nil {
+	if err := RequireStaff(p); err != nil {
 		return Page[Task]{}, err
 	}
 	limit, cursor, err := bounds(f.Limit, f.Cursor)
@@ -268,8 +278,49 @@ func (s *Service) record(ctx context.Context, p domain.Principal, entity string,
 	return err
 }
 
+// taskEvent publishes a staff-only event without task text, comment IDs, artifacts
+// or inbox metadata. The caller's transaction owns both the event and mutation.
+func (s *Service) taskEvent(ctx context.Context, p domain.Principal, t Task, action, summary string) error {
+	id, err := domain.NewID()
+	if err != nil {
+		return err
+	}
+	at := s.Now()
+	return db.PublishEvent(ctx, s.q(ctx), domain.Event{
+		Meta:      domain.Meta{ID: id, CreatedAt: at, UpdatedAt: at, CreatedBy: p.EventActor()},
+		ActorKind: p.EventActorKind(), ActorID: p.EventActor(), Action: action,
+		RecordType: "pasu_task", RecordID: t.ID, MatterID: exactID(t.MatterID), Summary: summary,
+	})
+}
+
+func (s *Service) auditTaskFields(ctx context.Context, p domain.Principal, old, t Task) error {
+	for _, field := range []struct{ name, before, after string }{
+		{"state", old.State, t.State},
+		{"lane", old.Lane, t.Lane},
+		{"priority", old.Priority, t.Priority},
+		{"due_on", old.DueOn, t.DueOn},
+		{"assignee_id", string(exactID(old.AssigneeID)), string(exactID(t.AssigneeID))},
+	} {
+		if field.before != field.after {
+			if err := s.record(ctx, p, "pasu_task", t.ID, field.name, field.before, field.after); err != nil {
+				return err
+			}
+		}
+	}
+	// Do not copy user-entered task text to the audit ledger.
+	if old.Title != "" && old.Title != t.Title {
+		if err := s.record(ctx, p, "pasu_task", t.ID, "title_changed", "", "true"); err != nil {
+			return err
+		}
+	}
+	if old.Title != "" && old.Description != t.Description {
+		return s.record(ctx, p, "pasu_task", t.ID, "description_changed", "", "true")
+	}
+	return nil
+}
+
 func (s *Service) Create(ctx context.Context, p domain.Principal, d Draft) (Task, error) {
-	if err := requireStaff(p); err != nil {
+	if err := RequireStaff(p); err != nil {
 		return Task{}, err
 	}
 	matter, err := idOptional("matter_id", d.MatterID)
@@ -313,7 +364,13 @@ func (s *Service) Create(ctx context.Context, p domain.Principal, d Draft) (Task
 			return err
 		}
 		t = out
-		return s.record(ctx, p, "pasu_task", id, "created", "", "true")
+		if err := s.record(ctx, p, "pasu_task", id, "created", "", "true"); err != nil {
+			return err
+		}
+		if err := s.auditTaskFields(ctx, p, Task{}, t); err != nil {
+			return err
+		}
+		return s.taskEvent(ctx, p, t, "pasu_task.created", "Pasu task created")
 	})
 	return t, err
 }
@@ -325,7 +382,7 @@ func applyText(dst *string, value *string) {
 }
 
 func (s *Service) lockedChange(ctx context.Context, p domain.Principal, rawID domain.ID, version int64, change func(context.Context, *Task) error) (Task, error) {
-	if err := requireStaff(p); err != nil {
+	if err := RequireStaff(p); err != nil {
 		return Task{}, err
 	}
 	id, err := idFor("task_id", rawID)
@@ -364,7 +421,7 @@ func (s *Service) Update(ctx context.Context, p domain.Principal, id domain.ID, 
 		return Task{}, domain.Invalid("body", "provide at least one task field to update")
 	}
 	return s.lockedChange(ctx, p, id, e.Version, func(ctx context.Context, t *Task) error {
-		old := t.State
+		old := *t
 		applyText(&t.Title, e.Title)
 		applyText(&t.Description, e.Description)
 		applyText(&t.State, e.State)
@@ -380,8 +437,10 @@ func (s *Service) Update(ctx context.Context, p domain.Principal, id domain.ID, 
 		if err != nil {
 			return err
 		}
-		// Audit only the state pair; never place task text in the generic ledger.
-		return s.record(ctx, p, "pasu_task", t.ID, "updated", old, t.State)
+		if err := s.auditTaskFields(ctx, p, old, *t); err != nil {
+			return err
+		}
+		return s.taskEvent(ctx, p, *t, "pasu_task.updated", "Pasu task updated")
 	})
 }
 
@@ -396,7 +455,10 @@ func (s *Service) assign(ctx context.Context, p domain.Principal, t Task, assign
 	if err != nil {
 		return err
 	}
-	return s.record(ctx, p, "pasu_task", t.ID, "assignment", string(exactID(t.AssigneeID)), string(exactID(assignee)))
+	if err := s.record(ctx, p, "pasu_task", t.ID, "assignee_id", string(exactID(t.AssigneeID)), string(exactID(assignee))); err != nil {
+		return err
+	}
+	return s.taskEvent(ctx, p, t, "pasu_task.assigned", "Pasu task assignment changed")
 }
 
 func (s *Service) Assign(ctx context.Context, p domain.Principal, id domain.ID, v int64, raw *domain.ID) (Task, error) {

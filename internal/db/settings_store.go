@@ -16,10 +16,29 @@ type SettingsStore struct {
 	Dialect string
 }
 
+type settingsReadTxKey struct{}
+type settingsReadTx struct {
+	pool *sql.DB
+	tx   *sql.Tx
+}
+
+// SettingsReadInTx lets a registry read from the caller's existing transaction
+// instead of acquiring a second pooled connection. Other stores and writes are unchanged.
+func SettingsReadInTx(ctx context.Context, pool *sql.DB, tx *sql.Tx) context.Context {
+	if tx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, settingsReadTxKey{}, settingsReadTx{pool, tx})
+}
+
 // Get returns one override.
 func (s SettingsStore) Get(ctx context.Context, key string) (string, bool, error) {
 	var value string
-	err := s.DB.QueryRowContext(ctx, Rebind(`SELECT value FROM settings WHERE key = ?`, s.Dialect), key).Scan(&value)
+	query := s.DB.QueryRowContext
+	if read, ok := ctx.Value(settingsReadTxKey{}).(settingsReadTx); ok && read.pool == s.DB {
+		query = read.tx.QueryRowContext
+	}
+	err := query(ctx, Rebind(`SELECT value FROM settings WHERE key = ?`, s.Dialect), key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

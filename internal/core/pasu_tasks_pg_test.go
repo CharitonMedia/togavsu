@@ -104,6 +104,73 @@ func TestPGPasuTaskViewsAndMCP(t *testing.T) {
 	d.staff.must(http.StatusOK, "GET", path, nil)
 }
 
+func TestPGPasuWriteIdempotencyAndSafeEvents(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	matter, _ := d.matter("Synthetic event matter", "", nil)
+	draft := map[string]any{"matter_id": matter, "title": "Synthetic private task title"}
+	create := d.staff.do("POST", pasuTaskPath, draft, "Idempotency-Key", "task-create")
+	if create.code != http.StatusCreated {
+		t.Fatalf("keyed task create: %d %s", create.code, create.body)
+	}
+	task := str(t, create.json, "id")
+	path := pasuTaskPath + "/" + task
+	call := mcpCall(d.staff, toolName(t, "POST", pasuTaskPath), map[string]any{
+		"idempotency_key": "task-create", "body": draft,
+	})
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, task) {
+		t.Fatalf("MCP should replay the same REST receipt: %s", call.body)
+	}
+	if got := d.staff.do("POST", pasuTaskPath, map[string]any{"title": "Changed content"}, "Idempotency-Key", "task-create"); got.code != http.StatusConflict {
+		t.Fatalf("same key accepted changed body: %d %s", got.code, got.body)
+	}
+	other := str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Different canonical task"}).json, "id")
+	comment := map[string]any{"body": "Synthetic private comment text"}
+	a := d.staff.do("POST", path+"/comments", comment, "Idempotency-Key", "comment-1")
+	b := d.staff.do("POST", path+"/comments", comment, "Idempotency-Key", "comment-1")
+	if a.code != http.StatusCreated || b.code != http.StatusCreated || str(t, a.json, "id") != str(t, b.json, "id") {
+		t.Fatalf("comment header replay returned a different receipt: %d / %d", a.code, b.code)
+	}
+	if got := d.staff.do("POST", pasuTaskPath+"/"+other+"/comments", comment, "Idempotency-Key", "comment-1"); got.code != http.StatusConflict {
+		t.Fatalf("same key accepted changed URL target: %d %s", got.code, got.body)
+	}
+	edit := map[string]any{"version": 1, "lane": "review", "priority": "high", "due_on": "2027-02-01", "description": "Synthetic private description"}
+	d.staff.must(http.StatusOK, "PATCH", path, edit)
+	d.staff.must(http.StatusConflict, "PATCH", path, edit)
+	rows, err := d.app.Audit.ForEntity(context.Background(), "pasu_task", domain.ID(task))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"created": "true", "lane": "review", "priority": "high", "due_on": "2027-02-01", "description_changed": "true"}
+	for _, row := range rows {
+		if v := want[row.Field]; v != "" && v == row.NewValue {
+			delete(want, row.Field)
+		}
+		if strings.Contains(row.NewValue, "Synthetic private") {
+			t.Fatalf("sensitive text copied to audit field %s", row.Field)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing task audit field changes: %v", want)
+	}
+	feedPath := "/api/v1/events?matter_id=" + matter
+	feed := d.staff.must(http.StatusOK, "GET", feedPath, nil).body
+	for _, action := range []string{"pasu_task.created", "pasu_task.updated", "pasu_task.comment_added"} {
+		if strings.Count(feed, action) != 1 {
+			t.Fatalf("expected exactly one committed %s: %s", action, feed)
+		}
+	}
+	if strings.Contains(feed, str(t, a.json, "id")) || strings.Contains(feed, "Synthetic private") {
+		t.Fatalf("event leaked private comment ID or task content: %s", feed)
+	}
+	for _, scopes := range [][]string{{"events:read"}, {"events:read", "pasu_tasks:read"}} {
+		bearer := d.token(map[string]any{"name": "Synthetic Pasu event reader", "scopes": scopes})
+		has := strings.Contains(bearer.must(http.StatusOK, "GET", feedPath, nil).body, "pasu_task.created")
+		if has != (len(scopes) == 2) {
+			t.Fatalf("event did not enforce generated capability scopes: %v %v", scopes, has)
+		}
+	}
+}
+
 func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
 	task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{"title": "Synthetic handoff"}).json, "id")
@@ -196,12 +263,18 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 	path := pasuTaskPath + "/" + task
 	body := map[string]any{"version": 1, "artifact": map[string]any{"file_id": fileID, "version_id": ver}}
 	d.atty.must(http.StatusNotFound, "POST", pasuTaskPath+"/"+wrong+"/artifact", body)
-	d.atty.must(http.StatusOK, "POST", path+"/artifact", body)
+	pin := d.staff.do("POST", path+"/artifact", body, "Idempotency-Key", "artifact-pin")
+	if pin.code != http.StatusOK || !strings.Contains(pin.body, ver) {
+		t.Fatalf("original file link should be visible to authorized staff: %d %s", pin.code, pin.body)
+	}
 	if got := d.staff.must(http.StatusOK, "GET", path, nil); !strings.Contains(got.body, ver) {
 		t.Fatalf("staff could not read originally accessible pin: %s", got.body)
 	}
 	d.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+fileID, map[string]any{"attorney_only": true})
 	d.staff.must(http.StatusNotFound, "POST", path+"/artifact", map[string]any{"version": 2, "artifact": body["artifact"]})
+	if got := d.staff.do("POST", path+"/artifact", body, "Idempotency-Key", "artifact-pin"); got.code != http.StatusOK || strings.Contains(got.body, ver) || strings.Contains(got.body, fileID) {
+		t.Fatalf("cached link receipt did not revalidate revoked file access: %d %s", got.code, got.body)
+	}
 	if got := d.atty.must(http.StatusOK, "GET", path, nil); !strings.Contains(got.body, ver) || got.json["state"] != "open" {
 		t.Fatalf("missing immutable version pin: %s", got.body)
 	}

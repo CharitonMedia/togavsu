@@ -38,27 +38,39 @@ func (s *Service) Comments(ctx context.Context, p domain.Principal, taskID, curs
 }
 
 func (s *Service) Comment(ctx context.Context, p domain.Principal, taskID domain.ID, raw string) (Comment, error) {
-	if _, err := s.Get(ctx, p, taskID); err != nil {
+	if err := RequireStaff(p); err != nil {
 		return Comment{}, err
+	}
+	taskID, err := idFor("task_id", taskID)
+	if err != nil {
+		return Comment{}, domain.NotFound("task")
 	}
 	body, ok := clean(raw, domain.PasuTaskTextMaxChars)
 	if !ok || body == "" {
 		return Comment{}, domain.Invalid("body", "enter a comment up to 16000 characters")
 	}
-	taskID, _ = idFor("task_id", taskID) // Get already validated the id.
 	id, err := domain.NewID()
 	if err != nil {
 		return Comment{}, err
 	}
 	var c Comment
 	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
-		var err error
+		task, err := s.task(ctx, taskID, false)
+		if err != nil {
+			return err
+		}
+		if err := s.allowMatter(ctx, p, task.MatterID); err != nil {
+			return err
+		}
 		c, err = scanComment(s.q(ctx).QueryRowContext(ctx, `INSERT INTO pasu_task_comments
 			(id,task_id,created_by,created_at,body) VALUES ($1,$2,$3,$4,$5) RETURNING `+commentColumns, id, taskID, p.UserID, s.Now().UnixMicro(), body))
 		if err != nil {
 			return err
 		}
-		return s.record(ctx, p, "pasu_task_comment", id, "created", "", "true")
+		if err := s.record(ctx, p, "pasu_task_comment", id, "created", "", "true"); err != nil {
+			return err
+		}
+		return s.taskEvent(ctx, p, task, "pasu_task.comment_added", "Pasu task comment added")
 	})
 	if err != nil {
 		return Comment{}, err
@@ -93,7 +105,10 @@ func (s *Service) LinkArtifact(ctx context.Context, p domain.Principal, id domai
 		if err != nil {
 			return err
 		}
-		return s.record(ctx, p, "pasu_task", t.ID, "artifact_linked", flag(t.Artifact != nil), flag(ref != nil))
+		if err := s.record(ctx, p, "pasu_task", t.ID, "artifact_linked", flag(t.Artifact != nil), flag(ref != nil)); err != nil {
+			return err
+		}
+		return s.taskEvent(ctx, p, *t, "pasu_task.updated", "Pasu task updated")
 	})
 }
 

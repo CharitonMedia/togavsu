@@ -45791,11 +45791,16 @@
           ],
           "public": false,
           "client": "deny",
-          "event_exemption": "Writes the canonical task and its audit row atomically; no public activity-stream event.",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
           "events_on_failure": "none",
           "effect_order": "authorize_before_external_effect"
         },
-        "x-togavsu-events": [],
+        "x-togavsu-events": [
+          "pasu_task.created"
+        ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -46010,10 +46015,15 @@
           ],
           "public": false,
           "client": "deny",
-          "event_exemption": "Records a task update in the private audit ledger; no public activity-stream event.",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [],
+        "x-togavsu-events": [
+          "pasu_task.updated"
+        ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -46135,10 +46145,15 @@
           ],
           "public": false,
           "client": "deny",
-          "event_exemption": "Records the assignment in the private audit ledger and does not publish the task or send mail.",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [],
+        "x-togavsu-events": [
+          "pasu_task.assigned"
+        ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -46261,10 +46276,15 @@
           ],
           "public": false,
           "client": "deny",
-          "event_exemption": "Audits the existence of a link without publishing the artifact or its identifiers.",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [],
+        "x-togavsu-events": [
+          "pasu_task.updated"
+        ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -46518,10 +46538,15 @@
           ],
           "public": false,
           "client": "deny",
-          "event_exemption": "Records an audit marker without broadcasting the comment or its body.",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [],
+        "x-togavsu-events": [
+          "pasu_task.comment_added"
+        ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -46702,7 +46727,7 @@
       "post": {
         "operationId": "sendPasuInboxHandoff",
         "summary": "Send a Pasu task handoff",
-        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; a matching replay returns the same item with HTTP 200 without exposing the recipient’s acceptance fields.",
+        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response.",
         "tags": [
           "Pasu"
         ],
@@ -46901,10 +46926,15 @@
           ],
           "public": false,
           "client": "deny",
-          "event_exemption": "Audits recipient acceptance and assignment transactionally; no public activity-stream event.",
+          "event_read_scopes": [
+            "pasu_tasks:read"
+          ],
+          "events_on": "commit",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [],
+        "x-togavsu-events": [
+          "pasu_task.assigned"
+        ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -110339,6 +110369,18 @@
     "ical_feed.revoked": [
       "calendar:read"
     ],
+    "pasu_task.created": [
+      "pasu_tasks:read"
+    ],
+    "pasu_task.updated": [
+      "pasu_tasks:read"
+    ],
+    "pasu_task.assigned": [
+      "pasu_tasks:read"
+    ],
+    "pasu_task.comment_added": [
+      "pasu_tasks:read"
+    ],
     "file.created": [
       "files:read"
     ],
@@ -113918,6 +113960,10 @@
     "notification.deleted",
     "notification.read",
     "notification_preferences.updated",
+    "pasu_task.assigned",
+    "pasu_task.comment_added",
+    "pasu_task.created",
+    "pasu_task.updated",
     "payment.completed",
     "payment.created",
     "payment.processor_authorized",

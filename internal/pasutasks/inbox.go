@@ -37,7 +37,7 @@ func (s *Service) gate(ctx context.Context) error {
 // Inbox defaults to the authorized user's recipient view. Admin can inspect
 // another recipient's inbox, but inspection does not grant acceptance authority.
 func (s *Service) Inbox(ctx context.Context, p domain.Principal, recipient, cursor domain.ID, size int) (Page[InboxItem], error) {
-	if err := requireStaff(p); err != nil {
+	if err := RequireStaff(p); err != nil {
 		return Page[InboxItem]{}, err
 	}
 	if recipient == "" {
@@ -63,7 +63,7 @@ func (s *Service) Inbox(ctx context.Context, p domain.Principal, recipient, curs
 }
 
 func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (InboxItem, bool, error) {
-	if err := requireStaff(p); err != nil {
+	if err := RequireStaff(p); err != nil {
 		return InboxItem{}, false, err
 	}
 	taskID, err := idFor("task_id", in.TaskID)
@@ -147,7 +147,7 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 // Accept locks task then inbox, the same ordering as Send. A replay returns the
 // recorded acceptance even if a later action has changed the task assignee.
 func (s *Service) Accept(ctx context.Context, p domain.Principal, raw domain.ID, version int64) (InboxItem, error) {
-	if err := requireStaff(p); err != nil {
+	if err := RequireStaff(p); err != nil {
 		return InboxItem{}, err
 	}
 	id, err := idFor("inbox_id", raw)

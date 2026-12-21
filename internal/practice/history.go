@@ -2,10 +2,12 @@ package practice
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 )
 
 // History returns edit history for a matter or contact, newest first.
@@ -62,7 +64,7 @@ func (s *Service) Timeline(ctx context.Context, p domain.Principal, matter domai
 		if clientView && !row.ClientVisible {
 			continue
 		}
-		if !s.fileEventAllows(ctx, p, row) || !s.moneyEventAllows(ctx, p, row) {
+		if !pasuEventAllows(p, row) || !s.fileEventAllows(ctx, p, row) || !s.moneyEventAllows(ctx, p, row) {
 			continue
 		}
 		out = append(out, s.timelineRow(ctx, row))
@@ -206,8 +208,16 @@ func (s *Service) moneyEventAllows(ctx context.Context, p domain.Principal, row 
 	return s.paymentReadable(ctx, p, row)
 }
 
+func pasuEventAllows(p domain.Principal, row domain.Event) bool {
+	return row.RecordType != "pasu_task" || (pasutasks.RequireStaff(p) == nil &&
+		(p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "pasu_tasks:read")))
+}
+
 // feedAllows hides unreadable payments, matters, contacts and attorney-only files.
 func (s *Service) feedAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	if !pasuEventAllows(p, row) {
+		return false
+	}
 	if !s.moneyEventAllows(ctx, p, row) {
 		return false
 	}

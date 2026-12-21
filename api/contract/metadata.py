@@ -1022,13 +1022,7 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
-    "createPasuTask": "Writes the canonical task and its audit row atomically; no public activity-stream event.",
-    "updatePasuTask": "Records a task update in the private audit ledger; no public activity-stream event.",
-    "assignPasuTask": "Records the assignment in the private audit ledger and does not publish the task or send mail.",
-    "linkPasuTaskArtifact": "Audits the existence of a link without publishing the artifact or its identifiers.",
-    "commentOnPasuTask": "Records an audit marker without broadcasting the comment or its body.",
     "sendPasuInboxHandoff": "Writes the recipient’s inbox and audit receipt without exposing the handoff in the general activity stream.",
-    "acceptPasuInboxHandoff": "Audits recipient acceptance and assignment transactionally; no public activity-stream event.",
 
     "cancelScheduledRestore": (
         "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "
