@@ -599,6 +599,18 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			}
 		}
 	})
+	t.Run("missing purge actor", func(t *testing.T) {
+		purged := mapsClone(streams)
+		purged["users"] = jsonl(`{"id":"u1"}`)
+		purged["files"] = strings.Replace(files, `"attorney_only":`,
+			`"trashed_at":"2026-01-01T00:00:00Z","trashed_by":{"entity":"users","id":"u1"},"purged_at":"2026-01-02T00:00:00Z","purged_by":{"entity":"users","id":"missing"},"attorney_only":`, 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: purged, extra: map[string]string{path: documentBody},
+		}))
+		if !hasFinding(preview, "missing_dependency", "files", "file-1") {
+			t.Fatalf("missing purge actor was accepted: %+v", preview.Findings)
+		}
+	})
 	t.Run("excluded version with missing saver", func(t *testing.T) {
 		withSaver := mapsClone(streams)
 		withSaver["file_versions"] = strings.Replace(version, `"saved_at":`, `"saved_by":{"entity":"users","id":"missing-user"},"saved_at":`, 1)
@@ -2055,6 +2067,10 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 			`{"id":"incomplete-match","action":"match","group_id":"incomplete-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"duplicate-member","action":"match","group_id":"incomplete-group","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"incomplete-unmatch","action":"unmatch","group_id":"incomplete-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
+			`{"id":"duplicate-line-a","action":"match","group_id":"duplicates","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"duplicate-line-b","action":"match","group_id":"duplicates","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"distinct-line","action":"match","group_id":"duplicates","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"counterpart"}}`,
+			`{"id":"duplicate-unmatch-a","action":"unmatch","group_id":"withheld-account-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
 			`{"id":"unmatch","action":"unmatch","group_id":"matched-group","account":{"entity":"trust_accounts","id":"account-1"}}`,
 			`{"id":"match-no-group","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 			`{"id":"match-withheld-account","action":"match","group_id":"withheld-account-group","account":{"entity":"trust_accounts","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
@@ -2083,7 +2099,9 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "trust_matches", "mixed-1") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "mixed-2") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "match-no-group") ||
-		hasFinding(preview, "missing_dependency", "trust_matches", "unmatch-withheld-account") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "unmatch-withheld-account") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "duplicate-unmatch-a") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "duplicate-line-a") ||
 		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
 		!hasFinding(preview, "missing_dependency", "trust_evergreen", "evergreen") ||
 		!hasFinding(preview, "missing_dependency", "bank_csv_mappings", "mapping") ||
@@ -2116,6 +2134,7 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 			`{"id":"pending-missing-account","status":"pending","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"reversal-wrong-amount","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"50"}}`,
 			`{"id":"transfer-wrong-reversal","status":"reversed","method":"internal_transfer","destination":"operating","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"invoice":{"entity":"invoices","id":"i2"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"cash-reversal-without-original","status":"reversed","method":"cash","destination":"operating","matter":{"entity":"matters","id":"m2"},"contact":{"entity":"contacts","id":"c2"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"operating-deposit","status":"completed","method":"cash","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"missing-request","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"replenishment_request":{"entity":"trust_replenishment_requests","id":"missing"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"withheld-plan","status":"completed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"payment_plan":{"withheld":"outside_scope"},"amount":{"currency":"USD","minor_units":"100"}}`,
@@ -2130,6 +2149,7 @@ func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
 		!hasFinding(preview, "missing_dependency", "payments", "pending-missing-account") ||
 		!hasFinding(preview, "invalid_dependency", "payments", "reversal-wrong-amount") ||
 		!hasFinding(preview, "invalid_dependency", "payments", "transfer-wrong-reversal") ||
+		!hasFinding(preview, "missing_dependency", "payments", "cash-reversal-without-original") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "operating-deposit") ||
 		!hasFinding(preview, "missing_dependency", "payments", "missing-request") ||
 		hasFinding(preview, "missing_dependency", "payments", "withheld-plan") ||

@@ -399,8 +399,16 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 		conflicting bool
 	}
 	groups := make(map[string]matchGroup)
+	unmatches := make(map[string]int)
 	for _, row := range p.held {
-		if row.entity != "trust_matches" || row.matchAction != "match" || row.brokenRef || row.matchGroupID == "" {
+		if row.entity != "trust_matches" || row.brokenRef || row.matchGroupID == "" {
+			continue
+		}
+		if row.matchAction == "unmatch" {
+			unmatches[row.matchGroupID]++
+			continue
+		}
+		if row.matchAction != "match" {
 			continue
 		}
 		group := groups[row.matchGroupID]
@@ -416,8 +424,9 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 				continue
 			}
 			if member := knownDependency(dep.entity, dep.id, p.open, p.held); member != nil {
+				_, duplicate := group.members[dep]
 				group.members[dep] = struct{}{}
-				group.conflicting = group.conflicting || conflictingKnownIDs(group.account, member.accountID)
+				group.conflicting = group.conflicting || duplicate || conflictingKnownIDs(group.account, member.accountID)
 				if group.account == "" {
 					group.account = member.accountID
 				}
@@ -435,7 +444,9 @@ func (p *parsedArchive) requireOriginalMatchGroups() {
 		group, found := groups[row.matchGroupID]
 		counterparts := len(group.members) + group.withheld - 1
 		incomplete := p.completeness == "complete" && counterparts <= int(0)
-		if incomplete || (row.matchAction == "unmatch" && !found) || group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
+		repeatedUnmatch := row.matchAction == "unmatch" && unmatches[row.matchGroupID]-1 > int(0)
+		if incomplete || repeatedUnmatch || (row.matchAction == "unmatch" && !found) ||
+			group.conflicting || conflictingKnownIDs(row.accountID, group.account) {
 			row.brokenRef = true
 		}
 	}
@@ -1099,7 +1110,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 		postedTrustPayment := (row.paymentStatus == "completed" || row.paymentStatus == "reversed") &&
 			(row.paymentDestination == "trust" || (row.paymentMethod == "internal_transfer" && !trustSynced))
-		if presentDocumentRef(fields["trust_entry"]) || postedTrustPayment {
+		if presentDocumentRef(fields["trust_entry"]) || postedTrustPayment || presentDocumentRef(fields["reversal_entry"]) {
 			required["trust_entry"] = "trust_ledger"
 		}
 		if presentDocumentRef(fields["reversal_entry"]) ||
@@ -1333,7 +1344,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		canonical = canonicalFileFields(fields)
 		optional := map[string]string{
 			"matter": "matters", "contact": "contacts", "folder": "folders",
-			"current_version": "file_versions", "trashed_by": "users",
+			"current_version": "file_versions", "trashed_by": "users", "purged_by": "users",
 		}
 		for name, entity := range optional {
 			if presentDocumentRef(fields[name]) {
@@ -1344,11 +1355,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		if raw := fields["category"]; presentDocumentRef(raw) && json.Unmarshal(raw, &category) != nil {
 			required["category"] = "doc_categories"
 		}
-		trashedAt := bytes.TrimSpace(fields["trashed_at"])
-		switch string(trashedAt) {
-		case "", "null", "0", `"0"`, `""`:
-		default:
-			required["trashed_by"] = "users"
+		for timestamp, actor := range map[string]string{"trashed_at": "trashed_by", "purged_at": "purged_by"} {
+			switch string(bytes.TrimSpace(fields[timestamp])) {
+			case "", "null", "0", `"0"`, `""`:
+			default:
+				required[actor] = "users"
+			}
 		}
 		if canonical {
 			required["current_version"] = "file_versions"
