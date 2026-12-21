@@ -736,7 +736,7 @@ func (d *Durable) pendingBlocksWrite(ctx context.Context, tx *sql.Tx, list []rec
 			return true
 		}
 		switch row.kind {
-		case "audit", "trust", "idem":
+		case "audit", "invoice", "trust", "idem":
 		case "run":
 			if ctx.Value(finishNoGoKey{}) == nil {
 				return true
@@ -1028,7 +1028,8 @@ func (d *Durable) InsertReview(ctx context.Context, row domain.ConflictReview) e
 	return simple(ctx, d, func() error { return d.Memory.InsertReview(ctx, row) }, put("review", row.ID, row))
 }
 func (d *Durable) PutInvoice(ctx context.Context, row domain.Invoice) error {
-	return simple(ctx, d, func() error { return d.Memory.PutInvoice(ctx, row) }, put("invoice", row.ID, row))
+	return d.writeUnit(ctx, func() error { return d.Memory.PutInvoice(ctx, row) },
+		func() []record { return []record{put("invoice", row.ID, row)} }, nil, true)
 }
 func (d *Durable) PutTrust(ctx context.Context, row domain.TrustBalance) error {
 	return d.writeUnit(ctx, func() error { return d.Memory.PutTrust(ctx, row) },

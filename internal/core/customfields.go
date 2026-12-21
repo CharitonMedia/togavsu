@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,12 +152,18 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 			return nil, rejected(i, err)
 		}
 	}
-	for _, i := range forward {
-		if err := a.forwardCustom(r, replaced, items[i]); err != nil {
-			return nil, rejected(i, err)
+	var before func(context.Context) error
+	if len(forward) != 0 {
+		before = func(context.Context) error {
+			for _, i := range forward {
+				if err := a.forwardCustom(r, replaced, items[i]); err != nil {
+					return rejected(i, err)
+				}
+			}
+			return nil
 		}
 	}
-	if err := a.Practice.SetRecordsCustom(ctx, p, core); err != nil {
+	if err := a.Practice.SetRecordsCustomBeforeCommit(ctx, p, core, before); err != nil {
 		return nil, err
 	}
 	return map[string]any{"updated": len(items)}, nil

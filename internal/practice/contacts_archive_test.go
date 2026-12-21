@@ -567,6 +567,15 @@ func TestCompletedPracticeWorkCanFinishDuringUnrelatedJoinedWrite(t *testing.T) 
 		if err := store.PutTrust(ctx, domain.TrustBalance{Meta: domain.Meta{ID: tid(25)}, BalanceCents: 500}); err != nil {
 			return err
 		}
+		invoice := domain.Invoice{Meta: domain.Meta{ID: tid(26)}, BalanceDueCents: 700}
+		if err := store.PutInvoice(ctx, invoice); err != nil {
+			return err
+		}
+		if err := svc.SetRecordsCustomBeforeCommit(ctx, admin, nil, func(context.Context) error {
+			return nil
+		}); err != nil {
+			return err
+		}
 		hit.NoGo = &NoGoResult{}
 		if err := store.SaveHit(ctx, hit); err != nil {
 			return err

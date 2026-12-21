@@ -210,13 +210,31 @@ type CustomWrite struct {
 
 // SetRecordsCustom is SetRecordCustom for several records in one practice unit: every
 // value of every record commits, or none does (custom-field-values:bulk).
-func (s *Service) SetRecordsCustom(ctx context.Context, p domain.Principal, items []CustomWrite) (err error) {
+func (s *Service) SetRecordsCustom(ctx context.Context, p domain.Principal, items []CustomWrite) error {
+	return s.SetRecordsCustomBeforeCommit(ctx, p, items, nil)
+}
+
+// SetRecordsCustomBeforeCommit stages the local writes before running before.
+// A failed local admission or validation never calls before.
+func (s *Service) SetRecordsCustomBeforeCommit(ctx context.Context, p domain.Principal, items []CustomWrite, before func(context.Context) error) (err error) {
+	if len(items) == 0 {
+		if before != nil {
+			return before(ctx)
+		}
+		return nil
+	}
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	for _, it := range items {
 		if err := s.saveCustomAs(ctx, p, it.Target, it.Values); err != nil {
 			return err
 		}
+	}
+	if before != nil {
+		if store, ok := s.db.(txStore); ok {
+			return store.InTx(ctx, before)
+		}
+		return before(ctx)
 	}
 	return nil
 }
