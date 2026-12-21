@@ -730,7 +730,21 @@ func (s *Service) RecentNotifications(ctx context.Context, p domain.Principal) (
 	if s.d.Notifier == nil {
 		return []Notification{}, nil
 	}
-	return s.d.Notifier.Recent(ctx, p, fixed.RecentNotifications)
+	// The trust notifier uses the API pager. Keep the shell's own cap, but do
+	// not ask the pager for more than the firm permits.
+	const setting = "api.max_page_size"
+	value, err := s.d.Settings.Get(ctx, setting)
+	if err != nil {
+		return nil, err
+	}
+	maxPage, err := strconv.Atoi(value)
+	if err != nil {
+		return nil, err
+	}
+	if maxPage < domain.APIPageSizeMin || maxPage > domain.APIPageSizeCeiling {
+		return nil, domain.Invalid(setting, "enter a valid API maximum page size")
+	}
+	return s.d.Notifier.Recent(ctx, p, min(fixed.RecentNotifications, maxPage))
 }
 
 // OpenNotification marks one notification read and returns its link.

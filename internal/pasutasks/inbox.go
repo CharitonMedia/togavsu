@@ -62,6 +62,22 @@ func (s *Service) Inbox(ctx context.Context, p domain.Principal, recipient, curs
 	return paged(rows, limit, func(i InboxItem) domain.ID { return i.ID }), nil
 }
 
+// RetainedInboxRecipients is the admin picker's authoritative list of historical
+// recipient IDs. It neither grants mutations nor changes who may receive new work.
+func (s *Service) RetainedInboxRecipients(ctx context.Context, p domain.Principal) ([]domain.ID, error) {
+	if err := authorize(p, inboxRead); err != nil {
+		return nil, err
+	}
+	if !p.HasRole(domain.RoleAdmin) {
+		return nil, domain.Forbidden("Only an admin can inspect retained inboxes.")
+	}
+	return audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
+		var id domain.ID
+		err := r.Scan(&id)
+		return id, err
+	}, "SELECT DISTINCT recipient_id FROM pasu_inbox ORDER BY recipient_id")
+}
+
 // A handoff addressed by the recipient cannot substitute for direct assignment
 // authority. Sending yourself a reminder about your own assignment is still allowed.
 func selfHandoffAssignment(p domain.Principal, task Task, sender, recipient domain.ID) error {

@@ -214,6 +214,7 @@ type pasuOption struct{ ID, Label string }
 type pasuCard struct {
 	pasutasks.Task
 	MatterName, AssigneeName, ActionKey string
+	AssigneeUnavailable                 bool
 }
 type pasuReceipt struct {
 	pasutasks.InboxItem
@@ -229,18 +230,18 @@ type pasuCell struct {
 	Controls pagelayout.Controls
 }
 type pasuWorkspace struct {
-	Selection                                           pasuSelection
-	Layout                                              pagelayout.Arrangement
-	Tabs                                                []pasuTabLink
-	Staff                                               []practice.StaffChoice
-	Members                                             []pasuOption
-	Matters                                             []pasuOption
-	Main, Side                                          []pasuCell
-	Columns                                             []pasuColumn
-	Receipts                                            []pasuReceipt
-	Options                                             []pasuOption
-	CSRF, Back, Next, MemberName, MatterName, CreateKey string
-	Inspecting, Admin, CanChange, Focused               bool
+	Selection                                              pasuSelection
+	Layout                                                 pagelayout.Arrangement
+	Tabs                                                   []pasuTabLink
+	Staff                                                  []practice.StaffChoice
+	Members                                                []pasuOption
+	Matters                                                []pasuOption
+	Main, Side                                             []pasuCell
+	Columns                                                []pasuColumn
+	Receipts                                               []pasuReceipt
+	Options                                                []pasuOption
+	CSRF, Back, Next, MemberName, MatterName, CreateKey    string
+	Inspecting, Admin, CanChange, Focused, InboxOnlyMember bool
 }
 
 func (v pasuWorkspace) Cell(p pagelayout.Placed, n int, col []pagelayout.Placed) pasuCell {
@@ -307,13 +308,6 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 		pasuError(w, r, domain.NotFound("notification item"))
 		return
 	}
-	for _, tab := range page.Tabs {
-		link := pasuSelection{Tab: tab.ID}
-		if tab.ID == pasuMy || tab.ID == pasuFirm || tab.ID == pasuInbox {
-			link.Member = sel.Member
-		}
-		v.Tabs = append(v.Tabs, pasuTabLink{tab.Title, link.path(), tab.ID == sel.Tab})
-	}
 	if v.Inspecting {
 		// Inspection starts from the declared visible panels, not either
 		// person's saved visibility/filters. It never saves an arrangement.
@@ -348,6 +342,13 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 			pasuError(w, r, err)
 			return
 		}
+	}
+	for _, tab := range page.Tabs {
+		link := pasuSelection{Tab: tab.ID}
+		if tab.ID == pasuInbox || !v.InboxOnlyMember && (tab.ID == pasuMy || tab.ID == pasuFirm) {
+			link.Member = sel.Member
+		}
+		v.Tabs = append(v.Tabs, pasuTabLink{tab.Title, link.path(), tab.ID == sel.Tab})
 	}
 	var buf bytes.Buffer
 	if err := pasuPageTemplate.ExecuteTemplate(&buf, "workspace", v); err != nil {
@@ -397,25 +398,41 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		return err
 	}
 	names := map[domain.ID]string{}
+	assignable := map[domain.ID]bool{}
 	for _, member := range v.Staff {
-		names[member.ID] = member.Name
+		names[member.ID], assignable[member.ID] = member.Name, true
 	}
 	if v.Admin {
 		users, err := ListUsers(ctx, u.App)
 		if err != nil {
 			return err
 		}
+		retained := map[domain.ID]bool{}
+		if v.Selection.Tab == pasuInbox {
+			recipients, err := u.App.PasuTasks.RetainedInboxRecipients(ctx, p)
+			if err != nil {
+				return err
+			}
+			for _, recipient := range recipients {
+				retained[recipient] = true
+			}
+		}
 		for _, user := range users {
 			if user.ID == domain.SystemUserID {
 				continue
 			}
 			roles, err := domain.ParseRoles(user.Roles)
-			if err != nil || !(slices.Contains(roles, domain.RoleStaff) || slices.Contains(roles, domain.RoleAdmin) || slices.Contains(roles, domain.RoleAttorney)) {
+			staff := err == nil && (slices.Contains(roles, domain.RoleStaff) ||
+				slices.Contains(roles, domain.RoleAdmin) || slices.Contains(roles, domain.RoleAttorney))
+			if !staff && !retained[user.ID] {
 				continue
 			}
 			label := user.Name
 			names[user.ID] = label
-			if !user.Active {
+			if !staff {
+				label += " (retained inbox)"
+				v.InboxOnlyMember = v.InboxOnlyMember || v.Selection.Member == string(user.ID)
+			} else if !user.Active {
 				label += " (inactive)"
 			}
 			v.Members = append(v.Members, pasuOption{string(user.ID), label})
@@ -436,6 +453,7 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		item := pasuCard{Task: t, AssigneeName: "Unassigned", MatterName: "General office", ActionKey: pageKey()}
 		if t.AssigneeID != nil {
 			item.AssigneeName = names[*t.AssigneeID]
+			item.AssigneeUnavailable = !assignable[*t.AssigneeID]
 			if item.AssigneeName == "" {
 				item.AssigneeName = "Firm staff"
 			}
@@ -726,6 +744,9 @@ func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelectio
 			_, err = svc.Update(ctx, p, task, pasutasks.Edit{Version: version, State: &state})
 			return "Task state saved.", err
 		case "assign":
+			if len(f["assignee_id"]) != 1 {
+				return "", domain.Invalid("assignee_id", "Choose an assignment or leave the current selection.")
+			}
 			_, err = svc.Assign(ctx, p, task, version, optionalPasuID(f.Get("assignee_id")))
 			return "Assignment saved.", err
 		default:

@@ -3,6 +3,7 @@ package core
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -12,13 +13,13 @@ import (
 
 func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	d := newDocs(t, func(c *Config) { c.NoBackground = true })
-	makeTask := func(label, assignee, priority string) string {
-		return str(t, d.staff.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+	makeTask := func(c *client, label, assignee, priority string) string {
+		return str(t, c.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
 			"title": label, "assignee_id": assignee, "lane": "triage", "priority": priority,
 		}).json, "id")
 	}
-	assigned := makeTask("Synthetic initial assignment", d.attyID, "high")
-	makeTask("Synthetic newer task", d.attyID, "low")
+	assigned := makeTask(d.staff, "Synthetic initial assignment", d.attyID, "high")
+	makeTask(d.atty, "Synthetic newer task", d.attyID, "low")
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.max_page_size", map[string]any{"value": 1})
 	filters := map[string]any{"scope": "firm", "assignee_id": d.attyID, "priority": "high",
 		"lane": "triage", "state": "open", "assignment": "assigned"}
@@ -37,31 +38,28 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	}
 	// Open the actual notification under the assignee's session. The initial
 	// assignment must remain reachable after a newer card displaced it from page 1.
-	notice := func(userID, needle string) string {
+	focus := func(c *client, title, query, record string) string {
 		t.Helper()
-		var id string
-		err := d.app.Pool.QueryRow(`SELECT id FROM core.notifications WHERE user_id=$1 AND kind='pasu_task' AND link LIKE $2`,
-			userID, "%"+needle+"%").Scan(&id)
-		if err != nil {
-			t.Fatal(err)
+		var notePath string
+		for _, page := range []string{"/ui/notifications", "/notifications"} {
+			view := c.must(http.StatusOK, "GET", page, nil).body
+			matches := regexp.MustCompile(`/notifications/([0-9a-f-]+)/open`).FindAllString(view, -1)
+			if !strings.Contains(view, title) || len(matches) != 1 {
+				t.Fatalf("shell did not expose the one expected notification at max page size one: %s", page)
+			}
+			notePath = matches[0]
 		}
-		return id
-	}
-	focus := func(c *client, userID, query, record string) string {
-		t.Helper()
-		id := notice(userID, query)
-		target := c.must(http.StatusSeeOther, "POST", "/notifications/"+id+"/open",
-			url.Values{"csrf": {csrfFrom(t, c)}}).loc
+		target := c.must(http.StatusSeeOther, "POST", notePath, url.Values{"csrf": {csrfFrom(t, c)}}).loc
 		if !strings.Contains(target, query) || !strings.Contains(c.must(http.StatusOK, "GET", target, nil).body, record) {
 			t.Fatalf("notification did not open its exact record: %s", target)
 		}
-		var readAt int64
-		if err := d.app.Pool.QueryRow("SELECT read_at FROM core.notifications WHERE id=$1", id).Scan(&readAt); err != nil || readAt <= 0 {
-			t.Fatalf("notification acknowledgement missing: %d %v", readAt, err)
+		note := c.must(http.StatusOK, "GET", "/api/v1"+strings.TrimSuffix(notePath, "/open"), nil).json
+		if note["read_at"] == nil {
+			t.Fatal("notification acknowledgement missing")
 		}
 		return target
 	}
-	taskTarget := focus(d.atty, d.attyID, "focus_task="+assigned, `data-task-id="`+assigned+`"`)
+	taskTarget := focus(d.atty, "A Pasu task was assigned to you", "focus_task="+assigned, `data-task-id="`+assigned+`"`)
 	d.staff.must(http.StatusNotFound, "GET", taskTarget, nil)
 	d.staff.must(http.StatusOK, "POST", pasuTaskPath+"/"+assigned+"/assignment", map[string]any{
 		"version": 1, "assignee_id": d.staffID,
@@ -71,7 +69,7 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 		"task_id": assigned, "recipient_id": d.attyID, "request_key": "synthetic-original",
 	})
 	original := str(t, handoff.json, "id")
-	receiptTarget := focus(d.atty, d.attyID, "focus_receipt="+original, `data-inbox-id="`+original+`"`)
+	receiptTarget := focus(d.atty, "A Pasu task was sent to your inbox", "focus_receipt="+original, `data-inbox-id="`+original+`"`)
 	d.admin.must(http.StatusNotFound, "GET", receiptTarget, nil)
 	delegate := pasuInboxPath + "/" + original + "/delegate"
 	open := map[string]any{"recipient_id": d.staffID, "request_key": "synthetic-forwarded"}
@@ -172,7 +170,28 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 		t.Fatalf("could not establish the private stored response: %d", first.code)
 	}
 
+	keepReceipt := d.staff.must(http.StatusCreated, "POST", pasuInboxPath, map[string]any{
+		"task_id": assigned, "recipient_id": d.attyID, "request_key": "synthetic-retained-inbox",
+	})
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+d.attyID, map[string]any{"roles": []string{"accountant"}})
+	inspectionURL := "/pasu?view=inbox&member=" + d.attyID
+	inspection := d.admin.must(http.StatusOK, "GET", inspectionURL, nil).body
+	if !strings.Contains(inspection, "retained inbox") ||
+		!strings.Contains(inspection, `data-inbox-id="`+str(t, keepReceipt.json, "id")+`"`) ||
+		strings.Contains(inspection, "/pasu/actions/accept") {
+		t.Fatal("admin could not read the retained inbox without assuming recipient powers")
+	}
+	d.staff.must(http.StatusForbidden, "GET", inspectionURL, nil)
+	card := d.staff.must(http.StatusOK, "GET", "/pasu?view=firm", nil).body
+	current := regexp.MustCompile(`value="([0-9a-f-]+)" selected>Keep current assignee \(unavailable\)`).FindStringSubmatch(card)
+	if len(current) != 2 || current[1] != d.attyID {
+		t.Fatal("native form did not preserve the existing unavailable assignee as its default")
+	}
+	boardForm(t, d.staff, "assign", "firm", url.Values{"task_id": {assigned}, "version": {"1"}, "assignee_id": {current[1]}})
+	after := d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+assigned, nil).json
+	if num(t, after, "version") != 1 || after["assignee_id"] != d.attyID {
+		t.Fatal("saving the default assignment silently changed the task")
+	}
 	d.atty.must(http.StatusOK, "GET", "/api/v1/me/layout", nil)
 	replay := d.atty.do("POST", apply, nil, "Idempotency-Key", "synthetic-role-scoped-layout-replay")
 	if replay.code != http.StatusNotFound || strings.Contains(replay.body, "Synthetic private replay preset") {

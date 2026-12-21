@@ -155,7 +155,7 @@
     <details class="pasu-card-actions"><summary>Assignment and handoff</summary>
       <form class="pasu-card-action" method="post" action="/pasu/actions/assign">
         {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
-        <label>Assign to <select name="assignee_id"><option value="">Unassigned</option>{{range $v.Staff}}<option value="{{.ID}}"{{if $v.AssignedTo $task .ID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+        <label>Assign to <select name="assignee_id"><option value="">Unassigned</option>{{if .AssigneeUnavailable}}<option value="{{.AssigneeID}}" selected>Keep current assignee (unavailable)</option>{{end}}{{range $v.Staff}}<option value="{{.ID}}"{{if $v.AssignedTo $task .ID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
         <button type="submit">Save assignment</button>
       </form>
       {{if eq .State "open"}}<form class="pasu-card-action" method="post" action="/pasu/actions/send">
