@@ -2869,6 +2869,22 @@ func TestPostedCashPaymentWithTrustAccountRequiresDeposit(t *testing.T) {
 	}
 }
 
+func TestStageChecksTrustEvidenceForCashPayments(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts":       jsonl(`{"id":"c1","kind":"person","full_name":"Synthetic contact"}`),
+		"matters":        jsonl(`{"id":"m1","title":"Synthetic matter","client":{"entity":"contacts","id":"c1"}}`),
+		"trust_accounts": jsonl(`{"id":"account","name":"IOLTA","currency":"USD"}`),
+		"payments": jsonl(
+			`{"id":"replenishment","status":"completed","method":"cash","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"replenishment_request":{"entity":"trust_replenishment_requests","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"operating","status":"completed","method":"cash","destination":"operating","partial":true,"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_account":{"entity":"trust_accounts","id":"account"}}`,
+		),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "payments", "replenishment") ||
+		!hasFinding(preview, "invalid_dependency", "payments", "operating") {
+		t.Fatalf("unexpected findings: %+v", preview.Findings)
+	}
+}
+
 func TestFlatFeeApplicationsCannotReuseTransfer(t *testing.T) {
 	first := &decoded{entity: "trust_flat_fee_applications", trustEntryID: "transfer"}
 	second := &decoded{entity: "trust_flat_fee_applications", trustEntryID: "transfer"}

@@ -1785,6 +1785,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			if (name == "account" || name == "trust_account") && code == "withheld_required_reference" {
 				row.trustAccountWithheld = true
 			}
+			if name == "replenishment_request" && code == "withheld_required_reference" {
+				row.trustFromRelatedRecord = true
+			}
 			if name == "trust_entry" {
 				row.trustEntryWithheld = code == "withheld_required_reference"
 			}
@@ -2405,6 +2408,10 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		entry := knownDependency("trust_ledger", row.trustEntryID, open, held)
 		return row.duplicateBillingTrustEntry || (entry != nil && (conflictingKnownIDs(row.matterID, entry.matterID) ||
 			entry.trustKind != "" && entry.trustKind != "transfer_to_operating" && entry.trustKind != "transfer"))
+	}
+	if row.entity == "payments" && row.paymentDestination == "operating" &&
+		(row.accountID != "" || row.trustAccountWithheld) && conflictingKnownIDs(row.paymentMethod, "internal_transfer") {
+		return true
 	}
 	if row.entity == "payments" && row.reversalEntryID != "" {
 		if row.paymentStatus != "" && row.paymentStatus != "reversed" {
