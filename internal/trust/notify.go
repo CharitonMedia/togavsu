@@ -192,18 +192,22 @@ func (s *Service) UnreadCount(ctx context.Context, who domain.Principal) (int, e
 }
 
 type notificationSelection struct {
-	read   *bool
-	id     domain.ID
-	cursor string
-	limit  *int // visible rows; nil means all matching rows
+	read       *bool
+	id         domain.ID
+	cursor     string
+	limit      *int // visible rows; nil means all matching rows
+	lockSource bool // a mutation needs the current source through commit
 }
 
 // ownNotification uses the primary key and recipient, without reading any other notices.
-func (s *Service) ownNotification(ctx context.Context, who domain.Principal, id domain.ID) (Notification, error) {
+func (s *Service) ownNotification(ctx context.Context, who domain.Principal, id domain.ID, lockSource bool) (Notification, error) {
+	if who.UserID.IsZero() {
+		return Notification{}, domain.Unauthenticated("sign in is required")
+	}
 	if id.IsZero() {
 		return Notification{}, domain.NotFound("notification")
 	}
-	rows, err := s.ownNotifications(ctx, who, notificationSelection{id: id})
+	rows, err := s.ownNotifications(ctx, who, notificationSelection{id: id, lockSource: lockSource})
 	if err != nil {
 		return Notification{}, err
 	}
@@ -246,7 +250,7 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 		var allowed map[string]bool
 		if len(links) > 0 {
 			if !pasuPrepared {
-				pasuChecker = s.PasuNoticesVisible(ctx, who)
+				pasuChecker = s.PasuNoticesVisible(ctx, who, q.lockSource)
 				pasuPrepared = true
 			}
 			if pasuChecker != nil {
@@ -285,13 +289,19 @@ func (s *Service) notificationRows(ctx context.Context, user domain.ID, q notifi
 	if !q.id.IsZero() {
 		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+` WHERE id = $1 AND user_id = $2`, q.id, user)
 	}
-	where := ` WHERE user_id = $1 AND ($2::boolean IS NULL OR (read_at <> 0) = $2)`
-	if q.cursor == "" {
-		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` ORDER BY id DESC LIMIT $3`,
-			user, q.read, batch)
+	where := ` WHERE user_id = $1`
+	if q.read != nil {
+		if *q.read {
+			where += ` AND read_at <> 0`
+		} else {
+			where += ` AND read_at = 0`
+		}
 	}
-	return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` AND id < $3 ORDER BY id DESC LIMIT $4`,
-		user, q.read, q.cursor, batch)
+	if q.cursor == "" {
+		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` ORDER BY id DESC LIMIT $2`, user, batch)
+	}
+	return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+where+` AND id < $2 ORDER BY id DESC LIMIT $3`,
+		user, q.cursor, batch)
 }
 
 func scanNotification(row audit.RowScanner) (Notification, error) {
@@ -526,10 +536,7 @@ func headerSafe(s string) string {
 // Notification is one of the caller's own notifications. Another user's id, or one about
 // a matter the caller can no longer see, is not found.
 func (s *Service) Notification(ctx context.Context, who domain.Principal, id domain.ID) (Notification, error) {
-	if who.UserID.IsZero() {
-		return Notification{}, domain.Unauthenticated("sign in is required")
-	}
-	return s.ownNotification(ctx, who, id)
+	return s.ownNotification(ctx, who, id, false)
 }
 
 // DeleteNotification removes one of the caller's own notifications from their list. It
@@ -537,7 +544,7 @@ func (s *Service) Notification(ctx context.Context, who domain.Principal, id dom
 // may delete; the deletion is audited.
 func (s *Service) DeleteNotification(ctx context.Context, who domain.Principal, id domain.ID) error {
 	_, err := s.tx(ctx, func(ctx context.Context) error {
-		n, err := s.Notification(ctx, who, id)
+		n, err := s.ownNotification(ctx, who, id, true)
 		if err != nil {
 			return err
 		}

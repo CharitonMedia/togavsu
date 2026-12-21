@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"html"
 	"net/http"
 	"net/url"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -127,6 +130,97 @@ func TestPGPasuBoardContractAndFocusedNotifications(t *testing.T) {
 	got := d.staff.must(http.StatusOK, "GET", pasuTaskPath+"/"+assigned, nil).json
 	if got["assignee_id"] != d.staffID || num(t, got, "version") != 2 {
 		t.Fatalf("forwarding changed the task: %v", got)
+	}
+}
+
+func TestPGPasuAcknowledgementWaitsForConcurrentReassignment(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	actor := testkit.Caller(t, d.app.Identity, d.admin.kit()).Principal
+	recipient := testkit.Caller(t, d.app.Identity, d.atty.kit()).Principal
+	for _, mode := range []string{"single", "bulk"} {
+		t.Run(mode, func(t *testing.T) {
+			task := str(t, d.admin.must(http.StatusCreated, "POST", pasuTaskPath, map[string]any{
+				"title": "Synthetic concurrent notice " + mode, "assignee_id": d.attyID,
+			}).json, "id")
+			var note domain.ID
+			if err := d.app.Pool.QueryRow(`SELECT id FROM core.notifications WHERE user_id=$1 AND link LIKE $2`,
+				d.attyID, "%"+task+"%").Scan(&note); err != nil {
+				t.Fatal(err)
+			}
+			type result struct {
+				count int
+				err   error
+			}
+			done := make(chan result, 1)
+			wait, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			err := audit.WithTx(t.Context(), d.app.Pool, func(txCtx context.Context) error {
+				tx := audit.Tx(txCtx, d.app.Pool)
+				var assignPID int
+				if err := tx.QueryRowContext(txCtx, `SELECT pg_backend_pid()`).Scan(&assignPID); err != nil {
+					return err
+				}
+				assignee := domain.ID(d.staffID)
+				if _, err := d.app.PasuTasks.Assign(txCtx, actor, domain.ID(task), domain.PasuTaskInitialVersion, &assignee); err != nil {
+					return err
+				}
+				go func() {
+					if mode == "bulk" {
+						n, err := d.app.Trust.MarkAllRead(wait, recipient)
+						done <- result{n, err}
+					} else {
+						_, err := d.app.Trust.MarkRead(wait, recipient, note)
+						done <- result{err: err}
+					}
+				}()
+				tick := time.NewTicker(15 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					var blocked bool
+					if err := d.app.Pool.QueryRowContext(wait, `SELECT EXISTS (
+						SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
+						AND query LIKE '%FOR SHARE OF t%')`, assignPID).Scan(&blocked); err != nil {
+						return err
+					}
+					if blocked {
+						return nil // commit the real reassignment while acknowledgement waits
+					}
+					select {
+					case got := <-done:
+						return fmt.Errorf("acknowledgement completed before checking the concurrent source update: %d, %v", got.count, got.err)
+					case <-wait.Done():
+						return wait.Err()
+					case <-tick.C:
+					}
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-done:
+				var api *domain.APIError
+				if mode == "single" && (!errors.As(got.err, &api) || api.HTTPStatus() != http.StatusNotFound) {
+					t.Fatalf("a former recipient could acknowledge the notice: %v", got.err)
+				}
+				if mode == "bulk" && (got.err != nil || got.count != 0) {
+					t.Fatalf("bulk acknowledged the former recipient's notice: %d %v", got.count, got.err)
+				}
+			case <-wait.Done():
+				t.Fatal(wait.Err())
+			}
+			var readAt int64
+			var audited int
+			if err := d.app.Pool.QueryRow(`SELECT read_at,
+				(SELECT count(*) FROM core.audit_log WHERE entity='notification'
+				AND entity_id=$1 AND reason='notification.read')
+				FROM core.notifications WHERE id=$1`, note).Scan(&readAt, &audited); err != nil {
+				t.Fatal(err)
+			}
+			if readAt != 0 || audited != 0 {
+				t.Fatal("a rejected acknowledgement changed or audited the hidden notice")
+			}
+		})
 	}
 }
 

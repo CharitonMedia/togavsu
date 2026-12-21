@@ -21,7 +21,7 @@ type NoticeTarget struct {
 
 // NoticeVisibility returns a read-only batch checker for this viewer. Only rows
 // currently assigned or addressed to them are candidates, even for an administrator.
-func (s *Service) NoticeVisibility(ctx context.Context, p domain.Principal) func([]NoticeTarget) (map[NoticeTarget]bool, error) {
+func (s *Service) NoticeVisibility(ctx context.Context, p domain.Principal, lockSource bool) func([]NoticeTarget) (map[NoticeTarget]bool, error) {
 	canTask := authorize(p, taskRead) == nil
 	canInbox := authorize(p, inboxRead) == nil
 	matterAccess := map[domain.ID]bool{}
@@ -35,11 +35,11 @@ func (s *Service) NoticeVisibility(ctx context.Context, p domain.Principal) func
 				taskIDs = append(taskIDs, t.ID)
 			}
 		}
-		rows, err := s.noticeCandidates(ctx, p.UserID, taskIDs, false)
+		rows, err := s.noticeCandidates(ctx, p.UserID, taskIDs, false, lockSource)
 		if err != nil {
 			return nil, err
 		}
-		receipts, err := s.noticeCandidates(ctx, p.UserID, inboxIDs, true)
+		receipts, err := s.noticeCandidates(ctx, p.UserID, inboxIDs, true, lockSource)
 		if err != nil {
 			return nil, err
 		}
@@ -77,11 +77,21 @@ type noticeCandidate struct {
 
 // noticeCandidates uses bounded, parameterized queries and keeps task assignees
 // separate from receipt recipients. There is no owner or admin fallback.
-func (s *Service) noticeCandidates(ctx context.Context, user domain.ID, ids []domain.ID, receipt bool) ([]noticeCandidate, error) {
+func (s *Service) noticeCandidates(ctx context.Context, user domain.ID, ids []domain.ID, receipt, lockSource bool) ([]noticeCandidate, error) {
 	query := `SELECT t.id, t.matter_id FROM pasu_tasks t WHERE t.assignee_id = ? AND t.id IN (`
 	if receipt {
 		query = `SELECT i.id, t.matter_id FROM pasu_inbox i JOIN pasu_tasks t ON t.id = i.task_id
 			WHERE i.recipient_id = ? AND i.id IN (`
+	}
+	tail := ")"
+	if lockSource {
+		if audit.Tx(ctx, s.Pool) == nil {
+			return nil, errors.New("pasu: notice source locking requires the mutation transaction")
+		}
+		// Assignment and handoff writes lock the canonical task first. A
+		// share lock makes their changes and notice mutation mutually ordered.
+		// A receipt's recorded task and recipient cannot change on acceptance.
+		tail += ` FOR SHARE OF t`
 	}
 	var out []noticeCandidate
 	for group := range slices.Chunk(ids, domain.APIMaxPageSize) {
@@ -96,7 +106,7 @@ func (s *Service) noticeCandidates(ctx context.Context, user domain.ID, ids []do
 			c.target.Receipt = receipt
 			err := row.Scan(&c.target.ID, &c.matter)
 			return c, err
-		}, db.Rebind(query+keys+")", "postgres"), bindings...)
+		}, db.Rebind(query+keys+tail, "postgres"), bindings...)
 		if err != nil {
 			return nil, err
 		}

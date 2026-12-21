@@ -52,7 +52,9 @@ authorization in keyset batches; a single record is read by ID and recipient.
 Native task creation uses the shared
 idempotency store; repeat submissions do not create another task or notice.
 Bulk acknowledgement applies the same current visibility rules as a single
-notice read, including matter-scoped notices that predate Pasu.
+notice read, including matter-scoped notices that predate Pasu. Notice
+mutations hold shared locks on canonical Pasu task sources through commit,
+so a concurrently reassigned task is rechecked before acknowledging its notice.
 Within the configured key retention period, a keyed bulk notice acknowledgement
 cannot acknowledge later arrivals on replay. Native creation and bulk reads
 store private, ID-only receipts so selective restore carries replay protection

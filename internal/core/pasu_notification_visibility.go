@@ -13,7 +13,7 @@ import (
 
 // pasuNoticesVisible checks the surface once for this notification read. The batch
 // checker still uses the current recipient/assignee and matter policy for its rows.
-func (a *App) pasuNoticesVisible(ctx context.Context, p domain.Principal) func([]string) (map[string]bool, error) {
+func (a *App) pasuNoticesVisible(ctx context.Context, p domain.Principal, lockSource bool) func([]string) (map[string]bool, error) {
 	if pasutasks.RequireStaff(p) != nil {
 		return nil
 	}
@@ -22,7 +22,7 @@ func (a *App) pasuNoticesVisible(ctx context.Context, p domain.Principal) func([
 	if err != nil || !on {
 		return nil
 	}
-	visible := a.PasuTasks.NoticeVisibility(ctx, p)
+	visible := a.PasuTasks.NoticeVisibility(ctx, p, lockSource)
 	return func(links []string) (map[string]bool, error) {
 		targetFor := make(map[string]pasutasks.NoticeTarget, len(links))
 		targetSet := make(map[pasutasks.NoticeTarget]bool, len(links))

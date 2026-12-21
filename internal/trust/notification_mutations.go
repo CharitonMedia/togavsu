@@ -40,7 +40,7 @@ func (s *Service) recordPasuNotificationChange(ctx context.Context, who domain.P
 // read writes lifecycle evidence, even when two requests race for the same row.
 func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.ID) (out Notification, err error) {
 	_, err = s.tx(ctx, func(ctx context.Context) error {
-		n, err := s.ownNotification(ctx, who, id)
+		n, err := s.ownNotification(ctx, who, id, true)
 		if err != nil {
 			return err
 		}
@@ -60,7 +60,7 @@ func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.
 		}
 		var unchanged int64
 		if count == unchanged {
-			out, err = s.ownNotification(ctx, who, id)
+			out, err = s.ownNotification(ctx, who, id, true)
 			return err
 		}
 		if n.Kind == domain.PasuTaskNoticeKind {
@@ -99,7 +99,7 @@ func (s *Service) markAllReadIDs(ctx context.Context, who domain.Principal) (ids
 
 func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.Principal) ([]domain.ID, error) {
 	unread := false
-	visible, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread})
+	visible, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread, lockSource: true})
 	if err != nil {
 		return nil, err
 	}

@@ -99,8 +99,9 @@ type Service struct {
 	DeclaredKind DeclaredModuleKind
 	EmailWanted  NotificationEmailWanted
 	// PasuNoticesVisible prepares a canonical visibility checker per consumption.
+	// Mutations ask it to hold relevant source locks until the write commits.
 	// A nil factory or checker hides these core-only notices.
-	PasuNoticesVisible func(context.Context, domain.Principal) func([]string) (map[string]bool, error)
+	PasuNoticesVisible func(ctx context.Context, p domain.Principal, lockSource bool) func([]string) (map[string]bool, error)
 	// PasuNoticeDeletionRecord retains only the verified source scope class.
 	PasuNoticeDeletionRecord func(string) string
 	// FirmDomain is the firm's public host for absolute links in module mail (CORE-04).
