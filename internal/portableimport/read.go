@@ -575,7 +575,7 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if err != nil {
 			return err
 		}
-		if entity == "contacts" || entity == "matters" {
+		if entity == "contacts" || entity == "matters" || entity == "time_entries" {
 			deps, valid := contactLinkDependencies(line)
 			row.deps = append(row.deps, deps...)
 			if !valid {
@@ -736,6 +736,9 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			_, deps, code, _, _ = requiredRef(value, entity)
 		}
 		row.deps = append(row.deps, deps...)
+		if row.entity == "trust_ledger" && name == "account" && len(deps) != 0 {
+			row.accountID = deps[0].id
+		}
 		if code == "malformed_record" {
 			valid = false
 		}
@@ -979,7 +982,8 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 			if target == nil {
 				target = held[key]
 			}
-			if row.trustReversal && target != nil && target.trustReversal {
+			if target != nil && (target.trustReversal ||
+				(row.accountID != "" && target.accountID != "" && row.accountID != target.accountID)) {
 				return true
 			}
 		}

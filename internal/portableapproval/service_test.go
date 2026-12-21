@@ -346,8 +346,9 @@ func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
 	}
 }
 
-func TestCircularTrustReversalBlocksContactApproval(t *testing.T) {
+func TestInvalidTrustReversalBlocksContactApproval(t *testing.T) {
 	const entry = `{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"reversal","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`
+	const otherAccountDeposit = `{"id":"entry-2","account":{"entity":"trust_accounts","id":"trust-2"},"amount":{"minor_units":"100","currency":"USD"},"kind":"deposit","effective_date":"2020-01-14"}`
 	first := strings.Replace(entry, `"id":"entry-1"}}`, `"id":"entry-2"}}`, 1)
 	second := strings.Replace(entry, `"id":"entry-1"`, `"id":"entry-2"`, 1)
 	for _, tc := range []struct {
@@ -357,16 +358,17 @@ func TestCircularTrustReversalBlocksContactApproval(t *testing.T) {
 		{"self reversal", []string{entry}},
 		{"two reversals", []string{first, second}},
 		{"reversal linked back by transfer", []string{first, strings.Replace(second, `"kind":"reversal"`, `"kind":"transfer"`, 1)}},
+		{"reversal names an entry on a different account", []string{first, otherAccountDeposit}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := archiveWithStreams(t, "export-1", map[string][]string{
-				"trust_accounts": {`{"id":"trust-1","name":"IOLTA","currency":"USD"}`},
+				"trust_accounts": {`{"id":"trust-1","name":"IOLTA","currency":"USD"}`, `{"id":"trust-2","name":"Separate IOLTA","currency":"USD"}`},
 				"trust_ledger":   tc.entries,
 			}, contactLine("c-ready", secretName, ""))
 			fx := newFixture(t, raw)
 			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
 			if err != nil || len(offer.Eligible) != 0 {
-				t.Fatalf("circular reversal left eligible contacts: %v, error %v", offer.Eligible, err)
+				t.Fatalf("invalid reversal left eligible contacts: %v, error %v", offer.Eligible, err)
 			}
 		})
 	}
@@ -404,7 +406,7 @@ func TestContactLinkRequiresExistingTargetOrWithholding(t *testing.T) {
 	}
 }
 
-func TestMatterCustomContactLinkRequiresTargetOrWithholding(t *testing.T) {
+func TestNestedCustomContactLinkRequiresTargetOrWithholding(t *testing.T) {
 	for _, tc := range []struct {
 		name, link string
 		eligible   bool
@@ -413,12 +415,24 @@ func TestMatterCustomContactLinkRequiresTargetOrWithholding(t *testing.T) {
 		{"withheld target", `"withheld":{"reason":"outside_scope"}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			matter := fmt.Sprintf(`{"id":"matter-1","title":"Synthetic matter","client":{"entity":"contacts","id":"c-ready"},"custom_fields":[{"definition_id":"related","key":"related","label":"Related contact","type":"contact",%s}]}`, tc.link)
-			raw := archiveWithStreams(t, "export-1", map[string][]string{"matters": {matter}}, contactLine("c-ready", secretName, ""))
-			fx := newFixture(t, raw)
-			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-			if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
-				t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
+			field := fmt.Sprintf(`{"definition_id":"related","key":"related","label":"Related contact","type":"contact",%s}`, tc.link)
+			const matter = `{"id":"matter-1","title":"Synthetic matter","client":{"entity":"contacts","id":"c-ready"}`
+			streamsByEntity := map[string]map[string][]string{
+				"matters": {"matters": {matter + `,"custom_fields":[` + field + `]}`}},
+				"time_entries": {
+					"matters":      {matter + "}"},
+					"time_entries": {`{"id":"time-1","matter":{"entity":"matters","id":"matter-1"},"work_date":"2026-01-01","minutes":30,"description":"Synthetic time","custom_fields":[` + field + `]}`},
+				},
+			}
+			for entity, streams := range streamsByEntity {
+				t.Run(entity, func(t *testing.T) {
+					raw := archiveWithStreams(t, "export-1", streams, contactLine("c-ready", secretName, ""))
+					fx := newFixture(t, raw)
+					offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
+					if err != nil || slices.Contains(offer.Eligible, "c-ready") != tc.eligible {
+						t.Fatalf("eligible contacts %v, error %v, want eligibility %t", offer.Eligible, err, tc.eligible)
+					}
+				})
 			}
 		})
 	}

@@ -164,8 +164,8 @@ func decodeContact(line []byte) (*decoded, error) {
 	return accepted("contacts", id, body, nil, false)
 }
 
-// Contact and matter custom fields can reference source contacts even
-// though the destination cannot apply the fields themselves.
+// Contact-link custom fields can reference source contacts even though
+// the destination cannot apply the fields themselves.
 func contactLinkDependencies(line []byte) ([]depRef, bool) {
 	fields, err := portabledata.ReadJSONObject(line, "contact record")
 	if err != nil || fields["custom_fields"] == nil {
