@@ -173,7 +173,7 @@ func contactLinkDependencies(line []byte) ([]depRef, bool) {
 	}
 	var rows []json.RawMessage
 	if err := json.Unmarshal(fields["custom_fields"], &rows); err != nil {
-		return nil, true
+		return nil, false
 	}
 	var deps []depRef
 	valid := true

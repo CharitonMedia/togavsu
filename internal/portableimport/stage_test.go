@@ -786,6 +786,15 @@ func TestStageLimits(t *testing.T) {
 	two := buildArchive(t, archiveOptions{streams: map[string]string{
 		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`, `{"id":"c2","display_name":"Grace","kind":"organization"}`),
 	}})
+	t.Run("references on held records", func(t *testing.T) {
+		store := NewStore()
+		store.maxProjectionBytes = 64
+		line := fmt.Sprintf(`{"id":"c1","kind":"person","full_name":"Held","unsupported":true,"custom_fields":[{"type":"contact","value":%q}]}`, strings.Repeat("target", 20))
+		_, err := stage(t, store, contactArchive(t, "export-1", line))
+		if err == nil || !strings.Contains(err.Error(), "projection limit") {
+			t.Fatalf("held contact references were not counted against the staging budget: %v", err)
+		}
+	})
 	t.Run("records", func(t *testing.T) {
 		store := NewStore()
 		store.maxRecords = 1

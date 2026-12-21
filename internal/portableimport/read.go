@@ -86,6 +86,7 @@ type decoded struct {
 	paymentID          string
 	invoiceID          string
 	accountID          string
+	trustReversal      bool
 	currency           string
 	amount             string
 	partial            bool
@@ -591,6 +592,12 @@ func (p *parsedArchive) readStream(ctx context.Context, member *zip.File, entity
 		if err := p.addProjection(lim, len(row.projection)+p.exportIDBytes); err != nil {
 			return err
 		}
+		for _, dep := range row.deps {
+			// Bound recovered reference storage even for rows with no projection.
+			if err := p.addProjection(lim, len(dep.entity)+len(dep.id)); err != nil {
+				return err
+			}
+		}
 		key := recordKey(row.entity, row.sourceID)
 		if _, exists := p.open[key]; exists {
 			return errors.New("duplicate record ID")
@@ -645,7 +652,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["account"] = "trust_accounts"
 		var kind string
 		_ = json.Unmarshal(fields["kind"], &kind)
-		if kind == "reversal" || presentDocumentRef(fields["reversal_of"]) {
+		row.trustReversal = kind == "reversal"
+		if row.trustReversal || presentDocumentRef(fields["reversal_of"]) {
 			required["reversal_of"] = "trust_ledger"
 		}
 	case "file_versions":
@@ -933,7 +941,23 @@ func dependencyReason(_ context.Context, row *decoded, open, held map[string]*de
 
 func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) bool {
 	if row.entity == "trust_ledger" {
-		return slices.Contains(row.deps, depRef{entity: "trust_ledger", id: row.sourceID})
+		for _, dep := range row.deps {
+			if dep.entity != "trust_ledger" {
+				continue
+			}
+			if dep.id == row.sourceID {
+				return true
+			}
+			key := recordKey(dep.entity, dep.id)
+			target := open[key]
+			if target == nil {
+				target = held[key]
+			}
+			if row.trustReversal && target != nil && target.trustReversal {
+				return true
+			}
+		}
+		return false
 	}
 	if row.entity != "files" || row.currentVersion == "" {
 		return false
@@ -1542,6 +1566,7 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 		return body, err
 	}
 	body.accountID = account.ID
+	body.trustReversal = row.Kind == "reversal"
 	body.currency = currency
 	body.amount = amount
 	if !ok {

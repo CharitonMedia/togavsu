@@ -346,19 +346,37 @@ func TestStagedWithholdingDoesNotMaskBrokenRequiredReference(t *testing.T) {
 	}
 }
 
-func TestSelfReversingTrustEntryBlocksContactApproval(t *testing.T) {
+func TestCircularTrustReversalBlocksContactApproval(t *testing.T) {
 	const entry = `{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"reversal","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"entry-1"}}`
-	raw := archiveWithStreams(t, "export-1", map[string][]string{
-		"trust_accounts": {`{"id":"trust-1","name":"IOLTA","currency":"USD"}`},
-		"trust_ledger":   {entry},
-	}, contactLine("c-ready", secretName, ""))
-	fx := newFixture(t, raw)
-	offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
-	if err != nil || len(offer.Eligible) != 0 {
-		t.Fatalf("self-reversing trust entry left eligible contacts: %v, error %v", offer.Eligible, err)
+	for _, tc := range []struct {
+		name    string
+		entries []string
+	}{
+		{"self reversal", []string{entry}},
+		{"two reversals", []string{strings.Replace(entry, `"id":"entry-1"}}`, `"id":"entry-2"}}`, 1), strings.Replace(entry, `"id":"entry-1"`, `"id":"entry-2"`, 1)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := archiveWithStreams(t, "export-1", map[string][]string{
+				"trust_accounts": {`{"id":"trust-1","name":"IOLTA","currency":"USD"}`},
+				"trust_ledger":   tc.entries,
+			}, contactLine("c-ready", secretName, ""))
+			fx := newFixture(t, raw)
+			offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
+			if err != nil || len(offer.Eligible) != 0 {
+				t.Fatalf("circular reversal left eligible contacts: %v, error %v", offer.Eligible, err)
+			}
+		})
 	}
 }
 
+func TestMalformedContactFieldCollectionBlocksContactApproval(t *testing.T) {
+	const linked = `{"id":"c-link","kind":"person","full_name":"Synthetic linked contact","archived":false,"custom_fields":{"type":"contact","value":"contact-missing"}}`
+	fx := newFixture(t, archive(t, "export-1", linked, contactLine("c-ready", secretName, "")))
+	offer, err := fx.approval.Offer(context.Background(), fx.admin, fx.selection())
+	if err != nil || len(offer.Eligible) != 0 {
+		t.Fatalf("malformed contact field collection left eligible contacts: %v, error %v", offer.Eligible, err)
+	}
+}
 func TestContactLinkRequiresExistingTargetOrWithholding(t *testing.T) {
 	for _, tc := range []struct {
 		name, link string
