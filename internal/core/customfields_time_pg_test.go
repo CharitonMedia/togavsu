@@ -406,6 +406,15 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		t.Fatalf("module redirect retried a write or changed the core item: %v, %v", mod.writes(), roomValue())
 	}
 
+	beforeInterleaved := len(mod.writes())
+	if r := bulk(item("matter", open, room, "4E"), item("time_entry", one, phase, "x"),
+		item("time_entry", two, phase, "y"), otherField); r.code != http.StatusConflict || !strings.Contains(r.body, "may have saved") {
+		t.Fatalf("last module response omitted an earlier field on the same record: %d %s", r.code, r.body)
+	}
+	if len(mod.writes()) != beforeInterleaved+3 || roomValue() != "2B" {
+		t.Fatalf("unconfirmed interleaved batch reported the wrong outcome: %v, %v", mod.writes(), roomValue())
+	}
+
 	before := len(mod.writes())
 	switchOnRead.Store(true)
 	if r := bulk(item("matter", open, room, "5E"), item("time_entry", one, phase, "z")); r.code != http.StatusUnprocessableEntity ||

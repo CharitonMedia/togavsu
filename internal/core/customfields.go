@@ -301,14 +301,19 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 					return err
 				}
 			}
+			sent := make(map[recordKey][]map[string]any)
 			for _, i := range forward {
+				item := items[i]
+				key := recordKey{kind: item.RecordType, id: item.RecordID}
+				expected := append(sent[key], item.Values...)
 				itemKey := ""
 				if key := r.Header.Get("Idempotency-Key"); key != "" {
 					itemKey = idemHash([]byte("bulk_custom_field_values/" + idempotencyActor(customModuleBatchActor(p)) + "/" + strconv.Itoa(i) + "/" + key))
 				}
-				if err := a.forwardCustom(r, replaced, items[i], itemKey, len(core) != 0); err != nil {
+				if err := a.forwardCustom(r, replaced, item, expected, itemKey, len(core) != 0); err != nil {
 					return rejected(i, err)
 				}
+				sent[key] = expected
 				moduleWrote = true
 			}
 			return nil
@@ -547,7 +552,7 @@ func exactCustomNumber(value string) (*big.Rat, bool) {
 }
 
 // forwardCustom sends one time_entry or expense item to the module that replaces time.
-func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, key string, reserved bool) error {
+func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, expected []map[string]any, key string, reserved bool) error {
 	if reserved {
 		ctx, cancel := context.WithTimeout(r.Context(), a.settingSeconds(r.Context(), "modules.custom_field_write_seconds"))
 		defer cancel()
@@ -571,7 +576,7 @@ func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, k
 	if rec.Code >= http.StatusMultipleChoices {
 		return domain.Invalid("record_id", "module "+module+", which replaces time, refused the values")
 	}
-	if !confirmedCustomRecord(rec, it.RecordID, it.Values) {
+	if !confirmedCustomRecord(rec, it.RecordID, expected) {
 		return errCustomModuleOutcome
 	}
 	return nil

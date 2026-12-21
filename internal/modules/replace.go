@@ -3,6 +3,7 @@ package modules
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -102,7 +103,7 @@ func (s *Service) replacement(ctx context.Context, d string, strict bool) (strin
 		return "", err
 	}
 	in, err := s.Installed(ctx, id)
-	if err != nil && strict {
+	if err != nil && strict && (!isNotFound(err) || errors.Is(err, errInstalledManifest)) {
 		return "", fmt.Errorf("resolve replacement for %s: %w", d, err)
 	}
 	if err != nil || !in.Enabled || in.Manifest.Replaces != d {
