@@ -28,8 +28,19 @@ func (s *Service) SetPasuAudit(row func(context.Context, domain.Principal, strin
 	s.pasuAudit, s.pasuArtifactAudit = row, artifact
 }
 
+func (s *Service) SetPasuNoticeAudit(check func(context.Context, domain.Principal, domain.ID) bool) {
+	s.pasuNoticeAudit = check
+}
+
 func (s *Service) auditRecordAllows(ctx context.Context, p domain.Principal, row domain.AuditEntry) bool {
 	switch row.Entity {
+	case "notification":
+		// Native Pasu records write a boolean lifecycle marker, unlike
+		// ordinary notification title auditing. Guard old rows too.
+		if row.NewValue == "true" && (row.Field == "created" || row.Field == "read" || row.Field == "removed") {
+			return s.pasuNoticeAudit != nil && s.pasuNoticeAudit(ctx, p, row.EntityID)
+		}
+		return true
 	case "pasu_task", "pasu_task_comment", domain.PasuInboxEventRecord:
 		return s.pasuAudit != nil && s.pasuAudit(ctx, p, row.Entity, row.EntityID)
 	default:

@@ -16,13 +16,16 @@ import (
 )
 
 type Service struct {
-	Pool           *sql.DB
-	Audit          *audit.Service
-	Access         access.Gate
-	Now            func() time.Time
-	RequireInbox   func(context.Context) error
-	VerifyArtifact VerifyArtifact
-	VerifyStage    VerifyStage
+	Pool              *sql.DB
+	Audit             *audit.Service
+	Access            access.Gate
+	Now               func() time.Time
+	RequireInbox      func(context.Context) error
+	RequireFreshInbox func(context.Context) error
+	RequireNewMatter  func(context.Context, domain.ID) error
+	VerifyArtifact    VerifyArtifact
+	VerifyStage       VerifyStage
+	Notify            func(context.Context, Notice) error
 }
 
 const (
@@ -271,6 +274,22 @@ func paged[T any](rows []T, limit int, id func(T) domain.ID) Page[T] {
 	return Page[T]{Data: rows, Page: PageInfo{Limit: limit, NextCursor: next}}
 }
 
+// RetainedAssignees returns members with existing canonical work, regardless of
+// their eligibility to receive new assignments. Only firm admins may inspect it.
+func (s *Service) RetainedAssignees(ctx context.Context, p domain.Principal) ([]domain.ID, error) {
+	if err := authorize(p, taskRead); err != nil {
+		return nil, err
+	}
+	if !p.HasRole(domain.RoleAdmin) {
+		return nil, domain.Forbidden("Only an admin can inspect retained staff boards.")
+	}
+	return audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
+		var id domain.ID
+		err := r.Scan(&id)
+		return id, err
+	}, "SELECT DISTINCT assignee_id FROM pasu_tasks WHERE assignee_id IS NOT NULL ORDER BY assignee_id")
+}
+
 func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Page[Task], error) {
 	if err := authorize(p, taskRead); err != nil {
 		return Page[Task]{}, err
@@ -286,11 +305,32 @@ func (s *Service) List(ctx context.Context, p domain.Principal, f TaskQuery) (Pa
 	if err := s.allowMatter(ctx, p, matter); err != nil {
 		return Page[Task]{}, err
 	}
-	// Staff have firm-wide matter access. Only the presentation filter changes;
-	// the returned rows and identifiers are always canonical tasks.
+	assignee, err := idOptional("assignee_id", f.Assignee)
+	if err != nil {
+		return Page[Task]{}, err
+	}
+	if assignee != nil && !p.HasRole(domain.RoleAdmin) {
+		return Page[Task]{}, domain.Forbidden("Only a firm admin can inspect a specific person's board.")
+	}
+	if !choice(f.Assignment, "", "assigned", "unassigned") || (f.Mine && assignee != nil) {
+		return Page[Task]{}, domain.Invalid("assignment", "select a valid assignment view")
+	}
+	if !choice(f.State, "", "open", "done", "waived") || !choice(f.Priority, "", "low", "normal", "high", "urgent") {
+		return Page[Task]{}, domain.Invalid("filter", "select a valid state and priority")
+	}
+	lane, valid := clean(f.Lane, domain.PasuTaskLaneMaxChars)
+	if !valid {
+		return Page[Task]{}, domain.Invalid("lane", "choose a valid lane")
+	}
+	// Staff have firm-wide matter access. The predicates are applied before
+	// cursor pagination; filters never replace the authenticated viewer.
 	rows, err := audit.QueryRows(ctx, s.q(ctx), loadTask, `SELECT `+taskColumns+` FROM pasu_tasks
 		WHERE ($1='' OR id<$1) AND ($2='' OR matter_id=$2) AND (NOT $3 OR assignee_id=$4)
-		ORDER BY id DESC LIMIT $5`, cursor, exactID(matter), f.Mine, p.UserID, limit+1)
+		  AND ($5='' OR assignee_id=$5) AND ($6='' OR ($6='assigned' AND assignee_id IS NOT NULL)
+		    OR ($6='unassigned' AND assignee_id IS NULL))
+		  AND ($7='' OR state=$7) AND ($8='' OR lane=$8) AND ($9='' OR priority=$9)
+		ORDER BY id DESC LIMIT $10`, cursor, exactID(matter), f.Mine, p.UserID, exactID(assignee),
+		f.Assignment, f.State, lane, f.Priority, limit+1)
 	if err != nil {
 		return Page[Task]{}, err
 	}
@@ -422,6 +462,14 @@ func (s *Service) Create(ctx context.Context, p domain.Principal, d Draft) (Task
 		if err := s.allowMatter(ctx, p, matter); err != nil {
 			return err
 		}
+		if matter != nil {
+			if s.RequireNewMatter == nil {
+				return errors.New("pasu: new matter task policy is unavailable")
+			}
+			if err := s.RequireNewMatter(ctx, *matter); err != nil {
+				return err
+			}
+		}
 		if assignee != nil {
 			if err := s.activeStaff(ctx, "assignee_id", *assignee); err != nil {
 				return err
@@ -442,7 +490,13 @@ func (s *Service) Create(ctx context.Context, p domain.Principal, d Draft) (Task
 		if err := s.auditTaskFields(ctx, p, Task{}, t); err != nil {
 			return err
 		}
-		return s.taskEvent(ctx, p, t, "pasu_task.created", "Pasu task created")
+		if err := s.taskEvent(ctx, p, t, "pasu_task.created", "Pasu task created"); err != nil {
+			return err
+		}
+		if s.Notify != nil && assignee != nil && *assignee != p.UserID {
+			return s.Notify(ctx, Notice{TaskID: t.ID, Recipient: *assignee})
+		}
+		return nil
 	})
 	return t, err
 }
@@ -545,6 +599,12 @@ func (s *Service) Assign(ctx context.Context, p domain.Principal, id domain.ID, 
 		if exactID(t.AssigneeID) == exactID(assignee) {
 			return nil // same assignment, so no new revision or event
 		}
-		return s.assign(ctx, p, *t, assignee)
+		if err := s.assign(ctx, p, *t, assignee); err != nil {
+			return err
+		}
+		if s.Notify != nil && assignee != nil && *assignee != p.UserID {
+			return s.Notify(ctx, Notice{Recipient: *assignee, TaskID: t.ID})
+		}
+		return nil
 	})
 }

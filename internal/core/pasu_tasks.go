@@ -3,7 +3,9 @@ package core
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -16,7 +18,31 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
+
+// pasuWriteReceipt names only the row a request changed. It is stored privately
+// to carry replay protection with that row; it is never used as a response.
+type pasuWriteReceipt struct {
+	ID domain.ID `json:"id"`
+}
+
+const pasuReadAllOperation = "markAllNotificationsRead"
+
+func (a *App) pasuNotificationReadAllIdem(ctx context.Context, p domain.Principal, key string, run func(context.Context) ([]domain.ID, error)) error {
+	_, _, err := a.idempotentTx(ctx, p, pasuReadAllOperation, key, []byte("{}"), func(ctx context.Context) (idemResult, error) {
+		ids, err := run(ctx)
+		if err != nil {
+			return idemResult{}, err
+		}
+		rows := make([]pasuWriteReceipt, 0, len(ids))
+		for _, id := range ids {
+			rows = append(rows, pasuWriteReceipt{ID: id})
+		}
+		return idemResult{Status: http.StatusNoContent, Body: rows}, nil
+	})
+	return err
+}
 
 func (a *App) openPasuTasks() {
 	a.PasuTasks = &pasutasks.Service{
@@ -24,9 +50,65 @@ func (a *App) openPasuTasks() {
 		RequireInbox: func(ctx context.Context) error {
 			return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool)), a.Settings, pasu.KanbanInbox)
 		},
-		VerifyArtifact: a.verifyPasuArtifact,
+		RequireFreshInbox: a.requireCommittedPasuBoard,
+		RequireNewMatter:  a.requireNewPasuMatter,
+		VerifyArtifact:    a.verifyPasuArtifact,
 	}
 	a.Practice.SetPasuAudit(a.PasuTasks.CanReadAudit, a.PasuTasks.CanReadArtifactAudit)
+	a.Practice.SetPasuNoticeEventReadable(a.pasuNoticeEventReadable)
+	a.Practice.SetPasuNoticeAudit(a.Trust.PasuNoticeArchiveReadable)
+}
+
+// pasuNoticeEventReadable has no admin or module bypass. A token needs both
+// notification and source-record access in addition to the outer event route.
+func (a *App) pasuNoticeEventReadable(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	if pasutasks.RequireStaff(p) != nil ||
+		(p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "notifications:read")) {
+		return false
+	}
+	switch row.RecordType {
+	case domain.PasuNoticeEventRecord:
+		if row.Action != domain.PasuNoticeCreatedEvent && row.Action != domain.PasuNoticeReadEvent {
+			return false
+		}
+		notice, err := a.Trust.Notification(ctx, p, row.RecordID)
+		return err == nil && notice.Kind == domain.PasuTaskNoticeKind
+	case domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord:
+		// Dismissal retains the notice. The ordinary event feed still
+		// requires current source visibility, unlike the separate archive.
+		if row.Action != domain.PasuNoticeDeletedEvent || row.ActorID != p.UserID {
+			return false
+		}
+		scope := "pasu_tasks:read"
+		if row.RecordType == domain.PasuInboxNoticeDeletionRecord {
+			scope = "pasu_inbox:read"
+		}
+		if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, scope) {
+			return false
+		}
+		return a.Trust.PasuNoticeSourceReadable(ctx, p, row.RecordID)
+	default:
+		return false
+	}
+}
+
+// requireNewPasuMatter is called after the canonical service has authorized
+// matter visibility. Lock the projected row in the creation transaction so
+// closure/archive/No-Go cannot race past the shared native picker policy.
+func (a *App) requireNewPasuMatter(ctx context.Context, id domain.ID) error {
+	var m domain.Matter
+	err := audit.Conn(ctx, a.Pool).QueryRowContext(ctx,
+		"SELECT status, archived <> 0 FROM matters WHERE id=$1 FOR SHARE", id).Scan(&m.Status, &m.Archived)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.NotFound("matter")
+	}
+	if err != nil {
+		return err
+	}
+	if !practice.PickableMatter(m) {
+		return domain.Invalid("matter_id", "Choose a matter available for new tasks.")
+	}
+	return nil
 }
 
 func (a *App) verifyPasuArtifact(ctx context.Context, p domain.Principal, matter *domain.ID, ref pasutasks.Artifact) error {
@@ -69,6 +151,7 @@ func (a *App) pasuTaskRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/pasu/inbox", a.pasuInboxList)
 	m.HandleFunc("POST /api/v1/pasu/inbox", a.pasuInboxSend)
 	m.HandleFunc("POST /api/v1/pasu/inbox/{inbox_id}/accept", a.pasuInboxAccept)
+	m.HandleFunc("POST /api/v1/pasu/inbox/{inbox_id}/delegate", a.pasuInboxDelegate)
 }
 
 func pasuID(r *http.Request, key string) domain.ID { return domain.ID(r.PathValue(key)) }
@@ -129,6 +212,9 @@ func pasuWrite[T any](a *App, w http.ResponseWriter, r *http.Request, p domain.P
 			err = a.PasuTasks.CanReplayComment(r.Context(), p, v.TaskID)
 		case pasutasks.InboxItem:
 			err = a.PasuTasks.CanReplayInbox(r.Context(), p, v, op == "acceptPasuInboxHandoff")
+			if err == nil && op == "delegatePasuInboxHandoff" {
+				err = a.PasuTasks.CanReplayDelegation(r.Context(), p, pasuID(r, "inbox_id"), v.TaskID)
+			}
 		default:
 			err = domain.NotFound("receipt")
 		}
@@ -213,7 +299,9 @@ func (a *App) pasuTaskList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	f := pasutasks.TaskQuery{Cursor: domain.ID(q.Get("cursor")), Limit: size}
+	f := pasutasks.TaskQuery{Cursor: domain.ID(q.Get("cursor")), Limit: size,
+		State: q.Get("state"), Priority: q.Get("priority"), Assignment: q.Get("assignment"),
+		Lane: q.Get("lane"), Assignee: optionalPasuID(q.Get("assignee_id"))}
 	switch q.Get("scope") {
 	case "", "firm":
 	case "mine":
@@ -434,5 +522,28 @@ func (a *App) pasuInboxAccept(w http.ResponseWriter, r *http.Request) {
 	pasuWrite(a, w, r, p, "acceptPasuInboxHandoff", in, func(ctx context.Context) (int, pasutasks.InboxItem, error) {
 		value, err := a.PasuTasks.Accept(ctx, p, pasuID(r, "inbox_id"), in.Version)
 		return http.StatusOK, value, err
+	})
+}
+
+func (a *App) pasuInboxDelegate(w http.ResponseWriter, r *http.Request) {
+	p, err := a.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var in struct {
+		RecipientID domain.ID `json:"recipient_id"`
+		RequestKey  string    `json:"request_key"`
+	}
+	if _, err := decodePasu(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	pasuWrite(a, w, r, p, "delegatePasuInboxHandoff", in, func(ctx context.Context) (int, pasutasks.InboxItem, error) {
+		item, created, err := a.PasuTasks.Delegate(ctx, p, pasuID(r, "inbox_id"), in.RecipientID, in.RequestKey)
+		if created {
+			return http.StatusCreated, item, err
+		}
+		return http.StatusOK, item, err
 	})
 }

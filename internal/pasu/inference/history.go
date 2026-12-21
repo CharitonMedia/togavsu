@@ -3,6 +3,7 @@ package inference
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -17,18 +18,30 @@ type auditConnection struct {
 }
 
 type auditApproval struct {
-	Route            Key    `json:"route"`
-	Revision         uint64 `json:"revision"`
-	Approved         bool   `json:"approved"`
-	AllowGeneral     bool   `json:"allow_general"`
-	AllowProtected   bool   `json:"allow_protected"`
-	EvidenceRevision uint64 `json:"evidence_revision,omitempty"`
+	Route            Key              `json:"route"`
+	Revision         uint64           `json:"revision"`
+	Approved         bool             `json:"approved"`
+	AllowGeneral     bool             `json:"allow_general"`
+	AllowProtected   bool             `json:"allow_protected"`
+	EvidenceRevision uint64           `json:"evidence_revision,omitempty"`
+	ModelRecord      auditModelRecord `json:"model_record,omitzero"`
+}
+
+// Only the administrator's nonsecret model record is projected into the firm
+// event log. Connection/account identifiers and source references stay sealed.
+type auditModelRecord struct {
+	Conditions  Conditions `json:"conditions"`
+	EffectiveAt time.Time  `json:"effective_at"`
+	ExpiresAt   time.Time  `json:"expires_at"`
 }
 
 func auditApprovalFor(a Approval) auditApproval {
 	out := auditApproval{Route: a.Route, Revision: a.Revision, Approved: a.Approved, AllowGeneral: a.AllowGeneral, AllowProtected: a.AllowProtected}
 	if a.Evidence != nil {
 		out.EvidenceRevision = a.Evidence.Revision
+		out.ModelRecord = auditModelRecord{
+			Conditions: a.Evidence.Conditions, EffectiveAt: a.Evidence.EffectiveAt.UTC(), ExpiresAt: a.Evidence.ExpiresAt.UTC(),
+		}
 	}
 	return out
 }

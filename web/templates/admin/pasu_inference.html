@@ -2,7 +2,7 @@
 <link rel="stylesheet" href="/ui/static/pasu-inference.css">
 <section class="card settings" data-pasu-inference>
   <h2>Named inference connections</h2>
-  <p class="hint">Check discovers model IDs without sending a prompt. A successful connection does not approve any model or verify a privacy claim.</p>
+  <p class="hint">Save a provider connection, then check its model list. Checking sends no prompt and does not change approvals or model records.</p>
   <p data-state role="status" aria-live="polite">Loading connections…</p>
   <p class="hint pasu-desktop-note">Manage on desktop to change model connections or route approvals.</p>
   <button type="button" data-reload>Reload connections</button>
@@ -36,8 +36,8 @@
   </details>
 
   <details>
-    <summary>Approve a route</summary>
-    <p class="hint">Use a local evidence reference, not credentials, client material, or contract text. No-training is not zero retention. Protected routes require current verified private processing or zero retention.</p>
+    <summary>Approve a model</summary>
+    <p class="hint">Record the terms you have for this model. Use a local reference, not credentials, client material, or contract text. No training and zero retention are separate terms.</p>
     <form data-route method="post" action="/api/v1/ai/connections" class="settings-form">
       <div class="setting-list">
         <label>Connection name <input name="connection_id" required maxlength="96" autocomplete="off"></label>
@@ -58,7 +58,7 @@
     </form>
   </details>
 
-  <h3>Route approvals and privacy markers</h3>
+  <h3>Model approvals and contract records</h3>
   <table>
     <thead><tr><th scope="col">Route</th><th scope="col">Marker</th><th scope="col">Evidence</th><th scope="col">Actions</th></tr></thead>
     <tbody data-markers></tbody>

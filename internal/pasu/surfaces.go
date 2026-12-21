@@ -62,3 +62,16 @@ func Require(ctx context.Context, reader Reader, surface Surface) error {
 	}
 	return nil
 }
+
+// Surfaces is the snapshot for the page and native sidebar. Missing or
+// malformed values fail closed independently so a sibling remains available.
+type Surfaces struct{ Boards, Bots, Chat bool }
+
+func ReadSurfaces(ctx context.Context, reader Reader) Surfaces {
+	board, _ := Enabled(ctx, reader, KanbanInbox)
+	bots, _ := Enabled(ctx, reader, Bots)
+	chat, _ := Enabled(ctx, reader, Chat)
+	return Surfaces{Boards: board, Bots: bots, Chat: chat}
+}
+
+func (s Surfaces) Any() bool { return s.Boards || s.Bots || s.Chat }

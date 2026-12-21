@@ -7,6 +7,8 @@ import (
 	"sync"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
+	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 )
 
 // Sidebar sections in PRD 8.9 order. The top band has no heading.
@@ -223,6 +225,9 @@ func (s *Service) Nav(ctx context.Context, p domain.Principal) (NavContext, erro
 	s.navs.mu.RUnlock()
 	for _, e := range entries {
 		if !s.entryVisible(p, e) {
+			continue
+		}
+		if e.ID == "pasu" && (pasutasks.RequireStaff(p) != nil || !pasu.ReadSurfaces(ctx, s.d.Settings).Any()) {
 			continue
 		}
 		switch {

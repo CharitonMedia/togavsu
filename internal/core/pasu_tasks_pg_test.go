@@ -248,24 +248,34 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 		}
 	}
 	inboxMetadata(false)
+	eventAdmin := d.token(map[string]any{"name": "Synthetic administrator handoff events", "scopes": []string{"events:read", "matters:read", "pasu_inbox:read"}})
 	if got := d.atty.must(http.StatusOK, "POST", pasuInboxPath, body); got.json["id"] != id {
 		t.Fatalf("send replay created a duplicate: %s", got.body)
 	}
 	d.atty.must(http.StatusConflict, "POST", pasuInboxPath, map[string]any{"task_id": task, "recipient_id": d.attyID, "request_key": "synthetic-1"})
-	for _, feed := range []string{"/api/v1/events?matter_id=" + matter, "/api/v1/matters/" + matter + "/timeline"} {
-		recipient := d.staff.must(http.StatusOK, "GET", feed, nil).body
-		if strings.Count(recipient, domain.PasuInboxEventAction) != 1 || !strings.Contains(recipient, id) {
-			t.Fatalf("recipient should see the one durable handoff event in %s: %s", feed, recipient)
-		}
-		for _, caller := range []*client{d.atty, d.admin} {
-			other := caller.must(http.StatusOK, "GET", feed, nil).body
-			if strings.Contains(other, domain.PasuInboxEventAction) || strings.Contains(other, id) {
-				t.Fatalf("feed disclosed another user's handoff in %s: %s", feed, other)
+	narrowAdmin := d.token(map[string]any{"name": "Synthetic administrator without inbox scope", "scopes": []string{"events:read", "matters:read"}})
+	checkHandoffEvent := func(event string) {
+		t.Helper()
+		for _, feed := range []string{"/api/v1/events?matter_id=" + matter, "/api/v1/matters/" + matter + "/timeline"} {
+			for _, viewer := range []*client{d.staff, d.admin, eventAdmin} {
+				activity := viewer.must(http.StatusOK, "GET", feed, nil).body
+				if strings.Count(activity, event) != 1 || !strings.Contains(activity, id) {
+					t.Fatalf("recipient or administrator did not see one %s event in %s: %s", event, feed, activity)
+				}
+			}
+			for _, viewer := range []*client{d.atty, narrowAdmin} {
+				activity := viewer.must(http.StatusOK, "GET", feed, nil).body
+				if strings.Contains(activity, event) || strings.Contains(activity, id) {
+					t.Fatalf("unqualified viewer saw another recipient's %s event in %s: %s", event, feed, activity)
+				}
 			}
 		}
 	}
-	if scopes, known, err := api.CoreEventReadScopes(domain.PasuInboxEventAction); err != nil || !known || len(scopes) != 0 {
-		t.Fatalf("recipient-only event must be absent from module delivery: %v %t %v", scopes, known, err)
+	checkHandoffEvent(domain.PasuInboxEventAction)
+	for _, event := range []string{domain.PasuInboxEventAction, "pasu_inbox.accepted"} {
+		if scopes, known, err := api.CoreEventReadScopes(event); err != nil || !known || len(scopes) != 0 {
+			t.Fatalf("private event %s must be absent from module delivery: %v %t %v", event, scopes, known, err)
+		}
 	}
 
 	d.atty.must(http.StatusNotFound, "GET", pasuInboxPath+"?recipient_id="+d.staffID, nil)
@@ -304,6 +314,12 @@ func TestPGPasuInboxPrivacyAndAtomicReplay(t *testing.T) {
 		}
 	}
 	inboxMetadata(true)
+	checkHandoffEvent("pasu_inbox.accepted")
+	var acceptanceEvents int
+	if err := d.app.Pool.QueryRow(`SELECT count(*) FROM core.events WHERE action='pasu_inbox.accepted'
+		AND record_id=$1 AND actor_id=$2`, id, d.staffID).Scan(&acceptanceEvents); err != nil || acceptanceEvents != 1 {
+		t.Fatalf("acceptance did not record exactly one event: %d %v", acceptanceEvents, err)
+	}
 	d.atty.must(http.StatusConflict, "POST", secondAccept, map[string]any{"version": 1})
 	if got := d.atty.must(http.StatusOK, "POST", pasuInboxPath, body); got.json["accepted_at"] != nil || got.json["accepted_task_version"] != nil || got.json["id"] != id {
 		t.Fatalf("sender retry exposed private recipient acceptance: %s", got.body)

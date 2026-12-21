@@ -89,10 +89,22 @@ type VerifyArtifact func(context.Context, domain.Principal, *domain.ID, Artifact
 type VerifyStage func(context.Context, domain.Principal, *domain.ID, Stage) error
 
 type TaskQuery struct {
-	Mine   bool
-	Matter *domain.ID
-	Cursor domain.ID
-	Limit  int
+	Mine       bool
+	Matter     *domain.ID
+	Assignee   *domain.ID
+	Assignment string // empty, assigned or unassigned
+	State      string
+	Lane       string
+	Priority   string
+	Cursor     domain.ID
+	Limit      int
+}
+
+// Notice is native only; a mutation supplies a fixed notice type and its target.
+type Notice struct {
+	Recipient domain.ID
+	TaskID    domain.ID
+	ReceiptID domain.ID // present for a handoff, absent for direct assignment
 }
 
 type PageInfo struct {

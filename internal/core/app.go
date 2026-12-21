@@ -500,6 +500,11 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app.Calendar, app.Files, app.Editor, app.DocTender = docs.Calendar, docs.Files, docs.Editor, docs.DocTender
 	app.openPasuTasks()
+	app.Trust.PasuNoticesVisible = app.pasuNoticesVisible
+	app.Trust.NoticeMatterViews = app.noticeMatterViews
+	app.Trust.NoticeRecipientRoles = app.noticeRecipientRoles
+	fin.trustPages.ReadAllIdem = app.pasuNotificationReadAllIdem
+	app.Trust.PasuNoticeDeletionRecord = pasuNoticeDeletionRecord
 	ph.SetSource(app.DocTender.ContactSource())
 	app.CalSync = docs.CalSync
 	docs.calSyncH.Idem = app.calSyncIdem
@@ -544,6 +549,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.UI = ui
+	if err := wirePasuPage(ui); err != nil {
+		return fail(err)
+	}
 	if err := ext.openModules(app, cfg, ui, now); err != nil {
 		return fail(err)
 	}

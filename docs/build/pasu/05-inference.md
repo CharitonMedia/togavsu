@@ -1,4 +1,4 @@
-# PASU-05: Shared inference connection manager and privacy policy
+# PASU-05: Shared inference connections and admin model records
 
 Status: implemented candidate under integration; exact hosted product acceptance pending.
 
@@ -12,6 +12,22 @@ Expand existing Doc-Tender/core router and AI settings; named multi-instance con
 
 
 Every bot stage context load and dispatch must use the existing authorization and approved-route policy. A checkpoint may resume with another explicitly permitted model; recheck current scope/classification, privacy and tool grants on resume, with actual route receipts. Limit context to stage inputs/references; no bypass via an external ICM script, RAG or unapproved fallback.
+
+## Setup workflow
+
+Use the same separation as the OpenMausBot and T3 Code provider flows: add a named
+provider connection once, get the model IDs the connection reports, and use that
+list for model selection. In Pasu, the desktop admin board manages the firm's
+approved models and the contract record for each model. Chat and Bots pick from
+that list; a picker refresh on open is not a policy or record edit. Model discovery
+reads only the connection's model list, without a prompt. The final local
+authorization and credential reads use one database transaction that ends before
+provider I/O. No general firm data-handling policy editor is in this delivery.
+
+The model record describes the provider terms on file, not settings Pasu changes
+at the provider. Only an explicit admin action changes the record, normally at
+setup or when the contract changes. The firm event log attributes that action and
+keeps old/new nonsecret record fields; never log keys or contract text.
 
 ## Acceptance criteria
 Fake providers and approved synthetic route: multiple connections, status, cancellation, redacted logs, denied route/fallback, evidence expiry, admin authorization, no regressions in Doc-Tender/module AI routing. Do not mark unverified providers ZDR.

@@ -62,6 +62,22 @@ func (s *Service) Inbox(ctx context.Context, p domain.Principal, recipient, curs
 	return paged(rows, limit, func(i InboxItem) domain.ID { return i.ID }), nil
 }
 
+// RetainedInboxRecipients is the admin picker's authoritative list of historical
+// recipient IDs. It neither grants mutations nor changes who may receive new work.
+func (s *Service) RetainedInboxRecipients(ctx context.Context, p domain.Principal) ([]domain.ID, error) {
+	if err := authorize(p, inboxRead); err != nil {
+		return nil, err
+	}
+	if !p.HasRole(domain.RoleAdmin) {
+		return nil, domain.Forbidden("Only an admin can inspect retained inboxes.")
+	}
+	return audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (domain.ID, error) {
+		var id domain.ID
+		err := r.Scan(&id)
+		return id, err
+	}, "SELECT DISTINCT recipient_id FROM pasu_inbox ORDER BY recipient_id")
+}
+
 // A handoff addressed by the recipient cannot substitute for direct assignment
 // authority. Sending yourself a reminder about your own assignment is still allowed.
 func selfHandoffAssignment(p domain.Principal, task Task, sender, recipient domain.ID) error {
@@ -130,6 +146,13 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 		if err := s.activeStaff(ctx, "recipient_id", recipient); err != nil {
 			return err
 		}
+		if s.RequireFreshInbox != nil {
+			// Order new admissions, including REST/MCP forwards, against
+			// disable after canonical and recipient locks. Replay is unchanged.
+			if err := s.RequireFreshInbox(ctx); err != nil {
+				return err
+			}
+		}
 		item, err = scanInbox(s.q(ctx).QueryRowContext(ctx, `INSERT INTO pasu_inbox
 			(id,task_id,sender_id,recipient_id,request_key,created_by,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$3,$6,$6)
 			ON CONFLICT (sender_id,request_key) DO NOTHING RETURNING `+inboxColumns, id, taskID, p.UserID, recipient, key, s.Now().UnixMicro()))
@@ -148,7 +171,13 @@ func (s *Service) Send(ctx context.Context, p domain.Principal, in Handoff) (Inb
 		if err := s.record(ctx, p, "pasu_inbox", item.ID, "sent", "", "true"); err != nil {
 			return err
 		}
-		return s.event(ctx, p, domain.PasuInboxEventRecord, item.ID, t.MatterID, domain.PasuInboxEventAction, "Pasu task handed off")
+		if err := s.event(ctx, p, domain.PasuInboxEventRecord, item.ID, t.MatterID, domain.PasuInboxEventAction, "Pasu task handed off"); err != nil {
+			return err
+		}
+		if s.Notify != nil && recipient != p.UserID {
+			return s.Notify(ctx, Notice{Recipient: recipient, TaskID: taskID, ReceiptID: item.ID})
+		}
+		return nil
 	})
 	if err != nil {
 		return InboxItem{}, false, err
@@ -211,12 +240,22 @@ func (s *Service) Accept(ctx context.Context, p domain.Principal, raw domain.ID,
 		if err := s.assign(ctx, p, t, &p.UserID); err != nil {
 			return err
 		}
+		if s.RequireFreshInbox != nil {
+			// Assignment waited for the active assignee under this
+			// transaction. A disable during that wait rolls it all back.
+			if err := s.RequireFreshInbox(ctx); err != nil {
+				return err
+			}
+		}
 		item, err = scanInbox(s.q(ctx).QueryRowContext(ctx, `UPDATE pasu_inbox
 			SET accepted_at=$1,updated_at=$1,accepted_task_version=$2 WHERE id=$3 RETURNING `+inboxColumns, s.Now().UnixMicro(), t.Version+1, id))
 		if err != nil {
 			return err
 		}
-		return s.record(ctx, p, "pasu_inbox", item.ID, "accepted", "", "true")
+		if err := s.record(ctx, p, "pasu_inbox", item.ID, "accepted", "", "true"); err != nil {
+			return err
+		}
+		return s.event(ctx, p, domain.PasuInboxEventRecord, item.ID, t.MatterID, "pasu_inbox.accepted", "Pasu handoff accepted")
 	})
 	if err != nil {
 		return InboxItem{}, err
@@ -242,4 +281,63 @@ func (s *Service) CanReplayInbox(ctx context.Context, p domain.Principal, saved 
 	}
 	_, err = s.accessibleTask(ctx, p, saved.TaskID, inboxWrite)
 	return err
+}
+
+// OwnInboxItem resolves one addressed notification for the authenticated recipient only.
+func (s *Service) OwnInboxItem(ctx context.Context, p domain.Principal, raw domain.ID) (InboxItem, error) {
+	if err := authorize(p, inboxRead); err != nil {
+		return InboxItem{}, err
+	}
+	return s.addressedInboxItem(ctx, p, raw)
+}
+
+func (s *Service) addressedInboxItem(ctx context.Context, p domain.Principal, raw domain.ID) (InboxItem, error) {
+	id, err := idFor("inbox_id", raw)
+	if err != nil {
+		return InboxItem{}, domain.NotFound("inbox item")
+	}
+	item, err := scanInbox(s.q(ctx).QueryRowContext(ctx, "SELECT "+inboxColumns+
+		" FROM pasu_inbox WHERE id=$1 AND recipient_id=$2", id, p.UserID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return InboxItem{}, domain.NotFound("inbox item")
+	}
+	return item, err
+}
+
+// CanReplayDelegation binds a transport receipt to the original owned handoff.
+func (s *Service) CanReplayDelegation(ctx context.Context, p domain.Principal, source, task domain.ID) error {
+	if err := authorize(p, inboxWrite); err != nil {
+		return err
+	}
+	if err := s.gate(ctx); err != nil {
+		return err
+	}
+	item, err := s.addressedInboxItem(ctx, p, source)
+	if err != nil {
+		return err
+	}
+	if item.TaskID != task {
+		return domain.NotFound("inbox item")
+	}
+	return nil
+}
+
+// Delegate forwards an owned handoff to another active staff recipient. The
+// original receipt stays intact and the canonical task is never duplicated.
+func (s *Service) Delegate(ctx context.Context, p domain.Principal, raw, to domain.ID, key string) (InboxItem, bool, error) {
+	if err := authorize(p, inboxWrite); err != nil {
+		return InboxItem{}, false, err
+	}
+	item, err := s.addressedInboxItem(ctx, p, raw)
+	if err != nil {
+		return InboxItem{}, false, err
+	}
+	recipient, err := idFor("recipient_id", to)
+	if err != nil {
+		return InboxItem{}, false, err
+	}
+	if recipient == p.UserID {
+		return InboxItem{}, false, domain.Invalid("recipient_id", "Choose another staff recipient.")
+	}
+	return s.Send(ctx, p, Handoff{TaskID: item.TaskID, RecipientID: recipient, RequestKey: key})
 }

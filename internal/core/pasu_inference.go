@@ -31,6 +31,19 @@ func (a *App) inferenceStore() (*inference.Store, error) {
 	return inference.NewStore(db.SettingsStore{DB: a.Pool, Dialect: "postgres"}, a.setupKey, a.now)
 }
 
+// withPasuConnectionRecord gives the final local check one transaction for the
+// model record, credential and current authority. Return before provider I/O.
+func (a *App) withPasuConnectionRecord(ctx context.Context, fn func(context.Context, *inference.Store) error) error {
+	return audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
+		tx := audit.Tx(ctx, a.Pool)
+		store, err := inference.NewStore(db.SettingsInTx(tx, "postgres"), a.setupKey, a.now)
+		if err != nil {
+			return err
+		}
+		return fn(db.SettingsReadInTx(ctx, a.Pool, tx), store)
+	})
+}
+
 type pasuConnectionView struct {
 	ID            string             `json:"id"`
 	Revision      uint64             `json:"revision"`
@@ -378,15 +391,17 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 			return "", err
 		}
 		var secret string
-		err := store.CheckConnection(ctx, actor, c.ID, c.Revision, func(v inference.Connection, k string) error {
-			if v != c {
-				return inference.ErrDenied
-			}
-			if err := a.pasuStillAdmin(ctx, actor); err != nil {
-				return err
-			}
-			secret = k
-			return nil
+		err := a.withPasuConnectionRecord(ctx, func(ctx context.Context, locked *inference.Store) error {
+			return locked.CheckConnection(ctx, actor, c.ID, c.Revision, func(v inference.Connection, k string) error {
+				if v != c {
+					return inference.ErrDenied
+				}
+				if err := a.pasuStillAdmin(ctx, actor); err != nil {
+					return err
+				}
+				secret = k
+				return nil
+			})
 		})
 		if err != nil {
 			return "", err
@@ -470,12 +485,14 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 					return "", inference.ErrDenied
 				}
 				var key string
-				err := store.WithCredential(ctx, d, func(secret string) error {
-					if err := grant(ctx, selected, d.Class); err != nil {
-						return inference.ErrDenied
-					}
-					key = secret
-					return nil
+				err := a.withPasuConnectionRecord(ctx, func(ctx context.Context, locked *inference.Store) error {
+					return locked.WithCredential(ctx, d, func(secret string) error {
+						if err := grant(ctx, selected, d.Class); err != nil {
+							return inference.ErrDenied
+						}
+						key = secret
+						return nil
+					})
 				})
 				if errors.Is(err, inference.ErrDenied) {
 					return "", err

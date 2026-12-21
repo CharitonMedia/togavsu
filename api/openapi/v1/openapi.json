@@ -13558,7 +13558,7 @@
       "get": {
         "operationId": "listMatterTimeline",
         "summary": "Case timeline",
-        "description": "Events for one matter, newest first. Client actions are marked client_visible. A missing matter is not_found.",
+        "description": "Events for one matter, newest first. Client actions are marked client_visible. Private Pasu handoff events are visible to their recipients and firm administrators; a personal API token also needs pasu_inbox:read. A missing matter is not_found.",
         "tags": [
           "Matters"
         ],
@@ -45579,11 +45579,265 @@
         "x-togavsu-replaceable-domain": "calendar"
       }
     },
+    "/api/v1/pasu/notices": {
+      "get": {
+        "operationId": "listPasuNoticeHistory",
+        "summary": "List retained Pasu notices",
+        "description": "Lists retained recipient notices whether or not their board item is still available. Firm sessions and personal API tokens only; no module delegation. A bearer also needs the corresponding Pasu task or inbox read scope.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "enum": [
+                "mine",
+                "firm"
+              ]
+            },
+            "description": "Only an administrator may select the read-only firm archive."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Notification"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-tasks"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "notifications:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "none",
+          "scope_combination": "per_item",
+          "record_type_scopes": {
+            "pasu_task": [
+              "pasu_tasks:read"
+            ],
+            "pasu_inbox": [
+              "pasu_inbox:read"
+            ]
+          },
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listPasuNoticeHistory",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pasu/notices/{notification_id}": {
+      "get": {
+        "operationId": "getPasuNoticeHistory",
+        "summary": "Read a retained Pasu notice",
+        "description": "Returns the retained notice and append-only lifecycle metadata, never the newer task body. Firm administrators may inspect other recipients. Firm sessions and personal API tokens only; no module delegation. A bearer also needs the corresponding Pasu task or inbox read scope.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter notification_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasuNoticeHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-tasks"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "notifications:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "none",
+          "scope_combination": "per_item",
+          "record_type_scopes": {
+            "pasu_task": [
+              "pasu_tasks:read"
+            ],
+            "pasu_inbox": [
+              "pasu_inbox:read"
+            ]
+          }
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuNoticeHistory",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/pasu/tasks": {
       "get": {
         "operationId": "listPasuTasks",
         "summary": "List canonical Pasu tasks",
-        "description": "Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter_id narrows either view.",
+        "description": "Firm or mine are filters on the same tasks. Mine returns tasks assigned to the caller. Optional matter, state, lane, priority and assignment narrow either view. Only a firm admin can specify an assignee in the firm view.",
         "tags": [
           "Pasu"
         ],
@@ -45629,6 +45883,64 @@
               ]
             },
             "description": "Task view filter; defaults to firm."
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "done",
+                "waived"
+              ]
+            },
+            "description": "Filter by canonical task state."
+          },
+          {
+            "in": "query",
+            "name": "priority",
+            "required": false,
+            "schema": {
+              "enum": [
+                "low",
+                "normal",
+                "high",
+                "urgent"
+              ]
+            },
+            "description": "Filter by canonical task priority."
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "Filter by canonical lane."
+          },
+          {
+            "in": "query",
+            "name": "assignment",
+            "required": false,
+            "schema": {
+              "enum": [
+                "assigned",
+                "unassigned"
+              ]
+            },
+            "description": "Filter by whether a task has an assignee."
+          },
+          {
+            "in": "query",
+            "name": "assignee_id",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Filter the firm board by one assignee (firm admin only)."
           }
         ],
         "responses": {
@@ -45727,7 +46039,7 @@
       "post": {
         "operationId": "createPasuTask",
         "summary": "Create a canonical Pasu task",
-        "description": "Creates one task in an authorized matter or in the general office. An initial assignee must be an active firm staff user.",
+        "description": "Creates one task in the general office or in a readable matter available for new work. Closed, archived and Conflict No-Go matters can still be used to read existing tasks, but do not accept new tasks. An initial assignee must be an active firm staff user.",
         "tags": [
           "Pasu"
         ],
@@ -46730,7 +47042,7 @@
       "post": {
         "operationId": "sendPasuInboxHandoff",
         "summary": "Send a Pasu task handoff",
-        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. Only the recipient sees the handoff event in their activity feed; it is never sent to modules. A self-originated handoff that would change assignment also requires task read and write.",
+        "description": "Creates one recipient inbox item for an existing open task. Reuse the same request_key for a retry; that replay returns the same item with HTTP 200 and no recipient acceptance fields. A matching Idempotency-Key instead replays the original HTTP response. The recipient and firm administrators can see the handoff in regular activity and the linked matter timeline. A personal API token also needs pasu_inbox:read. The event is not delivered to modules. A self-originated handoff that would change assignment also requires task read and write.",
         "tags": [
           "Pasu"
         ],
@@ -46855,11 +47167,149 @@
         }
       }
     },
+    "/api/v1/pasu/inbox/{inbox_id}/delegate": {
+      "post": {
+        "operationId": "delegatePasuInboxHandoff",
+        "summary": "Forward an owned Pasu handoff",
+        "description": "Only the named inbox recipient may forward to another active firm user. Creates a new receipt for the same canonical task without changing its assignee or the original receipt. Reusing the original request_key returns the same forwarded receipt.",
+        "tags": [
+          "Pasu"
+        ],
+        "parameters": [
+          {
+            "name": "inbox_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter inbox_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasuInboxItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "200": {
+            "description": "Replay of the forwarded handoff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasuInboxItem"
+                }
+              }
+            }
+          }
+        },
+        "x-togavsu-features": [
+          "pasu-tasks"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "pasu_inbox:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "event_read_scopes": [],
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "pasu_inbox.received"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "delegatePasuInboxHandoff",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasuInboxDelegate"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pasu/inbox/{inbox_id}/accept": {
       "post": {
         "operationId": "acceptPasuInboxHandoff",
         "summary": "Accept a Pasu task handoff",
-        "description": "Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted.",
+        "description": "Only the named recipient can accept. Assigns the canonical open task against its current version; a matching replay returns its acceptance receipt without another assignment. Changing assignment through a self-originated handoff requires task read and write when accepted. The receipt recipient and firm administrators can see the acceptance in regular activity and the linked matter timeline. A personal API token also needs pasu_inbox:read. The event is not delivered to modules.",
         "tags": [
           "Pasu"
         ],
@@ -46939,7 +47389,8 @@
           "events_on_failure": "none"
         },
         "x-togavsu-events": [
-          "pasu_task.assigned"
+          "pasu_task.assigned",
+          "pasu_inbox.accepted"
         ],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
@@ -59212,7 +59663,7 @@
       "delete": {
         "operationId": "deleteNotification",
         "summary": "Delete a notification",
-        "description": "Deletes the notification.",
+        "description": "Dismisses a native Pasu notice without removing its history or firm events. Deletes an ordinary notice from the caller's list. Only the recipient can dismiss or delete.",
         "tags": [
           "Shell"
         ],
@@ -59345,7 +59796,7 @@
       "post": {
         "operationId": "markNotificationRead",
         "summary": "Mark a notification read",
-        "description": "The caller can mark only their own notifications.",
+        "description": "The caller can mark only their own notifications. The first acknowledgement of a Pasu notice appends a notification.read event to firm history. Changing the live task does not remove the notice.",
         "tags": [
           "Shell"
         ],
@@ -59436,6 +59887,7 @@
           "admin_sees_others": false,
           "inherits": "source_record",
           "attorney_only": "redacted",
+          "event_read_scopes": [],
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none"
@@ -59488,7 +59940,7 @@
       "post": {
         "operationId": "markAllNotificationsRead",
         "summary": "Mark all notifications read",
-        "description": "Clears the caller's unread count. The count covers only the caller's own rows, filtered before paging.",
+        "description": "Clears the caller's unread count. The count covers only authorized owned rows, filtered before paging. Each changed Pasu notice emits one recipient-only notification.read event. Within the configured idempotency retention period, a replay does not acknowledge notices that arrived after the original request. A keyed request accepts no more than 200 visible unread notices; an over-limit request does not change any notice. Unkeyed mark-all is unchanged.",
         "tags": [
           "Shell"
         ],
@@ -59563,6 +60015,7 @@
           "admin_sees_others": false,
           "inherits": "source_record",
           "attorney_only": "redacted",
+          "event_read_scopes": [],
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
           "events_on_failure": "none"
@@ -65874,7 +66327,7 @@
       "get": {
         "operationId": "listEvents",
         "summary": "Activities feed",
-        "description": "The firm's event stream, newest first. The default window is activity.window_days and the default page size activity.page_size. actor_kind=module also returns staff and client writes a module made on their behalf, which carry module_id; person filters keep those rows too.",
+        "description": "The firm's event stream, newest first. The default window is activity.window_days and the default page size activity.page_size. actor_kind=module also returns staff and client writes a module made on their behalf, which carry module_id; person filters keep those rows too. Pasu handoff events appear in regular activity for their recipient and firm administrators; a personal API token also needs pasu_inbox:read.",
         "tags": [
           "Shell"
         ],
@@ -100158,7 +100611,7 @@
           "tabs",
           "panels"
         ],
-        "description": "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 and w 8 for the main column, x 8 and w 4 for the side column, y its order, h 1. Module panels are named module.<module>.<item>."
+        "description": "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 for the main column and x 8 for the side, y its order, and default dimensions w 8 or 4 and h 1. Pasu panel width can shrink within its column and height ranges from 1 to 24. Pasu board filters may save state, priority, lane, assignment (firm board only), canonical column order and display labels. These are preferences, not record permissions. Module panels are named module.<module>.<item>."
       },
       "RoleLayout": {
         "type": "object",
@@ -100355,6 +100808,53 @@
           "link"
         ],
         "description": "A notification for one user."
+      },
+      "PasuNoticeHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "$ref": "#/components/schemas/Notification"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "UTC timestamp."
+                },
+                "actor_id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "actor_id",
+                "label"
+              ]
+            }
+          },
+          "source_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "current_link": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "notice",
+          "actions"
+        ],
+        "description": "An original Pasu notice and its retained action metadata."
       },
       "ModuleMailWrite": {
         "type": "object",
@@ -110683,6 +111183,26 @@
           "accepted_task_version"
         ]
       },
+      "PasuInboxDelegate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recipient_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "request_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "recipient_id",
+          "request_key"
+        ]
+      },
       "PasuInboxSend": {
         "type": "object",
         "additionalProperties": false,
@@ -111821,6 +112341,7 @@
       "pasu_tasks:read"
     ],
     "pasu_inbox.received": [],
+    "pasu_inbox.accepted": [],
     "file.created": [
       "files:read"
     ],
@@ -113437,6 +113958,7 @@
           "deadline_reminder",
           "replenishment",
           "matter_assignment",
+          "pasu_task",
           "update_failure",
           "module_alert",
           "module_egress_denied"
@@ -115400,6 +115922,7 @@
     "notification.deleted",
     "notification.read",
     "notification_preferences.updated",
+    "pasu_inbox.accepted",
     "pasu_inbox.received",
     "pasu_task.assigned",
     "pasu_task.comment_added",

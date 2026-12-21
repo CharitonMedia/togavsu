@@ -130,7 +130,7 @@ func TestPRDDefaults(t *testing.T) {
 		"activity.page_size":                                   "100",
 		"notes.page_size":                                      "25",
 		"mail.problem_recipients":                              "admins",
-		"notifications.defaults":                               `{"email":["trust_flag","deadline_reminder","court_calendar","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","court_calendar","replenishment","matter_assignment","update_failure","module_alert","module_egress_denied"]}`,
+		"notifications.defaults":                               `{"email":["trust_flag","deadline_reminder","court_calendar","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","court_calendar","replenishment","matter_assignment","pasu_task","update_failure","module_alert","module_egress_denied"]}`,
 		"appearance.staff_portal_label":                        "Staff portal",
 		"appearance.mode":                                      "device",
 		"pasu.kanban_inbox_enabled":                            "true",

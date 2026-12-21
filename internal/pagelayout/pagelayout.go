@@ -52,11 +52,27 @@ type Page struct {
 	Panels []Panel
 	// Admin marks a page only admins open; only admins keep layouts of it.
 	Admin bool
+	// Roles optionally narrows layout access and role defaults to listed staff
+	// roles. The panel's data still requires its own service authorization.
+	Roles []domain.Role
+	// ValidatePanel opts a core page into resizable panels with page-owned,
+	// validated presentation filters. It receives the complete preferences
+	// for one panel; an empty filter map is a valid default.
+	ValidatePanel func(id string, prefs PanelPreferences) error
+}
+
+// PanelPreferences is a panel's presentation only: no data access, authority,
+// task state or membership is derived from these settings.
+type PanelPreferences struct {
+	Width   int
+	Height  int
+	Filters map[string]string
 }
 
 // Placed is a panel as the viewer has arranged it.
 type Placed struct {
 	Panel
+	PanelPreferences
 	// Order is the panel's place in its column.
 	Order int
 }

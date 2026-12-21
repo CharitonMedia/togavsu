@@ -3278,7 +3278,7 @@ SCHEMAS = _register(
                 ),
             },
             ["id", "title", "tabs", "panels"],
-            "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 and w 8 for the main column, x 8 and w 4 for the side column, y its order, h 1. Module panels are named module.<module>.<item>.",
+            "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 for the main column and x 8 for the side, y its order, and default dimensions w 8 or 4 and h 1. Pasu panel width can shrink within its column and height ranges from 1 to 24. Pasu board filters may save state, priority, lane, assignment (firm board only), canonical column order and display labels. These are preferences, not record permissions. Module panels are named module.<module>.<item>.",
         ),
         "RoleLayout": _obj({"role": _ROLE, "page": {"type": "string", "description": "The page the layout is for: home, or a page id from GET /api/v1/layout-pages."}, "widgets": _arr(_ref("LayoutWidget"))}, ["role", "widgets"], "The admin-set starting layout for a role on one page."),
         "PanelMove": _obj({"past": {"type": "string", "description": "The id of the shown panel to swap with on up or down."}}, [], "Optional body of a single panel move."),
@@ -3318,6 +3318,14 @@ SCHEMAS = _register(
             ["user_id", "kind", "title", "link"],
             "A notification for one user.",
         ),
+
+        "PasuNoticeHistory": _obj({
+            "notice": _ref("Notification"),
+            "actions": _arr(_obj({"at": _dt(), "actor_id": {"type": "string"}, "label": {"type": "string"}},
+                                 ["at", "actor_id", "label"])),
+            "source_id": _uuid(),
+            "current_link": {"type": "string"},
+        }, ["notice", "actions"], "An original Pasu notice and its retained action metadata."),
 
         "ModuleMailWrite": {
             "type": "object",
@@ -4934,6 +4942,9 @@ SCHEMAS.update({
         "id": _uuid(), "task_id": _uuid(), "sender_id": _uuid(), "recipient_id": _uuid(),
         "created_at": _dt(), "accepted_at": _null(_dt()), "accepted_task_version": _null(_pasu_version),
     }, ["id", "task_id", "sender_id", "recipient_id", "created_at", "accepted_at", "accepted_task_version"]),
+    "PasuInboxDelegate": _obj({
+        "recipient_id": _uuid(), "request_key": {"type": "string", "minLength": 1, "maxLength": 100},
+    }, ["recipient_id", "request_key"]),
     "PasuInboxSend": _obj({
         "task_id": _uuid(), "recipient_id": _uuid(), "request_key": {"type": "string", "minLength": 1, "maxLength": 100},
     }, ["task_id", "recipient_id", "request_key"]),
