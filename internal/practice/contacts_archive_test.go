@@ -591,6 +591,62 @@ func TestCompletedPracticeWorkCanFinishDuringUnrelatedJoinedWrite(t *testing.T) 
 	}
 }
 
+func TestMixedCustomBatchRevalidatesRolledBackMatterArea(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := person(tid(9), domain.RoleAdmin, domain.RoleAttorney)
+	putUser(t, store.Memory, admin, "Export Admin")
+	committedArea := makeArea(t, svc, admin, "Probate")
+	otherArea := makeArea(t, svc, admin, "Other area")
+	matter, err := makeMatterErr(svc, admin, committedArea, "Matter for mixed batch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	field, err := svc.CreateField(ctx, admin, FieldDef{
+		RecordType: RecordMatter, Label: "Area-specific note", FieldType: FieldText,
+		PracticeAreaIDs: []domain.ID{otherArea},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var target CustomTarget
+	rollback := errors.New("roll back the matter area")
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		edited := matter
+		edited.PracticeAreaID = otherArea
+		if err := store.UpdateMatter(txCtx, edited); err != nil {
+			return err
+		}
+		var err error
+		target, err = svc.CustomTargetFor(txCtx, admin, RecordMatter, matter.ID)
+		if err != nil {
+			return err
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) || target.Area != otherArea {
+		t.Fatalf("stale target = %+v, transaction error %v", target, err)
+	}
+	forwarded := false
+	err = svc.SetRecordsCustomWithForwarding(ctx, admin, []CustomWrite{{
+		Target: target, Values: []CustomInput{{DefinitionID: field.ID, Value: "only for the other area"}},
+	}}, func(context.Context) error {
+		forwarded = true
+		return nil
+	})
+	if err == nil || forwarded {
+		t.Fatalf("stale custom target forwarded = %t, error %v", forwarded, err)
+	}
+}
+
 func TestContactsZIPBufferLimit(t *testing.T) {
 	archive := contactsZIPBuffer{limit: 4}
 	if n, err := archive.Write([]byte("1234")); n != 4 || err != nil {

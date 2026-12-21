@@ -145,10 +145,18 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		}
 		core = append(core, practice.CustomWrite{Target: t, Values: values})
 	}
+	forwardRequest := r
+	if len(forward) != 0 {
+		// Use the firm's module response budget across the whole forwarded batch,
+		// including response bodies. Mixed-batch admission must always expire.
+		forwardCtx, cancel := context.WithTimeout(ctx, a.settingSeconds(ctx, "modules.tool_call_seconds"))
+		defer cancel()
+		forwardRequest = r.WithContext(forwardCtx)
+	}
 	// Resolve every forwarded record on the module before the first module write, so an
 	// unavailable replacement or a missing record rejects the batch with nothing written.
 	for _, i := range forward {
-		if err := a.resolveForwarded(r, replaced, items[i]); err != nil {
+		if err := a.resolveForwarded(forwardRequest, replaced, items[i]); err != nil {
 			return nil, rejected(i, err)
 		}
 	}
@@ -156,7 +164,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	if len(forward) != 0 {
 		before = func(context.Context) error {
 			for _, i := range forward {
-				if err := a.forwardCustom(r, replaced, items[i]); err != nil {
+				if err := a.forwardCustom(forwardRequest, replaced, items[i]); err != nil {
 					return rejected(i, err)
 				}
 			}

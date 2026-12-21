@@ -243,12 +243,37 @@ func (s *Service) SetRecordsCustomWithForwarding(ctx context.Context, p domain.P
 		return err
 	}
 	defer release()
+	if err := store.Transact(ctx, s, func(ctx context.Context, local *Service) error {
+		_, err := local.resolveMixedCustomTargets(ctx, p, items)
+		return err
+	}); err != nil {
+		return err
+	}
 	if err := forward(ctx); err != nil {
 		return err
 	}
 	return store.Transact(ctx, s, func(ctx context.Context, local *Service) error {
-		return local.SetRecordsCustom(ctx, p, items)
+		current, err := local.resolveMixedCustomTargets(ctx, p, items)
+		if err != nil {
+			return err
+		}
+		return local.SetRecordsCustom(ctx, p, current)
 	})
+}
+
+func (s *Service) resolveMixedCustomTargets(ctx context.Context, p domain.Principal, items []CustomWrite) ([]CustomWrite, error) {
+	resolved := make([]CustomWrite, 0, len(items))
+	for _, item := range items {
+		target, err := s.CustomTargetFor(ctx, p, item.Target.RecordType, item.Target.RecordID)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.CheckCustom(ctx, p, target, item.Values); err != nil {
+			return nil, err
+		}
+		resolved = append(resolved, CustomWrite{Target: target, Values: item.Values})
+	}
+	return resolved, nil
 }
 
 // Idempotent runs fn once for an Idempotency-Key: the same caller, operation and request
