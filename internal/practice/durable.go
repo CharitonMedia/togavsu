@@ -1059,10 +1059,13 @@ func lockJoinedPracticeCommit(ctx context.Context, tx audit.Querier, xid string)
 	return err
 }
 
+// commitRecoveryTimeout caps the period during which uncertain state can block writers.
+func commitRecoveryTimeout() time.Duration { return time.Minute }
+
 // recoverCommit takes a fresh snapshot after the relevant transaction resolves.
 // The caller holds the in-process mutation lock.
 func (d *Durable) recoverCommit(ctx context.Context, auditOnly bool, snapshotAudits []storedAudit, finishedXID string) error {
-	recovery, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), time.Minute)
+	recovery, cancel := context.WithTimeout(audit.Detach(context.WithoutCancel(ctx)), commitRecoveryTimeout())
 	defer cancel()
 	return d.withResolvedPracticeCommit(recovery, false, func(ctx context.Context, tx audit.Querier) error {
 		if finishedXID != "" {
