@@ -1685,7 +1685,10 @@ def _practice(api: Contract) -> None:
         extra_access=MATTER,
         extra_responses={
             "500": {
-                "description": "The No-Go ran, but its outcome could not be saved. Reconcile any completed refund before retrying.",
+                "description": (
+                    "The conflict decision failed. The JSON code no_go_outcome_unsaved means the No-Go ran "
+                    "but its outcome could not be saved. Reconcile any completed refund before retrying."
+                ),
                 "content": {"application/json": {"schema": {
                     "type": "object",
                     "properties": {
@@ -1705,7 +1708,10 @@ def _practice(api: Contract) -> None:
                     },
                     "required": ["code", "message", "no_go"],
                     "additionalProperties": False,
-                }}},
+                }},
+                    "text/plain": {"schema": {"type": "string"}},
+                    "application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}},
+                },
             },
         },
     )

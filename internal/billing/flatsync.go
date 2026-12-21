@@ -303,7 +303,11 @@ func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications
 	if err := t.diff("payment", payment.ID, before, payment, reason); err != nil {
 		return err
 	}
-	return t.event("payment.updated", "payment", payment.ID, payment.MatterID, reason, false)
+	if err := t.event("payment.updated", "payment", payment.ID, payment.MatterID, reason, false); err != nil {
+		return err
+	}
+	linkedCoverage[first.EntryID] += payment.AmountCents
+	return nil
 }
 
 // unsettle marks a fee payment reversed and returns its amount to the invoice balance.

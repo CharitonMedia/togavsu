@@ -221,7 +221,8 @@ func TestMigrateDownCommand(t *testing.T) {
 		t.Fatalf("%s: %v", block, err)
 	}
 	code, out, errs = migrateNow()
-	if code != 1 || outValue(out, "migrated") != "true" || outValue(out, "applied") != strconv.Itoa(previous) {
+	appliedBeforeBlock := withMatterWallCleanup([]int{previous})
+	if code != 1 || outValue(out, "migrated") != "true" || !slices.Equal(parsedVersions(t, outValue(out, "applied")), appliedBeforeBlock) {
 		t.Fatalf("migrate with %s in the way: exit %d stdout %q stderr %q", object, code, out, errs)
 	}
 	if _, err := admin.ExecContext(ctx, clear); err != nil {
