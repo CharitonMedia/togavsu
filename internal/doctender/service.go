@@ -111,8 +111,9 @@ type Deps struct {
 	Media MediaTool
 	// Docs converts Word-family documents (wordcraft-cli).
 	Docs DocConverter
-	// Laya can supply a category-service test client. Nil uses direct connections
-	// to validated internal addresses. Requests use the job context with no redirects.
+	// Laya is the client for the category model service (doctender.laya_url). Nil uses
+	// http.DefaultClient; the request is bound to the job's context, with no timeout of
+	// its own.
 	Laya *http.Client
 	// System is Doc Tender's principal: Source system with the user id written to
 	// saved_by and made_by.
@@ -334,29 +335,8 @@ VALUES (?,?,?,?,'system',?,?,?,?,?,?,0)`, id, at, at, string(s.d.System.UserID),
 	return err
 }
 
-// CallAccounting is numeric metadata for categorization attempts. It lives on
-// the append-only audit ledger without changing the sealed AI call table.
-type CallAccounting struct {
-	Reported bool          `json:"reported"`
-	Previous *AttemptUsage `json:"previous,omitempty"`
-}
-
-type AttemptUsage struct {
-	Reported  bool  `json:"reported"`
-	TokensIn  int   `json:"tokens_in"`
-	TokensOut int   `json:"tokens_out"`
-	CostCents int64 `json:"cost_cents"`
-}
-
 // logCall is the Router's CallLog: every model call goes to the AI call log.
 func (s *Service) logCall(ctx context.Context, task string, resp Response, fallback Route, fileID, matterID domain.ID) error {
-	if task == TaskCategorizing {
-		// The provider call still stops on cancellation. Finish recording an
-		// already attempted request on a short, independent audit deadline.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), domain.CategoryAuditShutdownLimit)
-		defer cancel()
-	}
 	id, err := s.id()
 	if err != nil {
 		return err
@@ -373,58 +353,12 @@ func (s *Service) logCall(ctx context.Context, task string, resp Response, fallb
 		return err
 	}
 	cost := prices.costCents(resp.Model, resp.PromptTokens, resp.CompletionTokens)
-	input, output := resp.PromptTokens, resp.CompletionTokens
-	accounting := CallAccounting{Reported: resp.usageReported}
-	if prior := resp.previousUsage; resp.auditUsage && prior != nil {
-		u := &AttemptUsage{Reported: prior.usageReported, TokensIn: prior.PromptTokens, TokensOut: prior.CompletionTokens}
-		// Preserve the final answer's counters. An earlier counter that
-		// cannot be safely included is unreported, not a measured zero.
-		if u.TokensIn > maxCategoryTokens-input {
-			u.TokensIn, u.Reported = zero, false
-		}
-		if u.TokensOut > maxCategoryTokens-output {
-			u.TokensOut, u.Reported = zero, false
-		}
-		u.CostCents = prices.costCents(prior.Model, u.TokensIn, u.TokensOut)
-		accounting.Previous = u
-		input += u.TokensIn
-		output += u.TokensOut
-		cost += u.CostCents
-	}
 	userID, moduleID := aiLogActor(ctx)
-	write := func(ctx context.Context, q audit.Querier) error {
-		_, err := q.ExecContext(ctx, db.Rebind(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
+	_, err = s.d.Pool.ExecContext(ctx, db.Rebind(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
 cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
-			id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, input, output,
-			cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID))
-		return err
-	}
-	if resp.Failed || resp.auditUsage {
-		// Commit the call, outcome, and its spend attribution together.
-		// A lock or timeout rolls the entire attempt back instead of leaving
-		// posted ledger cost without the corresponding job or unit cost.
-		return s.tx(ctx, func(ctx context.Context) error {
-			if err := write(ctx, s.q(ctx)); err != nil {
-				return err
-			}
-			if resp.Failed {
-				if _, err := s.d.Audit.Record(ctx, s.d.System, audit.Change{
-					Entity: "ai_call", EntityID: id, Field: "outcome", New: "failed",
-				}); err != nil {
-					return err
-				}
-			}
-			if resp.auditUsage {
-				if _, err := s.d.Audit.Record(ctx, s.d.System, audit.Change{
-					Entity: "ai_call", EntityID: id, Field: "accounting", New: jsonText(accounting),
-				}); err != nil {
-					return err
-				}
-			}
-			return s.addCost(ctx, cost)
-		})
-	}
-	if err := write(ctx, s.d.Pool); err != nil {
+		id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
+		cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID))
+	if err != nil {
 		return err
 	}
 	return s.addCost(ctx, cost)

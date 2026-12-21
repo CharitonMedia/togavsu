@@ -30,24 +30,12 @@ type AICallInput struct {
 
 // AIAttempt is one provider attempt of a call.
 type AIAttempt struct {
-	Provider      string `json:"provider"`
-	Model         string `json:"model"`
-	Status        string `json:"status"`
-	TokensIn      int    `json:"tokens_in"`
-	TokensOut     int    `json:"tokens_out"`
-	CostMicroUSD  int64  `json:"cost_micro_usd"`
-	UsageReported *bool  `json:"usage_reported,omitempty"`
-}
-
-// UsageLabel keeps historical unknown usage distinct from a reported zero.
-func (a AIAttempt) UsageLabel() string {
-	if a.UsageReported == nil {
-		return "Reporting unknown"
-	}
-	if !*a.UsageReported {
-		return "Usage not fully reported"
-	}
-	return "Usage reported"
+	Provider     string `json:"provider"`
+	Model        string `json:"model"`
+	Status       string `json:"status"`
+	TokensIn     int    `json:"tokens_in"`
+	TokensOut    int    `json:"tokens_out"`
+	CostMicroUSD int64  `json:"cost_micro_usd"`
 }
 
 // AICall is the API contract's AiCall.
@@ -62,7 +50,6 @@ type AICall struct {
 	TokensOut    int            `json:"tokens_out"`
 	CostMicroUSD int64          `json:"cost_micro_usd"`
 	FellBack     bool           `json:"fell_back"`
-	Failed       bool           `json:"-"`
 	Attempts     []AIAttempt    `json:"attempts"`
 	Output       map[string]any `json:"output,omitempty"`
 	Requester    string         `json:"requester"`
@@ -315,15 +302,7 @@ func (s *Service) AICalls(ctx context.Context, p domain.Principal, q AICallQuery
 	readable := map[string]bool{}
 	for {
 		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, task, provider, model, prompt_tokens, completion_tokens, cost_cents, fell_back,
-fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''), COALESCE(matter_id, ''), COALESCE((
-	SELECT TRUE FROM core.audit_log AS outcome
-	WHERE outcome.entity = 'ai_call' AND outcome.entity_id = calls.id AND outcome.field = 'outcome' AND outcome.new_value = 'failed'
-	LIMIT 1
-), FALSE), COALESCE((
-	SELECT accounting.new_value FROM core.audit_log AS accounting
-	WHERE accounting.entity = 'ai_call' AND accounting.entity_id = calls.id AND accounting.field = 'accounting'
-	LIMIT 1
-), '') FROM core.ai_call_log AS calls
+fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''), COALESCE(matter_id, '') FROM core.ai_call_log
 WHERE (CAST($1 AS text) = '' OR module_id = $1) AND (CAST($2 AS text) = '' OR task = $2) AND (CAST($3 AS text) = '' OR provider = $3)
 AND (CAST($4 AS text) = '' OR matter_id = $4)
 AND (CAST($5 AS bigint) = 0 OR created_at >= CAST($5 AS bigint)) AND (CAST($6 AS bigint) = 0 OR created_at < CAST($6 AS bigint))
@@ -337,38 +316,17 @@ ORDER BY created_at DESC, id DESC LIMIT $9`, q.Module, q.Task, q.Provider, strin
 			var c AICall
 			var created, cents int64
 			var fell int
-			var fbProvider, fbModel, mod, user, matter, accountingJSON string
-			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &fell, &fbProvider, &fbModel, &mod, &user, &matter, &c.Failed, &accountingJSON); err != nil {
+			var fbProvider, fbModel, mod, user, matter string
+			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &fell, &fbProvider, &fbModel, &mod, &user, &matter); err != nil {
 				rows.Close()
 				return nil, "", err
 			}
 			c.CreatedAt, c.FellBack = time.UnixMicro(created).UTC(), fell == one
 			c.CostMicroUSD = cents * microUSDPerCent
-			last := AIAttempt{Provider: c.Provider, Model: c.Model, Status: "succeeded", TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD}
-			if c.Failed {
-				last.Status = "failed"
+			if c.FellBack {
+				c.Attempts = append(c.Attempts, AIAttempt{Provider: fbProvider, Model: fbModel, Status: "failed"})
 			}
-			prior := AIAttempt{Provider: fbProvider, Model: fbModel, Status: "failed"}
-			if accountingJSON != "" {
-				var accounting doctender.CallAccounting
-				if err := json.Unmarshal([]byte(accountingJSON), &accounting); err != nil {
-					rows.Close()
-					return nil, "", err
-				}
-				last.UsageReported = &accounting.Reported
-				if usage := accounting.Previous; c.FellBack && usage != nil {
-					prior.UsageReported = &usage.Reported
-					prior.TokensIn, prior.TokensOut = usage.TokensIn, usage.TokensOut
-					prior.CostMicroUSD = usage.CostCents * microUSDPerCent
-					last.TokensIn -= prior.TokensIn
-					last.TokensOut -= prior.TokensOut
-					last.CostMicroUSD -= prior.CostMicroUSD
-				}
-			}
-			if c.FellBack && fbProvider != "" {
-				c.Attempts = append(c.Attempts, prior)
-			}
-			c.Attempts = append(c.Attempts, last)
+			c.Attempts = append(c.Attempts, AIAttempt{Provider: c.Provider, Model: c.Model, Status: "succeeded", TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD})
 			switch {
 			case mod != "":
 				c.Requester = "module:" + mod

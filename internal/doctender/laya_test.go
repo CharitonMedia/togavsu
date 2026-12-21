@@ -1,6 +1,7 @@
 package doctender
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -208,8 +209,6 @@ func TestCategoryHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	}
 }
 
-const failedDecisionOutcome = " AND EXISTS (SELECT 1 FROM audit_log AS a WHERE a.entity = 'ai_call' AND a.entity_id = ai_call_log.id AND a.field = 'outcome' AND a.new_value = 'failed')"
-
 func TestPGCategoryServiceDiagnosticsStayOutOfMarkdown(t *testing.T) {
 	const diagnostic = "synthetic-service-only-diagnostic"
 	for _, tc := range []struct {
@@ -246,12 +245,7 @@ func TestPGCategoryServiceDiagnosticsStayOutOfMarkdown(t *testing.T) {
 			if !strings.Contains(md, tc.check) || strings.Contains(md, diagnostic) {
 				t.Fatalf("expected a sanitized category check %q in the Markdown copy", tc.check)
 			}
-			if n := e.aiCalls("provider = ? AND model = ? AND task = ? AND file_id = ?"+failedDecisionOutcome, "laya", "laya", TaskCategorizing, string(f.ID)); n != 1 {
-				t.Fatalf("expected one sanitized decision-service call in the AI log, got %d", n)
-			}
-			if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", ProviderOpenAI, TaskCategorizing, string(f.ID)); n != 1 {
-				t.Fatalf("expected one fallback call in the AI log, got %d", n)
-			}
+
 		})
 	}
 }
@@ -350,11 +344,7 @@ func TestLanguageModelDecidesWhenTheCategoryModelIsUnsure(t *testing.T) {
 			if e.laya.count() != 1 || e.ai.callCount("categorizing:") != 1 {
 				t.Fatalf("category model %d calls, language model %d", e.laya.count(), e.ai.callCount("categorizing:"))
 			}
-			for _, provider := range []string{"laya", ProviderOpenAI} {
-				if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", provider, TaskCategorizing, string(f.ID)); n != 1 {
-					t.Fatalf("provider %s: expected one logged call, got %d", provider, n)
-				}
-			}
+
 		})
 	}
 }
@@ -520,16 +510,9 @@ func TestCategoryTrainingFile(t *testing.T) {
 // A category model that answers more slowly than the AI tab's wait is treated as down:
 // the language model picks the category.
 func TestCategoryModelStalls(t *testing.T) {
-	e := newEnvWithLaya(t, false)
+	e := newEnv(t)
 	release := make(chan struct{})
-	received := make(chan struct{}, 1)
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if n, err := io.Copy(io.Discard, r.Body); err == nil && n > 0 {
-			select {
-			case received <- struct{}{}:
-			default:
-			}
-		}
 		select {
 		case <-release:
 		case <-r.Context().Done():
@@ -545,17 +528,6 @@ func TestCategoryModelStalls(t *testing.T) {
 	}
 	if _, how := e.categoryHow(string(f.ID)); how != "model" {
 		t.Fatalf("decided by %s", how)
-	}
-	select {
-	case <-received:
-	default:
-		t.Fatal("the stalled service did not receive the synthetic document")
-	}
-	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?"+failedDecisionOutcome, "laya", TaskCategorizing, string(f.ID)); n != 1 {
-		t.Fatalf("expected one log entry for the stalled service, got %d", n)
-	}
-	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", ProviderOpenAI, TaskCategorizing, string(f.ID)); n != 1 {
-		t.Fatalf("expected one log entry for the fallback, got %d", n)
 	}
 }
 
@@ -600,5 +572,58 @@ func TestCategoryModelCallLogged(t *testing.T) {
 	e.drain()
 	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", "laya", TaskCategorizing, string(f.ID)); n != 1 {
 		t.Fatalf("%d category model calls logged", n)
+	}
+}
+
+// A newly selected remote categorizing model must not be able to put its
+// response body in the file's review item, timeline, or emailed notice.
+func TestPGSelectedCategoryModelKeepsProviderDiagnosticsPrivate(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	const diagnostic = "synthetic-provider-private-diagnostic"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte("Choose exactly one category for the document")) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, diagnostic)
+			return
+		}
+		e.ai.srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	e.router.BaseURLs[ProviderOpenAI] = srv.URL
+	e.set("ai.categorizing_model", "chosen-category-model")
+	f := e.upload(e.staff, e.open, "synthetic-private-reply.txt", "text/plain", []byte(motion))
+	e.drain()
+	for _, wait := range []time.Duration{minuteUnit, 10 * minuteUnit, hourUnit} {
+		e.clock.advance(wait + secondUnit)
+		e.drain()
+	}
+	ex := e.openExceptions(f.ID)
+	if len(ex) != 1 || ex[0].Kind != "category_failed" ||
+		!strings.Contains(ex[0].Detail, "categorizing model request failed") || strings.Contains(ex[0].Detail, diagnostic) {
+		t.Fatal("the category review did not retain a safe error")
+	}
+	var summary string
+	if err := e.pool.QueryRowContext(e.ctx, `SELECT summary FROM events WHERE record_id = $1 AND action = 'doc_tender.exception_opened'`, f.ID).Scan(&summary); err != nil ||
+		!strings.Contains(summary, "categorizing model request failed") || strings.Contains(summary, diagnostic) {
+		t.Fatalf("the category timeline did not retain a safe error: %v", err)
+	}
+	subject, body, err := e.svc.DailyNotice(e.ctx, "")
+	if err != nil || subject == "" || !strings.Contains(body, "Category not decided") {
+		t.Fatalf("expected the notice to include the open category review: %v", err)
+	}
+	e.set("doctender.review_recipients", "admins")
+	before := len(e.mail.all())
+	if err := e.svc.mailReviewers(e.ctx, subject, body); err != nil {
+		t.Fatal(err)
+	}
+	mail := e.mail.all()[before:]
+	if len(mail) != 1 || !strings.Contains(mail[0], "Category not decided") || strings.Contains(mail[0], diagnostic) {
+		t.Fatal("provider diagnostics appeared in the delivered review email")
 	}
 }

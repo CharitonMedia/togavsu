@@ -408,28 +408,23 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		}
 		out := categoryOutcome{Agree: true}
 		note := ""
-		decision, categoryErr := s.askLaya(ctx, w.file.Name, c.Body)
-		modelID := layaModel(decision)
-		decision.Category = strings.TrimSpace(decision.Category)
-		_, active := byKey[decision.Category]
-		validConfidence := decision.Confidence >= float64(zero) && decision.Confidence <= float64(one)
-		if decision.attempted {
-			// A service may receive the document even if we get no response headers.
-			response := Response{Provider: "laya", Model: modelID, Failed: categoryErr != nil || !validConfidence || !active}
-			if err := s.logCall(ctx, TaskCategorizing, response, Route{}, w.file.ID, w.job.MatterID); err != nil {
+		if a, err := s.askLaya(ctx, w.file.Name, c.Body); err != nil {
+			note = "category model not used: " + err.Error()
+		} else {
+			modelID := layaModel(a)
+			// Keep the existing zero-cost log for a returned category-model answer.
+			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: modelID}, Route{}, w.file.ID, w.job.MatterID); err != nil {
 				return unitWork{}, err
 			}
-		}
-		if categoryErr != nil {
-			note = "category model not used: " + categoryErr.Error()
-		} else {
+			a.Category = strings.TrimSpace(a.Category)
+			_, active := byKey[a.Category]
 			switch {
-			case !validConfidence:
+			case a.Confidence < float64(zero) || a.Confidence > float64(one):
 				note = "category model confidence must be between 0 and 1"
 			case !active:
 				note = "category model returned an inactive category"
 			default:
-				out.Laya = &CategoryAnswer{Category: decision.Category, Confidence: decision.Confidence}
+				out.Laya = &CategoryAnswer{Category: a.Category, Confidence: a.Confidence}
 				min, err := s.threshold(ctx)
 				if err != nil {
 					return unitWork{}, err
@@ -438,31 +433,32 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 				if modelID != "laya" {
 					model += "/" + modelID
 				}
-				if decision.Confidence >= min {
+				if a.Confidence >= min {
 					out.Answer, out.How = *out.Laya, "laya"
 					return unitWork{Method: "categorizing", Model: model, Passed: true, CheckMethod: "category_model",
-						CheckResult: fmt.Sprintf("category model chose %s at %.3f", decision.Category, decision.Confidence), Text: jsonText(out)}, nil
+						CheckResult: fmt.Sprintf("category model chose %s at %.3f", a.Category, a.Confidence), Text: jsonText(out)}, nil
 				}
-				note = fmt.Sprintf("category model chose %s at %.3f, below %.3f", decision.Category, decision.Confidence, min)
+				note = fmt.Sprintf("category model chose %s at %.3f, below %.3f", a.Category, a.Confidence, min)
 			}
 		}
 		resp, err := s.d.Models.Call(ctx, Request{Task: TaskCategorizing, Check: fallback, System: categoryPrompt(cats), JSON: true,
-			Parts: []Part{{Text: quoted(c.Body)}}, FileID: w.file.ID, MatterID: w.job.MatterID,
-			validAnswer: func(text string) bool {
-				_, problem := checkedCategoryAnswer(text, byKey)
-				return problem == ""
-			}})
+			Parts: []Part{{Text: quoted(c.Body)}}, FileID: w.file.ID, MatterID: w.job.MatterID})
 		model := resp.Provider + "/" + resp.Model
 		work := unitWork{Method: "categorizing", Model: model, CheckMethod: "language_model", CheckResult: note}
 		if fallback {
 			work.CheckMethod, work.CheckModel = "fallback model", model
 		}
 		if err != nil {
-			return work, err
+			return work, categoryRoutingError(err)
 		}
-		a, problem := checkedCategoryAnswer(resp.Text, byKey)
-		if problem != "" {
-			work.CheckResult = strings.TrimPrefix(note+"; "+problem, "; ")
+		var a CategoryAnswer
+		if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &a); err != nil {
+			work.CheckResult = strings.TrimPrefix(note+"; language model category answer was not valid JSON", "; ")
+			return work, nil
+		}
+		a.Category = strings.TrimSpace(a.Category)
+		if _, ok := byKey[a.Category]; !ok {
+			work.CheckResult = strings.TrimPrefix(note+"; language model returned an inactive category", "; ")
 			return work, nil
 		}
 		out.Answer, out.How = a, "model"
@@ -471,18 +467,22 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 	}}
 }
 
-// checkedCategoryAnswer is used by both the model-call log and Doc Tender so
-// a billed response rejected for categorization is reported as failed.
-func checkedCategoryAnswer(text string, byKey map[string]Category) (CategoryAnswer, string) {
-	var answer CategoryAnswer
-	if err := json.Unmarshal([]byte(jsonObject(text)), &answer); err != nil {
-		return CategoryAnswer{}, "language model category answer was not valid JSON"
+// A categorization error can become review detail, a matter timeline entry,
+// or a daily notice. Never copy remote diagnostics into those records. Keep
+// the worker's existing provider-down and cancellation paths distinct.
+func categoryRoutingError(err error) error {
+	var down *ProviderDown
+	safe := errors.New("categorizing model request failed")
+	switch {
+	case errors.As(err, &down):
+		return &ProviderDown{Provider: down.Provider, Err: safe}
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	default:
+		return safe
 	}
-	answer.Category = strings.TrimSpace(answer.Category)
-	if _, active := byKey[answer.Category]; !active {
-		return CategoryAnswer{}, "language model returned an inactive category"
-	}
-	return answer, ""
 }
 
 // matchOutcome is step 5.

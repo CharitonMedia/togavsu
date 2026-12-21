@@ -66684,11 +66684,10 @@
                 "anthropic",
                 "openai",
                 "compatible",
-                "local",
-                "laya"
+                "local"
               ]
             },
-            "description": "AI call log provider filter; laya is the optional decision service."
+            "description": "AI provider filter."
           },
           {
             "name": "module_id",
@@ -102132,10 +102131,6 @@
           },
           "status": {
             "type": "string"
-          },
-          "usage_reported": {
-            "type": "boolean",
-            "description": "When present, both token counts were reported by the provider if true; false means at least one count was not reported."
           },
           "tokens_in": {
             "type": "integer",

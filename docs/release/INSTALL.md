@@ -174,7 +174,7 @@ Don't check by tag (`togavsu-core:<tag>`). A tag can move on the registry; Compo
 
 The signed runtime has no trained model files. If your firm already uses Laya, keep a copy of the old Compose files and make sure you have a model your firm is authorized to use. The new runtime cannot use weights baked into an old image.
 
-Update the supervisor and Compose files together before your next core-only update (see [the Compose upgrade steps below](#module-network-limits-on-existing-installs)). An older supervisor does not attach a replacement core to the private decision-service network. Until that network is present, the core does not send documents to a plaintext Compose alias; it uses the AI tab's categorizing model instead.
+Update the supervisor and Compose files together before your next core-only update (see [the decision-service upgrade steps below](#upgrade-an-install-that-uses-an-optional-decision-service)). An older supervisor does not attach a replacement core to the private decision-service network. Until that network is present, the core does not send documents to a plaintext Compose alias; it uses the AI tab's categorizing model instead.
 
 1. Put the authorized model in `laya-models/firm-model/` under your install folder. Keep the model's directory structure intact, including `model.safetensors`, `encoder/` and `tokenizer/`. Do not put client documents or training files in that model folder. Make the files readable by the runtime's container user (UID 65532).
 2. Set `TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/firm-model` in your existing `.env` file without changing the other settings.
@@ -198,17 +198,26 @@ A compatible service can run under a Compose alias starting with `laya`, such as
 
 The service receives `POST /v1/categorize` with JSON fields `name` and `text`. Return HTTP 200 and JSON with a firm `category` key and a numeric `confidence` from 0 to 1. The `model` and `device` fields are optional. An unavailable service, an unknown category or a confidence below the firm's cutoff sends the decision to the categorizing model selected on the AI tab. Use an endpoint your firm authorizes to read document text.
 
+### Upgrade an install that uses an optional decision service
+
+1. Take a backup and schedule a maintenance window with no update or restore running. Record the version the firm is serving. If the firm uses an optional decision service, pause Doc Tender in **Administrative > Doc Tender** before maintenance and keep it paused until you verify that service again. This avoids sending queued files to the AI fallback while the service is offline. Keep a copy of the old install files and keep the existing volumes.
+2. Copy the new release's `compose.yaml` and matching `deploy/` files from the install zip into the existing project folder. [Pull and verify the new images](#check-a-releases-signatures). Make sure the release you copied is not older than the version already serving.
+3. From the same Compose project, run `sh deploy/upgrade/recompose-core.sh` (use WSL on Windows and include your usual Compose project options if you use them). Requests pause during this step. A plain `docker compose up` can start a second core after a nightly update. The maintenance script stops the current serving core even if Compose did not create it, clears Caddy's saved upstream, and starts one Compose core on the new networks. It keeps any supervisor-owned core stopped for diagnosis, along with the backups and all volumes. If it stops with an error, inspect the reported step before starting any other core.
+4. Open the site and confirm `/api/v1/health` shows the expected version. Future core updates keep the private decision network attached.
+5. An older Laya container can stay running on the old network because it is now optional. If you are keeping Laya, follow [the optional Laya setup steps](#enable-the-optional-laya-runtime) to recreate it on the new network. If you are turning it off, clear the category model address and stop the old container with `docker compose --profile laya stop laya`. Neither step requires deleting the old bridge, your mounted models or any volumes. If Doc Tender was on before maintenance, turn it back on only after the service you are keeping passes its health check, or after you have cleared the optional address and confirmed the desired categorizing model on the AI tab.
+
 ### Module network limits on existing installs
 
 A nightly core update can arrive before you've updated the install's Compose files and supervisor. The core still starts. Existing modules keep the access they have now. Until you finish the steps below, module network limits stay off and every admin sees a notice about it.
 
 To turn the limits on, in this order:
 
-1. Take a backup and schedule a maintenance window with no update or restore running. Record the version the firm is serving. If the firm uses an optional decision service, pause Doc Tender in **Administrative > Doc Tender** before maintenance and keep it paused until you verify that service again. This avoids sending queued files to the AI fallback while the service is offline. Keep a copy of the old install files and keep the existing volumes.
-2. Copy the new release's `compose.yaml` and matching `deploy/` files from the install zip into the existing project folder. [Pull and verify the new images](#check-a-releases-signatures). Make sure the release you copied is not older than the version already serving.
-3. From the same Compose project, run `sh deploy/upgrade/recompose-core.sh` (use WSL on Windows and include your usual Compose project options if you use them). Requests pause during this step. A plain `docker compose up` can start a second core after a nightly update. The maintenance script stops the current serving core even if Compose did not create it, clears Caddy's saved upstream, and starts one Compose core on the new networks. It keeps any supervisor-owned core stopped for diagnosis, along with the backups and all volumes. If it stops with an error, inspect the reported step before starting any other core.
-4. Open the site and confirm `/api/v1/health` shows the expected version. The core logs `module_egress=enabled` at startup and clears the admin notice. Later updates use the new supervisor's network setup.
-5. An older Laya container can stay running on the old network because it is now optional. If you are keeping Laya, follow [the optional Laya setup steps](#enable-the-optional-laya-runtime) to recreate it on the new network. If you are turning it off, clear the category model address and stop the old container with `docker compose --profile laya stop laya`. Neither step requires deleting the old bridge, your mounted models or any volumes. If Doc Tender was on before maintenance, turn it back on only after the service you are keeping passes its health check, or after you have cleared the optional address and confirmed the desired categorizing model on the AI tab.
+1. Copy the new release's `compose.yaml` and its matching `deploy/` files from the install zip over the old ones. Keep the existing volumes.
+2. Pull and check the new images with [Check a release's signatures](#check-a-releases-signatures) before you start them.
+3. Recreate the supervisor on the new image and module network settings: `docker compose up -d --force-recreate supervisor`
+4. Apply the rest of the new Compose configuration: `docker compose up -d --wait`. This recreates the core on the modules network. Restarting the old core container doesn't add that network.
+
+The core then logs `module_egress=enabled` at startup and clears the admin notice. Later core updates use the new supervisor's module network setup.
 
 ## Backups run every night and before every update
 

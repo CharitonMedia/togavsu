@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"mime/multipart"
 	"net/http"
 	"strings"
@@ -127,10 +126,8 @@ type Request struct {
 	// lands on that side's configured model, and its caller refuses the comparison when
 	// both answers came from one model, whatever route each side took.
 	Compared bool
-	// validAnswer affects only the logged result, never provider or retry selection.
-	validAnswer func(string) bool
-	FileID      domain.ID
-	MatterID    domain.ID
+	FileID   domain.ID
+	MatterID domain.ID
 }
 
 // Segment is one transcript segment in seconds.
@@ -149,10 +146,6 @@ type Response struct {
 	PromptTokens     int
 	CompletionTokens int
 	FellBack         bool
-	Failed           bool // An attempted call did not produce a usable response.
-	usageReported    bool
-	auditUsage       bool
-	previousUsage    *Response
 	Segments         []Segment
 	Duration         float64
 }
@@ -486,64 +479,29 @@ func (r *Router) Call(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		var down *ProviderDown
 		if errors.As(err, &down) {
-			return r.rejectCategoryCall(ctx, req, resp, Route{}, err)
+			return Response{}, err
 		}
 		fb, ok := r.fallbackRoute(ctx, req.Task, rt)
 		if !ok {
-			return r.rejectCategoryCall(ctx, req, resp, Route{}, err)
+			return Response{}, err
 		}
 		if other, oerr := r.Route(ctx, req.Task, !req.Check); req.Compared && oerr == nil && other == fb {
-			return r.rejectCategoryCall(ctx, req, resp, Route{}, fmt.Errorf("%w (the fallback, %s/%s, is the model this answer is compared with, so it was not used)", err, fb.Provider, fb.Model))
+			return Response{}, fmt.Errorf("%w (the fallback, %s/%s, is the model this answer is compared with, so it was not used)", err, fb.Provider, fb.Model)
 		}
-		primary := resp
 		resp, err = r.callRoute(ctx, fb, req)
 		if err != nil {
-			if resp.Provider == "" {
-				return r.rejectCategoryCall(ctx, req, primary, Route{}, err)
-			}
-			resp.FellBack = true
-			previous := Route{}
-			if primary.Provider != "" {
-				previous = rt
-				resp.previousUsage = &primary
-			}
-			return r.rejectCategoryCall(ctx, req, resp, previous, err)
+			return Response{}, err
 		}
 		resp.FellBack = true
-		if req.validAnswer != nil {
-			if primary.Provider == "" {
-				return r.finishCall(ctx, req, resp, Route{})
+		if r.Log != nil {
+			if lerr := r.Log(ctx, req.Task, resp, rt, req.FileID, req.MatterID); lerr != nil {
+				return Response{}, lerr
 			}
-			resp.previousUsage = &primary
 		}
-		return r.finishCall(ctx, req, resp, rt)
-	}
-	return r.finishCall(ctx, req, resp, Route{})
-}
-
-// Only the categorizing request asks the router to audit terminal failures.
-// callRoute names the provider only after it enters the provider call, so a
-// missing route or key does not invent an attempt.
-func (r *Router) rejectCategoryCall(ctx context.Context, req Request, resp Response, fallback Route, cause error) (Response, error) {
-	if req.validAnswer == nil || resp.Provider == "" {
-		return Response{}, cause
-	}
-	resp.Failed = true
-	if _, err := r.finishCall(ctx, req, resp, fallback); err != nil {
-		return Response{}, errors.Join(cause, err)
-	}
-	return Response{}, cause
-}
-
-func (r *Router) finishCall(ctx context.Context, req Request, resp Response, fallback Route) (Response, error) {
-	if req.validAnswer != nil {
-		resp.auditUsage = true
-		if !resp.Failed {
-			resp.Failed = !req.validAnswer(resp.Text)
-		}
+		return resp, nil
 	}
 	if r.Log != nil {
-		if err := r.Log(ctx, req.Task, resp, fallback, req.FileID, req.MatterID); err != nil {
+		if err := r.Log(ctx, req.Task, resp, Route{}, req.FileID, req.MatterID); err != nil {
 			return Response{}, err
 		}
 	}
@@ -564,11 +522,6 @@ func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response
 		return Response{}, err
 	}
 	defer cancel()
-	var capture *categoryWireCapture
-	if req.validAnswer != nil {
-		capture = &categoryWireCapture{}
-		ctx = context.WithValue(ctx, categoryWireKey{}, capture)
-	}
 	var resp Response
 	switch {
 	case req.Task == TaskTranscription:
@@ -577,13 +530,6 @@ func (r *Router) callRoute(ctx context.Context, rt Route, req Request) (Response
 		resp, err = r.anthropic(ctx, base, key, rt, req)
 	default:
 		resp, err = r.chat(ctx, base, key, rt, req)
-	}
-	if capture != nil {
-		if !capture.attempted {
-			return Response{}, err
-		}
-		resp.PromptTokens, resp.CompletionTokens = capture.usage.PromptTokens, capture.usage.CompletionTokens
-		resp.usageReported = capture.usage.usageReported
 	}
 	resp.Provider, resp.Model = rt.Provider, rt.Model
 	return resp, err
@@ -623,32 +569,17 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
-			PromptTokens     *int `json:"prompt_tokens"`
-			CompletionTokens *int `json:"completion_tokens"`
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
 		} `json:"usage"`
 	}
 	if err := r.postJSON(ctx, base+"/chat/completions", rt.Provider, key, body, &out); err != nil {
 		return Response{}, err
 	}
-	resp := responseUsage(out.Usage.PromptTokens, out.Usage.CompletionTokens)
 	if len(out.Choices) == 0 {
-		return resp, errors.New("model returned no choices")
+		return Response{}, errors.New("model returned no choices")
 	}
-	resp.Text = out.Choices[0].Message.Content
-	return resp, nil
-}
-
-// A missing counter is not a provider's report of zero tokens.
-func responseUsage(input, output *int) Response {
-	var resp Response
-	if input != nil {
-		resp.PromptTokens = *input
-	}
-	if output != nil {
-		resp.CompletionTokens = *output
-	}
-	resp.usageReported = input != nil && output != nil
-	return resp
+	return Response{Text: out.Choices[0].Message.Content, PromptTokens: out.Usage.PromptTokens, CompletionTokens: out.Usage.CompletionTokens}, nil
 }
 
 // anthropic speaks the Anthropic messages wire.
@@ -679,8 +610,8 @@ func (r *Router) anthropic(ctx context.Context, base, key string, rt Route, req 
 			Text string `json:"text"`
 		} `json:"content"`
 		Usage struct {
-			InputTokens  *int `json:"input_tokens"`
-			OutputTokens *int `json:"output_tokens"`
+			InputTokens  int `json:"input_tokens"`
+			OutputTokens int `json:"output_tokens"`
 		} `json:"usage"`
 	}
 	if err := r.postJSON(ctx, base+"/messages", rt.Provider, key, body, &out); err != nil {
@@ -692,9 +623,7 @@ func (r *Router) anthropic(ctx context.Context, base, key string, rt Route, req 
 			b.WriteString(c.Text)
 		}
 	}
-	resp := responseUsage(out.Usage.InputTokens, out.Usage.OutputTokens)
-	resp.Text = b.String()
-	return resp, nil
+	return Response{Text: b.String(), PromptTokens: out.Usage.InputTokens, CompletionTokens: out.Usage.OutputTokens}, nil
 }
 
 // transcribe speaks the OpenAI audio transcription wire with segment timestamps.
@@ -750,9 +679,6 @@ func (r *Router) postJSON(ctx context.Context, url, provider, key string, body, 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
-		if ctx.Value(categoryWireKey{}) != nil {
-			return errors.New("categorizing provider request could not be prepared")
-		}
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -764,80 +690,14 @@ func (r *Router) do(req *http.Request, out any) error {
 	if demo.Enabled {
 		return domain.Forbidden(demo.Unavailable)
 	}
-	capture, _ := req.Context().Value(categoryWireKey{}).(*categoryWireCapture)
-	if capture != nil {
-		if err := req.Context().Err(); err != nil {
-			return err
-		}
-		capture.attempted = true
-	}
 	resp, err := r.client().Do(req)
 	if err != nil {
-		if capture != nil {
-			if cause := req.Context().Err(); cause != nil {
-				return cause
-			}
-			return errors.New("categorizing provider request failed")
-		}
 		return err
 	}
 	defer resp.Body.Close()
-	if capture != nil {
-		return decodeCategoryWire(resp, out, capture)
-	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, wire().ErrorBodyBytes))
 		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
-}
-
-// Categorizing responses are short JSON objects. Bound the wire read and
-// capture only numeric billing counters, separately from the answer schema.
-const categoryReplyLimit = 1 << 20
-
-// The sealed call log stores token totals as PostgreSQL INTEGER.
-const maxCategoryTokens = math.MaxInt32
-
-type categoryWireKey struct{}
-
-type categoryWireCapture struct {
-	attempted bool
-	usage     Response
-}
-
-func decodeCategoryWire(resp *http.Response, out any, capture *categoryWireCapture) error {
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(categoryReplyLimit+one)))
-	complete := err == nil && len(raw) <= categoryReplyLimit
-	if complete {
-		capture.usage = categoryWireUsage(raw)
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("categorizing provider answered HTTP %d", resp.StatusCode)
-	}
-	if !complete || json.Unmarshal(raw, out) != nil {
-		return errors.New("categorizing provider response could not be read")
-	}
-	return nil
-}
-
-func categoryWireUsage(raw []byte) Response {
-	var envelope struct {
-		Usage map[string]json.RawMessage `json:"usage"`
-	}
-	if json.Unmarshal(raw, &envelope) != nil {
-		return Response{}
-	}
-	token := func(primary, alternate string) *int {
-		value := envelope.Usage[primary]
-		if len(value) == zero {
-			value = envelope.Usage[alternate]
-		}
-		var count *int
-		if json.Unmarshal(value, &count) != nil || count == nil || (*count < zero || *count > maxCategoryTokens) {
-			return nil
-		}
-		return count
-	}
-	return responseUsage(token("prompt_tokens", "input_tokens"), token("completion_tokens", "output_tokens"))
 }

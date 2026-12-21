@@ -294,7 +294,3 @@ const (
 	ModuleLayoutIDMaxLen  = 32
 	ModuleLayoutTitleMax  = 80
 )
-
-// CategoryAuditShutdownLimit bounds the final local audit write after a worker
-// is canceled. It is a shutdown safeguard, not a provider timeout or a setting.
-const CategoryAuditShutdownLimit = 5 * time.Second

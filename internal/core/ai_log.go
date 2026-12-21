@@ -39,7 +39,7 @@ func aiCallPanel(r *http.Request, p domain.Principal, svc *modules.Service, reg 
 	v := aiCallLogPanel{Task: q.Get("task"), Provider: q.Get("provider"),
 		Tasks: []string{doctender.TaskOCR, doctender.TaskPhoto, doctender.TaskGrouping, doctender.TaskTranscription,
 			doctender.TaskLabeling, doctender.TaskCategorizing, "summaries"},
-		Providers: []string{doctender.ProviderOpenAI, doctender.ProviderAnthropic, doctender.ProviderCompatible, doctender.ProviderLocal, "laya"}}
+		Providers: []string{doctender.ProviderOpenAI, doctender.ProviderAnthropic, doctender.ProviderCompatible, doctender.ProviderLocal}}
 	calls, next, err := svc.AICalls(r.Context(), p, modules.AICallQuery{Task: v.Task, Provider: v.Provider, Cursor: q.Get("cursor"), Limit: limit})
 	if err != nil {
 		return nil, err

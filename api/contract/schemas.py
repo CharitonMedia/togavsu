@@ -4525,7 +4525,6 @@ SCHEMAS = _register(
                 "provider": {"type": "string"},
                 "model": {"type": "string"},
                 "status": {"type": "string"},
-                "usage_reported": {"type": "boolean", "description": "When present, both token counts were reported by the provider if true; false means at least one count was not reported."},
                 "tokens_in": {"type": "integer", "minimum": 0},
                 "tokens_out": {"type": "integer", "minimum": 0},
                 "cost_micro_usd": {
@@ -5013,7 +5012,7 @@ QUERY = {
     "section_id": _query("section_id", _ref("Uuid"), "Help section filter."),
     "as_of": _query("as_of", _date(), "Report as-of date."),
     "ai_task": _query("task", {"type": "string"}, "AI task filter, such as labeling, categorizing, ocr, summaries, or a module task."),
-    "ai_provider": _query("provider", _enum(["anthropic", "openai", "compatible", "local", "laya"]), "AI call log provider filter; laya is the optional decision service."),
+    "ai_provider": _query("provider", _enum(["anthropic", "openai", "compatible", "local"]), "AI provider filter."),
     "ai_module_id": _query("module_id", {"type": "string"}, "Module that asked. Calls the core made itself have no module."),
     "custom": {
         "name": "custom",
