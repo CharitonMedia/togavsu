@@ -73,6 +73,7 @@
 {{define "pasu-form-base"}}
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="view" value="{{.Selection.Tab}}">
+{{if .Selection.Live}}<input type="hidden" name="live" value="1">{{end}}
 {{if .Selection.Task}}<input type="hidden" name="focus_task" value="{{.Selection.Task}}">{{end}}
 {{if .Selection.Receipt}}<input type="hidden" name="focus_receipt" value="{{.Selection.Receipt}}">{{end}}
 {{if .Selection.UseFilters}}<input type="hidden" name="filters" value="1">{{end}}

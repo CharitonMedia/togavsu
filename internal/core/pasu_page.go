@@ -121,14 +121,14 @@ func (u *UI) pasuNotice(ctx context.Context, notice pasutasks.Notice) error {
 }
 
 type pasuSelection struct {
-	UseFilters                                                bool
+	UseFilters, Live                                          bool
 	Tab                                                       string
 	Member, Matter, Cursor, State, Priority, Lane, Assignment string
 	Task, Receipt                                             string
 }
 
 func readPasuSelection(v url.Values) pasuSelection {
-	return pasuSelection{UseFilters: v.Get("filters") == "1", Tab: v.Get("view"), Member: v.Get("member"), Matter: v.Get("matter_id"),
+	return pasuSelection{UseFilters: v.Get("filters") == "1", Live: v.Get("live") == "1", Tab: v.Get("view"), Member: v.Get("member"), Matter: v.Get("matter_id"),
 		Cursor: v.Get("cursor"), State: v.Get("state"), Priority: v.Get("priority"),
 		Lane: v.Get("lane"), Assignment: v.Get("assignment"), Task: v.Get("focus_task"), Receipt: v.Get("focus_receipt")}
 }
@@ -141,6 +141,9 @@ func (s pasuSelection) path() string {
 		if v != "" {
 			q.Set(k, v)
 		}
+	}
+	if s.Live && (s.Task != "" || s.Receipt != "") {
+		q.Set("live", "1")
 	}
 	if s.UseFilters {
 		q.Set("filters", "1")
@@ -246,7 +249,7 @@ func (u *UI) pasuPrincipal(w http.ResponseWriter, r *http.Request) (domain.Princ
 
 func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 	sel := readPasuSelection(r.URL.Query())
-	if r.URL.Query().Get("live") != "1" && sel.Member == "" &&
+	if !sel.Live && sel.Member == "" &&
 		(sel.Tab == pasuMy && sel.Task != "" && sel.Receipt == "" ||
 			sel.Tab == pasuInbox && sel.Receipt != "" && sel.Task == "") {
 		original := (pasuSelection{Tab: sel.Tab, Task: sel.Task, Receipt: sel.Receipt}).path()

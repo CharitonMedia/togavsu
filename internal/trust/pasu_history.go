@@ -142,8 +142,18 @@ func (s *Service) pasuArchiveEntry(ctx context.Context, p domain.Principal, id d
 			entry.Source = string(record)
 			q := original.Query()
 			q.Set("live", "1")
-			original.RawQuery = q.Encode()
-			entry.CurrentLink = original.RequestURI()
+			switch {
+			case p.UserID == entry.Notice.UserID:
+				original.RawQuery = q.Encode()
+				entry.CurrentLink = original.RequestURI()
+			case q.Get("focus_receipt") != "":
+				// A firm inspector can use the recipient's read-only inbox.
+				q.Set("member", string(entry.Notice.UserID))
+				original.RawQuery = q.Encode()
+				entry.CurrentLink = original.RequestURI()
+			}
+			// A task may now belong to someone else. Do not offer the
+			// recipient's personal task link to a firm inspector.
 		}
 	}
 	return entry, nil
@@ -174,6 +184,9 @@ func (s *Service) pasuArchivePage(ctx context.Context, p domain.Principal, firm 
 	rows, err := audit.QueryRows(ctx, s.q(ctx), scanNotification, query+` ORDER BY n.id DESC LIMIT $1`, args...)
 	if err != nil {
 		return Page[Notification]{}, err
+	}
+	if rows == nil {
+		rows = []Notification{}
 	}
 	page := Page[Notification]{Items: rows, Limit: limit}
 	if len(rows) > limit {

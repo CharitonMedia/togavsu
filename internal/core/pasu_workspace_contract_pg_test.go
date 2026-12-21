@@ -270,7 +270,6 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 		t.Fatalf("live notice link = %q, want %q", got, apiPath)
 	}
 	d.admin.must(http.StatusNotFound, "POST", "/api/v1/notifications/"+string(note)+"/read", nil)
-	d.atty.must(http.StatusOK, "POST", "/api/v1/notifications/"+string(note)+"/read", nil)
 	d.atty.must(http.StatusNoContent, "DELETE", "/api/v1/notifications/"+string(note), nil)
 	d.admin.must(http.StatusOK, "POST", pasuTaskPath+"/"+task+"/assignment", map[string]any{
 		"version": 1, "assignee_id": d.staffID,
@@ -312,6 +311,13 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 		t.Fatal("archive MCP tool did not return the retained notice")
 	}
 	inboxToken.must(http.StatusNotFound, "GET", apiPath, nil)
+	empty := inboxToken.must(http.StatusOK, "GET", "/api/v1/pasu/notices?view=firm", nil)
+	if !strings.Contains(empty.body, `"data":[]`) {
+		t.Fatal("scope-filtered archive was not an empty array")
+	}
+	if archive.json["notice"].(map[string]any)["read_at"] != nil || strings.Contains(archive.body, "Notice marked read") {
+		t.Fatal("dismissing an unread alert was incorrectly recorded as reading it")
+	}
 	if list := taskToken.must(http.StatusOK, "GET", "/api/v1/pasu/notices?view=firm", nil); !strings.Contains(list.body, apiPath) {
 		t.Fatal("firm archive API did not include the original notice")
 	}
@@ -339,7 +345,8 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+d.attyID, map[string]any{"roles": []string{"accountant"}})
 	d.atty.must(http.StatusOK, "GET", path, nil)
 	d.atty.must(http.StatusSeeOther, "GET", "/pasu?view=my&focus_task="+task, nil)
-	_, contact := d.matter("Synthetic portal access boundary", "pasu-archive@client.example", nil)
+	_, contact := testkit.Matter(t, d.admin.kit(), d.area, d.adminID,
+		"Synthetic portal access boundary", "pasu-archive@client.example", nil)
 	kit, _ := testkit.EnrollUser(t, d.app.Identity, d.srv.URL, d.admin.kit(),
 		"Synthetic portal client", "pasu-archive@client.example", domain.ID(contact), domain.RoleClient)
 	portal := wrapClient(kit)
@@ -354,7 +361,7 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 	}
 	var events int
 	if err := d.app.Pool.QueryRow(`SELECT count(*) FROM core.events WHERE record_id=$1
-		AND action IN ('notification.created','notification.read','notification.deleted')`, note).Scan(&events); err != nil || events != 3 {
+		AND action IN ('notification.created','notification.read','notification.deleted')`, note).Scan(&events); err != nil || events != 2 {
 		t.Fatalf("original and subsequent notice events were not retained: %d, %v", events, err)
 	}
 }

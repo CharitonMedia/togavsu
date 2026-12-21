@@ -728,10 +728,6 @@ func (s *Service) DeleteNotification(ctx context.Context, who domain.Principal, 
 				WHERE entity='notification' AND entity_id=$1 AND field='removed' AND new_value='true')`, n.ID).Scan(&dismissed); err != nil || dismissed {
 				return err
 			}
-			if _, err := s.q(ctx).ExecContext(ctx, `UPDATE notifications SET read_at=$1,updated_at=$1
-				WHERE id=$2 AND user_id=$3 AND read_at=0`, micro(s.now()), n.ID, who.UserID); err != nil {
-				return err
-			}
 			recordType := domain.PasuNoticeEventRecord
 			if s.PasuNoticeDeletionRecord != nil {
 				switch kind := s.PasuNoticeDeletionRecord(n.Link); kind {
