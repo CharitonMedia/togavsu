@@ -300,7 +300,7 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 		{"7001/Closed.txt", "filed into the closed matter"},
 		{"7005/Open.txt", "filed into the created matter"},
 	})
-	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 6.") ||
+	if first.code != http.StatusOK || !strings.Contains(first.body, "Matters created: 5.") ||
 		!strings.Contains(first.body, "Documents filed: 2.") || !strings.Contains(first.body, "Skipped: 0.") {
 		t.Fatalf("import: %d %s %s", first.code, first.loc, first.body)
 	}
@@ -314,11 +314,11 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 			t.Fatalf("import did not report %q: %d %s %s", want, first.code, first.loc, first.body)
 		}
 	}
-	if d.count(`SELECT count(*) FROM matters`) != before+6 {
-		t.Fatal("all cases must be created")
+	if d.count(`SELECT count(*) FROM matters`) != before+5 {
+		t.Fatal("only cases with valid lifecycle values should be created")
 	}
-	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1`, dataset) != 6 {
-		t.Fatal("expected mappings for six cases")
+	if d.count(`SELECT count(*) FROM core.mycase_matter_mapping WHERE dataset_id = $1 AND case_id = '7002'`, dataset) != 0 {
+		t.Fatal("a case with unknown closed status received a mapping")
 	}
 
 	var status, closedOn string
@@ -342,6 +342,32 @@ func TestDirectMyCaseImportFilesClosedCasesWithoutReopening(t *testing.T) {
 		JOIN core.mycase_matter_mapping link ON link.matter_id = m.id
 		WHERE link.dataset_id = $1 AND link.case_id = '7001' AND m.status = 'closed'`, dataset); got != 1 {
 		t.Fatal("the file import reopened the linked matter")
+	}
+}
+
+func TestDirectMyCaseImportPreservesBillingTypes(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const dataset = "synthetic-billing"
+	result := postMyCaseBundle(t, d, dataset, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area,Billing Type\n" +
+			"7001,Synthetic Fixed,Probate,Flat Fee\n" +
+			"7002,Synthetic Contingent,Probate,Contingency\n" +
+			"7003,Synthetic Volunteer,Probate,Pro Bono\n" +
+			"7004,Synthetic Unknown,Probate,Unrecognized\n" +
+			"7005,Synthetic Blank,Probate,\n"},
+	})
+	if result.code != http.StatusOK || !strings.Contains(result.body, "Matters created: 3.") ||
+		!strings.Contains(result.body, "blank or unsupported Billing Type") {
+		t.Fatalf("billing import: %d %s", result.code, result.body)
+	}
+	for id, want := range map[string]string{"7001": "flat", "7002": "contingency", "7003": "pro_bono"} {
+		var got string
+		err := d.app.Pool.QueryRow(`SELECT m.billing_type FROM core.matters m
+			JOIN core.mycase_matter_mapping link ON link.matter_id = m.id
+			WHERE link.dataset_id = $1 AND link.case_id = $2`, dataset, id).Scan(&got)
+		if err != nil || got != want {
+			t.Fatalf("case %s billing type %q, error %v, want %q", id, got, err, want)
+		}
 	}
 }
 

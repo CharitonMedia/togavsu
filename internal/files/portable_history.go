@@ -243,7 +243,7 @@ func (s *Service) stageOriginal(ctx context.Context, key domain.ID, body io.Read
 	if body == nil {
 		return location{}, "", domain.Invalid("body", "the original is required")
 	}
-	loc, sum, err := s.storeBytes(ctx, key, body, size, want, false)
+	loc, sum, err := s.storeBytes(ctx, key, body, size, want, true)
 	cerr := body.Close()
 	if err != nil {
 		return location{}, "", err

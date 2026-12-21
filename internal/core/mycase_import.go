@@ -165,13 +165,25 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case needs a name and one matching active Togavsu practice area."})
 				continue
 			}
+			if c.ClosedRejected != "" {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case's closed status could not be read. The matter was skipped."})
+				continue
+			}
+			billing, supported := myCaseBillingType(c.BillingType)
+			if !supported {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The case has a blank or unsupported Billing Type. The matter was skipped."})
+				continue
+			}
+			if c.BillingType == nil {
+				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: "The export has no Billing Type column. The matter uses Togavsu's hourly default."})
+			}
 			if c.OpenDateRejected != "" {
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: myCaseOpenDateReason})
 			}
 			if warning := myCaseClosingDateWarning(c); warning != "" {
 				result.Issues = append(result.Issues, dashboard.MyCaseIssue{CaseID: c.ID, Reason: warning})
 			}
-			matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate})
+			matter, err := service.CreateImportedMatter(ctx, p, practice.MatterInput{Name: c.Title, PracticeAreaID: area, OpenedOn: c.OpenDate, BillingType: billing})
 			if err != nil {
 				return err
 			}
@@ -202,10 +214,28 @@ func (app *App) importMyCaseMatters(ctx context.Context, p domain.Principal, dat
 	return mappings, err
 }
 
+func myCaseBillingType(value *string) (string, bool) {
+	if value == nil {
+		return "", true
+	}
+	switch strings.ToLower(*value) {
+	case "hourly":
+		return practice.BillingHourly, true
+	case "flat fee":
+		return practice.BillingFlat, true
+	case "mixed":
+		return practice.BillingMixed, true
+	case "contingency":
+		return practice.BillingContingency, true
+	case "pro bono":
+		return practice.BillingProBono, true
+	default:
+		return "", false
+	}
+}
+
 func myCaseClosingDateWarning(c portablemycase.CaseRow) string {
 	switch {
-	case c.ClosedRejected != "":
-		return "The case's closed status could not be read. The imported matter is open."
 	case c.ClosedDateRejected != "":
 		return "The case's Closed Date is not a YYYY-MM-DD date, so the import did not use it."
 	case c.Closed && c.ClosedDate == "":

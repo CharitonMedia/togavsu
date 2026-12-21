@@ -269,6 +269,7 @@ func TestPortableHistoryAccess(t *testing.T) {
 func TestPortableHistoryDigestAndPartialFailure(t *testing.T) {
 	e := files.OpenTestEnv(t)
 	ctx := context.Background()
+	disableLocalBackendEncryption(t, e)
 	before := diskObjects(t, filepath.Join(e.Root(), "local"))
 	first := []byte("synthetic-boundary-v1")
 	second := []byte("synthetic-boundary-v2")
@@ -316,6 +317,7 @@ func TestPortableHistoryDigestAndPartialFailure(t *testing.T) {
 	req := importRequest(archive, string(e.OpenMatter()), "", portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-fault"}, "History.pdf")
 	interrupted := errors.New("interrupted history")
 	files.SetPortableImportFault(func() error {
+		assertStagedOriginalsSealed(t, e, before, string(first), string(second))
 		list, _, err := e.Service().List(context.Background(), e.Staff(), files.ListQuery{MatterID: e.OpenMatter()})
 		if err != nil || len(list) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_version_provenance`) != 0 {
 			t.Errorf("uncommitted history was visible: %d %v", len(list), err)

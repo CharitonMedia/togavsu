@@ -675,7 +675,7 @@ func finishOpen(open map[string]*decoded) {
 			if row.partial {
 				row.reconciliation = "partial"
 			} else {
-				row.reconciliation = "matched"
+				row.reconciliation = allocationsMatch
 			}
 		case "trust_ledger", "invoices", "invoice_lines", "payment_allocations":
 			row.reconciliation = "not_checked"

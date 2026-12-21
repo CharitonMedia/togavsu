@@ -39,6 +39,8 @@ type CaseRow struct {
 	ID           string
 	Title        string
 	PracticeArea string
+	// BillingType is nil when the export has no Billing Type column.
+	BillingType *string
 	// OpenDate is the native Open Date cell, kept only when the cell already
 	// is the YYYY-MM-DD date the normal matter input accepts.
 	OpenDate string
@@ -292,11 +294,13 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 	openDateCol := slices.Index(headers, "Open Date")
 	closedCol := slices.Index(headers, "Case Closed")
 	closedDateCol := slices.Index(headers, "Closed Date")
+	billingCol := slices.Index(headers, "Billing Type")
 	if (titleCol >= int(0) && slices.Contains(headers[titleCol+1:], "Case/Matter Name")) ||
 		(areaCol >= int(0) && slices.Contains(headers[areaCol+1:], "Practice Area")) ||
 		(openDateCol >= int(0) && slices.Contains(headers[openDateCol+1:], "Open Date")) ||
 		(closedCol >= int(0) && slices.Contains(headers[closedCol+1:], "Case Closed")) ||
-		(closedDateCol >= int(0) && slices.Contains(headers[closedDateCol+1:], "Closed Date")) {
+		(closedDateCol >= int(0) && slices.Contains(headers[closedDateCol+1:], "Closed Date")) ||
+		(billingCol >= int(0) && slices.Contains(headers[billingCol+1:], "Billing Type")) {
 		return nil, errors.New("cases.csv repeats a matter column")
 	}
 	var out []CaseRow
@@ -325,6 +329,10 @@ func readCaseRows(ctx context.Context, body []byte) ([]CaseRow, error) {
 		}
 		if areaCol >= int(0) {
 			c.PracticeArea = strings.TrimSpace(row[areaCol])
+		}
+		if billingCol >= int(0) {
+			cell := strings.TrimSpace(row[billingCol])
+			c.BillingType = &cell
 		}
 		if openDateCol >= int(0) {
 			// The Open Date header is verified but the value encoding is not.

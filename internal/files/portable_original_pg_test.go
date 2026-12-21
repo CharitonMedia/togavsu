@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -188,11 +189,13 @@ func TestPortableOriginalAccess(t *testing.T) {
 func TestPortableOriginalInterruptedWrite(t *testing.T) {
 	e := files.OpenTestEnv(t)
 	ctx := context.Background()
+	disableLocalBackendEncryption(t, e)
 	before := diskObjects(t, filepath.Join(e.Root(), "local"))
 	body := singleArchive(t, "file-1", "ver-1", "matter-1", "", "application/pdf", portableBody)
 	req := importRequest(body, string(e.OpenMatter()), "", portabledocuments.Identity{InstallationID: "install-1", SourceSystem: "synthetic", DatasetID: "dataset-1"}, "Letter.pdf")
 	interrupted := errors.New("interrupted write")
 	files.SetPortableImportFault(func() error {
+		assertStagedOriginalsSealed(t, e, before, portableBody)
 		list, _, err := e.Service().List(context.Background(), e.Staff(), files.ListQuery{MatterID: e.OpenMatter()})
 		if err != nil || len(list) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
 			t.Errorf("uncommitted import was visible: %d %v", len(list), err)
@@ -219,6 +222,41 @@ func TestPortableOriginalInterruptedWrite(t *testing.T) {
 	}
 	if readVersion(t, e, e.Staff(), got.FileID, got.VersionID) != portableBody || countRows(t, e, `SELECT count(*) FROM files`) != 1 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 1 {
 		t.Fatal("retry did not leave exactly one original")
+	}
+}
+
+func disableLocalBackendEncryption(t *testing.T, e *files.TestEnv) {
+	t.Helper()
+	var id domain.ID
+	if err := e.Pool().QueryRow(`SELECT id FROM storage_backends WHERE kind = 'local_disk' AND is_default = 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	encrypt := false
+	if _, err := e.Service().UpdateBackend(context.Background(), e.Admin(), id, files.BackendWrite{Encryption: &encrypt}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertStagedOriginalsSealed(t *testing.T, e *files.TestEnv, before []string, originals ...string) {
+	t.Helper()
+	var seen int
+	for _, name := range diskObjects(t, filepath.Join(e.Root(), "local")) {
+		if slices.Contains(before, name) {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, original := range originals {
+			if bytes.Contains(raw, []byte(original)) {
+				t.Fatal("an uncommitted portable original was written in plaintext")
+			}
+		}
+		seen++
+	}
+	if seen != len(originals) {
+		t.Fatalf("found %d staged objects, want %d", seen, len(originals))
 	}
 }
 
@@ -249,6 +287,22 @@ func TestPortableOriginalStorageBoundary(t *testing.T) {
 		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
 		if err == nil {
 			t.Fatal("short original was stored")
+		}
+	})
+	t.Run("canceled after storing bytes", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		files.SetPortableImportFault(func() error {
+			cancel()
+			return context.Canceled
+		})
+		t.Cleanup(func() { files.SetPortableImportFault(nil) })
+		in := base
+		in.Size = int64(len(payload))
+		in.SHA256 = hex.EncodeToString(sum[:])
+		_, err := e.Service().ImportPortableOriginal(ctx, e.Staff(), in, bytes.NewReader(payload))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled import: %v", err)
 		}
 	})
 	if !slices.Equal(diskObjects(t, filepath.Join(e.Root(), "local")), before) || countRows(t, e, `SELECT count(*) FROM files`) != 0 || countRows(t, e, `SELECT count(*) FROM portable_document_provenance`) != 0 {
