@@ -383,8 +383,9 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 			return Response{}, facts, inference.ErrProvider
 		case !wire.started && errors.Is(err, inference.ErrRetryableProvider):
 			return Response{}, facts, inference.ErrRetryableProvider
-		case wire.replyRead && (wire.status == http.StatusRequestTimeout ||
-			wire.status == http.StatusTooManyRequests || wire.status >= http.StatusInternalServerError):
+		// Only explicit rate limiting is retryable once a request has
+		// been sent. Server and gateway errors can conceal upstream work.
+		case wire.replyRead && wire.status == http.StatusTooManyRequests:
 			return Response{}, facts, inference.ErrRetryableProvider
 		default:
 			return Response{}, facts, inference.ErrProvider

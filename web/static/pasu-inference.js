@@ -236,6 +236,7 @@
     return run(async function () {
       var next = await api("GET", "");
       paint(next);
+      edit.reset();
       selectRoute(routes.elements.connection_id.value.trim(), true);
       show("Named inference connections loaded.");
     });

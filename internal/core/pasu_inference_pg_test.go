@@ -259,7 +259,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		if revokeWhilePrimary.Load() {
 			revoked.Store(true)
 		}
-		http.Error(w, "synthetic provider-only diagnostic", http.StatusServiceUnavailable)
+		http.Error(w, "synthetic provider-only diagnostic", http.StatusTooManyRequests)
 	}))
 	defer first.Close()
 	defer close(stalled)

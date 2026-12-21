@@ -85,6 +85,14 @@ func TestStorePrivateRowsAndRollback(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	beforeCheck := now
+	if err := s.WithCredential(ctx, d, func(string) error {
+		now = r.Approvals[0].Evidence.ExpiresAt
+		return nil
+	}); !errors.Is(err, ErrDenied) {
+		t.Fatalf("expired evidence was still accepted at dispatch preparation: %v", err)
+	}
+	now = beforeCheck
 	if err := s.Change(ctx, actor, 1, r, nil); !errors.Is(err, ErrStale) {
 		t.Fatalf("stale edit was not rejected: %v", err)
 	}

@@ -190,10 +190,14 @@ for (const pg of plan.pages) {
       }
       await page.type(route + ' [name="reference_id"]', "draft-evidence");
       await click(route + " [data-pasu-protected]", "set draft protected approval before reload");
+      await page.type(form + ' [name="id"]', "stale-connection-draft");
       const reload = panel + " [data-reload]";
       await page.focus(reload);
       await page.keyboard.press("Enter");
       await status("Named inference connections loaded.");
+      if (await page.$eval(form, form => form.elements.id.value || form.elements.base_url.value || form.elements.key.value)) {
+        problems.push("Pasu reload retained a stale connection draft");
+      }
       if (await page.$eval(route, form => form.elements.model.value || form.elements.reference_id.value || form.elements.allow_protected.checked)) {
         problems.push("Pasu reload retained a draft privacy attestation");
       }

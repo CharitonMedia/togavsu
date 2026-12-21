@@ -203,7 +203,17 @@ func (s *Store) WithCredential(ctx context.Context, d Dispatch, use func(string)
 			}
 			secret = v
 		}
-		return use(secret)
+		if err := use(secret); err != nil {
+			return err
+		}
+		// The prepare callback can wait on live scope; reject evidence
+		// that expired while waiting, before releasing the registry lock.
+		current, rec, err = r.Evaluate(k, d.Class, s.now())
+		rec.FellBack = d.Receipt.FellBack
+		if err != nil || current != d.Connection || rec != d.Receipt {
+			return ErrDenied
+		}
+		return nil
 	})
 }
 

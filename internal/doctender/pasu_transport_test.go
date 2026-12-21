@@ -88,16 +88,18 @@ func TestPasuTransportPublicDNSIsPinnedAndPrivateAnswersAreRefused(t *testing.T)
 func TestPasuTransportRawFailureIsNotPropagated(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
+		status     int
 		want       error
 	}{
-		{"plain transient failure", "synthetic-upstream-body-with-privileged-content", inference.ErrRetryableProvider},
-		{"mismatched model", `{"model":"other","usage":{"prompt_tokens":3,"completion_tokens":1}}`, inference.ErrProvider},
-		{"invalid usage", `{"model":"synthetic","usage":{"prompt_tokens":-1}}`, inference.ErrProvider},
-		{"malformed structured usage", `{"model":"synthetic","usage":{"prompt_tokens":"unknown"}}`, inference.ErrProvider},
+		{"explicit rate limit", "synthetic-upstream-body-with-privileged-content", http.StatusTooManyRequests, inference.ErrRetryableProvider},
+		{"unknown upstream outcome", "synthetic-gateway-timeout", http.StatusGatewayTimeout, inference.ErrProvider},
+		{"mismatched model", `{"model":"other","usage":{"prompt_tokens":3,"completion_tokens":1}}`, http.StatusTooManyRequests, inference.ErrProvider},
+		{"invalid usage", `{"model":"synthetic","usage":{"prompt_tokens":-1}}`, http.StatusTooManyRequests, inference.ErrProvider},
+		{"malformed structured usage", `{"model":"synthetic","usage":{"prompt_tokens":"unknown"}}`, http.StatusTooManyRequests, inference.ErrProvider},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusServiceUnavailable)
+				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer server.Close()
