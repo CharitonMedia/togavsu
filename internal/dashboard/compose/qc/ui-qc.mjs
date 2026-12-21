@@ -120,6 +120,18 @@ for (const pg of plan.pages) {
         labels.some(label => label.scrollWidth > label.clientWidth + 1));
       if (overflow) problems.push("A permission label overflows its column");
       await page.click(first + ' [data-approve-all]');
+    } else if (pg.action === "pasu-inference-phone") {
+      await page.waitForSelector("[data-pasu-inference] .pasu-desktop-note", {visible: true});
+      await page.waitForFunction(() => document.querySelector("[data-pasu-inference] [data-state]")?.textContent === "Named inference connections loaded.");
+      const phone = await page.$eval("[data-pasu-inference]", panel => ({
+        setupControls: [...panel.querySelectorAll("details, table :is(th,td):last-child")]
+          .some(control => control.getClientRects().length > 0),
+        reload: panel.querySelector("[data-reload]").getClientRects().length > 0,
+        tables: [...panel.querySelectorAll("table")].every(table => table.getClientRects().length > 0),
+      }));
+      if (phone.setupControls || !phone.reload || !phone.tables) {
+        problems.push("Pasu phone settings must expose read-only tables and reload, not setup actions");
+      }
     } else if (pg.action === "pasu-inference") {
       const panel = "[data-pasu-inference]";
       const form = panel + " [data-connection]";
@@ -156,7 +168,9 @@ for (const pg of plan.pages) {
       if (catalogGrantRows !== 0) problems.push("Pasu catalog discovery silently granted model access");
 
       const route = panel + " [data-route]";
-      await click(panel + " details:nth-of-type(2) summary", "open approval form");
+      await page.waitForSelector(panel + " .pasu-desktop-note", {hidden: true});
+      await page.focus(panel + " details:nth-of-type(2) summary");
+      await page.keyboard.press("Enter");
       await page.waitForSelector(panel + " details[open] [data-route]", {visible:true, timeout:20000});
       await page.type(route + ' [name="model"]', "old-model");
       await page.type(route + ' [name="reference_id"]', "old-evidence");
@@ -186,7 +200,8 @@ for (const pg of plan.pages) {
       await click(route + " [data-pasu-private]", "attest local private processing");
       await click(route + " [data-pasu-protected]", "permit protected fixture traffic");
       page.once("dialog", dialog => { void dialog.accept(); });
-      await click(route + ' [type="submit"]', "save evidence-backed approval");
+      await page.focus(route + ' [type="submit"]');
+      await page.keyboard.press("Enter");
       await status("Saved route approval. Check the effective marker below.");
       const marker = panel + " [data-markers] tr:first-child";
       if (await page.$eval(marker, row => !row.textContent.includes("Local / private infrastructure"))) {

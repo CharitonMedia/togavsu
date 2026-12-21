@@ -10,3 +10,9 @@
 }
 [data-pasu-inference] .pasu-choice{display:flex;flex-direction:row;gap:.55rem;align-items:center;min-height:2.75rem;cursor:pointer}
 [data-pasu-inference] .pasu-choice input[type=checkbox]{display:inline-block;width:1.25rem;height:1.25rem;min-width:1.25rem;appearance:auto;flex:none;margin:0}
+[data-pasu-inference] .pasu-desktop-note{display:none}
+@media(max-width:700px){
+  [data-pasu-inference] .pasu-desktop-note{display:block}
+  [data-pasu-inference] > details,
+  [data-pasu-inference] :is(th,td):last-child{display:none}
+}

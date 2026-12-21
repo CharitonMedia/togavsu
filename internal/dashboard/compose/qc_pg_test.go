@@ -178,10 +178,12 @@ func TestUIVisualQC(t *testing.T) {
 		_, _ = io.WriteString(w, `{"data":[{"id":"qc-local-model"}]}`)
 	}))
 	defer pasuModels.Close()
-	add(qcPage{Name: "pasu-inference-phone", Role: "admin", Path: "/admin?tab=ai", Action: "pasu-inference",
-		Query: pasuModels.URL + "/v1", Width: 390, Height: 844, Full: true,
+	add(qcPage{Name: "pasu-inference-desktop", Role: "admin", Path: "/admin?tab=ai", Action: "pasu-inference",
+		Query: pasuModels.URL + "/v1", Full: true,
 		Texts:  []string{"Named inference connections", "Disconnected browser-fixture."},
 		Absent: []string{"synthetic-pasu-browser-key"}})
+	add(qcPage{Name: "pasu-inference-phone", Role: "admin", Path: "/admin?tab=ai", Action: "pasu-inference-phone",
+		Width: 390, Height: 844, Full: true, Texts: []string{"Manage on desktop", "Named inference connections"}})
 	add(qcPage{Name: "pasu-inference-staff-refused", Role: "staff", Path: "/admin?tab=ai",
 		Expect: http.StatusForbidden, Absent: []string{"Named inference connections"}})
 	// Desk-fix marketplace catalog: Modules tab at phone width with three listings.
