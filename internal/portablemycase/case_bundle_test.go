@@ -47,6 +47,23 @@ func TestReadCaseBundleReportsConflictingClientIDsAndKeepsDocuments(t *testing.T
 	}
 }
 
+func TestReadCaseBundleUsesSavedMyCaseFolderTitles(t *testing.T) {
+	bundle := readBundle(t, caseZip(t, [][2]string{
+		{"cases.csv", "MyCase ID,Case/Matter Name,Practice Area\n7001,Example Estate,Probate\n7002,Another Matter,Probate\n"},
+		{"Mycase-docs-backup/Cases/E/Example Estate/Correspondence/Letter.txt", "saved original"},
+		{"Cases/Another Matter/Notes.txt", "case folder original"},
+		{"Cases/E/EXAMPLE ESTATE/Receipt.txt", "alphabetical folder original"},
+	}))
+	got := make(map[string]string)
+	for _, document := range bundle.Documents {
+		got[document.CaseID+"/"+document.RelativePath] = string(document.Body)
+	}
+	if bundle.Unmatched != 0 || len(got) != 3 || got["7001/Correspondence/Letter.txt"] != "saved original" ||
+		got["7002/Notes.txt"] != "case folder original" || got["7001/Receipt.txt"] != "alphabetical folder original" {
+		t.Fatalf("MyCase backup mappings = %+v", got)
+	}
+}
+
 // A folder listed in togavsu-case-folders.csv belongs to the mapped MyCase ID,
 // never to the folder's own name.
 func TestReadCaseBundleListedFolderTakesMappedID(t *testing.T) {

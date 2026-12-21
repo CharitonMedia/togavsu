@@ -79,10 +79,9 @@ type CaseClient struct {
 	SourceID, First, Middle, Last, Company string
 }
 
-// ReadCaseBundle reads an export ZIP with optional cases.csv and document
-// folders named by MyCase case ID. A case-folder CSV can explicitly name IDs
-// for folders exported under case titles; a folder the list does not mention
-// stands for its own exact case ID. Nothing is extracted to disk.
+// ReadCaseBundle reads an export ZIP with optional cases.csv. It recognizes
+// case ID folders, unique case titles, and the saved MyCase backup's Cases tree.
+// An explicit case-folder map takes precedence. Nothing is extracted to disk.
 func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int64) (CaseBundle, error) {
 	if err := ctx.Err(); err != nil {
 		return CaseBundle{}, err
@@ -151,6 +150,20 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 	if err != nil {
 		return CaseBundle{}, err
 	}
+	titles := make(map[string]string)
+	ids := make(map[string]bool)
+	for _, c := range bundle.Cases {
+		ids[c.ID] = true
+		title := caseFolderTitle(c.Title)
+		if title == "" {
+			continue
+		}
+		if _, repeated := titles[title]; repeated {
+			titles[title] = ""
+		} else {
+			titles[title] = c.ID
+		}
+	}
 	slices.SortFunc(originals, func(left, right original) int {
 		if order := strings.Compare(left.name, right.name); order != int(0) {
 			return order
@@ -160,10 +173,21 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 	casePaths := make(map[[2]string]bool)
 	memberOccurrences := make(map[string]int)
 	for _, file := range originals {
-		folder, relative, ok := strings.Cut(file.name, "/")
+		member, savedBackup := strings.CutPrefix(file.name, "Mycase-docs-backup/Cases/")
+		if !savedBackup {
+			member, _ = strings.CutPrefix(file.name, "Cases/")
+		}
+		folder, relative, ok := strings.Cut(member, "/")
+		if savedBackup || (member != file.name && alphabeticCaseBucket(folder) && !ids[folder] && titles[caseFolderTitle(folder)] == "" && folders[folder] == "") {
+			folder, relative, ok = strings.Cut(relative, "/")
+		}
 		caseID := folder
 		if mapped, listed := folders[folder]; listed {
 			caseID = mapped
+		} else if !ids[folder] {
+			if mapped, known := titles[caseFolderTitle(folder)]; known {
+				caseID = mapped
+			}
 		}
 		if !ok || !validNativeCaseID(caseID) {
 			bundle.Unmatched++
@@ -182,6 +206,17 @@ func ReadCaseBundle(ctx context.Context, input io.ReaderAt, size, maxDecoded int
 		bundle.Documents = append(bundle.Documents, document)
 	}
 	return bundle, nil
+}
+
+func caseFolderTitle(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(value), " "))
+}
+
+func alphabeticCaseBucket(value string) bool {
+	if len(value) != int(1) {
+		return false
+	}
+	return (value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')
 }
 
 // MyCase exports can repeat Case Link IDs. Read both instance and custom case
