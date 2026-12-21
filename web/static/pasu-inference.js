@@ -328,7 +328,8 @@
           localTime(prior.expires_at) === localTime(expires) &&
           Object.keys(terms).every(function (field) { return terms[field] === prior.conditions[field]; });
         a.evidence = unchanged ? prior : {route: k, endpoint_id: c.endpoint_id, account_id: c.account_id,
-          revision: prior ? prior.revision + 1 : 1, reference_id: reference, effective_at: new Date().toISOString(),
+          revision: prior ? prior.revision + 1 : 1, reference_id: reference,
+          effective_at: prior ? prior.effective_at : new Date().toISOString(),
           expires_at: expires.toISOString(), conditions: terms};
       }
       if ((a.evidence || a.allow_protected) &&

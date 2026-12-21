@@ -434,11 +434,18 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 	if err != nil {
 		return nil, false, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
+	caller := ctx
+	ctx, cancel := context.WithTimeout(caller, p.Timeout)
 	defer cancel()
 	expectKey := c.CredentialRef != ""
 	base, client, err := p.client(ctx, c, expectKey)
 	if err != nil {
+		if caller.Err() != nil {
+			return nil, false, caller.Err()
+		}
+		if ctx.Err() != nil {
+			return nil, false, inference.ErrProvider
+		}
 		return nil, false, err
 	}
 	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: expectKey}
@@ -452,8 +459,8 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 		return nil, false, inference.ErrDenied
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
+		if caller.Err() != nil {
+			return nil, false, caller.Err()
 		}
 		return nil, false, inference.ErrProvider
 	}
@@ -469,6 +476,9 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Data == nil ||
 		pasuProviderError(out.Error) {
+		if caller.Err() != nil {
+			return nil, false, caller.Err()
+		}
 		return nil, false, inference.ErrProvider
 	}
 	complete := !out.HasMore && out.Next == ""
@@ -476,8 +486,7 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 	ids := []string{}
 	for _, v := range *out.Data {
 		if !inference.ValidModelID(v.ID) || wire.key != "" && strings.Contains(v.ID, wire.key) {
-			complete = false
-			continue
+			return nil, false, inference.ErrProvider
 		}
 		if seen[v.ID] {
 			continue

@@ -124,7 +124,9 @@ func TestPasuDiscoveryRejectsMissingShapeAndSecretIdentifiers(t *testing.T) {
 		{"empty object", "{}", false},
 		{"error object", `{"error":{"message":"synthetic error body"}}`, false},
 		{"null array", `{"data":null}`, false},
-		{"echo", `{"data":[{"id":"private-` + key + `"},{"id":"public-model"}]}`, true},
+		{"malformed model", `{"data":[{}]}`, false},
+		{"echo", `{"data":[{"id":"private-` + key + `"},{"id":"public-model"}]}`, false},
+		{"valid model", `{"data":[{"id":"public-model"}]}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -276,5 +278,22 @@ func TestPasuProviderModelAndUsageValidation(t *testing.T) {
 				t.Fatal("approved request did not retain selected model")
 			}
 		})
+	}
+}
+
+func TestPasuDiscoverySeparatesProviderTimeoutFromCallerCancellation(t *testing.T) {
+	conn := inference.Connection{Provider: inference.Compatible, BaseURL: "https://synthetic.example.test/v1", CredentialRef: "fixture"}
+	tr := PasuTransport{Timeout: 20 * time.Millisecond, Resolve: func(ctx context.Context, _ string) ([]net.IPAddr, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	key := func(context.Context) (string, error) { return "synthetic-key", nil }
+	if _, _, err := tr.DiscoverCatalog(context.Background(), conn, key); !errors.Is(err, inference.ErrProvider) {
+		t.Fatalf("provider timeout: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := tr.DiscoverCatalog(ctx, conn, key); !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller cancellation: %v", err)
 	}
 }
