@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
@@ -460,9 +461,12 @@ func assertOriginal(t *testing.T, e *files.TestEnv, got portabledocuments.Import
 	}
 	var number int
 	var digest, savedBy, how, media string
-	var size int64
-	if err := e.Pool().QueryRowContext(ctx, `SELECT number, sha256, size_bytes, saved_by, how, media_type FROM file_versions WHERE id = $1`, string(got.VersionID)).Scan(&number, &digest, &size, &savedBy, &how, &media); err != nil {
+	var size, savedAt int64
+	if err := e.Pool().QueryRowContext(ctx, `SELECT number, sha256, size_bytes, saved_by, how, media_type, saved_at FROM file_versions WHERE id = $1`, string(got.VersionID)).Scan(&number, &digest, &size, &savedBy, &how, &media, &savedAt); err != nil {
 		t.Fatal(err)
+	}
+	if got := time.UnixMicro(savedAt).UTC().Format(time.RFC3339Nano); got != portableSavedAt {
+		t.Fatalf("saved date %s, want %s", got, portableSavedAt)
 	}
 	if number != 1 || digest != got.SHA256 || size != int64(len(body)) || savedBy != string(actor.UserID) || how != "upload" || media != "application/pdf" {
 		t.Fatalf("version %d %s %d %s %s %s", number, digest, size, savedBy, how, media)

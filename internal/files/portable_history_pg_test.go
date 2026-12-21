@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
@@ -476,9 +477,12 @@ func assertHistory(t *testing.T, e *files.TestEnv, got portabledocuments.Importe
 		}
 		var storedNumber int
 		var storedDigest, storedMedia, savedBy, how string
-		var storedSize int64
-		if err := e.Pool().QueryRowContext(ctx, `SELECT number, sha256, size_bytes, media_type, saved_by, how FROM file_versions WHERE id = $1`, version).Scan(&storedNumber, &storedDigest, &storedSize, &storedMedia, &savedBy, &how); err != nil {
+		var storedSize, savedAt int64
+		if err := e.Pool().QueryRowContext(ctx, `SELECT number, sha256, size_bytes, media_type, saved_by, how, saved_at FROM file_versions WHERE id = $1`, version).Scan(&storedNumber, &storedDigest, &storedSize, &storedMedia, &savedBy, &how, &savedAt); err != nil {
 			t.Fatal(err)
+		}
+		if want := historySavedAt(t, i); savedAt != want.UnixMicro() {
+			t.Fatalf("version %d saved date %s, want %s", i+1, time.UnixMicro(savedAt), want)
 		}
 		if storedNumber != i+1 || storedDigest != digest || storedSize != size || storedMedia != media || savedBy != string(actor.UserID) || how != "upload" {
 			t.Fatalf("version %d %s %d %s %s %s", storedNumber, storedDigest, storedSize, storedMedia, savedBy, how)
@@ -511,6 +515,15 @@ type historyPart struct {
 	omit            bool
 }
 
+func historySavedAt(t *testing.T, index int) time.Time {
+	t.Helper()
+	first, err := time.Parse(time.RFC3339Nano, portableSavedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return first.AddDate(0, 0, index)
+}
+
 func historyArchive(t *testing.T, fileID, matterID, folderID, current string, parts []historyPart, extra string) []byte {
 	t.Helper()
 	versions := make([]string, len(parts))
@@ -521,7 +534,7 @@ func historyArchive(t *testing.T, fileID, matterID, folderID, current string, pa
 			number = i + 1
 		}
 		versions[i] = fmt.Sprintf(`{"id":%q,"file":{"entity":"files","id":%q},"number":%d,"media_type":%q,"size_bytes":%d,"sha256":%q,"saved_at":%q,"quarantined":false}`,
-			part.id, fileID, number, part.media, len(part.body), shaHex([]byte(part.body)), portableSavedAt)
+			part.id, fileID, number, part.media, len(part.body), shaHex([]byte(part.body)), historySavedAt(t, i).Format(time.RFC3339Nano))
 		if !part.omit {
 			blobs["documents/"+fileID+"/"+part.id+"/original"] = part.body
 		}

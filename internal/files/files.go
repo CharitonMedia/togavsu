@@ -8,6 +8,7 @@ import (
 	"mime"
 	"path"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -22,6 +23,8 @@ import (
 // Tender, the drop folder, a module through the API) adds with its first version.
 type NewFile struct {
 	seal bool
+	// sourceSavedAt is supplied only by a verified portable original.
+	sourceSavedAt time.Time
 	// author and status are validated publication metadata; they never change access or the audit caller.
 	author           domain.ID
 	status           string
@@ -322,6 +325,9 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	v := domain.FileVersion{
 		Meta: vm, FileID: fm.ID, Number: int(zero) + 1, StorageBackendID: loc.Backend, StorageKey: string(vm.ID), SizeBytes: size,
 		SHA256: sha, MediaType: nf.MediaType, SavedBy: by, SavedAt: us(vm.CreatedAt), How: nf.How, Note: nf.Note,
+	}
+	if !nf.sourceSavedAt.IsZero() {
+		v.SavedAt = us(nf.sourceSavedAt)
 	}
 	var warnings []string
 	if nf.MatterID != "" {
