@@ -281,12 +281,6 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		}
 		core = append(core, practice.CustomWrite{Target: t, Values: values})
 	}
-	// The replacement protocol can update one record atomically. It cannot
-	// commit multiple record writes or join the core database transaction.
-	var none int
-	if len(forward) != 0 && (len(forward) != none+1 || len(core) != 0) {
-		return nil, rejected(forward[0], domain.Invalid("items", "A replacement-module batch must update only one module record and contain no core records."))
-	}
 	// Resolve every forwarded record on the module before the first module write, so an
 	// unavailable replacement or a missing record rejects the batch with nothing written.
 	for _, i := range forward {

@@ -248,10 +248,16 @@ func (s *Service) syncFlatFeeCredits(t *txn, m domain.Matter, applications []fla
 func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications []flatFeeCredit, covered map[domain.ID]domain.Cents) error {
 	remaining := payment.AmountCents
 	var matches []flatFeeCredit
-	var candidates int
+	var candidates, unmatched int
+	var unlinked flatFeeCredit
 	for _, application := range applications {
 		available := application.Amount - covered[application.EntryID]
-		if application.ClientID != payment.ContactID || !positive(int64(available)) {
+		if !positive(int64(available)) {
+			continue
+		}
+		unmatched++
+		unlinked = flatFeeCredit{EntryID: application.EntryID, ClientID: application.ClientID, Amount: available}
+		if application.ClientID != payment.ContactID {
 			continue
 		}
 		candidates++
@@ -262,22 +268,32 @@ func (s *Service) reconcileLegacyFeeCredit(t *txn, payment Payment, applications
 		matches = append(matches, flatFeeCredit{EntryID: application.EntryID, Amount: used})
 		remaining -= used
 	}
+	var matched flatFeeCredit
 	if positive(int64(remaining)) {
-		return s.unsettle(t, payment, "", "match flat-fee credit to the trust ledger")
-	}
-	for _, match := range matches {
-		covered[match.EntryID] += match.Amount
-	}
-	if onlyOne(candidates) && len(matches) != 0 {
-		// Preserve the payment, receipt date, and invoice state.
-		before := payment
-		payment.TrustEntryID = matches[0].EntryID
-		if err := t.put(kindPayment, payment.ID, payment); err != nil {
-			return err
+		if !onlyOne(unmatched) || unlinked.Amount < payment.AmountCents {
+			return s.unsettle(t, payment, "", "match flat-fee credit to the trust ledger")
 		}
-		return t.diff("payment", payment.ID, before, payment, "link existing flat-fee credit to the trust ledger")
+		// Older credits used the primary contact even when someone else
+		// paid. The sole remaining application supplies the actual payer.
+		matched = unlinked
+		covered[matched.EntryID] += payment.AmountCents
+	} else {
+		for _, match := range matches {
+			covered[match.EntryID] += match.Amount
+		}
+		if !onlyOne(candidates) || len(matches) == 0 {
+			return nil
+		}
+		matched = flatFeeCredit{EntryID: matches[0].EntryID, ClientID: payment.ContactID}
 	}
-	return nil
+	// Preserve the payment, receipt date, and invoice state.
+	before := payment
+	payment.TrustEntryID = matched.EntryID
+	payment.ContactID = matched.ClientID
+	if err := t.put(kindPayment, payment.ID, payment); err != nil {
+		return err
+	}
+	return t.diff("payment", payment.ID, before, payment, "link existing flat-fee credit to the trust ledger")
 }
 
 // unsettle marks a fee payment reversed and returns its amount to the invoice balance.

@@ -88,6 +88,9 @@ func (s *Service) collected(ctx context.Context, matter domain.ID) (int64, error
 
 // ActiveFlatFeeApplications returns the ledger attribution for unreversed fee applications.
 func (s *Service) ActiveFlatFeeApplications(ctx context.Context, who domain.Principal, matter domain.ID) ([]Entry, error) {
+	if clientOnly(who) {
+		return nil, domain.Forbidden("flat-fee reconciliation is restricted to firm roles")
+	}
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, matter); err != nil {
 		return nil, err
 	}

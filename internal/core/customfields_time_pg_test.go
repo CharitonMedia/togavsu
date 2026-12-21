@@ -335,7 +335,7 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	}
 
 	// A record the module does not have is not_found before any module write.
-	if r := bulk(item("time_entry", missing, phase, "y")); r.code != http.StatusNotFound {
+	if r := bulk(item("matter", open, room, "1A"), item("time_entry", one, phase, "x"), item("time_entry", missing, phase, "y")); r.code != http.StatusNotFound {
 		t.Fatalf("batch with a missing time entry: %d %s", r.code, r.body)
 	}
 	if got := mod.writes(); len(got) != 0 || roomValue() == "1A" {
@@ -344,7 +344,7 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 
 	// An unavailable replacement rejects the batch, core matter item included.
 	mod.down.Store(true)
-	r := bulk(item("time_entry", one, phase, "x"))
+	r := bulk(item("matter", open, room, "1A"), item("time_entry", one, phase, "x"))
 	mod.down.Store(false)
 	if r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "batch_rejected") {
 		t.Fatalf("batch with the replacement down: %d %s", r.code, r.body)
@@ -353,27 +353,24 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		t.Fatalf("a batch rejected for an unavailable replacement wrote: module %v, matter %v", got, roomValue())
 	}
 
-	// The module protocol cannot atomically update multiple records or join core writes.
-	if r := bulk(item("matter", open, room, "2B"), item("time_entry", one, phase, "x")); r.code != http.StatusUnprocessableEntity {
-		t.Fatalf("mixed batch: %d %s", r.code, r.body)
+	// A good batch writes the module's items there and the core's matter item here.
+	if r := bulk(item("matter", open, room, "2B"), item("time_entry", one, phase, "x"), item("time_entry", two, phase, "y")); r.code != http.StatusCreated {
+		t.Fatalf("good batch: %d %s", r.code, r.body)
 	}
-	if r := bulk(item("time_entry", one, phase, "x"), item("time_entry", two, phase, "y")); r.code != http.StatusUnprocessableEntity ||
-		len(mod.writes()) != 0 || roomValue() == "2B" {
-		t.Fatalf("multi-record batch wrote values: %d %s", r.code, r.body)
-	}
-	if r := bulk(item("matter", open, room, "2B")); r.code != http.StatusCreated {
-		t.Fatalf("core batch: %d %s", r.code, r.body)
+	if got := mod.writes(); len(got) != 2 || roomValue() != "2B" {
+		t.Fatalf("good batch: module %v, matter %v", got, roomValue())
 	}
 
 	otherField := item("time_entry", one, "01951592-91de-70aa-8296-4c3f7e067cd9", "text")
 	otherField["values"].([]map[string]any)[0]["key"] = "other"
-	if r := bulk(item("time_entry", one, phase, "x"), otherField); r.code != http.StatusCreated || len(mod.writes()) != 1 {
+	if r := bulk(item("time_entry", one, phase, "x"), otherField); r.code != http.StatusCreated || len(mod.writes()) != 3 {
 		t.Fatalf("distinct fields on one record did not use one write: %d %s, writes %v", r.code, r.body, mod.writes())
 	}
 
-	// A replacement can refuse the single permitted record write.
+	// A module that refuses an item's values rejects the batch and the core's item stays
+	// unwritten (the documented ceiling: the module keeps a value it already accepted).
 	beforeRefusal := len(x.app.Store.Audits())
-	if r := bulk(item("time_entry", refused, phase, "z")); r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "batch_rejected") {
+	if r := bulk(item("matter", open, room, "3C"), item("time_entry", refused, phase, "z")); r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "batch_rejected") {
 		t.Fatalf("batch the module refused: %d %s", r.code, r.body)
 	}
 	if observation := <-seen; observation.value != "2B" || observation.audits != beforeRefusal {
@@ -384,7 +381,7 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	}
 
 	beforeCut := len(mod.writes())
-	cutBatch := map[string]any{"items": []map[string]any{item("time_entry", cut, phase, "z")}}
+	cutBatch := map[string]any{"items": []map[string]any{item("matter", open, room, "4D"), item("time_entry", cut, phase, "z")}}
 	for range 2 {
 		r := x.staff.do("POST", "/api/v1/custom-field-values:bulk", cutBatch, "Idempotency-Key", "module-reply-cut")
 		if r.code != http.StatusConflict || !strings.Contains(r.body, "may have saved") {
@@ -399,7 +396,7 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	}
 
 	beforeRedirect := len(mod.writes())
-	redirectBatch := map[string]any{"items": []map[string]any{item("time_entry", redirect, phase, "z")}}
+	redirectBatch := map[string]any{"items": []map[string]any{item("matter", open, room, "4D"), item("time_entry", redirect, phase, "z")}}
 	for range 2 {
 		r := x.staff.do("POST", "/api/v1/custom-field-values:bulk", redirectBatch, "Idempotency-Key", "module-reply-redirect")
 		if r.code != http.StatusConflict || !strings.Contains(r.body, "may have saved") {
@@ -410,9 +407,18 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		t.Fatalf("module redirect retried a write or changed the core item: %v, %v", mod.writes(), roomValue())
 	}
 
+	beforeInterleaved := len(mod.writes())
+	if r := bulk(item("matter", open, room, "4E"), item("time_entry", one, phase, "x"),
+		item("time_entry", two, phase, "y"), otherField); r.code != http.StatusConflict || !strings.Contains(r.body, "may have saved") {
+		t.Fatalf("last module response omitted an earlier field on the same record: %d %s", r.code, r.body)
+	}
+	if len(mod.writes()) != beforeInterleaved+3 || roomValue() != "2B" {
+		t.Fatalf("unconfirmed interleaved batch reported the wrong outcome: %v, %v", mod.writes(), roomValue())
+	}
+
 	before := len(mod.writes())
 	switchOnRead.Store(true)
-	if r := bulk(item("time_entry", one, phase, "z")); r.code != http.StatusUnprocessableEntity ||
+	if r := bulk(item("matter", open, room, "5E"), item("time_entry", one, phase, "z")); r.code != http.StatusUnprocessableEntity ||
 		!strings.Contains(r.body, "refused the values") {
 		t.Fatalf("replacement changed during the batch: %d %s", r.code, r.body)
 	}

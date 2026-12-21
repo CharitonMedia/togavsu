@@ -251,7 +251,15 @@ func TestRealTrustPageApplyCreditsSentFeeInvoice(t *testing.T) {
 
 func TestRealTrustResyncPreservesHistoricalFeeCredit(t *testing.T) {
 	r := realTrustFx(t)
-	m, payer := r.matter("Historical credit", "flat", 500_00, 0)
+	m, primary := r.matter("Historical credit", "flat", 500_00, 0)
+	contact, err := r.ps.CreateContact(r.ctx, r.staff, practice.ContactInput{Kind: "person", GivenName: "Second", FamilyName: "Payer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payer := contact.ID
+	if _, err := r.ps.AddParty(r.ctx, r.staff, m.ID, practice.PartyInput{ContactID: payer, Role: "client"}); err != nil {
+		t.Fatal(err)
+	}
 	r.deposit(m.ID, payer, 1000_00)
 	invoice := r.sent(m.ID)
 	r.hook.Bind(nil)
@@ -262,7 +270,7 @@ func TestRealTrustResyncPreservesHistoricalFeeCredit(t *testing.T) {
 	now := r.now
 	r.now = now.AddDate(0, -1, 0)
 	err = r.svc.write(r.ctx, r.staff, func(t *txn) error {
-		return r.svc.creditFee(t, m, flatFeeCredit{ClientID: payer, Amount: 500_00})
+		return r.svc.creditFee(t, m, flatFeeCredit{ClientID: primary, Amount: 500_00})
 	})
 	r.now = now
 	if err != nil {
@@ -278,7 +286,7 @@ func TestRealTrustResyncPreservesHistoricalFeeCredit(t *testing.T) {
 	}
 	after, err := r.svc.Payments(r.ctx, r.accountant, PaymentFilter{InvoiceID: invoice.ID})
 	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || after[0].ReceivedOn != before[0].ReceivedOn ||
-		after[0].TrustEntryID != applied.Entry.ID || after[0].Status != PayCompleted {
+		after[0].TrustEntryID != applied.Entry.ID || after[0].ContactID != payer || after[0].Status != PayCompleted {
 		t.Fatalf("resync changed the historical receipt: before %+v, after %+v, %v", before, after, err)
 	}
 	if paidAfter := r.inv(invoice.ID); paidAfter.Status != paidBefore.Status || paidAfter.BalanceDueCents != paidBefore.BalanceDueCents {
