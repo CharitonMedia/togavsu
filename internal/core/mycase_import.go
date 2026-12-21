@@ -101,10 +101,10 @@ func (app *App) importMyCase(r *http.Request, p domain.Principal) (dashboard.MyC
 			},
 		}
 		saved, err := app.docs.Files.ImportPortableOriginal(ctx, p, original, bytes.NewReader(document.Body))
-		if authorizationErr == nil && errors.Is(err, files.ErrPortableConflict) {
+		if authorizationErr == nil && errors.Is(err, files.ErrPortableSourceBytesChanged) {
 			// A later export can contain different bytes at the same path.
 			// Save that original separately and leave the first file intact.
-			copyID := myCaseDigest(id + "\x00" + original.SHA256 + "\x00" + string(matter))
+			copyID := myCaseDigest([]byte(id + "\x00" + original.SHA256 + "\x00" + string(matter)))
 			original.SourceFileID, original.SourceVersionID = "doc-"+copyID, "ver-"+copyID
 			saved, err = app.docs.Files.ImportPortableOriginal(ctx, p, original, bytes.NewReader(document.Body))
 		}

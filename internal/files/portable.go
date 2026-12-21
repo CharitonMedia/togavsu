@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"strings"
@@ -19,6 +20,9 @@ import (
 // ErrPortableConflict means this source document was already imported with
 // different bytes, versions, placement, or name. The existing file is left unchanged.
 var ErrPortableConflict = errors.New("files: portable original conflict")
+
+// ErrPortableSourceBytesChanged identifies a new original at the same MyCase path.
+var ErrPortableSourceBytesChanged = fmt.Errorf("%w: source bytes changed", ErrPortableConflict)
 
 // portableImportFault runs inside the import transaction after the provenance
 // row is inserted. A non-nil error rolls the file, version, audit, and
@@ -118,7 +122,7 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 	}
 	if found {
 		if !samePortableOriginal(existing, in) {
-			return PortableImported{}, ErrPortableConflict
+			return PortableImported{}, portableOriginalConflict(existing, in)
 		}
 		view, err := s.replayPortableOriginal(ctx, p, existing)
 		if err != nil {
@@ -170,6 +174,9 @@ func (s *Service) ImportPortableOriginal(ctx context.Context, p domain.Principal
 					return PortableImported{}, replayErr
 				}
 				return PortableImported{File: replay, Repeated: true}, nil
+			}
+			if found {
+				return PortableImported{}, portableOriginalConflict(again, in)
 			}
 			return PortableImported{}, ErrPortableConflict
 		}
@@ -290,6 +297,13 @@ func samePortableOriginal(row storedOriginal, in PortableOriginal) bool {
 	return row.SHA == in.SHA256 && row.Size == in.Size && row.Media == in.MediaType &&
 		row.Matter == string(in.MatterID) && row.Folder == string(in.FolderID) && row.Name == in.Name &&
 		(row.Archive == in.ArchiveSHA256 || in.MyCaseBundle) && row.SourceVersion == in.SourceVersionID && row.FileID != "" && row.VersionID != ""
+}
+
+func portableOriginalConflict(row storedOriginal, in PortableOriginal) error {
+	if in.MyCaseBundle && row.Matter == string(in.MatterID) && row.SHA != in.SHA256 {
+		return ErrPortableSourceBytesChanged
+	}
+	return ErrPortableConflict
 }
 
 func (s *Service) loadPortableOriginal(ctx context.Context, in PortableOriginal) (storedOriginal, bool, error) {
