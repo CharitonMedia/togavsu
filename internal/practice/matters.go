@@ -96,7 +96,11 @@ func (s *Service) UpdateMatter(ctx context.Context, p domain.Principal, id domai
 
 // GetMatter returns a matter the caller can see.
 func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.ID) (MatterView, error) {
-	if views, policy := s.committedClientMatterViews(ctx, p, id); policy != nil {
+	views, policy, err := s.committedClientMatterViews(ctx, p, id)
+	if err != nil {
+		return MatterView{}, err
+	}
+	if policy != nil {
 		local := *s
 		local.Policy.Matters = policy
 		if err := local.gateMatterShared(ctx, p, id, domain.ActionRead, policy.client[id]); err != nil {
@@ -115,23 +119,23 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 	return s.matterView(ctx, p, row)
 }
 
-func (s *Service) committedClientMatterViews(ctx context.Context, p domain.Principal, id domain.ID) (map[domain.ID]MatterView, *batchView) {
+func (s *Service) committedClientMatterViews(ctx context.Context, p domain.Principal, id domain.ID) (map[domain.ID]MatterView, *batchView, error) {
 	d, durable := s.db.(*Durable)
 	reader, own := s.Policy.Matters.(matterSource)
 	if !ClientOnly(p) || !durable || !own || reader.s != s {
-		return nil, nil
+		return nil, nil, nil
 	}
 	policy := &batchView{user: p.UserID, client: make(map[domain.ID]bool)}
 	user, err := s.db.User(ctx, p.UserID)
 	if err != nil || user.ContactID.IsZero() {
-		return nil, policy
+		return nil, policy, nil
 	}
 	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
 	var views map[domain.ID]MatterView
 	if d.needsDatabaseSnapshot(ctx) {
 		views, err = d.clientMatterViewsFromDatabase(ctx, user.ContactID, id, days, s.clock())
 		if err != nil {
-			return nil, policy
+			return nil, nil, fmt.Errorf("read client matter snapshot: %w", err)
 		}
 	} else {
 		views = d.committedClientViews(user.ContactID, id, days, s.clock())
@@ -139,7 +143,7 @@ func (s *Service) committedClientMatterViews(ctx context.Context, p domain.Princ
 	for matterID := range views {
 		policy.client[matterID] = true
 	}
-	return views, policy
+	return views, policy, nil
 }
 
 // ListMatters returns matters the caller can see.
@@ -169,7 +173,10 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 	if err := s.gateMatterList(ctx, p); err != nil {
 		return nil, false, err
 	}
-	committed, policy := s.committedClientMatterViews(ctx, p, "")
+	committed, policy, err := s.committedClientMatterViews(ctx, p, "")
+	if err != nil {
+		return nil, false, err
+	}
 	var all []domain.Matter
 	if policy != nil {
 		for _, view := range committed {

@@ -255,6 +255,22 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		return x.staff.do("POST", "/api/v1/custom-field-values:bulk", map[string]any{"items": items})
 	}
 
+	accountant, _ := enrollUser(t, x.app, x.srv.URL, x.admin, "Casey Accountant", "module-accountant@example.test", domain.RoleAccountant)
+	denied := accountant.do("POST", "/api/v1/custom-field-values:bulk",
+		map[string]any{"items": []map[string]any{item("time_entry", one, phase, "x")}},
+		"Idempotency-Key", "unauthorized-module-batch")
+	if denied.code != http.StatusForbidden || len(mod.writes()) != 0 {
+		t.Fatalf("accountant could forward a module write: %d %s", denied.code, denied.body)
+	}
+	duplicate := item("time_entry", two, phase, "y")
+	duplicate["values"] = []map[string]any{
+		{"definition_id": phase, "key": "phase", "value": "y"},
+		{"definition_id": phase, "key": "phase", "value": "z"},
+	}
+	if r := bulk(item("time_entry", one, phase, "x"), duplicate); r.code != http.StatusUnprocessableEntity || len(mod.writes()) != 0 {
+		t.Fatalf("duplicate definitions reached the replacement: %d %s", r.code, r.body)
+	}
+
 	// A record the module does not have is not_found before any module write.
 	if r := bulk(item("matter", open, room, "1A"), item("time_entry", one, phase, "x"), item("time_entry", missing, phase, "y")); r.code != http.StatusNotFound {
 		t.Fatalf("batch with a missing time entry: %d %s", r.code, r.body)

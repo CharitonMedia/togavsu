@@ -57,6 +57,10 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if !staffRole(p) {
+		writeErr(w, domain.Forbidden("Only an admin, attorney or staff member can edit custom field values."))
+		return
+	}
 	var body struct {
 		Items []customBulkItem `json:"items"`
 	}
@@ -216,6 +220,9 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		switch it.RecordType {
 		case practice.RecordTimeEntry, practice.RecordExpense:
 			if replaced != "" {
+				if err := checkForwardedCustomValues(values); err != nil {
+					return nil, rejected(i, err)
+				}
 				forward = append(forward, i)
 				continue
 			}
@@ -278,6 +285,23 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 		return nil, err
 	}
 	return response, nil
+}
+
+// Check all forwarded values before the first PUT, including identities that
+// are needed to match the module's confirmation to the submitted fields.
+func checkForwardedCustomValues(values []practice.CustomInput) error {
+	definitions := make(map[domain.ID]bool, len(values))
+	keys := make(map[string]bool, len(values))
+	for _, field := range values {
+		if _, err := domain.ParseID(string(field.DefinitionID)); err != nil || strings.TrimSpace(field.Key) == "" {
+			return domain.Invalid("values", "Each module custom field needs a definition ID and key.")
+		}
+		if definitions[field.DefinitionID] || keys[field.Key] {
+			return domain.Invalid("values", "A module custom field can be set once per record.")
+		}
+		definitions[field.DefinitionID], keys[field.Key] = true, true
+	}
+	return nil
 }
 
 // forwardPath is the time domain's path for a forwarded item's record.
