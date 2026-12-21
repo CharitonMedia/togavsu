@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -112,7 +113,7 @@ func (m *extTimeModule) handler(t *testing.T) http.Handler {
 				return
 			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "served_by": "time-plus"})
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "served_by": "time-plus", "custom_fields": []any{}})
 	})
 }
 
@@ -120,6 +121,28 @@ func (m *extTimeModule) handler(t *testing.T) http.Handler {
 // module replaces time: every forwarded record is resolved on the module before the first
 // write, so a missing record is not_found and an unavailable replacement is
 // batch_rejected, and neither writes a module value or the batch's core matter item.
+func TestCustomModuleMustConfirmTheRequestedRecord(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   bool
+	}{
+		{http.StatusOK, `{"id":"expected","custom_fields":[]}`, true},
+		{http.StatusOK, `{"id":"another","custom_fields":[]}`, false},
+		{http.StatusOK, `{"id":"expected"}`, false},
+		{http.StatusOK, `{"id":"expected"`, false},
+		{http.StatusAccepted, `{"id":"expected","custom_fields":[]}`, false},
+		{http.StatusNoContent, "", false},
+	} {
+		rec := httptest.NewRecorder()
+		rec.WriteHeader(tc.status)
+		_, _ = rec.Body.WriteString(tc.body)
+		if got := confirmedCustomRecord(rec, "expected"); got != tc.want {
+			t.Fatalf("confirmation for %d %q = %t, want %t", tc.status, tc.body, got, tc.want)
+		}
+	}
+}
+
 func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 	x := newExt(t)
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))

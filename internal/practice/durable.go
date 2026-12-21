@@ -192,6 +192,30 @@ func (d *Durable) clientMatterAccess(ctx context.Context, contact, matter domain
 	return visible, nil
 }
 
+// committedClientViews takes the grant, matter and its parties from one
+// committed snapshot. Client responses must never reread them from live Memory.
+func (d *Durable) committedClientViews(contact, matter domain.ID, days int, now time.Time) map[domain.ID]MatterView {
+	snapshot := d.committedClient.Load()
+	snapshot.mu.Lock()
+	defer snapshot.mu.Unlock()
+	index := snapshot.children()
+	grants := index.partiesByCon[contact]
+	visible := make(map[domain.ID]MatterView)
+	for _, id := range grants {
+		party := snapshot.parties[id]
+		if party.Role != "client" || (!matter.IsZero() && party.MatterID != matter) {
+			continue
+		}
+		if _, found := visible[party.MatterID]; found {
+			continue
+		}
+		if row, ok := snapshot.matters[party.MatterID]; ok && domain.ClientAccessActive(row.Status, row.ClosedOn, days, now) {
+			visible[row.ID] = MatterView{Matter: row, Parties: pick(snapshot.parties, index.partiesByMatter[row.ID])}
+		}
+	}
+	return visible
+}
+
 // Read grants and matters in the same statement when the owning transaction
 // needs to see its own changes.
 func clientMatterAccessInTx(ctx context.Context, tx *sql.Tx, contact, matter domain.ID, days int, now time.Time) (map[domain.ID]bool, error) {

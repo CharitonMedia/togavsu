@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -96,6 +97,15 @@ func (s *Service) UpdateMatter(ctx context.Context, p domain.Principal, id domai
 
 // GetMatter returns a matter the caller can see.
 func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.ID) (MatterView, error) {
+	if views, policy := s.committedClientMatterViews(ctx, p, id); policy != nil {
+		local := *s
+		local.Policy.Matters = policy
+		if err := local.gateMatterShared(ctx, p, id, domain.ActionRead, policy.client[id]); err != nil {
+			return MatterView{}, err
+		}
+		view := views[id]
+		return s.matterViewWithParties(ctx, p, view.Matter, view.Parties)
+	}
 	if err := s.gateMatter(ctx, p, id, domain.ActionRead); err != nil {
 		return MatterView{}, err
 	}
@@ -104,6 +114,25 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 		return MatterView{}, missing(err, "matter")
 	}
 	return s.matterView(ctx, p, row)
+}
+
+func (s *Service) committedClientMatterViews(ctx context.Context, p domain.Principal, id domain.ID) (map[domain.ID]MatterView, *batchView) {
+	d, durable := s.db.(*Durable)
+	reader, own := s.Policy.Matters.(matterSource)
+	if !ClientOnly(p) || !durable || !own || reader.s != s || audit.Tx(ctx, d.db) != nil {
+		return nil, nil
+	}
+	policy := &batchView{user: p.UserID, client: make(map[domain.ID]bool)}
+	user, err := s.db.User(ctx, p.UserID)
+	if err != nil || user.ContactID.IsZero() {
+		return nil, policy
+	}
+	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
+	views := d.committedClientViews(user.ContactID, id, days, s.clock())
+	for matterID := range views {
+		policy.client[matterID] = true
+	}
+	return views, policy
 }
 
 // ListMatters returns matters the caller can see.
@@ -133,7 +162,15 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 	if err := s.gateMatterList(ctx, p); err != nil {
 		return nil, false, err
 	}
-	all := s.db.Matters()
+	committed, policy := s.committedClientMatterViews(ctx, p, "")
+	var all []domain.Matter
+	if policy != nil {
+		for _, view := range committed {
+			all = append(all, view.Matter)
+		}
+	} else {
+		all = s.db.Matters()
+	}
 	idx := make([]int, 0, len(all))
 	for i := range all {
 		row := &all[i]
@@ -148,7 +185,9 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 		sort.Slice(idx, func(i, j int) bool { return matterOrder(&all[idx[i]], &all[idx[j]]) })
 	}
 	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
-	if batch, ok := s.batchViewFor(ctx, p); ok {
+	if policy != nil {
+		visible = func(id domain.ID) bool { return s.visibleIn(ctx, policy, p, id) }
+	} else if batch, ok := s.batchViewFor(ctx, p); ok {
 		visible = func(id domain.ID) bool { return s.visibleIn(ctx, batch, p, id) }
 	}
 	skip := q.Offset
@@ -166,7 +205,12 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 		}
 		view := MatterView{Matter: row}
 		if !q.Bare {
-			if view, err = s.matterView(ctx, p, row); err != nil {
+			if policy != nil {
+				view, err = s.matterViewWithParties(ctx, p, row, committed[row.ID].Parties)
+			} else {
+				view, err = s.matterView(ctx, p, row)
+			}
+			if err != nil {
 				return nil, false, err
 			}
 		}
@@ -782,6 +826,10 @@ func (s *Service) closeWarnings(ctx context.Context, matter domain.ID) ([]Warnin
 }
 
 func (s *Service) matterView(ctx context.Context, p domain.Principal, row domain.Matter) (MatterView, error) {
+	return s.matterViewWithParties(ctx, p, row, s.db.Parties(row.ID, ""))
+}
+
+func (s *Service) matterViewWithParties(ctx context.Context, p domain.Principal, row domain.Matter, parties []domain.MatterParty) (MatterView, error) {
 	fields, err := s.shownFields(ctx, p, RecordMatter, row.ID, row.PracticeAreaID)
 	if err != nil {
 		return MatterView{}, err
@@ -790,7 +838,7 @@ func (s *Service) matterView(ctx context.Context, p domain.Principal, row domain
 		return MatterView{}, err
 	}
 	view := MatterView{
-		Matter: row, Parties: s.db.Parties(row.ID, domain.ID("")), CustomFields: fields,
+		Matter: row, Parties: parties, CustomFields: fields,
 		Markers: s.db.MatterMarkers(row.ID), Unchecked: s.unchecked(row.ID),
 	}
 	if closeRow, ok := s.db.LatestClose(row.ID); ok {

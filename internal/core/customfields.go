@@ -75,6 +75,18 @@ func (a *App) bulkCustomFields(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Replays use the same per-item authorization as a fresh batch.
+	for i, item := range body.Items {
+		scope, ok := customRecordScopes[item.RecordType]
+		if !ok {
+			writeErr(w, rejected(i, domain.Invalid("record_type", "matter, contact, time_entry, or expense")))
+			return
+		}
+		if err := a.scopes(r, scope); err != nil {
+			writeErr(w, shared(err))
+			return
+		}
+	}
 	replaced := ""
 	if a.ext != nil {
 		if replaced, err = a.ext.Modules.Replacement(r.Context(), modules.DomainTime); err != nil {
@@ -188,18 +200,11 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	var core []practice.CustomWrite
 	var forward []int
 	for i, it := range items {
-		scope, ok := customRecordScopes[it.RecordType]
-		if !ok {
-			return nil, rejected(i, domain.Invalid("record_type", "matter, contact, time_entry, or expense"))
-		}
 		if _, err := domain.ParseID(string(it.RecordID)); err != nil {
 			return nil, rejected(i, domain.Invalid("record_id", "record_id is a UUID"))
 		}
 		if it.Values == nil {
 			return nil, rejected(i, domain.Invalid("values", "values is required"))
-		}
-		if err := a.scopes(r, scope); err != nil {
-			return nil, shared(err)
 		}
 		values, err := practice.CustomInputs(it.Values)
 		if err != nil {
@@ -318,10 +323,21 @@ func (a *App) resolveForwarded(r *http.Request, module string, it customBulkItem
 	if rec.Code == http.StatusNotFound {
 		return domain.NotFound(it.RecordType)
 	}
-	if rec.Code >= http.StatusMultipleChoices {
+	if !confirmedCustomRecord(rec, it.RecordID) {
 		return domain.Invalid("record_id", "module "+module+", which replaces time, could not resolve the record: "+strings.TrimSpace(rec.Body.String()))
 	}
 	return nil
+}
+
+func confirmedCustomRecord(rec *httptest.ResponseRecorder, id domain.ID) bool {
+	if rec.Code != http.StatusOK {
+		return false
+	}
+	var record struct {
+		ID           domain.ID         `json:"id"`
+		CustomFields []json.RawMessage `json:"custom_fields"`
+	}
+	return json.Unmarshal(rec.Body.Bytes(), &record) == nil && record.ID == id && record.CustomFields != nil
 }
 
 // forwardCustom sends one time_entry or expense item to the module that replaces time.
@@ -348,6 +364,9 @@ func (a *App) forwardCustom(r *http.Request, module string, it customBulkItem, k
 	}
 	if rec.Code >= http.StatusMultipleChoices {
 		return domain.Invalid("record_id", "module "+module+", which replaces time, refused the values: "+strings.TrimSpace(rec.Body.String()))
+	}
+	if !confirmedCustomRecord(rec, it.RecordID) {
+		return errCustomModuleOutcome
 	}
 	return nil
 }

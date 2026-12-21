@@ -606,6 +606,26 @@ func TestPendingClientGrantDoesNotAuthorizeOutsideItsTransaction(t *testing.T) {
 	if err != nil || !committed[matter.ID] {
 		t.Fatalf("committed grant was not visible: %v, %v", committed, err)
 	}
+	err = audit.WithTx(ctx, pool, func(txCtx context.Context) error {
+		changedParty := party
+		changedParty.Role = "witness"
+		if err := store.UpdateParty(txCtx, changedParty); err != nil {
+			return err
+		}
+		renamed := matter
+		renamed.Name = "Pending name"
+		if err := store.UpdateMatter(txCtx, renamed); err != nil {
+			return err
+		}
+		view := store.committedClientViews(party.ContactID, matter.ID, 30, time.Now())[matter.ID]
+		if view.Matter.Name != matter.Name || len(view.Parties) != 1 || view.Parties[0].Role != "client" {
+			t.Fatalf("client view mixed pending data with the committed grant: %+v", view)
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
 }
 
 func TestCommitRecoverySkipsResolvedPendingWrite(t *testing.T) {
