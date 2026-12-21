@@ -47,6 +47,7 @@ try {
         });
         assert.ok(hit.hit && hit.aboveFooter && hit.height >= 44, JSON.stringify(hit));
         rec.tapTarget = hit;
+        await page.screenshot({path: path.join(out, "pasu-mobile-touch-viewport.png")});
         await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.tap(button)]);
       } else {
         const picker = 'select#pasu-filter-matter';
@@ -69,6 +70,7 @@ try {
       assert.deepEqual(rec.failures, []);
       rec.state = expected;
       rec.final = new URL(page.url()).pathname;
+      await page.evaluate(() => window.scrollTo({top: 0, behavior: "instant"}));
       await page.screenshot({path: path.join(out, mobile ? "pasu-mobile.png" : "pasu-desktop.png"), fullPage: true});
       reports.push(rec);
     } catch (err) {

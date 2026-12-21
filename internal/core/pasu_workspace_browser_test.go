@@ -50,7 +50,7 @@ func TestPasuWorkspaceBrowser(t *testing.T) {
 		t.Fatalf("Pasu browser evidence: %v\n%s", err, output)
 	}
 	t.Logf("Pasu visual evidence: %s", output)
-	for _, name := range []string{"pasu-desktop.png", "pasu-mobile.png", "pasu-qc.json"} {
+	for _, name := range []string{"pasu-desktop.png", "pasu-mobile.png", "pasu-mobile-touch-viewport.png", "pasu-qc.json"} {
 		if st, err := os.Stat(filepath.Join(out, name)); err != nil || st.Size() == 0 {
 			t.Fatalf("missing visual evidence %s: %v", name, err)
 		}
