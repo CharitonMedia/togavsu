@@ -1135,7 +1135,10 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "files":
 		canonical = canonicalFileFields(fields)
-		optional := map[string]string{"matter": "matters", "contact": "contacts", "folder": "folders", "current_version": "file_versions"}
+		optional := map[string]string{
+			"matter": "matters", "contact": "contacts", "folder": "folders",
+			"current_version": "file_versions", "trashed_by": "users",
+		}
 		for name, entity := range optional {
 			if presentDocumentRef(fields[name]) {
 				required[name] = entity
@@ -1167,7 +1170,7 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 			(row.entity == "doc_tender_group_members" && name == "file") ||
 			(row.entity == "file_renditions" && name == "made_by") {
 			var ref refProjection
-			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical)
+			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical && entity != "users")
 			if name == "file" {
 				row.fileRefWithheld = code == "withheld_required_reference"
 			}
@@ -1727,6 +1730,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		payment := knownDependency("payments", row.paymentID, open, held)
 		if payment == nil {
 			return false
+		}
+		if payment.paymentDestination == "operating" {
+			return true
 		}
 		if conflictingKnownIDs(entry.accountID, payment.accountID) ||
 			conflictingKnownIDs(entry.matterID, payment.matterID) || conflictingKnownIDs(entry.clientID, payment.clientID) {
@@ -2716,10 +2722,11 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 		MediaType   string          `json:"media_type"`
 		Number      *uint64         `json:"number"`
 		SavedAt     string          `json:"saved_at"`
+		SavedBy     json.RawMessage `json:"saved_by"`
 		Quarantined *bool           `json:"quarantined"`
 		Member      json.RawMessage `json:"member"`
 	}
-	fields, field, err := decodeDocumentRecord(line, &row, "id", "file", "sha256", "size", "mime", "size_bytes", "media_type", "number", "saved_at", "quarantined", "member")
+	fields, field, err := decodeDocumentRecord(line, &row, "id", "file", "sha256", "size", "mime", "size_bytes", "media_type", "number", "saved_at", "saved_by", "quarantined", "member")
 	canonical := canonicalVersionFields(fields)
 	file, deps, code, message, ok := documentRef(fields["file"], "files", canonical)
 	var zeroVersion uint64
@@ -2757,6 +2764,13 @@ func decodeFileVersion(line []byte, members map[string]*zip.File, checksums map[
 	}
 	if !ok && code == "malformed_record" {
 		return heldRow("file_versions", row.ID, code, message), nil
+	}
+	if presentDocumentRef(row.SavedBy) {
+		_, saverDeps, saverCode, _, _ := documentRef(row.SavedBy, "users", false)
+		if saverCode == "malformed_record" {
+			return heldRow("file_versions", row.ID, saverCode, "file version saver reference is invalid"), nil
+		}
+		deps = append(deps, saverDeps...)
 	}
 	memberPath, pathOK := documentPath(file.ID, row.ID)
 	if row.Member != nil {

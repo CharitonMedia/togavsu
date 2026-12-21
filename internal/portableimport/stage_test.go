@@ -571,6 +571,30 @@ func TestStageCanonicalDocumentRecords(t *testing.T) {
 			t.Fatalf("missing required current version was not reported: %+v", preview.Findings)
 		}
 	})
+	t.Run("file saver metadata with included bytes", func(t *testing.T) {
+		for _, saver := range []string{`{"entity":"users","id":"u1"}`, `{"withheld":"outside_scope"}`} {
+			withSaver := mapsClone(streams)
+			withSaver["users"] = jsonl(`{"id":"u1"}`)
+			withSaver["file_versions"] = strings.Replace(version, `"saved_at":`, `"saved_by":`+saver+`,"saved_at":`, 1)
+			preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+				streams: withSaver, extra: map[string]string{path: documentBody},
+			}))
+			if hasFinding(preview, "missing_dependency", "file_versions", "ver-1") ||
+				findRecord(t, preview, "file_versions", "ver-1").Disposition != "inserted" {
+				t.Fatalf("valid saver made the original unavailable: %+v", preview.Findings)
+			}
+		}
+	})
+	t.Run("missing trash actor", func(t *testing.T) {
+		trashed := mapsClone(streams)
+		trashed["files"] = strings.Replace(files, `"attorney_only":`, `"trashed_at":"2026-01-01T00:00:00Z","trashed_by":{"entity":"users","id":"missing"},"attorney_only":`, 1)
+		preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{
+			streams: trashed, extra: map[string]string{path: documentBody},
+		}))
+		if !hasFinding(preview, "missing_dependency", "files", "file-1") {
+			t.Fatalf("dangling trash actor was accepted: %+v", preview.Findings)
+		}
+	})
 	t.Run("excluded version with missing saver", func(t *testing.T) {
 		withSaver := mapsClone(streams)
 		withSaver["file_versions"] = strings.Replace(version, `"saved_at":`, `"saved_by":{"entity":"users","id":"missing-user"},"saved_at":`, 1)
@@ -2145,6 +2169,10 @@ func TestRefundAccountMustMatchPaymentWithWithheldLedgerEntry(t *testing.T) {
 	entry.amount = "-100"
 	if invalidRequiredRelationship(refund, nil, held) {
 		t.Fatal("matching refund amount was rejected")
+	}
+	payment.paymentDestination = "operating"
+	if !invalidRequiredRelationship(refund, nil, held) {
+		t.Fatal("operating payment refund accepted a trust ledger entry")
 	}
 }
 
