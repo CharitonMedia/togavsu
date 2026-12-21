@@ -4896,6 +4896,48 @@ def _accept_included(schema: dict) -> None:
 
 
 # Every extension target's read schema carries optional included, so include= has somewhere to put rows.
+# Pasu state and links are projections of the canonical native task service.
+_pasu_version = {"type": "integer", "minimum": 1}
+_pasu_due = {"anyOf": [{"type": "string", "format": "date"}, {"const": ""}]}
+_pasu_details = {
+    "title": {"type": "string", "minLength": 1, "maxLength": 250},
+    "description": {"type": "string", "maxLength": 16000},
+    "lane": {"type": "string", "minLength": 1, "maxLength": 80},
+    "priority": _enum(["low", "normal", "high", "urgent"]),
+    "due_on": _pasu_due,
+}
+_pasu_task = {
+    **_pasu_details, "id": _uuid(), "matter_id": _null(_uuid()), "assignee_id": _null(_uuid()),
+    "created_by": _uuid(), "created_at": _dt(), "updated_at": _dt(), "version": _pasu_version,
+    "state": _enum(["open", "done", "waived"]), "source": _enum(["manual", "stage"]),
+}
+SCHEMAS.update({
+    "PasuTask": _obj({**_pasu_task, "artifact": _ref("PasuArtifact"), "stage": _ref("PasuStage")}, list(_pasu_task)),
+    "PasuTaskDraft": _obj({
+        **_pasu_details, "matter_id": _null(_uuid()), "assignee_id": _null(_uuid()),
+    }, ["title"]),
+    "PasuTaskEdit": _obj({
+        **_pasu_details, "version": _pasu_version, "state": _enum(["open", "done", "waived"]),
+    }, ["version"]),
+    "PasuTaskVersion": _obj({"version": _pasu_version}, ["version"]),
+    "PasuTaskAssignment": _obj({"version": _pasu_version, "assignee_id": _null(_uuid())}, ["version", "assignee_id"]),
+    "PasuTaskArtifactWrite": _obj({"version": _pasu_version, "artifact": _null(_ref("PasuArtifact"))}, ["version", "artifact"]),
+    "PasuArtifact": _obj({"file_id": _uuid(), "version_id": _uuid()}, ["file_id", "version_id"]),
+    "PasuStage": _obj({"run_id": _uuid(), "stage_id": _uuid(), "checkpoint_id": _uuid()}, ["run_id", "stage_id", "checkpoint_id"]),
+    "PasuTaskComment": _obj({
+        "id": _uuid(), "task_id": _uuid(), "created_by": _uuid(), "created_at": _dt(), "body": {"type": "string"},
+    }, ["id", "task_id", "created_by", "created_at", "body"]),
+    "PasuTaskCommentWrite": _obj({"body": {"type": "string", "minLength": 1, "maxLength": 16000}}, ["body"]),
+    "PasuInboxItem": _obj({
+        "id": _uuid(), "task_id": _uuid(), "sender_id": _uuid(), "recipient_id": _uuid(),
+        "created_at": _dt(), "accepted_at": _null(_dt()), "accepted_task_version": _null(_pasu_version),
+    }, ["id", "task_id", "sender_id", "recipient_id", "created_at", "accepted_at", "accepted_task_version"]),
+    "PasuInboxSend": _obj({
+        "task_id": _uuid(), "recipient_id": _uuid(), "request_key": {"type": "string", "minLength": 1, "maxLength": 100},
+    }, ["task_id", "recipient_id", "request_key"]),
+})
+
+
 for _key, _schema_name, _scope, _reads in CORE_EXTENSION_TARGETS:
     _accept_included(SCHEMAS[_schema_name])
 
