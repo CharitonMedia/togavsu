@@ -1325,10 +1325,16 @@ func TestStageCurrencyMismatch(t *testing.T) {
 func TestStageTransferIsNotPosted(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
 		"trust_accounts": jsonl(`{"id":"trust-1","name":"IOLTA","currency":"USD"}`),
-		"trust_ledger":   jsonl(`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"transfer","effective_date":"2020-01-15"}`),
+		"trust_ledger": jsonl(
+			`{"id":"entry-1","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"transfer","effective_date":"2020-01-15"}`,
+			`{"id":"entry-2","account":{"entity":"trust_accounts","id":"trust-1"},"amount":{"minor_units":"100","currency":"USD"},"kind":"transfer","effective_date":"2020-01-15","reversal_of":{"entity":"trust_ledger","id":"missing"}}`,
+		),
 	}}))
 	if !hasFinding(preview, "unsupported_posting", "trust_ledger", "entry-1") || preview.DomainWrites != 0 {
 		t.Fatalf("findings %#v", preview.Findings)
+	}
+	if !hasFinding(preview, "missing_dependency", "trust_ledger", "entry-2") {
+		t.Fatalf("held transfer concealed a broken ledger reference: %+v", preview.Findings)
 	}
 }
 

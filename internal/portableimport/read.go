@@ -1517,12 +1517,19 @@ func decodeTrustEntry(line []byte) (*decoded, error) {
 			code, message, ok = targetCode, targetMessage, false
 		}
 	case "transfer":
+		brokenRef := false
+		if row.ReversalOf != nil {
+			_, targetDeps, targetCode, _, _ := requiredRef(*row.ReversalOf, "trust_ledger")
+			deps = append(deps, targetDeps...)
+			brokenRef = targetCode == "malformed_record"
+		}
 		body, err := accepted("trust_ledger", row.ID, proj, deps, false)
 		if err != nil || body == nil {
 			return body, err
 		}
 		body.holdCode = "unsupported_posting"
 		body.holdMessage = "transfer needs both accounts and was not staged as a ledger write"
+		body.brokenRef = brokenRef
 		return body, nil
 	default:
 		return heldRow("trust_ledger", row.ID, "malformed_record", "trust entry kind is invalid"), nil
