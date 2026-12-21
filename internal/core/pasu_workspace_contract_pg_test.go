@@ -882,6 +882,17 @@ func TestPGPasuNotificationScopesAndNativeCreateReplay(t *testing.T) {
 		"user_id": owner, "kind": domain.PasuTaskNoticeKind, "title": "Synthetic false notice",
 		"link": "/pasu?view=inbox&focus_receipt=" + receipt,
 	})
+	legacy := d.admin.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
+		"user_id": owner, "kind": "generic_notice", "title": "Synthetic legacy notice", "link": "/",
+	})
+	legacyID := str(t, legacy.json, "id")
+	// Simulate a generic historical row that predates reservation of the kind.
+	if _, err := d.app.Pool.Exec("UPDATE core.notifications SET kind=$1 WHERE id=$2", domain.PasuTaskNoticeKind, legacyID); err != nil {
+		t.Fatal(err)
+	}
+	readOnly.must(http.StatusOK, "GET", "/api/v1/notifications/"+legacyID, nil)
+	readOnly.must(http.StatusOK, "POST", "/api/v1/notifications/"+legacyID+"/read", nil)
+	readOnly.must(http.StatusNoContent, "DELETE", "/api/v1/notifications/"+legacyID, nil)
 	readOnly.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
 	check(d.admin, true, true)
 	inboxEventReader := d.token(map[string]any{"name": "Synthetic inbox event access",

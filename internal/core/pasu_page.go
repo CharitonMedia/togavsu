@@ -85,7 +85,11 @@ func wirePasuPage(ui *UI) error {
 
 func (u *UI) pasuNotice(ctx context.Context, notice pasutasks.Notice) error {
 	a := u.App
-	ctx = db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool))
+	tx := audit.Tx(ctx, a.Pool)
+	if err := db.LockSettingRead(ctx, tx, string(pasu.KanbanInbox)); err != nil {
+		return err
+	}
+	ctx = db.SettingsReadInTx(ctx, a.Pool, tx)
 	on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
 	if err != nil || !on {
 		return nil // the regular task API does not depend on the board switch

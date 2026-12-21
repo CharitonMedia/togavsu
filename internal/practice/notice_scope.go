@@ -40,6 +40,8 @@ func (d *Durable) NoticeMatterViews(ctx context.Context, p domain.Principal, loc
 		id               domain.ID
 		contact, setting sql.NullString
 	}
+	var contact sql.NullString
+	var seenContact bool
 	return func(ids []domain.ID) (map[domain.ID]domain.MatterView, error) {
 		out := make(map[domain.ID]domain.MatterView, len(ids))
 		if len(ids) == 0 {
@@ -82,6 +84,10 @@ func (d *Durable) NoticeMatterViews(ctx context.Context, p domain.Principal, loc
 		}
 		parties := make(map[domain.ID]bool)
 		for _, r := range rows {
+			if seenContact && contact != r.contact {
+				return nil, domain.Forbidden("the notification recipient's linked contact changed")
+			}
+			contact, seenContact = r.contact, true
 			if r.kind != "party" {
 				continue
 			}

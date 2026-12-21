@@ -63,7 +63,7 @@ func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.
 			out, err = s.ownNotification(ctx, who, id, true)
 			return err
 		}
-		if n.Kind == domain.PasuTaskNoticeKind {
+		if n.nativePasu {
 			if err := s.recordPasuNotificationChange(ctx, who, id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
 				return err
 			}
@@ -103,10 +103,6 @@ func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.P
 	if err != nil {
 		return nil, err
 	}
-	type changed struct {
-		id   domain.ID
-		kind string
-	}
 	at := micro(s.now())
 	idsChanged := make([]domain.ID, 0, len(visible))
 	// Only this authorized snapshot is updated. Bounded, bound-ID batches retain
@@ -114,25 +110,27 @@ func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.P
 	for group := range slices.Chunk(visible, domain.APIMaxPageSize) {
 		args := make([]any, 0, 3+len(group))
 		args = append(args, at, at, who.UserID)
+		native := make(map[domain.ID]bool, len(group))
 		for _, n := range group {
 			args = append(args, n.ID)
+			native[n.ID] = n.nativePasu
 		}
 		keys := strings.TrimSuffix(strings.Repeat("?,", len(group)), ",")
 		query := db.Rebind(`UPDATE notifications SET read_at = ?, updated_at = ?
 			WHERE user_id = ? AND read_at = 0 AND id IN (`+keys+`)
-			RETURNING id, kind`, "postgres")
-		rows, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (changed, error) {
-			var c changed
-			err := row.Scan(&c.id, &c.kind)
-			return c, err
+			RETURNING id`, "postgres")
+		rows, err := audit.QueryRows(ctx, s.q(ctx), func(row audit.RowScanner) (domain.ID, error) {
+			var id domain.ID
+			err := row.Scan(&id)
+			return id, err
 		}, query, args...)
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			idsChanged = append(idsChanged, row.id)
-			if row.kind == domain.PasuTaskNoticeKind {
-				if err := s.recordPasuNotificationChange(ctx, who, row.id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
+		for _, id := range rows {
+			idsChanged = append(idsChanged, id)
+			if native[id] {
+				if err := s.recordPasuNotificationChange(ctx, who, id, domain.PasuNoticeEventRecord, "read", domain.PasuNoticeReadEvent, "Notification read"); err != nil {
 					return nil, err
 				}
 			}

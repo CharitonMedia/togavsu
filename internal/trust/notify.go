@@ -281,7 +281,7 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 		var links []string
 		if s.PasuNoticesVisible != nil {
 			for _, n := range raw {
-				if n.Kind == domain.PasuTaskNoticeKind {
+				if n.nativePasu {
 					links = append(links, n.Link)
 				}
 			}
@@ -301,7 +301,7 @@ func (s *Service) ownNotifications(ctx context.Context, who domain.Principal, q 
 		}
 		candidates := make([]Notification, 0, len(raw))
 		for _, n := range raw {
-			if n.Kind != domain.PasuTaskNoticeKind || allowed[n.Link] {
+			if !n.nativePasu || allowed[n.Link] {
 				candidates = append(candidates, n)
 			}
 		}
@@ -441,8 +441,12 @@ func nativeFinancialNotice(kind string) bool {
 }
 
 func (s *Service) notificationRows(ctx context.Context, user domain.ID, q notificationSelection, batch int) ([]Notification, error) {
-	const selectRows = `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at
-		FROM notifications`
+	const selectRows = `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at,
+		n.kind = '` + domain.PasuTaskNoticeKind + `' AND EXISTS (
+			SELECT 1 FROM audit_log a WHERE a.entity='notification' AND a.entity_id=n.id
+				AND a.field='created' AND a.old_value='' AND a.new_value='true'
+				AND a.source='system' AND a.reason='notification.created'
+		) FROM notifications n`
 	if !q.id.IsZero() {
 		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+` WHERE id = $1 AND user_id = $2`, q.id, user)
 	}
@@ -465,7 +469,7 @@ func scanNotification(row audit.RowScanner) (Notification, error) {
 	var n Notification
 	var created, updated, read int64
 	var matter *string
-	if err := row.Scan(&n.ID, &created, &n.CreatedBy, &updated, &n.UserID, &n.Kind, &n.Title, &n.Link, &matter, &read); err != nil {
+	if err := row.Scan(&n.ID, &created, &n.CreatedBy, &updated, &n.UserID, &n.Kind, &n.Title, &n.Link, &matter, &read, &n.nativePasu); err != nil {
 		return Notification{}, err
 	}
 	n.CreatedAt, n.UpdatedAt = fromMicro(created), fromMicro(updated)
@@ -713,7 +717,7 @@ func (s *Service) DeleteNotification(ctx context.Context, who domain.Principal, 
 			}
 			return err
 		}
-		if n.Kind == domain.PasuTaskNoticeKind {
+		if n.nativePasu {
 			if s.PasuNoticeDeletionRecord == nil {
 				return errors.New("trust: missing native notice deletion classifier")
 			}
