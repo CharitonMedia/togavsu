@@ -1944,6 +1944,55 @@ func TestReversedTrustAndDirectInvoicePaymentIntegrity(t *testing.T) {
 	}
 }
 
+func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"trust_accounts":         jsonl(`{"id":"account-1","name":"IOLTA","currency":"USD"}`),
+		"trust_ledger_details":   jsonl(`{"id":"detail","trust_entry":{"entity":"trust_ledger","id":"missing"}}`),
+		"bank_statement_imports": jsonl(`{"id":"statement","account":{"entity":"trust_accounts","id":"account-1"}}`),
+		"bank_statement_lines": jsonl(
+			`{"id":"line","account":{"entity":"trust_accounts","id":"account-1"},"import":{"entity":"bank_statement_imports","id":"statement"}}`,
+			`{"id":"orphan","account":{"entity":"trust_accounts","id":"account-1"},"import":{"entity":"bank_statement_imports","id":"missing"}}`,
+		),
+		"file_quarantine_marks": jsonl(`{"id":"mark","file_version":{"entity":"file_versions","id":"missing"}}`),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "trust_ledger_details", "detail") ||
+		!hasFinding(preview, "missing_dependency", "bank_statement_lines", "orphan") ||
+		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
+		!hasFinding(preview, "missing_dependency", "file_quarantine_marks", "mark") {
+		t.Fatalf("unexpected bank, ledger and quarantine findings: %+v", preview.Findings)
+	}
+}
+
+func TestTrustPaymentsValidateKnownLinksWithPartialEvidence(t *testing.T) {
+	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
+		"contacts": jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`, `{"id":"c2","display_name":"Bea","kind":"person"}`),
+		"users":    jsonl(`{"id":"u1"}`),
+		"matters": jsonl(
+			`{"id":"m1","title":"First","client":{"entity":"contacts","id":"c1"}}`,
+			`{"id":"m2","title":"Second","client":{"entity":"contacts","id":"c2"}}`,
+		),
+		"invoices":       jsonl(`{"id":"i2","number":"1002","issued_on":"2026-01-01","currency":"USD","matter":{"entity":"matters","id":"m2"}}`),
+		"trust_accounts": jsonl(`{"id":"a1","name":"First IOLTA","currency":"USD"}`, `{"id":"a2","name":"Second IOLTA","currency":"USD"}`),
+		"trust_ledger": jsonl(
+			`{"id":"deposit","kind":"deposit","account":{"entity":"trust_accounts","id":"a1"},"matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"u1"},"effective_date":"2026-01-01","amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"reversal","kind":"reversal","reversal_of":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"account":{"entity":"trust_accounts","id":"a2"},"matter":{"entity":"matters","id":"m2"},"client":{"entity":"contacts","id":"c2"},"user":{"entity":"users","id":"u1"},"effective_date":"2026-01-02","amount":{"currency":"USD","minor_units":"-100"}}`,
+		),
+		"payments": jsonl(
+			`{"id":"missing-account","status":"completed","destination":"trust","trust_account":{"entity":"trust_accounts","id":"missing"},"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"wrong-account","status":"completed","destination":"trust","account":{"entity":"trust_accounts","id":"a2"},"matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"wrong-reversal","status":"reversed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"reversal_entry":{"entity":"trust_ledger","id":"reversal"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"partial-deposit","status":"completed","destination":"trust","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"trust_entry":{"entity":"trust_ledger","id":"deposit"},"partial":true}`,
+		),
+		"payment_allocations": jsonl(`{"id":"allocation","payment":{"entity":"payments","id":"partial-deposit"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`),
+	}}))
+	if !hasFinding(preview, "missing_dependency", "payments", "missing-account") ||
+		!hasFinding(preview, "reconciliation_mismatch", "payments", "wrong-account") ||
+		!hasFinding(preview, "invalid_dependency", "payments", "wrong-reversal") ||
+		!hasFinding(preview, "reconciliation_mismatch", "payments", "partial-deposit") {
+		t.Fatalf("unexpected trust payment findings: %+v", preview.Findings)
+	}
+}
+
 func TestAllocationReversalRequiresMatchingPaymentAndInvoice(t *testing.T) {
 	original := &decoded{paymentID: "pay-1", invoiceID: "invoice-1"}
 	held := map[string]*decoded{recordKey("payment_allocations", "original"): original}

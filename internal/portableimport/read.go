@@ -163,6 +163,18 @@ func supportedEntity(name string) bool {
 	return entityRank(name) < len(supportedOrder)
 }
 
+func inspectHeldEntity(entity string) bool {
+	switch entity {
+	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
+		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
+		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
+		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "file_quarantine_marks":
+		return true
+	default:
+		return false
+	}
+}
+
 func recordKey(entity, id string) string {
 	return entity + "\x00" + id
 }
@@ -242,11 +254,7 @@ func readArchive(ctx context.Context, archive io.ReaderAt, size int64, lim limit
 			}
 			// These records stay held, but their relationships
 			// are part of archive integrity.
-			switch entity.Entity {
-			case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-				"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
-				"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs":
-			default:
+			if !inspectHeldEntity(entity.Entity) {
 				continue
 			}
 		}
@@ -788,8 +796,14 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "contact_emails", "contact_phones", "contact_addresses", "contact_tags":
 		required["contact"] = "contacts"
-	case "trust_reconciliations":
+	case "trust_reconciliations", "bank_statement_imports":
 		required["account"] = "trust_accounts"
+	case "bank_statement_lines":
+		required["account"], required["import"] = "trust_accounts", "bank_statement_imports"
+	case "trust_ledger_details":
+		required["trust_entry"] = "trust_ledger"
+	case "file_quarantine_marks":
+		required["file_version"] = "file_versions"
 	case "matters":
 		required["client"] = "contacts"
 	case "matter_parties":
@@ -836,6 +850,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		_ = json.Unmarshal(fields["destination"], &row.paymentDestination)
 		_ = json.Unmarshal(fields["method"], &row.paymentMethod)
 		_ = json.Unmarshal(fields["trust_synced"], &trustSynced)
+		for _, name := range []string{"account", "trust_account"} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = "trust_accounts"
+			}
+		}
 		if presentDocumentRef(fields["invoice"]) ||
 			(row.paymentMethod == "internal_transfer" && (row.paymentStatus == "completed" || row.paymentStatus == "reversed")) {
 			required["invoice"] = "invoices"
@@ -1052,7 +1071,8 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		var deps []depRef
 		var code string
 		if row.entity == "files" || row.entity == "file_versions" || (row.entity == "expenses" && name == "receipt") || (row.entity == "fee_agreements" && name == "signed_file") ||
-			(row.entity == "trust_reconciliation_signoffs" && (name == "report_file" || name == "report_version")) {
+			(row.entity == "trust_reconciliation_signoffs" && (name == "report_file" || name == "report_version")) ||
+			row.entity == "file_quarantine_marks" {
 			var ref refProjection
 			ref, deps, code, _, _ = documentRef(fields[name], entity, canonical)
 			if name == "file" {
@@ -1126,6 +1146,11 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 					row.matterID = deps[0].id
 				case "contact":
 					row.clientID = deps[0].id
+				case "account", "trust_account":
+					if conflictingKnownIDs(row.accountID, deps[0].id) {
+						valid = false
+					}
+					row.accountID = deps[0].id
 				}
 			}
 		}
@@ -1449,7 +1474,10 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 	if row.entity == "payments" && row.paymentStatus == "reversed" && row.reversalEntryID != "" {
 		reversal := knownDependency("trust_ledger", row.reversalEntryID, open, held)
 		return reversal != nil && (!reversal.trustReversal || row.reversalEntryID == row.trustEntryID ||
-			conflictingKnownIDs(reversal.trustReversalOf, row.trustEntryID))
+			conflictingKnownIDs(reversal.trustReversalOf, row.trustEntryID) ||
+			conflictingKnownIDs(reversal.accountID, row.accountID) ||
+			conflictingKnownIDs(reversal.matterID, row.matterID) ||
+			conflictingKnownIDs(reversal.clientID, row.clientID))
 	}
 	if row.entity == "payment_allocations" {
 		for _, dep := range row.deps {
@@ -1606,6 +1634,47 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 	noteAllocations(ctx, openAllocs)
 	noteAllocations(ctx, heldAllocs)
 	crossMatter := spansMatters(row, open, held, openAllocs, heldAllocs)
+	var entry *decoded
+	if row.trustEntryID != "" {
+		key := recordKey("trust_ledger", row.trustEntryID)
+		entry = open[key]
+		if entry == nil {
+			entry = held[key]
+		}
+		posted := row.paymentStatus == "completed" || row.paymentStatus == "reversed"
+		if entry != nil && row.paymentMethod == "internal_transfer" && posted {
+			if entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating" {
+				return "reconciliation_mismatch", "internal transfer does not reference a trust transfer"
+			}
+			if conflictingKnownIDs(entry.currency, row.currency) ||
+				(entry.amount != "" && row.amount != "" && !oppositeMinorUnits(entry.amount, row.amount)) {
+				return "reconciliation_mismatch", "trust transfer does not match the payment"
+			}
+		}
+		if entry != nil && posted && row.paymentDestination == "trust" &&
+			entry.trustKind != "" && entry.trustKind != "deposit" {
+			return "reconciliation_mismatch", "trust receipt does not reference a deposit"
+		}
+		if entry != nil && (conflictingKnownIDs(entry.accountID, row.accountID) ||
+			conflictingKnownIDs(entry.matterID, row.matterID) || conflictingKnownIDs(entry.clientID, row.clientID)) {
+			return "reconciliation_mismatch", "trust entry ownership does not match the payment"
+		}
+	}
+	if entry != nil && entry.trustKind == "deposit" &&
+		(conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount)) {
+		return "reconciliation_mismatch", "trust deposit does not match the payment"
+	}
+	if row.paymentDestination == "trust" && (row.invoiceID != "" || row.invoiceWithheld ||
+		len(openAllocs) != 0 || len(heldAllocs) != 0) {
+		return "reconciliation_mismatch", "trust deposits do not pay invoices directly"
+	}
+	if row.paymentDestination == "operating" && row.invoiceID != "" {
+		invoice := knownDependency("invoices", row.invoiceID, open, held)
+		if invoice != nil && (conflictingKnownIDs(invoice.currency, row.currency) ||
+			conflictingKnownIDs(invoice.matterID, row.matterID)) {
+			return "reconciliation_mismatch", "direct invoice payment does not match the invoice"
+		}
+	}
 	if row.partial && crossMatter {
 		return "unsupported_posting", "payment allocations span more than one matter"
 	}
@@ -1635,46 +1704,6 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 			}
 		default:
 			return "reconciliation_mismatch", "a payment allocation is not ready"
-		}
-	}
-	var entry *decoded
-	if row.trustEntryID != "" {
-		key := recordKey("trust_ledger", row.trustEntryID)
-		entry = open[key]
-		if entry == nil {
-			entry = held[key]
-		}
-		posted := row.paymentStatus == "completed" || row.paymentStatus == "reversed"
-		if entry != nil && row.paymentMethod == "internal_transfer" && posted {
-			if entry.trustKind != "" && entry.trustKind != "transfer" && entry.trustKind != "transfer_to_operating" {
-				return "reconciliation_mismatch", "internal transfer does not reference a trust transfer"
-			}
-			if conflictingKnownIDs(entry.currency, row.currency) ||
-				(entry.amount != "" && row.amount != "" && !oppositeMinorUnits(entry.amount, row.amount)) {
-				return "reconciliation_mismatch", "trust transfer does not match the payment"
-			}
-		}
-		if entry != nil && posted && row.paymentDestination == "trust" &&
-			entry.trustKind != "" && entry.trustKind != "deposit" {
-			return "reconciliation_mismatch", "trust receipt does not reference a deposit"
-		}
-		if entry != nil && (conflictingKnownIDs(entry.matterID, row.matterID) || conflictingKnownIDs(entry.clientID, row.clientID)) {
-			return "reconciliation_mismatch", "trust entry ownership does not match the payment"
-		}
-	}
-	if entry != nil && entry.trustKind == "deposit" &&
-		(conflictingKnownIDs(entry.currency, row.currency) || conflictingKnownIDs(entry.amount, row.amount)) {
-		return "reconciliation_mismatch", "trust deposit does not match the payment"
-	}
-	if row.paymentDestination == "trust" && (row.invoiceID != "" || row.invoiceWithheld ||
-		len(openAllocs) != 0 || len(heldAllocs) != 0) {
-		return "reconciliation_mismatch", "trust deposits do not pay invoices directly"
-	}
-	if row.paymentDestination == "operating" && row.invoiceID != "" {
-		invoice := knownDependency("invoices", row.invoiceID, open, held)
-		if invoice != nil && (conflictingKnownIDs(invoice.currency, row.currency) ||
-			conflictingKnownIDs(invoice.matterID, row.matterID)) {
-			return "reconciliation_mismatch", "direct invoice payment does not match the invoice"
 		}
 	}
 	if len(openAllocs) == 0 && len(heldAllocs) == 0 {
@@ -1815,9 +1844,10 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 		return decodeFile(line)
 	case "file_versions":
 		return decodeFileVersion(line, members, checksums)
-	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "deadlines", "note_tags", "fee_agreements",
-		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
-		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs":
+	default:
+		if !inspectHeldEntity(entity) {
+			return nil, fmt.Errorf("unsupported entity %q reached the decoder", entity)
+		}
 		fields, err := portabledata.ReadJSONObject(line, "staged record")
 		if err != nil {
 			return nil, err
@@ -1827,8 +1857,6 @@ func decodeRecord(entity string, line []byte, members map[string]*zip.File, chec
 			return nil, errors.New("record ID is invalid")
 		}
 		return heldRow(entity, id, "unsupported_entity", "core entity is not staged"), nil
-	default:
-		return nil, fmt.Errorf("unsupported entity %q reached the decoder", entity)
 	}
 }
 
