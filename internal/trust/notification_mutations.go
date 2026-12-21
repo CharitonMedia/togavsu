@@ -77,18 +77,18 @@ func (s *Service) MarkRead(ctx context.Context, who domain.Principal, id domain.
 // MarkAllRead acknowledges only the caller's currently visible notifications.
 // Each actual Pasu transition is audited and appended once in the same write.
 func (s *Service) MarkAllRead(ctx context.Context, who domain.Principal) (int, error) {
-	ids, err := s.markAllReadIDs(ctx, who)
+	ids, err := s.markAllReadIDs(ctx, who, false)
 	return len(ids), err
 }
 
 // markAllReadIDs describes just the rows changed by the operation so that a
 // transport's internal replay receipt can be carried back with those rows.
-func (s *Service) markAllReadIDs(ctx context.Context, who domain.Principal) (ids []domain.ID, err error) {
+func (s *Service) markAllReadIDs(ctx context.Context, who domain.Principal, keyed bool) (ids []domain.ID, err error) {
 	if who.UserID.IsZero() {
 		return nil, domain.Unauthenticated("sign in is required")
 	}
 	_, err = s.tx(ctx, func(ctx context.Context) error {
-		ids, err = s.markVisibleNotificationsRead(ctx, who)
+		ids, err = s.markVisibleNotificationsRead(ctx, who, keyed)
 		return err
 	})
 	if err != nil {
@@ -97,11 +97,19 @@ func (s *Service) markAllReadIDs(ctx context.Context, who domain.Principal) (ids
 	return ids, nil
 }
 
-func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.Principal) ([]domain.ID, error) {
+func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.Principal, keyed bool) ([]domain.ID, error) {
 	unread := false
-	visible, err := s.ownNotifications(ctx, who, notificationSelection{read: &unread, lockSource: true})
+	q := notificationSelection{read: &unread, lockSource: true}
+	if keyed {
+		probe := domain.APIMaxPageSize + 1
+		q.limit = &probe
+	}
+	visible, err := s.ownNotifications(ctx, who, q)
 	if err != nil {
 		return nil, err
+	}
+	if keyed && len(visible) > domain.APIMaxPageSize {
+		return nil, domain.Invalid("Idempotency-Key", "Too many unread notifications for one keyed acknowledgement. Use an unkeyed mark-all or acknowledge notifications individually.")
 	}
 	at := micro(s.now())
 	idsChanged := make([]domain.ID, 0, len(visible))

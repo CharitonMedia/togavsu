@@ -633,7 +633,7 @@ func (h *Handler) readAll(w http.ResponseWriter, r *http.Request, p domain.Princ
 			return
 		}
 		err = h.ReadAllIdem(r.Context(), p, key, func(ctx context.Context) ([]domain.ID, error) {
-			return h.Svc.markAllReadIDs(ctx, p)
+			return h.Svc.markAllReadIDs(ctx, p, true)
 		})
 	} else {
 		_, err = h.Svc.MarkAllRead(r.Context(), p)

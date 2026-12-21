@@ -1190,7 +1190,7 @@ func TestPGPasuNotificationVisibleCursorSkipsHiddenBatches(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	// These are historical rows for the reader, but their task is no longer
 	// assigned to that reader. Seed enough raw rows to cross a keyset batch.
-	for range domain.APIPageSizeDefault + 5 {
+	for index := range domain.APIPageSizeDefault + 5 {
 		id, err := domain.NewID()
 		if err != nil {
 			t.Fatal(err)
@@ -1204,7 +1204,12 @@ func TestPGPasuNotificationVisibleCursorSkipsHiddenBatches(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return d.app.Trust.RecordPasuNotificationCreated(ctx, id)
+			if index != 0 {
+				return d.app.Trust.RecordPasuNotificationCreated(ctx, id)
+			}
+			// One restored row is missing optional history and must still
+			// pass native visibility checks rather than become generic.
+			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -1222,4 +1227,42 @@ func TestPGPasuNotificationVisibleCursorSkipsHiddenBatches(t *testing.T) {
 		t.Fatal("visible cursor failed to find the older authorized notice")
 	}
 	d.staff.must(http.StatusNotFound, "GET", "/api/v1/notifications/"+str(t, secondRows[0], "id"), nil)
+}
+
+func TestPGPasuKeyedNoticeAcknowledgementIsBoundedBeforeWrite(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	ctx := context.Background()
+	const title = "Synthetic keyed receipt bound"
+	if err := audit.WithTx(ctx, d.app.Pool, func(ctx context.Context) error {
+		for range domain.APIMaxPageSize + 1 {
+			id, err := domain.NewID()
+			if err != nil {
+				return err
+			}
+			_, err = audit.Conn(ctx, d.app.Pool).ExecContext(ctx, `INSERT INTO core.notifications
+				(id,created_at,updated_at,created_by,user_id,kind,title,link,read_at)
+				VALUES ($1,$2,$2,$3,$4,'generic_notice',$5,'/',0)`,
+				id, domain.UnixMicroUTC(d.app.now()), domain.SystemUserID, d.attyID, title)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.atty.do("POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", "synthetic-keyed-bound"); got.code != http.StatusBadRequest {
+		t.Fatalf("over-limit keyed request: %d %s", got.code, got.body)
+	}
+	assertUnread := func(want int) {
+		t.Helper()
+		var got int
+		if err := d.app.Pool.QueryRow(`SELECT count(*) FROM core.notifications
+			WHERE user_id=$1 AND title=$2 AND read_at=0`, d.attyID, title).Scan(&got); err != nil || got != want {
+			t.Fatalf("unread count %d, want %d: %v", got, want, err)
+		}
+	}
+	assertUnread(domain.APIMaxPageSize + 1)
+	d.atty.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
+	assertUnread(0)
 }

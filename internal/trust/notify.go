@@ -442,10 +442,10 @@ func nativeFinancialNotice(kind string) bool {
 
 func (s *Service) notificationRows(ctx context.Context, user domain.ID, q notificationSelection, batch int) ([]Notification, error) {
 	const selectRows = `SELECT id, created_at, created_by, updated_at, user_id, kind, title, link, matter_id, read_at,
-		n.kind = '` + domain.PasuTaskNoticeKind + `' AND EXISTS (
+		n.kind = '` + domain.PasuTaskNoticeKind + `' AND NOT EXISTS (
 			SELECT 1 FROM audit_log a WHERE a.entity='notification' AND a.entity_id=n.id
-				AND a.field='created' AND a.old_value='' AND a.new_value='true'
-				AND a.source='system' AND a.reason='notification.created'
+				AND a.field='title' AND a.old_value='' AND a.new_value<>''
+				AND a.reason='notification.created'
 		) FROM notifications n`
 	if !q.id.IsZero() {
 		return audit.QueryRows(ctx, s.q(ctx), scanNotification, selectRows+` WHERE id = $1 AND user_id = $2`, q.id, user)
