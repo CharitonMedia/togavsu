@@ -28,13 +28,6 @@ type PasuTransport struct {
 
 const pasuMaxWireReply = 1 << 20
 
-var pasuTailnet = netip.MustParsePrefix("100.64.0.0/10")
-
-func pasuLocalIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return ip.IsValid() && (ip.IsLoopback() || ip.IsPrivate() || pasuTailnet.Contains(ip))
-}
-
 func pasuProvider(c inference.Connection) (string, error) {
 	switch c.Provider {
 	case inference.OpenAI:
@@ -80,7 +73,7 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, key s
 	case local:
 		// Local HTTP is only an explicit pinned IP with the standard API base;
 		// a plain remote network address never receives an API key.
-		if parseErr != nil || addr.Zone() != "" || !pasuLocalIP(addr) || strings.TrimSuffix(u.Path, "/") != "/v1" ||
+		if parseErr != nil || addr.Zone() != "" || !inference.LocalIP(addr) || strings.TrimSuffix(u.Path, "/") != "/v1" ||
 			u.Scheme != "https" && u.Scheme != "http" || u.Scheme == "http" && key != "" && !addr.IsLoopback() {
 			return "", nil, inference.ErrDenied
 		}

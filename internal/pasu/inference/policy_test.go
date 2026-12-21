@@ -57,6 +57,7 @@ func TestRouteEvidenceIsExactAndCurrent(t *testing.T) {
 		{"local approval isn't a zero-retention claim", func(r *Registry, _, _ Key, _ time.Time) {
 			r.Connections[0].Provider = Local
 			r.Connections[0].Mode = "local"
+			r.Connections[0].BaseURL = "https://127.0.0.1/v1"
 			r.Approvals[0].Evidence.Conditions = Conditions{PrivateProcessing: true, Training: "unknown", Retention: "unknown"}
 		}, Private},
 	} {

@@ -4,12 +4,15 @@ package inference
 
 import (
 	"errors"
+	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 )
 
 type Provider string
@@ -159,17 +162,31 @@ func knownOperation(op Operation) bool {
 	return op == Chat || op == BotStage
 }
 
+var privateTailnet = netip.MustParsePrefix("100.64.0.0/10")
+
+// LocalIP checks a numeric private endpoint address. Link-local and metadata
+// ranges are never valid even if an administrator entered them.
+func LocalIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsValid() && (ip.IsLoopback() || ip.IsPrivate() || privateTailnet.Contains(ip))
+}
+
 func (c Connection) valid() bool {
 	if !opaque(c.ID) || len(c.ID) > 96 || c.Revision == 0 || !opaque(c.EndpointID) || !opaque(c.AccountID) {
 		return false
 	}
 	u, err := url.Parse(c.BaseURL)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
 		return false
 	}
+	ip, addrErr := netip.ParseAddr(u.Hostname())
 	if c.Provider == Local {
-		return c.Mode == "local" && (u.Scheme == "http" || u.Scheme == "https") &&
+		return c.Mode == "local" && addrErr == nil && ip.Zone() == "" && LocalIP(ip) && strings.TrimSuffix(u.Path, "/") == "/v1" &&
+			(u.Scheme == "https" || u.Scheme == "http" && (c.CredentialRef == "" || ip.IsLoopback())) &&
 			(c.CredentialRef == "" || opaque(c.CredentialRef))
+	}
+	if addrErr == nil && (ip.Zone() != "" || !netpolicy.PublicIP(net.IP(ip.AsSlice()))) {
+		return false
 	}
 	if c.Mode != "api_key" || u.Scheme != "https" || c.Enabled && !opaque(c.CredentialRef) || !c.Enabled && c.CredentialRef != "" {
 		return false
