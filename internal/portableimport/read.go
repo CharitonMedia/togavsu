@@ -170,7 +170,7 @@ func supportedEntity(name string) bool {
 
 func inspectHeldEntity(entity string) bool {
 	switch entity {
-	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "user_profiles", "practice_areas", "deadlines", "note_tags", "fee_agreements",
+	case "file_links", "file_renditions", "expenses", "payment_refunds", "users", "user_profiles", "practice_areas", "counties", "referral_sources", "deadlines", "note_tags", "fee_agreements",
 		"calendar_events", "calendar_event_attendees", "trust_replenishment_requests", "trust_flags", "trust_flat_fee_applications", "timers", "conflict_records", "conflict_reviews",
 		"contact_emails", "contact_phones", "contact_addresses", "contact_tags", "trust_reconciliations", "payment_plans", "payment_plan_invoices", "payment_plan_occurrences", "trust_flag_parts", "trust_reconciliation_signoffs",
 		"trust_ledger_details", "bank_statement_imports", "bank_statement_lines", "trust_matches", "file_quarantine_marks", "trust_evergreen", "bank_csv_mappings", "doc_tender_results", "doc_tender_exceptions", "doc_tender_units", "doc_tender_groups", "doc_tender_group_members":
@@ -821,17 +821,22 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		required["account"] = "trust_accounts"
 		var action string
 		_ = json.Unmarshal(fields["action"], &action)
+		var haveMember, multipleMembers bool
 		for name, entity := range map[string]string{
 			"ledger": "trust_ledger", "trust_entry": "trust_ledger",
 			"bank_line": "bank_statement_lines", "bank_statement_line": "bank_statement_lines",
 		} {
 			if presentDocumentRef(fields[name]) {
 				required[name] = entity
+				multipleMembers = haveMember
+				haveMember = true
 			}
 		}
-		if action == "match" {
-			valid = required["ledger"] != "" || required["trust_entry"] != "" ||
-				required["bank_line"] != "" || required["bank_statement_line"] != ""
+		switch action {
+		case "match":
+			valid = haveMember && !multipleMembers
+		case "unmatch":
+			valid = !haveMember
 		}
 	case "trust_ledger_details":
 		required["trust_entry"] = "trust_ledger"
@@ -850,10 +855,18 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 		}
 	case "trust_evergreen":
 		required["matter"] = "matters"
+	case "referral_sources":
+		if presentDocumentRef(fields["contact"]) {
+			required["contact"] = "contacts"
+		}
 	case "matters":
 		required["client"] = "contacts"
-		if presentDocumentRef(fields["practice_area"]) {
-			required["practice_area"] = "practice_areas"
+		for name, entity := range map[string]string{
+			"practice_area": "practice_areas", "county": "counties", "referral_source": "referral_sources",
+		} {
+			if presentDocumentRef(fields[name]) {
+				required[name] = entity
+			}
 		}
 		for _, name := range []string{"responsible_attorney", "assigned_staff"} {
 			if presentDocumentRef(fields[name]) {
@@ -1892,7 +1905,8 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		len(openAllocs) != 0 || len(heldAllocs) != 0) {
 		return "reconciliation_mismatch", "trust deposits do not pay invoices directly"
 	}
-	if row.paymentDestination == "operating" && row.invoiceID != "" {
+	directInvoiceDestination := row.paymentDestination == "" || row.paymentDestination == "operating"
+	if directInvoiceDestination && row.invoiceID != "" {
 		invoice := knownDependency("invoices", row.invoiceID, open, held)
 		if invoice != nil && (conflictingKnownIDs(invoice.currency, row.currency) ||
 			conflictingKnownIDs(invoice.matterID, row.matterID)) {
@@ -1931,9 +1945,9 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 		switch allocation.holdCode {
 		case "unsupported_posting":
 			allocationHold = allocation.holdCode
-		case "dependency_held":
+		case "dependency_held", "unsupported_field":
 			if allocationHold != "unsupported_posting" {
-				allocationHold = allocation.holdCode
+				allocationHold = "dependency_held"
 			}
 		case "withheld_required_reference":
 			if allocationHold == "" {
@@ -1952,10 +1966,10 @@ func paymentReason(ctx context.Context, row *decoded, open, held map[string]*dec
 				return "withheld_required_reference", "payment trust entry is withheld"
 			}
 		}
-		if row.paymentDestination == "operating" && row.invoiceWithheld {
+		if directInvoiceDestination && row.invoiceWithheld {
 			return "withheld_required_reference", "direct invoice reference is withheld"
 		}
-		if row.paymentDestination == "operating" && row.invoiceID != "" {
+		if directInvoiceDestination && row.invoiceID != "" {
 			return "", ""
 		}
 		if row.paymentDestination == "operating" && row.invoiceID == "" && row.trustEntryID == "" &&

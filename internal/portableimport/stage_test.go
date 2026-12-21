@@ -2014,6 +2014,8 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		"trust_matches": jsonl(
 			`{"id":"missing-ledger","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"ledger":{"entity":"trust_ledger","id":"missing"}}`,
 			`{"id":"missing-line","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"missing"}}`,
+			`{"id":"two-members","action":"match","account":{"entity":"trust_accounts","id":"account-1"},"ledger":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
+			`{"id":"unmatch-member","action":"unmatch","account":{"entity":"trust_accounts","id":"account-1"},"bank_line":{"entity":"bank_statement_lines","id":"line"}}`,
 		),
 		"trust_evergreen":       jsonl(`{"id":"evergreen","matter":{"entity":"matters","id":"missing"}}`),
 		"bank_csv_mappings":     jsonl(`{"id":"mapping","account":{"entity":"trust_accounts","id":"missing"}}`),
@@ -2024,6 +2026,8 @@ func TestHeldBankLedgerAndQuarantineReferences(t *testing.T) {
 		!hasFinding(preview, "invalid_dependency", "bank_statement_lines", "other-account") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "missing-ledger") ||
 		!hasFinding(preview, "missing_dependency", "trust_matches", "missing-line") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "two-members") ||
+		!hasFinding(preview, "missing_dependency", "trust_matches", "unmatch-member") ||
 		hasFinding(preview, "missing_dependency", "bank_statement_lines", "line") ||
 		!hasFinding(preview, "missing_dependency", "trust_evergreen", "evergreen") ||
 		!hasFinding(preview, "missing_dependency", "bank_csv_mappings", "mapping") ||
@@ -2146,18 +2150,25 @@ func TestRefundAccountMustMatchPaymentWithWithheldLedgerEntry(t *testing.T) {
 
 func TestStageChecksStaffAndPracticeAreaReferencesOnHeldMatters(t *testing.T) {
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: map[string]string{
-		"contacts":       jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
-		"user_profiles":  jsonl(`{"id":"profile","user":{"entity":"users","id":"missing"}}`),
-		"practice_areas": jsonl(`{"id":"area","name":"Probate"}`),
+		"contacts":         jsonl(`{"id":"c1","display_name":"Ada","kind":"person"}`),
+		"user_profiles":    jsonl(`{"id":"profile","user":{"entity":"users","id":"missing"}}`),
+		"practice_areas":   jsonl(`{"id":"area","name":"Probate"}`),
+		"counties":         jsonl(`{"id":"county","name":"Synthetic County"}`),
+		"referral_sources": jsonl(`{"id":"referral","contact":{"entity":"contacts","id":"missing"}}`),
 		"matters": jsonl(`{"id":"matter","title":"Matter","client":{"entity":"contacts","id":"c1"},"responsible_attorney":{"entity":"users","id":"missing"}}`,
 			`{"id":"assigned","title":"Assigned matter","client":{"entity":"contacts","id":"c1"},"assigned_staff":{"entity":"users","id":"missing"}}`,
 			`{"id":"missing-area","title":"Matter","client":{"entity":"contacts","id":"c1"},"practice_area":{"entity":"practice_areas","id":"missing"}}`,
-			`{"id":"known-area","title":"Matter","client":{"entity":"contacts","id":"c1"},"practice_area":{"entity":"practice_areas","id":"area"}}`),
+			`{"id":"known-area","title":"Matter","client":{"entity":"contacts","id":"c1"},"practice_area":{"entity":"practice_areas","id":"area"}}`,
+			`{"id":"missing-county","title":"Matter","client":{"entity":"contacts","id":"c1"},"county":{"entity":"counties","id":"missing"}}`,
+			`{"id":"known-county","title":"Matter","client":{"entity":"contacts","id":"c1"},"county":{"entity":"counties","id":"county"},"referral_source":{"entity":"referral_sources","id":"referral"}}`),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "user_profiles", "profile") ||
 		!hasFinding(preview, "missing_dependency", "matters", "matter") ||
 		!hasFinding(preview, "missing_dependency", "matters", "assigned") ||
 		!hasFinding(preview, "missing_dependency", "matters", "missing-area") ||
+		!hasFinding(preview, "missing_dependency", "matters", "missing-county") ||
+		!hasFinding(preview, "missing_dependency", "referral_sources", "referral") ||
+		hasFinding(preview, "missing_dependency", "matters", "known-county") ||
 		hasFinding(preview, "missing_dependency", "matters", "known-area") {
 		t.Fatalf("unexpected staff or practice-area findings: %+v", preview.Findings)
 	}
@@ -2174,15 +2185,21 @@ func TestStageReconcilesOriginalAllocationsForReversedPayment(t *testing.T) {
 		"payments": jsonl(
 			`{"id":"reversed","status":"reversed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"wrong-invoice","status":"completed","destination":"operating","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"unspecified-destination","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"partial-withheld","matter":{"entity":"matters","id":"m1"},"contact":{"entity":"contacts","id":"c1"},"partial":true}`,
 		),
 		"payment_allocations": jsonl(
 			`{"id":"original","payment":{"entity":"payments","id":"reversed"},"invoice":{"entity":"invoices","id":"i1"},"amount":{"currency":"USD","minor_units":"100"}}`,
 			`{"id":"undo","payment":{"entity":"payments","id":"reversed"},"invoice":{"entity":"invoices","id":"i1"},"reversal_of":{"entity":"payment_allocations","id":"original"},"amount":{"currency":"USD","minor_units":"-100"}}`,
 			`{"id":"wrong-allocation","payment":{"entity":"payments","id":"wrong-invoice"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"wrong-without-destination","payment":{"entity":"payments","id":"unspecified-destination"},"invoice":{"entity":"invoices","id":"i2"},"amount":{"currency":"USD","minor_units":"100"}}`,
+			`{"id":"withheld-allocation","payment":{"entity":"payments","id":"partial-withheld"},"invoice":{"entity":"invoices","withheld":true,"reason":"outside_scope"},"amount":{"currency":"USD","minor_units":"100"},"effective_date":"2026-01-01"}`,
 		),
 	}
 	preview := mustStage(t, NewStore(), buildArchive(t, archiveOptions{streams: streams}))
 	if hasFinding(preview, "reconciliation_mismatch", "payments", "reversed") ||
+		!hasFinding(preview, "reconciliation_mismatch", "payments", "unspecified-destination") ||
+		hasFinding(preview, "reconciliation_mismatch", "payments", "partial-withheld") ||
 		!hasFinding(preview, "reconciliation_mismatch", "payments", "wrong-invoice") {
 		t.Fatalf("unexpected allocation findings: %+v", preview.Findings)
 	}
