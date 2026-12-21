@@ -85426,13 +85426,45 @@
                           "fell_back"
                         ]
                       }
+                    },
+                    "availability_checks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          },
+                          "checked_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "connection_id",
+                          "revision",
+                          "ready",
+                          "checked_at"
+                        ]
+                      }
                     }
                   },
                   "required": [
                     "revision",
                     "connections",
                     "approvals",
-                    "markers"
+                    "markers",
+                    "availability_checks"
                   ]
                 }
               }
@@ -85887,13 +85919,45 @@
                           "fell_back"
                         ]
                       }
+                    },
+                    "availability_checks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          },
+                          "checked_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "connection_id",
+                          "revision",
+                          "ready",
+                          "checked_at"
+                        ]
+                      }
                     }
                   },
                   "required": [
                     "revision",
                     "connections",
                     "approvals",
-                    "markers"
+                    "markers",
+                    "availability_checks"
                   ]
                 }
               }

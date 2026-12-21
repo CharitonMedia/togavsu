@@ -93,7 +93,14 @@
       ? "3. Enter the address reachable from the Pasu server. Add a key only if the endpoint requires one."
       : fixed ? "3. Enter the API key for this provider." : "3. Enter the HTTPS endpoint and its API key.";
   }
-  edit.elements.provider.addEventListener("change", providerForm);
+  function clearPendingKey() { edit.elements.key.value = ""; }
+  edit.elements.provider.addEventListener("change", function () {
+    clearPendingKey();
+    providerForm();
+  });
+  ["base_url", "account_id", "endpoint_id", "id"].forEach(function (name) {
+    edit.elements[name].addEventListener("input", clearPendingKey);
+  });
   edit.elements.enabled.addEventListener("change", providerForm);
 
   function resetConnectionForm() {
@@ -206,12 +213,17 @@
       var row = rows.insertRow();
       appendCell(row, c.id);
       appendCell(row, c.provider + " · " + c.account_id);
-      appendCell(row, c.enabled ? "Enabled" : "Disconnected");
+      var last = (config.availability_checks || []).find(function (check) {
+        return check.connection_id === c.id && check.revision === c.revision;
+      });
+      var status = appendCell(row, !c.enabled ? "Disconnected" : !last ? "Saved · Check models" :
+        (last.ready ? "Ready · " : "Check failed · ") + new Date(last.checked_at).toLocaleString());
       var controls = appendCell(row, "");
       button(controls, "Edit", function () { choose(c); });
       if (!c.enabled) return;
       button(controls, "Check models", async function () {
         var result = await api("POST", "/check", {connection_id: c.id, revision: c.revision});
+        status.textContent = (result.ok ? "Ready · " : "Check failed · ") + new Date(result.checked_at).toLocaleString();
         selectRoute(c.id);
         catalog.replaceChildren();
         result.models.forEach(function (m) {
@@ -297,6 +309,9 @@
       var a = {route: k, revision: old ? old.revision + 1 : 1, approved: true,
         allow_general: d.has("allow_general"), allow_protected: d.has("allow_protected")};
       var reference = d.get("reference_id").trim();
+      var hasTerms = d.get("expires_at") || d.has("private_processing") || d.has("exclusion") ||
+        d.get("training") !== "unknown" || d.get("retention") !== "unknown" || d.get("retention_days");
+      if (!reference && hasTerms) throw new Error("Enter the contract record reference to save those terms.");
       if (!reference && old && old.evidence && !window.confirm("Remove the contract record for " + k.model + "?")) return;
       if (reference) {
         var expires = new Date(d.get("expires_at"));

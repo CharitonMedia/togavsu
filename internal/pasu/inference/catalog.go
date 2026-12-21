@@ -2,7 +2,9 @@ package inference
 
 import (
 	"context"
+	"errors"
 	"sync"
+	"time"
 )
 
 type ModelAvailability string
@@ -24,7 +26,15 @@ type catalogFlight struct {
 	err  error
 }
 
+type CatalogCheck struct {
+	ConnectionID string    `json:"connection_id"`
+	Revision     uint64    `json:"revision"`
+	CheckedAt    time.Time `json:"checked_at"`
+	Ready        bool      `json:"ready"`
+}
+
 type catalogSnapshot struct {
+	check    CatalogCheck
 	revision uint64
 	models   map[string]bool
 	complete bool
@@ -36,6 +46,13 @@ type Catalog struct {
 	mu       sync.Mutex
 	byID     map[string]catalogSnapshot
 	inFlight map[catalogIdentity]*catalogFlight
+}
+
+func (c *Catalog) LastCheck(id string, revision uint64) (CatalogCheck, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	item := c.byID[id]
+	return item.check, item.revision == revision && !item.check.CheckedAt.IsZero()
 }
 
 func (c *Catalog) Availability(key Key) ModelAvailability {
@@ -56,7 +73,7 @@ func (c *Catalog) Availability(key Key) ModelAvailability {
 
 // Refresh only publishes successful metadata. Duplicate refreshes for the same
 // revision share the one provider request; no mutex is held across I/O.
-func (c *Catalog) Refresh(ctx context.Context, id string, revision uint64, fetch func() ([]string, bool, error)) ([]string, error) {
+func (c *Catalog) Refresh(ctx context.Context, id string, revision uint64, now func() time.Time, fetch func() ([]string, bool, error)) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -84,7 +101,18 @@ func (c *Catalog) Refresh(ctx context.Context, id string, revision uint64, fetch
 	defer c.mu.Unlock()
 	flight.ids, flight.err = ids, err
 	delete(c.inFlight, key)
-	if old := c.byID[id]; err == nil && old.revision <= revision {
+	old := c.byID[id]
+	if old.revision <= revision && (err == nil || errors.Is(err, ErrProvider)) {
+		if c.byID == nil {
+			c.byID = make(map[string]catalogSnapshot)
+		}
+		if old.revision != revision {
+			old = catalogSnapshot{revision: revision}
+		}
+		old.check = CatalogCheck{ConnectionID: id, Revision: revision, CheckedAt: now().UTC(), Ready: err == nil}
+		c.byID[id] = old
+	}
+	if err == nil && old.revision == revision {
 		models := make(map[string]bool, len(ids))
 		if !complete && old.revision == revision {
 			for model := range old.models {
@@ -94,10 +122,9 @@ func (c *Catalog) Refresh(ctx context.Context, id string, revision uint64, fetch
 		for _, model := range ids {
 			models[model] = true
 		}
-		if c.byID == nil {
-			c.byID = make(map[string]catalogSnapshot)
-		}
-		c.byID[id] = catalogSnapshot{revision: revision, models: models, complete: complete || (old.revision == revision && old.complete)}
+		old.models = models
+		old.complete = complete || old.complete
+		c.byID[id] = old
 	}
 	close(flight.done)
 	return ids, err

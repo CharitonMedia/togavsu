@@ -452,10 +452,12 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 	}
 	var out struct {
 		Data    *[]struct{ ID string } `json:"data"`
+		Error   json.RawMessage        `json:"error"`
 		HasMore bool                   `json:"has_more"`
 		Next    string                 `json:"next"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Data == nil {
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Data == nil ||
+		len(out.Error) != 0 && string(out.Error) != "null" {
 		return nil, false, inference.ErrProvider
 	}
 	complete := !out.HasMore && out.Next == ""

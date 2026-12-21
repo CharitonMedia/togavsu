@@ -36,7 +36,7 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 	if err := check(); err != nil {
 		return nil, err
 	}
-	ids, err := a.pasuModelCatalog.Refresh(ctx, c.ID, c.Revision, func() ([]string, bool, error) {
+	ids, err := a.pasuModelCatalog.Refresh(ctx, c.ID, c.Revision, a.now, func() ([]string, bool, error) {
 		found, complete, err := transport.DiscoverCatalog(ctx, c, credential)
 		if err != nil {
 			return nil, false, err

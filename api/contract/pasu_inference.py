@@ -43,7 +43,11 @@ _CONFIG = {
     "connections": {"type": "array", "items": _CONNECTION},
     "approvals": {"type": "array", "items": _APPROVAL},
 }
-_VIEW = _obj({**_CONFIG, "markers": {"type": "array", "items": _RECEIPT}}, ["revision", "connections", "approvals", "markers"])
+_LAST_CHECK = _obj({"connection_id": _TEXT, "revision": _REV, "ready": _BOOL, "checked_at": _STAMP},
+    ["connection_id", "revision", "ready", "checked_at"])
+_VIEW = _obj({**_CONFIG, "markers": {"type": "array", "items": _RECEIPT},
+    "availability_checks": {"type": "array", "items": _LAST_CHECK},
+}, ["revision", "connections", "approvals", "markers", "availability_checks"])
 _WRITE = _obj({**_CONFIG, "expected_revision": _REV,
     "credentials": {"type": "object", "additionalProperties": {"type": "string", "writeOnly": True}, "writeOnly": True},
 }, ["revision", "connections", "approvals", "expected_revision"])

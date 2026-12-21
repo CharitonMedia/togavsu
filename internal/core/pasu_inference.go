@@ -77,14 +77,15 @@ func (c *pasuConnectionView) UnmarshalJSON(raw []byte) error {
 }
 
 type pasuRegistryView struct {
-	Revision    uint64               `json:"revision"`
-	Connections []pasuConnectionView `json:"connections"`
-	Approvals   []inference.Approval `json:"approvals"`
-	Markers     []inference.Receipt  `json:"markers"`
+	Revision    uint64                   `json:"revision"`
+	Connections []pasuConnectionView     `json:"connections"`
+	Approvals   []inference.Approval     `json:"approvals"`
+	Markers     []inference.Receipt      `json:"markers"`
+	Checks      []inference.CatalogCheck `json:"availability_checks"`
 }
 
 func viewPasuRegistry(r inference.Registry, now time.Time) pasuRegistryView {
-	v := pasuRegistryView{Revision: r.Revision, Connections: []pasuConnectionView{}, Approvals: r.Approvals, Markers: []inference.Receipt{}}
+	v := pasuRegistryView{Revision: r.Revision, Connections: []pasuConnectionView{}, Approvals: r.Approvals, Markers: []inference.Receipt{}, Checks: []inference.CatalogCheck{}}
 	if v.Approvals == nil {
 		v.Approvals = []inference.Approval{}
 	}
@@ -106,6 +107,16 @@ func viewPasuRegistry(r inference.Registry, now time.Time) pasuRegistryView {
 		}
 	}
 	return v
+}
+
+func (a *App) viewPasuRegistry(registry inference.Registry) pasuRegistryView {
+	view := viewPasuRegistry(registry, a.now())
+	for _, connection := range registry.Connections {
+		if check, ok := a.pasuModelCatalog.LastCheck(connection.ID, connection.Revision); ok && connection.Enabled {
+			view.Checks = append(view.Checks, check)
+		}
+	}
+	return view
 }
 
 func pasuInferenceErr(err error) error {
@@ -137,7 +148,7 @@ func (a *App) listPasuConnections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, viewPasuRegistry(view, a.now()))
+	writeJSON(w, http.StatusOK, a.viewPasuRegistry(view))
 }
 
 func strictPasuJSON(r *http.Request, dst any) ([]byte, error) {
@@ -318,10 +329,8 @@ func (a *App) changePasuConnections(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, res.Status, viewPasuRegistry(committed, a.now()))
+	writeJSON(w, res.Status, a.viewPasuRegistry(committed))
 }
-
-var pasuDiscoveryAdmission = make(chan struct{}, domain.PasuDiscoveryConcurrency)
 
 func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 	if audit.Tx(r.Context(), a.Pool) != nil {
@@ -354,16 +363,6 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 	transport, err := a.pasuTransport(r.Context())
 	if err != nil {
 		writeErr(w, pasuInferenceErr(err))
-		return
-	}
-	// Only a deliberate admin action reaches a provider. Admit one discovery
-	// in this core process; a simultaneous same-key request waits before
-	// replay lookup, without occupying a database connection.
-	select {
-	case pasuDiscoveryAdmission <- struct{}{}:
-		defer func() { <-pasuDiscoveryAdmission }()
-	case <-r.Context().Done():
-		writeErr(w, pasuInferenceErr(r.Context().Err()))
 		return
 	}
 	if err := a.pasuStillAdmin(r.Context(), actor); err != nil {
@@ -512,6 +511,9 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 						return inference.ErrDenied
 					}
 					return locked.WithCredential(ctx, d, func(secret string) error {
+						if a.pasuModelCatalog.Availability(selected) == inference.ModelUnavailable {
+							return inference.ErrDenied
+						}
 						key = secret
 						return nil
 					})
@@ -521,6 +523,9 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 				}
 				if err != nil {
 					return "", inference.ErrConfig
+				}
+				if a.pasuModelCatalog.Availability(selected) == inference.ModelUnavailable {
+					return "", inference.ErrDenied
 				}
 				return key, nil
 			}, func(ctx context.Context) error {

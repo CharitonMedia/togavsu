@@ -253,7 +253,8 @@ func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 }
 
 func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
-	var primaryCalls, secondaryCalls atomic.Int32
+	var primaryCalls, secondaryCalls, catalogCalls atomic.Int32
+	var secondModelMissing atomic.Bool
 	var revokeWhilePrimary, omitUsage, pricedPrimary, stallPrimary atomic.Bool
 	var revoked atomic.Bool
 	stalled := make(chan struct{})
@@ -275,7 +276,16 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	}))
 	defer first.Close()
 	defer close(stalled)
-	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+			catalogCalls.Add(1)
+			if secondModelMissing.Load() {
+				_, _ = io.WriteString(w, `{"data":[]}`)
+			} else {
+				_, _ = io.WriteString(w, `{"data":[{"id":"synthetic-model-b"},{"id":"not-approved"}]}`)
+			}
+			return
+		}
 		secondaryCalls.Add(1)
 		if omitUsage.Load() {
 			_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"synthetic unmetered response\"}}]}"))
@@ -433,6 +443,33 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	if !known || !unknown || meteredFailure != 1 {
 		t.Fatal("mounted AI history lost measured failure or unknown usage")
 	}
+
+	assertPicker := func(expect inference.ModelAvailability) {
+		t.Helper()
+		options, err := f.app.pasuApprovedModels(t.Context(), actor, inference.BotStage, inference.Protected, grant)
+		if err != nil || len(options) != len(approvals) {
+			t.Fatalf("unexpected approved picker projection: %+v, %v", options, err)
+		}
+		if options[1].Key != b || options[1].Availability != expect {
+			t.Fatalf("picker failed to preserve exact route and availability: %+v", options)
+		}
+	}
+	assertPicker(inference.ModelUnknown)
+	if err := f.app.refreshPasuApprovedModelsForRoute(t.Context(), actor, b, inference.Protected, grant); err != nil {
+		t.Fatalf("approved metadata refresh: %v", err)
+	}
+	assertPicker(inference.ModelAvailable)
+	secondModelMissing.Store(true)
+	if err := f.app.refreshPasuApprovedModelsForRoute(t.Context(), actor, b, inference.Protected, grant); err != nil {
+		t.Fatalf("catalog could not load the provider's confirmed empty list: %v", err)
+	}
+	assertPicker(inference.ModelUnavailable)
+	beforeBlocked := secondaryCalls.Load()
+	if _, attempts, err := f.app.callPasuInference(t.Context(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant); !errors.Is(err, inference.ErrDenied) ||
+		len(attempts) != 0 || secondaryCalls.Load() != beforeBlocked || catalogCalls.Load() != 2 {
+		t.Fatalf("known missing model reached transport or triggered Send-time discovery: %v, %d attempts", err, len(attempts))
+	}
+
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.timeout", map[string]any{"value": "1s"})
 	priorCalls, laterCalls := primaryCalls.Load(), secondaryCalls.Load()
 	stallPrimary.Store(true)
