@@ -289,19 +289,19 @@ func (p *parsedArchive) checkHeldFinancialIntegrity(ctx context.Context, lim lim
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if row.entity == "payment_allocations" && row.holdCode != "reconciliation_mismatch" {
-			currency := knownInvoiceCurrency(row.invoiceID, p.open, p.held)
-			if conflictingKnownIDs(currency, row.currency) {
-				if err := p.addFinding(lim, Finding{Code: "reconciliation_mismatch", Entity: row.entity, SourceID: row.sourceID}); err != nil {
-					return err
-				}
-			}
-		}
-		if row.entity != "payments" || row.holdCode != "withheld_required_reference" || (!row.partial && row.amount == "") {
+		if row.holdCode == "reconciliation_mismatch" {
 			continue
 		}
-		code, _ := paymentReason(ctx, row, p.open, p.held, allocs)
-		if code == "reconciliation_mismatch" {
+		switch row.entity {
+		case "payment_allocations", "invoice_lines", "trust_ledger":
+		case "payments":
+			if row.holdCode != "withheld_required_reference" || (!row.partial && row.amount == "") {
+				continue
+			}
+		default:
+			continue
+		}
+		if code := financialReason(ctx, row, p.open, p.held, allocs); code == "reconciliation_mismatch" {
 			if err := p.addFinding(lim, Finding{Code: code, Entity: row.entity, SourceID: row.sourceID}); err != nil {
 				return err
 			}
@@ -710,6 +710,12 @@ func (p *parsedArchive) recoverRequiredReferences(row *decoded, line []byte, mem
 	canonical := false
 	valid := true
 	switch row.entity {
+	case "users":
+		var roles []string
+		_ = json.Unmarshal(fields["roles"], &roles)
+		if slices.Contains(roles, "client") || presentDocumentRef(fields["contact"]) {
+			required["contact"] = "contacts"
+		}
 	case "matters":
 		required["client"] = "contacts"
 	case "matter_parties":
@@ -1148,6 +1154,9 @@ func invalidRequiredRelationship(row *decoded, open, held map[string]*decoded) b
 		}
 		return false
 	}
+	if row.entity == "payment_allocations" {
+		return slices.Contains(row.deps, depRef{entity: "payment_allocations", id: row.sourceID})
+	}
 	if row.entity != "files" || row.currentVersion == "" {
 		return false
 	}
@@ -1181,11 +1190,16 @@ func finishOpen(open map[string]*decoded) {
 func financialReason(ctx context.Context, row *decoded, open, held map[string]*decoded, allocs paymentAllocations) string {
 	switch row.entity {
 	case "invoice_lines", "payment_allocations":
-		if invoice := open[recordKey("invoices", row.invoiceID)]; invoice != nil && invoice.currency != row.currency {
+		if conflictingKnownIDs(knownInvoiceCurrency(row.invoiceID, open, held), row.currency) {
 			return "reconciliation_mismatch"
 		}
 	case "trust_ledger":
-		if account := open[recordKey("trust_accounts", row.accountID)]; account != nil && account.currency != row.currency {
+		key := recordKey("trust_accounts", row.accountID)
+		account := open[key]
+		if account == nil {
+			account = held[key]
+		}
+		if account != nil && conflictingKnownIDs(account.currency, row.currency) {
 			return "reconciliation_mismatch"
 		}
 	case "payments":

@@ -1383,6 +1383,7 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"entry-1","user":{"entity":"users","id":"user-1"},"account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"missing"},"client":{"entity":"contacts","id":"c1"}}`,
 			`{"id":"entry-missing-user","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","id":"missing"}}`,
 			`{"id":"entry-withheld-user","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"USD"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
+			`{"id":"entry-mismatched-currency","account":{"entity":"trust_accounts","id":"trust-1"},"kind":"deposit","amount":{"minor_units":"100","currency":"EUR"},"effective_date":"2020-01-15","matter":{"entity":"matters","id":"m1"},"client":{"entity":"contacts","id":"c1"},"user":{"entity":"users","withheld":true,"reason":"outside_scope"}}`,
 		),
 		"payment_refunds": jsonl(
 			`{"id":"refund-missing","payment":{"entity":"payments","id":"missing"}}`,
@@ -1390,7 +1391,12 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"refund-missing-trust","payment":{"entity":"payments","id":"pay-resolved"},"trust_entry":{"entity":"trust_ledger","id":"missing"}}`,
 			`{"id":"refund-withheld-trust","payment":{"entity":"payments","id":"pay-resolved"},"trust_entry":{"entity":"trust_ledger","withheld":true,"reason":"outside_scope"}}`,
 		),
-		"users": jsonl(`{"id":"user-1"}`),
+		"users": jsonl(
+			`{"id":"user-1"}`,
+			`{"id":"client-missing-contact","roles":["client"],"contact":{"entity":"contacts","id":"missing"}}`,
+			`{"id":"client-no-contact","roles":["client"]}`,
+			`{"id":"client-withheld-contact","roles":["client"],"contact":{"entity":"contacts","withheld":true,"reason":"outside_scope"}}`,
+		),
 		"notes": jsonl(`{"id":"note-missing-author","contact":{"entity":"contacts","id":"c1"},"author":{"entity":"users","id":"missing"},"body":"Synthetic note"}`),
 		"payments": jsonl(
 			`{"id":"pay-no-contact","matter":{"entity":"matters","id":"m1"},"amount":{"minor_units":"100","currency":"USD"}}`,
@@ -1414,12 +1420,20 @@ func TestHeldFinancialRecordsCheckOwnershipReferences(t *testing.T) {
 			`{"id":"expense-1","matter":{"entity":"matters","id":"m1"},"invoice":{"entity":"invoices","id":"missing"}}`,
 			`{"id":"expense-2","matter":{"entity":"matters","id":"m1"},"receipt":{"entity":"files","id":"missing"}}`,
 		),
-		"payment_allocations": jsonl(`{"id":"alloc-1","payment":{"entity":"payments","id":"pay-1"},"invoice":{"entity":"invoices","id":"inv-1"},"amount":{"minor_units":"100","currency":"USD"},"reversal_of":{"entity":"payment_allocations","id":"missing"}}`),
+		"payment_allocations": jsonl(
+			`{"id":"alloc-1","payment":{"entity":"payments","id":"pay-1"},"invoice":{"entity":"invoices","id":"inv-1"},"amount":{"minor_units":"100","currency":"USD"},"reversal_of":{"entity":"payment_allocations","id":"missing"}}`,
+			`{"id":"alloc-self","payment":{"entity":"payments","withheld":true,"reason":"outside_scope"},"invoice":{"entity":"invoices","id":"inv-1"},"amount":{"minor_units":"100","currency":"USD"},"reversal_of":{"entity":"payment_allocations","id":"alloc-self"}}`,
+		),
 	}}))
 	if !hasFinding(preview, "missing_dependency", "trust_ledger", "entry-1") ||
 		!hasFinding(preview, "missing_dependency", "trust_ledger", "entry-missing-user") ||
 		!hasFinding(preview, "withheld_required_reference", "trust_ledger", "entry-withheld-user") ||
 		hasFinding(preview, "missing_dependency", "trust_ledger", "entry-withheld-user") ||
+		!hasFinding(preview, "missing_dependency", "users", "client-missing-contact") ||
+		!hasFinding(preview, "missing_dependency", "users", "client-no-contact") ||
+		hasFinding(preview, "missing_dependency", "users", "client-withheld-contact") ||
+		!hasFinding(preview, "invalid_dependency", "payment_allocations", "alloc-self") ||
+		!hasFinding(preview, "reconciliation_mismatch", "trust_ledger", "entry-mismatched-currency") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-1") ||
 		!hasFinding(preview, "missing_dependency", "payments", "pay-no-contact") ||
 		!hasFinding(preview, "withheld_required_reference", "payments", "pay-withheld-contact") ||
