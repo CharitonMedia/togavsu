@@ -166,7 +166,7 @@ VALUES ($1, $2, $2, $3, $4, $5)`, id, now, domain.SystemUserID, key, compatible)
 				}
 				wantStored, stored = replacement, true
 			}
-			if err := RevertSealed(ctx, dsn, adminDSN, []int{version}, nil); err != nil {
+			if err := RevertSealed(ctx, dsn, adminDSN, []int{version, 2451}, nil); err != nil {
 				t.Fatal(err)
 			}
 			if got, ok, err := store.Get(ctx, key); err != nil || ok != stored || (ok && got != wantStored) {

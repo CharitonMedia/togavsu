@@ -146,6 +146,7 @@ type Response struct {
 	PromptTokens     int
 	CompletionTokens int
 	FellBack         bool
+	Failed           bool // An attempted call did not produce a usable response.
 	Segments         []Segment
 	Duration         float64
 }

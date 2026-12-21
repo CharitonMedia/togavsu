@@ -244,7 +244,7 @@ func TestPGCategoryServiceDiagnosticsStayOutOfMarkdown(t *testing.T) {
 			if !strings.Contains(md, tc.check) || strings.Contains(md, diagnostic) {
 				t.Fatalf("expected a sanitized category check %q in the Markdown copy", tc.check)
 			}
-			if n := e.aiCalls("provider = ? AND model = ? AND task = ? AND file_id = ?", "laya", "laya", TaskCategorizing, string(f.ID)); n != 1 {
+			if n := e.aiCalls("provider = ? AND model = ? AND task = ? AND file_id = ? AND failed", "laya", "laya", TaskCategorizing, string(f.ID)); n != 1 {
 				t.Fatalf("expected one sanitized decision-service call in the AI log, got %d", n)
 			}
 			if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", ProviderOpenAI, TaskCategorizing, string(f.ID)); n != 1 {
@@ -549,7 +549,7 @@ func TestCategoryModelStalls(t *testing.T) {
 	default:
 		t.Fatal("the stalled service did not receive the synthetic document")
 	}
-	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", "laya", TaskCategorizing, string(f.ID)); n != 1 {
+	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ? AND failed", "laya", TaskCategorizing, string(f.ID)); n != 1 {
 		t.Fatalf("expected one log entry for the stalled service, got %d", n)
 	}
 	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", ProviderOpenAI, TaskCategorizing, string(f.ID)); n != 1 {

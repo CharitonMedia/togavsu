@@ -354,9 +354,9 @@ func (s *Service) logCall(ctx context.Context, task string, resp Response, fallb
 	cost := prices.costCents(resp.Model, resp.PromptTokens, resp.CompletionTokens)
 	userID, moduleID := aiLogActor(ctx)
 	_, err = s.d.Pool.ExecContext(ctx, db.Rebind(`INSERT INTO ai_call_log (id, created_at, updated_at, created_by, task, provider, model, prompt_tokens, completion_tokens,
-cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
+cost_cents, fell_back, fallback_provider, fallback_model, user_id, module_id, matter_id, file_id, failed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.d.Dialect),
 		id, at, at, string(s.d.System.UserID), task, resp.Provider, resp.Model, resp.PromptTokens, resp.CompletionTokens,
-		cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID))
+		cost, fell, fallback.Provider, fallback.Model, userID, moduleID, nullID(matterID), nullID(fileID), resp.Failed)
 	if err != nil {
 		return err
 	}

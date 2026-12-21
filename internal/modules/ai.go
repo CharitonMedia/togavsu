@@ -50,6 +50,7 @@ type AICall struct {
 	TokensOut    int            `json:"tokens_out"`
 	CostMicroUSD int64          `json:"cost_micro_usd"`
 	FellBack     bool           `json:"fell_back"`
+	Failed       bool           `json:"-"`
 	Attempts     []AIAttempt    `json:"attempts"`
 	Output       map[string]any `json:"output,omitempty"`
 	Requester    string         `json:"requester"`
@@ -302,7 +303,7 @@ func (s *Service) AICalls(ctx context.Context, p domain.Principal, q AICallQuery
 	readable := map[string]bool{}
 	for {
 		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, created_by, task, provider, model, prompt_tokens, completion_tokens, cost_cents, fell_back,
-fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''), COALESCE(matter_id, '') FROM core.ai_call_log
+fallback_provider, fallback_model, COALESCE(module_id, ''), COALESCE(user_id, ''), COALESCE(matter_id, ''), failed FROM core.ai_call_log
 WHERE (CAST($1 AS text) = '' OR module_id = $1) AND (CAST($2 AS text) = '' OR task = $2) AND (CAST($3 AS text) = '' OR provider = $3)
 AND (CAST($4 AS text) = '' OR matter_id = $4)
 AND (CAST($5 AS bigint) = 0 OR created_at >= CAST($5 AS bigint)) AND (CAST($6 AS bigint) = 0 OR created_at < CAST($6 AS bigint))
@@ -317,7 +318,7 @@ ORDER BY created_at DESC, id DESC LIMIT $9`, q.Module, q.Task, q.Provider, strin
 			var created, cents int64
 			var fell int
 			var fbProvider, fbModel, mod, user, matter string
-			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &fell, &fbProvider, &fbModel, &mod, &user, &matter); err != nil {
+			if err := rows.Scan(&c.ID, &created, &c.CreatedBy, &c.Task, &c.Provider, &c.Model, &c.TokensIn, &c.TokensOut, &cents, &fell, &fbProvider, &fbModel, &mod, &user, &matter, &c.Failed); err != nil {
 				rows.Close()
 				return nil, "", err
 			}
@@ -326,7 +327,11 @@ ORDER BY created_at DESC, id DESC LIMIT $9`, q.Module, q.Task, q.Provider, strin
 			if c.FellBack {
 				c.Attempts = append(c.Attempts, AIAttempt{Provider: fbProvider, Model: fbModel, Status: "failed"})
 			}
-			c.Attempts = append(c.Attempts, AIAttempt{Provider: c.Provider, Model: c.Model, Status: "succeeded", TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD})
+			status := "succeeded"
+			if c.Failed {
+				status = "failed"
+			}
+			c.Attempts = append(c.Attempts, AIAttempt{Provider: c.Provider, Model: c.Model, Status: status, TokensIn: c.TokensIn, TokensOut: c.TokensOut, CostMicroUSD: c.CostMicroUSD})
 			switch {
 			case mod != "":
 				c.Requester = "module:" + mod

@@ -96,8 +96,8 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
   <label for="ai-provider">Provider</label><select id="ai-provider" name="provider"><option value="">All providers</option>{{$pr := .Provider}}{{range .Providers}}<option{{if eq . $pr}} selected{{end}}>{{.}}</option>{{end}}</select>
   <button type="submit">Filter</button>
 </form>
-{{if .Calls}}<table class="ai-calls"><thead><tr><th>When</th><th>Task</th><th>Provider</th><th>Model</th><th>Tokens in</th><th>Tokens out</th><th>Fallback</th><th>Asked by</th></tr></thead><tbody>
-{{range .Calls}}<tr id="call-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{.Task}}</td><td>{{.Provider}}</td><td><code>{{.Model}}</code></td><td>{{.TokensIn}}</td><td>{{.TokensOut}}</td><td>{{if .FellBack}}Used the secondary provider{{else}}No{{end}}</td><td>{{.Requester}}</td></tr>{{end}}</tbody></table>
+{{if .Calls}}<table class="ai-calls"><thead><tr><th>When</th><th>Task</th><th>Provider</th><th>Model</th><th>Tokens in</th><th>Tokens out</th><th>Result</th><th>Fallback</th><th>Asked by</th></tr></thead><tbody>
+{{range .Calls}}<tr id="call-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{.Task}}</td><td>{{.Provider}}</td><td><code>{{.Model}}</code></td><td>{{.TokensIn}}</td><td>{{.TokensOut}}</td><td>{{if .Failed}}Failed{{else}}Succeeded{{end}}</td><td>{{if .FellBack}}Used the secondary provider{{else}}No{{end}}</td><td>{{.Requester}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="hint">No AI calls match.</p>{{end}}
 {{if .Older}}<p><a href="{{.Older}}">Older calls</a></p>{{end}}
 <p class="muted">Calls on every matter are listed. The API has the same log at /api/v1/ai/calls.</p>

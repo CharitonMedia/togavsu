@@ -410,19 +410,21 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		note := ""
 		decision, categoryErr := s.askLaya(ctx, w.file.Name, c.Body)
 		modelID := layaModel(decision)
+		decision.Category = strings.TrimSpace(decision.Category)
+		_, active := byKey[decision.Category]
+		validConfidence := decision.Confidence >= float64(zero) && decision.Confidence <= float64(one)
 		if decision.attempted {
 			// A service may receive the document even if we get no response headers.
-			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: modelID}, Route{}, w.file.ID, w.job.MatterID); err != nil {
+			response := Response{Provider: "laya", Model: modelID, Failed: categoryErr != nil || !validConfidence || !active}
+			if err := s.logCall(ctx, TaskCategorizing, response, Route{}, w.file.ID, w.job.MatterID); err != nil {
 				return unitWork{}, err
 			}
 		}
 		if categoryErr != nil {
 			note = "category model not used: " + categoryErr.Error()
 		} else {
-			decision.Category = strings.TrimSpace(decision.Category)
-			_, active := byKey[decision.Category]
 			switch {
-			case decision.Confidence < float64(zero) || decision.Confidence > float64(one):
+			case !validConfidence:
 				note = "category model confidence must be between 0 and 1"
 			case !active:
 				note = "category model returned an inactive category"
