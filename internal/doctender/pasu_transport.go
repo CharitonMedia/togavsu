@@ -167,6 +167,7 @@ type pasuRoundTripper struct {
 	written         atomic.Bool
 	capture         bool
 	replyRead       bool
+	structuredReply bool
 	reply           pasuWireReply
 }
 
@@ -200,11 +201,11 @@ func (p *pasuRoundTripper) facts() (PasuAttemptFacts, bool) {
 	} else if p.started {
 		f.WireState = "uncertain"
 	}
+	f.ModelReported = p.reply.Model != nil
+	f.ModelMatched = f.ModelReported && *p.reply.Model == p.model
 	if !p.reply.valid {
 		return f, false
 	}
-	f.ModelReported = p.reply.Model != nil
-	f.ModelMatched = f.ModelReported && *p.reply.Model == p.model
 	in, out := p.reply.Usage.Prompt, p.reply.Usage.Completion
 	if p.provider == ProviderAnthropic {
 		in, out = p.reply.Usage.Input, p.reply.Usage.Output
@@ -315,9 +316,14 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, inference.ErrProvider
 		}
 		p.replyRead = true
-		if json.Unmarshal(raw, &p.reply) == nil {
-			p.reply.valid = true
+		trimmed := bytes.TrimSpace(raw)
+		p.structuredReply = bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("["))
+		var attribution struct {
+			Model *string `json:"model"`
 		}
+		modelErr := json.Unmarshal(raw, &attribution)
+		p.reply.valid = json.Unmarshal(raw, &p.reply) == nil && modelErr == nil
+		p.reply.Model = attribution.Model
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
 	} else {
 		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, domain.PasuInferenceReplyMaxBytes), resp.Body}
@@ -373,7 +379,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		case wire.started && !wire.written.Load() && wire.status == zero:
 			// An ambiguous partial write is not automatically replayed.
 			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
-		case wire.reply.valid && (!validUsage || facts.ModelReported && !facts.ModelMatched):
+		case facts.ModelReported && !facts.ModelMatched || wire.structuredReply && !validUsage:
 			return Response{}, facts, inference.ErrProvider
 		case !wire.started && errors.Is(err, inference.ErrRetryableProvider):
 			return Response{}, facts, inference.ErrRetryableProvider

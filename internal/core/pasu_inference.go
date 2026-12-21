@@ -385,7 +385,13 @@ func (a *App) checkPasuConnection(w http.ResponseWriter, r *http.Request) {
 			secret = k
 			return nil
 		})
-		return secret, err
+		if err != nil {
+			return "", err
+		}
+		if err := a.pasuStillAdmin(ctx, actor); err != nil {
+			return "", err
+		}
+		return secret, nil
 	})
 	if err != nil && !errors.Is(err, inference.ErrProvider) {
 		writeErr(w, pasuInferenceErr(err))
@@ -465,10 +471,16 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 				}
 				var key string
 				err := store.WithCredential(ctx, d, func(secret string) error { key = secret; return nil })
-				if err != nil && !errors.Is(err, inference.ErrDenied) {
+				if errors.Is(err, inference.ErrDenied) {
+					return "", err
+				}
+				if err != nil {
 					return "", inference.ErrConfig
 				}
-				return key, err
+				if err := grant(ctx, selected, d.Class); err != nil {
+					return "", inference.ErrDenied
+				}
+				return key, nil
 			}, func(ctx context.Context) error {
 				id, err := a.startPasuAttempt(audit.Detach(ctx), actor, d.Receipt)
 				if err == nil {

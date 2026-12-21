@@ -93,6 +93,7 @@ func TestPasuTransportRawFailureIsNotPropagated(t *testing.T) {
 		{"plain transient failure", "synthetic-upstream-body-with-privileged-content", inference.ErrRetryableProvider},
 		{"mismatched model", `{"model":"other","usage":{"prompt_tokens":3,"completion_tokens":1}}`, inference.ErrProvider},
 		{"invalid usage", `{"model":"synthetic","usage":{"prompt_tokens":-1}}`, inference.ErrProvider},
+		{"malformed structured usage", `{"model":"synthetic","usage":{"prompt_tokens":"unknown"}}`, inference.ErrProvider},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
