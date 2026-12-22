@@ -117,12 +117,15 @@ class ReviewGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact approved acceptance contract"):
             validate(dict(self.report, contract_digest="wrong"), self.base, self.head, contract=self.contract)
         with self.assertRaisesRegex(ValueError, "HOLD"):
-            locked_contract({"task_id": "unassigned", "pr": 362})
+            locked_contract({"task_id": "unassigned", "pr": 362},
+                            {"version": 1, "contracts": {}, "task_digests": {}})
         with self.assertRaisesRegex(ValueError, "HOLD"):
-            locked_contract({"task_id": "unknown", "pr": 7})
+            locked_contract({"task_id": "unknown", "pr": 7},
+                            {"version": 1, "contracts": {}, "task_digests": {}})
 
     def test_registry_append_only_and_disallow_shadowing_old_tasks(self):
         registry = json.loads((ROOT / "docs/build/acceptance-locks.json").read_text())
+        registry["contracts"] = {}
         proposal = json.loads(json.dumps(registry))
         proposal["contracts"]["pr:99999"] = {"scope": "One change", "criteria": {"X-01": "One test"},
                                                      "approved_by": "Patrick Nolan", "approval_ref": "owner approval record",
