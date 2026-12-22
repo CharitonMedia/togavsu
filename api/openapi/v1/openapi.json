@@ -87306,17 +87306,6 @@
               "$ref": "#/components/schemas/Uuid"
             },
             "description": "Path parameter conversation_id."
-          },
-          {
-            "in": "path",
-            "name": "conversation_id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "UUIDv7."
-            },
-            "description": "Conversation id."
           }
         ],
         "responses": {
@@ -87683,17 +87672,6 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
-          },
-          {
-            "in": "path",
-            "name": "conversation_id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "UUIDv7."
-            },
-            "description": "Conversation id."
           }
         ],
         "responses": {
@@ -88164,17 +88142,6 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
-          },
-          {
-            "in": "path",
-            "name": "conversation_id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "UUIDv7."
-            },
-            "description": "Conversation id."
           }
         ],
         "responses": {
@@ -88879,17 +88846,6 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
-          },
-          {
-            "in": "path",
-            "name": "conversation_id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "UUIDv7."
-            },
-            "description": "Conversation id."
           }
         ],
         "responses": {
@@ -89055,17 +89011,6 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
-          },
-          {
-            "in": "path",
-            "name": "share_id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "UUIDv7."
-            },
-            "description": "Share id."
           }
         ],
         "responses": {
@@ -89185,17 +89130,6 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
-          },
-          {
-            "in": "path",
-            "name": "conversation_id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "UUIDv7."
-            },
-            "description": "Conversation id."
           }
         ],
         "responses": {
@@ -89397,17 +89331,6 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
-          },
-          {
-            "in": "path",
-            "name": "conversation_id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "UUIDv7."
-            },
-            "description": "Conversation id."
           }
         ],
         "responses": {
@@ -89562,17 +89485,6 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
-          },
-          {
-            "in": "path",
-            "name": "message_id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "UUIDv7."
-            },
-            "description": "Message id."
           }
         ],
         "responses": {
@@ -89783,17 +89695,6 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
-          },
-          {
-            "in": "path",
-            "name": "message_id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "UUIDv7."
-            },
-            "description": "Message id."
           }
         ],
         "responses": {

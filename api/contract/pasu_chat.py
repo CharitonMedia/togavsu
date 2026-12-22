@@ -53,12 +53,9 @@ _MODEL = _obj({
     "efforts": {"type": "array", "items": {"type": "string"}, "description": "Named efforts the approved metadata advertises. Empty means only Auto is offered."},
 }, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts"])
 
-_CONVERSATION_ID = {"in": "path", "name": "conversation_id", "required": True, "schema": _ID,
-                    "description": "Conversation id."}
-_MESSAGE_ID = {"in": "path", "name": "message_id", "required": True, "schema": _ID,
-               "description": "Message id."}
-_SHARE_ID = {"in": "path", "name": "share_id", "required": True, "schema": _ID,
-             "description": "Share id."}
+# The generator creates the path parameters (conversation_id, message_id,
+# share_id) from the path templates; the operations below declare no path
+# parameters of their own.
 _LIMIT = {"in": "query", "name": "limit", "required": False,
           "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
           "description": "Page size."}
@@ -94,7 +91,7 @@ def add_pasu_chat_routes(api) -> None:
     api.add("get", "/api/v1/pasu/chat/conversations/{conversation_id}", operation_id="getPasuChatConversation",
             summary="Read one conversation",
             description=_ACCESS + " Owners also see the draft, shares, filing and task links; shared and oversight readers see messages only.",
-            response_schema=_CONVERSATION, extra_parameters=[_CONVERSATION_ID], **read)
+            response_schema=_CONVERSATION, **read)
     api.add("patch", "/api/v1/pasu/chat/conversations/{conversation_id}", operation_id="editPasuChatConversation",
             summary="Change visibility or the saved draft",
             description="Owner only. Version is optimistic concurrency: a stale version is a conflict, never a lost write. Setting visibility back to private revokes every share in the same transaction. A blocked draft selection blocks send but never deletes the draft. An API token holding pasu_chat:write without pasu_chat:read receives only the conversation envelope: no draft, messages, shares, filing or task links come back through this write route.",
@@ -108,7 +105,7 @@ def add_pasu_chat_routes(api) -> None:
                 "draft_model": _null({"type": "string"}),
                 "draft_effort": _null(_EFFORT),
             }, ["version"]),
-            response_schema=_CONVERSATION, extra_parameters=[_CONVERSATION_ID], **write)
+            response_schema=_CONVERSATION, **write)
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/messages", operation_id="sendPasuChatMessage",
             summary="Send a message to the firm's Pasu assistant",
             description="Owner only. The selection must be an approved catalog key at the revision the picker showed; a blocked or stale choice is a conflict before anything is stored and the draft stays intact. There is no fallback route. The exact route, provider and privacy marker are recorded on the message. Attachments are validated under the caller's own file access.",
@@ -121,7 +118,7 @@ def add_pasu_chat_routes(api) -> None:
                 "attachments": {"type": "array", "items": _ATTACHMENT, "maxItems": 8},
             }, ["text", "connection_id", "connection_revision", "model"]),
             response_schema=_obj({"user": _MESSAGE, "assistant": _MESSAGE}, ["user", "assistant"]),
-            success="201", extra_parameters=[_CONVERSATION_ID], **write)
+            success="201", **write)
     api.add("get", "/api/v1/pasu/chat/models", operation_id="listPasuChatModels",
             summary="List the approved Model·Effort picker options",
             description="The picker reads this on open: it first runs the authorized approved-metadata refresh once per distinct approved connection — a provider that does not answer keeps the stored inventory — then returns the current approved projection for the caller and classification with provider labels only. No prompt is sent, no polling, no send-time health check, and no endpoint, account or credential metadata. A matter_id asks for the protected classification; without it, general.",
@@ -141,12 +138,12 @@ def add_pasu_chat_routes(api) -> None:
             summary="Share a conversation with a colleague",
             description="Owner only, and the conversation must already be marked shared. The target must be an active staff user. Sharing grants read access only: the reader cannot edit, send, file or re-share.",
             body_schema=_obj({"user_id": _ID}, ["user_id"]),
-            response_schema=_SHARE, success="201", extra_parameters=[_CONVERSATION_ID], **write)
+            response_schema=_SHARE, success="201", **write)
     api.add("delete", "/api/v1/pasu/chat/shares/{share_id}", operation_id="revokePasuChatShare",
             summary="Revoke a share",
             description="Owner only. Denial is immediate: the named reader loses access on the next request. Making the conversation private revokes every share at once.",
             response_schema=_obj({"deleted": {"type": "boolean"}}, ["deleted"]),
-            extra_parameters=[_SHARE_ID], **write)
+            **write)
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/filing", operation_id="filePasuChatTranscript",
             summary="File the conversation transcript",
             description="Owner only, and an API token also needs files:write because filing writes file-store records. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access.",
@@ -155,18 +152,18 @@ def add_pasu_chat_routes(api) -> None:
                 "matter_id": _null(_ID),
             }, ["destination"]),
             response_schema=_obj({"created": {"type": "boolean"}, "filing": _FILING}, ["created", "filing"]),
-            extra_parameters=[_CONVERSATION_ID], **{**write, "scopes": ["pasu_chat:write", "files:write"]})
+            **{**write, "scopes": ["pasu_chat:write", "files:write"]})
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/task-links", operation_id="linkPasuChatTask",
             summary="Link a board task to the conversation",
             description="Owner only, and an API token also needs pasu_tasks:read because linking reads and references board tasks. Only while the Kanban board module is enabled. The task must be one the caller can already access. Linking is optional; layout changes never alter conversation permissions.",
             body_schema=_obj({"task_id": _ID}, ["task_id"]),
             response_schema=_obj({"task_id": _ID, "created_at": _STAMP}, ["task_id", "created_at"]),
-            success="201", extra_parameters=[_CONVERSATION_ID], **{**write, "scopes": ["pasu_chat:write", "pasu_tasks:read"]})
+            success="201", **{**write, "scopes": ["pasu_chat:write", "pasu_tasks:read"]})
     api.add("post", "/api/v1/pasu/chat/messages/{message_id}/cancel", operation_id="cancelPasuChatMessage",
             summary="Cancel a pending reply",
             description="Owner only. Cancels a reply that has not settled; a reply that finished first makes the cancel a conflict. A cancelled reply can be retried with its recorded selection.",
-            response_schema=_MESSAGE, extra_parameters=[_MESSAGE_ID], **write)
+            response_schema=_MESSAGE, **write)
     api.add("post", "/api/v1/pasu/chat/messages/{message_id}/retry", operation_id="retryPasuChatMessage",
             summary="Retry a failed or cancelled reply",
             description="Owner only. Re-runs the recorded connection, revision, model and effort exactly: a stale revision is a conflict, never a silent re-route. The new reply carries retry_of the original message.",
-            response_schema=_MESSAGE, success="201", extra_parameters=[_MESSAGE_ID], **write)
+            response_schema=_MESSAGE, success="201", **write)
