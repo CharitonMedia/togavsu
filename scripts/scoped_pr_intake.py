@@ -856,7 +856,7 @@ def process_reliability(self,spec,record,snapshot,main):
     if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
     registry=self.remote.load();agent=registry[record['agent_id']];entry=agent['runs'][-1]
     requires_current_target=bool(number in PARALLEL_PASU or record.get("scoped_rebuild_targets",{}).get(entry["id"])
-                                 or record.get("agent_disposition",{}).get("mode")=="repair"
+                                 or record.get("agent_disposition",{}).get("mode") in ("repair","rebuild")
                                  or entry["id"] in record.get("scoped_target_recoveries",[]))
     if b.unobserved_run(record,snapshot) or snapshot.get('run_id')!=entry['id']:
         record['waiting']='Await verified latest dispatch; no replay'
@@ -1009,17 +1009,21 @@ def process_reliability(self,spec,record,snapshot,main):
     terminal_result=limit_result or bool(interruption_result) or bool(partial_result)
     current_target_terminal=(requires_current_target and snapshot["status"]=="ERROR" and
                        published==entry.get("base") and (limit_result or interruption_result))
-    if current_target_terminal and not directed:
-        # Bind the interrupted attempt before changing the head. Launch
-        # instructions alone cannot make predecessor-dependent code available.
+    if current_target_terminal:
+        # Persist the verified original attempt before any head refresh,
+        # even when an explicit rebuild was requested. The direction can
+        # expire on integration; the terminal classification and bound
+        # recovery allowance must not expire with it.
         bound_attempt(record,agent,entry,findings)
         retained=record.setdefault("scoped_target_recoveries",[])
         if entry["id"] not in retained:
             retained.append(entry["id"])
-        if behind:
-            return refresh_scoped_target(self,spec,record,pr,head,main)
-        if context.get("base")!=main:
-            return refresh_review_context(self,record,pr,head,main,check)
+        self.save()
+        if not directed:
+            if behind:
+                return refresh_scoped_target(self,spec,record,pr,head,main)
+            if context.get("base")!=main:
+                return refresh_review_context(self,record,pr,head,main,check)
     if (requires_current_target and snapshot["status"]=="ERROR" and not directed
             and published==entry.get("base") and not current_target_terminal and (behind or context.get("base")!=main)):
         record["waiting"]="Await verified terminal result before target integration"

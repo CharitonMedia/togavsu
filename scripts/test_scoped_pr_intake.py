@@ -987,6 +987,55 @@ class ScopedIntakeTests(unittest.TestCase):
                 self.assertNotIn("halted",record)
                 self.assertEqual(record["scoped_attempts"]["current"],["old-defect"])
 
+    def test_pending_rebuild_target_refresh_retains_original_recovery_and_bound(self):
+        for limit,exhausted in ((False,False),(True,False),(True,True)):
+            with self.subTest(limit=limit,exhausted=exhausted):
+                c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+                agent=c.remote.load.return_value["id"]
+                entry=agent["runs"][0]
+                entry.update(github_run_id=123,limit_marked=limit)
+                if limit:snapshot["limit"]={"worker":"openrouter"}
+                f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
+                keys=[intake.finding_fingerprint(f)]
+                decision={"mode":"rebuild","run":"current","job":123,"head":"a"*40,
+                    "published":"a"*40,"contract":spec["contract_digest"],"problems":keys}
+                record["agent_disposition"]=decision
+                cause="provider usage limit" if limit else "credential-shaped content refused"
+                prior=[{"run":"prior-"+str(i),"cause":cause} for i in range(3 if exhausted else 0)]
+                record["worker_recovery_receipts"]=prior.copy()
+                report={"verdict":"fail","findings":[f]}
+                receipt={"run":"current","head":"a"*40,"job":123,"artifact":456,
+                         "discarded_uncommitted":True,"cause":cause}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"terminal_admitted",return_value=True),patch.object(intake,"verify_interruption",return_value=receipt):
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                c.followup.assert_not_called()
+                self.assertIn("current",record["scoped_target_recoveries"])
+                self.assertEqual(record["scoped_attempts"]["current"],keys)
+                if not limit:self.assertEqual(record["verified_interrupted_results"]["current"],receipt)
+                self.assertEqual(record["updated_for"],["a"*40,"b"*40])
+                pr["head"]["sha"]="d"*40
+                pr["base"]["sha"]="b"*40
+                agent["expected_head"]="d"*40
+                record["scoped_integrations"]=[["a"*40,"b"*40,"d"*40]]
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"b"*40},CHECK)),patch.object(intake,"terminal_admitted",return_value=True),patch.object(intake,"verify_interruption",return_value=None):
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                    self.assertNotIn("agent_disposition",record)
+                    self.assertEqual(record["superseded_agent_dispositions"],[decision])
+                    c.followup.assert_not_called()
+                    if not exhausted:
+                        record["agent_disposition"]=dict(decision,mode="repair",head="d"*40)
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                if exhausted:
+                    c.followup.assert_not_called()
+                    c.halt.assert_called_once_with(spec["id"],record,intake.RECOVERY_EXHAUSTED)
+                    self.assertEqual(record["worker_recovery_receipts"],prior)
+                else:
+                    self.assertFalse(c.followup.call_args.kwargs["repair"])
+                    self.assertEqual(record["pending_scoped_proof"]["integrated_from"],"a"*40)
+                    self.assertEqual(record["pending_scoped_proof"]["agent_disposition"]["mode"],"repair")
+                    self.assertEqual(len(record["worker_recovery_receipts"]),1)
+
     def test_t3_directed_credential_refusal_committed_partial(self):
         for mode in ("repair","rebuild"):
             with self.subTest(mode=mode):
