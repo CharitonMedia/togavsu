@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -92,6 +94,22 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	size, err := a.pasuLimit(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	cursor := r.URL.Query().Get("cursor")
+	if cursor != "" {
+		if len(cursor) > 4096 {
+			writeErr(w, domain.Invalid("cursor", "invalid model cursor"))
+			return
+		}
+		if _, err := base64.RawURLEncoding.DecodeString(cursor); err != nil {
+			writeErr(w, domain.Invalid("cursor", "invalid model cursor"))
+			return
+		}
+	}
 	class := inference.General
 	if raw := r.URL.Query().Get("matter_id"); raw != "" {
 		matterID := domain.ID(raw)
@@ -114,23 +132,25 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 	// projection still serves); any other failure propagates. The refresh
 	// coalesces in-flight calls per connection, so concurrent opens do not
 	// stampede the provider.
-	refreshed := make(map[string]bool, len(approved))
-	for _, m := range approved {
-		if refreshed[m.ConnectionID] {
-			continue
+	if cursor == "" {
+		refreshed := make(map[string]bool, len(approved))
+		for _, m := range approved {
+			if refreshed[m.ConnectionID] {
+				continue
+			}
+			refreshed[m.ConnectionID] = true
+			if err := a.refreshPasuApprovedModelsForRoute(r.Context(), p, m.Key, class, pasuChatCatalogAllow); err != nil && !errors.Is(err, inference.ErrProvider) {
+				writeErr(w, pasuInferenceErr(err))
+				return
+			}
 		}
-		refreshed[m.ConnectionID] = true
-		if err := a.refreshPasuApprovedModelsForRoute(r.Context(), p, m.Key, class, pasuChatCatalogAllow); err != nil && !errors.Is(err, inference.ErrProvider) {
+		// Recompute the projection after the refreshes so the picker shows the
+		// metadata they just wrote.
+		approved, err = a.pasuApprovedModels(r.Context(), p, inference.Chat, class, pasuChatCatalogAllow)
+		if err != nil {
 			writeErr(w, pasuInferenceErr(err))
 			return
 		}
-	}
-	// Recompute the projection after the refreshes so the picker shows the
-	// metadata they just wrote.
-	approved, err = a.pasuApprovedModels(r.Context(), p, inference.Chat, class, pasuChatCatalogAllow)
-	if err != nil {
-		writeErr(w, pasuInferenceErr(err))
-		return
 	}
 	store, err := a.inferenceStore()
 	if err != nil {
@@ -157,7 +177,24 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 			Efforts:            pasuChatEffortFor(m.Model),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": out})
+	cursorFor := func(m pasuChatModelOption) string {
+		raw, _ := json.Marshal([]any{m.ConnectionID, m.ConnectionRevision, m.Model})
+		return base64.RawURLEncoding.EncodeToString(raw)
+	}
+	slices.SortFunc(out, func(a, b pasuChatModelOption) int {
+		return strings.Compare(cursorFor(a), cursorFor(b))
+	})
+	if cursor != "" {
+		for len(out) > 0 && cursorFor(out[0]) <= cursor {
+			out = out[1:]
+		}
+	}
+	var next any
+	if len(out) > size {
+		out = out[:size]
+		next = cursorFor(out[len(out)-1])
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": out, "page": map[string]any{"limit": size, "next_cursor": next}})
 }
 
 type pasuChatSendInput struct {
@@ -467,6 +504,15 @@ func (a *App) pasuChatCancel(w http.ResponseWriter, r *http.Request) {
 	pasuResult(w, view, nil)
 }
 
+func pasuChatPriorRetry(messages []pasuChatMessageRecord, reply pasuChatMessageRecord) (pasuChatMessageRecord, bool) {
+	for _, prior := range messages {
+		if prior.ID == reply.RetryOf && prior.Role == "assistant" && prior.Seq < reply.Seq {
+			return prior, true
+		}
+	}
+	return pasuChatMessageRecord{}, false
+}
+
 func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 	p, err := a.principal(r)
 	if err != nil {
@@ -553,16 +599,22 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	// The preceding user message carries the text and attachments being re-run.
+	original := msg
+	for !original.RetryOf.IsZero() {
+		prior, found := pasuChatPriorRetry(rec.Messages, original)
+		if !found {
+			writeErr(w, domain.Conflict("the original turn is unavailable; send a new message"))
+			return
+		}
+		original = prior
+	}
 	var refs []pasuChatAttachmentRef
 	for i := len(rec.Messages) - 1; i >= 0; i-- {
-		if rec.Messages[i].Role == "user" && rec.Messages[i].Seq < msg.Seq {
+		if rec.Messages[i].Role == "user" && rec.Messages[i].Seq < original.Seq {
 			refs = rec.Messages[i].Attachments
-			if len(refs) > 0 {
-				if err := a.pasuChatValidateAttachments(r.Context(), p, rec, refs); err != nil {
-					writeErr(w, err)
-					return
-				}
+			if err := a.pasuChatValidateAttachments(r.Context(), p, rec, refs); err != nil {
+				writeErr(w, err)
+				return
 			}
 			break
 		}
@@ -595,7 +647,7 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	history := pasuChatHistory(*saved, msg.Seq)
+	history := pasuChatHistory(*saved, original.Seq)
 	a.startPasuChatRun(r.Context(), p, convID, selected, class, assistantID, "", history, refs)
 	writeJSON(w, http.StatusCreated, pasuChatMessageView{
 		ID: assistantID, Seq: newSeq + 1, Role: "assistant", State: "pending", RetryOf: msgID,
@@ -609,6 +661,47 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 // still records its outcome. The settle is guarded on state 'pending' inside
 // the conversation lock: the cancel route and the run cannot overwrite each
 // other.
+// Recheck the current actor and exact attachment versions both before opening
+// any bytes and at the final inference gate. Changes never expand the role
+// set captured at admission.
+func (a *App) pasuChatRunActor(ctx context.Context, p domain.Principal, id domain.ID, class inference.DataClass, refs []pasuChatAttachmentRef) (domain.Principal, error) {
+	user, err := a.Users.Get(ctx, p.UserID)
+	if err != nil || !user.Active || user.MustChangePassword {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	roles, err := domain.ParseRoles(user.Roles)
+	if err != nil {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	current := p
+	current.Roles = nil
+	for _, role := range p.Roles {
+		if slices.Contains(roles, role) {
+			current.Roles = append(current.Roles, role)
+		}
+	}
+	need := []string{"pasu_chat:write"}
+	if len(refs) != 0 {
+		need = append(need, "files:read")
+	}
+	allowed := false
+	for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff} {
+		if current.HasRole(role) && a.Identity.StillHolds(ctx, current, role, need...) == nil {
+			allowed = true
+			break
+		}
+	}
+	if !allowed || a.pasuChatGuard(ctx, current, true) != nil {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	rec, kind, err := a.pasuChatLoadRecord(ctx, current, id)
+	if err != nil || kind != pasuChatOwner || (rec.MatterID != "") != (class == inference.Protected) ||
+		a.pasuChatValidateAttachments(ctx, current, rec, refs) != nil {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	return current, nil
+}
+
 func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID domain.ID, selected inference.Key, class inference.DataClass, assistantID domain.ID, text string, history []pasuChatMessageView, refs []pasuChatAttachmentRef) {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	pasuChatRuns.Store(string(assistantID), cancel)
@@ -619,18 +712,20 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		}()
 		var resp doctender.Response
 		var attempts []inference.Attempt
-		err := error(nil)
-		prompt, promptErr := a.pasuChatPrompt(runCtx, p, history, text, refs)
-		if promptErr != nil {
-			err = promptErr
-		} else {
-			resp, attempts, err = a.callPasuInference(runCtx, p, inference.Request{Primary: selected, Class: class}, prompt,
-				func(_ context.Context, k inference.Key, c inference.DataClass) error {
-					if k != selected || c != class {
-						return inference.ErrDenied
-					}
-					return nil
-				})
+		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
+		if err == nil {
+			var prompt doctender.Request
+			prompt, err = a.pasuChatPrompt(runCtx, actor, history, text, refs)
+			if err == nil {
+				resp, attempts, err = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
+					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
+						if k != selected || c != class {
+							return inference.ErrDenied
+						}
+						_, err := a.pasuChatRunActor(ctx, p, convID, class, refs)
+						return err
+					})
+			}
 		}
 		state, body := "failed", ""
 		switch {
@@ -695,9 +790,7 @@ func (a *App) pasuChatPrompt(ctx context.Context, p domain.Principal, history []
 		parts = append(parts, doctender.Part{Text: text})
 	}
 	for _, ref := range refs {
-		// The actor's access was verified at admission; the bytes are read by
-		// the system processor, the same pattern Doc Tender uses.
-		dl, err := a.Files.OpenForProcessing(ctx, systemPrincipal(), ref.FileID, ref.VersionID)
+		dl, err := a.Files.OpenVersion(ctx, p, ref.FileID, ref.VersionID, false)
 		if err != nil {
 			return doctender.Request{}, err
 		}

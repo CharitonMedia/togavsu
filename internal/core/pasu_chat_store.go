@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -85,6 +86,7 @@ type pasuChatFilingRecord struct {
 	Destination string    `json:"destination"`
 	MatterID    string    `json:"matter_id,omitempty"`
 	CreatedAt   int64     `json:"created_at"`
+	FolderID    domain.ID `json:"folder_id,omitempty"`
 }
 
 type pasuChatTaskLink struct {
@@ -147,6 +149,13 @@ func newPasuChatStore(rows settings.Store, key []byte, now func() time.Time) (*p
 
 func (a *App) pasuChatRows() (*pasuChatStore, error) {
 	return newPasuChatStore(db.SettingsStore{DB: a.Pool, Dialect: "postgres"}, a.setupKey, a.now)
+}
+
+func (a *App) pasuChatRowsForContext(ctx context.Context) (*pasuChatStore, error) {
+	if tx := audit.Tx(ctx, a.Pool); tx != nil {
+		return newPasuChatStore(db.SettingsStoreInTx(tx, "postgres"), a.setupKey, a.now)
+	}
+	return a.pasuChatRows()
 }
 
 // getConv reads one conversation record. found is false when it does not exist.

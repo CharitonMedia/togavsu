@@ -42,6 +42,9 @@
   var filingForm = root.querySelector("[data-chat-filing]");
   var filingDestEl = root.querySelector("[data-chat-filing-destination]");
   var filingMatterOpt = root.querySelector("[data-chat-filing-matter]");
+  var filingFolderEl = root.querySelector("[data-chat-filing-folder]");
+  var filingFolderField = root.querySelector("[data-chat-folder-field]");
+  var newMatterEl = root.querySelector("[data-chat-new-matter]");
   var filingStateEl = root.querySelector("[data-chat-filing-state]");
   var taskLinkEl = root.querySelector("[data-chat-tasklink]");
   var taskLinkForm = root.querySelector("[data-chat-tasklink-form]");
@@ -53,12 +56,14 @@
   var pollTimer = null;
   var draftTimer = null;
   var draftDirty = false;
+  var draftSave = null;
+  var openSequence = 0;
   var blocked = false;
   var needsPick = false;
   var usersCache = null;
   var picker = null;
 
-  async function api(method, path, body) {
+  async function api(method, path, body, apiBase) {
     var options = {method: method, credentials: "same-origin", headers: {Accept: "application/json"}};
     // The session gate requires the CSRF token on every unsafe method, with or
     // without a body (cancel, retry and share revocation send none).
@@ -69,7 +74,7 @@
       options.headers["Content-Type"] = "application/json";
       options.body = JSON.stringify(body);
     }
-    var res = await fetch(base + path, options);
+    var res = await fetch((apiBase || base) + path, options);
     var out = await res.json().catch(function () { return null; });
     if (!res.ok) {
       var err = new Error((out && (out.message || (out.error && out.error.message))) || "The request could not be completed.");
@@ -78,6 +83,50 @@
     }
     return out;
   }
+
+  async function resourceList(path) {
+    var out = [];
+    var cursor = "";
+    do {
+      var query = cursor ? (path.indexOf("?") >= 0 ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : "";
+      var page = await api("GET", path + query, undefined, "/api/v1");
+      out = out.concat(page.data || page.items || []);
+      var next = (page.page && page.page.next_cursor) || page.next_cursor || "";
+      if (next && next === cursor) throw new Error("The list did not advance.");
+      cursor = next;
+    } while (cursor);
+    return out;
+  }
+
+  async function loadFilingFolders() {
+    var thread = current;
+    var active = !!thread && !!thread.matter_id && filingDestEl.value === "matter";
+    filingFolderField.hidden = !active;
+    filingFolderEl.replaceChildren();
+    if (!active) return;
+    var folders = await resourceList("/folders?matter_id=" + encodeURIComponent(thread.matter_id));
+    if (!current || current.id !== thread.id || filingDestEl.value !== "matter") return;
+    folders.forEach(function (folder) {
+      filingFolderEl.add(new Option(folder.name, folder.id));
+    });
+    if (!folders.length) notice("This matter has no available folders.");
+  }
+
+  newMatterEl.addEventListener("focus", async function loadMatters() {
+    try {
+      var matters = await resourceList("/matters");
+      var selected = newMatterEl.value;
+      newMatterEl.replaceChildren(new Option("Office", ""));
+      matters.forEach(function (matter) {
+        newMatterEl.add(new Option(matter.name || matter.number || matter.id, matter.id));
+      });
+      newMatterEl.value = selected;
+      newMatterEl.removeEventListener("focus", loadMatters);
+    } catch (e) {
+      notice(e.message);
+    }
+  });
+  filingDestEl.addEventListener("change", function () { loadFilingFolders().catch(function (e) { notice(e.message); }); });
 
   function notice(message) {
     noticeEl.textContent = message;
@@ -107,27 +156,30 @@
     updateSendState();
   }
 
-  function loadModels() {
+  async function loadModels() {
     var q = current && current.matter_id ? "?matter_id=" + encodeURIComponent(current.matter_id) : "";
-    return api("GET", "/models" + q).then(function (out) { return out.models || []; });
+    var cursor = "";
+    var models = [];
+    do {
+      var page = await api("GET", "/models" + q + (cursor ? (q ? "&" : "?") + "cursor=" + encodeURIComponent(cursor) : ""));
+      models = models.concat(page.models || []);
+      var next = (page.page && page.page.next_cursor) || "";
+      if (next && next === cursor) throw new Error("The model list did not advance.");
+      cursor = next;
+    } while (cursor);
+    return models;
   }
 
   function rebuildEfforts(option) {
     var keep = effortEl.value;
     effortEl.replaceChildren();
-    var auto = document.createElement("option");
-    auto.value = "";
-    auto.textContent = "Auto";
-    effortEl.appendChild(auto);
-    ((option && option.efforts) || []).forEach(function (e) {
-      var el = document.createElement("option");
-      el.value = e;
-      el.textContent = e;
-      effortEl.appendChild(el);
+    var efforts = (option && option.efforts) || [];
+    if (!efforts.length) effortEl.add(new Option("Not available", ""));
+    efforts.forEach(function (e) {
+      effortEl.add(new Option(e === "" ? "Auto" : e, e));
     });
-    // Effort is independent, but an effort the new model does not advertise
-    // cannot stay selected; Auto always remains available.
-    effortEl.value = Array.prototype.some.call(effortEl.options, function (o) { return o.value === keep; }) ? keep : "";
+    effortEl.disabled = !efforts.length;
+    if (efforts.indexOf(keep) !== -1) effortEl.value = keep;
   }
 
   // ---------------------------------------------------------------- messages
@@ -239,6 +291,7 @@
     filingStateEl.textContent = view.filing ? "Last filed " + fmtTime(view.filing.created_at) + " to " + (view.filing.destination === "matter" ? "the matter folder" : "the office library") + "." : "";
     filingMatterOpt.hidden = !view.matter_id;
     if (!view.matter_id) filingDestEl.value = "office";
+    filingFolderField.hidden = filingDestEl.value !== "matter";
     renderShares();
     renderTaskLinks();
     schedulePoll();
@@ -277,7 +330,7 @@
     (current.task_links || []).forEach(function (id) {
       var li = document.createElement("li");
       var link = document.createElement("a");
-      link.href = "/pasu?view=my&focus_task=" + encodeURIComponent(id);
+      link.href = "/api/v1/pasu/tasks/" + encodeURIComponent(id);
       link.textContent = "Board task " + id;
       li.appendChild(link);
       taskLinksEl.appendChild(li);
@@ -307,7 +360,10 @@
 
   async function refreshThread() {
     if (!current) return;
-    current = await api("GET", "/conversations/" + encodeURIComponent(current.id));
+    var id = current.id;
+    var next = await api("GET", "/conversations/" + encodeURIComponent(id));
+    if (!current || current.id !== id || next.version < current.version) return;
+    current = next;
     isOwner = viewIsOwner(current);
     renderThread();
   }
@@ -326,46 +382,66 @@
 
   async function saveDraft() {
     if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
-    if (!isOwner || !current || !draftDirty) return;
-    draftDirty = false;
+    if (draftSave) return draftSave;
+    if (!isOwner || !current || !draftDirty) return true;
+    var id = current.id;
+    var path = "/conversations/" + encodeURIComponent(id);
     var sel = picker.getValue();
     var body = {
       version: current.version,
       draft_text: textEl.value,
       draft_connection_id: sel ? sel.connection_id : null,
-      // The exact connection revision the picker showed travels with the
-      // selection, so reopening never adopts a changed or revoked revision.
       draft_connection_revision: sel && sel.connection_revision ? sel.connection_revision : null,
       draft_model: sel ? sel.model : null,
       draft_effort: sel && effortEl.value ? effortEl.value : null
     };
-    try {
-      current = await api("PATCH", "/conversations/" + encodeURIComponent(current.id), body);
-    } catch (e) {
-      // A version conflict means the conversation moved on: take the new
-      // version and save the same draft once more.
+    draftDirty = false;
+    draftSave = (async function () {
       try {
-        current = await api("GET", "/conversations/" + encodeURIComponent(current.id));
-        body.version = current.version;
-        current = await api("PATCH", "/conversations/" + encodeURIComponent(current.id), body);
-      } catch (e2) {
-        draftDirty = true;
-        notice("Draft could not be saved: " + e2.message);
+        var view;
+        try {
+          view = await api("PATCH", path, body);
+        } catch (err) {
+          if (err.status !== 409) throw err;
+          var fresh = await api("GET", path);
+          body.version = fresh.version;
+          view = await api("PATCH", path, body);
+        }
+        if (current && current.id === id && view.version >= current.version) current = view;
+        return true;
+      } catch (err) {
+        if (current && current.id === id) {
+          draftDirty = true;
+          notice("Draft could not be saved: " + err.message);
+        }
+        return false;
       }
-    }
+    })();
+    try { return await draftSave; }
+    finally { draftSave = null; }
   }
 
   async function flushDraft() {
-    await saveDraft();
+    do {
+      if (!await saveDraft()) throw new Error("Could not save the draft. It is still here.");
+    } while (draftDirty && isOwner && current);
   }
 
   // ---------------------------------------------------------------- thread
 
   async function openConversation(id) {
-    await flushDraft();
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    var opening = ++openSequence;
     try {
+      await flushDraft();
+      if (opening !== openSequence) return;
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       var view = await api("GET", "/conversations/" + encodeURIComponent(id));
+      if (opening !== openSequence) return;
+      await flushDraft();
+      if (opening !== openSequence) return;
+      filingDestEl.value = "office";
+      filingFolderEl.replaceChildren();
+      filingFolderField.hidden = true;
       current = view;
       isOwner = viewIsOwner(view);
       needsPick = false;
@@ -394,6 +470,7 @@
           // only fills the label.
           try {
             var models = await loadModels();
+            if (opening !== openSequence || !current || current.id !== id) return;
             var match = models.find(function (m) {
               return m.connection_id === draft.connection_id && m.model === draft.model &&
                 m.connection_revision === draft.connection_revision;
@@ -418,7 +495,7 @@
       });
       notice("");
     } catch (e) {
-      notice(e.message);
+      if (opening === openSequence) notice(e.message);
     }
   }
 
@@ -458,7 +535,7 @@
     button.disabled = true;
     try {
       await flushDraft();
-      var view = await api("POST", "/conversations", {});
+      var view = await api("POST", "/conversations", newMatterEl.value ? {matter_id: newMatterEl.value} : {});
       await loadList(false);
       await openConversation(view.id);
     } catch (e) {
@@ -481,6 +558,9 @@
     e.preventDefault();
     var sel = selection();
     if (!sel) { notice("Choose an approved model before sending."); return; }
+    if (!current) return;
+    var threadID = current.id;
+    var endpoint = "/conversations/" + encodeURIComponent(threadID);
     sendBtn.disabled = true;
     try {
       var body = {
@@ -490,14 +570,18 @@
         model: sel.model,
         effort: sel.effort
       };
-      await api("POST", "/conversations/" + encodeURIComponent(current.id) + "/messages", body);
+      await flushDraft();
+      if (!current || current.id !== threadID) return;
+      await api("POST", endpoint + "/messages", body);
+      if (!current || current.id !== threadID || textEl.value !== body.text) return;
       textEl.value = "";
       draftDirty = false;
       needsPick = false;
       showBlocked("");
       // The send carries the text, so the stored draft no longer needs it.
       try {
-        current = await api("PATCH", "/conversations/" + encodeURIComponent(current.id), {version: current.version, draft_text: ""});
+        var updated = await api("PATCH", endpoint, {version: current.version, draft_text: ""});
+        if (current && current.id === threadID && updated.version >= current.version) current = updated;
       } catch (e) { /* the draft clearing is best-effort; the message is sent */ }
       notice("");
       await refreshThread();
@@ -505,6 +589,7 @@
     } catch (e) {
       // A refused selection keeps the draft exactly as typed; the user picks
       // a current model (or effort) before the next send. No fallback happens.
+      if (!current || current.id !== threadID) return;
       notice(e.message);
       if (e.status === 409) needsPick = true;
       updateSendState();
@@ -542,10 +627,17 @@
 
   filingForm.addEventListener("submit", async function (e) {
     e.preventDefault();
+    var thread = current;
+    if (!thread) return;
     var body = {destination: filingDestEl.value};
-    if (body.destination === "matter") body.matter_id = current.matter_id;
+    if (body.destination === "matter") {
+      if (!filingFolderEl.value) { notice("Choose a matter folder before filing."); return; }
+      body.matter_id = thread.matter_id;
+      body.folder_id = filingFolderEl.value;
+    }
     try {
-      var out = await api("POST", "/conversations/" + encodeURIComponent(current.id) + "/filing", body);
+      var out = await api("POST", "/conversations/" + encodeURIComponent(thread.id) + "/filing", body);
+      if (!current || current.id !== thread.id) return;
       filingStateEl.textContent = out.created
         ? "Transcript filed " + fmtTime(out.filing.created_at) + "."
         : "Transcript is unchanged; the existing filing already holds it.";

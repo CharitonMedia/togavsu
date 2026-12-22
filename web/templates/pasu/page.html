@@ -72,6 +72,9 @@
       <div class="pasu-chat-columns">
         <section class="pasu-chat-pane" aria-label="Conversations">
           <div class="pasu-chat-toolbar">
+            <label>Conversation workspace
+              <select data-chat-new-matter><option value="">Office</option></select>
+            </label>
             <button type="button" data-chat-new>New conversation</button>
             <button type="button" data-chat-refresh>Refresh list</button>
           </div>
@@ -108,6 +111,9 @@
                 <option value="office">Office library</option>
                 <option value="matter" data-chat-filing-matter hidden>This conversation's matter</option>
               </select>
+            </label>
+            <label data-chat-folder-field hidden>Matter folder
+              <select data-chat-filing-folder></select>
             </label>
             <button type="submit">File transcript</button>
             <span class="muted" data-chat-filing-state role="status"></span>

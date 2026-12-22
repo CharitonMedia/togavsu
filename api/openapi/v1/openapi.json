@@ -86611,7 +86611,7 @@
                               },
                               "effort": {
                                 "type": "string",
-                                "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                                "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                               },
                               "blocked": {
                                 "type": "boolean",
@@ -86675,7 +86675,7 @@
                                 },
                                 "effort": {
                                   "type": "string",
-                                  "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                                  "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                                 },
                                 "provider": {
                                   "type": "string"
@@ -86786,6 +86786,11 @@
                                 ]
                               },
                               "matter_id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "description": "UUIDv7."
+                              },
+                              "folder_id": {
                                 "type": "string",
                                 "format": "uuid",
                                 "description": "UUIDv7."
@@ -86976,7 +86981,7 @@
                         },
                         "effort": {
                           "type": "string",
-                          "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                          "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                         },
                         "blocked": {
                           "type": "boolean",
@@ -87040,7 +87045,7 @@
                           },
                           "effort": {
                             "type": "string",
-                            "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                            "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                           },
                           "provider": {
                             "type": "string"
@@ -87151,6 +87156,11 @@
                           ]
                         },
                         "matter_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "folder_id": {
                           "type": "string",
                           "format": "uuid",
                           "description": "UUIDv7."
@@ -87378,7 +87388,7 @@
                         },
                         "effort": {
                           "type": "string",
-                          "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                          "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                         },
                         "blocked": {
                           "type": "boolean",
@@ -87442,7 +87452,7 @@
                           },
                           "effort": {
                             "type": "string",
-                            "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                            "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                           },
                           "provider": {
                             "type": "string"
@@ -87553,6 +87563,11 @@
                           ]
                         },
                         "matter_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "folder_id": {
                           "type": "string",
                           "format": "uuid",
                           "description": "UUIDv7."
@@ -87744,7 +87759,7 @@
                         },
                         "effort": {
                           "type": "string",
-                          "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                          "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                         },
                         "blocked": {
                           "type": "boolean",
@@ -87808,7 +87823,7 @@
                           },
                           "effort": {
                             "type": "string",
-                            "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                            "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                           },
                           "provider": {
                             "type": "string"
@@ -87919,6 +87934,11 @@
                           ]
                         },
                         "matter_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
+                        "folder_id": {
                           "type": "string",
                           "format": "uuid",
                           "description": "UUIDv7."
@@ -88102,7 +88122,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                        "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                       },
                       {
                         "type": "null"
@@ -88208,7 +88228,7 @@
                         },
                         "effort": {
                           "type": "string",
-                          "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                          "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                         },
                         "provider": {
                           "type": "string"
@@ -88311,7 +88331,7 @@
                         },
                         "effort": {
                           "type": "string",
-                          "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                          "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                         },
                         "provider": {
                           "type": "string"
@@ -88469,7 +88489,7 @@
                   },
                   "effort": {
                     "type": "string",
-                    "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                    "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                   },
                   "attachments": {
                     "type": "array",
@@ -88517,6 +88537,27 @@
           "Pasu"
         ],
         "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor returned by the previous model page."
+          },
           {
             "in": "query",
             "name": "matter_id",
@@ -88575,7 +88616,7 @@
                             "items": {
                               "type": "string"
                             },
-                            "description": "Named efforts the approved metadata advertises. Empty means only Auto is offered."
+                            "description": "Named efforts the approved metadata advertises. An empty list means this model does not advertise an effort control."
                           }
                         },
                         "required": [
@@ -88625,7 +88666,9 @@
             "pasu_chat:read"
           ],
           "public": false,
-          "client": "deny"
+          "client": "deny",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -88676,6 +88719,25 @@
               "default": 50
             },
             "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Updated-at microsecond of the last row of the previous page; pairs with cursor."
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Conversation id of the last row of the previous page, for a stable keyset page."
           },
           {
             "in": "query",
@@ -89111,7 +89173,7 @@
       "post": {
         "operationId": "filePasuChatTranscript",
         "summary": "File the conversation transcript",
-        "description": "Owner only, and an API token also needs files:write because filing writes file-store records. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access.",
+        "description": "Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access.",
         "tags": [
           "Pasu"
         ],
@@ -89175,6 +89237,11 @@
                           "format": "uuid",
                           "description": "UUIDv7."
                         },
+                        "folder_id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "UUIDv7."
+                        },
                         "created_at": {
                           "type": "string",
                           "format": "date-time",
@@ -89230,6 +89297,7 @@
           ],
           "scopes": [
             "pasu_chat:write",
+            "pasu_chat:read",
             "files:write"
           ],
           "public": false,
@@ -89287,6 +89355,18 @@
                     ]
                   },
                   "matter_id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUIDv7."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "folder_id": {
                     "anyOf": [
                       {
                         "type": "string",
@@ -89547,7 +89627,7 @@
                     },
                     "effort": {
                       "type": "string",
-                      "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                      "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                     },
                     "provider": {
                       "type": "string"
@@ -89757,7 +89837,7 @@
                     },
                     "effort": {
                       "type": "string",
-                      "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."
+                      "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."
                     },
                     "provider": {
                       "type": "string"

@@ -109,6 +109,12 @@ func (s SettingsStore) Transact(ctx context.Context, fn func(settings.Store) err
 	return tx.Commit()
 }
 
+// SettingsStoreInTx uses an existing transaction for a coordinated settings
+// write. The caller owns commit and rollback.
+func SettingsStoreInTx(tx *sql.Tx, dialect string) settings.Store {
+	return &settingsTx{tx: tx, dialect: dialect, locked: map[string]bool{}}
+}
+
 type settingsTx struct {
 	tx      *sql.Tx
 	dialect string

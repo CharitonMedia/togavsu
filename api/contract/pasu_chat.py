@@ -5,7 +5,7 @@ from contract.schemas import _dt, _null, _obj, _uuid
 _ID = _uuid()
 _STAMP = _dt()
 _AVAILABILITY = {"type": "string", "enum": ["available", "unavailable", "unknown"]}
-_EFFORT = {"type": "string", "description": "A named effort the approved metadata advertises for the model, or an empty string for Auto."}
+_EFFORT = {"type": "string", "description": "A named effort the approved metadata advertises for the model, or empty to omit the effort override."}
 
 _ATTACHMENT = _obj({"file_id": _ID, "version_id": _ID}, ["file_id", "version_id"])
 _MESSAGE = _obj({
@@ -29,7 +29,7 @@ _DRAFT = _obj({
 _SHARE = _obj({"id": _ID, "conversation_id": _ID, "user_id": _ID, "created_at": _STAMP},
               ["id", "conversation_id", "user_id", "created_at"])
 _FILING = _obj({"file_id": _ID, "version_id": _ID, "destination": {"type": "string", "enum": ["matter", "office"]},
-                "matter_id": _ID, "created_at": _STAMP},
+                "matter_id": _ID, "folder_id": _ID, "created_at": _STAMP},
                ["file_id", "version_id", "destination", "created_at"])
 _CONVERSATION = _obj({
     "id": _ID, "owner_id": _ID, "matter_id": _ID,
@@ -50,7 +50,7 @@ _MODEL = _obj({
     "connection_id": {"type": "string"}, "provider": {"type": "string"}, "model": {"type": "string"},
     "connection_revision": {"type": "integer", "minimum": 1},
     "availability": _AVAILABILITY,
-    "efforts": {"type": "array", "items": {"type": "string"}, "description": "Named efforts the approved metadata advertises. Empty means only Auto is offered."},
+    "efforts": {"type": "array", "items": {"type": "string"}, "description": "Named efforts the approved metadata advertises. An empty list means this model does not advertise an effort control."},
 }, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts"])
 
 # The generator creates the path parameters (conversation_id, message_id,
@@ -123,14 +123,17 @@ def add_pasu_chat_routes(api) -> None:
             summary="List the approved Model·Effort picker options",
             description="The picker reads this on open: it first runs the authorized approved-metadata refresh once per distinct approved connection — a provider that does not answer keeps the stored inventory — then returns the current approved projection for the caller and classification with provider labels only. No prompt is sent, no polling, no send-time health check, and no endpoint, account or credential metadata. A matter_id asks for the protected classification; without it, general.",
             response_schema=_obj({"models": {"type": "array", "items": _MODEL}}, ["models"]),
-            extra_parameters=[{"in": "query", "name": "matter_id", "required": False, "schema": _ID,
+            query=["limit"], extra_parameters=[{
+                "in": "query", "name": "cursor", "required": False, "schema": {"type": "string"},
+                "description": "Opaque cursor returned by the previous model page.",
+            }, {"in": "query", "name": "matter_id", "required": False, "schema": _ID,
                                "description": "Ask for the protected classification of this matter instead of general."}],
             **read)
     api.add("get", "/api/v1/pasu/chat/oversight", operation_id="listPasuChatOversight",
             summary="List shared conversations for oversight",
             description="Administrator only: metadata and message counts of shared conversations, never message bodies. An admin reads one shared conversation's content through the detail route; private conversations never appear here.",
             response_schema=_obj({"conversations": {"type": "array", "items": _OVERSIGHT}}, ["conversations"]),
-            query=["limit"], extra_parameters=[{
+            query=["limit"], extra_parameters=[_KEYSET, _CURSOR, {
                 "in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "Only shared conversations bound to this matter.",
             }], **{**read, "roles": ["admin"]})
@@ -146,13 +149,14 @@ def add_pasu_chat_routes(api) -> None:
             **write)
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/filing", operation_id="filePasuChatTranscript",
             summary="File the conversation transcript",
-            description="Owner only, and an API token also needs files:write because filing writes file-store records. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access.",
+            description="Owner only, and an API token also needs pasu_chat:read to export conversation content and files:write to file it. Files through the existing file-store rules to a matter folder or the office library. Saving twice with an unchanged transcript adds no version: the save is one idempotent versioned write per destination. Filings never cross matter access.",
             body_schema=_obj({
                 "destination": {"type": "string", "enum": ["matter", "office"]},
                 "matter_id": _null(_ID),
+                "folder_id": _null(_ID),
             }, ["destination"]),
             response_schema=_obj({"created": {"type": "boolean"}, "filing": _FILING}, ["created", "filing"]),
-            **{**write, "scopes": ["pasu_chat:write", "files:write"]})
+            **{**write, "scopes": ["pasu_chat:write", "pasu_chat:read", "files:write"]})
     api.add("post", "/api/v1/pasu/chat/conversations/{conversation_id}/task-links", operation_id="linkPasuChatTask",
             summary="Link a board task to the conversation",
             description="Owner only, and an API token also needs pasu_tasks:read because linking reads and references board tasks. Only while the Kanban board module is enabled. The task must be one the caller can already access. Linking is optional; layout changes never alter conversation permissions.",

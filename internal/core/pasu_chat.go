@@ -83,7 +83,7 @@ const (
 // it. A record the caller may not read, or that sits outside the caller's
 // matters, reads as absent.
 func (a *App) pasuChatLoadRecord(ctx context.Context, p domain.Principal, id domain.ID) (pasuChatRecord, pasuChatAccess, error) {
-	rows, err := a.pasuChatRows()
+	rows, err := a.pasuChatRowsForContext(ctx)
 	if err != nil {
 		return pasuChatRecord{}, 0, err
 	}
@@ -196,6 +196,7 @@ type pasuChatFilingView struct {
 	VersionID   domain.ID `json:"version_id"`
 	Destination string    `json:"destination"`
 	MatterID    string    `json:"matter_id,omitempty"`
+	FolderID    domain.ID `json:"folder_id,omitempty"`
 	CreatedAt   string    `json:"created_at"`
 }
 
@@ -214,11 +215,28 @@ type pasuChatConversationView struct {
 	TaskLinks  []domain.ID           `json:"task_links,omitempty"`
 }
 
+func (a *App) pasuChatVisibleMessages(ctx context.Context, p domain.Principal, records []pasuChatMessageRecord) []pasuChatMessageView {
+	messages := pasuChatMessageViewsOf(records)
+	for i := range messages {
+		refs := messages[i].Attachments
+		messages[i].Attachments = nil
+		if a.Files == nil || (p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "files:read")) {
+			continue
+		}
+		for _, ref := range refs {
+			if _, err := a.Files.Version(ctx, p, ref.FileID, ref.VersionID); err == nil {
+				messages[i].Attachments = append(messages[i].Attachments, ref)
+			}
+		}
+	}
+	return messages
+}
+
 func (a *App) pasuChatView(ctx context.Context, p domain.Principal, rec pasuChatRecord, kind pasuChatAccess) (pasuChatConversationView, error) {
 	view := pasuChatConversationView{
 		ID: rec.ID, OwnerID: rec.OwnerID, MatterID: rec.MatterID, Visibility: rec.Visibility, Version: rec.Version,
 		CreatedAt: domain.FormatUTC(time.UnixMicro(rec.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(rec.UpdatedAt)),
-		Messages: pasuChatMessageViewsOf(rec.Messages),
+		Messages: a.pasuChatVisibleMessages(ctx, p, rec.Messages),
 	}
 	if kind != pasuChatOwner {
 		return view, nil
@@ -231,14 +249,23 @@ func (a *App) pasuChatView(ctx context.Context, p domain.Principal, rec pasuChat
 		shares = append(shares, pasuChatShareViewOf(s, rec.ID))
 	}
 	view.Shares = shares
-	if len(rec.Filings) > 0 {
-		// Filings append in creation order, so the last is the latest.
-		f := rec.Filings[len(rec.Filings)-1]
-		view.Filing = &pasuChatFilingView{FileID: f.FileID, VersionID: f.VersionID, Destination: f.Destination, MatterID: f.MatterID, CreatedAt: domain.FormatUTC(time.UnixMicro(f.CreatedAt))}
+	if a.Files != nil && (p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "files:read")) {
+		for i := len(rec.Filings) - 1; i >= 0; i-- {
+			f := rec.Filings[i]
+			if _, err := a.Files.Version(ctx, p, f.FileID, f.VersionID); err != nil {
+				continue
+			}
+			view.Filing = &pasuChatFilingView{FileID: f.FileID, VersionID: f.VersionID, Destination: f.Destination, MatterID: f.MatterID, FolderID: f.FolderID, CreatedAt: domain.FormatUTC(time.UnixMicro(f.CreatedAt))}
+			break
+		}
 	}
 	links := make([]domain.ID, 0, len(rec.TaskLinks))
-	for _, l := range rec.TaskLinks {
-		links = append(links, l.TaskID)
+	if a.PasuTasks != nil && pasu.Require(ctx, a.Settings, pasu.KanbanInbox) == nil {
+		for _, l := range rec.TaskLinks {
+			if _, err := a.PasuTasks.Get(ctx, p, l.TaskID); err == nil {
+				links = append(links, l.TaskID)
+			}
+		}
 	}
 	view.TaskLinks = links
 	return view, nil
@@ -713,7 +740,21 @@ func (a *App) pasuChatOversight(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	matterFilter := r.URL.Query().Get("matter_id")
+	query := r.URL.Query()
+	matterFilter := query.Get("matter_id")
+	cursorID := domain.ID(query.Get("cursor"))
+	var before int64
+	if raw := query.Get("before"); raw != "" {
+		before, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || before < 0 {
+			writeErr(w, domain.Invalid("before", "expected a numeric cursor"))
+			return
+		}
+	}
+	var next any
+	var nextBefore any
+	var last pasuChatIndexEntry
+	gate := access.Gate{Policy: a.Practice.Policy}
 	rows, err := a.pasuChatRows()
 	if err != nil {
 		writeErr(w, err)
@@ -732,15 +773,41 @@ func (a *App) pasuChatOversight(w http.ResponseWriter, r *http.Request) {
 		if matterFilter != "" && e.MatterID != matterFilter {
 			continue
 		}
+		if before > 0 && !(e.UpdatedAt < before || (e.UpdatedAt == before && e.ID < cursorID)) {
+			continue
+		}
+		if e.MatterID != "" && gate.VisibleMatter(r.Context(), p, domain.ID(e.MatterID)) != nil {
+			continue
+		}
+		if len(out) == size {
+			next, nextBefore = last.ID, last.UpdatedAt
+			break
+		}
+		last = e
 		out = append(out, pasuChatOversightView{
 			ID: e.ID, OwnerID: e.OwnerID, MatterID: e.MatterID, Visibility: e.Visibility, Messages: e.Messages,
 			CreatedAt: domain.FormatUTC(time.UnixMicro(e.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(e.UpdatedAt)),
 		})
-		if len(out) == size {
-			break
+	}
+	pasuResult(w, map[string]any{"conversations": out, "page": map[string]any{"limit": size, "next_cursor": next, "next_before": nextBefore}}, nil)
+}
+
+func pasuChatFilingScopes(p domain.Principal) error {
+	if p.Source == domain.SourceAPIToken {
+		for _, scope := range []string{"pasu_chat:read", "files:write"} {
+			if !slices.Contains(p.Scopes, scope) {
+				return domain.Forbidden("missing Pasu operation scope: " + scope)
+			}
 		}
 	}
-	pasuResult(w, map[string]any{"conversations": out}, nil)
+	return nil
+}
+
+func pasuChatDestinationID(actual *domain.ID, requested domain.ID) bool {
+	if actual == nil {
+		return requested.IsZero()
+	}
+	return *actual == requested
 }
 
 func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
@@ -753,15 +820,14 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	// Filing writes file-store records, so it also demands the file-write
-	// scope on top of the chat write scope.
-	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "files:write") {
-		writeErr(w, domain.Forbidden("missing Pasu operation scope: files:write"))
+	if err := pasuChatFilingScopes(p); err != nil {
+		writeErr(w, err)
 		return
 	}
 	var in struct {
 		Destination string          `json:"destination"`
 		MatterID    json.RawMessage `json:"matter_id"`
+		FolderID    domain.ID       `json:"folder_id"`
 	}
 	if _, err := decodePasu(r, &in, "matter_id"); err != nil {
 		writeErr(w, err)
@@ -782,6 +848,17 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("matter_id", "a matter filing needs a matter; an office filing takes none"))
 		return
 	}
+	if in.FolderID != "" {
+		if matterID == "" {
+			writeErr(w, domain.Invalid("folder_id", "an office filing has no matter folder"))
+			return
+		}
+		folder, err := a.Files.GetFolder(r.Context(), p, in.FolderID)
+		if err != nil || folder.MatterID != matterID {
+			writeErr(w, domain.NotFound("folder"))
+			return
+		}
+	}
 	if matterID != "" {
 		gate := access.Gate{Policy: a.Practice.Policy}
 		if err := gate.VisibleMatter(r.Context(), p, matterID); err != nil {
@@ -792,18 +869,31 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 	id := pasuID(r, "conversation_id")
 	pasuChatFilingMu.Lock()
 	defer pasuChatFilingMu.Unlock()
-	rec, kind, err := a.pasuChatLoadRecord(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if kind != pasuChatOwner {
-		writeErr(w, domain.Forbidden("only the conversation owner can file it"))
-		return
-	}
-	transcript := pasuChatTranscript(rec, pasuChatMessageViewsOf(rec.Messages))
-	sum := pasuChatSHA256(transcript)
-	result, err := a.pasuChatSaveFiling(r, p, rec, in.Destination, matterID, transcript, sum)
+	var result any
+	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
+		rows, err := a.pasuChatRowsForContext(ctx)
+		if err != nil {
+			return err
+		}
+		// Use the same lock order as chat mutations. Both the file rows and
+		// the filing identity now commit together, including on server retry.
+		if _, _, err := rows.rows.Get(ctx, pasuChatIndexKey); err != nil {
+			return err
+		}
+		rec, kind, err := a.pasuChatLoadRecord(ctx, p, id)
+		if err != nil {
+			return err
+		}
+		if kind != pasuChatOwner {
+			return domain.Forbidden("only the conversation owner can file it")
+		}
+		if matterID != "" && rec.MatterID != string(matterID) {
+			return domain.Invalid("matter_id", "choose a folder in the conversation's matter")
+		}
+		transcript := pasuChatTranscript(rec, a.pasuChatVisibleMessages(ctx, p, rec.Messages))
+		result, err = a.pasuChatSaveFiling(r.WithContext(ctx), p, rec, in.Destination, matterID, in.FolderID, transcript, pasuChatSHA256(transcript))
+		return err
+	})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -811,24 +901,32 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (a *App) pasuChatSaveFiling(r *http.Request, p domain.Principal, c pasuChatRecord, destination string, matterID domain.ID, transcript, sum string) (any, error) {
-	rows, err := a.pasuChatRows()
+func (a *App) pasuChatSaveFiling(r *http.Request, p domain.Principal, c pasuChatRecord, destination string, matterID, folderID domain.ID, transcript, sum string) (any, error) {
+	rows, err := a.pasuChatRowsForContext(r.Context())
 	if err != nil {
 		return nil, err
 	}
 	existing := -1
 	for i := len(c.Filings) - 1; i >= 0; i-- {
 		f := c.Filings[i]
-		if f.Destination == destination && f.MatterID == string(matterID) {
+		if f.Destination == destination && f.MatterID == string(matterID) && f.FolderID == folderID {
 			existing = i
 			break
 		}
 	}
 	if existing >= 0 {
 		f := c.Filings[existing]
+		live, err := a.Files.Get(r.Context(), p, f.FileID)
+		if err != nil {
+			return nil, err
+		}
+		if live.TrashedAt != nil || live.SharedWithClient || live.Library != (destination == "office") ||
+			!pasuChatDestinationID(live.MatterID, matterID) || !pasuChatDestinationID(live.FolderID, folderID) {
+			return nil, domain.NotFound("filing")
+		}
 		// Idempotent save: an unchanged transcript adds no version.
 		if v, err := a.Files.Version(r.Context(), p, f.FileID, f.VersionID); err == nil && v.SHA256 == sum {
-			return map[string]any{"created": false, "filing": pasuChatFilingView{FileID: f.FileID, VersionID: f.VersionID, Destination: destination, MatterID: string(matterID), CreatedAt: v.CreatedAt}}, nil
+			return map[string]any{"created": false, "filing": pasuChatFilingView{FileID: f.FileID, VersionID: f.VersionID, Destination: destination, MatterID: string(matterID), FolderID: folderID, CreatedAt: v.CreatedAt}}, nil
 		}
 		v, err := a.Files.SaveVersion(r.Context(), p, f.FileID, strings.NewReader(transcript), int64(len(transcript)),
 			files.SaveOptions{How: "module", MediaType: "text/markdown"})
@@ -840,7 +938,7 @@ func (a *App) pasuChatSaveFiling(r *http.Request, p domain.Principal, c pasuChat
 				return nil, domain.Forbidden("only the conversation owner can file it")
 			}
 			for i := range rec.Filings {
-				if rec.Filings[i].FileID == f.FileID && rec.Filings[i].Destination == destination && rec.Filings[i].MatterID == string(matterID) {
+				if rec.Filings[i].FileID == f.FileID && rec.Filings[i].Destination == destination && rec.Filings[i].MatterID == string(matterID) && rec.Filings[i].FolderID == folderID {
 					rec.Filings[i].VersionID = v.ID
 					return nil, nil
 				}
@@ -850,7 +948,7 @@ func (a *App) pasuChatSaveFiling(r *http.Request, p domain.Principal, c pasuChat
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"created": true, "filing": pasuChatFilingView{FileID: f.FileID, VersionID: v.ID, Destination: destination, MatterID: string(matterID), CreatedAt: v.CreatedAt}}, nil
+		return map[string]any{"created": true, "filing": pasuChatFilingView{FileID: f.FileID, VersionID: v.ID, Destination: destination, MatterID: string(matterID), FolderID: folderID, CreatedAt: v.CreatedAt}}, nil
 	}
 	nf := files.NewFile{
 		Name:      fmt.Sprintf("pasu-chat-%s.md", string(c.ID)),
@@ -860,6 +958,7 @@ func (a *App) pasuChatSaveFiling(r *http.Request, p domain.Principal, c pasuChat
 	}
 	if destination == "matter" {
 		nf.MatterID = matterID
+		nf.FolderID = folderID
 	} else {
 		nf.Library = true
 	}
@@ -872,13 +971,13 @@ func (a *App) pasuChatSaveFiling(r *http.Request, p domain.Principal, c pasuChat
 		if rec.OwnerID != p.UserID {
 			return nil, domain.Forbidden("only the conversation owner can file it")
 		}
-		rec.Filings = append(rec.Filings, pasuChatFilingRecord{FileID: f.ID, VersionID: *f.CurrentVersionID, Destination: destination, MatterID: string(matterID), CreatedAt: at})
+		rec.Filings = append(rec.Filings, pasuChatFilingRecord{FileID: f.ID, VersionID: *f.CurrentVersionID, Destination: destination, MatterID: string(matterID), FolderID: folderID, CreatedAt: at})
 		return nil, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"created": true, "filing": pasuChatFilingView{FileID: f.ID, VersionID: *f.CurrentVersionID, Destination: destination, MatterID: string(matterID), CreatedAt: f.CreatedAt}}, nil
+	return map[string]any{"created": true, "filing": pasuChatFilingView{FileID: f.ID, VersionID: *f.CurrentVersionID, Destination: destination, MatterID: string(matterID), FolderID: folderID, CreatedAt: f.CreatedAt}}, nil
 }
 
 func pasuChatTranscript(c pasuChatRecord, messages []pasuChatMessageView) string {
@@ -887,7 +986,7 @@ func pasuChatTranscript(c pasuChatRecord, messages []pasuChatMessageView) string
 	if c.MatterID != "" {
 		fmt.Fprintf(&sb, "- Matter: %s\n", c.MatterID)
 	}
-	fmt.Fprintf(&sb, "- Exported: %s\n", domain.FormatUTC(time.UnixMicro(c.UpdatedAt)))
+	fmt.Fprintf(&sb, "- Started: %s\n", domain.FormatUTC(time.UnixMicro(c.CreatedAt)))
 	for _, m := range messages {
 		fmt.Fprintf(&sb, "\n## %s (%s)\n\n", pasuChatRoleLabel(m.Role), m.CreatedAt)
 		if m.State != "complete" {
@@ -965,19 +1064,11 @@ func (a *App) pasuChatTaskLink(w http.ResponseWriter, r *http.Request) {
 		if c.OwnerID != p.UserID {
 			return nil, domain.Forbidden("only the conversation owner can link a task")
 		}
-		var matterID string
-		err := audit.Conn(r.Context(), a.Pool).QueryRowContext(r.Context(), `SELECT COALESCE(matter_id,'') FROM pasu_tasks WHERE id=$1`, string(taskID)).Scan(&matterID)
-		if errors.Is(err, sql.ErrNoRows) {
+		if a.PasuTasks == nil {
 			return nil, domain.NotFound("task")
 		}
-		if err != nil {
+		if _, err := a.PasuTasks.Get(r.Context(), p, taskID); err != nil {
 			return nil, err
-		}
-		if matterID != "" {
-			gate := access.Gate{Policy: a.Practice.Policy}
-			if err := gate.VisibleMatter(r.Context(), p, domain.ID(matterID)); err != nil {
-				return nil, domain.NotFound("task")
-			}
 		}
 		for _, l := range c.TaskLinks {
 			if l.TaskID == taskID {

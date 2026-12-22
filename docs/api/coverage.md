@@ -592,7 +592,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-chat | `GET` | `/api/v1/pasu/chat/oversight` | `listPasuChatOversight` | required:listPasuChatOversight | admin | pasu_chat:read |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/shares` | `sharePasuChatConversation` | required:sharePasuChatConversation | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `DELETE` | `/api/v1/pasu/chat/shares/{share_id}` | `revokePasuChatShare` | required:revokePasuChatShare | admin, attorney, staff | pasu_chat:write |
-| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/filing` | `filePasuChatTranscript` | required:filePasuChatTranscript | admin, attorney, staff | pasu_chat:write, files:write |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/filing` | `filePasuChatTranscript` | required:filePasuChatTranscript | admin, attorney, staff | pasu_chat:write, pasu_chat:read, files:write |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/task-links` | `linkPasuChatTask` | required:linkPasuChatTask | admin, attorney, staff | pasu_chat:write, pasu_tasks:read |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/cancel` | `cancelPasuChatMessage` | required:cancelPasuChatMessage | admin, attorney, staff | pasu_chat:write |
 | pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/retry` | `retryPasuChatMessage` | required:retryPasuChatMessage | admin, attorney, staff | pasu_chat:write |

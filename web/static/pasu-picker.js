@@ -219,6 +219,8 @@ window.PasuPicker = (function () {
         el.setAttribute("role", "option");
         el.setAttribute("aria-selected", String(sameOption(o, value)));
         el.textContent = optionLabel(o, options);
+        // Keep the search input focused until a pointer click selects the option.
+        el.addEventListener("mousedown", function (e) { e.preventDefault(); });
         el.addEventListener("click", function () { emitChange(o); });
         list.appendChild(el);
       });
