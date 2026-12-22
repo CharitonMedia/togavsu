@@ -438,6 +438,74 @@ class ScopedIntakeTests(unittest.TestCase):
         c.followup.assert_not_called()
         c.roll_over.assert_not_called()
 
+    def test_introduced_regression_dispatch_requires_current_terminal_scoped_direction(self):
+        f={"kind":"regression","file":"x.py:8","detail":"Restore removed behavior",
+           "criterion":"","criterion_text":"","base_evidence":"old behavior", "head_evidence":"new broken behavior"}
+        for case in ("valid", "automatic", "stale", "unrelated", "unproven", "nonterminal", "exhausted", "wrong_agent"):
+            with self.subTest(case=case):
+                c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
+                c.plan={"max_corrections_per_assignment":3}
+                entry=c.remote.load.return_value["id"]["runs"][0]
+                entry["github_run_id"]=123
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+                c.remote.changed_files.return_value=[{"filename":"x.py"}] if case!="unrelated" else [{"filename":"other.py"}]
+                finding=dict(f, head_evidence="") if case=="unproven" else f
+                fp=intake.finding_fingerprint(finding)
+                report={"verdict":"fail","findings":[finding]}
+                decision={"agent":"t3" if case!="wrong_agent" else "pasu","mode":"repair","run":"current",
+                          "job":123,"published":"a"*40,"head":"a"*40,"contract":spec["contract_digest"],
+                          "problems":[fp],"checkpoint":intake.checkpoint_identity(CHECK if case!="stale" else dict(CHECK,id=999))}
+                if case!="automatic":record["agent_disposition"]=decision
+                if case=="exhausted":record["repair_problems"]={fp:{"attempts":3}}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"terminal_admitted",return_value=case!="nonterminal"),patch.object(intake,"ordinary_repair_exhausted",return_value=False):
+                    intake.process_reliability(c,spec,record,snapshot,"a"*40)
+                if case=="valid":
+                    c.followup.assert_called_once()
+                    self.assertTrue(c.followup.call_args.kwargs["repair"])
+                    self.assertIn("Restore only behavior this PR broke",c.followup.call_args.args[4])
+                    self.assertEqual(record["pending_scoped_proof"]["agent_disposition"],decision)
+                else:
+                    c.followup.assert_not_called()
+                    if case=="exhausted": self.assertEqual(record["repair_problems"][fp]["attempts"],3)
+
+    def test_introduced_regression_direction_retains_history_and_requires_exact_evidence(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d);remote=Mock()
+            spec=intake.spec_for(self.locks,363,"pasu/06-chat",362)
+            pr=self.prs[363];head=pr["head"]["sha"]
+            entry={"id":"run-x","base":head,"published":{"head":head},"github_run_id":123}
+            remote.load.return_value={"id":{"expected_head":head,"runs":[entry],"pr":363}}
+            remote.bound.return_value=pr
+            remote.changed_files.return_value=[{"filename":"page.html"}]
+            remote.gh.return_value={"object":{"sha":"a"*40}}
+            f={"kind":"regression","file":"page.html:8","detail":"Restore closing tag", "criterion":"","criterion_text":"",
+               "base_evidence":"section closed","head_evidence":"section not closed"}
+            report={"verdict":"fail","findings":[f]}
+            path=state/"controller.json"
+            record={"agent_id":"id","pr":363}
+            path.write_text(json.dumps({"tasks":{"pr-363":record}}))
+            (state/"requests.json").write_text(json.dumps({"363":spec["contract_digest"]}))
+            with patch.object(intake,"contracts",return_value=self.locks),patch.object(intake,"terminal_admitted",return_value=True),patch.object(intake,"ordinary_repair_exhausted",return_value=False),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)) as review:
+                with self.assertRaises(ValueError):intake.request_disposition(state,"pasu",363,"rebuild",head,remote)
+                remote.changed_files.return_value=[{"filename":"unrelated.html"}]
+                with self.assertRaises(ValueError):intake.request_disposition(state,"pasu",363,"repair",head,remote)
+                remote.changed_files.return_value=[{"filename":"page.html"}]
+                result=intake.request_disposition(state,"pasu",363,"repair",head,remote)
+                self.assertEqual(result["mode"],"repair")
+                self.assertTrue(intake.request_disposition(state,"pasu",363,"repair",head,remote)["duplicate"])
+                old=json.loads(path.read_text())["tasks"]["pr-363"]["agent_disposition"]
+                review.return_value=(report,{"base":"a"*40},dict(CHECK,id=999))
+                result=intake.request_disposition(state,"pasu",363,"repair",head,remote)
+                self.assertFalse(result.get("duplicate",False))
+                updated=json.loads(path.read_text())["tasks"]["pr-363"]
+                self.assertEqual(updated["superseded_agent_dispositions"],[old])
+                self.assertEqual(updated["agent_disposition"]["checkpoint"]["id"],999)
+                updated.pop("agent_disposition")
+                updated["repair_problems"]={intake.finding_fingerprint(f):{"attempts":3}}
+                path.write_text(json.dumps({"tasks":{"pr-363":updated}}))
+                with self.assertRaisesRegex(ValueError,"No remaining per-defect allowance"):
+                    intake.request_disposition(state,"pasu",363,"repair",head,remote)
+
     def test_legacy_lifetime_halt_reassessed_only_after_locked_review(self):
         c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
         record["halted"]=intake.OBSOLETE_RUN_CAP
