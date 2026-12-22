@@ -616,6 +616,16 @@ class ScopedIntakeTests(unittest.TestCase):
                 terminal.return_value=False
                 with self.assertRaises(ValueError):intake.request_disposition(state,"t3",313,"rebuild",head,remote)
                 terminal.return_value=True
+                # The review may complete before the controller records its
+                # halt. Durable same-cause receipts still refuse a repair.
+                record.pop("halted")
+                record["worker_recovery_receipts"]=[{"run":"prior-"+str(i),"cause":"credential-shaped content refused"} for i in range(3)]
+                save()
+                with patch.object(intake,"verify_interruption",return_value={"cause":"credential-shaped content refused"}):
+                    with self.assertRaisesRegex(ValueError,"Identical recovery exhausted"):
+                        intake.request_disposition(state,"t3",313,"repair",head,remote)
+                record["halted"]=intake.RECOVERY_EXHAUSTED
+                save()
                 result=intake.request_disposition(state,"t3",313,"rebuild",head,remote)
                 self.assertEqual(result["mode"],"rebuild")
                 queued=json.loads(path.read_text())["tasks"]["pr-313"]
@@ -758,6 +768,25 @@ class ScopedIntakeTests(unittest.TestCase):
                 with patch.object(bc.Controller,"acknowledge"):
                     controller.acknowledge(record,"next")
                 self.assertEqual(record["scoped_rebuild_targets"]["next"],"b"*40)
+
+    def test_ordinary_direction_cannot_race_terminal_failure_bound(self):
+        for limit in (True,False):
+            with self.subTest(limit=limit):
+                c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+                entry=c.remote.load.return_value["id"]["runs"][0]
+                entry["github_run_id"]=123
+                entry["limit_marked"]=limit
+                cause="provider usage limit" if limit else "credential-shaped content refused"
+                record["worker_recovery_receipts"]=[{"run":"prior-"+str(i),"cause":cause} for i in range(3)]
+                if limit:snapshot["limit"]={"worker":"openrouter"}
+                record["agent_disposition"]={"mode":"repair","run":"current","job":123,"head":"a"*40,
+                    "published":"a"*40,"contract":spec["contract_digest"],"problems":["x"]}
+                report={"verdict":"fail","findings":[{"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}]}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption",return_value={"cause":cause}):
+                    intake.process_reliability(c,spec,record,snapshot,"a"*40)
+                c.followup.assert_not_called()
+                c.halt.assert_called_once_with(spec["id"],record,intake.RECOVERY_EXHAUSTED)
+                self.assertNotIn("agent_disposition",record)
 
     def test_acknowledged_rebuild_keeps_original_target(self):
         c=object.__new__(intake.ScopedController)

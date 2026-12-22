@@ -420,6 +420,8 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
         if decision and (record.get("agent_disposition")!=decision or not valid_disposition(record,agent["runs"][-1],head)
                          or not set(proof["problems"])<=set(decision["problems"])):
             raise DispatchRefused("Agent direction does not match exact persisted current defect authority",halt=True)
+        if decision and decision["mode"]=="repair" and ordinary_repair_exhausted(self,record,agent,agent["runs"][-1]):
+            raise DispatchRefused(RECOVERY_EXHAUSTED,halt=True)
         if proof.get('reviewed_base')!=pr['base'].get('sha'):
             raise DispatchRefused('Counted correction lacks current reviewed target',halt=False)
         windows=record.get('repair_problems',{})
@@ -722,6 +724,21 @@ def terminal_admitted(remote,entry):
     return bool(lease and lease[0]==str(jid))
 
 
+def ordinary_repair_exhausted(remote,record,agent,entry):
+    """An ordinary direction cannot race the persisted same-cause bound."""
+    published=entry.get("published",{}).get("head")
+    if not published or published!=entry.get("base"):
+        return False  # A genuinely committed partial is a counted correction.
+    receipts=record.get("worker_recovery_receipts",[])
+    exhausted={x["cause"] for x in receipts if sum(y["cause"]==x["cause"] for y in receipts)>=3}
+    if not exhausted:
+        return False
+    if entry.get("limit_marked"):
+        return "provider usage limit" in exhausted
+    result=verify_interruption(SimpleNamespace(remote=remote),record,agent,entry,published)
+    return bool(result and result["cause"] in exhausted)
+
+
 def request_disposition(state,scope,number,mode,head,remote):
     choices=dict(ASSIGNMENTS[scope])
     if number not in choices or mode not in ("repair","rebuild") or not re.fullmatch(r"[0-9a-f]{40}",head):
@@ -753,7 +770,8 @@ def request_disposition(state,scope,number,mode,head,remote):
         raise ValueError("Latest worker not independently verified terminal")
     if record.get("halted") not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT,RECOVERY_EXHAUSTED):
         raise ValueError("Unsafe or unresolved non-worker halt")
-    if record.get("halted")==RECOVERY_EXHAUSTED and mode!="rebuild":
+    if mode=="repair" and (record.get("halted")==RECOVERY_EXHAUSTED or
+            ordinary_repair_exhausted(remote,record,agent,entry)):
         raise ValueError("Identical recovery exhausted; only a distinct rebuild strategy may be considered")
     main=remote.gh("git/ref/heads/"+BASE[scope])["object"]["sha"]
     report,context,check=current_review(SimpleNamespace(remote=remote),pr,spec,main)
@@ -939,6 +957,9 @@ def process_reliability(self,spec,record,snapshot,main):
     # An explicit agent instruction is bound to a real terminal run and
     # same contract. It does not erase earlier attempts or a worker safety cap.
     directed=False
+    if decision and decision.get("mode")=="repair" and ordinary_repair_exhausted(self.remote,record,agent,entry):
+        record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
+        return self.halt(task,record,RECOVERY_EXHAUSTED)
     if decision and decision.get("contract")==spec["contract_digest"]:
         if decision["published"]==published and terminal_admitted(self.remote,entry):
             if snapshot["status"]=="FINISHED" or partial_result or limit_result or interruption_result:
