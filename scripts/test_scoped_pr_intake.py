@@ -818,6 +818,66 @@ class ScopedIntakeTests(unittest.TestCase):
                 self.assertNotIn("agent_disposition",record)
                 self.assertFalse(intake.bounded_recovery(record,dict(record["worker_recovery_receipts"][-1],run="new-run")))
 
+    def test_t3_ordinary_recovery_survives_superseded_direction(self):
+        for limit in (True,False):
+            with self.subTest(limit=limit):
+                c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+                agent=c.remote.load.return_value["id"]
+                entry=agent["runs"][0]
+                entry.update(github_run_id=123,limit_marked=limit)
+                if limit:snapshot["limit"]={"worker":"openrouter"}
+                f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
+                keys=[intake.finding_fingerprint(f)]
+                decision={"mode":"repair","run":"current","job":123,"head":"a"*40,
+                    "published":"a"*40,"contract":spec["contract_digest"],"problems":keys}
+                record["agent_disposition"]=decision
+                report={"verdict":"fail","findings":[f]}
+                receipt={"run":"current","head":"a"*40,"job":123,"artifact":456,
+                         "discarded_uncommitted":True,"cause":"credential-shaped content refused"}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"terminal_admitted",return_value=True),patch.object(intake,"verify_interruption",return_value=receipt):
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                c.followup.assert_not_called()
+                self.assertIn("current",record["scoped_target_recoveries"])
+                self.assertEqual(record["updated_for"],["a"*40,"b"*40])
+                pr["head"]["sha"]="d"*40
+                pr["base"]["sha"]="b"*40
+                agent["expected_head"]="d"*40
+                record["scoped_integrations"]=[["a"*40,"b"*40,"d"*40]]
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"b"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=None):
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                    self.assertNotIn("agent_disposition",record)
+                    c.followup.assert_not_called()
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                self.assertFalse(c.followup.call_args.kwargs["repair"])
+                self.assertEqual(len(record["worker_recovery_receipts"]),1)
+                self.assertEqual(record["pending_scoped_proof"]["integrated_from"],"a"*40)
+                self.assertNotIn("agent_disposition",record["pending_scoped_proof"])
+
+    def test_t3_directed_credential_refusal_committed_partial(self):
+        for mode in ("repair","rebuild"):
+            with self.subTest(mode=mode):
+                c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+                c.plan={"max_corrections_per_assignment":3}
+                agent=c.remote.load.return_value["id"]
+                agent["worker"]="openrouter"
+                entry=agent["runs"][0]
+                entry.update(base="c"*40,github_run_id=123)
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+                f={"kind":"scope","file":"x.py:9","detail":"Remove unauthorized change"}
+                report={"verdict":"fail","findings":[f]}
+                decision={"mode":mode,"run":"current","job":123,"head":"a"*40,
+                    "published":"a"*40,"contract":spec["contract_digest"],"problems":[intake.finding_fingerprint(f)]}
+                record["agent_disposition"]=decision
+                receipt={"run":"current","head":"a"*40,"base":"c"*40,"cause":"credential-shaped content refused","committed_partial":True}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"terminal_admitted",return_value=True),patch.object(intake,"verify_interruption",return_value=receipt) as verify:
+                    intake.process_reliability(c,spec,record,snapshot,"a"*40)
+                self.assertTrue(verify.call_args.kwargs["committed"])
+                self.assertTrue(c.followup.call_args.kwargs["repair"])
+                self.assertEqual(record["verified_partial_results"]["current"],receipt)
+                self.assertEqual(record["pending_scoped_proof"]["agent_disposition"],decision)
+                self.assertIn("Never print token-shaped or credential-bearing values",c.followup.call_args.args[4])
+
     def test_acknowledged_rebuild_keeps_original_target(self):
         c=object.__new__(intake.ScopedController)
         decision={"mode":"rebuild","problems":["A"]}

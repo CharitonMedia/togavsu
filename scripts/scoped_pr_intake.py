@@ -442,13 +442,14 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             raise b.DispatchRefused('Interruption recovery does not match exact terminal run and assigned defects',halt=True)
         rebuild=record.get("scoped_rebuild_targets",{}).get(proof["run"])
         integrated=proof.get("integrated_from")
-        if number in PARALLEL_PASU or rebuild or decision:
+        retained_target=proof["run"] in record.get("scoped_target_recoveries",[])
+        if number in PARALLEL_PASU or rebuild or decision or retained_target:
             if (proof.get("reviewed_base")!=pr["base"]["sha"] or
                     self.gh("compare/"+pr["base"]["sha"]+"..."+head).get("behind_by")!=0):
                 raise DispatchRefused("Recovery requires current integrated target and review",halt=False)
         if integrated:
             prior=agent["runs"][-1]
-            if ((number not in PARALLEL_PASU and not rebuild and not decision) or integrated!=prior.get("base") or
+            if ((number not in PARALLEL_PASU and not rebuild and not decision and not retained_target) or integrated!=prior.get("base") or
                     integrated!=prior.get("published",{}).get("head") or
                     not verify_integrated_result(self,record,integrated,head)):
                 raise DispatchRefused("Recovery integration chain not verified",halt=True)
@@ -843,7 +844,8 @@ def process_reliability(self,spec,record,snapshot,main):
     if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
     registry=self.remote.load();agent=registry[record['agent_id']];entry=agent['runs'][-1]
     requires_current_target=bool(number in PARALLEL_PASU or record.get("scoped_rebuild_targets",{}).get(entry["id"])
-                                 or record.get("agent_disposition",{}).get("mode")=="repair")
+                                 or record.get("agent_disposition",{}).get("mode")=="repair"
+                                 or entry["id"] in record.get("scoped_target_recoveries",[]))
     if b.unobserved_run(record,snapshot) or snapshot.get('run_id')!=entry['id']:
         record['waiting']='Await verified latest dispatch; no replay'
         self.save()
@@ -954,7 +956,8 @@ def process_reliability(self,spec,record,snapshot,main):
         except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile,OSError,subprocess.TimeoutExpired):
             partial_result=None
         if partial_result and partial_result.get("cause")!="OpenCode compaction output limit":
-            partial_result=None
+            if not (decision and number in (313,318) and partial_result.get("cause")=="credential-shaped content refused"):
+                partial_result=None
         if partial_result:
             record.setdefault("verified_partial_results",{})[entry["id"]]=partial_result
             self.save()
@@ -986,6 +989,9 @@ def process_reliability(self,spec,record,snapshot,main):
         # Bind the interrupted attempt before changing the head. Launch
         # instructions alone cannot make predecessor-dependent code available.
         bound_attempt(record,agent,entry,findings)
+        retained=record.setdefault("scoped_target_recoveries",[])
+        if entry["id"] not in retained:
+            retained.append(entry["id"])
         if behind:
             return refresh_scoped_target(self,spec,record,pr,head,main)
         if context.get("base")!=main:
@@ -1467,6 +1473,10 @@ class ScopedController(Controller):
                     rebuild_target=proof["reviewed_base"]
             if rebuild_target:
                 record.setdefault("scoped_rebuild_targets",{})[run_id]=rebuild_target
+            if proof.get("mode") in ("limit","interruption") and proof.get("reviewed_base"):
+                retained=record.setdefault("scoped_target_recoveries",[])
+                if run_id not in retained:
+                    retained.append(run_id)
             record.pop("pending_scoped_proof")
         super().acknowledge(record, run_id)
 
