@@ -134,7 +134,7 @@ def main(args):
     elif mode == 'tags':
         rows = [line.split() for line in pathlib.Path(a[0]).read_text().splitlines() if line.strip() and not line.lstrip().startswith('#')]
         need(all(len(row) == 2 for row in rows), 'module tags file must contain <id> <tag> lines')
-        need(len(rows) == len(IDS) and {r[0] for r in rows} == set(IDS), 'module tags must name each of the 16 alpha modules exactly once')
+        need(len(rows) == len(IDS) and {r[0] for r in rows} == set(IDS), f'module tags must name each of the {len(IDS)} alpha modules exactly once')
         tags = dict(rows)
         for ident in IDS:
             need(re.fullmatch('v' + SEMVER, tags[ident]), 'invalid module tag: ' + tags[ident])
@@ -180,7 +180,7 @@ def main(args):
         doc = load(path)
         need(set(doc) == {'tag', 'modules'} and doc['tag'] == tag, 'modules.json core tag mismatch')
         rows = doc['modules']
-        need(len(rows) == len(IDS) and {r['id'] for r in rows} == set(IDS), 'modules.json must name all 16 alpha modules exactly once')
+        need(len(rows) == len(IDS) and {r['id'] for r in rows} == set(IDS), f'modules.json must name all {len(IDS)} alpha modules exactly once')
         keys = set('id repo tag version image digest package package_url package_sha256'.split())
         for row in rows:
             need(set(row) == keys, 'invalid modules.json record shape')
