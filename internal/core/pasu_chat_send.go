@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/access"
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
@@ -23,7 +21,9 @@ import (
 // The send side of Pasu chat: the Model·Effort picker projection, message
 // admission, the inference run, and cancel/retry. A send records the exact
 // approved route it used at admission time; a historical send never changes
-// when the connection catalog moves on.
+// when the connection catalog moves on. Messages live inside the sealed
+// conversation record; one small sealed row per message maps the message id
+// to its conversation so cancel and retry find it without a scan.
 
 // pasuChatRuns holds the cancel func of every in-flight assistant reply, so
 // the cancel route can stop a provider call instead of only marking the row.
@@ -203,7 +203,7 @@ func (a *App) pasuChatCheckSelection(ctx context.Context, p domain.Principal, cl
 // pasuChatValidateAttachments checks every reference under the actor's own
 // access before the message is persisted: a reference can never drag content
 // into a conversation the actor could not otherwise read.
-func (a *App) pasuChatValidateAttachments(ctx context.Context, p domain.Principal, conv pasuChatConversation, refs []pasuChatAttachmentRef) error {
+func (a *App) pasuChatValidateAttachments(ctx context.Context, p domain.Principal, conv pasuChatRecord, refs []pasuChatAttachmentRef) error {
 	for _, ref := range refs {
 		if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "files:read") {
 			return domain.NotFound("version")
@@ -255,7 +255,7 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := pasuID(r, "conversation_id")
-	c, kind, err := a.pasuChatConversationLoad(r.Context(), audit.Conn(r.Context(), a.Pool), p, id)
+	rec, kind, err := a.pasuChatLoadRecord(r.Context(), p, id)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -265,12 +265,12 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Forbidden("only the conversation owner can post"))
 		return
 	}
-	if err := a.pasuChatValidateAttachments(r.Context(), p, c, in.Attachments); err != nil {
+	if err := a.pasuChatValidateAttachments(r.Context(), p, rec, in.Attachments); err != nil {
 		writeErr(w, err)
 		return
 	}
 	class := inference.General
-	if c.MatterID != "" {
+	if rec.MatterID != "" {
 		class = inference.Protected
 	}
 	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
@@ -292,98 +292,63 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	attachmentIDs := make([]domain.ID, len(in.Attachments))
-	for i := range attachmentIDs {
-		if attachmentIDs[i], err = domain.NewID(); err != nil {
-			writeErr(w, err)
-			return
-		}
+	rows, err := a.pasuChatRows()
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
-	var userSeq int64
-	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
-		q := audit.Conn(ctx, a.Pool)
-		var ownerID domain.ID
-		if err := q.QueryRowContext(ctx, `SELECT owner_id FROM pasu_chat_conversations WHERE id=$1 FOR UPDATE`, string(id)).Scan(&ownerID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return domain.NotFound("conversation")
-			}
-			return err
+	micros := domain.UnixMicroUTC(a.now())
+	var lastSeq int64
+	saved, err := rows.mutate(r.Context(), p.UserID, id, func(c *pasuChatRecord) ([]domain.ID, error) {
+		if c.OwnerID != p.UserID {
+			return nil, domain.Forbidden("only the conversation owner can post")
 		}
-		if ownerID != p.UserID {
-			return domain.Forbidden("only the conversation owner can post")
-		}
-		if err := q.QueryRowContext(ctx, `SELECT COALESCE(max(seq),0) FROM pasu_chat_messages WHERE conversation_id=$1`, string(id)).Scan(&userSeq); err != nil {
-			return err
-		}
-		at := domain.UnixMicroUTC(a.now())
-		if _, err := q.ExecContext(ctx, `
-INSERT INTO pasu_chat_messages (id, conversation_id, seq, role, body, state, connection_id, connection_revision, model, effort, created_by, created_at, updated_at)
-VALUES ($1, $2, $3, 'user', $4, 'complete', $5, $6, $7, $8, $9, $10, $10)`,
-			string(userID), string(id), userSeq+1, in.Text, in.ConnectionID, int64(in.ConnectionRevision), in.Model, in.Effort, string(p.UserID), at); err != nil {
-			return err
-		}
-		if _, err := q.ExecContext(ctx, `
-INSERT INTO pasu_chat_messages (id, conversation_id, seq, role, body, state, connection_id, connection_revision, model, effort, created_by, created_at, updated_at)
-VALUES ($1, $2, $3, 'assistant', '', 'pending', $4, $5, $6, $7, $8, $9, $9)`,
-			string(assistantID), string(id), userSeq+2, in.ConnectionID, int64(in.ConnectionRevision), in.Model, in.Effort, string(p.UserID), at); err != nil {
-			return err
-		}
-		for i, ref := range in.Attachments {
-			if _, err := q.ExecContext(ctx, `
-INSERT INTO pasu_chat_attachments (id, message_id, file_id, version_id, created_by, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6) ON CONFLICT (message_id, file_id, version_id) DO NOTHING`,
-				string(attachmentIDs[i]), string(userID), string(ref.FileID), string(ref.VersionID), string(p.UserID), at); err != nil {
-				return err
+		for i := range c.Messages {
+			if c.Messages[i].Seq > lastSeq {
+				lastSeq = c.Messages[i].Seq
 			}
 		}
-		_, err := q.ExecContext(ctx, `UPDATE pasu_chat_conversations SET updated_at=$2 WHERE id=$1`, string(id), at)
-		return err
+		c.Messages = append(c.Messages,
+			pasuChatMessageRecord{ID: userID, Seq: lastSeq + 1, Role: "user", Body: in.Text, State: "complete",
+				ConnectionID: in.ConnectionID, ConnectionRevision: int64(in.ConnectionRevision), Model: in.Model, Effort: in.Effort,
+				Attachments: in.Attachments, CreatedAt: micros, UpdatedAt: micros},
+			pasuChatMessageRecord{ID: assistantID, Seq: lastSeq + 2, Role: "assistant", State: "pending",
+				ConnectionID: in.ConnectionID, ConnectionRevision: int64(in.ConnectionRevision), Model: in.Model, Effort: in.Effort,
+				CreatedAt: micros, UpdatedAt: micros})
+		c.UpdatedAt = micros
+		return []domain.ID{userID, assistantID}, nil
 	})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	history, err := a.pasuChatHistory(r.Context(), id, userSeq)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	a.startPasuChatRun(r.Context(), p, selected, class, assistantID, in.Text, history, in.Attachments)
-	at := domain.UnixMicroUTC(a.now())
+	userSeq := lastSeq + 1
+	history := pasuChatHistory(*saved, lastSeq)
+	a.startPasuChatRun(r.Context(), p, id, selected, class, assistantID, in.Text, history, in.Attachments)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"user": pasuChatMessageView{
-			ID: userID, Seq: userSeq + 1, Role: "user", Body: in.Text, State: "complete",
+			ID: userID, Seq: userSeq, Role: "user", Body: in.Text, State: "complete",
 			ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model, Effort: in.Effort,
-			Attachments: in.Attachments, CreatedAt: domain.FormatUTC(time.UnixMicro(at)), UpdatedAt: domain.FormatUTC(time.UnixMicro(at)),
+			Attachments: in.Attachments, CreatedAt: domain.FormatUTC(time.UnixMicro(micros)), UpdatedAt: domain.FormatUTC(time.UnixMicro(micros)),
 		},
 		"assistant": pasuChatMessageView{
-			ID: assistantID, Seq: userSeq + 2, Role: "assistant", State: "pending",
+			ID: assistantID, Seq: userSeq + 1, Role: "assistant", State: "pending",
 			ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model, Effort: in.Effort,
-			CreatedAt: domain.FormatUTC(time.UnixMicro(at)), UpdatedAt: domain.FormatUTC(time.UnixMicro(at)),
+			CreatedAt: domain.FormatUTC(time.UnixMicro(micros)), UpdatedAt: domain.FormatUTC(time.UnixMicro(micros)),
 		},
 	})
 }
 
 // pasuChatHistory returns the complete messages before beforeSeq, oldest first.
-func (a *App) pasuChatHistory(ctx context.Context, conversationID domain.ID, beforeSeq int64) ([]pasuChatMessageView, error) {
-	messages, err := audit.QueryRows(ctx, audit.Conn(ctx, a.Pool), func(row audit.RowScanner) (pasuChatMessageView, error) {
-		var v pasuChatMessageView
-		var createdAt, updatedAt int64
-		if err := row.Scan(&v.ID, &v.Seq, &v.Role, &v.Body, &v.State, &v.RetryOf,
-			&v.ConnectionID, &v.ConnectionRevision, &v.Model, &v.Effort,
-			&v.Provider, &v.Marker, &createdAt, &updatedAt); err != nil {
-			return v, err
+func pasuChatHistory(rec pasuChatRecord, beforeSeq int64) []pasuChatMessageView {
+	out := make([]pasuChatMessageView, 0, len(rec.Messages))
+	for _, m := range rec.Messages {
+		if m.Seq >= beforeSeq || m.State != "complete" {
+			continue
 		}
-		v.CreatedAt = domain.FormatUTC(time.UnixMicro(createdAt))
-		v.UpdatedAt = domain.FormatUTC(time.UnixMicro(updatedAt))
-		return v, nil
-	}, `SELECT `+pasuChatMessageColumns+` FROM pasu_chat_messages m
-WHERE m.conversation_id=$1 AND m.seq<$2 AND m.state='complete' ORDER BY m.seq`,
-		string(conversationID), beforeSeq)
-	if err != nil {
-		return nil, err
+		out = append(out, pasuChatMessageViewOf(m))
 	}
-	return messages, nil
+	return out
 }
 
 func (a *App) pasuChatCancel(w http.ResponseWriter, r *http.Request) {
@@ -397,47 +362,71 @@ func (a *App) pasuChatCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msgID := pasuID(r, "message_id")
-	var convID domain.ID
-	var state string
-	var ownerID domain.ID
-	err = audit.Conn(r.Context(), a.Pool).QueryRowContext(r.Context(), `
-SELECT m.conversation_id, m.state, c.owner_id FROM pasu_chat_messages m
-JOIN pasu_chat_conversations c ON c.id=m.conversation_id WHERE m.id=$1`, string(msgID)).Scan(&convID, &state, &ownerID)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeErr(w, domain.NotFound("message"))
-		return
-	}
+	rows, err := a.pasuChatRows()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	if ownerID != p.UserID {
+	convID, found, err := rows.conversationIDFor(r.Context(), msgID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !found {
+		writeErr(w, domain.NotFound("message"))
+		return
+	}
+	rec, found, err := rows.getConv(r.Context(), convID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !found {
+		writeErr(w, domain.NotFound("message"))
+		return
+	}
+	if rec.OwnerID != p.UserID {
 		writeErr(w, domain.Forbidden("only the conversation owner can cancel a reply"))
 		return
+	}
+	var state string
+	for _, m := range rec.Messages {
+		if m.ID == msgID {
+			state = m.State
+			break
+		}
 	}
 	if state != "pending" {
 		writeErr(w, domain.Conflict("only a pending reply can be cancelled"))
 		return
 	}
-	res, err := audit.Conn(r.Context(), a.Pool).ExecContext(r.Context(), `
-UPDATE pasu_chat_messages SET state='cancelled', updated_at=$2 WHERE id=$1 AND state='pending'`,
-		string(msgID), domain.UnixMicroUTC(a.now()))
+	saved, err := rows.mutate(r.Context(), p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
+		for i := range c.Messages {
+			if c.Messages[i].ID == msgID {
+				if c.Messages[i].State != "pending" {
+					// The run settled between the read and the lock: it finished first.
+					return nil, domain.Conflict("the reply finished before the cancel landed")
+				}
+				c.Messages[i].State = "cancelled"
+				c.Messages[i].UpdatedAt = domain.UnixMicroUTC(a.now())
+				return nil, nil
+			}
+		}
+		return nil, domain.NotFound("message")
+	})
 	if err != nil {
 		writeErr(w, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		// The run settled between the read and the update: it finished first.
-		writeErr(w, domain.Conflict("the reply finished before the cancel landed"))
 		return
 	}
 	if fn, ok := pasuChatRuns.Load(string(msgID)); ok {
 		fn.(context.CancelFunc)()
 	}
-	view, err := a.pasuChatMessageLoad(r.Context(), audit.Conn(r.Context(), a.Pool), msgID)
-	if err != nil {
-		writeErr(w, err)
-		return
+	var view pasuChatMessageView
+	for _, m := range saved.Messages {
+		if m.ID == msgID {
+			view = pasuChatMessageViewOf(m)
+			break
+		}
 	}
 	pasuResult(w, view, nil)
 }
@@ -453,33 +442,52 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msgID := pasuID(r, "message_id")
-	var msg struct {
-		ConvID             domain.ID
-		Seq                int64
-		Role               string
-		State              string
-		ConnectionID       string
-		ConnectionRevision int64
-		Model              string
-		Effort             string
-		OwnerID            domain.ID
-	}
-	err = audit.Conn(r.Context(), a.Pool).QueryRowContext(r.Context(), `
-SELECT m.conversation_id, m.seq, m.role, m.state, COALESCE(m.connection_id,''), COALESCE(m.connection_revision,0),
-	COALESCE(m.model,''), COALESCE(m.effort,''), c.owner_id
-FROM pasu_chat_messages m JOIN pasu_chat_conversations c ON c.id=m.conversation_id WHERE m.id=$1`,
-		string(msgID)).Scan(&msg.ConvID, &msg.Seq, &msg.Role, &msg.State, &msg.ConnectionID,
-		&msg.ConnectionRevision, &msg.Model, &msg.Effort, &msg.OwnerID)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeErr(w, domain.NotFound("message"))
-		return
-	}
+	rows, err := a.pasuChatRows()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	if msg.OwnerID != p.UserID {
+	convID, found, err := rows.conversationIDFor(r.Context(), msgID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !found {
+		writeErr(w, domain.NotFound("message"))
+		return
+	}
+	rec, found, err := rows.getConv(r.Context(), convID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !found {
+		writeErr(w, domain.NotFound("message"))
+		return
+	}
+	if rec.OwnerID != p.UserID {
 		writeErr(w, domain.Forbidden("only the conversation owner can retry a reply"))
+		return
+	}
+	if rec.MatterID != "" {
+		// A reader outside the matter's scope must not learn it exists.
+		gate := access.Gate{Policy: a.Practice.Policy}
+		if err := gate.VisibleMatter(r.Context(), p, domain.ID(rec.MatterID)); err != nil {
+			writeErr(w, domain.NotFound("conversation"))
+			return
+		}
+	}
+	var msg pasuChatMessageRecord
+	var ok bool
+	for _, m := range rec.Messages {
+		if m.ID == msgID {
+			msg = m
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		writeErr(w, domain.NotFound("message"))
 		return
 	}
 	if msg.Role != "assistant" {
@@ -490,11 +498,6 @@ FROM pasu_chat_messages m JOIN pasu_chat_conversations c ON c.id=m.conversation_
 		writeErr(w, domain.Conflict("only a failed or cancelled reply can be retried"))
 		return
 	}
-	c, _, err := a.pasuChatConversationLoad(r.Context(), audit.Conn(r.Context(), a.Pool), p, msg.ConvID)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
 	// A retry re-runs the recorded selection exactly. A stale revision is a
 	// conflict, never a silent re-route.
 	in := pasuChatSendInput{ConnectionID: msg.ConnectionID, ConnectionRevision: msg.ConnectionRevision, Model: msg.Model, Effort: msg.Effort}
@@ -503,7 +506,7 @@ FROM pasu_chat_messages m JOIN pasu_chat_conversations c ON c.id=m.conversation_
 		return
 	}
 	class := inference.General
-	if c.MatterID != "" {
+	if rec.MatterID != "" {
 		class = inference.Protected
 	}
 	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
@@ -515,26 +518,17 @@ FROM pasu_chat_messages m JOIN pasu_chat_conversations c ON c.id=m.conversation_
 		return
 	}
 	// The preceding user message carries the text and attachments being re-run.
-	var userText string
-	var userSeq int64
-	err = audit.Conn(r.Context(), a.Pool).QueryRowContext(r.Context(), `
-SELECT seq, body FROM pasu_chat_messages WHERE conversation_id=$1 AND seq<$2 AND role='user' ORDER BY seq DESC LIMIT 1`,
-		string(msg.ConvID), msg.Seq).Scan(&userSeq, &userText)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		writeErr(w, err)
-		return
-	}
 	var refs []pasuChatAttachmentRef
-	if userSeq > 0 {
-		refs, err = a.pasuChatMessageAttachments(r.Context(), audit.Conn(r.Context(), a.Pool),
-			`SELECT m.id FROM pasu_chat_messages m WHERE m.conversation_id=$1 AND m.seq=$2 AND m.role='user'`, msg.ConvID, userSeq)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if err := a.pasuChatValidateAttachments(r.Context(), p, c, refs); err != nil {
-			writeErr(w, err)
-			return
+	for i := len(rec.Messages) - 1; i >= 0; i-- {
+		if rec.Messages[i].Role == "user" && rec.Messages[i].Seq < msg.Seq {
+			refs = rec.Messages[i].Attachments
+			if len(refs) > 0 {
+				if err := a.pasuChatValidateAttachments(r.Context(), p, rec, refs); err != nil {
+					writeErr(w, err)
+					return
+				}
+			}
+			break
 		}
 	}
 	selected := inference.Key{ConnectionID: in.ConnectionID, ConnectionRevision: uint64(in.ConnectionRevision), Model: in.Model, Operation: inference.Chat}
@@ -543,56 +537,43 @@ SELECT seq, body FROM pasu_chat_messages WHERE conversation_id=$1 AND seq<$2 AND
 		writeErr(w, err)
 		return
 	}
+	micros := domain.UnixMicroUTC(a.now())
 	var newSeq int64
-	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
-		q := audit.Conn(ctx, a.Pool)
-		var ownerID domain.ID
-		if err := q.QueryRowContext(ctx, `SELECT owner_id FROM pasu_chat_conversations WHERE id=$1 FOR UPDATE`, string(msg.ConvID)).Scan(&ownerID); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return domain.NotFound("conversation")
+	saved, err := rows.mutate(r.Context(), p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
+		if c.OwnerID != p.UserID {
+			return nil, domain.Forbidden("only the conversation owner can retry a reply")
+		}
+		for i := range c.Messages {
+			if c.Messages[i].Seq > newSeq {
+				newSeq = c.Messages[i].Seq
 			}
-			return err
 		}
-		if ownerID != p.UserID {
-			return domain.Forbidden("only the conversation owner can retry a reply")
-		}
-		if err := q.QueryRowContext(ctx, `SELECT COALESCE(max(seq),0) FROM pasu_chat_messages WHERE conversation_id=$1`, string(msg.ConvID)).Scan(&newSeq); err != nil {
-			return err
-		}
-		at := domain.UnixMicroUTC(a.now())
-		_, err := q.ExecContext(ctx, `
-INSERT INTO pasu_chat_messages (id, conversation_id, seq, role, body, state, retry_of, connection_id, connection_revision, model, effort, created_by, created_at, updated_at)
-VALUES ($1, $2, $3, 'assistant', '', 'pending', $4, $5, $6, $7, $8, $9, $10, $10)`,
-			string(assistantID), string(msg.ConvID), newSeq+1, string(msgID), in.ConnectionID, int64(in.ConnectionRevision), in.Model, in.Effort, string(p.UserID), at)
-		if err != nil {
-			return err
-		}
-		_, err = q.ExecContext(ctx, `UPDATE pasu_chat_conversations SET updated_at=$2 WHERE id=$1`, string(msg.ConvID), at)
-		return err
+		c.Messages = append(c.Messages, pasuChatMessageRecord{
+			ID: assistantID, Seq: newSeq + 1, Role: "assistant", State: "pending", RetryOf: msgID,
+			ConnectionID: in.ConnectionID, ConnectionRevision: int64(in.ConnectionRevision), Model: in.Model, Effort: in.Effort,
+			CreatedAt: micros, UpdatedAt: micros})
+		c.UpdatedAt = micros
+		return []domain.ID{assistantID}, nil
 	})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	history, err := a.pasuChatHistory(r.Context(), msg.ConvID, msg.Seq)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	a.startPasuChatRun(r.Context(), p, selected, class, assistantID, "", history, refs)
-	at := domain.UnixMicroUTC(a.now())
+	history := pasuChatHistory(*saved, msg.Seq)
+	a.startPasuChatRun(r.Context(), p, convID, selected, class, assistantID, "", history, refs)
 	writeJSON(w, http.StatusCreated, pasuChatMessageView{
 		ID: assistantID, Seq: newSeq + 1, Role: "assistant", State: "pending", RetryOf: msgID,
 		ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model, Effort: in.Effort,
-		CreatedAt: domain.FormatUTC(time.UnixMicro(at)), UpdatedAt: domain.FormatUTC(time.UnixMicro(at)),
+		CreatedAt: domain.FormatUTC(time.UnixMicro(micros)), UpdatedAt: domain.FormatUTC(time.UnixMicro(micros)),
 	})
 }
 
 // startPasuChatRun runs the inference outside any request transaction and
-// settles the assistant row on a detached context, so a cancelled run still
-// records its outcome. The final update is guarded on state='pending': the
-// cancel route and the run cannot overwrite each other.
-func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, selected inference.Key, class inference.DataClass, assistantID domain.ID, text string, history []pasuChatMessageView, refs []pasuChatAttachmentRef) {
+// settles the assistant message on a detached context, so a cancelled run
+// still records its outcome. The settle is guarded on state 'pending' inside
+// the conversation lock: the cancel route and the run cannot overwrite each
+// other.
+func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID domain.ID, selected inference.Key, class inference.DataClass, assistantID domain.ID, text string, history []pasuChatMessageView, refs []pasuChatAttachmentRef) {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	pasuChatRuns.Store(string(assistantID), cancel)
 	go func() {
@@ -629,10 +610,27 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, selected
 		}
 		fin, stop := context.WithTimeout(context.WithoutCancel(runCtx), domain.PasuInferenceAuditGrace)
 		defer stop()
-		_, _ = audit.Conn(fin, a.Pool).ExecContext(fin, `
-UPDATE pasu_chat_messages SET state=$2, body=$3, provider=$4, marker=$5, updated_at=$6
-WHERE id=$1 AND state='pending'`,
-			string(assistantID), state, body, provider, marker, domain.UnixMicroUTC(a.now()))
+		rows, rowsErr := a.pasuChatRows()
+		if rowsErr != nil {
+			return
+		}
+		_, _ = rows.mutate(fin, p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
+			for i := range c.Messages {
+				if c.Messages[i].ID == assistantID {
+					if c.Messages[i].State != "pending" {
+						// The cancel route settled this reply first.
+						return nil, errPasuChatSkip
+					}
+					c.Messages[i].State = state
+					c.Messages[i].Body = body
+					c.Messages[i].Provider = provider
+					c.Messages[i].Marker = marker
+					c.Messages[i].UpdatedAt = domain.UnixMicroUTC(a.now())
+					return nil, nil
+				}
+			}
+			return nil, errPasuChatSkip
+		})
 	}()
 }
 
@@ -678,40 +676,6 @@ func (a *App) pasuChatPrompt(ctx context.Context, p domain.Principal, history []
 		parts = append(parts, doctender.Part{MediaType: dl.MediaType, Name: dl.Name, Data: data})
 	}
 	return doctender.Request{Task: "pasu_chat", System: pasuChatSystemPrompt, Parts: parts}, nil
-}
-
-func (a *App) pasuChatMessageLoad(ctx context.Context, q audit.Querier, id domain.ID) (pasuChatMessageView, error) {
-	var v pasuChatMessageView
-	var createdAt, updatedAt int64
-	err := q.QueryRowContext(ctx, `SELECT `+pasuChatMessageColumns+` FROM pasu_chat_messages m WHERE m.id=$1`, string(id)).Scan(
-		&v.ID, &v.Seq, &v.Role, &v.Body, &v.State, &v.RetryOf,
-		&v.ConnectionID, &v.ConnectionRevision, &v.Model, &v.Effort,
-		&v.Provider, &v.Marker, &createdAt, &updatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return v, domain.NotFound("message")
-	}
-	if err != nil {
-		return v, err
-	}
-	v.CreatedAt = domain.FormatUTC(time.UnixMicro(createdAt))
-	v.UpdatedAt = domain.FormatUTC(time.UnixMicro(updatedAt))
-	refs, err := a.pasuChatMessageAttachments(ctx, q, `SELECT id FROM pasu_chat_messages WHERE id=$1`, id)
-	if err != nil {
-		return v, err
-	}
-	v.Attachments = refs
-	return v, nil
-}
-
-// pasuChatMessageAttachments reads the attachment rows for the messages a
-// query returns; query must select message ids as its first column.
-func (a *App) pasuChatMessageAttachments(ctx context.Context, q audit.Querier, query string, args ...any) ([]pasuChatAttachmentRef, error) {
-	rows, err := audit.QueryRows(ctx, q, func(row audit.RowScanner) (pasuChatAttachmentRef, error) {
-		var ref pasuChatAttachmentRef
-		return ref, row.Scan(&ref.FileID, &ref.VersionID)
-	}, `SELECT at.file_id, at.version_id FROM pasu_chat_attachments at
-JOIN (`+query+`) msg ON msg.id=at.message_id ORDER BY at.id`, args...)
-	return rows, err
 }
 
 func pasuChatSHA256(s string) string {
