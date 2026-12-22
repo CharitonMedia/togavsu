@@ -96,7 +96,7 @@ func TestSummariesFollowFileAccess(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Data) != 2 || out.Data[0].FileID != open.ID || out.Data[1].FileID != second.ID {
+	if len(out.Data) != 3 || out.Data[0].FileID != open.ID || out.Data[1].FileID != ao.ID || out.Data[2].FileID != second.ID {
 		t.Fatalf("endpoint rows %+v", out.Data)
 	}
 	if res := e.call(h, domain.Principal{UserID: "nobody"}, "GET", "/api/v1/doc-tender/summaries?file_id="+string(open.ID), ""); res.Code != http.StatusUnauthorized {
