@@ -1,0 +1,8 @@
+# Scoped controller reliability — acceptance brief
+
+This control-only change implements Patrick Nolan's Dec 22 directive: three attempts for the exact same issue, verified worker recovery without owner babysitting, and permanent reviewed controller implementation rather than host-only patches.
+
+- REL-01: For the already approved scoped PRs only, retain all prior correction history and limit each independently validated locked defect to three attempts; distinct locked defects and verified no-commit worker interruptions do not exhaust a lifetime PR counter. Persist exact run/intent and reject ambiguous, stale, unauthorized, or duplicate dispatch.
+- REL-02: Recover only independently verified terminal admitted worker interruptions with unchanged published head and known recoverable failure evidence; bound repeat recovery, preserve credential refusal and public-source/synthetic-input policy, use approved T3 external and Dot local routing, and preserve shared $39/day budget and all STOPs.
+- REL-03: Route genuine exact-head locked checkpoint findings even while draft; allow evidence-only reconciliation with verified native CI, preserve independent guarded Render-1 provenance, exact review/merge and dependency gates, and hold unknown/regression/conflict or unsafe cases. No new product requirements, CI suites, product work, migration, deployment or publication.
+- REL-04: Install the merged code as the scoped LawLab controller, removing local reliability monkey patches without resetting state or disturbing active jobs; validate the small focused failure/recovery and existing controller compatibility tests.
