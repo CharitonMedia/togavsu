@@ -100,7 +100,7 @@ def check_satisfied(check):
 PROTECTED = {
     "AGENTS.md", "docs/build/AGENTS.md", "togavsu-core-prd.md",
     ".github/workflows/codex-checkpoint.yml", ".github/workflows/setup-checks.yml", ".github/workflows/lane-agent.yml",
-    "scripts/build_controller.py", "scripts/scoped_pr_intake.py", "scripts/test_scoped_pr_intake.py", "scripts/test_build_controller.py", "scripts/test_build_inference.py", "scripts/cursor_agents.py",
+    "scripts/build_controller.py", "scripts/scoped_pr_intake.py", "scripts/scoped_agent_intake.py", "scripts/scoped_controller_mcp.py", "scripts/test_scoped_pr_intake.py", "scripts/test_build_controller.py", "scripts/test_build_inference.py", "scripts/cursor_agents.py",
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
     "docs/build/controller-plan.json", "docs/build/tasks.json", "docs/build/review.schema.json",
     "docs/build/acceptance-locks.json", "scripts/ci/review-pr-scope.py", "scripts/test_review_pr_scope.py",
@@ -3088,6 +3088,12 @@ class Controller:
         except (ValueError, KeyError, RuntimeError, TypeError, subprocess.TimeoutExpired):
             return False
 
+    def launch_dependencies_ready(self, spec):
+        return all(self.tasks.get(dep, {}).get("completed") for dep in spec["depends_on"])
+
+    def existing_pr_prompt(self, spec, prompt):
+        return prompt
+
     def launch(self, spec, main):
         task = spec["id"]
         if self.occupied >= self.plan["max_implementation_agents"]:
@@ -3122,6 +3128,7 @@ class Controller:
                       "Add READY FOR INDEPENDENT REVIEW only if all locked criteria are satisfied; otherwise report the blocker. "
                       "Commit bounded changes on local lane; the controller handles GitHub. Synthetic data only.\n\n"
                       + json.dumps(spec) + "\n\n" + CI_OWNERSHIP)
+            prompt = self.existing_pr_prompt(spec, prompt)
         try:
             result = self.effect("launch " + task, lambda: self.remote.cursor("POST", "/agents", {
                 "agentId": record["agent_id"], "name": "Togavsu " + task, "prompt": {"text": prompt},
@@ -3277,7 +3284,7 @@ class Controller:
             if (record.get("submitted") or record.get("halted") or record.get("launch_uncertain")
                     or record.get("intent") or "last_dispatched_run" in record):
                 continue
-            if not all(self.tasks.get(dep, {}).get("completed") for dep in spec["depends_on"]):
+            if not self.launch_dependencies_ready(spec):
                 continue
             if task in self.plan.get("held_tasks", []):
                 continue  # Operator hold: launch only after Patrick approves this assignment.
