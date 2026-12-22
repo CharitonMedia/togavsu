@@ -11,6 +11,8 @@ concurrency:
 jobs:
   review:
     name: Codex checkpoint
+    # Owner decision 2026-12-22: no Codex review on PRs into build/pasu. Review happens when Pasu goes to main.
+    if: github.event.pull_request.base.ref != 'build/pasu'
     runs-on: [self-hosted, linux, codex-render-1]
     steps:
       - name: Check trusted source
