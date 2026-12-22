@@ -79,6 +79,7 @@
             <button type="button" data-chat-refresh>Refresh list</button>
           </div>
           <ul class="pasu-chat-list" data-chat-list role="list" aria-label="Your conversations"></ul>
+          <button type="button" data-chat-load-more hidden>Load older conversations</button>
           <p class="muted" data-chat-list-empty hidden>No conversations yet. Start one with New conversation.</p>
         </section>
         <section class="pasu-chat-pane pasu-chat-thread" aria-label="Conversation thread" data-chat-thread hidden>
@@ -101,9 +102,6 @@
             </label>
             <div class="pasu-chat-picker-row">
               <span data-chat-picker></span>
-              <label data-chat-effort-wrap hidden>Effort
-                <select data-chat-effort name="effort" disabled></select>
-              </label>
               <button type="submit" data-chat-send>Send</button>
             </div>
           </form>

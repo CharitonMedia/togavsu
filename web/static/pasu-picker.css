@@ -1,6 +1,8 @@
 /* PasuPicker: compact Model·Effort picker (PASU-06). Reusable: any Pasu
    surface that loads pasu-picker.js should also load this stylesheet. */
-.pasu-picker { position: relative; display: inline-block; max-inline-size: 100%; }
+.pasu-picker { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-inline-size: 100%; }
+.pasu-picker-effort { display: inline-flex; align-items: center; gap: .35rem; font-size: .9em; }
+.pasu-picker-effort-select { min-block-size: 2.75rem; max-inline-size: 100%; }
 .pasu-picker-trigger {
   display: inline-flex; align-items: center; gap: .4rem; min-block-size: 2.75rem;
   max-inline-size: 100%; padding-inline: .8rem; border: 1px solid currentColor;
@@ -18,7 +20,8 @@
    the closed popup and the empty provider rail must be hidden explicitly —
    otherwise the popup shows on load and the rail leaks into the tab order. */
 .pasu-picker-popup[hidden],
-.pasu-picker-rail[hidden] { display: none; }
+.pasu-picker-rail[hidden],
+.pasu-picker-effort[hidden] { display: none; }
 .pasu-picker-filter-label { display: grid; gap: .2rem; font-size: .9em; }
 .pasu-picker-filter { max-inline-size: 100%; min-width: 0; }
 .pasu-picker-rail { display: flex; flex-wrap: wrap; gap: .3rem; }

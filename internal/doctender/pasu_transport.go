@@ -522,11 +522,11 @@ func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *p
 				seen[v.ID] = true
 				ids = append(ids, v.ID)
 			}
-			if modelEfforts, ok := v.advertisedEfforts(wire.key); !ok {
+			modelEfforts, ok := v.advertisedEfforts(wire.key)
+			if !ok {
 				return nil, nil, false, inference.ErrProvider
-			} else if len(modelEfforts) > 0 {
-				efforts[v.ID] = modelEfforts
 			}
+			efforts[v.ID] = modelEfforts
 		}
 		if provider == ProviderAnthropic && out.HasMore == nil {
 			return nil, nil, false, inference.ErrProvider

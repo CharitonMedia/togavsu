@@ -1,7 +1,6 @@
 // Pasu native chat panel (PASU-06). The template renders the shell; this
-// controller drives the /api/v1/pasu/chat endpoints. The Model·Effort picker
-// is the reusable component in pasu-picker.js; the effort selector is a
-// separate independent control next to it.
+// controller drives the /api/v1/pasu/chat endpoints. The reusable Model·Effort
+// picker lives in pasu-picker.js and owns both model and effort selection.
 //
 // Behaviour notes:
 // - Drafts save automatically (debounced, on blur, and before switching) with
@@ -23,6 +22,7 @@
 
   var noticeEl = root.querySelector("[data-chat-notice]");
   var listEl = root.querySelector("[data-chat-list]");
+  var loadMoreBtn = root.querySelector("[data-chat-load-more]");
   var listEmptyEl = root.querySelector("[data-chat-list-empty]");
   var threadEl = root.querySelector("[data-chat-thread]");
   var threadTitleEl = root.querySelector("[data-chat-thread-title]");
@@ -38,8 +38,6 @@
   var conflictLoadBtn = root.querySelector("[data-chat-conflict-load]");
   var textEl = root.querySelector("[data-chat-text]");
   var pickerMount = root.querySelector("[data-chat-picker]");
-  var effortWrapEl = root.querySelector("[data-chat-effort-wrap]");
-  var effortEl = root.querySelector("[data-chat-effort]");
   var sendBtn = root.querySelector("[data-chat-send]");
   var shareForm = root.querySelector("[data-chat-share]");
   var sharedEl = root.querySelector("[data-chat-shared]");
@@ -65,10 +63,12 @@
   var draftSave = null;
   var draftVersion = null;
   var draftConflict = null;
-  var blockedEffort = "";
+  var navSequence = 0;
   var openSequence = 0;
   var blocked = false;
   var needsPick = false;
+  var listNextCursor = null;
+  var listNextBefore = null;
   var usersCache = null;
   var picker = null;
 
@@ -148,10 +148,18 @@
   }
 
   function selection() {
-    var v = picker.getValue();
-    if (!v) return null;
-    var effort = effortWrapEl && effortWrapEl.hidden ? "" : effortEl.value;
-    return {connection_id: v.connection_id, connection_revision: v.connection_revision, model: v.model, effort: effort};
+    return picker ? picker.getSelection() : null;
+  }
+
+  function draftSnapshot() {
+    var sel = selection();
+    return JSON.stringify({
+      text: textEl.value,
+      connection_id: sel ? sel.connection_id : null,
+      connection_revision: sel && sel.connection_revision ? sel.connection_revision : null,
+      model: sel ? sel.model : null,
+      effort: sel ? (sel.effort || "") : null
+    });
   }
 
   function clearDraftConflict() {
@@ -180,8 +188,8 @@
   }
 
   function updateSendState() {
-    var v = picker.getValue();
-    sendBtn.disabled = blocked || needsPick || !v;
+    var sel = selection();
+    sendBtn.disabled = blocked || needsPick || !sel || sel.blocked;
   }
 
   function showBlocked(message) {
@@ -203,37 +211,6 @@
       cursor = next;
     } while (cursor);
     return models;
-  }
-
-  function rebuildEfforts(option, unavailableSaved) {
-    var keep = effortEl.value;
-    effortEl.replaceChildren();
-    var efforts = (option && option.efforts) || [];
-    var savedMissing = unavailableSaved && efforts.indexOf(unavailableSaved) === -1 ? unavailableSaved : "";
-    blockedEffort = savedMissing;
-    if (savedMissing) {
-      var badOpt = new Option((savedMissing === "auto" ? "Auto" : savedMissing) + " (unavailable)", savedMissing);
-      badOpt.dataset.unavailable = "true";
-      effortEl.add(badOpt);
-    }
-    efforts.forEach(function (e) {
-      effortEl.add(new Option(e === "auto" ? "Auto" : e, e));
-    });
-    if (!efforts.length && !savedMissing) {
-      if (effortWrapEl) effortWrapEl.hidden = true;
-      effortEl.disabled = true;
-      effortEl.value = "";
-      return;
-    }
-    if (effortWrapEl) effortWrapEl.hidden = false;
-    effortEl.disabled = !efforts.length;
-    if (savedMissing) {
-      effortEl.value = savedMissing;
-    } else if (efforts.indexOf(keep) !== -1) {
-      effortEl.value = keep;
-    } else {
-      effortEl.value = efforts[0];
-    }
   }
 
   // ---------------------------------------------------------------- messages
@@ -462,17 +439,12 @@
     if (draftConflict && forceVersion == null) return false;
     if (!draftDirty && forceVersion == null) return true;
     var id = current.id;
-    var opened = openSequence;
     var path = "/conversations/" + encodeURIComponent(id);
-    var sel = picker.getValue();
-    var effort = null;
-    if (blockedEffort) {
-      effort = blockedEffort;
-    } else if (sel) {
-      // Send empty string (not null) when the selected model advertises no
-      // effort control so any effort saved for a previous model is cleared.
-      effort = (effortWrapEl && effortWrapEl.hidden) ? "" : (effortEl.value || "");
-    }
+    var sel = selection();
+    // Send empty string (not null) when a model is selected without efforts so
+    // any effort saved for a previous model is explicitly cleared.
+    var effort = sel ? (sel.effort || "") : null;
+    var snap = draftSnapshot();
     var body = {
       version: forceVersion != null ? forceVersion : (draftVersion != null ? draftVersion : current.version),
       draft_text: textEl.value,
@@ -481,18 +453,20 @@
       draft_model: sel ? sel.model : null,
       draft_effort: effort
     };
-    draftDirty = false;
     draftSave = (async function () {
       try {
         var view = await api("PATCH", path, body);
-        if (current && current.id === id && opened === openSequence && view.version >= current.version) {
-          current = view;
-          draftVersion = view.version;
-          clearDraftConflict();
+        if (current && current.id === id) {
+          if (view.version >= current.version) {
+            current = view;
+            draftVersion = view.version;
+            clearDraftConflict();
+          }
+          if (draftSnapshot() === snap) draftDirty = false;
         }
         return true;
       } catch (err) {
-        if (!current || current.id !== id || opened !== openSequence) return false;
+        if (!current || current.id !== id) return false;
         draftDirty = true;
         if (err.status === 409) {
           // Never silently overwrite a newer saved draft: fetch it and keep
@@ -500,7 +474,7 @@
           // user explicitly resolves the conflict.
           try {
             var fresh = await api("GET", path);
-            if (current && current.id === id && opened === openSequence) {
+            if (current && current.id === id) {
               showDraftConflict(fresh);
             }
           } catch (fetchErr) {
@@ -527,40 +501,22 @@
 
   async function applyDraftSelection(draft, opening, id) {
     picker.reset();
-    rebuildEfforts(null, "");
     if (!draft || !draft.connection_id || !draft.model) return;
-    // Resolve the saved draft selection against the current approved
-    // catalog once. Adoption requires an exact connection, model and
-    // revision match: a changed or revoked revision keeps the choice
-    // blocked until the user explicitly picks again — the currently
-    // approved revision for the same connection is never adopted
-    // silently. The server has already flagged a blocked choice; this
-    // only fills the label.
-    var matchedOption = null;
+    // Resolve the saved draft selection against the current approved catalog
+    // once. Adoption requires an exact connection, model and revision match:
+    // a changed or revoked revision keeps the choice blocked until the user
+    // explicitly picks again — never adopting a newer revision silently.
+    var models = null;
     try {
-      var models = await loadModels();
+      models = await loadModels();
       if (opening !== openSequence || !current || current.id !== id) return;
-      matchedOption = models.find(function (m) {
-        return m.connection_id === draft.connection_id && m.model === draft.model &&
-          m.connection_revision === draft.connection_revision;
-      }) || null;
-      if (matchedOption) {
-        picker.setValue(matchedOption);
-        var missingEffort = draft.effort && (matchedOption.efforts || []).indexOf(draft.effort) === -1 ? draft.effort : "";
-        rebuildEfforts(matchedOption, missingEffort);
-        if (draft.effort && !missingEffort) {
-          effortEl.value = draft.effort;
-        }
-      }
     } catch (e) { /* the server-computed blocked flag still governs */ }
+    picker.setSavedSelection(draft, models);
+    var reason = picker.blockedReason();
     if (draft.blocked) {
-      showBlocked("The saved model or effort choice is no longer approved or available at the revision it was saved with. Choose a current option to send; your draft text is kept.");
-    } else if (!picker.getValue()) {
-      showBlocked("The saved model choice is no longer in the approved catalog. Choose a model to send; your draft text is kept.");
-    } else if (blockedEffort) {
-      showBlocked("The saved effort choice is no longer advertised for this model. Choose a supported effort or model to send; your draft text is kept.");
-    } else if (matchedOption && matchedOption.availability === "unavailable") {
-      showBlocked("The saved model choice is currently reported unavailable. Choose another model to send; your draft text is kept.");
+      showBlocked(reason || "The saved model or effort choice is no longer approved or available at the revision it was saved with. Choose a current option to send; your draft text is kept.");
+    } else if (reason) {
+      showBlocked(reason + " Your draft text is kept.");
     }
   }
 
@@ -603,15 +559,16 @@
   // ---------------------------------------------------------------- thread
 
   async function openConversation(id) {
-    var opening = ++openSequence;
+    var nav = ++navSequence;
     try {
       await flushDraft();
-      if (opening !== openSequence) return;
-      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (nav !== navSequence) return;
       var view = await api("GET", "/conversations/" + encodeURIComponent(id));
-      if (opening !== openSequence) return;
+      if (nav !== navSequence) return;
       await flushDraft();
-      if (opening !== openSequence) return;
+      if (nav !== navSequence) return;
+      var opening = ++openSequence;
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       clearDraftConflict();
       filingDestEl.value = "office";
       filingFolderEl.replaceChildren();
@@ -623,7 +580,6 @@
       showBlocked("");
       textEl.value = view.draft ? view.draft.text : "";
       picker.reset();
-      rebuildEfforts(null, "");
       threadEl.hidden = false;
       composerEl.hidden = !isOwner;
       shareForm.hidden = !isOwner;
@@ -643,34 +599,47 @@
       });
       notice("");
     } catch (e) {
-      if (opening === openSequence) notice(e.message);
+      if (nav === navSequence) notice(e.message);
     }
   }
 
   // ---------------------------------------------------------------- list
 
-  async function loadList(keepSelection) {
+  function conversationListItem(c, keepSelection) {
+    var li = document.createElement("li");
+    var b = document.createElement("button");
+    b.type = "button";
+    b.dataset.conversationId = c.id;
+    if (keepSelection && current && c.id === current.id) b.setAttribute("aria-current", "true");
+    var parts = [c.owner_id === (me && me.id) ? "My conversation" : "Shared conversation"];
+    parts.push(c.matter_id ? "matter" : "office");
+    parts.push(c.visibility);
+    if (c.draft && c.draft.text) parts.push("draft saved");
+    parts.push("updated " + fmtTime(c.updated_at));
+    b.textContent = parts.join(" · ");
+    b.addEventListener("click", function () { openConversation(c.id); });
+    li.appendChild(b);
+    return li;
+  }
+
+  async function loadList(keepSelection, append) {
     try {
-      var out = await api("GET", "/conversations");
+      var path = "/conversations";
+      if (append) {
+        if (!listNextCursor || listNextBefore == null) return;
+        path += "?before=" + encodeURIComponent(String(listNextBefore)) + "&cursor=" + encodeURIComponent(listNextCursor);
+      }
+      var out = await api("GET", path);
       var rows = out.conversations || [];
-      listEl.replaceChildren();
-      listEmptyEl.hidden = rows.length > 0;
+      if (!append) listEl.replaceChildren();
       rows.forEach(function (c) {
-        var li = document.createElement("li");
-        var b = document.createElement("button");
-        b.type = "button";
-        b.dataset.conversationId = c.id;
-        if (keepSelection && current && c.id === current.id) b.setAttribute("aria-current", "true");
-        var parts = [c.owner_id === (me && me.id) ? "My conversation" : "Shared conversation"];
-        parts.push(c.matter_id ? "matter" : "office");
-        parts.push(c.visibility);
-        if (c.draft && c.draft.text) parts.push("draft saved");
-        parts.push("updated " + fmtTime(c.updated_at));
-        b.textContent = parts.join(" · ");
-        b.addEventListener("click", function () { openConversation(c.id); });
-        li.appendChild(b);
-        listEl.appendChild(li);
+        listEl.appendChild(conversationListItem(c, keepSelection));
       });
+      var page = out.page || {};
+      listNextCursor = page.next_cursor || null;
+      listNextBefore = page.next_before != null ? page.next_before : null;
+      if (loadMoreBtn) loadMoreBtn.hidden = !(listNextCursor && listNextBefore != null);
+      listEmptyEl.hidden = listEl.children.length > 0;
     } catch (e) {
       notice(e.message);
     }
@@ -684,7 +653,7 @@
     try {
       await flushDraft();
       var view = await api("POST", "/conversations", newMatterEl.value ? {matter_id: newMatterEl.value} : {});
-      await loadList(false);
+      await loadList(false, false);
       await openConversation(view.id);
     } catch (e) {
       notice(e.message);
@@ -693,28 +662,23 @@
     }
   });
 
-  root.querySelector("[data-chat-refresh]").addEventListener("click", function () { loadList(true); });
+  root.querySelector("[data-chat-refresh]").addEventListener("click", function () { loadList(true, false); });
+  if (loadMoreBtn) {
+    loadMoreBtn.addEventListener("click", async function () {
+      loadMoreBtn.disabled = true;
+      try { await loadList(true, true); }
+      finally { loadMoreBtn.disabled = false; }
+    });
+  }
 
   textEl.addEventListener("input", markDraftDirty);
   textEl.addEventListener("blur", function () { saveDraft(); });
-  effortEl.addEventListener("change", function () {
-    var v = picker.getValue();
-    var supported = v && (v.efforts || []).indexOf(effortEl.value) !== -1;
-    if (supported) {
-      blockedEffort = "";
-      var badOpt = effortEl.querySelector('option[data-unavailable="true"]');
-      if (badOpt) badOpt.remove();
-      needsPick = false;
-      if (v.availability !== "unavailable") showBlocked("");
-    }
-    updateSendState();
-    markDraftDirty();
-  });
 
   composerEl.addEventListener("submit", async function (e) {
     e.preventDefault();
     var sel = selection();
     if (!sel) { notice("Choose an approved model before sending."); return; }
+    if (sel.blocked) { showBlocked(sel.blocked_reason + " Your draft text is kept."); return; }
     if (!current) return;
     var threadID = current.id;
     var endpoint = "/conversations/" + encodeURIComponent(threadID);
@@ -742,10 +706,10 @@
           current = updated;
           draftVersion = updated.version;
         }
-      } catch (e) { /* the draft clearing is best-effort; the message is sent */ }
+      } catch (e2) { /* the draft clearing is best-effort; the message is sent */ }
       notice("");
       await refreshThread();
-      loadList(true);
+      loadList(true, false);
     } catch (e) {
       // A refused selection keeps the draft exactly as typed; the user picks
       // a current model (or effort) before the next send. No fallback happens.
@@ -772,7 +736,7 @@
       draftVersion = updated.version;
       notice(visibility === "private" ? "Conversation is private again; every share was revoked." : "Conversation is shared. Add colleagues below.");
       renderThread();
-      loadList(true);
+      loadList(true, false);
     } catch (e) {
       if (current && current.id === threadId && opened === openSequence) {
         sharedEl.checked = !sharedEl.checked;
@@ -880,16 +844,20 @@
     mount: pickerMount,
     label: "Model",
     load: loadModels,
-    onChange: function () {
+    onChange: function (sel) {
       needsPick = false;
-      var v = picker.getValue();
-      rebuildEfforts(v, "");
-      if (v && v.availability === "unavailable") {
-        showBlocked("The selected model is currently reported unavailable. Choose another model to send; your draft text is kept.");
-      } else {
+      var reason = sel ? sel.blocked_reason : "";
+      showBlocked(reason ? reason + " Your draft text is kept." : "");
+      markDraftDirty();
+      updateSendState();
+    },
+    onRefresh: function (sel) {
+      var reason = sel ? sel.blocked_reason : "";
+      if (reason) {
+        showBlocked(reason + " Your draft text is kept.");
+      } else if (!needsPick) {
         showBlocked("");
       }
-      markDraftDirty();
       updateSendState();
     }
   });
@@ -901,6 +869,6 @@
     } catch (e) {
       me = null;
     }
-    loadList(false);
+    loadList(false, false);
   })();
 })();

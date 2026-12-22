@@ -407,6 +407,9 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	var next any
+	var nextBefore any
+	var last pasuChatIndexEntry
 	gate := access.Gate{Policy: a.Practice.Policy}
 	out := make([]pasuChatConversationView, 0, len(entries))
 	for _, e := range entries {
@@ -436,19 +439,24 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
+		if len(out) == size {
+			next, nextBefore = last.ID, last.UpdatedAt
+			break
+		}
+		last = e
 		view := pasuChatConversationView{
 			ID: e.ID, OwnerID: e.OwnerID, MatterID: e.MatterID, Visibility: e.Visibility, Version: e.Version,
 			CreatedAt: domain.FormatUTC(time.UnixMicro(e.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(e.UpdatedAt)),
 		}
 		if e.OwnerID == p.UserID {
-			view.Draft = &pasuChatDraftView{Text: e.DraftText, ConnectionID: e.DraftConnectionID, Model: e.DraftModel, Effort: e.DraftEffort}
+			view.Draft = &pasuChatDraftView{
+				Text: e.DraftText, ConnectionID: e.DraftConnectionID, ConnectionRevision: e.DraftConnectionRevision,
+				Model: e.DraftModel, Effort: e.DraftEffort,
+			}
 		}
 		out = append(out, view)
-		if len(out) == size {
-			break
-		}
 	}
-	pasuResult(w, map[string]any{"conversations": out}, nil)
+	pasuResult(w, map[string]any{"conversations": out, "page": map[string]any{"limit": size, "next_cursor": next, "next_before": nextBefore}}, nil)
 }
 
 func (a *App) pasuChatConversationCreate(w http.ResponseWriter, r *http.Request) {

@@ -414,8 +414,8 @@ func TestPasuTransportEffortMetadataAndDispatch(t *testing.T) {
 	if strings.Join(efforts["auto-reasoner"], ",") != "auto,high" {
 		t.Fatalf("auto-reasoner efforts = %v, want [auto high]", efforts["auto-reasoner"])
 	}
-	if len(efforts["plain"]) != 0 {
-		t.Fatalf("plain efforts = %v, want empty", efforts["plain"])
+	if plainEfforts, present := efforts["plain"]; !present || len(plainEfforts) != 0 {
+		t.Fatalf("plain efforts = %v (present=%v), want present empty", plainEfforts, present)
 	}
 	dispatch := inference.Dispatch{Connection: c, Model: "reasoner"}
 	if _, _, err := tr.Call(t.Context(), dispatch, auth, nil, Request{Parts: []Part{{Text: "synthetic"}}, Effort: "high"}); err != nil {

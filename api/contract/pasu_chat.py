@@ -53,6 +53,12 @@ _MODEL = _obj({
     "efforts": {"type": "array", "items": {"type": "string"}, "description": "Named efforts the approved metadata advertises. An empty list means this model does not advertise an effort control."},
 }, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts"])
 
+_KEYSET_PAGE = _obj({
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+    "next_cursor": _null({"type": "string"}),
+    "next_before": _null({"type": "integer", "minimum": 0}),
+}, ["limit", "next_cursor", "next_before"])
+
 # The generator creates the path parameters (conversation_id, message_id,
 # share_id) from the path templates; the operations below declare no path
 # parameters of their own.
@@ -78,7 +84,7 @@ def add_pasu_chat_routes(api) -> None:
     api.add("get", "/api/v1/pasu/chat/conversations", operation_id="listPasuChatConversations",
             summary="List the chat conversations the caller can see",
             description=_ACCESS + " Newest activity first.",
-            response_schema=_obj({"conversations": {"type": "array", "items": _CONVERSATION}}, ["conversations"]),
+            response_schema=_obj({"conversations": {"type": "array", "items": _CONVERSATION}, "page": _KEYSET_PAGE}, ["conversations", "page"]),
             query=["limit"], extra_parameters=[_KEYSET, _CURSOR, {
                 "in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "Only conversations bound to this matter.",
@@ -132,7 +138,7 @@ def add_pasu_chat_routes(api) -> None:
     api.add("get", "/api/v1/pasu/chat/oversight", operation_id="listPasuChatOversight",
             summary="List shared conversations for oversight",
             description="Administrator only: metadata and message counts of shared conversations, never message bodies. An admin reads one shared conversation's content through the detail route; private conversations never appear here.",
-            response_schema=_obj({"conversations": {"type": "array", "items": _OVERSIGHT}}, ["conversations"]),
+            response_schema=_obj({"conversations": {"type": "array", "items": _OVERSIGHT}, "page": _KEYSET_PAGE}, ["conversations", "page"]),
             query=["limit"], extra_parameters=[_KEYSET, _CURSOR, {
                 "in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "Only shared conversations bound to this matter.",

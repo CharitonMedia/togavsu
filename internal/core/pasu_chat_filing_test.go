@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -111,11 +112,17 @@ func TestPGPasuChatOfficeFilingPreservesAudienceAndRevocation(t *testing.T) {
 	if strings.Contains(d.admin.must(http.StatusOK, "GET", "/api/v1/files?library=true", nil).body, fileID) {
 		t.Fatal("admin discovered private chat office transcript in library list")
 	}
-	// Firm-wide activity feed must not expose private office transcript events or conversation IDs.
+	// Firm-wide activity feed and admin audit log must not expose private office transcript events, files, or conversation IDs.
 	for name, who := range map[string]*client{"admin": d.admin, "peer": peer, "outsider": outsider} {
 		evBody := who.must(http.StatusOK, "GET", "/api/v1/events", nil).body
 		if strings.Contains(evBody, fileID) || strings.Contains(evBody, id) {
 			t.Fatalf("%s discovered private chat office transcript in /api/v1/events", name)
+		}
+	}
+	for _, auditPath := range []string{"/api/v1/audit-log", "/api/v1/audit-log?entity_type=file"} {
+		auditBody := d.admin.must(http.StatusOK, "GET", auditPath, nil).body
+		if strings.Contains(auditBody, fileID) || strings.Contains(auditBody, id) {
+			t.Fatalf("admin discovered private chat office transcript or conversation id in %s", auditPath)
 		}
 	}
 	if !strings.Contains(d.staff.must(http.StatusOK, "GET", "/api/v1/events", nil).body, fileID) {
@@ -128,6 +135,9 @@ func TestPGPasuChatOfficeFilingPreservesAudienceAndRevocation(t *testing.T) {
 	shareID := str(t, share, "id")
 	peer.must(http.StatusOK, "GET", "/api/v1/files/"+fileID, nil)
 	d.admin.must(http.StatusOK, "GET", "/api/v1/files/"+fileID, nil)
+	if !strings.Contains(d.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=file", nil).body, fileID) {
+		t.Fatal("admin oversight did not see shared chat office transcript in /api/v1/audit-log")
+	}
 	outsider.must(http.StatusNotFound, "GET", "/api/v1/files/"+fileID, nil)
 	if strings.Contains(outsider.must(http.StatusOK, "GET", "/api/v1/events", nil).body, fileID) {
 		t.Fatal("outsider discovered shared chat office transcript in /api/v1/events")
@@ -146,14 +156,67 @@ func TestPGPasuChatOfficeFilingPreservesAudienceAndRevocation(t *testing.T) {
 		t.Fatal("revoked reader still saw chat office transcript in /api/v1/events")
 	}
 
-	// Switch back to private: admin oversight also loses file and event visibility immediately.
+	// Switch back to private: admin oversight also loses file, event, and audit-log visibility immediately.
 	cur := d.staff.must(http.StatusOK, "GET", thread, nil).json
 	d.staff.must(http.StatusOK, "PATCH", thread, map[string]any{"version": cur["version"], "visibility": "private"})
 	d.admin.must(http.StatusNotFound, "GET", "/api/v1/files/"+fileID, nil)
-	if strings.Contains(d.admin.must(http.StatusOK, "GET", "/api/v1/events", nil).body, fileID) {
+	evAfter := d.admin.must(http.StatusOK, "GET", "/api/v1/events", nil).body
+	if strings.Contains(evAfter, fileID) || strings.Contains(evAfter, id) {
 		t.Fatal("admin still saw chat office transcript event after conversation returned to private")
 	}
+	for _, auditPath := range []string{"/api/v1/audit-log", "/api/v1/audit-log?entity_type=file"} {
+		auditAfter := d.admin.must(http.StatusOK, "GET", auditPath, nil).body
+		if strings.Contains(auditAfter, fileID) || strings.Contains(auditAfter, id) {
+			t.Fatalf("admin still saw chat office transcript or conversation id in %s after returning to private", auditPath)
+		}
+	}
 	d.staff.must(http.StatusOK, "GET", "/api/v1/files/"+fileID, nil)
+}
+
+func TestPGPasuChatConversationListPagination(t *testing.T) {
+	d := newDocs(t, func(c *Config) { c.NoBackground = true })
+	const convs = "/api/v1/pasu/chat/conversations"
+	c1 := str(t, d.staff.must(http.StatusCreated, "POST", convs, map[string]any{}).json, "id")
+	c2 := str(t, d.staff.must(http.StatusCreated, "POST", convs, map[string]any{}).json, "id")
+	c3 := str(t, d.staff.must(http.StatusCreated, "POST", convs, map[string]any{}).json, "id")
+
+	seen := map[string]bool{}
+	cursor, before := "", ""
+	pages := 0
+	for {
+		path := convs + "?limit=1"
+		if cursor != "" && before != "" {
+			path += "&before=" + before + "&cursor=" + cursor
+		}
+		resp := d.staff.must(http.StatusOK, "GET", path, nil).json
+		rows := resp["conversations"].([]any)
+		if len(rows) != 1 {
+			t.Fatalf("page %d returned %d rows, want 1", pages+1, len(rows))
+		}
+		gotID := str(t, rows[0].(map[string]any), "id")
+		if seen[gotID] {
+			t.Fatalf("duplicate conversation %s across pages", gotID)
+		}
+		seen[gotID] = true
+		pages++
+		page := resp["page"].(map[string]any)
+		if page["next_cursor"] == nil {
+			if page["next_before"] != nil {
+				t.Fatalf("next_before set without next_cursor: %v", page)
+			}
+			break
+		}
+		cursor = page["next_cursor"].(string)
+		before = fmt.Sprintf("%.0f", page["next_before"].(float64))
+		if pages > 5 {
+			t.Fatal("pagination did not terminate")
+		}
+	}
+	for _, want := range []string{c1, c2, c3} {
+		if !seen[want] {
+			t.Fatalf("paginated list missed conversation %s (seen=%v)", want, seen)
+		}
+	}
 }
 
 func TestPGPasuChatFilingRejectsMovedOrClientSharedTarget(t *testing.T) {

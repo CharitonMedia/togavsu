@@ -1,30 +1,43 @@
 // PasuPicker: the compact Model·Effort picker shared by Pasu surfaces
-// (PASU-06 chat today; PASU-08/#364 reuses this component).
+// (PASU-06 chat today; PASU-07/#364 bot headers reuse this component).
 //
 //   var picker = window.PasuPicker.create({
-//     mount: element,             // container the control renders into
-//     label: "Model",             // accessible name for the trigger
-//     load: function () {...},    // async () => options; called on every open
-//     value: null,                // initial selection object or null
-//     onChange: function (option) {...}
+//     mount: element,              // container the control renders into
+//     label: "Model",              // accessible name for the trigger
+//     load: function () {...},     // async () => options; called on every open
+//     value: null,                 // initial selection object or null
+//     onChange: function (sel) {}, // fired on explicit model or effort change
+//     onRefresh: function (sel) {} // fired after open-time catalog refresh reconciles state
 //   });
-//   picker.getValue()  // current selection object or null
-//   picker.setValue(o) // programmatic selection (no onChange)
-//   picker.reset()      // clear the selection
+//   picker.getValue()              // current model option object or null
+//   picker.getSelection()          // {connection_id, connection_revision, model, effort, provider, availability, blocked, blocked_reason} or null
+//   picker.setValue(o)             // programmatic model selection (no onChange)
+//   picker.setSavedSelection(s, catalog) // hydrate saved {connection_id, connection_revision, model, effort} without silent fallback
+//   picker.blockedReason()         // "" when selectable/sendable, or human-readable block explanation
+//   picker.reset()                 // clear the selection
 //
-// Spec rules baked in (PASU-06):
+// Spec rules baked in (PASU-06 / PASU-07):
 // - The list is fetched when the picker opens ("refresh on open"); the
 //   component never polls and never calls a provider.
+// - Refresh reconciles the active selection's availability and advertised
+//   efforts without ever changing which exact (connection_id,
+//   connection_revision, model) is selected.
 // - The provider rail offers one toggle chip per provider in the loaded
 //   options; provider browsing combines with the search and never changes
 //   the current selection.
-// - Browsing or filtering the list never changes the current selection.
-// - Escape closes the list and restores focus to the trigger; Enter or Space
-//   selects; ArrowUp/ArrowDown/Home/End move the active option.
+// - Effort is an independent control showing only provider-advertised efforts
+//   ("Auto" only if advertised) plus any unavailable saved effort so it is
+//   never silently substituted.
+// - Escape closes the list and restores focus to the trigger; Enter selects;
+//   ArrowUp/ArrowDown/Home/End move the active option.
 // - Loading, empty and unavailable states are labeled for assistive tech.
 window.PasuPicker = (function () {
   "use strict";
   var seq = 0;
+
+  function effortLabel(effort) {
+    return effort === "auto" ? "Auto" : effort;
+  }
 
   function baseLabel(option) {
     var parts = [];
@@ -81,6 +94,17 @@ window.PasuPicker = (function () {
     triggerText.textContent = "Choose model…";
     trigger.appendChild(triggerText);
 
+    var effortWrap = document.createElement("label");
+    effortWrap.className = "pasu-picker-effort";
+    effortWrap.hidden = true;
+    effortWrap.appendChild(document.createTextNode("Effort "));
+    var effortSelect = document.createElement("select");
+    effortSelect.className = "pasu-picker-effort-select";
+    effortSelect.id = id + "-effort";
+    effortSelect.name = "effort";
+    effortSelect.disabled = true;
+    effortWrap.appendChild(effortSelect);
+
     var popup = document.createElement("span");
     popup.className = "pasu-picker-popup";
     popup.hidden = true;
@@ -126,16 +150,80 @@ window.PasuPicker = (function () {
     popup.appendChild(retry);
 
     wrap.appendChild(trigger);
+    wrap.appendChild(effortWrap);
     wrap.appendChild(popup);
     opts.mount.appendChild(wrap);
 
     var value = opts.value || null;
+    var effort = "";
+    var missingModel = false;
+    var missingEffort = "";
     var options = [];
     var open = false;
     var active = -1;
     var loaded = false;
     var providerChoices = [];
     var activeProviders = [];
+
+    function blockedReason() {
+      if (!value) return "";
+      if (missingModel) {
+        return "The saved model choice is no longer approved or available at the revision it was saved with. Choose a current option to continue.";
+      }
+      if (value.availability === "unavailable") {
+        return "The selected model is currently reported unavailable. Choose another model to continue.";
+      }
+      if (missingEffort) {
+        return "The saved effort choice is no longer advertised for this model. Choose a supported effort or model to continue.";
+      }
+      return "";
+    }
+
+    function getSelection() {
+      if (!value) return null;
+      var reason = blockedReason();
+      return {
+        connection_id: value.connection_id,
+        connection_revision: value.connection_revision,
+        model: value.model,
+        effort: effort,
+        provider: value.provider || "",
+        availability: missingModel ? "unavailable" : (value.availability || "unknown"),
+        blocked: !!reason,
+        blocked_reason: reason
+      };
+    }
+
+    function rebuildEfforts() {
+      effortSelect.replaceChildren();
+      var efforts = (!missingModel && value && value.efforts) || [];
+      if (missingEffort) {
+        var badOpt = new Option(effortLabel(missingEffort) + " (unavailable)", missingEffort);
+        badOpt.dataset.unavailable = "true";
+        effortSelect.add(badOpt);
+      }
+      efforts.forEach(function (e) {
+        effortSelect.add(new Option(effortLabel(e), e));
+      });
+      if (!efforts.length && !missingEffort) {
+        effortWrap.hidden = true;
+        effortSelect.disabled = true;
+        effort = "";
+        effortSelect.value = "";
+        return;
+      }
+      effortWrap.hidden = false;
+      effortSelect.disabled = !efforts.length;
+      if (missingEffort) {
+        effort = missingEffort;
+        effortSelect.value = missingEffort;
+      } else if (effort && efforts.indexOf(effort) !== -1) {
+        effortSelect.value = effort;
+      } else {
+        effort = efforts[0];
+        effortSelect.value = effort;
+      }
+    }
 
     function rebuildRail() {
       rail.replaceChildren();
@@ -170,14 +258,60 @@ window.PasuPicker = (function () {
     }
 
     function label() {
-      triggerText.textContent = value ? optionLabel(value, options) : "Choose model…";
+      if (!value) {
+        triggerText.textContent = "Choose model…";
+        return;
+      }
+      var text = optionLabel(value, options);
+      if (missingModel && text.indexOf("unavailable") === -1) {
+        text += " · unavailable";
+      }
+      if (effort) {
+        text += " · " + effortLabel(effort) + (missingEffort ? " (unavailable)" : "");
+      }
+      triggerText.textContent = text;
     }
 
     function emitChange(option) {
       value = option;
+      missingModel = false;
+      missingEffort = "";
+      var efforts = (option && option.efforts) || [];
+      if (!efforts.length) {
+        effort = "";
+      } else if (!effort || efforts.indexOf(effort) === -1) {
+        effort = efforts[0];
+      }
+      rebuildEfforts();
       label();
       close(true);
-      if (opts.onChange) opts.onChange(option);
+      if (opts.onChange) opts.onChange(getSelection());
+    }
+
+    function reconcileLoaded(next) {
+      options = next || [];
+      loaded = true;
+      if (value) {
+        var fresh = options.find(function (o) { return sameOption(o, value); }) || null;
+        if (fresh) {
+          value = fresh;
+          missingModel = false;
+          var efforts = fresh.efforts || [];
+          if (effort) {
+            missingEffort = efforts.indexOf(effort) === -1 ? effort : "";
+          } else {
+            missingEffort = "";
+            effort = efforts.length ? efforts[0] : "";
+          }
+        } else {
+          missingModel = true;
+          if (effort) missingEffort = effort;
+        }
+      }
+      rebuildEfforts();
+      rebuildRail();
+      label();
+      if (opts.onRefresh) opts.onRefresh(getSelection());
     }
 
     function setActive(next) {
@@ -217,7 +351,7 @@ window.PasuPicker = (function () {
         var el = document.createElement("li");
         el.id = id + "-opt-" + i;
         el.setAttribute("role", "option");
-        el.setAttribute("aria-selected", String(sameOption(o, value)));
+        el.setAttribute("aria-selected", String(!missingModel && sameOption(o, value)));
         el.textContent = optionLabel(o, options);
         // Keep the search input focused until a pointer click selects the option.
         el.addEventListener("mousedown", function (e) { e.preventDefault(); });
@@ -235,14 +369,9 @@ window.PasuPicker = (function () {
       Promise.resolve()
         .then(function () { return opts.load(); })
         .then(function (next) {
-          options = next || [];
-          loaded = true;
-          rebuildRail();
+          reconcileLoaded(next);
           status.textContent = options.length ? "" : "No approved models are available for this workspace yet.";
           renderList();
-          // The saved selection may only be distinguishable against the
-          // freshly loaded choices; relabel the trigger with them.
-          label();
           if (options.length) filter.focus();
         })
         .catch(function (e) {
@@ -269,6 +398,78 @@ window.PasuPicker = (function () {
       trigger.setAttribute("aria-expanded", "false");
       if (refocus) trigger.focus();
     }
+
+    function setValue(o) {
+      value = o || null;
+      missingModel = false;
+      missingEffort = "";
+      var efforts = (value && value.efforts) || [];
+      effort = efforts.length ? efforts[0] : "";
+      rebuildEfforts();
+      label();
+    }
+
+    function setSavedSelection(saved, catalogOptions) {
+      if (Array.isArray(catalogOptions)) {
+        options = catalogOptions;
+        loaded = true;
+      }
+      if (!saved || !saved.connection_id || !saved.model) {
+        reset();
+        return;
+      }
+      var matched = options.find(function (m) { return sameOption(m, saved); }) || null;
+      if (matched) {
+        value = matched;
+        missingModel = false;
+        var efforts = matched.efforts || [];
+        effort = saved.effort || "";
+        if (effort && efforts.indexOf(effort) === -1) {
+          missingEffort = effort;
+        } else if (!effort && efforts.length) {
+          effort = efforts[0];
+          missingEffort = "";
+        } else {
+          missingEffort = "";
+        }
+      } else {
+        value = {
+          connection_id: saved.connection_id,
+          connection_revision: saved.connection_revision,
+          model: saved.model,
+          provider: saved.provider || "",
+          availability: "unavailable",
+          efforts: []
+        };
+        missingModel = true;
+        effort = saved.effort || "";
+        missingEffort = effort;
+      }
+      rebuildEfforts();
+      label();
+    }
+
+    function reset() {
+      value = null;
+      effort = "";
+      missingModel = false;
+      missingEffort = "";
+      rebuildEfforts();
+      label();
+    }
+
+    effortSelect.addEventListener("change", function () {
+      var chosen = effortSelect.value;
+      effort = chosen;
+      var efforts = (!missingModel && value && value.efforts) || [];
+      if (efforts.indexOf(chosen) !== -1) {
+        missingEffort = "";
+        var badOpt = effortSelect.querySelector('option[data-unavailable="true"]');
+        if (badOpt) badOpt.remove();
+      }
+      label();
+      if (opts.onChange) opts.onChange(getSelection());
+    });
 
     trigger.addEventListener("click", function () { open ? close(true) : openList(); });
     trigger.addEventListener("keydown", function (e) {
@@ -307,15 +508,20 @@ window.PasuPicker = (function () {
       if (open && !wrap.contains(e.target)) close(false);
     });
 
+    rebuildEfforts();
     label();
     return {
       getValue: function () { return value; },
-      setValue: function (o) { value = o; label(); },
-      reset: function () { value = null; label(); },
+      getSelection: getSelection,
+      getEffort: function () { return effort; },
+      setValue: setValue,
+      setSavedSelection: setSavedSelection,
+      blockedReason: blockedReason,
+      reset: reset,
       close: function () { close(false); },
       isLoaded: function () { return loaded; }
     };
   }
 
-  return {create: create, optionLabel: optionLabel};
+  return {create: create, optionLabel: optionLabel, sameOption: sameOption};
 })();

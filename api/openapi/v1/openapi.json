@@ -86826,10 +86826,48 @@
                           "updated_at"
                         ]
                       }
+                    },
+                    "page": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 200
+                        },
+                        "next_cursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "next_before": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "limit",
+                        "next_cursor",
+                        "next_before"
+                      ]
                     }
                   },
                   "required": [
-                    "conversations"
+                    "conversations",
+                    "page"
                   ]
                 }
               }
@@ -88816,10 +88854,48 @@
                           "updated_at"
                         ]
                       }
+                    },
+                    "page": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 200
+                        },
+                        "next_cursor": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "next_before": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "limit",
+                        "next_cursor",
+                        "next_before"
+                      ]
                     }
                   },
                   "required": [
-                    "conversations"
+                    "conversations",
+                    "page"
                   ]
                 }
               }

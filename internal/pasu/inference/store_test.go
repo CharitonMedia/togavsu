@@ -224,3 +224,41 @@ func TestStoreRememberCatalogMetadataBindsEffortsToExactRevision(t *testing.T) {
 		t.Fatalf("rev 2 m1 metadata = %+v", meta[kRev2])
 	}
 }
+
+func TestStoreRememberCatalogMetadataPartialRefreshClearsWithdrawnEfforts(t *testing.T) {
+	ctx := context.Background()
+	_, _, _, now := fixture()
+	actor := domain.Principal{UserID: domain.ID("synthetic-admin"), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	raw := settings.NewMemory()
+	s, err := NewStore(auditableFixture{Store: raw, log: func(settings.Change) error { return nil }}, make([]byte, 32), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Connection{ID: "conn-partial", Revision: 1}
+	if _, err := s.RememberCatalogMetadata(ctx, actor, c, []string{"m1", "m2"}, map[string][]string{
+		"m1": {"low", "high"},
+		"m2": {"medium"},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	// A partial refresh returning m1 with empty efforts clears m1's withdrawn
+	// efforts while preserving unseen m2's cached efforts.
+	changed, err := s.RememberCatalogMetadata(ctx, actor, c, []string{"m1"}, map[string][]string{
+		"m1": {},
+	}, false)
+	if err != nil || !changed {
+		t.Fatalf("partial RememberCatalogMetadata = %v, %v", changed, err)
+	}
+	k1 := Key{ConnectionID: c.ID, ConnectionRevision: 1, Model: "m1", Operation: Chat}
+	k2 := Key{ConnectionID: c.ID, ConnectionRevision: 1, Model: "m2", Operation: Chat}
+	meta, err := s.CatalogMetadata(ctx, []Key{k1, k2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta[k1].Availability != ModelAvailable || len(meta[k1].Efforts) != 0 {
+		t.Fatalf("m1 kept withdrawn efforts after partial refresh: %+v", meta[k1])
+	}
+	if meta[k2].Availability != ModelAvailable || !reflect.DeepEqual(meta[k2].Efforts, []string{"medium"}) {
+		t.Fatalf("unseen m2 lost efforts on partial refresh: %+v", meta[k2])
+	}
+}
