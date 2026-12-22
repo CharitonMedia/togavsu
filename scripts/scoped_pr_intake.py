@@ -418,7 +418,16 @@ def reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,
     record['waiting']='Await fresh protected checkpoint following verified readiness';self.save();return False
 
 
+# Provisioned guarded Render-1 identities for these scoped lanes only.
+SCOPED_CODEX_RUNNERS = {"render-1-codex": 21, "render-1-codex-2": 30, "render-1-codex-3": 43,
+                       "render-1-codex-4": 44, "render-1-codex-5": 45, "render-1-codex-6": 46}
+
+
 class ScopedRemote(ActionsRemote):
+    def checkpoint_runner_allowed(self, job):
+        name = job.get("runner_name")
+        return name in SCOPED_CODEX_RUNNERS and job.get("runner_id") == SCOPED_CODEX_RUNNERS[name]
+
     def bound(self, agent):
         spec = self.specs[agent["task"]]
         if ((self.work_dir / "STOP").exists() or self.released.get(str(spec["existing_pr"])) != spec["contract_digest"]

@@ -193,6 +193,16 @@ class ScopedIntakeTests(unittest.TestCase):
                     intake.verified_recovery_dispatch(remote,{"id":agent},"id","fixed",head,proof)
                 self.assertEqual(dispatch.call_count,1)
 
+    def test_scoped_render1_runner_requires_exact_id_without_global_expansion(self):
+        job={"runner_name":"render-1-codex-6","runner_id":46}
+        self.assertFalse(bc.Remote().checkpoint_runner_allowed(job))
+        with tempfile.TemporaryDirectory() as d:
+            remote=intake.ScopedRemote(Path(d),Path(d),worker="openrouter",shares={"openrouter":1},
+                models={"openrouter":["synthetic-model"]},free_first=True)
+            self.assertTrue(remote.checkpoint_runner_allowed(job))
+            self.assertFalse(remote.checkpoint_runner_allowed(dict(job,runner_id=21)))
+            self.assertFalse(remote.checkpoint_runner_allowed(dict(job,runner_name="untrusted")))
+
     def test_scoped_routes_are_separate(self):
         remote=Mock(free_first=True,models={})
         intake.configure_scoped_routing(remote,"pasu")
