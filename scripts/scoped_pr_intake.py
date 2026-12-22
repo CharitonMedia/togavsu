@@ -249,7 +249,7 @@ def identify_findings(record, findings):
     for key, bucket in current.items():
         if key in history and history[key] != bucket:
             return False
-        if key in windows:
+        if windows.get(key, {}).get("attempts", 0) > 0:
             history[key] = bucket
     unknown = {k for k, w in windows.items() if w.get("attempts", 0) and k not in history}
     for key, bucket in current.items():
@@ -368,16 +368,31 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
         raise DispatchRefused('Unknown recovery mode', halt=True)
     if agent.get('worker') not in scoped_workers(number):
         raise b.DispatchRefused('Worker routing violates assigned scope',halt=True)
+    latest=latest_review_check(self,head)
+    if (not latest or latest.get("status")!="completed" or latest.get("conclusion")!="failure"
+            or checkpoint_identity(latest)!=proof.get("checkpoint")):
+        raise DispatchRefused("Authorizing checkpoint superseded; await current locked review",halt=False)
+    # The independent check lookup may take time; refetch the evidence after it.
+    fresh=self.bound(agent)
+    if reviewed_pr_signature(fresh)!=proof["review_signature"] or fresh.get("mergeable") is not True:
+        raise DispatchRefused("Reviewed PR evidence superseded; await current locked checkpoint",halt=False)
     # Existing ActionsRemote dispatch preserves GitHub workflow admission,
     # persisted registry, gateway budget, and exact base. Only the raw
     # lifetime-launch cap is replaced by the verified per-defect intent.
     return b.ActionsRemote.dispatch_on(self,registry,agent_id,prompt,head)
 
+def latest_review_check(remote, head):
+    raw=list(b.github_rows(lambda page:remote.gh(f'commits/{head}/check-runs?per_page=100&page={page}')['check_runs']))
+    native=[remote.native_check(x) for x in raw if x.get('name')=='Codex checkpoint']
+    return b.latest_checks([x for x in native if x is not None]).get('Codex checkpoint')
+
+
+def checkpoint_identity(check):
+    return {"id":check["id"],"details_url":check["details_url"]}
+
+
 def current_review(self,pr,spec,main):
-    head=pr['head']['sha']
-    raw=list(b.github_rows(lambda page:self.remote.gh(f'commits/{head}/check-runs?per_page=100&page={page}')['check_runs']))
-    native=[self.remote.native_check(x) for x in raw if x.get('name')=='Codex checkpoint']
-    check=b.latest_checks([x for x in native if x is not None]).get('Codex checkpoint')
+    check=latest_review_check(self.remote,pr['head']['sha'])
     if not check or check['status']!='completed' or check.get('conclusion') not in ('success','failure'):
         return None,None,None
     report,context=self.remote.review(check)
@@ -475,10 +490,25 @@ def refresh_scoped_target(self, spec, record, pr, head, main):
     return False
 
 
+def known_refused_merge(record):
+    intent=record.get("merge_intent",{})
+    refused=record.get("merge_blocked",{})
+    if not intent or intent.get("result_sha") or refused.get("head")!=intent.get("head"):
+        return False
+    attempted=b.parse_time(intent.get("time"))
+    observed=b.parse_time(refused.get("last"))
+    return bool(attempted and observed and observed>=attempted and refused.get("attempts",0))
+
+
+def preserve_refused_merge(record):
+    if known_refused_merge(record):
+        record.setdefault("refused_merge_intents",[]).append(record.pop("merge_intent"))
+
+
 def process_reliability(self,spec,record,snapshot,main):
     task=spec.get('id');number=spec.get('existing_pr')
     if (task not in ALLOWED or snapshot.get('status') not in ('FINISHED','ERROR')
-        or any(record.get(k) for k in ('intent','completed','merge_intent')) or record.get('halted') not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT)):
+        or any(record.get(k) for k in ('intent','completed')) or (record.get('merge_intent') and not known_refused_merge(record)) or record.get('halted') not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT)):
         return self._process_existing(spec,record,snapshot,main)
     b.validate_snapshot(snapshot)
     if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
@@ -557,6 +587,11 @@ def process_reliability(self,spec,record,snapshot,main):
         return reconcile_limited_pass(self,spec,record,snapshot,pr,head,main,report,context,check,protection)
     if report['verdict']=='pass' or evidence_only:
         return self._process_existing(spec,record,snapshot,main)
+    # Current bound PR is open and the refusal happened after this exact
+    # intent; retain history, but do not let that obsolete merge intent
+    # block a newly validated correction. Unknown/accepted merges stay held.
+    preserve_refused_merge(record)
+    self.save()
     if not identify_findings(record,findings):
         reconcile_legacy_findings(self.remote,record,spec,pr,main)
         if not identify_findings(record,findings):
@@ -576,7 +611,7 @@ def process_reliability(self,spec,record,snapshot,main):
         receipt={'run':entry['id'],'head':head,'cause':'provider usage limit','problems':problems,'time':b.now()}
         if not bounded_recovery(record,receipt):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
-        proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr))
+        proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr),checkpoint=checkpoint_identity(check))
         old=record.pop('halted',None)
         if old:
             record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':entry['id'],'disposition':'Verified provider limit'})
@@ -588,7 +623,7 @@ def process_reliability(self,spec,record,snapshot,main):
             self.remote._locked_reliability_proof=None
         return False
     prompt=compact_prompt(findings,number)
-    if snapshot['status']=='ERROR' and not (limit and entry.get('base')!=head):
+    if snapshot['status']=='ERROR' and not (limit_result and (entry.get('base')!=head or published!=head)):
         try:receipt=verify_interruption(self,record,agent,entry,head)
         except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):receipt=None
         if not receipt:return self._process_existing(spec,record,snapshot,main)
@@ -605,7 +640,7 @@ def process_reliability(self,spec,record,snapshot,main):
         old=record.pop('halted',None)
         record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':receipt['run'],'disposition':'Verified failed worker produced no commit; same approved assignment, safe bounded recovery','cause':receipt['cause']})
         self.save()
-        proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'review_signature':reviewed_pr_signature(pr)}
+        proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)}
         # Explicitly avoid replaying credential-shaped content. A new prompt,
         # not the old session/tool output, goes through the unchanged gateway.
         save_recovery_proof(self,record,proof)
@@ -628,10 +663,10 @@ def process_reliability(self,spec,record,snapshot,main):
     if record.get('stalled',{}).get('kind')=='correction_ceiling':
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('stalled'),'time':b.now(),'disposition':'Owner rule: distinct exact defect has its own three-try window; prior history retained','head':head,'fingerprints':fingerprints})
     record['agent_status']=snapshot['status']
-    if limit and record.get('halted')==INTERRUPTED:
+    if limit_result and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified published partial result, fresh locked review'})
     b.observe_dispatch(record,snapshot);self.save()
-    save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints,'review_signature':reviewed_pr_signature(pr)})
+    save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints,'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)})
     old=self.plan.get('max_corrections_per_assignment',3)
     # Only for this exact authenticated review; three-per-problem logic and
     # all fingerprints stay in the original followup implementation.
@@ -841,7 +876,7 @@ class ScopedController(Controller):
         # intent, not by dispatching a worker or inventing a success snapshot.
         receipt=record.get("verified_limited_result", {})
         merge=record.get("merge_intent", {})
-        if (merge and receipt.get("head")==merge.get("head")
+        if (merge and not known_refused_merge(record) and receipt.get("head")==merge.get("head")
                 and receipt.get("run")==snapshot.get("run_id")
                 and receipt.get("worker_status")==snapshot.get("status")=="ERROR"):
             self._verified_limited_completion=(record["agent_id"],snapshot["run_id"],receipt["head"])

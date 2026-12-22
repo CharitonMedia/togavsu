@@ -16,6 +16,8 @@ gateway = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(gateway)
 
 
+CHECK={"id":123,"details_url":"https://github.com/CharitonMedia/togavsu/actions/runs/1/job/2","status":"completed","conclusion":"failure"}
+
 class ScopedIntakeTests(unittest.TestCase):
     def setUp(self):
         self.locks = {"pr:" + str(n): {"repo": intake.REPO, "approved_by": "Patrick Nolan",
@@ -144,17 +146,21 @@ class ScopedIntakeTests(unittest.TestCase):
             def save():
                 (state/"controller.json").write_text(json.dumps({"tasks":{"pr-318":record}}))
             save()
-            proof = {"task":"pr-318","head":head,"mode":"review","problems":["new"],"review_signature":intake.reviewed_pr_signature(self.prs[318])}
+            proof = {"task":"pr-318","head":head,"mode":"review","problems":["new"],"review_signature":intake.reviewed_pr_signature(self.prs[318]),"checkpoint":intake.checkpoint_identity(CHECK)}
             remote._locked_reliability_proof = proof
             record["pending_scoped_proof"] = proof
             save()
-            with patch.object(bc.ActionsRemote,"dispatch_on",return_value="new-run") as dispatch:
+            with patch.object(bc.ActionsRemote,"dispatch_on",return_value="new-run") as dispatch, patch.object(intake,"latest_review_check",return_value=CHECK) as latest:
                 self.assertEqual(remote.dispatch_on({"id":agent},"id","fixed"),"new-run")
                 dispatch.assert_called_once()
                 self.prs[318]["body"]="changed at same SHA"
                 with self.assertRaises(bc.DispatchRefused):
                     remote.dispatch_on({"id":agent},"id","fixed")
                 self.prs[318].pop("body")
+                latest.return_value=dict(CHECK,id=124,status="in_progress")
+                with self.assertRaises(bc.DispatchRefused):
+                    remote.dispatch_on({"id":agent},"id","fixed")
+                latest.return_value=CHECK
                 for update in ({"attempts":3},):
                     record["repair_problems"]["new"].update(update)
                     save()
@@ -183,13 +189,13 @@ class ScopedIntakeTests(unittest.TestCase):
             receipt={"run":"run-last","head":head,"cause":"OpenCode compaction output limit","problems":["only-this-defect"]}
             record={"agent_id":"id","intent":{"key":"rollover:run-last","previous_run":"run-last",
                 "repair":False},"worker_recovery_receipts":[receipt]}
-            proof=dict(receipt,task="pr-318",mode="interruption",review_signature=intake.reviewed_pr_signature(remote.bound.return_value))
+            proof=dict(receipt,task="pr-318",mode="interruption",review_signature=intake.reviewed_pr_signature(remote.bound.return_value),checkpoint=intake.checkpoint_identity(CHECK))
             record["pending_scoped_proof"]=proof
             record["scoped_attempts"]={"run-last":["only-this-defect"]}
             def save():
                 (state/"controller.json").write_text(json.dumps({"tasks":{"pr-318":record}}))
             save()
-            with patch.object(bc.ActionsRemote,"dispatch_on",return_value="recovered") as dispatch:
+            with patch.object(bc.ActionsRemote,"dispatch_on",return_value="recovered") as dispatch, patch.object(intake,"latest_review_check",return_value=CHECK):
                 self.assertEqual(intake.verified_recovery_dispatch(remote,{"id":agent},"id","fixed",head,proof),"recovered")
                 record["worker_recovery_receipts"]=[receipt,dict(receipt,run="run-a"),dict(receipt,run="run-b"),dict(receipt,run="run-c")]
                 save()
@@ -211,6 +217,8 @@ class ScopedIntakeTests(unittest.TestCase):
         key=intake.finding_fingerprint(a)
         record["repair_problems"][key]={"attempts":3}
         self.assertTrue(intake.identify_findings(record,[same]))
+        self.assertFalse(intake.identify_findings(record,[restated]))
+        record["repair_problems"][intake.finding_fingerprint(restated)]={"attempts":0}
         self.assertFalse(intake.identify_findings(record,[restated]))
         self.assertTrue(intake.identify_findings(record,[a,restated]))
         self.assertTrue(intake.identify_findings(record,[distinct]))
@@ -305,7 +313,7 @@ class ScopedIntakeTests(unittest.TestCase):
         report={"verdict":"fail","findings":[f]}
         c.remote.changed_files.return_value=[]
         receipt={"run":"current","head":"a"*40,"cause":"OpenCode compaction output limit"}
-        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},{})),patch.object(intake,"verify_interruption",return_value=receipt) as verify:
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},CHECK)),patch.object(intake,"verify_interruption",return_value=receipt) as verify:
             intake.process_reliability(c,spec,record,snapshot,"b"*40)
         verify.assert_called_once()
         c.followup.assert_called_once()
@@ -316,7 +324,7 @@ class ScopedIntakeTests(unittest.TestCase):
         c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
         snapshot["limit"]={"worker":"openrouter"}
         report={"verdict":"fail","findings":[{"kind":"regression","file":"x.py"}]}
-        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},{})) as review:
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},CHECK)) as review:
             intake.process_reliability(c,spec,record,snapshot,"b"*40)
         review.assert_called_once()
         c.hold_review.assert_called_once()
@@ -328,7 +336,7 @@ class ScopedIntakeTests(unittest.TestCase):
         record["halted"]=intake.OBSOLETE_RUN_CAP
         c.remote.changed_files.return_value=[]
         report={"verdict":"pass","findings":[]}
-        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},{})),patch.object(intake,"refresh_scoped_target",return_value=False):
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},CHECK)),patch.object(intake,"refresh_scoped_target",return_value=False):
             intake.process_reliability(c,spec,record,snapshot,"b"*40)
         self.assertNotIn("halted",record)
         self.assertEqual(record["recovered_halts"][0]["reason"],intake.OBSOLETE_RUN_CAP)
@@ -340,11 +348,48 @@ class ScopedIntakeTests(unittest.TestCase):
         c.remote.changed_files.return_value=[]
         f={"kind":"acceptance","criterion":"A","file":"review-context.json","detail":"No source change is required"}
         report={"verdict":"fail","findings":[f]}
-        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},{})),patch.object(intake,"reconcile_evidence",return_value=False) as reconcile:
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},CHECK)),patch.object(intake,"reconcile_evidence",return_value=False) as reconcile:
             intake.process_reliability(c,spec,record,snapshot,"a"*40)
         reconcile.assert_called_once()
         c.followup.assert_not_called()
         self.assertEqual(snapshot["status"],"ERROR")
+
+    def test_definite_refused_merge_allows_fresh_locked_correction(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
+        c.plan={"max_corrections_per_assignment":3}
+        c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+        c.remote.changed_files.return_value=[]
+        intent={"head":"a"*40,"base":"b"*40,"time":"2026-12-22T01:00:00Z"}
+        record["merge_intent"]=intent
+        record["merge_blocked"]={"head":"a"*40,"last":"2026-12-22T01:00:01Z","attempts":1}
+        f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
+        report={"verdict":"fail","findings":[f]}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},CHECK)):
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        c.followup.assert_called_once()
+        self.assertTrue(c.followup.call_args.kwargs["repair"])
+        self.assertNotIn("merge_intent",record)
+        self.assertEqual(record["refused_merge_intents"],[intent])
+        self.assertFalse(intake.known_refused_merge({"merge_intent":dict(intent,result_sha="c"*40),"merge_blocked":record["merge_blocked"]}))
+
+    def test_limit_after_verified_target_update_routes_fresh_defect(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        c.plan={"max_corrections_per_assignment":3}
+        snapshot["limit"]={"worker":"openrouter"}
+        agent=c.remote.load.return_value["id"]
+        agent["runs"][0]["base"]="c"*40
+        agent["runs"][0]["published"]["head"]="c"*40
+        record["scoped_integrations"]=[["c"*40,"b"*40,"a"*40]]
+        c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+        c.remote.changed_files.return_value=[]
+        f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Fresh locked defect"}
+        report={"verdict":"fail","findings":[f]}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},CHECK)),patch.object(intake,"verify_interruption") as verify:
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        verify.assert_not_called()
+        c.followup.assert_called_once()
+        self.assertTrue(c.followup.call_args.kwargs["repair"])
+        self.assertEqual(record["agent_status"],"ERROR")
 
     def test_scoped_render1_runner_requires_exact_id_without_global_expansion(self):
         job={"runner_name":"render-1-codex-6","runner_id":46}
