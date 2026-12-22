@@ -40,7 +40,9 @@ RUN_ACTIVE = {"CREATING", "RUNNING", "WAITING_FOR_BACKGROUND_WORK"}
 ACTIVE = RUN_ACTIVE | {"ACTIVE"}  # Agent lifecycle ACTIVE is only a conservative busy signal.
 TERMINAL = {"FINISHED", "ERROR", "CANCELLED", "EXPIRED"}  # Cursor v1 Get A Run outcomes.
 REQUIRED = {"Setup checks", "Codex checkpoint"}
-CODEX_RUNNER = "render-1-codex"  # The guarded runner; see docs/build/runner-guard.
+# Registered guarded Render-1 identities; both name and ID must match.
+CODEX_RUNNERS = {"render-1-codex": 21, "render-1-codex-2": 30, "render-1-codex-3": 43,
+                 "render-1-codex-4": 44, "render-1-codex-5": 45, "render-1-codex-6": 46}
 APP_ID = 15368  # GitHub Actions, verified against this repository's check runs.
 LEGACY_REPAIR_HALT = "Three correction cycles exhausted; independent work may continue"
 LEGACY_REVIEW_HALT = "Fresh review of current evidence did not arrive within 90 minutes"
@@ -516,7 +518,7 @@ class Remote:
         if not job_id:
             raise ValueError("Codex review has no job link")
         job = self.gh("actions/jobs/" + job_id.group(1))
-        if job.get("runner_name") != CODEX_RUNNER:
+        if job.get("runner_name") not in CODEX_RUNNERS or CODEX_RUNNERS[job["runner_name"]] != job.get("runner_id"):
             raise ValueError("Codex review did not run on the guarded Render-1 runner")
         failed = check.get("conclusion") != "success"
         try:

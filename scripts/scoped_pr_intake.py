@@ -4,6 +4,9 @@ import base64
 import fcntl
 import hashlib
 import json
+import io
+import zipfile
+import build_controller as b
 from pathlib import Path
 import re
 import sqlite3
@@ -145,6 +148,276 @@ def exact_pr(pr, spec, base, open_only=True):
             (not open_only or (pr.get("state") == "open" and not pr.get("merged"))))
 
 
+def scoped_workers(number):
+    if number in {n for n, _ in ASSIGNMENTS["pasu"]}:
+        return {"local"}
+    if number in {n for n, _ in ASSIGNMENTS["t3"]}:
+        return {"openrouter", "cheaper-free", "cheaper-paid"}
+    return set()
+
+
+def configure_scoped_routing(remote, scope):
+    if not remote.free_first:
+        raise ValueError("Scoped lanes require free-first budget routing")
+    if scope == "pasu":
+        remote.shares = {"local": 1}
+        remote.rollover = ["local"]
+        remote.models["local"] = ["qwen4-xenithium-b70-2", "qwen4-xenithium-b70-1"]
+    elif scope == "t3":
+        remote.shares = {"openrouter": 1, "cheaper-free": 1}
+        remote.rollover = ["openrouter", "cheaper-free", "cheaper-paid"]
+    else:
+        raise ValueError("Unknown scoped lane")
+
+
+ALLOWED={'pr-'+str(n) for scope in ASSIGNMENTS.values() for n,_ in scope}
+INTERRUPTED='Non-contract blocker; no automatic correction: interrupted'
+
+def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, proof):
+    agent=registry[agent_id]
+    if not proof or proof.get('task')!=agent.get('task') or agent.get('task') not in ALLOWED:
+        raise DispatchRefused('Invalid scoped repair proof', halt=True)
+    pr=self.bound(agent)
+    head=pr['head']['sha']; number=pr['number']
+    record=json.loads((self.work_dir/'controller.json').read_text())['tasks'][agent['task']]
+    intent=record.get('intent',{})
+    if (record.get('agent_id')!=agent_id or head!=agent.get('expected_head') or head!=proof.get('head')
+        or checked_head not in (None,head) or not intent or record.get('completed') or record.get('halted')
+        or not agent['runs'] or intent.get('previous_run') != agent['runs'][-1]['id']
+        or prior_budget(self,number)!=agent.get('prior_corrections') or agent.get('prior_corrections',3)>=3):
+        raise b.DispatchRefused('Exact scoped repair authority does not match persisted intent',halt=True)
+    if not agent['runs'][-1].get('published'):
+        raise b.DispatchRefused('Earlier scoped run unresolved',halt=True)
+    if proof['mode']=='review':
+        windows=record.get('repair_problems',{})
+        if (not intent.get('repair') or not intent['key'].startswith('review:'+head+':')
+            or set(intent.get('problems',[]))!=set(proof['problems']) or not proof['problems']
+            or any(windows.get(k,{}).get('attempts',3)>=3 for k in proof['problems'])):
+            raise b.DispatchRefused('Three-attempt per-defect guard refused correction',halt=True)
+    elif proof['mode']=='limit':
+        latest=agent['runs'][-1]
+        if (intent.get('repair') or intent.get('key')!='rollover:'+proof['run']
+            or latest['id']!=proof['run'] or not latest.get('limit_marked')
+            or latest.get('published',{}).get('head')!=head):
+            raise DispatchRefused('Verified admitted worker limit required',halt=True)
+    elif proof['mode']=='interruption':
+        if intent.get('repair') or intent.get('key')!='rollover:'+proof['run']:
+            raise b.DispatchRefused('Interruption recovery does not match exact terminal run',halt=True)
+        entries=record.get('worker_recovery_receipts',[])
+        if not any(x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause'] for x in entries):
+            raise b.DispatchRefused('Missing verified interruption receipt',halt=True)
+        if sum(x['cause']==proof['cause'] for x in entries)>3:
+            raise b.DispatchRefused('Three recoveries of same worker failure exhausted',halt=True)
+    else:
+        raise DispatchRefused('Unknown recovery mode', halt=True)
+    if agent.get('worker') not in scoped_workers(number):
+        raise b.DispatchRefused('Worker routing violates assigned scope',halt=True)
+    # Existing ActionsRemote dispatch preserves GitHub workflow admission,
+    # persisted registry, gateway budget, and exact base. Only the raw
+    # lifetime-launch cap is replaced by the verified per-defect intent.
+    return b.ActionsRemote.dispatch_on(self,registry,agent_id,prompt,head)
+
+def current_review(self,pr,spec,main):
+    head=pr['head']['sha']
+    raw=list(b.github_rows(lambda page:self.remote.gh(f'commits/{head}/check-runs?per_page=100&page={page}')['check_runs']))
+    native=[self.remote.native_check(x) for x in raw if x.get('name')=='Codex checkpoint']
+    check=b.latest_checks([x for x in native if x is not None]).get('Codex checkpoint')
+    if not check or check['status']!='completed' or check.get('conclusion') not in ('success','failure'):
+        return None,None,None
+    report,context=self.remote.review(check)
+    b.validate_review(report,context,pr,context['base'],'unassigned')
+    if report.get('contract_digest')!=spec['contract_digest'] or context.get('contract_digest')!=spec['contract_digest']:
+        raise ValueError('Review contract mismatch')
+    if self.remote.gh('compare/'+context['base']+'...'+main).get('behind_by')!=0:
+        raise ValueError('Reviewed base no longer an ancestor of target')
+    return report,context,check
+
+def compact_prompt(findings,number):
+    text='\n'.join('- '+f['file']+': '+f['detail'] for f in findings)
+    guard=('External model policy: use only public Togavsu source and synthetic prompts. Never print token-shaped or credential-bearing values; never read secrets, .env, credential files, or environment contents. '
+        'Use targeted source search and show only necessary logic, omitting credential-shaped fixture values entirely. If the gateway refuses content, do not try to evade that guard. Work on safe public source and synthetic noncredential fixtures only. '
+        'Commit each finished change immediately on local lane. Limit tool output to small targeted snippets; avoid complete files or large diffs. Keep compaction summaries short. ')
+    return ('Existing PR #'+str(number)+'; fix ONLY these verified locked findings. Scope findings mean remove/split unauthorized additions, never add requirements or fix removed features. '
+        +guard+'Run only existing affected checks once. Put full final git rev-parse HEAD, locked criterion IDs, actual test results and exact READY FOR INDEPENDENT REVIEW if complete in lane-out/pr-body.md. No deployment, release publication, new PR, direct push, merge or controller changes.\n'+text)
+
+def verify_interruption(self,record,agent,entry,head):
+    jid=entry.get('github_run_id')
+    if not jid or entry.get('base')!=head or entry.get('published',{}).get('head')!=head:
+        return None
+    run=self.remote.gh('actions/runs/'+str(jid))
+    if (run.get('id')!=jid or run.get('path')!='.github/workflows/lane-agent.yml' or run.get('event')!='workflow_dispatch'
+        or run.get('run_attempt')!=1 or run.get('display_title')!='Lane '+entry['id']
+        or run.get('status')!='completed' or run.get('conclusion')!='failure'):
+        return None
+    ledger=Path.home()/'.config/togavsu-controller/build-budget.sqlite3'
+    with sqlite3.connect('file:'+str(ledger)+'?mode=ro',uri=True) as db:
+        lease=db.execute('select job from scoped_leases where run=?',(entry['id'],)).fetchone()
+    if not lease or lease[0]!=str(jid):return None
+    arts=self.remote.gh('actions/runs/'+str(jid)+'/artifacts')['artifacts']
+    found=[a for a in arts if a['name']=='lane-'+entry['id'] and not a['expired'] and a['size_in_bytes']<1000000]
+    if len(found)!=1:return None
+    with zipfile.ZipFile(io.BytesIO(self.remote.gh('actions/artifacts/'+str(found[0]['id'])+'/zip',binary=True))) as z:
+        result=[i for i in z.infolist() if i.filename=='lane-result.json' and i.file_size<1000000]
+        if len(result)!=1:return None
+        d=json.loads(z.read(result[0]))
+    if not (d.get('agent_id')==record['agent_id'] and d.get('run_id')==entry['id'] and d.get('head')==d.get('base')==head
+        and d.get('claude_outcome')=='failure' and d.get('uncommitted') is False):
+        return None
+    jobs=self.remote.gh('actions/runs/'+str(jid)+'/jobs')['jobs'];jobs=[j for j in jobs if j['name']=='Lane agent' and j.get('run_id')==jid and j['conclusion']=='failure' and j.get('runner_name','').startswith('lawlab-togavsu-')]
+    if len(jobs)!=1:return None
+    log=self.remote.gh('actions/jobs/'+str(jobs[0]['id'])+'/logs',binary=True)
+    if len(log)>30000000:return None
+    clean=re.sub(rb'\x1b\[[0-9;]*[A-Za-z]',b'',log)
+    known=[(b'Error: Credential-shaped content refused','credential-shaped content refused'),
+           (b'Error: Compaction summary reached the output token limit','OpenCode compaction output limit')]
+    causes=[label for phrase,label in known if phrase in clean]
+    if len(causes)!=1:return None
+    cause=causes[0]
+    return {'run':entry['id'],'job':jid,'artifact':found[0]['id'],'head':head,'cause':cause,'time':b.now()}
+
+def process_reliability(self,spec,record,snapshot,main):
+    task=spec.get('id');number=spec.get('existing_pr')
+    if (task not in ALLOWED or snapshot.get('status') not in ('FINISHED','ERROR')
+        or any(record.get(k) for k in ('intent','completed','merge_intent')) or record.get('halted') not in (None,INTERRUPTED)):
+        return self._process_existing(spec,record,snapshot,main)
+    b.validate_snapshot(snapshot)
+    if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
+    registry=self.remote.load();agent=registry[record['agent_id']];entry=agent['runs'][-1]
+    if b.unobserved_run(record,snapshot) or snapshot.get('run_id')!=entry['id']:
+        record['waiting']='Await verified latest dispatch; no replay'
+        self.save()
+        return False
+    pr=self.remote.gh('pulls/'+str(number))
+    if pr.get('merged'):
+        return self._process_existing(spec,record,snapshot,main)
+    pr=self.remote.bound(agent);head=pr['head']['sha']
+    published=entry.get('published',{}).get('head')
+    expected=agent.get('expected_head')
+    if head!=expected:
+        if not integrated_head(self.remote,head,expected,record.get('updated_for')):
+            return self.halt(task,record,'Scoped head changed outside controller')
+        agent['expected_head']=head
+        self.remote.store(registry)
+    if not published or not integrated_head(self.remote,head,published,record.get('updated_for')):
+        record['waiting']='Await verified published result at current head'
+        self.save()
+        return False
+    protection=self.remote.gh('branches/'+self.base.replace('/','%2F')+'/protection')
+    if not protection_enforces_checkpoints(protection):
+        return self.halt(task,record,'Branch protection missing')
+    if snapshot.get('limit') and entry.get('limit_marked') and published==head:
+        # publish() validated the exact job lease and terminal result; the
+        # existing rollover code applies the approved provider reset/budget.
+        self.remote._locked_reliability_proof={'task':task,'head':head,'mode':'limit','run':entry['id']}
+        try:
+            self.roll_over(task,record,snapshot)
+        finally:
+            self.remote._locked_reliability_proof=None
+        return False
+    if not pr.get('draft') and self.remote.gh('compare/'+main+'...'+head).get('behind_by')!=0:
+        return self._process_existing(spec,record,snapshot,main)
+    try:
+        report,context,check=current_review(self,pr,spec,main)
+    except (ValueError,KeyError,RuntimeError,b.ReviewPending,b.ReviewSuperseded,zipfile.BadZipFile):
+        record['waiting']='Await exact locked review evidence';self.save();return False
+    if not report:
+        record['waiting']='Await current checkpoint; no extra code dispatch';self.save();return False
+    findings=report['findings']
+    if report['verdict']=='fail' and (not findings or any(f.get('kind') not in ('acceptance','scope') or (f['kind']=='acceptance' and f.get('criterion') not in spec['criteria']) for f in findings)):
+        return self.hold_review(record,head,'Unapproved or regression finding; no automatic correction')
+    for f in self.remote.changed_files(number):
+        paths={f['filename'],f.get('previous_filename','')}
+        if paths & b.PROTECTED or any(p.startswith(('deploy/controller/','.cursor/','.github/')) for p in paths):
+            return self.halt(task,record,'Worker changed protected control files')
+    evidence_only=bool(findings) and all(f.get('kind')=='acceptance' and f.get('file')=='review-context.json' and 'no source change is required' in f.get('detail','').lower() for f in findings)
+    if snapshot['status']=='FINISHED' and (evidence_only or (report['verdict']=='pass' and pr.get('draft'))):
+        return reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,evidence_only)
+    if report['verdict']=='pass' or evidence_only:
+        return self._process_existing(spec,record,snapshot,main)
+    prompt=compact_prompt(findings,number)
+    if snapshot['status']=='ERROR':
+        try:receipt=verify_interruption(self,record,agent,entry,head)
+        except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):receipt=None
+        if not receipt:return self._process_existing(spec,record,snapshot,main)
+        receipts=record.setdefault('worker_recovery_receipts',[])
+        if any(x['run']==receipt['run'] for x in receipts) and 'rollover:'+receipt['run'] in record.get('delivered',[]):
+            return self._process_existing(spec,record,snapshot,main)
+        if sum(x['cause']==receipt['cause'] and x['run']!=receipt['run'] for x in receipts)>=3:
+            return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
+        if not any(x['run']==receipt['run'] for x in receipts):receipts.append(receipt)
+        old=record.pop('halted',None)
+        record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':receipt['run'],'disposition':'Verified failed worker produced no commit; same approved assignment, safe bounded recovery','cause':receipt['cause']})
+        self.save()
+        proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause']}
+        # Explicitly avoid replaying credential-shaped content. A new prompt,
+        # not the old session/tool output, goes through the unchanged gateway.
+        self.remote._locked_reliability_proof=proof
+        try:
+            self.followup(task,record,snapshot,'rollover:'+entry['id'],'Recover after verified '+receipt['cause']+'. Start a clean session from the same exact head. '+prompt,repair=False)
+        finally:self.remote._locked_reliability_proof=None
+        return False
+    problem=b.review_problem(findings);fingerprints=b.problem_fingerprints(problem)
+    windows=record.get('repair_problems',{})
+    exhausted={k for k in fingerprints if windows.get(k,{}).get('attempts',0)>=3}
+    if exhausted:
+        findings=[f for f in findings if not exhausted.intersection(b.problem_fingerprints(b.review_problem([f])))]
+        if not findings:
+            record['stalled']={'kind':'no_progress','reason':'Three tries on the same exact locked defect exhausted; no additional repeat','fingerprints':sorted(exhausted)}
+            self.save()
+            return False
+        problem=b.review_problem(findings)
+        fingerprints=b.problem_fingerprints(problem)
+        prompt=compact_prompt(findings,number)
+    if record.get('stalled',{}).get('kind')=='correction_ceiling':
+        record.setdefault('recovered_halts',[]).append({'reason':record.pop('stalled'),'time':b.now(),'disposition':'Owner rule: distinct exact defect has its own three-try window; prior history retained','head':head,'fingerprints':fingerprints})
+    record['agent_status']='FINISHED';b.observe_dispatch(record,snapshot);self.save()
+    self.remote._locked_reliability_proof={'task':task,'head':head,'mode':'review','problems':fingerprints}
+    old=self.plan.get('max_corrections_per_assignment',3)
+    # Only for this exact authenticated review; three-per-problem logic and
+    # all fingerprints stay in the original followup implementation.
+    self.plan['max_corrections_per_assignment']=max(old,record.get('correction_volume',0)-record.get('correction_base',0)+1)
+    try:
+        self.followup(task,record,snapshot,'review:'+head,prompt,repair=True,problem=problem)
+    finally:
+        self.plan['max_corrections_per_assignment']=old
+        self.remote._locked_reliability_proof=None
+    return False
+
+
+def reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,evidence_only):
+    body=pr.get('body') or ''
+    checks=self.remote.checks(head)
+    required=b.REQUIRED|set(spec.get('required_checks',[]))|set(protection['required_status_checks']['contexts'])
+    if (not required<=set(protection['required_status_checks']['contexts']) or not required<=checks.keys() or any(x['status']!='completed' for x in checks.values())
+        or any(not b.check_satisfied(x) for k,x in checks.items() if k!='Codex checkpoint')):
+        record['waiting']='Await exact-head hosted checks; no coding pass for evidence';self.save();return False
+    if evidence_only:
+        marker='## Integration-lead CI receipt: '+head
+        if marker in body:
+            record['waiting']='Exact-head CI already documented; no duplicate edit or extra repair';self.save();return False
+        lines=[marker,'','Verified native GitHub checks at exact revision `'+head+'` (worker test evidence above remains as originally reported):','']
+        for name,x in sorted(checks.items()):
+            if name!='Codex checkpoint' and b.check_satisfied(x):
+                lines.append('- '+name+': '+('not selected by verified product routing' if x.get('not_selected') else x['conclusion'])+' — '+x['details_url'])
+        fresh=self.remote.gh('pulls/'+str(pr['number']))
+        if fresh['head']['sha']!=head or (fresh.get('body') or '')!=body or not exact_pr(fresh,spec,self.base):return False
+        self.remote.gh('pulls/'+str(pr['number']),'PATCH',{'body':body.rstrip()+'\n\n'+'\n'.join(lines)+'\n'})
+        record['waiting']='Fresh checkpoint after exact-head CI receipt';self.event(spec['id'],'Added exact-head CI evidence without coding pass');self.save();return False
+    # A valid independent pass and actual green CI are stronger readiness
+    # evidence than the worker's magic phrase. Integration lead records the
+    # disposition; ready-for-review starts the normal fresh checkpoint.
+    if check.get('conclusion')!='success' or not all(b.check_satisfied(x) for x in checks.values()):
+        return False
+    fresh=self.remote.gh('pulls/'+str(pr['number']))
+    if fresh['head']['sha']!=head or (fresh.get('body') or '')!=body or not fresh.get('draft') or not exact_pr(fresh,spec,self.base):return False
+    b.validate_review(report,context,fresh,fresh['base']['sha'],'unassigned')
+    record.setdefault('integration_ready_dispositions',[]).append({'head':head,'check':check['id'],'time':b.now(),
+        'basis':'Exact locked independent pass and all native checks verified; no invented test evidence'})
+    self.save()
+    self.remote.graphql('mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id}}}',{'id':fresh['node_id']})
+    record['waiting']='Await fresh protected checkpoint following verified readiness';self.save();return False
+
+
 class ScopedRemote(ActionsRemote):
     def bound(self, agent):
         spec = self.specs[agent["task"]]
@@ -161,6 +434,11 @@ class ScopedRemote(ActionsRemote):
     def dispatch_on(self, registry, agent_id, prompt, checked_head=None):
         agent = registry[agent_id]
         pr = self.bound(agent)
+        if agent.get("worker") not in scoped_workers(agent["pr"]):
+            raise DispatchRefused("Worker routing violates assigned scope", halt=True)
+        proof = getattr(self, "_locked_reliability_proof", None)
+        if proof is not None:
+            return verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, proof)
         if agent.get("prior_corrections", 3) >= 3 or agent.get("prior_corrections", 3) + len(agent["runs"]) >= 4:
             raise DispatchRefused("Initial run plus three corrections exhausted", halt=True)
         if agent["runs"] and not any(agent["runs"][-1].get(k) for k in ("published", "rejected", "refused", "lost", "stopped")):
@@ -262,6 +540,9 @@ class ScopedController(Controller):
         super().launch(spec, main)
 
     def process(self, spec, record, snapshot, main):
+        return process_reliability(self, spec, record, snapshot, main)
+
+    def _process_existing(self, spec, record, snapshot, main):
         if not self.approved_assignment(spec, record):
             return self.halt(spec["id"], record, "Trusted contract changed")
         if snapshot["status"] == "FINISHED" and not record.get("halted") and not record.get("completed"):
@@ -279,26 +560,21 @@ class ScopedController(Controller):
                     agent["expected_head"] = head
                     self.remote.store(registry)
             if pr.get("draft"):
-                # A worker cannot directly mark ready. Require an explicit exact-head
-                # evidence handoff before the independent checkpoint is asked to accept it.
-                body = pr.get("body") or ""
-                if ("READY FOR INDEPENDENT REVIEW" not in body or pr["head"]["sha"] not in body
-                        or not all(i in body for i in spec["criteria"])):
-                    record["waiting"] = "Draft evidence incomplete; integration lead disposition, no extra coding cycle"
-                    self.save()
-                    return False
-                self.remote.graphql("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id}}}",
-                                    {"id": pr["node_id"]})
-                record["waiting"] = "Await fresh independent checkpoint"
+                record["waiting"] = "Await exact verified independent review and native CI"
                 self.save()
                 return False
+        if snapshot["status"] == "FINISHED" and not record.get("completed") and not record.get("halted"):
+            protection = self.remote.gh("branches/" + self.base.replace("/", "%2F") + "/protection")
+            required = REQUIRED | set(spec.get("required_checks", []))
+            if not protection_enforces_checkpoints(protection) or not required <= set(protection["required_status_checks"]["contexts"]):
+                return self.halt(spec["id"], record, "Required branch protection absent; no automatic protection change")
         return super().process(spec, record, snapshot, main)
 
     def followup(self, task, record, snapshot, key, prompt, repair=True, problem=None):
         # Only a validated checkpoint's locked-criterion/scope failures get an
         # automatic correction. Infrastructure, interruption and integration
         # conflicts are disposition events, not an excuse for another build.
-        if not key.startswith(("review:", "rollover:")):
+        if not key.startswith(("review:", "rollover:")) or not getattr(self.remote, "_locked_reliability_proof", None):
             self.halt(task, record, "Non-contract blocker; no automatic correction: " + key.split(":")[0])
             return
         return super().followup(task, record, snapshot, key, prompt, repair, problem)
@@ -373,6 +649,7 @@ def main():
             max_corrections_per_assignment=3, max_repairs=3, tasks=[], held_tasks=[])
         remote = select_remote(plan, state)
         remote.__class__ = ScopedRemote
+        configure_scoped_routing(remote, args.scope)
         if args.command == "request":
             print(json.dumps(request_number(state, args.scope, args.number, remote)))
             return

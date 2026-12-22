@@ -3249,7 +3249,7 @@ class ReviewDataTests(unittest.TestCase):
             remote.review(check("Codex checkpoint", conclusion="cancelled"))
         self.assertFalse(any("artifacts" in path or "rerun" in path for path in fetched))
 
-    def review_on(self, runner, conclusion="success", validated=False, artifacts_available=True):
+    def review_on(self, runner, conclusion="success", validated=False, artifacts_available=True, runner_id=None):
         r = FakeRemote()
         if conclusion == "failure":
             r.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
@@ -3263,7 +3263,7 @@ class ReviewDataTests(unittest.TestCase):
         def gh(path, **kwargs):
             fetched.append(path)
             if path == "actions/jobs/456":
-                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":conclusion,"runner_name":runner}
+                return {"id":456,"run_id":123,"check_run_url":"https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1","head_sha":HEAD,"name":"Codex checkpoint","status":"completed","conclusion":conclusion,"runner_name":runner,"runner_id":runner_id if runner_id is not None else build_controller.CODEX_RUNNERS.get(runner, 999)}
             if path == "actions/runs/123":
                 return {"path": ".github/workflows/codex-checkpoint.yml", "head_sha": HEAD, "event": "pull_request", "status": "completed", "conclusion":conclusion, "run_attempt": 2}
             if path.endswith("/artifacts?per_page=100"):
@@ -3274,6 +3274,11 @@ class ReviewDataTests(unittest.TestCase):
             raise AssertionError(path)
         remote.gh = gh
         return remote.review(check("Codex checkpoint", conclusion=conclusion)), fetched
+
+    def test_registered_render1_runner_requires_exact_id(self):
+        self.review_on("render-1-codex-6")
+        with self.assertRaises(ValueError):
+            self.review_on("render-1-codex-6", runner_id=21)
 
     def test_failed_review_requires_the_validators_context_record(self):
         with self.assertRaises(build_controller.ReviewUnvalidated):

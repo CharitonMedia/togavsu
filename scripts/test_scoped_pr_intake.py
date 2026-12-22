@@ -109,7 +109,7 @@ class ScopedIntakeTests(unittest.TestCase):
             remote.gh = self.remote.gh
             remote.specs={spec["id"]:spec}
             remote.released={"318":spec["contract_digest"]}
-            agent={"task":"pr-318","prior_corrections":0,"contract_digest":spec["contract_digest"],"pr":318,"branch":spec["branch"],"runs":[{}]*4}
+            agent={"task":"pr-318","worker":"openrouter","prior_corrections":0,"contract_digest":spec["contract_digest"],"pr":318,"branch":spec["branch"],"runs":[{}]*4}
             with self.assertRaises(bc.DispatchRefused):
                 remote.dispatch_on({"id":agent},"id","fixed")
             agent["runs"]=[]
@@ -123,6 +123,85 @@ class ScopedIntakeTests(unittest.TestCase):
             (state/"STOP").touch()
             with self.assertRaises(bc.LaneRejected):
                 remote.bound(agent)
+
+    def test_distinct_defect_after_lifetime_count_requires_exact_intent(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d)
+            spec = intake.spec_for(self.locks,318,"claude/release-add-pdf-module")
+            remote = intake.ScopedRemote(state,state,worker="openrouter",shares={"openrouter":1},
+                models={"openrouter":["synthetic-model"]},free_first=True)
+            remote.gh = self.remote.gh
+            remote.specs = {spec["id"]:spec}
+            remote.released = {"318":spec["contract_digest"]}
+            head = self.prs[318]["head"]["sha"]
+            run = {"id":"run-latest","published":{"head":head}}
+            agent = {"task":"pr-318","worker":"openrouter","prior_corrections":0,
+                "contract_digest":spec["contract_digest"],"pr":318,"branch":spec["branch"],
+                "expected_head":head,"runs":[run]*5}
+            record = {"agent_id":"id","repair_problems":{"old":{"attempts":3},"new":{"attempts":0}},
+                "intent":{"key":"review:"+head+":recovery:synthetic","previous_run":"run-latest",
+                    "repair":True,"problems":["new"]}}
+            def save():
+                (state/"controller.json").write_text(json.dumps({"tasks":{"pr-318":record}}))
+            save()
+            proof = {"task":"pr-318","head":head,"mode":"review","problems":["new"]}
+            remote._locked_reliability_proof = proof
+            with patch.object(bc.ActionsRemote,"dispatch_on",return_value="new-run") as dispatch:
+                self.assertEqual(remote.dispatch_on({"id":agent},"id","fixed"),"new-run")
+                dispatch.assert_called_once()
+                for update in ({"attempts":3},):
+                    record["repair_problems"]["new"].update(update)
+                    save()
+                    with self.assertRaises(bc.DispatchRefused):
+                        remote.dispatch_on({"id":agent},"id","fixed")
+                record["repair_problems"]["new"]["attempts"]=0
+                record["intent"]["previous_run"]="stale-run"
+                save()
+                with self.assertRaises(bc.DispatchRefused):
+                    remote.dispatch_on({"id":agent},"id","fixed")
+                record["intent"]["previous_run"]="run-latest"
+                save()
+                agent["worker"]="local"
+                with self.assertRaises(bc.DispatchRefused):
+                    remote.dispatch_on({"id":agent},"id","fixed")
+                self.assertEqual(dispatch.call_count,1)
+
+    def test_verified_interruption_recovery_is_bound_and_bounded(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            remote=Mock(work_dir=state)
+            head="a"*40
+            remote.bound.return_value={"number":318,"head":{"sha":head}}
+            agent={"task":"pr-318","worker":"openrouter","prior_corrections":0,
+                "expected_head":head,"runs":[{"id":"run-last","published":{"head":head}}]}
+            receipt={"run":"run-last","head":head,"cause":"OpenCode compaction output limit"}
+            record={"agent_id":"id","intent":{"key":"rollover:run-last","previous_run":"run-last",
+                "repair":False},"worker_recovery_receipts":[receipt]}
+            proof=dict(receipt,task="pr-318",mode="interruption")
+            def save():
+                (state/"controller.json").write_text(json.dumps({"tasks":{"pr-318":record}}))
+            save()
+            with patch.object(bc.ActionsRemote,"dispatch_on",return_value="recovered") as dispatch:
+                self.assertEqual(intake.verified_recovery_dispatch(remote,{"id":agent},"id","fixed",head,proof),"recovered")
+                record["worker_recovery_receipts"]=[receipt,dict(receipt,run="run-a"),dict(receipt,run="run-b"),dict(receipt,run="run-c")]
+                save()
+                with self.assertRaises(bc.DispatchRefused):
+                    intake.verified_recovery_dispatch(remote,{"id":agent},"id","fixed",head,proof)
+                record["worker_recovery_receipts"]=[]
+                save()
+                with self.assertRaises(bc.DispatchRefused):
+                    intake.verified_recovery_dispatch(remote,{"id":agent},"id","fixed",head,proof)
+                self.assertEqual(dispatch.call_count,1)
+
+    def test_scoped_routes_are_separate(self):
+        remote=Mock(free_first=True,models={})
+        intake.configure_scoped_routing(remote,"pasu")
+        self.assertEqual(remote.shares,{"local":1})
+        self.assertEqual(remote.rollover,["local"])
+        intake.configure_scoped_routing(remote,"t3")
+        self.assertEqual(remote.rollover,["openrouter","cheaper-free","cheaper-paid"])
+        self.assertNotIn("local",remote.shares)
+        self.assertNotIn("zen",remote.rollover)
 
     def test_scoped_gateway_preserves_both_stops_and_rejects_other_runs(self):
         with tempfile.TemporaryDirectory() as d:
