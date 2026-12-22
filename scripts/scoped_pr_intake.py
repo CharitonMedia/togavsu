@@ -240,26 +240,59 @@ def reconcile_legacy_findings(remote, record, spec, pr, main):
                 continue
 
 
-def identify_findings(record, findings):
-    """A new wording is not proof of a distinct defect. Keep exact identity
-    and hold ambiguous same-bucket replacements or unattributed legacy history."""
+def finding_span(finding):
+    # Only explicit independent source locations establish separateness.
+    # Do not infer semantics from reworded descriptions.
+    file=finding.get("file") or ""
+    match=re.search(r"(?::|#L)([0-9]+)(?:-[Ll]?([0-9]+))?$",file)
+    if not match:
+        return None
+    start=int(match.group(1))
+    end=int(match.group(2) or start)
+    return (start,end) if 0<start<=end else None
+
+
+def identified_findings(record, findings):
+    """Preserve attempted identity; allow genuinely independent findings,
+    never ambiguous same-location restatements. Return eligible findings only."""
     windows = record.get("repair_problems", {})
     history = record.setdefault("scoped_issue_history", {})
-    current = {finding_fingerprint(f): finding_bucket(f) for f in findings}
-    for key, bucket in current.items():
-        if key in history and history[key] != bucket:
-            return False
-        if windows.get(key, {}).get("attempts", 0) > 0:
-            history[key] = bucket
-    unknown = {k for k, w in windows.items() if w.get("attempts", 0) and k not in history}
-    for key, bucket in current.items():
-        if key in history:
+    current = {}
+    for f in findings:
+        key=finding_fingerprint(f)
+        if key in current and finding_bucket(current[key])!=finding_bucket(f):
+            return []
+        current[key]=f
+    for key, f in current.items():
+        bucket=finding_bucket(f)
+        if key in history and history[key]!=bucket:
+            return []
+        if windows.get(key,{}).get("attempts",0)>0:
+            history[key]=bucket
+    unknown={k for k,w in windows.items() if w.get("attempts",0) and k not in history}
+    eligible=[]
+    for key,f in current.items():
+        bucket=finding_bucket(f)
+        if windows.get(key,{}).get("attempts",0)>0:
+            eligible.append(f)
             continue
-        prior = {k for k, v in history.items() if v == bucket and windows.get(k, {}).get("attempts", 0)}
-        if unknown or not prior <= current.keys():
-            return False
-    history.update(current)
-    return True
+        prior={k for k,v in history.items() if v==bucket and windows.get(k,{}).get("attempts",0)}
+        if unknown or not prior<=current.keys():
+            continue
+        same_bucket=[current[k] for k in prior]
+        same_bucket.extend(old for old in eligible if finding_bucket(old)==bucket and finding_fingerprint(old) not in prior)
+        if same_bucket:
+            span=finding_span(f)
+            other_spans=[finding_span(old) for old in same_bucket]
+            if (not span or any(not old or not (span[1]<old[0] or old[1]<span[0]) for old in other_spans)):
+                continue
+        history[key]=bucket
+        eligible.append(f)
+    return eligible
+
+
+def identify_findings(record,findings):
+    return len(identified_findings(record,findings))==len({finding_fingerprint(f) for f in findings})
 
 
 def bound_attempt(record, agent, entry, findings):
@@ -347,6 +380,8 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
     if not agent['runs'][-1].get('published'):
         raise b.DispatchRefused('Earlier scoped run unresolved',halt=True)
     if proof['mode']=='review':
+        if proof.get('reviewed_base')!=pr['base'].get('sha'):
+            raise DispatchRefused('Counted correction lacks current reviewed target',halt=False)
         windows=record.get('repair_problems',{})
         if (not intent.get('repair') or not intent['key'].startswith('review:'+head+':')
             or set(intent.get('problems',[]))!=set(proof['problems']) or not proof['problems']
@@ -490,6 +525,30 @@ def refresh_scoped_target(self, spec, record, pr, head, main):
     return False
 
 
+def same_checkpoint(current, expected):
+    return bool(current and expected and current.get("status")=="completed"
+                and current.get("conclusion")==expected.get("conclusion")
+                and checkpoint_identity(current)==checkpoint_identity(expected))
+
+
+def refresh_review_context(self,record,pr,head,main,check):
+    marker="## Controller target-review refresh: "+head+" / "+main
+    body=pr.get("body") or ""
+    if marker in body:
+        record["waiting"]="Await fresh checkpoint for current target; no duplicate update"
+        self.save()
+        return False
+    fresh=self.remote.gh("pulls/"+str(pr["number"]))
+    if (reviewed_pr_signature(fresh)!=reviewed_pr_signature(pr)
+            or not same_checkpoint(latest_review_check(self.remote,head),check)):
+        return False
+    self.remote.gh("pulls/"+str(pr["number"]),"PATCH",
+        {"body":body.rstrip()+"\n\n"+marker+"\nTarget advanced; independent review must attest to the current target. No new product requirement or test claim.\n"})
+    record["waiting"]="Await fresh exact target checkpoint"
+    self.save()
+    return False
+
+
 def known_refused_merge(record):
     intent=record.get("merge_intent",{})
     refused=record.get("merge_blocked",{})
@@ -577,6 +636,8 @@ def process_reliability(self,spec,record,snapshot,main):
     completed_result=snapshot['status']=='FINISHED' or (limit_result and (evidence_only or report['verdict']=='pass'))
     if behind and completed_result:
         return refresh_scoped_target(self,spec,record,pr,head,main)
+    if completed_result and context.get('base')!=main:
+        return refresh_review_context(self,record,pr,head,main,check)
     if limit_result and completed_result and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),
             'disposition':'Verified published result ended on provider limit; independent evidence disposition, no extra worker'})
@@ -592,12 +653,15 @@ def process_reliability(self,spec,record,snapshot,main):
     # block a newly validated correction. Unknown/accepted merges stay held.
     preserve_refused_merge(record)
     self.save()
-    if not identify_findings(record,findings):
+    identified=identified_findings(record,findings)
+    if len(identified)<len(findings):
         reconcile_legacy_findings(self.remote,record,spec,pr,main)
-        if not identify_findings(record,findings):
-            record['waiting']='Ambiguous defect identity; prior attempts retained, no new correction'
-            self.save()
-            return False
+        identified=identified_findings(record,findings)
+    if not identified:
+        record['waiting']='Ambiguous defect identity; prior attempts retained, no new correction'
+        self.save()
+        return False
+    findings=identified
     # Required locked review and protected-file checks precede any rollover;
     # never continue an earlier prompt on a regression or unknown head.
     limit = limit_result and published == head
@@ -648,6 +712,10 @@ def process_reliability(self,spec,record,snapshot,main):
             self.followup(task,record,snapshot,'rollover:'+entry['id'],'Recover after verified '+receipt['cause']+'. Start a clean session from the same exact head. '+prompt,repair=False)
         finally:self.remote._locked_reliability_proof=None
         return False
+    if behind:
+        return refresh_scoped_target(self,spec,record,pr,head,main)
+    if context.get('base')!=main:
+        return refresh_review_context(self,record,pr,head,main,check)
     problem=b.review_problem(findings);fingerprints=b.problem_fingerprints(problem)
     windows=record.get('repair_problems',{})
     exhausted={k for k in fingerprints if windows.get(k,{}).get('attempts',0)>=3}
@@ -666,7 +734,7 @@ def process_reliability(self,spec,record,snapshot,main):
     if limit_result and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified published partial result, fresh locked review'})
     b.observe_dispatch(record,snapshot);self.save()
-    save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints,'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)})
+    save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints,'reviewed_base':context['base'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)})
     old=self.plan.get('max_corrections_per_assignment',3)
     # Only for this exact authenticated review; three-per-problem logic and
     # all fingerprints stay in the original followup implementation.
@@ -686,6 +754,7 @@ def reconcile_limited_pass(self,spec,record,snapshot,pr,head,main,report,context
     checks=self.remote.checks(head)
     required=b.REQUIRED|set(spec.get("required_checks",[]))|set(protection["required_status_checks"]["contexts"])
     if (not required<=set(protection["required_status_checks"]["contexts"]) or not required<=checks.keys()
+            or not same_checkpoint(checks.get("Codex checkpoint"),check)
             or not all(b.check_satisfied(x) for x in checks.values()) or check.get("conclusion")!="success"):
         record["waiting"]="Await exact-head native checks for published provider-limit result"
         self.save()
@@ -712,6 +781,7 @@ def reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,
     checks=self.remote.checks(head)
     required=b.REQUIRED|set(spec.get('required_checks',[]))|set(protection['required_status_checks']['contexts'])
     if (not required<=set(protection['required_status_checks']['contexts']) or not required<=checks.keys() or any(x['status']!='completed' for x in checks.values())
+        or not same_checkpoint(checks.get('Codex checkpoint'),check)
         or any(not b.check_satisfied(x) for k,x in checks.items() if k!='Codex checkpoint')):
         record['waiting']='Await exact-head hosted checks; no coding pass for evidence';self.save();return False
     if evidence_only:
@@ -723,7 +793,10 @@ def reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,
             if name!='Codex checkpoint' and b.check_satisfied(x):
                 lines.append('- '+name+': '+('not selected by verified product routing' if x.get('not_selected') else x['conclusion'])+' — '+x['details_url'])
         fresh=self.remote.gh('pulls/'+str(pr['number']))
-        if fresh['head']['sha']!=head or (fresh.get('body') or '')!=body or not exact_pr(fresh,spec,self.base):return False
+        if (not exact_pr(fresh,spec,self.base) or reviewed_pr_signature(fresh)!=reviewed_pr_signature(pr)
+                or not same_checkpoint(latest_review_check(self.remote,head),check)):
+            return False
+        b.validate_review(report,context,fresh,fresh['base']['sha'],'unassigned')
         self.remote.gh('pulls/'+str(pr['number']),'PATCH',{'body':body.rstrip()+'\n\n'+'\n'.join(lines)+'\n'})
         record['waiting']='Fresh checkpoint after exact-head CI receipt';self.event(spec['id'],'Added exact-head CI evidence without coding pass');self.save();return False
     # A valid independent pass and actual green CI are stronger readiness
@@ -732,7 +805,10 @@ def reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,
     if check.get('conclusion')!='success' or not all(b.check_satisfied(x) for x in checks.values()):
         return False
     fresh=self.remote.gh('pulls/'+str(pr['number']))
-    if fresh['head']['sha']!=head or (fresh.get('body') or '')!=body or not fresh.get('draft') or not exact_pr(fresh,spec,self.base):return False
+    if (not fresh.get('draft') or not exact_pr(fresh,spec,self.base)
+            or reviewed_pr_signature(fresh)!=reviewed_pr_signature(pr)
+            or not same_checkpoint(latest_review_check(self.remote,head),check)):
+        return False
     b.validate_review(report,context,fresh,fresh['base']['sha'],'unassigned')
     record.setdefault('integration_ready_dispositions',[]).append({'head':head,'check':check['id'],'time':b.now(),
         'basis':'Exact locked independent pass and all native checks verified; no invented test evidence'})
