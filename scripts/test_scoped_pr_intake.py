@@ -551,6 +551,8 @@ class ScopedIntakeTests(unittest.TestCase):
             c=object.__new__(intake.ScopedController)
             c.base="build/pasu"
             c.tasks={"pr-362":{"completed":rec},"pr-363":{"submitted":True}}
+            c.plan={"tasks":[intake.spec_for(self.locks,n,branch,prev) for n,branch,prev in
+                            [(362,"pasu/05-inference",None),(363,"pasu/06-chat",362),(364,"pasu/07-bot-runtime",363),(365,"pasu/08-assistant-ui",364)]]}
             c.save=Mock()
             spec=intake.spec_for(self.locks,364,"pasu/07-bot-runtime",363)
             self.assertTrue(c.launch_dependencies_ready(spec))
@@ -560,6 +562,14 @@ class ScopedIntakeTests(unittest.TestCase):
                 self.assertFalse(c.process(spec,row,{"status":"FINISHED"},"a"*40))
                 process.assert_not_called()
                 self.assertIn("predecessor merge",row["waiting"])
+                # A later completed record cannot substitute for the earlier
+                # open PR, even if it was independently merged.
+                c.tasks["pr-364"]={"completed":{"head":"b"*40,"merge_sha":"c"*40}}
+                later=c.plan["tasks"][-1]
+                self.assertFalse(c.process(later,{},{"status":"FINISHED"},"a"*40))
+                process.assert_not_called()
+            self.prs[364].update(merged=True,state="closed",merge_commit_sha="e"*40)
+            with self.assertRaises(ValueError):intake.request_number(state,"pasu",365,self.remote)
 
     def test_two_local_runs_pin_distinct_models_and_wait_for_slot(self):
         with tempfile.TemporaryDirectory() as d:
@@ -572,6 +582,8 @@ class ScopedIntakeTests(unittest.TestCase):
                 self.assertEqual(intake.dispatch_scoped_on(remote,registry,"second","work","a"*40),"run-b")
             self.assertEqual(second["model"],intake.LOCAL_MODELS[1])
             second["runs"]=[{"id":"run-b"}]
+            self.assertIsNone(intake.available_local_model(remote,registry,"third"))
+            first["runs"][0]["lost"]="lookup timed out"
             self.assertIsNone(intake.available_local_model(remote,registry,"third"))
             first["runs"][0]["published"]={"head":"a"*40}
             self.assertEqual(intake.available_local_model(remote,registry,"third"),intake.LOCAL_MODELS[0])
@@ -652,6 +664,25 @@ class ScopedIntakeTests(unittest.TestCase):
         self.assertIn("Rebuild this SAME PR",c.followup.call_args.args[4])
         self.assertEqual(len(record["worker_recovery_receipts"]),3)
         self.assertEqual(record["pending_scoped_proof"]["agent_disposition"],decision)
+
+    def test_clean_target_refresh_supersedes_old_exact_head_direction(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        c.plan={"max_corrections_per_assignment":3}
+        record["halted"]=intake.RECOVERY_EXHAUSTED
+        entry=c.remote.load.return_value["id"]["runs"][0]
+        entry.update(base="c"*40,published={"head":"c"*40},github_run_id=123)
+        record["scoped_integrations"]=[["c"*40,"b"*40,"a"*40]]
+        decision={"mode":"rebuild","run":"current","job":123,"published":"c"*40,
+                  "head":"c"*40,"contract":spec["contract_digest"],"problems":["prior"]}
+        record["agent_disposition"]=decision
+        self.assertFalse(intake.valid_disposition(record,entry,"a"*40))
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"current_review") as review:
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        self.assertNotIn("agent_disposition",record)
+        self.assertEqual(record["superseded_agent_dispositions"],[decision])
+        self.assertEqual(record["halted"],intake.RECOVERY_EXHAUSTED)
+        c.followup.assert_not_called()
+        review.assert_not_called()
 
     def test_t3_mcp_disposition_does_not_expand_authority(self):
         import scoped_controller_mcp as mcp

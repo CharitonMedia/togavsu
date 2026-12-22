@@ -30,7 +30,9 @@ BASE = {"t3": "main", "pasu": "build/pasu"}
 PARALLEL_PASU = {363, 364, 365}
 LOCAL_MODELS = ("qwen4-xenithium-b70-2", "qwen4-xenithium-b70-1")
 RECOVERY_EXHAUSTED = "Three verified recoveries of identical worker failure exhausted"
-RUN_TERMINAL_KEYS = ("published", "rejected", "refused", "lost", "stopped")
+# A lost dispatch is unknown, not a terminal workflow receipt. Keep its
+# reserved physical model even if the generic controller stopped observing it.
+RUN_TERMINAL_KEYS = ("published", "rejected", "refused")
 # Reviewed admission snapshots: #313 explicitly reached review round seven;
 # #362 has extensive corrective history without durable pass accounting, so
 # conservatively exhaust its automated allowance rather than invent a reset.
@@ -394,7 +396,7 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
         raise b.DispatchRefused('Earlier scoped run unresolved',halt=True)
     if proof['mode']=='review':
         decision=proof.get("agent_disposition")
-        if decision and (record.get("agent_disposition")!=decision or not valid_disposition(record,agent["runs"][-1])
+        if decision and (record.get("agent_disposition")!=decision or not valid_disposition(record,agent["runs"][-1],head)
                          or not set(proof["problems"])<=set(decision["problems"])):
             raise DispatchRefused("Agent direction does not match exact persisted current defect authority",halt=True)
         if proof.get('reviewed_base')!=pr['base'].get('sha'):
@@ -642,10 +644,11 @@ def preserve_refused_merge(record):
         record.setdefault("refused_merge_intents",[]).append(record.pop("merge_intent"))
 
 
-def valid_disposition(record,entry):
+def valid_disposition(record,entry,head):
     decision=record.get("agent_disposition")
     return bool(decision and decision.get("mode") in ("repair","rebuild")
                 and decision.get("run")==entry["id"]
+                and decision.get("head")==head
                 and decision.get("published")==entry.get("published",{}).get("head")
                 and decision.get("job")==entry.get("github_run_id")
                 and not any(x.get("run")==entry["id"] for x in record.get("agent_dispositions",[])))
@@ -727,9 +730,15 @@ def request_disposition(state,scope,number,mode,head,remote):
         raise ValueError("Rebuild already attempted for this defect; no repeat")
     old=record.get("agent_disposition")
     if old:
-        if valid_disposition(record,entry) and old.get("mode")==mode and old.get("head")==head:
+        if valid_disposition(record,entry,head) and old.get("mode")==mode:
             return {"queued":number,"mode":mode,"head":head,"duplicate":True,"status":"already queued"}
-        raise ValueError("Existing unresolved agent disposition")
+        if old.get("head")!=head and valid_disposition(record,entry,old.get("head")):
+            # The current head has already passed the exact controller-owned
+            # integration-chain verification above. Supersede, never reuse,
+            # the old authority; this call explicitly authorizes the new head.
+            record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
+        else:
+            raise ValueError("Existing unresolved agent disposition")
     decision={"agent":scope,"mode":mode,"head":head,"run":entry["id"],"job":entry["github_run_id"],
               "published":entry["published"]["head"],"contract":spec["contract_digest"],
               "problems":problems,"checkpoint":checkpoint_identity(check),"time":b.now()}
@@ -746,9 +755,6 @@ def process_reliability(self,spec,record,snapshot,main):
     b.validate_snapshot(snapshot)
     if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
     registry=self.remote.load();agent=registry[record['agent_id']];entry=agent['runs'][-1]
-    decision=record.get("agent_disposition") if valid_disposition(record,entry) else None
-    if record.get("halted")==RECOVERY_EXHAUSTED and (not decision or decision["mode"]!="rebuild"):
-        return self._process_existing(spec,record,snapshot,main)
     if b.unobserved_run(record,snapshot) or snapshot.get('run_id')!=entry['id']:
         record['waiting']='Await verified latest dispatch; no replay'
         self.save()
@@ -768,6 +774,15 @@ def process_reliability(self,spec,record,snapshot,main):
         record['waiting']='Await verified published result at current head'
         self.save()
         return False
+    queued=record.get("agent_disposition")
+    if queued and queued.get("head")!=head and valid_disposition(record,entry,queued.get("head")):
+        record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
+        record["waiting"]="Agent disposition head changed; request fresh direction on exact current head"
+        self.save()
+        return False
+    decision=record.get("agent_disposition") if valid_disposition(record,entry,head) else None
+    if record.get("halted")==RECOVERY_EXHAUSTED and (not decision or decision["mode"]!="rebuild"):
+        return self._process_existing(spec,record,snapshot,main)
     self.save()
     protection=self.remote.gh('branches/'+self.base.replace('/','%2F')+'/protection')
     if not protection_enforces_checkpoints(protection):
@@ -1225,17 +1240,18 @@ class ScopedController(Controller):
         super().launch(spec, main)
 
     def process(self, spec, record, snapshot, main):
-        if self.base=="build/pasu" and not super().launch_dependencies_ready(spec):
-            # Active work remains observed by the normal tick. A terminal later
-            # PR cannot request a correction, mark ready or merge out of order.
-            record["agent_status"]=snapshot["status"]
-            record["waiting"]="Parallel development: await verified predecessor merge before integration"
-            self.save()
-            return False
         if self.base=="build/pasu":
-            for dep in spec["depends_on"]:
-                prev=next(s for s in self.plan["tasks"] if s["id"]==dep)
-                receipt=self.tasks.get(dep,{}).get("completed",{})
+            predecessors=[s for s in self.plan["tasks"] if s["existing_pr"]<spec["existing_pr"]]
+            if not all(self.tasks.get(prev["id"],{}).get("completed") for prev in predecessors):
+                # Active work remains observed by the normal tick. A terminal
+                # later PR cannot request a correction, mark ready or merge
+                # until the entire preceding sequence is verified complete.
+                record["agent_status"]=snapshot["status"]
+                record["waiting"]="Parallel development: await verified predecessor merge before integration"
+                self.save()
+                return False
+            for prev in predecessors:
+                receipt=self.tasks.get(prev["id"],{}).get("completed",{})
                 prior=self.remote.gh("pulls/"+str(prev["existing_pr"]))
                 if (not prior.get("merged") or not exact_pr(prior,prev,self.base,open_only=False)
                         or receipt.get("head")!=prior["head"]["sha"] or receipt.get("merge_sha")!=prior.get("merge_commit_sha")):
@@ -1332,14 +1348,18 @@ def request_number(state, scope, number, remote):
     released = json.loads(path.read_text()) if path.exists() else {}
     state_path = state / "controller.json"
     controller_state = json.loads(state_path.read_text()) if state_path.exists() else {"tasks": {}, "events": [], "tick": 0}
+    unmerged_predecessor=False
     for spec in specs[:numbers.index(number)]:
         p = remote.gh("pulls/" + str(spec["existing_pr"]))
         if not p.get("merged"):
             if (scope=="pasu" and number in PARALLEL_PASU and spec["existing_pr"] in PARALLEL_PASU
                     and exact_pr(p,spec,BASE[scope])
                     and released.get(str(spec["existing_pr"]))==spec["contract_digest"]):
+                unmerged_predecessor=True
                 continue
             raise ValueError("Predecessor has not merged into assigned branch")
+        if unmerged_predecessor:
+            raise ValueError("Later predecessor merged while an earlier predecessor remains open")
         if not exact_pr(p, spec, BASE[scope], open_only=False):
             raise ValueError("Predecessor identity invalid")
         rec = controller_state["tasks"].setdefault(spec["id"], {})
