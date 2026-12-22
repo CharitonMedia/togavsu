@@ -983,12 +983,19 @@ def process_reliability(self,spec,record,snapshot,main):
                     directed=bool(verify_interruption(self,record,agent,entry,published))
                 except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
                     directed=False
-    # A verified no-commit ordinary repair is the same interrupted attempt,
-    # not a new counted correction. Use the existing recovery receipt/bound.
+    # Resume the same no-commit attempt only for its bound defects. A
+    # clean integration can replace them with a genuinely distinct locked
+    # finding. Honor a fresh exact direction for that finding as a counted
+    # correction, retaining the original attempt and all recovery receipts.
     directed_recovery=bool(directed and decision["mode"]=="repair" and
         snapshot["status"]=="ERROR" and published==entry.get("base"))
     if directed_recovery:
-        directed=False
+        prior=record.get("scoped_attempts",{}).get(entry["id"])
+        requested=set(decision["problems"]) & {finding_fingerprint(f) for f in findings}
+        if prior and requested and not (set(prior) & requested) and published!=head:
+            directed_recovery=False
+        else:
+            directed=False
     terminal_result=limit_result or bool(interruption_result) or bool(partial_result)
     current_target_terminal=(requires_current_target and snapshot["status"]=="ERROR" and
                        published==entry.get("base") and (limit_result or interruption_result))
