@@ -314,6 +314,22 @@ const (
 	ModuleLayoutTitleMax  = 80
 )
 
+// Pasu inference protocol bounds, not firm preferences. Connection names leave
+// room for a revision suffix in the sealed credential reference. The wire cap
+// bounds provider-controlled replies before decoding, and credential length
+// bounds what the core will place in an HTTP header.
+const (
+	PasuConnectionNameMaxBytes             = 96
+	PasuInferenceReferenceMaxBytes         = 128
+	PasuInferenceModelMaxBytes             = 256
+	PasuInferenceCredentialMaxBytes        = 8192
+	PasuInferenceReplyMaxBytes             = 1 << 20
+	PasuInferenceCatalogMaxModels          = 4096
+	PasuInferenceCatalogMaxPages           = 8
+	PasuInferenceAuditGrace                = 5 * time.Second
+	PasuEmptyRegistryRevision       uint64 = 1
+)
+
 // NotificationChannels represents firm defaults, including an explicit Pasu
 // opt-out that old stored channel lists could not express.
 type NotificationChannels struct {

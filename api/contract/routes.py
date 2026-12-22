@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contract.model import Contract, _attach_mcp_transfer, _batch, _batch_result, _page
 from contract.schemas import QUERY
+from contract.pasu_inference import add_pasu_inference_routes
 from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
 ADMIN = ["admin"]
@@ -229,6 +230,7 @@ def add_routes(api: Contract) -> None:
     _payments(api)
     _invoice_autopay(api)
     _payment_plans(api)
+    add_pasu_inference_routes(api)
     finalize(api.spec)
 
 

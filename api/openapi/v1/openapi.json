@@ -85039,6 +85039,1449 @@
           "conflict"
         ]
       }
+    },
+    "/api/v1/ai/connections": {
+      "get": {
+        "operationId": "getPasuAiRegistry",
+        "summary": "Get the named AI connection registry",
+        "description": "Returns admin configuration, approved route markers and provenance, never credentials.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "openai",
+                              "anthropic",
+                              "openai_compatible",
+                              "local"
+                            ]
+                          },
+                          "endpoint_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "base_url": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "account_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "api_key",
+                              "local"
+                            ]
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "has_credential": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "revision",
+                          "provider",
+                          "endpoint_id",
+                          "base_url",
+                          "account_id",
+                          "mode",
+                          "enabled",
+                          "has_credential"
+                        ]
+                      }
+                    },
+                    "approvals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "route": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "connection_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "connection_revision": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "operation": {
+                                "type": "string",
+                                "enum": [
+                                  "chat",
+                                  "bot_stage"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "connection_id",
+                              "connection_revision",
+                              "model",
+                              "operation"
+                            ]
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "approved": {
+                            "type": "boolean"
+                          },
+                          "allow_general": {
+                            "type": "boolean"
+                          },
+                          "allow_protected": {
+                            "type": "boolean"
+                          },
+                          "evidence": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "route": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "connection_id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "connection_revision": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "operation": {
+                                    "type": "string",
+                                    "enum": [
+                                      "chat",
+                                      "bot_stage"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "connection_id",
+                                  "connection_revision",
+                                  "model",
+                                  "operation"
+                                ]
+                              },
+                              "endpoint_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "account_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "revision": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "admin"
+                                ]
+                              },
+                              "verifier": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "reference_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "checked_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "effective_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "expires_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "conditions": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "private_processing": {
+                                    "type": "boolean"
+                                  },
+                                  "training": {
+                                    "type": "string",
+                                    "enum": [
+                                      "allowed",
+                                      "not_allowed",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "retention": {
+                                    "type": "string",
+                                    "enum": [
+                                      "zero",
+                                      "limited",
+                                      "applies",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "retention_days": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "exclusion": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "private_processing",
+                                  "training",
+                                  "retention",
+                                  "retention_days",
+                                  "exclusion"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "route",
+                              "endpoint_id",
+                              "account_id",
+                              "revision",
+                              "reference_id",
+                              "effective_at",
+                              "expires_at",
+                              "conditions"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "route",
+                          "revision",
+                          "approved",
+                          "allow_general",
+                          "allow_protected"
+                        ]
+                      }
+                    },
+                    "markers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "connection_revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "model": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "operation": {
+                            "type": "string",
+                            "enum": [
+                              "chat",
+                              "bot_stage"
+                            ]
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "openai",
+                              "anthropic",
+                              "openai_compatible",
+                              "local"
+                            ]
+                          },
+                          "endpoint_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "account_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "policy_revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "approval_revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "marker": {
+                            "type": "string",
+                            "enum": [
+                              "unknown",
+                              "local_private",
+                              "zdr_verified",
+                              "no_training_retention_applies",
+                              "other_approved_terms"
+                            ]
+                          },
+                          "evidence_revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "evidence_ref": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "evidence_source": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "evidence_checked_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "evidence_expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "retention_days": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "connection_id",
+                          "connection_revision",
+                          "model",
+                          "operation",
+                          "provider",
+                          "endpoint_id",
+                          "account_id",
+                          "policy_revision",
+                          "approval_revision",
+                          "marker"
+                        ]
+                      }
+                    },
+                    "availability_checks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          },
+                          "checked_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "connection_id",
+                          "revision",
+                          "ready",
+                          "checked_at"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "connections",
+                    "approvals",
+                    "markers",
+                    "availability_checks"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPasuAiRegistry",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "operationId": "putPasuAiConnections",
+        "summary": "Update named AI connections",
+        "description": "Atomically replaces the specified registry revision. New entities start at revision one; changes advance their current revision by one. Writes sealed credentials and admin audit metadata without echoing any key. A keyed replay rehydrates an unchanged current revision; if another edit superseded it, reload the current configuration instead.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "connections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "openai",
+                              "anthropic",
+                              "openai_compatible",
+                              "local"
+                            ]
+                          },
+                          "endpoint_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "base_url": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "account_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "api_key",
+                              "local"
+                            ]
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "has_credential": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "revision",
+                          "provider",
+                          "endpoint_id",
+                          "base_url",
+                          "account_id",
+                          "mode",
+                          "enabled",
+                          "has_credential"
+                        ]
+                      }
+                    },
+                    "approvals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "route": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "connection_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "connection_revision": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "model": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "operation": {
+                                "type": "string",
+                                "enum": [
+                                  "chat",
+                                  "bot_stage"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "connection_id",
+                              "connection_revision",
+                              "model",
+                              "operation"
+                            ]
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "approved": {
+                            "type": "boolean"
+                          },
+                          "allow_general": {
+                            "type": "boolean"
+                          },
+                          "allow_protected": {
+                            "type": "boolean"
+                          },
+                          "evidence": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "route": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "connection_id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "connection_revision": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "model": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "operation": {
+                                    "type": "string",
+                                    "enum": [
+                                      "chat",
+                                      "bot_stage"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "connection_id",
+                                  "connection_revision",
+                                  "model",
+                                  "operation"
+                                ]
+                              },
+                              "endpoint_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "account_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "revision": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 9007199254740991
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": [
+                                  "admin"
+                                ]
+                              },
+                              "verifier": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "reference_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "checked_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "effective_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "expires_at": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "conditions": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "private_processing": {
+                                    "type": "boolean"
+                                  },
+                                  "training": {
+                                    "type": "string",
+                                    "enum": [
+                                      "allowed",
+                                      "not_allowed",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "retention": {
+                                    "type": "string",
+                                    "enum": [
+                                      "zero",
+                                      "limited",
+                                      "applies",
+                                      "unknown"
+                                    ]
+                                  },
+                                  "retention_days": {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  "exclusion": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "private_processing",
+                                  "training",
+                                  "retention",
+                                  "retention_days",
+                                  "exclusion"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "route",
+                              "endpoint_id",
+                              "account_id",
+                              "revision",
+                              "reference_id",
+                              "effective_at",
+                              "expires_at",
+                              "conditions"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "route",
+                          "revision",
+                          "approved",
+                          "allow_general",
+                          "allow_protected"
+                        ]
+                      }
+                    },
+                    "markers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "connection_revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "model": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "operation": {
+                            "type": "string",
+                            "enum": [
+                              "chat",
+                              "bot_stage"
+                            ]
+                          },
+                          "provider": {
+                            "type": "string",
+                            "enum": [
+                              "openai",
+                              "anthropic",
+                              "openai_compatible",
+                              "local"
+                            ]
+                          },
+                          "endpoint_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "account_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "policy_revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "approval_revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "marker": {
+                            "type": "string",
+                            "enum": [
+                              "unknown",
+                              "local_private",
+                              "zdr_verified",
+                              "no_training_retention_applies",
+                              "other_approved_terms"
+                            ]
+                          },
+                          "evidence_revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "evidence_ref": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "evidence_source": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "evidence_checked_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "evidence_expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "retention_days": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "connection_id",
+                          "connection_revision",
+                          "model",
+                          "operation",
+                          "provider",
+                          "endpoint_id",
+                          "account_id",
+                          "policy_revision",
+                          "approval_revision",
+                          "marker"
+                        ]
+                      }
+                    },
+                    "availability_checks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "connection_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          },
+                          "checked_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "connection_id",
+                          "revision",
+                          "ready",
+                          "checked_at"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "connections",
+                    "approvals",
+                    "markers",
+                    "availability_checks"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "putPasuAiConnections",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "connections": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "provider": {
+                          "type": "string",
+                          "enum": [
+                            "openai",
+                            "anthropic",
+                            "openai_compatible",
+                            "local"
+                          ]
+                        },
+                        "endpoint_id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "base_url": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "account_id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "api_key",
+                            "local"
+                          ]
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "has_credential": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "revision",
+                        "provider",
+                        "endpoint_id",
+                        "base_url",
+                        "account_id",
+                        "mode",
+                        "enabled",
+                        "has_credential"
+                      ]
+                    }
+                  },
+                  "approvals": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "route": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "connection_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "connection_revision": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "model": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "operation": {
+                              "type": "string",
+                              "enum": [
+                                "chat",
+                                "bot_stage"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "connection_id",
+                            "connection_revision",
+                            "model",
+                            "operation"
+                          ]
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "approved": {
+                          "type": "boolean"
+                        },
+                        "allow_general": {
+                          "type": "boolean"
+                        },
+                        "allow_protected": {
+                          "type": "boolean"
+                        },
+                        "evidence": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "route": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "connection_id": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "connection_revision": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                },
+                                "model": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "operation": {
+                                  "type": "string",
+                                  "enum": [
+                                    "chat",
+                                    "bot_stage"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "connection_id",
+                                "connection_revision",
+                                "model",
+                                "operation"
+                              ]
+                            },
+                            "endpoint_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "account_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "revision": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "admin"
+                              ]
+                            },
+                            "verifier": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "reference_id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "checked_at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "effective_at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "expires_at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "conditions": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "private_processing": {
+                                  "type": "boolean"
+                                },
+                                "training": {
+                                  "type": "string",
+                                  "enum": [
+                                    "allowed",
+                                    "not_allowed",
+                                    "unknown"
+                                  ]
+                                },
+                                "retention": {
+                                  "type": "string",
+                                  "enum": [
+                                    "zero",
+                                    "limited",
+                                    "applies",
+                                    "unknown"
+                                  ]
+                                },
+                                "retention_days": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "exclusion": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "private_processing",
+                                "training",
+                                "retention",
+                                "retention_days",
+                                "exclusion"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "route",
+                            "endpoint_id",
+                            "account_id",
+                            "revision",
+                            "reference_id",
+                            "effective_at",
+                            "expires_at",
+                            "conditions"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "route",
+                        "revision",
+                        "approved",
+                        "allow_general",
+                        "allow_protected"
+                      ]
+                    }
+                  },
+                  "expected_revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "credentials": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string",
+                      "writeOnly": true
+                    },
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "revision",
+                  "connections",
+                  "approvals",
+                  "expected_revision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ai/connections/check": {
+      "post": {
+        "operationId": "checkPasuAiConnection",
+        "summary": "Check a named AI connection and discover models",
+        "description": "Checks the stored connection revision and saves changed model availability metadata. Does not send prompts or change route approvals or model contract terms.",
+        "tags": [
+          "AI"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "connection_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "checked_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "connection_id",
+                    "revision",
+                    "models",
+                    "checked_at",
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "ai"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "ai:admin"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "setting.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "checkPasuAiConnection",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "connection_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "connection_id",
+                  "revision"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   },
   "webhooks": {
