@@ -173,6 +173,94 @@ def configure_scoped_routing(remote, scope):
 ALLOWED={'pr-'+str(n) for scope in ASSIGNMENTS.values() for n,_ in scope}
 INTERRUPTED='Non-contract blocker; no automatic correction: interrupted'
 
+def finding_fingerprint(finding):
+    return b.problem_fingerprints(b.review_problem([finding]))[0]
+
+
+def finding_bucket(finding):
+    path = b.review_problem([finding])["review_findings"][0]["file"]
+    return [finding["kind"], finding.get("criterion", ""), path]
+
+
+def identify_findings(record, findings):
+    """A new wording is not proof of a distinct defect. Keep exact identity
+    and hold ambiguous same-bucket replacements or unattributed legacy history."""
+    windows = record.get("repair_problems", {})
+    history = record.setdefault("scoped_issue_history", {})
+    current = {finding_fingerprint(f): finding_bucket(f) for f in findings}
+    for key, bucket in current.items():
+        if key in history and history[key] != bucket:
+            return False
+        if key in windows:
+            history[key] = bucket
+    unknown = {k for k, w in windows.items() if w.get("attempts", 0) and k not in history}
+    for key, bucket in current.items():
+        if key in history:
+            continue
+        prior = {k for k, v in history.items() if v == bucket and windows.get(k, {}).get("attempts", 0)}
+        if unknown or prior:
+            return False
+    history.update(current)
+    return True
+
+
+def bound_attempt(record, agent, entry, findings):
+    """Recover only work authorized for the interrupted run, never a new finding."""
+    run = entry["id"]
+    bindings = record.setdefault("scoped_attempts", {})
+    if run in bindings:
+        return bindings[run]
+    windows = record.get("repair_problems", {})
+    if (record.get("last_dispatched_run") == run and record.get("last_dispatch_at")
+            and record.get("delivered", [])[-1:] and record["delivered"][-1].startswith("review:")):
+        keys = sorted(k for k, w in windows.items() if w.get("last_dispatch_at") == record["last_dispatch_at"])
+        if keys:
+            bindings[run] = keys
+            return keys
+    if len(agent["runs"]) == 1 and not record.get("repair_count"):
+        # The initial approved assignment has not spent a correction pass.
+        keys = sorted({finding_fingerprint(f) for f in findings})
+        bindings[run] = keys
+        return keys
+    return None
+
+
+def save_recovery_proof(controller, record, proof):
+    record["pending_scoped_proof"] = proof
+    controller.save()
+    controller.remote._locked_reliability_proof = proof
+
+
+def bounded_recovery(record, receipt):
+    receipts = record.setdefault("worker_recovery_receipts", [])
+    prior = next((x for x in receipts if x["run"] == receipt["run"]), None)
+    if prior:
+        return (all(prior.get(k) == receipt.get(k) for k in ("head", "cause", "problems"))
+                and "rollover:" + receipt["run"] not in record.get("delivered", []))
+    if sum(x["cause"] == receipt["cause"] for x in receipts) >= 3:
+        return False
+    receipts.append(receipt)
+    return True
+
+
+def verify_integrated_result(remote, record, published, head):
+    """Persist verified clean updates as a chain, not one replaceable pair."""
+    if not published:
+        return False
+    current = published
+    chain = record.setdefault("scoped_integrations", [])
+    for old, target, updated in chain:
+        if old == current:
+            current = updated
+    if current == head:
+        return True
+    pending = record.get("updated_for")
+    if not integrated_head(remote, head, current, pending):
+        return False
+    chain.append([current, pending[1], head])
+    return True
+
+
 def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, proof):
     agent=registry[agent_id]
     if not proof or proof.get('task')!=agent.get('task') or agent.get('task') not in ALLOWED:
@@ -184,6 +272,7 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
     if (record.get('agent_id')!=agent_id or head!=agent.get('expected_head') or head!=proof.get('head')
         or checked_head not in (None,head) or not intent or record.get('completed') or record.get('halted')
         or not agent['runs'] or intent.get('previous_run') != agent['runs'][-1]['id']
+        or record.get('pending_scoped_proof') != proof
         or prior_budget(self,number)!=agent.get('prior_corrections') or agent.get('prior_corrections',3)>=3):
         raise b.DispatchRefused('Exact scoped repair authority does not match persisted intent',halt=True)
     if not agent['runs'][-1].get('published'):
@@ -194,17 +283,15 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             or set(intent.get('problems',[]))!=set(proof['problems']) or not proof['problems']
             or any(windows.get(k,{}).get('attempts',3)>=3 for k in proof['problems'])):
             raise b.DispatchRefused('Three-attempt per-defect guard refused correction',halt=True)
-    elif proof['mode']=='limit':
-        latest=agent['runs'][-1]
-        if (intent.get('repair') or intent.get('key')!='rollover:'+proof['run']
-            or latest['id']!=proof['run'] or not latest.get('limit_marked')
-            or latest.get('published',{}).get('head')!=head):
+    elif proof['mode'] in ('limit','interruption'):
+        if proof['mode']=='limit' and not agent['runs'][-1].get('limit_marked'):
             raise DispatchRefused('Verified admitted worker limit required',halt=True)
-    elif proof['mode']=='interruption':
-        if intent.get('repair') or intent.get('key')!='rollover:'+proof['run']:
-            raise b.DispatchRefused('Interruption recovery does not match exact terminal run',halt=True)
+        if (intent.get('repair') or intent.get('key')!='rollover:'+proof['run']
+            or proof['run'] != agent['runs'][-1]['id']
+            or record.get('scoped_attempts', {}).get(proof['run']) != proof.get('problems')):
+            raise b.DispatchRefused('Interruption recovery does not match exact terminal run and assigned defects',halt=True)
         entries=record.get('worker_recovery_receipts',[])
-        if not any(x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause'] for x in entries):
+        if not any(x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause'] and x.get('problems')==proof.get('problems') for x in entries):
             raise b.DispatchRefused('Missing verified interruption receipt',halt=True)
         if sum(x['cause']==proof['cause'] for x in entries)>3:
             raise b.DispatchRefused('Three recoveries of same worker failure exhausted',halt=True)
@@ -240,12 +327,44 @@ def compact_prompt(findings,number):
     return ('Existing PR #'+str(number)+'; fix ONLY these verified locked findings. Scope findings mean remove/split unauthorized additions, never add requirements or fix removed features. '
         +guard+'Run only existing affected checks once. Put full final git rev-parse HEAD, locked criterion IDs, actual test results and exact READY FOR INDEPENDENT REVIEW if complete in lane-out/pr-body.md. No deployment, release publication, new PR, direct push, merge or controller changes.\n'+text)
 
+def terminal_worker_cause(log, job):
+    steps = [step for step in job.get("steps", []) if step.get("name") == "Run assignment"]
+    if len(steps) != 1 or not steps[0].get("started_at") or not steps[0].get("completed_at"):
+        return None
+    import datetime as dt
+    start = dt.datetime.fromisoformat(steps[0]["started_at"].replace("Z", "+00:00"))
+    end = dt.datetime.fromisoformat(steps[0]["completed_at"].replace("Z", "+00:00")) + dt.timedelta(seconds=1)
+    clean = re.sub(rb"\x1b\[[0-9;]*[A-Za-z]", b"", log)
+    lines = []
+    for line in clean.splitlines():
+        stamp, sep, message = line.partition(b" ")
+        if not sep:
+            continue
+        try:
+            at = dt.datetime.fromisoformat(stamp.decode("ascii").replace("Z", "+00:00"))
+        except (ValueError, UnicodeError):
+            continue
+        if start <= at < end:
+            lines.append(message.strip())
+    exits = [i for i, line in enumerate(lines) if re.fullmatch(rb"##\[error\]Process completed with exit code [1-9][0-9]*\.?", line)]
+    if len(exits) != 1 or exits[0] == 0:
+        return None
+    terminal = lines[exits[0] - 1]
+    if any(line.startswith((b"Error:", b"##[error]")) for line in lines[exits[0]+1:]):
+        return None
+    known = {
+        b"Error: Credential-shaped content refused": "credential-shaped content refused",
+        b"Error: Compaction summary reached the output token limit": "OpenCode compaction output limit",
+    }
+    return known.get(terminal)
+
+
 def verify_interruption(self,record,agent,entry,head):
     jid=entry.get('github_run_id')
     if not jid or entry.get('base')!=head or entry.get('published',{}).get('head')!=head:
         return None
     run=self.remote.gh('actions/runs/'+str(jid))
-    if (run.get('id')!=jid or run.get('path')!='.github/workflows/lane-agent.yml' or run.get('event')!='workflow_dispatch'
+    if (run.get('id')!=jid or run.get('path')!='.github/workflows/lane-agent.yml' or run.get('event')!='workflow_dispatch' or run.get('head_branch')!='main'
         or run.get('run_attempt')!=1 or run.get('display_title')!='Lane '+entry['id']
         or run.get('status')!='completed' or run.get('conclusion')!='failure'):
         return None
@@ -260,19 +379,15 @@ def verify_interruption(self,record,agent,entry,head):
         result=[i for i in z.infolist() if i.filename=='lane-result.json' and i.file_size<1000000]
         if len(result)!=1:return None
         d=json.loads(z.read(result[0]))
-    if not (d.get('agent_id')==record['agent_id'] and d.get('run_id')==entry['id'] and d.get('head')==d.get('base')==head
+    if not (d.get('agent_id')==record['agent_id'] and d.get('run_id')==entry['id'] and d.get('task')==agent['task'] and d.get('branch')==agent['branch'] and d.get('head')==d.get('base')==head
         and d.get('claude_outcome')=='failure' and d.get('uncommitted') is False):
         return None
     jobs=self.remote.gh('actions/runs/'+str(jid)+'/jobs')['jobs'];jobs=[j for j in jobs if j['name']=='Lane agent' and j.get('run_id')==jid and j['conclusion']=='failure' and j.get('runner_name','').startswith('lawlab-togavsu-')]
     if len(jobs)!=1:return None
     log=self.remote.gh('actions/jobs/'+str(jobs[0]['id'])+'/logs',binary=True)
     if len(log)>30000000:return None
-    clean=re.sub(rb'\x1b\[[0-9;]*[A-Za-z]',b'',log)
-    known=[(b'Error: Credential-shaped content refused','credential-shaped content refused'),
-           (b'Error: Compaction summary reached the output token limit','OpenCode compaction output limit')]
-    causes=[label for phrase,label in known if phrase in clean]
-    if len(causes)!=1:return None
-    cause=causes[0]
+    cause=terminal_worker_cause(log,jobs[0])
+    if not cause:return None
     return {'run':entry['id'],'job':jid,'artifact':found[0]['id'],'head':head,'cause':cause,'time':b.now()}
 
 def process_reliability(self,spec,record,snapshot,main):
@@ -298,17 +413,30 @@ def process_reliability(self,spec,record,snapshot,main):
             return self.halt(task,record,'Scoped head changed outside controller')
         agent['expected_head']=head
         self.remote.store(registry)
-    if not published or not integrated_head(self.remote,head,published,record.get('updated_for')):
+    if not verify_integrated_result(self.remote,record,published,head):
         record['waiting']='Await verified published result at current head'
         self.save()
         return False
+    self.save()
     protection=self.remote.gh('branches/'+self.base.replace('/','%2F')+'/protection')
     if not protection_enforces_checkpoints(protection):
         return self.halt(task,record,'Branch protection missing')
+    if pr.get('mergeable') is False:
+        return self.halt(task,record,'Integration conflict; no automatic correction')
+    if pr.get('mergeable') is None:
+        record['waiting']='Await known integration status'
+        self.save()
+        return False
     if snapshot.get('limit') and entry.get('limit_marked') and published==head:
-        # publish() validated the exact job lease and terminal result; the
-        # existing rollover code applies the approved provider reset/budget.
-        self.remote._locked_reliability_proof={'task':task,'head':head,'mode':'limit','run':entry['id']}
+        # The existing publish path validated the admitted job and result.
+        problems=bound_attempt(record,agent,entry,[])
+        if problems is None:
+            return self.halt(task,record,'Worker limit attempt identity unavailable')
+        receipt={'run':entry['id'],'head':head,'cause':'provider usage limit','problems':problems,'time':b.now()}
+        if not bounded_recovery(record,receipt):
+            return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
+        proof=dict(receipt,task=task,mode='limit')
+        save_recovery_proof(self,record,proof)
         try:
             self.roll_over(task,record,snapshot)
         finally:
@@ -334,24 +462,32 @@ def process_reliability(self,spec,record,snapshot,main):
         return reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,evidence_only)
     if report['verdict']=='pass' or evidence_only:
         return self._process_existing(spec,record,snapshot,main)
+    if not identify_findings(record,findings):
+        record['waiting']='Ambiguous defect identity; prior attempts retained, no new correction'
+        self.save()
+        return False
     prompt=compact_prompt(findings,number)
     if snapshot['status']=='ERROR':
         try:receipt=verify_interruption(self,record,agent,entry,head)
         except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):receipt=None
         if not receipt:return self._process_existing(spec,record,snapshot,main)
-        receipts=record.setdefault('worker_recovery_receipts',[])
-        if any(x['run']==receipt['run'] for x in receipts) and 'rollover:'+receipt['run'] in record.get('delivered',[]):
-            return self._process_existing(spec,record,snapshot,main)
-        if sum(x['cause']==receipt['cause'] and x['run']!=receipt['run'] for x in receipts)>=3:
+        problems=bound_attempt(record,agent,entry,findings)
+        if problems is None:
+            return self.halt(task,record,'Interrupted attempt identity not verified')
+        findings=[f for f in findings if finding_fingerprint(f) in problems]
+        if not findings:
+            return self.halt(task,record,'No current finding matches the interrupted attempt')
+        prompt=compact_prompt(findings,number)
+        receipt['problems']=problems
+        if not bounded_recovery(record,receipt):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
-        if not any(x['run']==receipt['run'] for x in receipts):receipts.append(receipt)
         old=record.pop('halted',None)
         record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':receipt['run'],'disposition':'Verified failed worker produced no commit; same approved assignment, safe bounded recovery','cause':receipt['cause']})
         self.save()
-        proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause']}
+        proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems}
         # Explicitly avoid replaying credential-shaped content. A new prompt,
         # not the old session/tool output, goes through the unchanged gateway.
-        self.remote._locked_reliability_proof=proof
+        save_recovery_proof(self,record,proof)
         try:
             self.followup(task,record,snapshot,'rollover:'+entry['id'],'Recover after verified '+receipt['cause']+'. Start a clean session from the same exact head. '+prompt,repair=False)
         finally:self.remote._locked_reliability_proof=None
@@ -371,7 +507,7 @@ def process_reliability(self,spec,record,snapshot,main):
     if record.get('stalled',{}).get('kind')=='correction_ceiling':
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('stalled'),'time':b.now(),'disposition':'Owner rule: distinct exact defect has its own three-try window; prior history retained','head':head,'fingerprints':fingerprints})
     record['agent_status']='FINISHED';b.observe_dispatch(record,snapshot);self.save()
-    self.remote._locked_reliability_proof={'task':task,'head':head,'mode':'review','problems':fingerprints}
+    save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints})
     old=self.plan.get('max_corrections_per_assignment',3)
     # Only for this exact authenticated review; three-per-problem logic and
     # all fingerprints stay in the original followup implementation.
@@ -578,6 +714,13 @@ class ScopedController(Controller):
             if not protection_enforces_checkpoints(protection) or not required <= set(protection["required_status_checks"]["contexts"]):
                 return self.halt(spec["id"], record, "Required branch protection absent; no automatic protection change")
         return super().process(spec, record, snapshot, main)
+
+    def acknowledge(self, record, run_id):
+        proof = record.get("pending_scoped_proof")
+        if proof:
+            record.setdefault("scoped_attempts", {})[run_id] = proof["problems"]
+            record.pop("pending_scoped_proof")
+        super().acknowledge(record, run_id)
 
     def followup(self, task, record, snapshot, key, prompt, repair=True, problem=None):
         # Only a validated checkpoint's locked-criterion/scope failures get an

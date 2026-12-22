@@ -146,6 +146,8 @@ class ScopedIntakeTests(unittest.TestCase):
             save()
             proof = {"task":"pr-318","head":head,"mode":"review","problems":["new"]}
             remote._locked_reliability_proof = proof
+            record["pending_scoped_proof"] = proof
+            save()
             with patch.object(bc.ActionsRemote,"dispatch_on",return_value="new-run") as dispatch:
                 self.assertEqual(remote.dispatch_on({"id":agent},"id","fixed"),"new-run")
                 dispatch.assert_called_once()
@@ -174,10 +176,12 @@ class ScopedIntakeTests(unittest.TestCase):
             remote.bound.return_value={"number":318,"head":{"sha":head}}
             agent={"task":"pr-318","worker":"openrouter","prior_corrections":0,
                 "expected_head":head,"runs":[{"id":"run-last","published":{"head":head}}]}
-            receipt={"run":"run-last","head":head,"cause":"OpenCode compaction output limit"}
+            receipt={"run":"run-last","head":head,"cause":"OpenCode compaction output limit","problems":["only-this-defect"]}
             record={"agent_id":"id","intent":{"key":"rollover:run-last","previous_run":"run-last",
                 "repair":False},"worker_recovery_receipts":[receipt]}
             proof=dict(receipt,task="pr-318",mode="interruption")
+            record["pending_scoped_proof"]=proof
+            record["scoped_attempts"]={"run-last":["only-this-defect"]}
             def save():
                 (state/"controller.json").write_text(json.dumps({"tasks":{"pr-318":record}}))
             save()
@@ -192,6 +196,54 @@ class ScopedIntakeTests(unittest.TestCase):
                 with self.assertRaises(bc.DispatchRefused):
                     intake.verified_recovery_dispatch(remote,{"id":agent},"id","fixed",head,proof)
                 self.assertEqual(dispatch.call_count,1)
+
+    def test_rewording_does_not_reopen_exhausted_issue(self):
+        a={"kind":"acceptance","criterion":"A","file":"a.py:10","detail":"Missing validation"}
+        same=dict(a,file="a.py:42",detail="Missing validation")
+        restated=dict(a,detail="Validation is absent")
+        distinct=dict(a,file="b.py",detail="Missing different validation")
+        record={"repair_problems":{}}
+        self.assertTrue(intake.identify_findings(record,[a]))
+        key=intake.finding_fingerprint(a)
+        record["repair_problems"][key]={"attempts":3}
+        self.assertTrue(intake.identify_findings(record,[same]))
+        self.assertFalse(intake.identify_findings(record,[restated]))
+        self.assertTrue(intake.identify_findings(record,[distinct]))
+        self.assertEqual(record["repair_problems"][key]["attempts"],3)
+
+    def test_recovery_preserves_attempt_defects_and_limit_count(self):
+        agent={"runs":[{"id":"current"},{"id":"old"}]}
+        record={"scoped_attempts":{"current":["only-B"]}}
+        self.assertEqual(intake.bound_attempt(record,agent,{"id":"current"},[]),["only-B"])
+        self.assertIsNone(intake.bound_attempt(record,agent,{"id":"unbound"},[]))
+        for n in range(3):
+            self.assertTrue(intake.bounded_recovery(record,{"run":str(n),"cause":"provider usage limit"}))
+        self.assertFalse(intake.bounded_recovery(record,{"run":"fourth","cause":"provider usage limit"}))
+        record["delivered"]=["rollover:2"]
+        self.assertFalse(intake.bounded_recovery(record,{"run":"2","cause":"provider usage limit"}))
+
+    def test_terminal_failure_requires_actual_last_worker_error(self):
+        job={"steps":[{"name":"Run assignment","started_at":"2026-12-22T01:00:00Z",
+            "completed_at":"2026-12-22T01:00:10Z"}]}
+        known=b"2026-12-22T01:00:05Z Error: Compaction summary reached the output token limit\n"
+        exit_line=b"2026-12-22T01:00:06Z ##[error]Process completed with exit code 1.\n"
+        self.assertEqual(intake.terminal_worker_cause(known+exit_line,job),"OpenCode compaction output limit")
+        wrong=b"2026-12-22T01:00:05.5Z Error: unrelated failure\n"
+        self.assertIsNone(intake.terminal_worker_cause(known+wrong+exit_line,job))
+        self.assertIsNone(intake.terminal_worker_cause(known+exit_line+b"2026-12-22T01:00:07Z Error: unrelated failure\n",job))
+        self.assertIsNone(intake.terminal_worker_cause(known,job))
+
+    def test_consecutive_clean_target_updates_preserve_published_chain(self):
+        record={"updated_for":["h","main1"]}
+        remote=Mock()
+        with patch.object(intake,"integrated_head",side_effect=lambda remote,actual,expected,pair: actual==expected or (pair and pair[0]==expected)) as verify:
+            self.assertTrue(intake.verify_integrated_result(remote,record,"h","h1"))
+            record["updated_for"]=["h1","main2"]
+            self.assertTrue(intake.verify_integrated_result(remote,record,"h","h2"))
+            self.assertTrue(intake.verify_integrated_result(remote,record,"h","h2"))
+            self.assertEqual(len(record["scoped_integrations"]),2)
+            self.assertEqual(verify.call_count,2)
+            self.assertFalse(intake.verify_integrated_result(remote,record,"h","unapproved"))
 
     def test_scoped_render1_runner_requires_exact_id_without_global_expansion(self):
         job={"runner_name":"render-1-codex-6","runner_id":46}
