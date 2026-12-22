@@ -144,7 +144,7 @@
       "criteria": {
         "P06-01": "Approved native chat preserves history and draft, supports streaming/cancel/retry where available, resolves only authorized references/attachments, and records actual route and privacy marker. Unavailable or revoked choice blocks send without losing draft or falling back. Chat remains usable when bots/board are off; disabling chat preserves records.",
         "P06-02": "Personal drafts, explicit shared conversations, admin oversight and authorized matter-folder/office filing use existing scope and file-store rules; one idempotent versioned transcript save, denied/revoked sharing, no cross-scope/private-memory access, API/MCP parity and optional board task linking when enabled. Layout changes do not alter permissions.",
-        "P06-03": "Compact Model \u00b7 Effort picker refreshes #362 approved metadata on open, provides provider rail/search, supported effort only (Auto only if advertised), and explicit exact connection/revision/model selection. Browsing does not change selection; effort may change independently; historical sends retain actual selection. No polling, send-time health check, key exposure or silent fallback.",
+        "P06-03": "Compact Model · Effort picker refreshes #362 approved metadata on open, provides provider rail/search, supported effort only (Auto only if advertised), and explicit exact connection/revision/model selection. Browsing does not change selection; effort may change independently; historical sends retain actual selection. No polling, send-time health check, key exposure or silent fallback.",
         "P06-04": "Picker is reusable for #364, accessible by keyboard with visible focus, Escape/focus restoration, labeled loading/empty/unavailable states and responsive desktop/phone layout."
       },
       "approved_by": "Patrick Nolan",
@@ -155,7 +155,7 @@
       "scope": "Native bot identities, persistent queue, scoped grants, resource limits, logical ICM checkpoints and shared picker. No per-bot VM/process/model, arbitrary filesystem/shell access, full automatic plan generator or unapproved actions.",
       "criteria": {
         "P07-01": "Each user has a default personal assistant and can create/configure/archive additional identities within admin-approved grants and resource limits. Only admins publish firm/shared workers; users invoke approved profiles. Archive preserves history; no model can grant permissions.",
-        "P07-02": "Persistent queue/run status, actor attribution, cancellation/revocation, idempotency and approval gates enforce configurable resource budgets; default 1\u20132 active jobs queue excess work. Ten or more logical identities are measurable without idle per-bot model/process; admission warns on memory pressure.",
+        "P07-02": "Persistent queue/run status, actor attribution, cancellation/revocation, idempotency and approval gates enforce configurable resource budgets; default 1–2 active jobs queue excess work. Ten or more logical identities are measurable without idle per-bot model/process; admission warns on memory pressure.",
         "P07-03": "Firm/user/matter/run ICM namespaces use access-checked native storage, AGENTS.md catalogs, CONTEXT.md contracts, versioned references and DB-authoritative checkpoints. Cold restart or approved model switch resumes without duplicate effects; deny traversal, symlink escapes, cross-scope access, instruction/tool elevation and revoked/disabled routes.",
         "P07-04": "Reuse #363's exact model/effort picker semantics in bot header. A change binds only the next accepted turn; admission captures exact selection. Queued/running work and admin profiles/grants/budgets are unchanged after selection changes/restart. Block unavailable saved choices before queue/inference, preserve input, never fall back."
       },
@@ -178,7 +178,7 @@
       "scope": "Integrated verification on the exact Pasu build. No new product feature, main promotion, release or deployment. Deferred optional AI/voice/RAG/adapters and automatic plan generation are not merge blockers.",
       "criteria": {
         "P09-01": "Exact integrated revision supports independent switch combinations, near-top navigation, two-user layout independence, shared canonical board/inbox state, permitted chat/filing, and preservation of records through enable/disable.",
-        "P09-02": "On representative modest host, default 1\u20132 active jobs admit/queue work for ten or more logical identities, with creation warning, correct grants/archive/history and safe resource limits. Integrated checkpoint/restart/model-switch, failed stage review, cross-scope/traversal/injection denials and no duplicate authoritative effects pass.",
+        "P09-02": "On representative modest host, default 1–2 active jobs admit/queue work for ten or more logical identities, with creation warning, correct grants/archive/history and safe resource limits. Integrated checkpoint/restart/model-switch, failed stage review, cross-scope/traversal/injection denials and no duplicate authoritative effects pass.",
         "P09-03": "Exact revision passes required integration certification: fresh synthetic install/current-core upgrade, access/provider guard regressions, backup/restore and UI QC; immutable file/audit records preserved. Report commands, actual results, applicable prior evidence, rollback and honestly deferred/blocked features. Patrick's separate user/release acceptance remains pending."
       },
       "approved_by": "Patrick Nolan",
@@ -210,12 +210,32 @@
       "repo": "CharitonMedia/togavsu",
       "scope": "LawLab controller intake for the seven owner-approved existing PRs only; no product code or change to any existing contract.",
       "criteria": {
-        "INTAKE-01": "Bind only PRs 318, 313 and 362\u2013366 to their existing branch, base and trusted immutable contract; preserve T3 and Pasu dependency order, no new PRs or migration work.",
+        "INTAKE-01": "Bind only PRs 318, 313 and 362–366 to their existing branch, base and trusted immutable contract; preserve T3 and Pasu dependency order, no new PRs or migration work.",
         "INTAKE-02": "Keep both global STOP files, existing branch protections and the $39/day gateway budget intact; permit only isolated scoped lane execution with the approved free-first models, public code and synthetic inputs.",
         "INTAKE-03": "Expose a bounded intake/status path for Dot and T3, reject arbitrary commands or prompts, persist run identity and prevent duplicate dispatch and more than three total correction passes; results stay on the existing PR and independent checkpoint and merge gates remain mandatory."
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "December 21, 2026: owner go order to Dot and T3, with seven contracts locked; explicitly authorized scoped Pasu lane/control sync and requested T3 controller intake, retaining all other holds and cost limits."
+    },
+    "pr:383": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Control-only repair to permit the approved Pasu rules sync under unchanged independent checkpoint protections; no product requirements or registry edits.",
+      "criteria": {
+        "SYNC-GATE-01": "Allow an exact trusted-main registry copy only for the specifically locked Pasu control sync PR targeting build/pasu; preserve rejection of changes, deletion or substitution of existing requirements and all owner-approved append rules.",
+        "SYNC-GATE-02": "Verify exact-copy acceptance and modified registry/wrong branch/incorrect task or unapproved PR rejection with focused gate tests; no changes to product, protected checks, global holds, budget or deployment."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Dec 21, 2026 owner go order to Dot and T3; approved Pasu-only controller lane and exact approved build-rule sync; owner directs fixing activation without individual reapproval, keeping all other holds."
+    },
+    "pr:384": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Control-only synchronization of Dot's already staged build-rule paths to trusted main on build/pasu; no product changes.",
+      "criteria": {
+        "PASU-SYNC-01": "Copy only the exact approved build-rule paths from Dot's staged sync, using their current trusted-main bytes, including the identical current acceptance registry; preserve all seven existing locked criteria.",
+        "PASU-SYNC-02": "Protected merge requires the independent checkpoint and existing required checks at the exact head; no edits to product, migration or deployment, no release of unrelated holds. Once merged, release only the five previously authorized Pasu PR heads and the read-only target lock while preserving every other protection for scoped controller execution."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Dec 21, 2026 owner go order to Dot and T3; approved Pasu-only controller lane and exact approved build-rule sync; owner directs fixing activation without individual reapproval, keeping all other holds."
     }
   },
   "task_contracts": {
