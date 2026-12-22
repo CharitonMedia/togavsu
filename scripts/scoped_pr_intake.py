@@ -172,6 +172,8 @@ def configure_scoped_routing(remote, scope):
 
 ALLOWED={'pr-'+str(n) for scope in ASSIGNMENTS.values() for n,_ in scope}
 INTERRUPTED='Non-contract blocker; no automatic correction: interrupted'
+OBSOLETE_RUN_CAP='Dispatch refused, nothing was sent: Initial run plus three corrections exhausted'
+LIMIT_HALT='Non-contract blocker; no automatic correction: rollover'
 
 def finding_fingerprint(finding):
     return b.problem_fingerprints(b.review_problem([finding]))[0]
@@ -254,7 +256,7 @@ def identify_findings(record, findings):
         if key in history:
             continue
         prior = {k for k, v in history.items() if v == bucket and windows.get(k, {}).get("attempts", 0)}
-        if unknown or prior:
+        if unknown or not prior <= current.keys():
             return False
     history.update(current)
     return True
@@ -279,6 +281,15 @@ def bound_attempt(record, agent, entry, findings):
         bindings[run] = keys
         return keys
     return None
+
+
+def reviewed_pr_signature(pr):
+    """Bind dispatch to the exact PR evidence that was independently reviewed."""
+    return digest({"number":pr["number"],"head":pr["head"]["sha"],
+        "base":pr["base"].get("sha"),"base_ref":pr["base"]["ref"],
+        "body":pr.get("body"),"title":pr.get("title") or "",
+        "task_labels":sorted(l["name"] for l in pr.get("labels",[]) if l["name"].startswith("togavsu-task:")),
+        "draft":pr.get("draft")})
 
 
 def save_recovery_proof(controller, record, proof):
@@ -323,6 +334,8 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
         raise DispatchRefused('Invalid scoped repair proof', halt=True)
     pr=self.bound(agent)
     head=pr['head']['sha']; number=pr['number']
+    if proof.get("review_signature") != reviewed_pr_signature(pr) or pr.get("mergeable") is not True:
+        raise DispatchRefused("Reviewed PR evidence superseded; await current locked checkpoint", halt=False)
     record=json.loads((self.work_dir/'controller.json').read_text())['tasks'][agent['task']]
     intent=record.get('intent',{})
     if (record.get('agent_id')!=agent_id or head!=agent.get('expected_head') or head!=proof.get('head')
@@ -465,7 +478,7 @@ def refresh_scoped_target(self, spec, record, pr, head, main):
 def process_reliability(self,spec,record,snapshot,main):
     task=spec.get('id');number=spec.get('existing_pr')
     if (task not in ALLOWED or snapshot.get('status') not in ('FINISHED','ERROR')
-        or any(record.get(k) for k in ('intent','completed','merge_intent')) or record.get('halted') not in (None,INTERRUPTED)):
+        or any(record.get(k) for k in ('intent','completed','merge_intent')) or record.get('halted') not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT)):
         return self._process_existing(spec,record,snapshot,main)
     b.validate_snapshot(snapshot)
     if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
@@ -523,11 +536,25 @@ def process_reliability(self,spec,record,snapshot,main):
         paths={f['filename'],f.get('previous_filename','')}
         if paths & b.PROTECTED or any(p.startswith(('deploy/controller/','.cursor/','.github/')) for p in paths):
             return self.halt(task,record,'Worker changed protected control files')
-    if behind and snapshot['status']=='FINISHED':
-        return refresh_scoped_target(self,spec,record,pr,head,main)
+    limit_result=bool(snapshot.get('limit') and entry.get('limit_marked') and published)
+    if record.get('halted')==LIMIT_HALT and not limit_result:
+        return False
+    if record.get('halted')==OBSOLETE_RUN_CAP:
+        record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),
+            'disposition':'Obsolete lifetime-launch refusal; exact independent locked review and retained history govern'})
+        self.save()
     evidence_only=bool(findings) and all(f.get('kind')=='acceptance' and f.get('file')=='review-context.json' and 'no source change is required' in f.get('detail','').lower() for f in findings)
-    if snapshot['status']=='FINISHED' and (evidence_only or (report['verdict']=='pass' and pr.get('draft'))):
+    completed_result=snapshot['status']=='FINISHED' or (limit_result and (evidence_only or report['verdict']=='pass'))
+    if behind and completed_result:
+        return refresh_scoped_target(self,spec,record,pr,head,main)
+    if limit_result and completed_result and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
+        record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),
+            'disposition':'Verified published result ended on provider limit; independent evidence disposition, no extra worker'})
+        self.save()
+    if completed_result and (evidence_only or (report['verdict']=='pass' and pr.get('draft'))):
         return reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,evidence_only)
+    if limit_result and report['verdict']=='pass':
+        return reconcile_limited_pass(self,spec,record,snapshot,pr,head,main,report,context,check,protection)
     if report['verdict']=='pass' or evidence_only:
         return self._process_existing(spec,record,snapshot,main)
     if not identify_findings(record,findings):
@@ -538,7 +565,7 @@ def process_reliability(self,spec,record,snapshot,main):
             return False
     # Required locked review and protected-file checks precede any rollover;
     # never continue an earlier prompt on a regression or unknown head.
-    limit = bool(snapshot.get('limit') and entry.get('limit_marked') and published == head)
+    limit = limit_result and published == head
     if limit and snapshot['status']=='ERROR' and entry.get('base')==head:
         problems=bound_attempt(record,agent,entry,findings)
         if problems is None:
@@ -549,7 +576,7 @@ def process_reliability(self,spec,record,snapshot,main):
         receipt={'run':entry['id'],'head':head,'cause':'provider usage limit','problems':problems,'time':b.now()}
         if not bounded_recovery(record,receipt):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
-        proof=dict(receipt,task=task,mode='limit')
+        proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr))
         old=record.pop('halted',None)
         if old:
             record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':entry['id'],'disposition':'Verified provider limit'})
@@ -578,7 +605,7 @@ def process_reliability(self,spec,record,snapshot,main):
         old=record.pop('halted',None)
         record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':receipt['run'],'disposition':'Verified failed worker produced no commit; same approved assignment, safe bounded recovery','cause':receipt['cause']})
         self.save()
-        proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems}
+        proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'review_signature':reviewed_pr_signature(pr)}
         # Explicitly avoid replaying credential-shaped content. A new prompt,
         # not the old session/tool output, goes through the unchanged gateway.
         save_recovery_proof(self,record,proof)
@@ -604,7 +631,7 @@ def process_reliability(self,spec,record,snapshot,main):
     if limit and record.get('halted')==INTERRUPTED:
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified published partial result, fresh locked review'})
     b.observe_dispatch(record,snapshot);self.save()
-    save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints})
+    save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints,'review_signature':reviewed_pr_signature(pr)})
     old=self.plan.get('max_corrections_per_assignment',3)
     # Only for this exact authenticated review; three-per-problem logic and
     # all fingerprints stay in the original followup implementation.
@@ -615,6 +642,34 @@ def process_reliability(self,spec,record,snapshot,main):
         self.plan['max_corrections_per_assignment']=old
         self.remote._locked_reliability_proof=None
     return False
+
+
+def reconcile_limited_pass(self,spec,record,snapshot,pr,head,main,report,context,check,protection):
+    """A published, independently accepted result can be merge-ready despite
+    the worker's terminal limit. Preserve its actual ERROR outcome and re-use
+    the same normal protected merge path, never synthesize a CI or worker receipt."""
+    checks=self.remote.checks(head)
+    required=b.REQUIRED|set(spec.get("required_checks",[]))|set(protection["required_status_checks"]["contexts"])
+    if (not required<=set(protection["required_status_checks"]["contexts"]) or not required<=checks.keys()
+            or not all(b.check_satisfied(x) for x in checks.values()) or check.get("conclusion")!="success"):
+        record["waiting"]="Await exact-head native checks for published provider-limit result"
+        self.save()
+        return False
+    fresh=self.remote.gh("pulls/"+str(pr["number"]))
+    if not exact_pr(fresh,spec,self.base) or reviewed_pr_signature(fresh)!=reviewed_pr_signature(pr):
+        return False
+    b.validate_review(report,context,fresh,main,"unassigned")
+    record["verified_limited_result"]={"head":head,"run":snapshot["run_id"],"worker_status":snapshot["status"],
+        "check":check["id"],"time":b.now(),"basis":"Published result independently accepted with all native CI verified"}
+    self.save()
+    # Explicit scoped completion disposition; the actual ERROR snapshot
+    # remains unchanged. The base controller's ordinary review and merge gates
+    # run again. The in-memory authority is not reused by later ticks.
+    self._verified_limited_completion=(record["agent_id"],snapshot["run_id"],head)
+    try:
+        return self._process_existing(spec,record,snapshot,main)
+    finally:
+        self._verified_limited_completion=None
 
 
 def reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,evidence_only):
@@ -782,12 +837,32 @@ class ScopedController(Controller):
         super().launch(spec, main)
 
     def process(self, spec, record, snapshot, main):
+        # A lost merge response is reconciled under the existing exact merge
+        # intent, not by dispatching a worker or inventing a success snapshot.
+        receipt=record.get("verified_limited_result", {})
+        merge=record.get("merge_intent", {})
+        if (merge and receipt.get("head")==merge.get("head")
+                and receipt.get("run")==snapshot.get("run_id")
+                and receipt.get("worker_status")==snapshot.get("status")=="ERROR"):
+            self._verified_limited_completion=(record["agent_id"],snapshot["run_id"],receipt["head"])
+            try:
+                return self._process_existing(spec,record,snapshot,main)
+            finally:
+                self._verified_limited_completion=None
         return process_reliability(self, spec, record, snapshot, main)
+
+    def published_result_ready(self, record, snapshot):
+        receipt=record.get("verified_limited_result", {})
+        authority=getattr(self,"_verified_limited_completion",None)
+        return (super().published_result_ready(record,snapshot)
+                or (snapshot["status"]=="ERROR" and receipt.get("worker_status")=="ERROR"
+                    and receipt.get("run")==snapshot.get("run_id")
+                    and authority==(record.get("agent_id"),snapshot.get("run_id"),receipt.get("head"))))
 
     def _process_existing(self, spec, record, snapshot, main):
         if not self.approved_assignment(spec, record):
             return self.halt(spec["id"], record, "Trusted contract changed")
-        if snapshot["status"] == "FINISHED" and not record.get("halted") and not record.get("completed"):
+        if self.published_result_ready(record,snapshot) and not record.get("halted") and not record.get("completed"):
             pr = self.remote.gh("pulls/" + str(spec["existing_pr"]))
             if not exact_pr(pr, spec, self.base, open_only=not bool(record.get("merge_intent"))):
                 return self.halt(spec["id"], record, "Existing PR identity changed")
@@ -805,7 +880,7 @@ class ScopedController(Controller):
                 record["waiting"] = "Await exact verified independent review and native CI"
                 self.save()
                 return False
-        if snapshot["status"] == "FINISHED" and not record.get("completed") and not record.get("halted"):
+        if self.published_result_ready(record,snapshot) and not record.get("completed") and not record.get("halted"):
             protection = self.remote.gh("branches/" + self.base.replace("/", "%2F") + "/protection")
             required = REQUIRED | set(spec.get("required_checks", []))
             if not protection_enforces_checkpoints(protection) or not required <= set(protection["required_status_checks"]["contexts"]):

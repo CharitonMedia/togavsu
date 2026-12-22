@@ -2552,6 +2552,9 @@ class Controller:
                     return prs[0]
         return None
 
+    def published_result_ready(self, record, snapshot):
+        return snapshot["status"] == "FINISHED"
+
     def process(self, spec, record, snapshot, main):
         validate_snapshot(snapshot)  # Direct callers cannot bypass the observation boundary.
         observe_dispatch(record, snapshot)
@@ -2622,12 +2625,12 @@ class Controller:
         record.pop("active_watch", None)
         if record.get("stalled", {}).get("kind") == "active_run":
             record.pop("stalled")
-        if snapshot["status"] == "FINISHED":
+        if self.published_result_ready(record, snapshot):
             self.reset_fixed_problems(task, record, ["interrupted"], "run finished")
-        if snapshot["status"] != "FINISHED" and snapshot.get("limit"):
+        if not self.published_result_ready(record, snapshot) and snapshot.get("limit"):
             self.roll_over(task, record, snapshot)
             return False
-        if snapshot["status"] != "FINISHED":
+        if not self.published_result_ready(record, snapshot):
             self.followup(task, record, snapshot, "interrupted:" + str(snapshot.get("run_id")),
                 "Your previous run ended with status " + str(snapshot["status"]) + ". Resume the same assignment and branch, "
                 "diagnose the interruption, finish tests and PR evidence, and push. Do not merge or bypass gates.")
