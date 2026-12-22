@@ -715,6 +715,13 @@ class ScopedIntakeTests(unittest.TestCase):
                     intake.process_reliability(c,spec,record,snapshot,"b"*40)
                 c.followup.assert_not_called()
                 self.assertEqual(record["updated_for"],["a"*40,"b"*40])
+                # A verified prior recovery was already queued but never
+                # delivered (e.g. all workers unavailable). Keep its count.
+                problems=record["scoped_attempts"]["current"]
+                cause="provider usage limit" if limit else receipt["cause"]
+                prior={"run":"current","head":"a"*40,"cause":cause,"problems":problems,
+                       "dispatched_problems":problems,"time":"2026-12-22T00:00:00Z"}
+                record["worker_recovery_receipts"]=[prior]
                 # The clean integration has been independently verified and
                 # the branch now contains the merged predecessor. Old review
                 # must not authorize work on the refreshed head.
@@ -739,6 +746,14 @@ class ScopedIntakeTests(unittest.TestCase):
                 self.assertEqual(proof["integrated_from"],"a"*40)
                 self.assertEqual(proof["reviewed_base"],"b"*40)
                 self.assertEqual(proof["mode"],"limit" if limit else "interruption")
+                self.assertEqual(len(record["worker_recovery_receipts"]),1)
+                self.assertEqual(prior["head"],"a"*40)
+                self.assertEqual(prior["integrated_authorizations"][0]["head"],"d"*40)
+                self.assertEqual(prior["integrated_authorizations"][0]["from_head"],"a"*40)
+                self.assertTrue(intake.bounded_recovery(record,prior["integrated_authorizations"][0],integrated=True))
+                self.assertEqual(len(prior["integrated_authorizations"]),1)
+                record["delivered"]=["rollover:current"]
+                self.assertFalse(intake.bounded_recovery(record,prior["integrated_authorizations"][0],integrated=True))
                 controller=object.__new__(intake.ScopedController)
                 with patch.object(bc.Controller,"acknowledge"):
                     controller.acknowledge(record,"next")

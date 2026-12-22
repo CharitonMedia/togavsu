@@ -346,12 +346,33 @@ def save_recovery_proof(controller, record, proof):
     controller.remote._locked_reliability_proof = proof
 
 
-def bounded_recovery(record, receipt):
+def recorded_integration_chain(record,start,end):
+    for old,_,updated in record.get("scoped_integrations",[]):
+        if start==old:
+            start=updated
+    return start==end
+
+
+def bounded_recovery(record, receipt, integrated=False):
     receipts = record.setdefault("worker_recovery_receipts", [])
     prior = next((x for x in receipts if x["run"] == receipt["run"]), None)
     if prior:
-        return (all(prior.get(k) == receipt.get(k) for k in ("head", "cause", "problems", "dispatched_problems"))
-                and "rollover:" + receipt["run"] not in record.get("delivered", []))
+        if ("rollover:"+receipt["run"] in record.get("delivered",[]) or
+                any(prior.get(k)!=receipt.get(k) for k in ("cause","problems"))):
+            return False
+        if prior["head"]==receipt["head"]:
+            return prior.get("dispatched_problems")==receipt.get("dispatched_problems")
+        # One pending, undelivered recovery may follow a verified clean
+        # integration. Keep the original receipt and count unchanged.
+        if (not integrated or not recorded_integration_chain(record,prior["head"],receipt["head"]) or
+                not set(receipt["dispatched_problems"])<=set(prior["dispatched_problems"])):
+            return False
+        authorizations=prior.setdefault("integrated_authorizations",[])
+        same=next((x for x in authorizations if x["head"]==receipt["head"]),None)
+        if same:
+            return all(same.get(k)==receipt.get(k) for k in ("run","cause","problems","dispatched_problems"))
+        authorizations.append(dict(receipt,from_head=prior["head"]))
+        return True
     if sum(x["cause"] == receipt["cause"] for x in receipts) >= 3:
         return False
     receipts.append(receipt)
@@ -432,7 +453,16 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
         elif proof.get("rebuild_target")!=rebuild:
             raise DispatchRefused("Recovery changed the admitted rebuild strategy",halt=True)
         entries=record.get('worker_recovery_receipts',[])
-        if not any(x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause'] and x.get('problems')==proof.get('problems') and x.get('dispatched_problems')==proof.get('dispatched_problems') for x in entries):
+        def matches(x):
+            return (x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause']
+                    and x.get('problems')==proof.get('problems') and x.get('dispatched_problems')==proof.get('dispatched_problems'))
+        original=next((x for x in entries if x["run"]==proof["run"]),None)
+        if not original or (not matches(original) and not (
+                integrated and original.get("cause")==proof["cause"] and original.get("problems")==proof["problems"]
+                and set(proof["dispatched_problems"])<=set(original.get("dispatched_problems",[]))
+                and recorded_integration_chain(record,original["head"],head)
+                and any(x.get("from_head")==original["head"] and matches(x)
+                        for x in original.get("integrated_authorizations",[])))):
             raise b.DispatchRefused('Missing verified interruption receipt',halt=True)
         if sum(x['cause']==proof['cause'] for x in entries)>3:
             raise b.DispatchRefused('Three recoveries of same worker failure exhausted',halt=True)
@@ -980,7 +1010,7 @@ def process_reliability(self,spec,record,snapshot,main):
         dispatched=sorted({finding_fingerprint(f) for f in current})
         receipt={'run':entry['id'],'head':head,'cause':'provider usage limit','problems':problems,
                  'dispatched_problems':dispatched,'time':b.now()}
-        if not bounded_recovery(record,receipt):
+        if not bounded_recovery(record,receipt,integrated=integrated_rollover):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
         prompt,rebuild_target=recovery_prompt(record,entry,number,compact_prompt(current,number),main if integrated_rollover else None)
         proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr),checkpoint=checkpoint_identity(check))
@@ -1019,7 +1049,7 @@ def process_reliability(self,spec,record,snapshot,main):
         prompt=compact_prompt(findings,number)
         receipt['problems']=problems
         receipt['dispatched_problems']=sorted({finding_fingerprint(f) for f in findings})
-        if not bounded_recovery(record,receipt):
+        if not bounded_recovery(record,receipt,integrated=integrated_rollover):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
         old=record.pop('halted',None)
         record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':receipt['run'],'disposition':'Verified failed worker produced no commit; same approved assignment, safe bounded recovery','cause':receipt['cause']})
