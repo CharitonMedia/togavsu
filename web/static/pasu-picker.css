@@ -14,6 +14,11 @@
   border: 1px solid currentColor; border-radius: .5rem; background: canvas;
   display: grid; gap: .4rem; box-shadow: 0 .35rem 1rem rgb(0 0 0 / .25);
 }
+/* An author display rule overrides the browser's default [hidden] style, so
+   the closed popup and the empty provider rail must be hidden explicitly —
+   otherwise the popup shows on load and the rail leaks into the tab order. */
+.pasu-picker-popup[hidden],
+.pasu-picker-rail[hidden] { display: none; }
 .pasu-picker-filter-label { display: grid; gap: .2rem; font-size: .9em; }
 .pasu-picker-filter { max-inline-size: 100%; min-width: 0; }
 .pasu-picker-rail { display: flex; flex-wrap: wrap; gap: .3rem; }

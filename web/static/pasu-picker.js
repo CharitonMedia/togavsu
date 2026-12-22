@@ -289,8 +289,14 @@ window.PasuPicker = (function () {
         break;
       }
       case "Escape": e.preventDefault(); close(true); break;
-      case "Tab": close(false); break;
       }
+    });
+    // Tab moves through the popup's own controls (filter, provider chips,
+    // retry); closing on Tab in the filter would strand keyboard users before
+    // the provider buttons. The popup closes when focus leaves it entirely —
+    // the keyboard equivalent of the click-outside handler below.
+    wrap.addEventListener("focusout", function (e) {
+      if (open && !wrap.contains(e.relatedTarget)) close(false);
     });
     document.addEventListener("keydown", function (e) {
       if (open && e.key === "Escape") { e.preventDefault(); close(true); }
