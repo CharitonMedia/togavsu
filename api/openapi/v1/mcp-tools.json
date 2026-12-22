@@ -24947,7 +24947,8 @@
         "pasu-chat"
       ],
       "scopes": [
-        "pasu_chat:write"
+        "pasu_chat:write",
+        "files:write"
       ],
       "roles": [
         "admin",
@@ -24982,7 +24983,8 @@
         "pasu-chat"
       ],
       "scopes": [
-        "pasu_chat:write"
+        "pasu_chat:write",
+        "pasu_tasks:read"
       ],
       "roles": [
         "admin",
