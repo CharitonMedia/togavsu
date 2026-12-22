@@ -1,0 +1,39 @@
+/* Pasu native chat panel (PASU-06). Desktop shows the conversation list
+   beside the thread; phones stack them. Focus visibility comes from the
+   shared .area-pasu rule in pasu.css. */
+.pasu-chat { display: grid; gap: .75rem; }
+.pasu-chat-notice { margin: 0; overflow-wrap: anywhere; }
+.pasu-chat-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+.pasu-chat-pane { min-width: 0; display: grid; gap: .5rem; align-content: start; }
+.pasu-chat-toolbar { display: flex; gap: .5rem; flex-wrap: wrap; }
+.pasu-chat-toolbar button { min-block-size: 2.75rem; }
+.pasu-chat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.pasu-chat-list button {
+  inline-size: 100%; min-block-size: 2.75rem; text-align: start; padding-inline: .6rem;
+  border: 1px solid currentColor; border-radius: .5rem; background: transparent; color: inherit;
+  cursor: pointer; overflow-wrap: anywhere;
+}
+.pasu-chat-list button[aria-current="true"] { font-weight: 700; outline: 2px solid currentColor; outline-offset: -2px; }
+.pasu-chat-thread h3 { margin-block: 0; }
+.pasu-chat-messages { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.pasu-chat-message { border: 1px solid currentColor; border-radius: .5rem; padding: .5rem .65rem; overflow-wrap: anywhere; }
+.pasu-chat-message header { display: flex; gap: .5rem; flex-wrap: wrap; font-size: .9em; align-items: baseline; }
+.pasu-chat-message p { margin: .35rem 0 0; white-space: pre-wrap; }
+.pasu-chat-message .pasu-chat-route, .pasu-chat-message .pasu-chat-state { font-size: .85em; }
+.pasu-chat-message-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.pasu-chat-message-actions button { min-block-size: 2.75rem; }
+.pasu-chat-composer { display: grid; gap: .5rem; margin-block-start: .6rem; }
+.pasu-chat-composer label { display: grid; gap: .2rem; }
+.pasu-chat-composer textarea { inline-size: 100%; max-inline-size: 100%; min-width: 0; }
+.pasu-chat-picker-row { display: flex; gap: .65rem; flex-wrap: wrap; align-items: end; }
+.pasu-chat-picker-row label { display: grid; gap: .2rem; }
+.pasu-chat-picker-row :is(select, button[type="submit"]) { min-block-size: 2.75rem; }
+.pasu-chat-blocked { margin: 0; overflow-wrap: anywhere; }
+.pasu-chat-share, .pasu-chat-filing { inline-size: 100%; }
+.pasu-chat-shares, .pasu-chat-tasklinks { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; inline-size: 100%; }
+.pasu-chat-shares li, .pasu-chat-tasklinks li { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
+.pasu-chat-shares button { min-block-size: 2.75rem; }
+.pasu-chat-tasklink summary { min-block-size: 2.75rem; align-content: center; cursor: pointer; }
+@media (max-width: 55rem) {
+  .pasu-chat-columns { grid-template-columns: minmax(0, 1fr); }
+}

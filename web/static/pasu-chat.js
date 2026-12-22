@@ -1,0 +1,615 @@
+// Pasu native chat panel (PASU-06). The template renders the shell; this
+// controller drives the /api/v1/pasu/chat endpoints. The Model·Effort picker
+// is the reusable component in pasu-picker.js; the effort selector is a
+// separate independent control next to it.
+//
+// Behaviour notes:
+// - Drafts save automatically (debounced, on blur, and before switching) with
+//   the conversation's optimistic version; a blocked selection blocks Send but
+//   never discards the draft text.
+// - Pending replies are refreshed by polling the conversation detail while a
+//   reply is pending. This is message-state refresh only: the model list is
+//   fetched when the picker opens, never polled, and sending never health
+//   checks a provider.
+// - A send that the catalog refuses (409) keeps the draft and requires a fresh
+//   pick before the next send; there is no fallback model.
+(function () {
+  "use strict";
+  var root = document.querySelector("[data-pasu-chat]");
+  if (!root) return;
+  var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
+  var base = "/api/v1/pasu/chat";
+  var staffRoles = ["admin", "attorney", "staff"];
+
+  var noticeEl = root.querySelector("[data-chat-notice]");
+  var listEl = root.querySelector("[data-chat-list]");
+  var listEmptyEl = root.querySelector("[data-chat-list-empty]");
+  var threadEl = root.querySelector("[data-chat-thread]");
+  var threadTitleEl = root.querySelector("[data-chat-thread-title]");
+  var threadMetaEl = root.querySelector("[data-chat-thread-meta]");
+  var messagesEl = root.querySelector("[data-chat-messages]");
+  var threadEmptyEl = root.querySelector("[data-chat-thread-empty]");
+  var composerEl = root.querySelector("[data-chat-composer]");
+  var blockedEl = root.querySelector("[data-chat-blocked]");
+  var textEl = root.querySelector("[data-chat-text]");
+  var pickerMount = root.querySelector("[data-chat-picker]");
+  var effortEl = root.querySelector("[data-chat-effort]");
+  var sendBtn = root.querySelector("[data-chat-send]");
+  var shareForm = root.querySelector("[data-chat-share]");
+  var sharedEl = root.querySelector("[data-chat-shared]");
+  var shareUserEl = root.querySelector("[data-chat-share-user]");
+  var sharesListEl = root.querySelector("[data-chat-shares]");
+  var filingForm = root.querySelector("[data-chat-filing]");
+  var filingDestEl = root.querySelector("[data-chat-filing-destination]");
+  var filingMatterOpt = root.querySelector("[data-chat-filing-matter]");
+  var filingStateEl = root.querySelector("[data-chat-filing-state]");
+  var taskLinkEl = root.querySelector("[data-chat-tasklink]");
+  var taskLinkForm = root.querySelector("[data-chat-tasklink-form]");
+  var taskLinksEl = root.querySelector("[data-chat-tasklinks]");
+
+  var me = null;
+  var current = null;
+  var isOwner = false;
+  var pollTimer = null;
+  var draftTimer = null;
+  var draftDirty = false;
+  var blocked = false;
+  var needsPick = false;
+  var usersCache = null;
+  var picker = null;
+
+  async function api(method, path, body) {
+    var options = {method: method, credentials: "same-origin", headers: {Accept: "application/json"}};
+    if (body !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.headers["X-CSRF-Token"] = csrf;
+      options.body = JSON.stringify(body);
+    }
+    var res = await fetch(base + path, options);
+    var out = await res.json().catch(function () { return null; });
+    if (!res.ok) {
+      var err = new Error((out && (out.message || (out.error && out.error.message))) || "The request could not be completed.");
+      err.status = res.status;
+      throw err;
+    }
+    return out;
+  }
+
+  function notice(message) {
+    noticeEl.textContent = message;
+    noticeEl.hidden = !message;
+  }
+
+  function fmtTime(value) {
+    var d = new Date(value);
+    return Number.isFinite(d.getTime()) ? d.toLocaleString() : value;
+  }
+
+  function selection() {
+    var v = picker.getValue();
+    if (!v) return null;
+    return {connection_id: v.connection_id, connection_revision: v.connection_revision, model: v.model, effort: effortEl.value};
+  }
+
+  function updateSendState() {
+    var v = picker.getValue();
+    sendBtn.disabled = blocked || needsPick || !v;
+  }
+
+  function showBlocked(message) {
+    blocked = !!message;
+    blockedEl.textContent = message || "";
+    blockedEl.hidden = !message;
+    updateSendState();
+  }
+
+  function loadModels() {
+    var q = current && current.matter_id ? "?matter_id=" + encodeURIComponent(current.matter_id) : "";
+    return api("GET", "/models" + q).then(function (out) { return out.models || []; });
+  }
+
+  function rebuildEfforts(option) {
+    var keep = effortEl.value;
+    effortEl.replaceChildren();
+    var auto = document.createElement("option");
+    auto.value = "";
+    auto.textContent = "Auto";
+    effortEl.appendChild(auto);
+    ((option && option.efforts) || []).forEach(function (e) {
+      var el = document.createElement("option");
+      el.value = e;
+      el.textContent = e;
+      effortEl.appendChild(el);
+    });
+    // Effort is independent, but an effort the new model does not advertise
+    // cannot stay selected; Auto always remains available.
+    effortEl.value = Array.prototype.some.call(effortEl.options, function (o) { return o.value === keep; }) ? keep : "";
+  }
+
+  // ---------------------------------------------------------------- messages
+
+  function messageNode(m) {
+    var li = document.createElement("li");
+    li.className = "pasu-chat-message";
+    li.dataset.messageId = m.id;
+    var head = document.createElement("header");
+    var who = document.createElement("strong");
+    who.textContent = m.role === "user" ? "You" : "Assistant";
+    var when = document.createElement("time");
+    when.dateTime = m.created_at;
+    when.textContent = fmtTime(m.created_at);
+    head.appendChild(who);
+    head.appendChild(when);
+    if (m.retry_of) {
+      var retryNote = document.createElement("span");
+      retryNote.className = "muted";
+      retryNote.textContent = "retry of " + m.retry_of;
+      head.appendChild(retryNote);
+    }
+    li.appendChild(head);
+    var note = document.createElement("p");
+    note.className = "pasu-chat-state muted";
+    if (m.state === "pending") note.textContent = "Waiting for the model's reply…";
+    else if (m.state === "failed") note.textContent = "The reply failed.";
+    else if (m.state === "cancelled") note.textContent = "The reply was cancelled.";
+    else note.hidden = true;
+    li.appendChild(note);
+    if (m.body) {
+      var body = document.createElement("p");
+      body.textContent = m.body;
+      li.appendChild(body);
+    }
+    if (m.connection_id) {
+      var route = document.createElement("p");
+      route.className = "pasu-chat-route muted";
+      var parts = ["route: " + m.connection_id + " · " + (m.model || "")];
+      if (m.effort) parts.push("effort " + m.effort);
+      if (m.provider) parts.push("provider " + m.provider);
+      if (m.marker) parts.push("marker " + m.marker);
+      route.textContent = parts.join(" · ");
+      li.appendChild(route);
+    }
+    (m.attachments || []).forEach(function (ref) {
+      var att = document.createElement("p");
+      att.className = "muted";
+      att.textContent = "attachment: file " + ref.file_id + " version " + ref.version_id;
+      li.appendChild(att);
+    });
+    if (isOwner && (m.state === "pending" || m.state === "failed" || m.state === "cancelled")) {
+      var actions = document.createElement("p");
+      actions.className = "pasu-chat-message-actions";
+      if (m.state === "pending") {
+        var cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.textContent = "Cancel reply";
+        cancel.addEventListener("click", async function () {
+          cancel.disabled = true;
+          try {
+            await api("POST", "/messages/" + encodeURIComponent(m.id) + "/cancel");
+            notice("Reply cancelled.");
+            await refreshThread();
+          } catch (e) {
+            notice(e.message);
+            cancel.disabled = false;
+          }
+        });
+        actions.appendChild(cancel);
+      }
+      if (m.state === "failed" || m.state === "cancelled") {
+        var retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Retry with the recorded model";
+        retry.addEventListener("click", async function () {
+          retry.disabled = true;
+          try {
+            await api("POST", "/messages/" + encodeURIComponent(m.id) + "/retry");
+            notice("Retry started with the recorded selection.");
+            await refreshThread();
+          } catch (e) {
+            notice(e.message);
+            retry.disabled = false;
+          }
+        });
+        actions.appendChild(retry);
+      }
+      li.appendChild(actions);
+    }
+    return li;
+  }
+
+  function pendingIds(view) {
+    return (view.messages || []).filter(function (m) { return m.state === "pending"; }).map(function (m) { return m.id; });
+  }
+
+  function renderThread() {
+    var view = current;
+    messagesEl.replaceChildren();
+    (view.messages || []).forEach(function (m) { messagesEl.appendChild(messageNode(m)); });
+    threadEmptyEl.hidden = (view.messages || []).length > 0;
+    threadTitleEl.textContent = view.owner_id === (me && me.id) ? "Conversation" : "Shared conversation";
+    var meta = [];
+    meta.push(view.visibility === "shared" ? "Shared" : "Private");
+    if (view.matter_id) meta.push("matter conversation");
+    meta.push("updated " + fmtTime(view.updated_at));
+    threadMetaEl.textContent = meta.join(" · ");
+    filingStateEl.textContent = view.filing ? "Last filed " + fmtTime(view.filing.created_at) + " to " + (view.filing.destination === "matter" ? "the matter folder" : "the office library") + "." : "";
+    filingMatterOpt.hidden = !view.matter_id;
+    if (!view.matter_id) filingDestEl.value = "office";
+    renderShares();
+    renderTaskLinks();
+    schedulePoll();
+  }
+
+  function renderShares() {
+    sharesListEl.replaceChildren();
+    if (!isOwner) return;
+    (current.shares || []).forEach(function (s) {
+      var li = document.createElement("li");
+      var name = document.createElement("span");
+      name.textContent = (usersCache && usersCache[s.user_id] ? usersCache[s.user_id].name : s.user_id);
+      var revoke = document.createElement("button");
+      revoke.type = "button";
+      revoke.textContent = "Revoke access";
+      revoke.setAttribute("aria-label", "Revoke access from " + name.textContent);
+      revoke.addEventListener("click", async function () {
+        revoke.disabled = true;
+        try {
+          await api("DELETE", "/shares/" + encodeURIComponent(s.id));
+          notice("Access revoked.");
+          await refreshThread();
+        } catch (e) {
+          notice(e.message);
+          revoke.disabled = false;
+        }
+      });
+      li.appendChild(name);
+      li.appendChild(revoke);
+      sharesListEl.appendChild(li);
+    });
+  }
+
+  function renderTaskLinks() {
+    taskLinksEl.replaceChildren();
+    (current.task_links || []).forEach(function (id) {
+      var li = document.createElement("li");
+      var link = document.createElement("a");
+      link.href = "/pasu?view=my&focus_task=" + encodeURIComponent(id);
+      link.textContent = "Board task " + id;
+      li.appendChild(link);
+      taskLinksEl.appendChild(li);
+    });
+  }
+
+  // ---------------------------------------------------------------- polling
+
+  function schedulePoll() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (!current || !pendingIds(current).length) return;
+    pollTimer = setInterval(async function () {
+      if (document.hidden) return;
+      try {
+        var view = await api("GET", "/conversations/" + encodeURIComponent(current.id));
+        current = view;
+        isOwner = view.owner_id === (me && me.id) && !!view.draft;
+        renderThread();
+      } catch (e) {
+        // A transient poll failure must not spam: stop and let the user retry.
+        clearInterval(pollTimer);
+        pollTimer = null;
+        notice("Reply updates stopped: " + e.message);
+      }
+    }, 2500);
+  }
+
+  async function refreshThread() {
+    if (!current) return;
+    current = await api("GET", "/conversations/" + encodeURIComponent(current.id));
+    isOwner = viewIsOwner(current);
+    renderThread();
+  }
+
+  function viewIsOwner(view) {
+    return view.owner_id === (me && me.id) && !!view.draft;
+  }
+
+  // ---------------------------------------------------------------- drafts
+
+  function markDraftDirty() {
+    draftDirty = true;
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = setTimeout(function () { saveDraft(); }, 1200);
+  }
+
+  async function saveDraft() {
+    if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+    if (!isOwner || !current || !draftDirty) return;
+    draftDirty = false;
+    var sel = picker.getValue();
+    var body = {
+      version: current.version,
+      draft_text: textEl.value,
+      draft_connection_id: sel ? sel.connection_id : null,
+      draft_model: sel ? sel.model : null,
+      draft_effort: sel && effortEl.value ? effortEl.value : null
+    };
+    try {
+      current = await api("PATCH", "/conversations/" + encodeURIComponent(current.id), body);
+    } catch (e) {
+      // A version conflict means the conversation moved on: take the new
+      // version and save the same draft once more.
+      try {
+        current = await api("GET", "/conversations/" + encodeURIComponent(current.id));
+        body.version = current.version;
+        current = await api("PATCH", "/conversations/" + encodeURIComponent(current.id), body);
+      } catch (e2) {
+        draftDirty = true;
+        notice("Draft could not be saved: " + e2.message);
+      }
+    }
+  }
+
+  async function flushDraft() {
+    await saveDraft();
+  }
+
+  // ---------------------------------------------------------------- thread
+
+  async function openConversation(id) {
+    await flushDraft();
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    try {
+      var view = await api("GET", "/conversations/" + encodeURIComponent(id));
+      current = view;
+      isOwner = viewIsOwner(view);
+      needsPick = false;
+      showBlocked("");
+      textEl.value = view.draft ? view.draft.text : "";
+      picker.reset();
+      rebuildEfforts(null);
+      effortEl.value = "";
+      threadEl.hidden = false;
+      composerEl.hidden = !isOwner;
+      shareForm.hidden = !isOwner;
+      filingForm.hidden = !isOwner;
+      taskLinkEl.hidden = !isOwner;
+      sharedEl.checked = view.visibility === "shared";
+      renderThread();
+      if (isOwner) {
+        loadShareUsers();
+        var draft = view.draft || {};
+        if (draft.connection_id && draft.model) {
+          // Resolve the saved draft selection against the current approved
+          // catalog once, so Send can carry the exact revision. The server has
+          // already flagged a blocked choice; this only fills the label.
+          try {
+            var models = await loadModels();
+            var match = models.find(function (m) { return m.connection_id === draft.connection_id && m.model === draft.model; });
+            if (match) {
+              picker.setValue(match);
+              rebuildEfforts(match);
+              if (draft.effort) effortEl.value = draft.effort;
+            }
+          } catch (e) { /* the server-computed blocked flag still governs */ }
+          if (draft.blocked) {
+            showBlocked("The saved model choice is no longer approved. Choose a current model to send; your draft text is kept.");
+          } else if (!picker.getValue()) {
+            showBlocked("The saved model choice is no longer in the approved catalog. Choose a model to send; your draft text is kept.");
+          }
+        }
+      }
+      updateSendState();
+      Array.prototype.forEach.call(listEl.querySelectorAll("button"), function (b) {
+        if (b.dataset.conversationId === id) b.setAttribute("aria-current", "true");
+        else b.removeAttribute("aria-current");
+      });
+      notice("");
+    } catch (e) {
+      notice(e.message);
+    }
+  }
+
+  // ---------------------------------------------------------------- list
+
+  async function loadList(keepSelection) {
+    try {
+      var out = await api("GET", "/conversations");
+      var rows = out.conversations || [];
+      listEl.replaceChildren();
+      listEmptyEl.hidden = rows.length > 0;
+      rows.forEach(function (c) {
+        var li = document.createElement("li");
+        var b = document.createElement("button");
+        b.type = "button";
+        b.dataset.conversationId = c.id;
+        if (keepSelection && current && c.id === current.id) b.setAttribute("aria-current", "true");
+        var parts = [c.owner_id === (me && me.id) ? "My conversation" : "Shared conversation"];
+        parts.push(c.matter_id ? "matter" : "office");
+        parts.push(c.visibility);
+        if (c.draft && c.draft.text) parts.push("draft saved");
+        parts.push("updated " + fmtTime(c.updated_at));
+        b.textContent = parts.join(" · ");
+        b.addEventListener("click", function () { openConversation(c.id); });
+        li.appendChild(b);
+        listEl.appendChild(li);
+      });
+    } catch (e) {
+      notice(e.message);
+    }
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  root.querySelector("[data-chat-new]").addEventListener("click", async function () {
+    var button = this;
+    button.disabled = true;
+    try {
+      await flushDraft();
+      var view = await api("POST", "/conversations", {});
+      await loadList(false);
+      await openConversation(view.id);
+    } catch (e) {
+      notice(e.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  root.querySelector("[data-chat-refresh]").addEventListener("click", function () { loadList(true); });
+
+  textEl.addEventListener("input", markDraftDirty);
+  textEl.addEventListener("blur", function () { saveDraft(); });
+  effortEl.addEventListener("change", function () {
+    if (needsPick) { needsPick = false; updateSendState(); }
+    markDraftDirty();
+  });
+
+  composerEl.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var sel = selection();
+    if (!sel) { notice("Choose an approved model before sending."); return; }
+    sendBtn.disabled = true;
+    try {
+      var body = {
+        text: textEl.value,
+        connection_id: sel.connection_id,
+        connection_revision: sel.connection_revision,
+        model: sel.model,
+        effort: sel.effort
+      };
+      await api("POST", "/conversations/" + encodeURIComponent(current.id) + "/messages", body);
+      textEl.value = "";
+      draftDirty = false;
+      needsPick = false;
+      showBlocked("");
+      // The send carries the text, so the stored draft no longer needs it.
+      try {
+        current = await api("PATCH", "/conversations/" + encodeURIComponent(current.id), {version: current.version, draft_text: ""});
+      } catch (e) { /* the draft clearing is best-effort; the message is sent */ }
+      notice("");
+      await refreshThread();
+      loadList(true);
+    } catch (e) {
+      // A refused selection keeps the draft exactly as typed; the user picks
+      // a current model (or effort) before the next send. No fallback happens.
+      notice(e.message);
+      if (e.status === 409) needsPick = true;
+      updateSendState();
+    } finally {
+      updateSendState();
+    }
+  });
+
+  sharedEl.addEventListener("change", async function () {
+    var visibility = sharedEl.checked ? "shared" : "private";
+    try {
+      current = await api("PATCH", "/conversations/" + encodeURIComponent(current.id), {version: current.version, visibility: visibility});
+      notice(visibility === "private" ? "Conversation is private again; every share was revoked." : "Conversation is shared. Add colleagues below.");
+      renderThread();
+      loadList(true);
+    } catch (e) {
+      sharedEl.checked = !sharedEl.checked;
+      notice(e.message);
+    }
+  });
+
+  shareForm.addEventListener("submit", function (e) { e.preventDefault(); });
+  root.querySelector("[data-chat-share-add]").addEventListener("click", async function () {
+    var userId = shareUserEl.value;
+    if (!userId) { notice("Choose a colleague to share with."); return; }
+    try {
+      await api("POST", "/conversations/" + encodeURIComponent(current.id) + "/shares", {user_id: userId});
+      shareUserEl.value = "";
+      notice("Conversation shared.");
+      await refreshThread();
+    } catch (e) {
+      notice(e.message);
+    }
+  });
+
+  filingForm.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var body = {destination: filingDestEl.value};
+    if (body.destination === "matter") body.matter_id = current.matter_id;
+    try {
+      var out = await api("POST", "/conversations/" + encodeURIComponent(current.id) + "/filing", body);
+      filingStateEl.textContent = out.created
+        ? "Transcript filed " + fmtTime(out.filing.created_at) + "."
+        : "Transcript is unchanged; the existing filing already holds it.";
+      await refreshThread();
+    } catch (e2) {
+      notice(e2.message);
+    }
+  });
+
+  taskLinkForm.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var input = taskLinkForm.elements.task_id;
+    try {
+      await api("POST", "/conversations/" + encodeURIComponent(current.id) + "/task-links", {task_id: input.value.trim()});
+      input.value = "";
+      notice("Task linked.");
+      await refreshThread();
+    } catch (e2) {
+      notice(e2.message);
+    }
+  });
+
+  async function loadShareUsers() {
+    if (usersCache || !isOwner) return;
+    try {
+      var res = await fetch("/api/v1/users", {credentials: "same-origin", headers: {Accept: "application/json"}});
+      var out = await res.json();
+      if (!res.ok) throw new Error((out && out.message) || "Colleagues could not be loaded.");
+      var cache = {};
+      (out.data || []).forEach(function (u) {
+        if (!u.active) return;
+        if (!u.roles.some(function (r) { return staffRoles.indexOf(r) !== -1; })) return;
+        cache[u.id] = u;
+      });
+      usersCache = cache;
+      shareUserEl.replaceChildren();
+      var placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "Choose a colleague";
+      shareUserEl.appendChild(placeholder);
+      Object.keys(cache).forEach(function (id) {
+        if (id === current.owner_id) return;
+        var el = document.createElement("option");
+        el.value = id;
+        el.textContent = cache[id].name;
+        shareUserEl.appendChild(el);
+      });
+      renderShares();
+    } catch (e) {
+      notice(e.message);
+    }
+  }
+
+  // ---------------------------------------------------------------- start
+
+  picker = window.PasuPicker;
+  if (!picker) { notice("The model picker could not be loaded."); return; }
+  picker = picker.create({
+    mount: pickerMount,
+    label: "Model",
+    load: loadModels,
+    onChange: function () {
+      needsPick = false;
+      showBlocked("");
+      var v = picker.getValue();
+      rebuildEfforts(v);
+      markDraftDirty();
+      updateSendState();
+    }
+  });
+
+  (async function init() {
+    try {
+      var res = await fetch("/api/v1/me", {credentials: "same-origin", headers: {Accept: "application/json"}});
+      me = await res.json();
+    } catch (e) {
+      me = null;
+    }
+    loadList(false);
+  })();
+})();
