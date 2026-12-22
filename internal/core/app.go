@@ -8,6 +8,7 @@ package core
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -40,6 +41,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
+	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -51,6 +54,8 @@ var Version = "dev"
 
 // Config is what bootstrap supplies. Nothing here is a tunable; tunables are settings.
 type Config struct {
+	// PasuTLSRoots is for trusted in-process wiring (nil uses system trust).
+	PasuTLSRoots *x509.CertPool
 	// SetupLog receives setup credentials and refusals. Nil uses the core log.
 	SetupLog      io.Writer
 	LawPayGateway func(string, string) adapters.LawPay
@@ -125,7 +130,11 @@ type App struct {
 	Trust    *trust.Service
 	Billing  *billing.Service
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
-	Calendar *calendar.Service
+	Calendar          *calendar.Service
+	PasuTasks         *pasutasks.Service
+	pasuModelCatalog  inference.Catalog
+	pasuTLSRoots      *x509.CertPool
+	pasuCatalogChecks sync.Map
 	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
 	CalSync   *calsync.Engine
 	Files     *files.Service
@@ -428,7 +437,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
-		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
+		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
 	if err := app.startSetupCode(ctx, cfg.SetupLog); err != nil {
@@ -497,6 +506,12 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.Calendar, app.Files, app.Editor, app.DocTender = docs.Calendar, docs.Files, docs.Editor, docs.DocTender
+	app.openPasuTasks()
+	app.Trust.PasuNoticesVisible = app.pasuNoticesVisible
+	app.Trust.NoticeMatterViews = app.noticeMatterViews
+	app.Trust.NoticeRecipientRoles = app.noticeRecipientRoles
+	fin.trustPages.ReadAllIdem = app.pasuNotificationReadAllIdem
+	app.Trust.PasuNoticeDeletionRecord = pasuNoticeDeletionRecord
 	ph.SetSource(app.DocTender.ContactSource())
 	app.CalSync = docs.CalSync
 	docs.calSyncH.Idem = app.calSyncIdem
@@ -541,6 +556,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.UI = ui
+	if err := wirePasuPage(ui); err != nil {
+		return fail(err)
+	}
 	if err := ext.openModules(app, cfg, ui, now); err != nil {
 		return fail(err)
 	}

@@ -28,10 +28,13 @@ var trustTabs = []struct{ Path, Label string }{
 }
 
 var funcs = template.FuncMap{
-	"tabs":      func() []struct{ Path, Label string } { return trustTabs },
-	"on":        func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
-	"money":     func(c int64) string { return domain.Cents(c).String() },
-	"date":      dateIn,
+	"tabs":  func() []struct{ Path, Label string } { return trustTabs },
+	"on":    func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
+	"money": func(c int64) string { return domain.Cents(c).String() },
+	"date":  dateIn,
+	"dateTime": func(t time.Time, loc *time.Location) string {
+		return t.In(zoneOr(loc)).Format("2006-01-02 15:04:05 MST")
+	},
 	"methods":   func() []string { return []string{"check", "ach", "card", "cash", "internal_transfer", "other"} },
 	"label":     func(m map[string]string, k any) string { return m[fmt.Sprint(k)] },
 	"flagLabel": func(m map[string]string, id domain.ID) string { return m["flag:"+string(id)] },
@@ -91,6 +94,12 @@ type view struct {
 	Repls                      []Replenishment
 	Recons                     []Reconciliation
 	Notes                      []Notification
+	PasuNoticeHistory          *Notification
+	PasuHistoricalSource       string
+	PasuHistoryEvents          []pasuHistoryEvent
+	PasuCurrentLink            string
+	CanInspectPasuHistory      bool
+	OlderPasuNotices           string
 	Fee                        FlatFee
 	Evergreen                  string
 	MatterBalance              int64
@@ -138,6 +147,8 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /trust/matters/{matter_id}/evergreen", h.evergreenPost)
 	mux.HandleFunc("POST /trust/matters/{matter_id}/flat-fee", h.flatFeePost)
 	mux.HandleFunc("GET /trust/notifications", h.notesPage)
+	mux.HandleFunc("GET /pasu/notices", h.pasuNotesArchivePage)
+	mux.HandleFunc("GET /pasu/notices/{notification_id}", h.pasuNoticeHistoryPage)
 	mux.HandleFunc("POST /trust/notifications/read-all", h.readAllPost)
 	mux.HandleFunc("POST /trust/notifications/{notification_id}/open", h.openPost)
 }
@@ -615,12 +626,13 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	notes, err := h.Svc.notifications(r.Context(), p, nil)
+	notes, err := h.Svc.ownNotifications(r.Context(), p, notificationSelection{})
 	if err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice"), Zone: h.Svc.zone(r.Context())}
+	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice"),
+		Zone: h.Svc.zone(r.Context()), CanInspectPasuHistory: canInspectPasuHistory(p)}
 	if c, err := r.Cookie(csrfCookie); err == nil {
 		v.CSRF = c.Value
 	}
@@ -654,6 +666,9 @@ func (h *Handler) openPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	to := n.Link
+	if history := n.PasuHistoryPath(); history != "" {
+		to = history
+	}
 	if !strings.HasPrefix(to, "/") || strings.HasPrefix(to, "//") || strings.HasPrefix(to, "/\\") {
 		to = "/trust/notifications"
 	}

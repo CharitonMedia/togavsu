@@ -79,6 +79,8 @@ Open Help & Training > Getting started > Admin next. It walks through every admi
 
 ## Certificates
 
+Setting up optional Pasu models? See [Pasu HTTPS setup for one computer or a small office](PASU-HTTPS.md). The model connection uses its own HTTPS endpoint and does not have to be available to install Togavsu.
+
 Caddy picks the certificate from the address. A dotted public hostname gets a public certificate from Let's Encrypt, with ZeroSSL as the fallback. `localhost`, IP addresses, and names with private endings such as `.local`, `.lan`, `.home`, `.internal`, `.test`, and `.localhost` get Caddy's local certificate, and so does any address when `TOGAVSU_TLS=internal` is set, in `.env` (below) or in the shell that starts Togavsu. Browsers show Not secure on a local certificate until the computer trusts it.
 
 Trust it once on each computer staff use. Copy `deploy/trust/trust-local-certificate.ps1` (Windows) or `deploy/trust/trust-local-certificate.sh` (Mac and Linux) to the staff computer and run it as administrator with the address staff type and the SHA-256 fingerprint from install step 6. On Windows, in PowerShell opened as administrator:

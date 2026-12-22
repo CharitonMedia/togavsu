@@ -71,8 +71,10 @@ func (a *App) routes() {
 	a.systemRoutes(m)
 	a.moduleMailRoutes(m)
 	a.eventRoutes(m)
+	a.pasuTaskRoutes(m)
 	a.fileShareRoutes(m)
 	a.aiProviderRoutes(m)
+	a.pasuInferenceRoutes(m)
 	a.emailChangeRoutes(m)
 	m.HandleFunc("POST /api/v1/custom-field-values:bulk", a.bulkCustomFields)
 	m.HandleFunc("POST /mcp", a.mcp)
@@ -110,7 +112,7 @@ func (a *App) domain(r *http.Request) *http.ServeMux {
 func (a *App) dispatch(w http.ResponseWriter, r *http.Request) { a.domain(r).ServeHTTP(w, r) }
 
 // screenPrefixes are the server-rendered areas; staticPrefixes are their public assets.
-var screenPrefixes = []string{"/practice/", "/billing", "/trust", "/calendar", "/files/", "/matters/", "/doc-tender", "/admin/doc-tender"}
+var screenPrefixes = []string{"/practice/", "/billing", "/trust", "/pasu/notices", "/calendar", "/files/", "/matters/", "/doc-tender", "/admin/doc-tender"}
 var staticPrefixes = []string{"/practice/static/", "/calendar/static/", "/files/static/", "/editor/", "/editor-host/"}
 
 func isScreen(path string) bool {
@@ -1006,14 +1008,19 @@ func (a *App) meJSON(w http.ResponseWriter, r *http.Request) {
 // admin authorizes settings and the audit log in the service layer of this package:
 // only an admin principal, by session or by a token that carries the route's scope.
 func (a *App) admin(r *http.Request) (domain.Principal, error) {
+	c, err := a.adminCaller(r)
+	return c.Principal, err
+}
+
+func (a *App) adminCaller(r *http.Request) (identity.Caller, error) {
 	c, err := a.caller(r)
 	if err != nil {
-		return domain.Principal{}, err
+		return identity.Caller{}, err
 	}
 	if !c.Principal.HasRole(domain.RoleAdmin) {
-		return domain.Principal{}, domain.Forbidden("admin role is required")
+		return identity.Caller{}, domain.Forbidden("admin role is required")
 	}
-	return c.Principal, nil
+	return c, nil
 }
 
 func settingJSON(e settings.Entry) map[string]any {
@@ -1193,11 +1200,13 @@ func settingErr(err error) error {
 // practice read scope: attorney-only values are redacted, exactly as matter history
 // does.
 func (a *App) auditJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.admin(r)
+	c, err := a.adminCaller(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
+	p := c.Principal
+	p.Scopes = c.Scopes
 	entity, id := r.URL.Query().Get("entity_type"), r.URL.Query().Get("entity_id")
 	var rows []domain.AuditEntry
 	if entity != "" && id != "" {

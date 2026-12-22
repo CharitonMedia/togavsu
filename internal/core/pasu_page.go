@@ -1,0 +1,831 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
+	"github.com/CharitonMedia/togavsu/internal/pasutasks"
+	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/web"
+)
+
+const (
+	pasuPath      = "/pasu"
+	pasuLayoutID  = "pasu"
+	pasuMy        = "my"
+	pasuFirm      = "firm"
+	pasuInbox     = "inbox"
+	pasuBots      = "bots"
+	pasuChat      = "chat"
+	pasuMyPanel   = "my-board"
+	pasuFirmPanel = "firm-board"
+)
+
+var pasuPageTemplate = template.Must(template.ParseFS(web.Pasu, "templates/pasu/page.html"))
+
+func pasuPageDefinition() pagelayout.Page {
+	return pagelayout.Page{
+		ID: pasuLayoutID, Title: "Pasu",
+		Roles:         []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff},
+		ValidatePanel: validatePasuPreferences,
+		Tabs: []pagelayout.Tab{
+			{ID: pasuMy, Title: "My Board"}, {ID: pasuFirm, Title: "Firm Board"},
+			{ID: pasuInbox, Title: "Inbox"}, {ID: pasuBots, Title: "Bots"}, {ID: pasuChat, Title: "Chat"},
+		},
+		Panels: []pagelayout.Panel{
+			{ID: pasuMyPanel, Title: "My tasks", Tab: pasuMy},
+			{ID: "my-guide", Title: "Board guide", Tab: pasuMy, Side: true},
+			{ID: pasuFirmPanel, Title: "Firm tasks", Tab: pasuFirm},
+			{ID: "firm-guide", Title: "Board guide", Tab: pasuFirm, Side: true},
+			{ID: "inbox-items", Title: "Task handoffs", Tab: pasuInbox},
+			{ID: "inbox-guide", Title: "Inbox guide", Tab: pasuInbox, Side: true},
+			{ID: "bot-activity", Title: "Bot activity", Tab: pasuBots},
+			{ID: "chat", Title: "Chat", Tab: pasuChat},
+		},
+	}
+}
+
+func pasuTabEnabled(sw pasu.Surfaces, tab string) bool {
+	switch tab {
+	case pasuMy, pasuFirm, pasuInbox:
+		return sw.Boards
+	case pasuBots:
+		return sw.Bots
+	case pasuChat:
+		return sw.Chat
+	}
+	return false
+}
+
+func wirePasuPage(ui *UI) error {
+	def := pasuPageDefinition()
+	if err := ui.Dashboard.RegisterPage(def); err != nil {
+		return err
+	}
+	ui.dash.HandleFunc("GET "+pasuPath, ui.pasuPage)
+	ui.dash.HandleFunc("POST "+pasuPath+"/actions/{action}", ui.pasuPageAction)
+	ui.App.PasuTasks.Notify = ui.pasuNotice
+	return nil
+}
+
+func (u *UI) pasuNotice(ctx context.Context, notice pasutasks.Notice) error {
+	a := u.App
+	tx := audit.Tx(ctx, a.Pool)
+	if err := db.LockSettingRead(ctx, tx, string(pasu.KanbanInbox)); err != nil {
+		return err
+	}
+	ctx = db.SettingsReadInTx(ctx, a.Pool, tx)
+	on, err := pasu.Enabled(ctx, a.Settings, pasu.KanbanInbox)
+	if err != nil || !on {
+		return nil // the regular task API does not depend on the board switch
+	}
+	want, err := u.Dashboard.WantsCoreInApp(ctx, notice.Recipient, domain.PasuTaskNoticeKind)
+	if err != nil || !want {
+		return err
+	}
+	id, err := domain.NewID()
+	if err != nil {
+		return err
+	}
+	sel := pasuSelection{Tab: pasuMy, Task: string(notice.TaskID)}
+	title := "A Pasu task was assigned to you"
+	if !notice.ReceiptID.IsZero() {
+		sel.Tab, sel.Task, sel.Receipt = pasuInbox, "", string(notice.ReceiptID)
+		title = "A Pasu task was sent to your inbox"
+	}
+	// Notification is generic and always addressed. The linked page rechecks current
+	// viewer access. The insert joins the canonical mutation, never an email queue.
+	_, err = audit.Conn(ctx, a.Pool).ExecContext(ctx, `INSERT INTO notifications
+		(id,created_at,updated_at,created_by,user_id,kind,title,link,read_at)
+		VALUES ($1,$2,$2,$3,$4,$5,$6,$7,0)`,
+		id, domain.UnixMicroUTC(a.now()), domain.SystemUserID, notice.Recipient, domain.PasuTaskNoticeKind, title, sel.path())
+	if err != nil {
+		return err
+	}
+	return a.Trust.RecordPasuNotificationCreated(ctx, id)
+}
+
+type pasuSelection struct {
+	UseFilters, Live                                          bool
+	Tab                                                       string
+	Member, Matter, Cursor, State, Priority, Lane, Assignment string
+	Task, Receipt                                             string
+}
+
+func readPasuSelection(v url.Values) pasuSelection {
+	return pasuSelection{UseFilters: v.Get("filters") == "1", Live: v.Get("live") == "1", Tab: v.Get("view"), Member: v.Get("member"), Matter: v.Get("matter_id"),
+		Cursor: v.Get("cursor"), State: v.Get("state"), Priority: v.Get("priority"),
+		Lane: v.Get("lane"), Assignment: v.Get("assignment"), Task: v.Get("focus_task"), Receipt: v.Get("focus_receipt")}
+}
+
+func (s pasuSelection) path() string {
+	q := url.Values{}
+	for k, v := range map[string]string{"view": s.Tab, "member": s.Member, "matter_id": s.Matter,
+		"cursor": s.Cursor, "state": s.State, "priority": s.Priority, "lane": s.Lane, "assignment": s.Assignment,
+		"focus_task": s.Task, "focus_receipt": s.Receipt} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	if s.Live && (s.Task != "" || s.Receipt != "") {
+		q.Set("live", "1")
+	}
+	if s.UseFilters {
+		q.Set("filters", "1")
+	}
+	if len(q) == 0 {
+		return pasuPath
+	}
+	return pasuPath + "?" + q.Encode()
+}
+
+func (s pasuSelection) taskScope(p domain.Principal) (pasutasks.TaskQuery, error) {
+	out := pasutasks.TaskQuery{Mine: s.Tab == pasuMy, Cursor: domain.ID(s.Cursor),
+		State: s.State, Priority: s.Priority, Lane: s.Lane, Assignment: s.Assignment}
+	if s.Matter != "" {
+		id, err := domain.ParseID(s.Matter)
+		if err != nil {
+			return out, domain.Invalid("matter_id", "Select a valid matter.")
+		}
+		out.Matter = &id
+	}
+	if s.Member != "" {
+		if !p.HasRole(domain.RoleAdmin) {
+			return out, domain.Forbidden("Only a firm admin can inspect someone else's board.")
+		}
+		id, err := domain.ParseID(s.Member)
+		if err != nil {
+			return out, domain.NotFound("staff member")
+		}
+		out.Assignee, out.Mine = &id, false
+	}
+	return out, nil
+}
+
+type pasuTabLink struct {
+	Title, URL string
+	Active     bool
+}
+type pasuOption struct{ ID, Label string }
+type pasuCard struct {
+	pasutasks.Task
+	MatterName, AssigneeName, ActionKey string
+	AssigneeUnavailable                 bool
+}
+type pasuReceipt struct {
+	pasutasks.InboxItem
+	Card   pasuCard
+	Sender string
+}
+type pasuColumn struct {
+	State, Label string
+	Cards        []pasuCard
+}
+type pasuCell struct {
+	Panel    pagelayout.Placed
+	Controls pagelayout.Controls
+}
+type pasuWorkspace struct {
+	Selection                                              pasuSelection
+	Layout                                                 pagelayout.Arrangement
+	Tabs                                                   []pasuTabLink
+	Staff                                                  []practice.StaffChoice
+	Members                                                []pasuOption
+	Matters, CreateMatters                                 []pasuOption
+	Main, Side                                             []pasuCell
+	Columns                                                []pasuColumn
+	Receipts                                               []pasuReceipt
+	Options                                                []pasuOption
+	CSRF, Back, Next, MemberName, MatterName, CreateKey    string
+	Inspecting, Admin, CanChange, Focused, InboxOnlyMember bool
+}
+
+func (v pasuWorkspace) Cell(p pagelayout.Placed, n int, col []pagelayout.Placed) pasuCell {
+	return pasuCell{Panel: p, Controls: v.Layout.Controls(p, n, col, v.CSRF)}
+}
+
+func (v pasuWorkspace) Hidden() []pagelayout.Placed { return v.Layout.HiddenIn(v.Selection.Tab) }
+
+func pasuBoardOptions() []pasuOption {
+	return []pasuOption{{"open", "Open"}, {"done", "Done"}, {"waived", "Waived"}}
+}
+
+func pasuError(w http.ResponseWriter, r *http.Request, err error) {
+	frame.Write(w, r, frame.Page{Title: "Pasu", Area: "pasu", Status: status(err), Error: message(err),
+		Body: template.HTML(`<p><a href="/pasu">Return to Pasu</a></p>`)})
+}
+
+func (u *UI) pasuPrincipal(w http.ResponseWriter, r *http.Request) (domain.Principal, bool) {
+	p, err := u.principal(r)
+	var api *domain.APIError
+	if errors.As(err, &api) && api.Code == domain.CodeUnauthenticated {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return p, false
+	}
+	if err == nil {
+		err = pasutasks.RequireStaff(p)
+	}
+	if err != nil {
+		pasuError(w, r, err)
+		return p, false
+	}
+	return p, true
+}
+
+func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
+	sel := readPasuSelection(r.URL.Query())
+	if !sel.Live && sel.Member == "" &&
+		(sel.Tab == pasuMy && sel.Task != "" && sel.Receipt == "" ||
+			sel.Tab == pasuInbox && sel.Receipt != "" && sel.Task == "") {
+		original := (pasuSelection{Tab: sel.Tab, Task: sel.Task, Receipt: sel.Receipt}).path()
+		if viewer, err := u.App.principal(r); err == nil {
+			history, err := u.App.Trust.HistoricalPasuLink(r.Context(), viewer, original)
+			if err != nil {
+				pasuError(w, r, err)
+				return
+			}
+			if history != "" {
+				http.Redirect(w, r, history, http.StatusSeeOther)
+				return
+			}
+		}
+	}
+	p, ok := u.pasuPrincipal(w, r)
+	if !ok {
+		return
+	}
+	sw := pasu.ReadSurfaces(r.Context(), u.App.Settings)
+	var page = pasuPageDefinition()
+	page.Tabs = slices.DeleteFunc(page.Tabs, func(t pagelayout.Tab) bool { return !pasuTabEnabled(sw, t.ID) })
+	page.Panels = slices.DeleteFunc(page.Panels, func(p pagelayout.Panel) bool { return !pasuTabEnabled(sw, p.Tab) })
+	if sel.Tab == "" && len(page.Tabs) > 0 {
+		sel.Tab = page.Tabs[0].ID
+	}
+	if !pasuTabEnabled(sw, sel.Tab) {
+		pasuError(w, r, domain.Forbidden("This Pasu surface is turned off."))
+		return
+	}
+	if sel.Member != "" && !p.HasRole(domain.RoleAdmin) {
+		pasuError(w, r, domain.Forbidden("Only a firm admin can inspect another person's workspace."))
+		return
+	}
+	v := pasuWorkspace{Selection: sel, CSRF: csrfOf(r), Back: sel.path(), Admin: p.HasRole(domain.RoleAdmin),
+		Inspecting: sel.Member != "" && sel.Member != string(p.UserID), Options: pasuBoardOptions()}
+	v.CanChange = !v.Inspecting && sw.Boards
+	v.CreateKey = pageKey()
+	v.Focused = sel.Task != "" || sel.Receipt != ""
+	if v.Focused && (sel.Member != "" ||
+		!(sel.Tab == pasuMy && sel.Task != "" && sel.Receipt == "" ||
+			sel.Tab == pasuInbox && sel.Receipt != "" && sel.Task == "")) {
+		pasuError(w, r, domain.NotFound("notification item"))
+		return
+	}
+	if v.Inspecting {
+		// Inspection starts from the declared visible panels, not either
+		// person's saved visibility/filters. It never saves an arrangement.
+		v.Layout = pagelayout.Default(page, v.Back)
+		for i := range v.Layout.Panels {
+			panel := &v.Layout.Panels[i]
+			panel.Width, panel.Height = domain.PanelMainW, domain.PanelHeight
+			if panel.Side {
+				panel.Width = domain.PanelSideW
+			}
+		}
+	} else {
+		// Shared preset apply/reset redirects must not retain an old manual
+		// filter or page cursor and mask the newly restored defaults.
+		setupBack := (pasuSelection{Tab: sel.Tab}).path()
+		var err error
+		v.Layout, err = u.dashH.Arrange(r, p, page, setupBack)
+		if err != nil {
+			pasuError(w, r, err)
+			return
+		}
+	}
+	main, side := v.Layout.In(sel.Tab, false, false), v.Layout.In(sel.Tab, true, false)
+	for i, panel := range main {
+		v.Main = append(v.Main, v.Cell(panel, i, main))
+	}
+	for i, panel := range side {
+		v.Side = append(v.Side, v.Cell(panel, i, side))
+	}
+	if sw.Boards && (sel.Tab == pasuMy || sel.Tab == pasuFirm || sel.Tab == pasuInbox) {
+		if err := u.loadPasuWorkspace(r, p, &v); err != nil {
+			pasuError(w, r, err)
+			return
+		}
+	}
+	for _, tab := range page.Tabs {
+		link := pasuSelection{Tab: tab.ID}
+		if tab.ID == pasuInbox || !v.InboxOnlyMember && (tab.ID == pasuMy || tab.ID == pasuFirm) {
+			link.Member = sel.Member
+		}
+		v.Tabs = append(v.Tabs, pasuTabLink{tab.Title, link.path(), tab.ID == sel.Tab})
+	}
+	var buf bytes.Buffer
+	if err := pasuPageTemplate.ExecuteTemplate(&buf, "workspace", v); err != nil {
+		pasuError(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	frame.Write(w, r, frame.Page{Title: "Pasu", Area: "pasu", Body: template.HTML(buf.String())})
+}
+
+func validatePasuPreferences(panel string, prefs pagelayout.PanelPreferences) error {
+	board := panel == pasuMyPanel || panel == pasuFirmPanel
+	for key, value := range prefs.Filters {
+		if !board || !pasuPreference(key, value, panel == pasuFirmPanel) {
+			return domain.Invalid("filters", "Choose a supported Pasu board preference.")
+		}
+	}
+	return nil
+}
+
+func pasuPreference(key, value string, firm bool) bool {
+	switch key {
+	case "state":
+		return value == "" || value == "open" || value == "done" || value == "waived"
+	case "priority":
+		return value == "" || value == "low" || value == "normal" || value == "high" || value == "urgent"
+	case "assignment":
+		return firm && (value == "" || value == "assigned" || value == "unassigned")
+	case "lane", "label_open", "label_done", "label_waived":
+		return utf8.ValidString(value) && utf8.RuneCountInString(value) <= domain.PasuTaskLaneMaxChars && !strings.ContainsRune(value, '\x00')
+	case "columns":
+		if value == "" {
+			return true
+		}
+		items := strings.Split(value, ",")
+		return len(items) == len(pasuBoardOptions()) &&
+			slices.Contains(items, "open") && slices.Contains(items, "done") && slices.Contains(items, "waived")
+	}
+	return false
+}
+
+func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorkspace) error {
+	ctx := r.Context()
+	var err error
+	v.Staff, err = u.App.matterStaff(ctx)
+	if err != nil {
+		return err
+	}
+	names := map[domain.ID]string{}
+	assignable := map[domain.ID]bool{}
+	for _, member := range v.Staff {
+		names[member.ID], assignable[member.ID] = member.Name, true
+	}
+	if v.Admin {
+		users, err := ListUsers(ctx, u.App)
+		if err != nil {
+			return err
+		}
+		assignees, err := u.App.PasuTasks.RetainedAssignees(ctx, p)
+		if err != nil {
+			return err
+		}
+		retainedBoards, retainedInboxes := map[domain.ID]bool{}, map[domain.ID]bool{}
+		for _, id := range assignees {
+			retainedBoards[id] = true
+		}
+		if v.Selection.Tab == pasuInbox {
+			recipients, err := u.App.PasuTasks.RetainedInboxRecipients(ctx, p)
+			if err != nil {
+				return err
+			}
+			for _, recipient := range recipients {
+				retainedInboxes[recipient] = true
+			}
+		}
+		for _, user := range users {
+			if user.ID == domain.SystemUserID {
+				continue
+			}
+			roles, err := domain.ParseRoles(user.Roles)
+			staff := err == nil && (slices.Contains(roles, domain.RoleStaff) ||
+				slices.Contains(roles, domain.RoleAdmin) || slices.Contains(roles, domain.RoleAttorney))
+			board, inbox := retainedBoards[user.ID], retainedInboxes[user.ID]
+			if staff || board || inbox {
+				names[user.ID] = user.Name
+			}
+			if !staff && !board && !(v.Selection.Tab == pasuInbox && inbox) {
+				continue
+			}
+			label := user.Name
+			switch {
+			case !staff && v.Selection.Tab == pasuInbox && inbox:
+				label += " (retained inbox)"
+				if !board && v.Selection.Member == string(user.ID) {
+					v.InboxOnlyMember = true
+				}
+			case !staff:
+				label += " (retained board)"
+			case !user.Active:
+				label += " (inactive)"
+			}
+			v.Members = append(v.Members, pasuOption{string(user.ID), label})
+		}
+	}
+	if v.Selection.Member != "" {
+		v.MemberName = names[domain.ID(v.Selection.Member)]
+		if !slices.ContainsFunc(v.Members, func(member pasuOption) bool { return member.ID == v.Selection.Member }) || v.MemberName == "" {
+			return domain.NotFound("staff member")
+		}
+	}
+	size, err := u.App.pasuLimit(r)
+	if err != nil {
+		return err
+	}
+	matterNames := map[domain.ID]string{}
+	card := func(t pasutasks.Task) pasuCard {
+		item := pasuCard{Task: t, AssigneeName: "Unassigned", MatterName: "General office", ActionKey: pageKey()}
+		if t.AssigneeID != nil {
+			item.AssigneeName = names[*t.AssigneeID]
+			item.AssigneeUnavailable = !assignable[*t.AssigneeID]
+			if item.AssigneeName == "" {
+				item.AssigneeName = "Firm staff"
+			}
+		}
+		if t.MatterID != nil {
+			id := *t.MatterID
+			if _, ok := matterNames[id]; !ok {
+				matterNames[id] = "Linked matter"
+				if m, err := u.App.Practice.GetMatter(ctx, p, id); err == nil {
+					matterNames[id] = m.Matter.Name
+				}
+			}
+			item.MatterName = matterNames[id]
+		}
+		return item
+	}
+	if v.Selection.Task != "" {
+		t, err := u.App.PasuTasks.Get(ctx, p, domain.ID(v.Selection.Task))
+		if err != nil {
+			return err
+		}
+		if t.AssigneeID == nil || *t.AssigneeID != p.UserID {
+			return domain.NotFound("assigned task")
+		}
+		for _, option := range v.Options {
+			col := pasuColumn{State: option.ID, Label: option.Label}
+			if option.ID == t.State {
+				col.Cards = append(col.Cards, card(t))
+			}
+			v.Columns = append(v.Columns, col)
+		}
+		return nil
+	}
+	if v.Selection.Tab == pasuInbox {
+		if v.Selection.Receipt != "" {
+			one, err := u.App.PasuTasks.OwnInboxItem(ctx, p, domain.ID(v.Selection.Receipt))
+			if err != nil {
+				return err
+			}
+			task, err := u.App.PasuTasks.Get(ctx, p, one.TaskID)
+			if err != nil {
+				return err
+			}
+			name := names[one.SenderID]
+			if name == "" {
+				name = "Firm staff"
+			}
+			v.Receipts = append(v.Receipts, pasuReceipt{InboxItem: one, Card: card(task), Sender: name})
+			return nil
+		}
+		if !v.Layout.Visible("inbox-items") {
+			return nil
+		}
+		box, err := u.App.PasuTasks.Inbox(ctx, p, domain.ID(v.Selection.Member), domain.ID(v.Selection.Cursor), size)
+		if err != nil {
+			return err
+		}
+		for _, receipt := range box.Data {
+			task, err := u.App.PasuTasks.Get(ctx, p, receipt.TaskID)
+			if err != nil {
+				return err
+			}
+			name := names[receipt.SenderID]
+			if name == "" {
+				name = "Firm staff"
+			}
+			v.Receipts = append(v.Receipts, pasuReceipt{InboxItem: receipt, Card: card(task), Sender: name})
+		}
+		if box.Page.NextCursor != nil {
+			sel := v.Selection
+			sel.Cursor = string(*box.Page.NextCursor)
+			v.Next = sel.path()
+		}
+		return nil
+	}
+	key := pasuMyPanel
+	if v.Selection.Tab == pasuFirm {
+		key = pasuFirmPanel
+	}
+	if !v.Layout.Visible(key) {
+		return nil
+	}
+	pickers, err := u.App.Practice.PickerMatters(ctx, p)
+	if err != nil {
+		return err
+	}
+	for _, m := range pickers.Readable.Choices {
+		v.Matters = append(v.Matters, pasuOption{string(m.ID), m.Label})
+	}
+	for _, m := range pickers.Pickable.Choices {
+		v.CreateMatters = append(v.CreateMatters, pasuOption{string(m.ID), m.Label})
+	}
+	if selected := v.Selection.Matter; selected != "" {
+		id, err := domain.ParseID(selected)
+		if err != nil {
+			return domain.Invalid("matter_id", "Select a valid matter.")
+		}
+		view, err := u.App.Practice.GetMatter(ctx, p, id)
+		if err != nil {
+			return err
+		}
+		matterNames[id] = view.Matter.Name
+		choice := pasuOption{selected, practice.MatterLabel(view.Matter)}
+		v.Matters = appendPasuOption(v.Matters, choice)
+		if practice.PickableMatter(view.Matter) {
+			v.CreateMatters = appendPasuOption(v.CreateMatters, choice)
+		}
+		v.MatterName = view.Matter.Name
+	}
+	var prefs map[string]string
+	for _, pl := range v.Layout.Panels {
+		if pl.ID == key {
+			prefs = pl.Filters
+			break
+		}
+	}
+	if !v.Inspecting && !v.Selection.UseFilters {
+		if v.Selection.State == "" {
+			v.Selection.State = prefs["state"]
+		}
+		if v.Selection.Lane == "" {
+			v.Selection.Lane = prefs["lane"]
+		}
+		if v.Selection.Priority == "" {
+			v.Selection.Priority = prefs["priority"]
+		}
+		if v.Selection.Tab == pasuFirm && v.Selection.Assignment == "" {
+			v.Selection.Assignment = prefs["assignment"]
+		}
+	}
+	query, err := v.Selection.taskScope(p)
+	if err != nil {
+		return err
+	}
+	query.Limit = size
+	tasks, err := u.App.PasuTasks.List(ctx, p, query)
+	if err != nil {
+		return err
+	}
+	order := prefs["columns"]
+	if order == "" {
+		order = "open,done,waived"
+	}
+	for _, state := range strings.Split(order, ",") {
+		name := prefs["label_"+state]
+		if name == "" {
+			for _, option := range v.Options {
+				if state == option.ID {
+					name = option.Label
+				}
+			}
+		}
+		v.Columns = append(v.Columns, pasuColumn{State: state, Label: name})
+	}
+	for _, t := range tasks.Data {
+		for i := range v.Columns {
+			if v.Columns[i].State == t.State {
+				v.Columns[i].Cards = append(v.Columns[i].Cards, card(t))
+				break
+			}
+		}
+	}
+	if tasks.Page.NextCursor != nil {
+		sel := v.Selection
+		sel.Cursor = string(*tasks.Page.NextCursor)
+		v.Next = sel.path()
+	}
+	return nil
+}
+
+func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	p, ok := u.pasuPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		pasuError(w, r, domain.Invalid("form", "The Pasu form could not be read."))
+		return
+	}
+	form := r.PostForm
+	sel := readPasuSelection(form)
+	sw := pasu.ReadSurfaces(r.Context(), u.App.Settings)
+	if !pasuTabEnabled(sw, sel.Tab) {
+		pasuError(w, r, domain.Forbidden("This Pasu surface is turned off."))
+		return
+	}
+	if sel.Member != "" && sel.Member != string(p.UserID) {
+		pasuError(w, r, domain.Forbidden("Another user's workspace is inspection only."))
+		return
+	}
+	action := r.PathValue("action")
+	if action != "preferences" && (!sw.Boards || sel.Tab == pasuBots || sel.Tab == pasuChat) {
+		pasuError(w, r, domain.Forbidden("This Pasu action is unavailable."))
+		return
+	}
+	var notice string
+	var err error
+	switch action {
+	case "preferences":
+		notice, err = u.applyPasuForm(r, p, sel, action)
+	case "create":
+		notice, err = u.createPasuForm(r, p, sel)
+	default:
+		err = audit.WithTx(r.Context(), u.App.Pool, func(ctx context.Context) error {
+			ctx = db.SettingsReadInTx(ctx, u.App.Pool, audit.Tx(ctx, u.App.Pool))
+			if err := pasu.Require(ctx, u.App.Settings, pasu.KanbanInbox); err != nil {
+				return err
+			}
+			notice, err = u.applyPasuForm(r.WithContext(ctx), p, sel, action)
+			if err != nil {
+				return err
+			}
+			return u.App.requireCommittedPasuBoard(ctx)
+		})
+	}
+	if err != nil {
+		pasuError(w, r, err)
+		return
+	}
+	if action == "preferences" {
+		// Apply the new defaults, rather than freezing the previous filters.
+		sel = pasuSelection{Tab: sel.Tab, Matter: sel.Matter}
+	}
+	if action == "assign" {
+		sel.Task = "" // reassignment can move this item out of My Board
+	}
+	target, err := url.Parse(sel.path())
+	if err != nil {
+		pasuError(w, r, err)
+		return
+	}
+	q := target.Query()
+	q.Set("notice", notice)
+	if action == "preferences" {
+		q.Set("edit", "1")
+	}
+	if action != "preferences" && r.PostForm.Get("filters") == "1" {
+		q.Set("filters", "1")
+	}
+	target.RawQuery = q.Encode()
+	http.Redirect(w, r, target.String(), http.StatusSeeOther)
+}
+
+func appendPasuOption(options []pasuOption, candidate pasuOption) []pasuOption {
+	for _, option := range options {
+		if option.ID == candidate.ID {
+			return options
+		}
+	}
+	return append(options, candidate)
+}
+
+func optionalPasuID(v string) *domain.ID {
+	if v == "" {
+		return nil
+	}
+	id := domain.ID(v)
+	return &id
+}
+
+func (u *UI) createPasuForm(r *http.Request, p domain.Principal, sel pasuSelection) (string, error) {
+	f := r.PostForm
+	key, err := domain.ParseID(f.Get("idempotency_key"))
+	if err != nil {
+		return "", domain.Invalid("idempotency_key", "Refresh the page before creating a task.")
+	}
+	assignee := optionalPasuID(f.Get("assignee_id"))
+	if sel.Tab == pasuMy && assignee == nil {
+		assignee = &p.UserID
+	}
+	draft := pasutasks.Draft{Title: f.Get("title"), MatterID: optionalPasuID(f.Get("task_matter_id")),
+		AssigneeID: assignee, Lane: f.Get("new_lane"), Priority: f.Get("new_priority"), DueOn: f.Get("due_on")}
+	if draft.MatterID != nil {
+		id, err := domain.ParseID(string(*draft.MatterID))
+		if err != nil {
+			return "", domain.Invalid("task_matter_id", "Choose a valid matter.")
+		}
+		draft.MatterID = &id
+	}
+	body, err := json.Marshal(draft)
+	if err != nil {
+		return "", err
+	}
+	a := u.App
+	_, _, err = a.idempotentTx(r.Context(), p, "createPasuTaskForm", string(key), body, func(ctx context.Context) (idemResult, error) {
+		ctx = db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool))
+		if err := pasu.Require(ctx, a.Settings, pasu.KanbanInbox); err != nil {
+			return idemResult{}, err
+		}
+		task, err := a.PasuTasks.Create(ctx, p, draft)
+		if err != nil {
+			return idemResult{}, err
+		}
+		if err := a.requireCommittedPasuBoard(ctx); err != nil {
+			return idemResult{}, err
+		}
+		// Only the internal receipt carries the task ID, to keep replay and
+		// task together on restore. The browser only receives the redirect.
+		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: task.ID}}, nil
+	})
+	return "Task created.", err
+}
+
+func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelection, action string) (string, error) {
+	svc, ctx, f := u.App.PasuTasks, r.Context(), r.PostForm
+	task, inbox, recipient := domain.ID(f.Get("task_id")), domain.ID(f.Get("inbox_id")), domain.ID(f.Get("recipient_id"))
+	switch action {
+	case "move", "assign", "accept":
+		version, err := strconv.ParseInt(f.Get("version"), 10, 64)
+		if err != nil {
+			return "", domain.Invalid("version", "Use the task's current version.")
+		}
+		switch action {
+		case "move":
+			state := f.Get("new_state")
+			_, err = svc.Update(ctx, p, task, pasutasks.Edit{Version: version, State: &state})
+			return "Task state saved.", err
+		case "assign":
+			if !slices.Equal(f["assignee_id"], []string{f.Get("assignee_id")}) {
+				return "", domain.Invalid("assignee_id", "Choose an assignment or leave the current selection.")
+			}
+			_, err = svc.Assign(ctx, p, task, version, optionalPasuID(f.Get("assignee_id")))
+			return "Assignment saved.", err
+		default:
+			_, err = svc.Accept(ctx, p, inbox, version)
+			return "Handoff accepted.", err
+		}
+	case "send":
+		_, _, err := svc.Send(ctx, p, pasutasks.Handoff{TaskID: task, RecipientID: recipient, RequestKey: f.Get("request_key")})
+		return "Handoff sent.", err
+	case "delegate":
+		_, _, err := svc.Delegate(ctx, p, inbox, recipient, f.Get("request_key"))
+		return "Handoff forwarded.", err
+	case "preferences":
+		panel := f.Get("panel")
+		valid := false
+		for _, p := range pasuPageDefinition().Panels {
+			if p.ID == panel && p.Tab == sel.Tab {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			return "", domain.NotFound("panel")
+		}
+		width, werr := strconv.Atoi(f.Get("width"))
+		height, herr := strconv.Atoi(f.Get("height"))
+		if werr != nil || herr != nil {
+			return "", domain.Invalid("size", "Choose a width and height.")
+		}
+		filters := map[string]string{}
+		for _, k := range []string{"state", "lane", "priority", "assignment", "columns", "label_open", "label_done", "label_waived"} {
+			if val := f.Get("default_" + k); val != "" {
+				filters[k] = strings.TrimSpace(val)
+			}
+		}
+		err := u.Dashboard.CustomizePanel(ctx, p, pasuLayoutID, panel, pagelayout.PanelPreferences{Width: width, Height: height, Filters: filters})
+		return "Panel preferences saved.", err
+	}
+	return "", domain.NotFound("Pasu action")
+}
+
+type pasuPanelData struct {
+	V pasuWorkspace
+	C pasuCell
+}
+
+func (v pasuWorkspace) Panel(c pasuCell) pasuPanelData { return pasuPanelData{V: v, C: c} }
+
+func (v pasuWorkspace) AssignedTo(card pasuCard, id domain.ID) bool {
+	return card.AssigneeID != nil && *card.AssigneeID == id
+}

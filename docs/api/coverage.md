@@ -314,6 +314,20 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | ical | `GET` | `/api/v1/ical-feeds/{feed_id}` | `getIcalFeed` | required:getIcalFeed | admin, attorney, staff | calendar:read |
 | ical | `POST` | `/api/v1/ical-feeds/{feed_id}/revoke` | `revokeIcalFeed` | required:revokeIcalFeed | admin, attorney, staff | calendar:write |
 | ical | `GET` | `/ical/{secret}.ics` | `downloadIcal` | required:downloadIcal | public | none |
+| pasu-tasks | `GET` | `/api/v1/pasu/notices` | `listPasuNoticeHistory` | required:listPasuNoticeHistory | admin, attorney, staff, accountant | notifications:read |
+| pasu-tasks | `GET` | `/api/v1/pasu/notices/{notification_id}` | `getPasuNoticeHistory` | required:getPasuNoticeHistory | admin, attorney, staff, accountant | notifications:read |
+| pasu-tasks | `GET` | `/api/v1/pasu/tasks` | `listPasuTasks` | required:listPasuTasks | admin, attorney, staff | pasu_tasks:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/tasks` | `createPasuTask` | required:createPasuTask | admin, attorney, staff | pasu_tasks:write |
+| pasu-tasks | `GET` | `/api/v1/pasu/tasks/{task_id}` | `getPasuTask` | required:getPasuTask | admin, attorney, staff | pasu_tasks:read |
+| pasu-tasks | `PATCH` | `/api/v1/pasu/tasks/{task_id}` | `updatePasuTask` | required:updatePasuTask | admin, attorney, staff | pasu_tasks:write, pasu_tasks:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/tasks/{task_id}/assignment` | `assignPasuTask` | required:assignPasuTask | admin, attorney, staff | pasu_tasks:write, pasu_tasks:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/tasks/{task_id}/artifact` | `linkPasuTaskArtifact` | required:linkPasuTaskArtifact | admin, attorney, staff | pasu_tasks:write, pasu_tasks:read, files:read |
+| pasu-tasks | `GET` | `/api/v1/pasu/tasks/{task_id}/comments` | `listPasuTaskComments` | required:listPasuTaskComments | admin, attorney, staff | pasu_tasks:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/tasks/{task_id}/comments` | `commentOnPasuTask` | required:commentOnPasuTask | admin, attorney, staff | pasu_tasks:write |
+| pasu-tasks | `GET` | `/api/v1/pasu/inbox` | `listPasuInbox` | required:listPasuInbox | admin, attorney, staff | pasu_inbox:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/inbox` | `sendPasuInboxHandoff` | required:sendPasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
+| pasu-tasks | `POST` | `/api/v1/pasu/inbox/{inbox_id}/delegate` | `delegatePasuInboxHandoff` | required:delegatePasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
+| pasu-tasks | `POST` | `/api/v1/pasu/inbox/{inbox_id}/accept` | `acceptPasuInboxHandoff` | required:acceptPasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
 | files | `GET` | `/api/v1/files` | `listFile` | required:listFile | admin, attorney, staff, accountant, client | files:read |
 | files, file-uploads | `POST` | `/api/v1/files` | `publishFile` | required:publishFile | admin, attorney, staff, client | files:write |
 | files | `GET` | `/api/v1/files/{file_id}` | `getFile` | required:getFile | admin, attorney, staff, accountant, client | files:read |
@@ -566,5 +580,8 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/method` | `updatePaymentPlanMethod` | required:updatePaymentPlanMethod | client | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
+| ai | `GET` | `/api/v1/ai/connections` | `getPasuAiRegistry` | required:getPasuAiRegistry | admin | ai:admin |
+| ai | `PUT` | `/api/v1/ai/connections` | `putPasuAiConnections` | required:putPasuAiConnections | admin | ai:admin |
+| ai | `POST` | `/api/v1/ai/connections/check` | `checkPasuAiConnection` | required:checkPasuAiConnection | admin | ai:admin |
 
-Operations: 561.
+Operations: 578.

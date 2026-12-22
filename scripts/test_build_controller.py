@@ -140,6 +140,35 @@ class ControllerTests(unittest.TestCase):
         self.remote.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
         self.remote.check_rows["Codex checkpoint"]["conclusion"] = "failure"
 
+    def test_missing_acceptance_lock_prevents_paid_dispatch(self):
+        self.controller.enforce_acceptance_locks = True
+        registry = {"version": 1, "contracts": {}, "task_digests": {}}
+        with patch.object(self.remote, "gh", return_value={
+                "content": base64.b64encode(json.dumps(registry).encode()).decode()}):
+            self.controller.launch({"id": "unapproved"}, BASE)
+        self.assertEqual(self.posts(), [])
+        self.assertTrue(self.controller.tasks["unapproved"]["launch_unsent"])
+        self.assertIn("HOLD", self.controller.tasks["unapproved"]["waiting"])
+
+    def test_unlocked_review_never_dispatches_or_merges(self):
+        self.controller.enforce_acceptance_locks = True
+        with patch.object(self.controller, "approved_assignment", return_value=True):
+            self.process()
+        self.assertIn("approved acceptance lock", self.record["review_hold"]["reason"])
+        self.assertFalse(self.record.get("completed"))
+        self.assertEqual(self.posts(), [])
+
+    def test_new_regression_requires_operator_before_correction(self):
+        self.controller.enforce_acceptance_locks = True
+        self.failed_review()
+        self.remote.report["contract_digest"] = "e" * 64
+        self.remote.report["findings"] = [{"kind": "regression", "detail": "New regression"}]
+        self.remote.context["contract_digest"] = "e" * 64
+        with patch.object(self.controller, "approved_assignment", return_value=True):
+            self.process()
+        self.assertIn("owner disposition", self.record["review_hold"]["reason"])
+        self.assertEqual(self.posts(), [])
+
     def test_advisory_notes_do_not_start_corrections_or_hold_merge(self):
         self.remote.report.update(review_complete=True, advisories=["Add a duplicate handoff note."])
         self.process()
@@ -3006,7 +3035,18 @@ class ControllerEnvironmentTests(unittest.TestCase):
         args = ["build_controller.py", "--plan", str(self.plan), "--state", str(self.state)]
         if dry:
             args.append("--dry-run")
+        original_gh = self.remote.gh
+        # The existing dispatch tests model an approved assignment; no real repository access.
+        registry = {"version": 1, "contracts": {},
+                    "task_digests": {"one": build_controller.hashlib.sha256(
+                        json.dumps(SPEC, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()},
+                    "task_contracts": {"one": {"criteria": ["AC-001"]}}}
+        def approved_gh(path, *args, **kwargs):
+            if path == "contents/docs/build/acceptance-locks.json?ref=main":
+                return {"content": base64.b64encode(json.dumps(registry).encode()).decode()}
+            return original_gh(path, *args, **kwargs)
         with patch.object(sys, "argv", args), patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": env_address}), \
+                patch.object(self.remote, "gh", side_effect=approved_gh), \
                 patch("build_controller.select_remote", return_value=self.remote) as select, \
                 patch("build_controller.Mailer", return_value=self.mailer), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
@@ -3307,6 +3347,49 @@ class ReviewDataTests(unittest.TestCase):
         selected=remote.checks(HEAD)["Core tests"]
         self.assertEqual(selected["id"],1)
         self.assertEqual(selected["conclusion"],"failure")
+
+    def test_only_authentic_successful_product_routing_can_satisfy_a_skipped_job(self):
+        route = dict(base=BASE, head=HEAD, pr=7, review_only=False,
+                     focused=True, api=False, backup=False, certify=False)
+        for name, workflow, result, plan, identical, expected in (
+            ("Supervisor tests", "product-ci", "success", route, True, True),
+            ("Core tests", "product-ci", "success", route, True, False),
+            ("Supervisor tests", "product-ci", "success", dict(route, head=NEW), True, False),
+            ("Supervisor tests", "product-ci", "success", route, False, False),
+            ("Supervisor tests", "product-ci", "success", dict(route, focused=False), True, False),
+            ("Supervisor tests", "product-ci", "success", dict(route, certify=True), True, False),
+            ("Supervisor tests", "product-ci", "failure", route, True, False),
+            ("Core tests", "product-ci", "cancelled", route, True, False),
+            ("Full acceptance", "product-ci", "success", route, True, False),
+            ("Codex checkpoint", "codex-checkpoint", "success", route, True, False),
+        ):
+            with self.subTest(name=name, result=result, plan=plan, identical=identical):
+                remote = Remote()
+                candidate = check(name, "skipped")
+                job = {"id": 456, "run_id": 123, "run_attempt": 1, "check_run_url":
+                       "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
+                       "head_sha": HEAD, "name": name, "status": "completed", "conclusion": "skipped"}
+                run = {"path": ".github/workflows/" + workflow + ".yml", "event": "pull_request",
+                       "head_sha": HEAD, "head_branch": "feature", "run_attempt": 1,
+                       "status": "completed", "conclusion": result}
+                scope_job = dict(job, id=789, name="Product test routing", conclusion="success")
+                repo = {"full_name": build_controller.REPO}
+                pr = {"state": "open", "base": {"sha": BASE, "repo": repo},
+                      "head": {"sha": HEAD, "ref": "feature", "repo": repo}}
+                replies = {
+                    "actions/jobs/456": job,
+                    "actions/runs/123": run,
+                    "actions/runs/123/attempts/1/jobs?per_page=100": {"total_count": 1, "jobs": [scope_job]},
+                    "actions/jobs/789/logs": ("2026-12-21T12:00:00Z TOGAVSU_PRODUCT_PLAN=" + json.dumps(plan) + "\n").encode(),
+                    "pulls/7": pr,
+                    "contents/.github/workflows/product-ci.yml?ref=" + BASE: {"type": "file", "sha": "1" * 40},
+                    "contents/.github/workflows/product-ci.yml?ref=" + HEAD: {"type": "file", "sha": ("1" if identical else "2") * 40},
+                }
+                remote.gh = lambda path, **kwargs: replies[path]
+                native = remote.native_check(candidate)
+                self.assertEqual(native["conclusion"], "skipped")
+                self.assertEqual(build_controller.check_satisfied(native), expected)
+                self.assertEqual(not remote.test_failures({name: native}), expected)
 
     def test_release_check_requires_its_own_workflow_and_native_outcome(self):
         for name in ("Release checks", "release-checks"):
@@ -4809,12 +4892,13 @@ class LaneDispatchValidationTests(unittest.TestCase):
         script = "\n".join(l[10:] for l in lines)
         env = dict(os.environ, LANE_AGENT=LANE_AGENT, LANE_RUN="run-12345678-1234-4234-8234-123456789abc",
                    LANE_TASK="one", LANE_BRANCH="claude/togavsu-one-12345678", LANE_BASE="a" * 40,
-                   LANE_WORKER=worker, LANE_MODEL="gpt-6.2-sol", GITHUB_ACTOR="pattalkslaw-del")
+                   LANE_WORKER=worker, LANE_MODEL="gpt-6.2-sol", GITHUB_ACTOR="pattalkslaw-del",
+                   GITHUB_REF="refs/heads/main", GITHUB_RUN_ATTEMPT="1")
         return subprocess.run([sys.executable, "-I", "-c", script], env=env, capture_output=True, text=True)
 
     def test_codex_lanes_run_inside_codex_sandbox_with_the_sign_in_hidden(self):
-        self.assertEqual(self.validate("claude").returncode, 0)
-        self.assertEqual(self.validate("codex").returncode, 0)
+        self.assertNotEqual(self.validate("claude").returncode, 0)
+        self.assertNotEqual(self.validate("codex").returncode, 0)
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", text)
         check = text[text.index("- name: Check Codex sign-in"):text.index("- name: Start Postgres for Codex")]
@@ -4996,8 +5080,9 @@ class LanePackageScanTests(unittest.TestCase):
         step = text[text.index("- name: Package result"):]
         # The scanner runs isolated, and holds only the credential of the worker that ran.
         self.assertIn("python3 -I - <<'PY'\n", step)
-        self.assertIn("SECRET_OAUTH: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", step)
-        self.assertIn("SECRET_CURSOR: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}", step)
+        self.assertIn("SECRET_GATEWAY: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}", step)
+        self.assertNotIn("secrets.CURSOR_API_KEY", step)
+        self.assertNotIn("secrets.CLAUDE_CODE_OAUTH_TOKEN", step)
         start = step.index("python3 -I - <<'PY'\n") + len("python3 -I - <<'PY'\n")
         lines = []
         for line in step[start:].splitlines():
@@ -6306,18 +6391,18 @@ class RolloverWorkflowTests(unittest.TestCase):
         script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
         env = dict(os.environ, LANE_AGENT=LANE_AGENT, LANE_RUN="run-12345678-1234-4234-8234-123456789abc",
                    LANE_TASK="one", LANE_BRANCH=branch, LANE_BASE="a" * 40, LANE_WORKER=worker, LANE_MODEL=model,
-                   GITHUB_ACTOR="pattalkslaw-del")
+                   GITHUB_ACTOR="pattalkslaw-del", GITHUB_REF="refs/heads/main", GITHUB_RUN_ATTEMPT="1")
         return subprocess.run([sys.executable, "-I", "-c", script], env=env, capture_output=True, text=True).returncode
 
     def test_dispatch_check_takes_model_lists_only_for_opencode_workers(self):
-        self.assertEqual(self.validate("nvidia", ",".join(NVIDIA_MODELS)), 0)
-        self.assertEqual(self.validate("zen", ",".join(ZEN_MODELS)), 0)
-        self.assertEqual(self.validate("cursor", "auto", branch="cursor/togavsu-one-12345678"), 0)
-        self.assertNotEqual(self.validate("cursor", "auto,gpt-5"), 0)
-        self.assertNotEqual(self.validate("nvidia", "a,b;rm -rf /"), 0)
-        self.assertNotEqual(self.validate("nvidia", ",".join(["m"] * 9)), 0)
-        self.assertNotEqual(self.validate("gemini", "x"), 0)
-        self.assertNotEqual(self.validate("zen", "x", branch="other/togavsu-one"), 0)
+        self.assertEqual(self.validate("local", "qwen4-xenithium-b70-1,qwen4-xenithium-b70-2"), 0)
+        self.assertEqual(self.validate("zen", "deepseek-v4.1-flash-free"), 0)
+        self.assertEqual(self.validate("cheaper-free", "beam-contributor,flint-v1.1"), 0)
+        self.assertEqual(self.validate("cheaper-paid", "deepseek-v4.1-flash-1214"), 0)
+        for worker, model in (("codex", "gpt-6.2-sol"), ("cursor", "auto"), ("go", "glm-5.4"),
+                              ("openrouter", "openai/gpt-5"), ("cheaper-paid", "other"), ("zen", "x")):
+            self.assertNotEqual(self.validate(worker, model), 0)
+        self.assertNotEqual(self.validate("zen", "deepseek-v4.1-flash-free", branch="other/togavsu-one"), 0)
         # The controller's patterns mirror the workflow's.
         self.assertTrue(re.fullmatch(build_controller.LANE_MODELS_PATTERN, ",".join(NVIDIA_MODELS)))
 
@@ -6368,13 +6453,11 @@ class RolloverWorkflowTests(unittest.TestCase):
     def test_each_opencode_worker_gets_only_its_own_key_and_a_pinned_cli(self):
         text = self.text()
         run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
-        # Zen lanes run free models with no key, so nothing is billed; Go and OpenRouter lanes each get their own.
-        self.assertIn("OPENCODE_API_KEY: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}", run)
-        self.assertIn("OPENROUTER_API_KEY: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}", run)
-        self.assertNotIn("inputs.worker == 'zen' && secrets", text)
-        self.assertIn("SECRET_GO: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}", text)
-        self.assertIn("SECRET_OPENROUTER: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}", text)
-        self.assertIn("NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", run)
+        # Only the restricted LawLab gateway token reaches a model worker.
+        self.assertIn("BUILD_GATEWAY_TOKEN: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}", run)
+        for key in ("OPENCODE_API_KEY", "OPENROUTER_API_KEY", "NVIDIA_API_KEY", "CURSOR_API_KEY"):
+            self.assertNotIn(key + ":", run)
+        self.assertIn("SECRET_GATEWAY: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}", text)
         install = text[text.index("- name: Install OpenCode CLI"):text.index("- name: Check Codex sign-in")]
         self.assertIn("sha256sum --check --strict", install)
         self.assertIn('"$bin" --version', install)  # GITHUB_PATH reaches only later steps.
@@ -6382,7 +6465,7 @@ class RolloverWorkflowTests(unittest.TestCase):
         self.assertIn("OPENCODE_SHA256:", install)
         self.assertIn('"mcp": {}', install)
         self.assertIn('"share": "disabled"', install)
-        self.assertIn("SECRET_NVIDIA: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", text)
+        self.assertNotIn("secrets.NVIDIA_API_KEY", text)
 
 
 class RolloverPackageTests(unittest.TestCase):

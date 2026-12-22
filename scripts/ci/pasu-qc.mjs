@@ -1,0 +1,286 @@
+// Hosted synthetic desktop and touch pass for the native Pasu workspace.
+import {createRequire} from "node:module";
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+
+const [planName, out] = process.argv.slice(2);
+const {base, task, oldMatter, cookies, inbox} = JSON.parse(fs.readFileSync(planName, "utf8"));
+const require = createRequire(path.join(process.env.PUPPETEER_CORE, "package.json"));
+const puppeteer = require("puppeteer-core");
+const browser = await puppeteer.launch({
+  executablePath: process.env.CHROME, headless: true, args: ["--no-sandbox"],
+});
+const reports = [];
+const board = "#panel-my-board";
+const card = `[data-task-id="${task}"]`;
+const state = card + ' form[action$="/move"] select[name="new_state"]';
+const button = card + ' form[action$="/move"] button';
+
+function track(page, rec) {
+  page.on("pageerror", err => rec.console.push(String(err)));
+  page.on("console", msg => { if (msg.type() === "error") rec.console.push(msg.text()); });
+  page.on("requestfailed", req => {
+    if (!req.failure()?.errorText?.includes("ERR_ABORTED")) rec.failures.push(req.failure()?.errorText);
+  });
+  page.on("response", res => { if (res.status() >= 400) rec.failures.push(res.status() + " " + new URL(res.url()).pathname); });
+}
+
+function controlSnapshot(page, selector) {
+  return page.$eval(selector, node => {
+    const box = node.getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const over = document.elementFromPoint(x, y);
+    const form = node.form;
+    return {x, y, hit: node.contains(over), over: over?.id || over?.className || over?.tagName,
+      action: form?.getAttribute("action") ? new URL(form.action).pathname :
+        (node.href ? new URL(node.href).pathname : ""),
+      method: form?.method.toUpperCase() || "GET",
+      disabled: !!node.disabled,
+      invalid: [...(form?.elements || [])].filter(field => field.willValidate && !field.validity.valid)
+        .map(field => ({name: field.name, problem: field.validationMessage}))};
+  });
+}
+
+async function centerControl(page, selector) {
+  await page.waitForSelector(selector, {visible: true});
+  await page.$eval(selector, node => node.scrollIntoView({block: "center", inline: "center", behavior: "instant"}));
+  const control = await controlSnapshot(page, selector);
+  assert.ok(control.hit && !control.disabled, `Control not reachable: ${selector} ${JSON.stringify(control)}`);
+  return control;
+}
+
+async function formClick(page, selector) {
+  const before = await centerControl(page, selector);
+  assert.ok(before.action && !before.invalid.length, `Control cannot navigate: ${selector} ${JSON.stringify(before)}`);
+  const matches = req => req.method() === before.method && new URL(req.url()).pathname === before.action;
+  try {
+    // The shell can update history after a real form response. That is not a
+    // Puppeteer main-frame navigation and waitForNavigation may return null.
+    // Observe the actual HTTP action and let each caller assert the new DOM.
+    const [res] = await Promise.all([
+      page.waitForResponse(response => matches(response.request())),
+      page.mouse.click(before.x, before.y),
+    ]);
+    assert.ok(res.status() >= 200 && res.status() < 400, "server refused the expected browser request");
+    await page.waitForNetworkIdle();
+    assert.ok(!new URL(page.url()).searchParams.has("error"), "server refused the form");
+  } catch (err) {
+    const after = await controlSnapshot(page, selector).catch(() => "control no longer present");
+    throw new Error(`Navigation failed for ${selector}: ${JSON.stringify({before, after, url: page.url()})}`, {cause: err});
+  }
+}
+
+function boardGeometry(page) {
+  return page.$eval(board + " .pasu-columns", grid => {
+    const width = grid.getBoundingClientRect().width;
+    const columns = [...grid.children].map(column => {
+      const {left, top, width} = column.getBoundingClientRect();
+      return {left, top, width};
+    });
+    return {width, tracks: getComputedStyle(grid).gridTemplateColumns.split(/ +/).length, columns};
+  });
+}
+
+async function targetGeometry(page, selector, touch = false) {
+  await page.$eval(selector, node => node.scrollIntoView({block: "center", inline: "center", behavior: "instant"}));
+  const info = await page.$eval(selector, node => {
+    const box = node.getBoundingClientRect();
+    const card = node.closest(".pasu-card").getBoundingClientRect();
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const tabbar = document.querySelector(".tabbar");
+    return {x, y, width: box.width, height: box.height,
+      insideCard: box.left >= card.left && box.right <= card.right,
+      aboveFooter: !tabbar?.getClientRects().length || box.bottom <= tabbar.getBoundingClientRect().top,
+      hit: node.contains(document.elementFromPoint(x, y))};
+  });
+  assert.ok(info.hit && info.insideCard && info.aboveFooter && info.width >= 44 && info.height >= 44, JSON.stringify(info));
+  if (!touch) {
+    await page.mouse.move(info.x, info.y);
+    assert.ok(await page.$eval(selector, node => node.matches(":hover")), "control missed the pointer");
+  }
+  return info;
+}
+
+async function verifyNarrowBoard(page, width, column, image) {
+  const boardSelector = `.pasu-${column} > ${board}[data-width="${width}"]`;
+  const preferences = board + ' form[action="/pasu/actions/preferences"]';
+  const input = preferences + ' input[name="width"]';
+  const widthControl = await centerControl(page, input);
+  await page.mouse.click(widthControl.x, widthControl.y, {clickCount: 3});
+  await page.keyboard.press("Backspace");
+  await page.type(input, String(width));
+  await formClick(page, preferences + ' button[type="submit"]');
+  await page.waitForSelector(boardSelector, {visible: true});
+  await formClick(page, "#edit-done");
+  await page.waitForSelector("#edit-layout", {visible: true});
+
+  const geometry = await boardGeometry(page);
+  assert.equal(geometry.tracks, 1, JSON.stringify(geometry));
+  assert.equal(geometry.columns.length, 3, "all task states must remain available");
+  for (const [i, lane] of geometry.columns.entries()) {
+    assert.ok(Math.abs(lane.width - geometry.width) < 1, JSON.stringify(geometry));
+    if (i) assert.ok(lane.top > geometry.columns[i - 1].top, JSON.stringify(geometry));
+  }
+
+  const select = await targetGeometry(page, state);
+  const submit = await targetGeometry(page, button);
+  await page.focus(state);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.$eval(state, node => node.value), "done");
+  await page.keyboard.press("Tab");
+  const focus = await page.$eval(button, node => document.activeElement === node &&
+    node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none");
+  assert.ok(focus, "Move task was not visibly reachable by Tab");
+  assert.equal(await page.$eval(card, node => node.dataset.version), "3", "layout check changed the task");
+  await page.screenshot({path: path.join(out, image), fullPage: true});
+  return {column, geometry, select, submit, focus};
+}
+
+async function verifyLongInbox(page) {
+  const response = await page.goto(base + "/pasu?view=inbox", {waitUntil: "networkidle0"});
+  assert.equal(response.status(), 200);
+  const receipt = `.pasu-receipt[data-inbox-id="${inbox.receipt}"][data-task-id="${inbox.task}"]`;
+  await page.waitForSelector(receipt, {visible: true});
+  const geometry = await page.$eval(receipt, (node, expected) => {
+    const title = node.querySelector("h3"), sender = node.querySelector("p"), matter = node.querySelector("p > a");
+    const box = node.getBoundingClientRect();
+    const text = [title, sender, matter].map(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const rects = [...range.getClientRects()].filter(rect => rect.width > 0);
+      return {
+        lines: new Set(rects.map(rect => rect.top)).size,
+        fits: rects.every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1),
+      };
+    });
+    return {viewport: document.documentElement.clientWidth, documentWidth: document.documentElement.scrollWidth,
+      receiptWidth: node.clientWidth, receiptScroll: node.scrollWidth, text,
+      canonical: title.textContent === expected.title && sender.textContent.includes(expected.sender) &&
+        matter.textContent.includes(expected.matter)};
+  }, inbox);
+  assert.equal(geometry.viewport, 390, JSON.stringify(geometry));
+  assert.ok(geometry.canonical && geometry.documentWidth <= geometry.viewport &&
+    geometry.receiptScroll <= geometry.receiptWidth && geometry.text.every(text => text.lines > 1 && text.fits), JSON.stringify(geometry));
+
+  const accept = receipt + ' form[action$="/accept"] button';
+  const select = receipt + ' form[action$="/delegate"] select';
+  const forward = receipt + ' form[action$="/delegate"] button';
+  const hit = [];
+  for (const control of [accept, select, forward]) hit.push(await targetGeometry(page, control, true));
+  assert.ok(await page.$eval(select, (node, id) => [...node.options].every(option => option.value !== id),
+    inbox.recipient), "the receipt's recipient appeared in their own Forward picker");
+  await page.focus(receipt + " p > a");
+  for (const control of [accept, select, forward]) {
+    await page.keyboard.press("Tab");
+    assert.ok(await page.$eval(control, node => document.activeElement === node &&
+      node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none"), "Inbox control missed keyboard focus");
+  }
+  await page.screenshot({path: path.join(out, "pasu-mobile-inbox-long.png"), fullPage: true});
+  return {geometry, hit, focus: true};
+}
+
+try {
+  for (const mobile of [false, true]) {
+    const context = await browser.createBrowserContext();
+    try {
+      const page = await context.newPage();
+      const method = mobile ? "touch" : "keyboard";
+      const rec = { method, console: [], failures: [] };
+      track(page, rec);
+      await page.setViewport(mobile
+        ? {width: 390, height: 844, isMobile: true, hasTouch: true}
+        : {width: 1280, height: 900});
+      await page.setCookie(...cookies.map(cookie => ({...cookie, url: base})));
+      const response = await page.goto(base + "/pasu?view=my", {waitUntil: "networkidle0"});
+      assert.equal(response.status(), 200);
+      await page.waitForSelector(state, {visible: true});
+      rec.defaultBoard = await boardGeometry(page);
+      assert.equal(rec.defaultBoard.tracks, mobile ? 1 : 3, JSON.stringify(rec.defaultBoard));
+      if (mobile) {
+        await page.waitForSelector('.tabbar a[href="/pasu"]', {visible: true});
+        await page.select(state, "open");
+        await page.$eval(button, node => node.scrollIntoView({block: "center", inline: "center"}));
+        const hit = await page.$eval(button, node => {
+          const box = node.getBoundingClientRect();
+          const other = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          const footer = document.querySelector(".tabbar").getBoundingClientRect();
+          return {height: box.height, hit: node.contains(other), aboveFooter: box.bottom < footer.top};
+        });
+        assert.ok(hit.hit && hit.aboveFooter && hit.height >= 44, JSON.stringify(hit));
+        rec.tapTarget = hit;
+        await page.screenshot({path: path.join(out, "pasu-mobile-touch-viewport.png")});
+        await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.tap(button)]);
+      } else {
+        const picker = 'select#pasu-filter-matter';
+        const missing = await page.$eval(picker, (node, id) => ![...node.options].some(option => option.value === id), oldMatter);
+        assert.ok(missing, "the older matter must begin beyond the picker cap");
+        await page.type('.matter-pick:has(#pasu-filter-matter) input[type="search"]', "Hidden beyond picker cap");
+        await page.waitForFunction((css, id) => [...document.querySelector(css).options].some(option => option.value === id),
+          {}, picker, oldMatter);
+        rec.foundMatterBeyondCap = true;
+        await page.focus(state);
+        await page.keyboard.press("ArrowDown");
+        assert.equal(await page.$eval(state, node => node.value), "done");
+        await page.focus(button);
+        await Promise.all([page.waitForNavigation({waitUntil: "networkidle0"}), page.keyboard.press("Enter")]);
+      }
+      const expected = mobile ? "open" : "done";
+      assert.equal(await page.$eval(card, node => node.closest("[data-state]").dataset.state), expected);
+      assert.equal(await page.$eval(card, node => node.dataset.version), mobile ? "3" : "2");
+      rec.state = expected;
+      rec.final = new URL(page.url()).pathname;
+      await page.evaluate(() => window.scrollTo({top: 0, behavior: "instant"}));
+      await page.screenshot({path: path.join(out, mobile ? "pasu-mobile.png" : "pasu-desktop.png"), fullPage: true});
+      if (mobile) rec.inbox = await verifyLongInbox(page);
+      assert.deepEqual(rec.console, []);
+      assert.deepEqual(rec.failures, []);
+      reports.push(rec);
+    } catch (err) {
+      try {
+        const pages = await context.pages();
+        if (pages.length) await pages.at(-1).screenshot({
+          path: path.join(out, mobile ? "pasu-mobile-failed.png" : "pasu-desktop-failed.png"), fullPage: true,
+        });
+      } catch {}
+      throw err;
+    } finally {
+      await context.close();
+    }
+  }
+  // Run after the default checks: customizing the synthetic staff member cannot
+  // change the desktop/phone baseline or add another task state mutation.
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    const rec = {method: "desktop-customized", console: [], failures: []};
+    track(page, rec);
+    await page.setViewport({width: 1280, height: 900});
+    await page.setCookie(...cookies.map(cookie => ({...cookie, url: base})));
+    const response = await page.goto(base + "/pasu?view=my&edit=1", {waitUntil: "networkidle0"});
+    assert.equal(response.status(), 200);
+    rec.main = await verifyNarrowBoard(page, 4, "main", "pasu-desktop-narrow.png");
+    await formClick(page, "#edit-layout");
+    await page.waitForSelector("#edit-done", {visible: true});
+    await formClick(page, board + ' form[action="/pages/pasu/panels/my-board/side"] button');
+    await page.waitForSelector(".pasu-side > " + board, {visible: true});
+    rec.side = await verifyNarrowBoard(page, 3, "side", "pasu-desktop-side.png");
+    assert.deepEqual(rec.console, []);
+    assert.deepEqual(rec.failures, []);
+    reports.push(rec);
+  } catch (err) {
+    try {
+      const pages = await context.pages();
+      if (pages.length) await pages.at(-1).screenshot({
+        path: path.join(out, "pasu-desktop-customized-failed.png"), fullPage: true,
+      });
+    } catch {}
+    throw err;
+  } finally {
+    await context.close();
+  }
+} finally {
+  await browser.close();
+}
+fs.writeFileSync(path.join(out, "pasu-qc.json"), JSON.stringify({reports}, null, 2));
+process.stdout.write(JSON.stringify({reports}));

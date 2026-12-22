@@ -3,6 +3,18 @@
 {{template "shell-bottom" .}}{{end}}
 
 {{/* The panels of Notifications (screenlayouts.go). */}}
-{{define "notifications:notification-list"}}{{template "notification_items" .}}{{end}}
+{{define "notifications:notification-list"}}
+<nav aria-label="Notification filters">
+  <a href="/notifications"{{if not .Page.UnreadOnly}} aria-current="page"{{end}}>All notifications</a>
+  <a href="/notifications?unread=1"{{if .Page.UnreadOnly}} aria-current="page"{{end}}>Unread only</a>
+  <a href="/pasu/notices">My Pasu notice history</a>
+  {{if .Page.CanInspectPasuHistory}}<a href="/pasu/notices?view=firm">Firm Pasu notice history</a>{{end}}
+</nav>
+{{template "notification_items" .}}
+{{if or .Page.Older .Page.Newest}}<nav aria-label="Notification pages">
+  {{if .Page.Newest}}<a href="{{.Page.Newest}}">Newest notifications</a>{{end}}
+  {{if .Page.Older}}<a href="{{.Page.Older}}">Older notifications</a>{{end}}
+</nav>{{end}}
+{{end}}
 
 {{define "notifications:notification-actions"}}<form method="post" action="/notifications/read-all"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/notifications"><button type="submit">Mark all read</button></form>{{end}}

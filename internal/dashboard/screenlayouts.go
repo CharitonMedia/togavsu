@@ -73,7 +73,7 @@ var screenDecls = map[string]screenDecl{
 			{ID: "notification-list", Title: "Recent notifications"},
 			{ID: "notification-actions", Title: "Mark as read"},
 		}},
-		back: fixedBack("/notifications"),
+		back: keepQuery("cursor", "unread"),
 	},
 	"help.html": {
 		page: pagelayout.Page{ID: HelpPageID, Title: "Help & Training", Panels: []pagelayout.Panel{

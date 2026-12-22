@@ -188,8 +188,7 @@ func TestSchemaContract(t *testing.T) {
 		}
 	}
 	seen := map[string]bool{}
-	for _, rec := range domain.RecordTypes() {
-		name := rec.TableName()
+	checkColumns := func(name string, columns []string) {
 		if seen[name] {
 			t.Fatal("duplicate", name)
 		}
@@ -198,18 +197,27 @@ func TestSchemaContract(t *testing.T) {
 		if !ok {
 			t.Fatal("missing table", name)
 		}
-		for _, col := range columnsOf(t, reflect.TypeOf(rec)) {
+		for _, col := range columns {
 			if !regexp.MustCompile(`(?m)^\s+` + regexp.QuoteMeta(col) + `\s`).MatchString(body) {
 				t.Errorf("%s missing column %s", name, col)
 			}
 		}
+	}
+	for _, rec := range domain.RecordTypes() {
+		checkColumns(rec.TableName(), columnsOf(t, reflect.TypeOf(rec)))
+	}
+	// Native Pasu records live in the later embedded migration, but must keep
+	// the same metadata as every base-schema record.
+	pasuTables := []string{"pasu_tasks", "pasu_task_comments", "pasu_inbox"}
+	for _, name := range pasuTables {
+		checkColumns(name, columnsOf(t, reflect.TypeOf(domain.Meta{})))
 	}
 	for name := range bodies {
 		if !seen[name] && !laterRangeTables[name] {
 			t.Errorf("unexpected table %s", name)
 		}
 	}
-	if len(seen) != 53 {
+	if len(seen) != 53+len(pasuTables) {
 		t.Fatal(len(seen))
 	}
 }
@@ -501,7 +509,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2440: "open-matter-access"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2440: "open-matter-access", 2450: "pasu-task-core"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -512,7 +520,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 21 {
+	if len(want) != 0 || len(ms) != 22 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -1043,7 +1051,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440, 2450}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {

@@ -286,6 +286,19 @@ _OPERATIONS = (
     'supervisor; PRD 6 "Updates without restarts" covers update records.'
 )
 CORE_EXTENSION_EXCLUSIONS = {
+    "PasuTask": (
+        "pasu_tasks",
+        "Pasu PRD, PASU-03. Native tasks retain their own authorization and canonical identity; not a module-view extension target.",
+    ),
+    "PasuTaskComment": (
+        "pasu_task_comments",
+        "Pasu PRD, PASU-03. Private native task comments inherit task access and are not attached through a module-view extension.",
+    ),
+    "PasuInboxItem": (
+        "pasu_inbox",
+        "Pasu PRD, PASU-03. Addressed inbox receipts have recipient isolation and must not be combined with module-view records.",
+    ),
+
     "Session": ("sessions", _CREDENTIAL),
     "ApiToken": ("api_tokens", _CREDENTIAL),
     "Setting": ("settings", _SETTINGS + " Rows are keyed by setting key and have no record id."),
@@ -1009,6 +1022,7 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
+
     "cancelScheduledRestore": (
         "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "
         "getRestoreNotice shows users that it was called off."
@@ -1403,6 +1417,9 @@ def _event_scope_choice(event: str, groups: list[set[str]]) -> list[str]:
     When the remaining emitters disagree, keep the read scope named by the event's own
     resource when one of them published it. Otherwise the event stays undeliverable.
     """
+    # Inbox receipt and acceptance are visible to recipients and admins, not module webhooks.
+    if event in ("pasu_inbox.received", "pasu_inbox.accepted"):
+        return []
     nonempty = [group for group in groups if group]
     if not nonempty:
         return []

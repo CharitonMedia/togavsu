@@ -205,10 +205,10 @@ func TestRetryPlainRoundTrip(t *testing.T) {
 func TestNotificationsPlainRoundTrip(t *testing.T) {
 	stored := domain.DefaultNotificationPrefs
 	rows := settings.NotifyRows(stored)
-	if len(rows) != 8 {
+	if len(rows) != 9 {
 		t.Fatalf("rows: %d", len(rows))
 	}
-	foundEgress := false
+	foundEgress, foundPasu := false, false
 	for _, r := range rows {
 		if r.Kind == "module_egress_denied" {
 			foundEgress = true
@@ -216,9 +216,15 @@ func TestNotificationsPlainRoundTrip(t *testing.T) {
 				t.Fatal("blocked module connection defaults are off")
 			}
 		}
+		if r.Kind == domain.PasuTaskNoticeKind {
+			foundPasu = true
+			if !r.InApp || r.Email || r.EmailRequired {
+				t.Fatalf("Pasu notices must default to in-app only: %+v", r)
+			}
+		}
 	}
-	if !foundEgress {
-		t.Fatal("blocked module connection kind is missing")
+	if !foundEgress || !foundPasu {
+		t.Fatal("a required notification kind is missing")
 	}
 
 	form := url.Values{}
@@ -232,14 +238,34 @@ func TestNotificationsPlainRoundTrip(t *testing.T) {
 	}
 	// Clearing trust email in the form still stores it locked on.
 	form.Del("trust_flag.email")
+	form.Set(domain.PasuTaskNoticeKind+".email", "on")
 	back, err := settings.ParseNotificationsForm(form)
 	if err != nil {
 		t.Fatal(err)
 	}
 	again := settings.NotifyRows(back)
 	for _, r := range again {
+		if r.Kind == domain.PasuTaskNoticeKind && (!r.InApp || r.Email) {
+			t.Fatalf("Pasu could not persist its in-app-only setting: %+v", r)
+		}
 		if r.Kind == "trust_flag" && (!r.Email || !r.EmailRequired) {
 			t.Fatalf("trust flag email must stay on: %+v", r)
+		}
+	}
+	form.Del(domain.PasuTaskNoticeKind + ".in_app")
+	disabled, err := settings.ParseNotificationsForm(form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range settings.NotifyRows(disabled) {
+		if r.Kind == domain.PasuTaskNoticeKind && r.InApp {
+			t.Fatal("clearing the Pasu checkbox did not persist an explicit opt-out")
+		}
+	}
+	const legacy = `{"in_app":["deadline_reminder"],"email":["trust_flag"]}`
+	for _, r := range settings.NotifyRows(legacy) {
+		if (r.Kind == domain.PasuTaskNoticeKind || r.Kind == "deadline_reminder") != r.InApp {
+			t.Fatalf("legacy defaults changed unexpectedly: %+v", r)
 		}
 	}
 	summary := settings.FormatNotificationsPlain(stored)
