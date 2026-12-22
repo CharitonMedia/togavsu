@@ -114,6 +114,18 @@
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "Owner instruction 2026-12-21: Fix those five issues in one PR and get it merged. No new requirements and no endless testing cycles. Keep everything else on hold."
+    },
+    "pr:378": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Controller and development-worker infrastructure only; preserve existing task contracts, holds, tests and release gates.",
+      "criteria": {
+        "BUILD-01": "Free-first worker routing on LawLab; no Cursor, Claude, paid OpenCode Go or Codex development dispatch.",
+        "BUILD-02": "CheaperInference integration with a hard shared $39/day maximum including in-flight reservations; fail closed on uncertain spend or pricing.",
+        "BUILD-03": "Privacy enforcement: no client data, credentials or private source sent to external providers; non-ZDR routes require explicit permission, and private data requires ZDR.",
+        "BUILD-04": "Codex restricted to independent checkpoint reviews on Render-1."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner instruction 2026-12-21: Approved. Get that PR merged with those four acceptance criteria locked. Keep the $39/day hard cap and everything else on hold."
     }
   },
   "task_contracts": {
