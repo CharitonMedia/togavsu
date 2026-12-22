@@ -169,11 +169,12 @@ func pasuChatMessageViewsOf(msgs []pasuChatMessageRecord) []pasuChatMessageView 
 }
 
 type pasuChatDraftView struct {
-	Text         string `json:"text"`
-	ConnectionID string `json:"connection_id,omitempty"`
-	Model        string `json:"model,omitempty"`
-	Effort       string `json:"effort,omitempty"`
-	Blocked      bool   `json:"blocked"`
+	Text               string `json:"text"`
+	ConnectionID       string `json:"connection_id,omitempty"`
+	ConnectionRevision int64  `json:"connection_revision,omitempty"`
+	Model              string `json:"model,omitempty"`
+	Effort             string `json:"effort,omitempty"`
+	Blocked            bool   `json:"blocked"`
 }
 
 type pasuChatShareView struct {
@@ -222,7 +223,7 @@ func (a *App) pasuChatView(ctx context.Context, p domain.Principal, rec pasuChat
 	if kind != pasuChatOwner {
 		return view, nil
 	}
-	draft := pasuChatDraftView{Text: rec.DraftText, ConnectionID: rec.DraftConnectionID, Model: rec.DraftModel, Effort: rec.DraftEffort}
+	draft := pasuChatDraftView{Text: rec.DraftText, ConnectionID: rec.DraftConnectionID, ConnectionRevision: rec.DraftConnectionRevision, Model: rec.DraftModel, Effort: rec.DraftEffort}
 	draft.Blocked = a.pasuChatDraftBlocked(ctx, p, rec)
 	view.Draft = &draft
 	shares := make([]pasuChatShareView, 0, len(rec.Shares))
@@ -258,8 +259,11 @@ func (a *App) pasuChatDraftBlocked(ctx context.Context, p domain.Principal, rec 
 	if err != nil {
 		return true
 	}
+	// The saved revision must match too: a changed or revoked connection
+	// revision keeps the draft blocked until the picker is used again. An
+	// unset revision (0) never matches, since approvals carry revision >= 1.
 	for _, m := range approved {
-		if m.ConnectionID == rec.DraftConnectionID && m.Model == rec.DraftModel {
+		if m.ConnectionID == rec.DraftConnectionID && m.Model == rec.DraftModel && m.ConnectionRevision == uint64(rec.DraftConnectionRevision) {
 			return false
 		}
 	}
@@ -434,14 +438,15 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Version           int64           `json:"version"`
-		Visibility        json.RawMessage `json:"visibility"`
-		DraftText         json.RawMessage `json:"draft_text"`
-		DraftConnectionID json.RawMessage `json:"draft_connection_id"`
-		DraftModel        json.RawMessage `json:"draft_model"`
-		DraftEffort       json.RawMessage `json:"draft_effort"`
+		Version            int64           `json:"version"`
+		Visibility         json.RawMessage `json:"visibility"`
+		DraftText          json.RawMessage `json:"draft_text"`
+		DraftConnectionID  json.RawMessage `json:"draft_connection_id"`
+		DraftConnectionRev json.RawMessage `json:"draft_connection_revision"`
+		DraftModel         json.RawMessage `json:"draft_model"`
+		DraftEffort        json.RawMessage `json:"draft_effort"`
 	}
-	if _, err := decodePasu(r, &in, "visibility", "draft_text", "draft_connection_id", "draft_model", "draft_effort"); err != nil {
+	if _, err := decodePasu(r, &in, "visibility", "draft_text", "draft_connection_id", "draft_connection_revision", "draft_model", "draft_effort"); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -474,6 +479,14 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 				return nil, domain.Invalid("draft_text", "the draft is too long")
 			}
 		}
+		draftConnRev := c.DraftConnectionRevision
+		if len(in.DraftConnectionRev) > 0 && !bytesEqual(in.DraftConnectionRev, []byte("null")) {
+			var rev int64
+			if json.Unmarshal(in.DraftConnectionRev, &rev) != nil || rev < 1 {
+				return nil, domain.Invalid("draft_connection_revision", "supply the connection revision the picker showed")
+			}
+			draftConnRev = rev
+		}
 		draftConn, draftModel, draftEffort := c.DraftConnectionID, c.DraftModel, c.DraftEffort
 		for _, field := range []struct {
 			raw json.RawMessage
@@ -491,6 +504,7 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		c.Visibility = visibility
 		c.DraftText = draftText
 		c.DraftConnectionID = draftConn
+		c.DraftConnectionRevision = draftConnRev
 		c.DraftModel = draftModel
 		c.DraftEffort = draftEffort
 		// Going private revokes every share at once: denial is immediate.

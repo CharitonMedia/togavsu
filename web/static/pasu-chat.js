@@ -333,6 +333,9 @@
       version: current.version,
       draft_text: textEl.value,
       draft_connection_id: sel ? sel.connection_id : null,
+      // The exact connection revision the picker showed travels with the
+      // selection, so reopening never adopts a changed or revoked revision.
+      draft_connection_revision: sel && sel.connection_revision ? sel.connection_revision : null,
       draft_model: sel ? sel.model : null,
       draft_effort: sel && effortEl.value ? effortEl.value : null
     };
@@ -383,11 +386,18 @@
         var draft = view.draft || {};
         if (draft.connection_id && draft.model) {
           // Resolve the saved draft selection against the current approved
-          // catalog once, so Send can carry the exact revision. The server has
-          // already flagged a blocked choice; this only fills the label.
+          // catalog once. Adoption requires an exact connection, model and
+          // revision match: a changed or revoked revision keeps the choice
+          // blocked until the user explicitly picks again — the currently
+          // approved revision for the same connection is never adopted
+          // silently. The server has already flagged a blocked choice; this
+          // only fills the label.
           try {
             var models = await loadModels();
-            var match = models.find(function (m) { return m.connection_id === draft.connection_id && m.model === draft.model; });
+            var match = models.find(function (m) {
+              return m.connection_id === draft.connection_id && m.model === draft.model &&
+                m.connection_revision === draft.connection_revision;
+            });
             if (match) {
               picker.setValue(match);
               rebuildEfforts(match);
@@ -395,7 +405,7 @@
             }
           } catch (e) { /* the server-computed blocked flag still governs */ }
           if (draft.blocked) {
-            showBlocked("The saved model choice is no longer approved. Choose a current model to send; your draft text is kept.");
+            showBlocked("The saved model choice is no longer approved at the revision it was saved with. Choose a current model to send; your draft text is kept.");
           } else if (!picker.getValue()) {
             showBlocked("The saved model choice is no longer in the approved catalog. Choose a model to send; your draft text is kept.");
           }
