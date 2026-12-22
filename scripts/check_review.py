@@ -47,6 +47,18 @@ def owner_approved_append(context, proposed):
     return False
 
 
+def approved_pasu_sync(context, registry, proposed):
+    entry = registry["contracts"].get("pr:384", {})
+    return (context.get("repo", "CharitonMedia/togavsu") == "CharitonMedia/togavsu"
+            and context.get("pr") == 384 and context.get("task_id") == "control"
+            and context.get("base_ref") == "build/pasu"
+            and entry.get("repo") == "CharitonMedia/togavsu"
+            and entry.get("approved_by") == "Patrick Nolan"
+            and bool(entry.get("approval_ref"))
+            and "PASU-SYNC-01" in entry.get("criteria", {})
+            and proposed == registry)
+
+
 def locked_contract(context, registry=None, authorize_append=False):
     """Resolve only control-owned, frozen acceptance requirements, never candidate prose."""
     if registry is None:
@@ -65,12 +77,18 @@ def locked_contract(context, registry=None, authorize_append=False):
         diff = subprocess.check_output(["git", "-C", str(candidate), "diff", "--name-only",
                                        "--no-renames", base + "..." + head], text=True).splitlines()
         if LOCK_PATH in diff:
-            proposed = json.loads(subprocess.check_output(["git", "-C", str(candidate), "show",
-                                                           head + ":" + LOCK_PATH], text=True))
-            if task != "control" or not append_only(registry, proposed):
-                raise ValueError("An acceptance-lock approval cannot alter an existing contract")
-            if authorize_append and not owner_approved_append(context, proposed):
-                raise ValueError("HOLD: owner must approve the exact proposed registry digest")
+            proposed_raw = subprocess.check_output(["git", "-C", str(candidate), "show",
+                                                    head + ":" + LOCK_PATH])
+            proposed = json.loads(proposed_raw.decode("utf-8"))
+            # This one reviewed sync copies the trusted-main registry, never an append,
+            # replacement, or candidate-supplied approval.
+            sync = (approved_pasu_sync(context, registry, proposed)
+                    and proposed_raw == (ROOT / LOCK_PATH).read_bytes())
+            if not sync:
+                if task != "control" or not append_only(registry, proposed):
+                    raise ValueError("An acceptance-lock approval cannot alter an existing contract")
+                if authorize_append and not owner_approved_append(context, proposed):
+                    raise ValueError("HOLD: owner must approve the exact proposed registry digest")
             registry_only = diff == [LOCK_PATH]
     entry = registry["contracts"].get("pr:" + str(number))
     if entry is not None and entry.get("repo") == repo:

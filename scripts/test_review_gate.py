@@ -10,6 +10,7 @@ import textwrap
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from check_review import append_only, digest, locked_contract, validate
 
@@ -139,6 +140,59 @@ class ReviewGateTests(unittest.TestCase):
         modified["contracts"]["task:contracts"] = {"scope": "Replacement", "criteria": {"X-01": "New"},
                                                         "assignment_digest": "a" * 64}
         self.assertFalse(append_only(registry, modified))
+
+    def test_exact_pasu_registry_sync_only(self):
+        raw = (ROOT / "docs/build/acceptance-locks.json").read_bytes()
+        registry = json.loads(raw)
+        with tempfile.TemporaryDirectory() as directory:
+            trusted = Path(directory)
+            candidate = trusted / "candidate"
+            candidate.mkdir()
+            lock = Path("docs/build/acceptance-locks.json")
+            (trusted / lock).parent.mkdir(parents=True)
+            (trusted / lock).write_bytes(raw)
+            (candidate / lock).parent.mkdir(parents=True)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(candidate), *args],
+                    stderr=subprocess.DEVNULL, text=True).strip()
+
+            git("init")
+            git("config", "user.name", "Synthetic test")
+            git("config", "user.email", "test@example.invalid")
+            git("commit", "--allow-empty", "-m", "Pasu before sync")
+            base = git("rev-parse", "HEAD")
+
+            def revision(content):
+                (candidate / lock).write_bytes(content)
+                git("add", str(lock))
+                git("commit", "-m", "Synthetic registry candidate")
+                return git("rev-parse", "HEAD")
+
+            exact = revision(raw)
+            context = {"repo": "CharitonMedia/togavsu", "pr": 384,
+                       "task_id": "control", "base_ref": "build/pasu",
+                       "base": base, "head": exact}
+            with patch("check_review.ROOT", trusted):
+                self.assertEqual(locked_contract(context, authorize_append=True),
+                                 registry["contracts"]["pr:384"])
+                for key, value in [("pr", 385), ("task_id", "unassigned"),
+                                   ("base_ref", "main"), ("repo", "other/repo")]:
+                    with self.subTest(key=key), self.assertRaises(ValueError):
+                        locked_contract(dict(context, **{key: value}), authorize_append=True)
+                different_bytes = revision(raw + b"\n")
+                self.assertEqual(json.loads(raw + b"\n"), registry)
+                with self.assertRaises(ValueError):
+                    locked_contract(dict(context, head=different_bytes), authorize_append=True)
+                bom_head = revision(b"\xef\xbb\xbf" + raw)
+                with self.assertRaisesRegex(ValueError, "BOM"):
+                    locked_contract(dict(context, head=bom_head), authorize_append=True)
+                modified = json.loads(raw)
+                modified["contracts"]["pr:362"]["criteria"]["P05-01"] = "changed"
+                modified_head = revision(json.dumps(modified).encode())
+                with self.assertRaises(ValueError):
+                    locked_contract(dict(context, head=modified_head), authorize_append=True)
 
     def test_wrong_assignment_is_rejected_even_with_advisories_only(self):
         with self.assertRaisesRegex(ValueError, "different assignment"):
