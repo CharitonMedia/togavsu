@@ -188,7 +188,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    as a prerelease and keep the notes the publish job wrote: they open with
    [alpha-notice.md](alpha-notice.md), Patrick's Dec 5, 2026 early alpha notice, say the
    images and packages are signed, and tell installers to download
-   `togavsu-install-<tag>.zip`. Keep every asset above: signatures, digests, the 15
+   `togavsu-install-<tag>.zip`. Keep every asset above: signatures, digests, the 16
    `<id>.signed.json` packages, `modules.json`, the pinned `compose.yaml`,
    `togavsu-setup-skill.zip` and `togavsu-install-<tag>.zip`:
 
@@ -248,4 +248,4 @@ independent sources of trust.
 
 ## Release verification tests
 
-`tests/test_release_ci.py` checks that Release acceptance selects the same tag at checkout and verification, uses a checksum-pinned cosign, and has read-only repository access. It runs `verify-release.sh` with synthetic artifacts and exercises verification of all 18 image references, untagged and mismatched revisions, invalid signatures, and missing or mismatched public keys.
+`tests/test_release_ci.py` checks that Release acceptance selects the same tag at checkout and verification, uses a checksum-pinned cosign, and has read-only repository access. It runs `verify-release.sh` with synthetic artifacts and exercises verification of all 19 image references, untagged and mismatched revisions, invalid signatures, and missing or mismatched public keys.

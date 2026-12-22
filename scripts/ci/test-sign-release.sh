@@ -182,7 +182,7 @@ if new != expected:
     sys.exit('patch changed bytes outside container.image/container.digest')
 PY
 done < "$test_work/tags"
-echo "PASS argument checks and minimal manifest patches for 15 reference modules"
+echo "PASS argument checks and minimal manifest patches for 16 reference modules"
 cat > "$test_work/edge.yaml" <<'YAML'
 id: documents
 version: '1.1.0'
