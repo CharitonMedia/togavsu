@@ -53,7 +53,13 @@ var pasuChatEffortAdverts struct {
 func pasuChatEffortFor(model string) []string {
 	pasuChatEffortAdverts.RLock()
 	defer pasuChatEffortAdverts.RUnlock()
-	return slices.Clone(pasuChatEffortAdverts.byModel[model])
+	// The picker contract publishes an array, so an unadvertised model reports
+	// an empty list rather than null.
+	out := slices.Clone(pasuChatEffortAdverts.byModel[model])
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 // pasuChatSetEffortAdverts is the test seam for synthetic effort metadata.
