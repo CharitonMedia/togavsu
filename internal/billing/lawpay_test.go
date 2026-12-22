@@ -552,3 +552,55 @@ func TestPlanNoticesReachTheAssignedStaff(t *testing.T) {
 		t.Fatalf("attorney-side plan notices go to %v", to)
 	}
 }
+
+func TestAutopayFirmNoticesReachAssignedStaff(t *testing.T) {
+	f, _, _, matter, _, _ := pmsFixture(t)
+	attorney, assigned := f.attorney.UserID, f.staff.UserID
+	if _, err := f.ps.PatchMatter(f.ctx, f.admin, matter, practice.MatterPatch{
+		ResponsibleAttorneyID: &attorney, AssignedStaffID: &assigned,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	attorneyRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAttorney})
+	staffRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
+	accountantRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAccountant})
+	for _, tc := range []struct {
+		name   string
+		active bool
+		roles  string
+		want   []string
+	}{
+		{"active assigned staff", true, staffRoles, []string{"lawyer@example.test", "staff@example.test"}},
+		{"inactive assigned staff", false, staffRoles, []string{"lawyer@example.test"}},
+		{"assigned accountant", true, accountantRoles, []string{"lawyer@example.test"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
+				return []domain.User{
+					{Meta: domain.Meta{ID: attorney}, Email: "lawyer@example.test", Roles: attorneyRoles, Active: true},
+					{Meta: domain.Meta{ID: assigned}, Email: "staff@example.test", Roles: tc.roles, Active: tc.active},
+					{Meta: domain.Meta{ID: f.id()}, Email: "other@example.test", Roles: staffRoles, Active: true},
+				}, nil
+			}
+			invoice := Invoice{MatterID: matter, Number: "SYN-1", BalanceDueCents: 500}
+			enrollment := InvoiceAutopay{MatterID: matter, CapCents: 100}
+			for name, send := range map[string]func(){
+				"over limit": func() { f.svc.overLimitEmail(f.ctx, enrollment, invoice) },
+				"failed payment": func() {
+					f.svc.failedEmail(f.ctx, enrollment, invoice, AutopayCharge{AmountCents: 500})
+				},
+			} {
+				f.mail.sent = nil
+				send()
+				var got []string
+				for _, mail := range f.mail.sent {
+					got = append(got, mail.To...)
+				}
+				sort.Strings(got)
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("%s: recipients %v, want %v", name, got, tc.want)
+				}
+			}
+		})
+	}
+}

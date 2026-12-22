@@ -20,6 +20,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // Invoice autopay (batch 3 PRD 5.7). A client who pays on a matter in the portal can tick
@@ -2734,12 +2735,13 @@ func (s *Service) overLimitEmail(ctx context.Context, ap InvoiceAutopay, inv Inv
 			"Invoice %s from %s on %s has a balance of %s, which is over your autopay limit of %s per invoice. It won't be charged automatically. Please pay it from your client portal or contact the firm.%s",
 			inv.Number, firm, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), s.portalLine(ctx, inv.ID)))
 	}
-	if !s.autopayStaffRecipient(ctx, m.ResponsibleAttorneyID) {
-		return
-	}
-	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
+	to, _ := s.planStaff(ctx, inv.MatterID, settings.PlanNotifyAttorney)
+	text := fmt.Sprintf(
 		"Invoice %s on %s %s has a balance of %s, which is over the autopay limit of %s per invoice that %s set. Nothing was scheduled. %s",
-		inv.Number, m.Number, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), client, told))
+		inv.Number, m.Number, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), client, told)
+	for _, recipient := range to {
+		s.autopayMail(ctx, recipient, subject, text)
+	}
 }
 
 func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoice, c AutopayCharge) {
@@ -2774,12 +2776,13 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 			"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open. %s may try the same charge again by itself over the next few days; %s%s",
 			dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, processor, clientRetry, s.portalLine(ctx, inv.ID)))
 	}
-	if !s.autopayStaffRecipient(ctx, m.ResponsibleAttorneyID) {
-		return
-	}
-	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
+	to, _ := s.planStaff(ctx, inv.MatterID, settings.PlanNotifyAttorney)
+	text := fmt.Sprintf(
 		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s The invoice is still open. Togavsu won't ask for the charge again, but %s may retry it by itself, and %s",
-		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, told, processor, firmRetry))
+		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, told, processor, firmRetry)
+	for _, recipient := range to {
+		s.autopayMail(ctx, recipient, subject, text)
+	}
 }
 
 // scheduleUnknownEmail asks the responsible attorney to check LawPay for
