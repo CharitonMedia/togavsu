@@ -206,7 +206,7 @@
       "approved_by": "Patrick Nolan",
       "approval_ref": "Owner delegated batch authorization on December 21, 2026: boundaries previously set; agents are authorized to work within the existing handoff contracts, without separate approval interruptions. No expansion, no other PRs, no migration work or deployment."
     },
-    "task:scoped-existing-prs": {
+    "pr:381": {
       "repo": "CharitonMedia/togavsu",
       "scope": "LawLab controller intake for the seven owner-approved existing PRs only; no product code or change to any existing contract.",
       "criteria": {
@@ -214,7 +214,6 @@
         "INTAKE-02": "Keep both global STOP files, existing branch protections and the $39/day gateway budget intact; permit only isolated scoped lane execution with the approved free-first models, public code and synthetic inputs.",
         "INTAKE-03": "Expose a bounded intake/status path for Dot and T3, reject arbitrary commands or prompts, persist run identity and prevent duplicate dispatch and more than three total correction passes; results stay on the existing PR and independent checkpoint and merge gates remain mandatory."
       },
-      "assignment_digest": "514337e41f33d5d04cc33bf63fc5e4514d9cca22a398bf0ecaf2a5b4b58c66ea",
       "approved_by": "Patrick Nolan",
       "approval_ref": "December 21, 2026: owner go order to Dot and T3, with seven contracts locked; explicitly authorized scoped Pasu lane/control sync and requested T3 controller intake, retaining all other holds and cost limits."
     }
