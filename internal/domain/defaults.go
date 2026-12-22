@@ -112,6 +112,17 @@ const (
 	PasuTaskFirstDateYear  = 1
 )
 
+// Pasu assistant plan and stage-run bounds (PASU-08), not firm settings.
+const (
+	PasuAssistantTitleMaxChars  = 250
+	PasuAssistantTextMaxChars   = 4000
+	PasuAssistantNameMaxChars   = 160
+	PasuAssistantMaxStages      = 6
+	PasuAssistantInputMaxBytes  = 1 << 18
+	PasuAssistantOutputMaxChars = 64000
+	PasuAssistantStageLease     = 10 * time.Minute
+)
+
 // Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.
 const (
 	NotificationTitleMaxChars = 200

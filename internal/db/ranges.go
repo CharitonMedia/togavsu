@@ -64,6 +64,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "d2-core-hooks", Min: 2430, Max: 2439},
 		{Task: "open-matter-access", Min: 2440, Max: 2449},
 		{Task: "pasu-task-core", Min: 2450, Max: 2459},
+		{Task: "pasu-assistant", Min: 2460, Max: 2469},
 	}
 }
 

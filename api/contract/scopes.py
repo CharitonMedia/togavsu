@@ -49,6 +49,8 @@ SCOPES = {
     "pasu_tasks:write": "Create, update, assign or comment on a canonical Pasu task; link an authorized file version.",
     "pasu_inbox:read": "Read your Pasu inbox or, for an admin, a selected recipient’s inbox.",
     "pasu_inbox:write": "Send a Pasu handoff or accept a handoff addressed to the caller.",
+    "pasu_assistant:read": "Read Pasu assistant plans, runs, checkpoints and a stage’s worker orientation.",
+    "pasu_assistant:write": "Propose, edit or decide an assistant plan, start its run, execute a fenced stage attempt or review a stage.",
     "files:read": "Read file metadata, versions, and renditions.",
     "files:write": "Upload, rename, move, and trash files.",
     "files:share": "Get a short-lived link that serves one file's current version once, with no sign-in, to hand to an outside service.",

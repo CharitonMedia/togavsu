@@ -328,6 +328,16 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-tasks | `POST` | `/api/v1/pasu/inbox` | `sendPasuInboxHandoff` | required:sendPasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
 | pasu-tasks | `POST` | `/api/v1/pasu/inbox/{inbox_id}/delegate` | `delegatePasuInboxHandoff` | required:delegatePasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
 | pasu-tasks | `POST` | `/api/v1/pasu/inbox/{inbox_id}/accept` | `acceptPasuInboxHandoff` | required:acceptPasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
+| pasu-assistant | `GET` | `/api/v1/pasu/assistant/plans` | `listPasuAssistantPlans` | required:listPasuAssistantPlans | admin, attorney, staff | pasu_assistant:read |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/plans` | `proposePasuAssistantPlan` | required:proposePasuAssistantPlan | admin, attorney, staff | pasu_assistant:write, files:read |
+| pasu-assistant | `GET` | `/api/v1/pasu/assistant/plans/{plan_id}` | `getPasuAssistantPlan` | required:getPasuAssistantPlan | admin, attorney, staff | pasu_assistant:read |
+| pasu-assistant | `PATCH` | `/api/v1/pasu/assistant/plans/{plan_id}` | `editPasuAssistantPlan` | required:editPasuAssistantPlan | admin, attorney, staff | pasu_assistant:write, files:read |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/plans/{plan_id}/decision` | `decidePasuAssistantPlan` | required:decidePasuAssistantPlan | admin, attorney, staff | pasu_assistant:write, pasu_tasks:write |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/plans/{plan_id}/runs` | `startPasuAssistantRun` | required:startPasuAssistantRun | admin, attorney, staff | pasu_assistant:write |
+| pasu-assistant | `GET` | `/api/v1/pasu/assistant/runs/{run_id}` | `getPasuAssistantRun` | required:getPasuAssistantRun | admin, attorney, staff | pasu_assistant:read |
+| pasu-assistant | `GET` | `/api/v1/pasu/assistant/runs/{run_id}/stages/{stage_id}/orientation` | `getPasuAssistantOrientation` | required:getPasuAssistantOrientation | admin, attorney, staff | pasu_assistant:read |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/execute` | `executePasuAssistantStage` | required:executePasuAssistantStage | admin, attorney, staff | pasu_assistant:write, pasu_assistant:read, pasu_tasks:read, pasu_tasks:write, files:read, files:write |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/review` | `reviewPasuAssistantStage` | required:reviewPasuAssistantStage | admin, attorney | pasu_assistant:write, pasu_tasks:read, pasu_tasks:write |
 | files | `GET` | `/api/v1/files` | `listFile` | required:listFile | admin, attorney, staff, accountant, client | files:read |
 | files, file-uploads | `POST` | `/api/v1/files` | `publishFile` | required:publishFile | admin, attorney, staff, client | files:write |
 | files | `GET` | `/api/v1/files/{file_id}` | `getFile` | required:getFile | admin, attorney, staff, accountant, client | files:read |
@@ -584,4 +594,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | ai | `PUT` | `/api/v1/ai/connections` | `putPasuAiConnections` | required:putPasuAiConnections | admin | ai:admin |
 | ai | `POST` | `/api/v1/ai/connections/check` | `checkPasuAiConnection` | required:checkPasuAiConnection | admin | ai:admin |
 
-Operations: 578.
+Operations: 588.

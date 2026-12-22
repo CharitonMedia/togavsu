@@ -298,6 +298,14 @@ CORE_EXTENSION_EXCLUSIONS = {
         "pasu_inbox",
         "Pasu PRD, PASU-03. Addressed inbox receipts have recipient isolation and must not be combined with module-view records.",
     ),
+    "PasuAssistantPlan": (
+        "pasu_assistant_plans",
+        "Pasu PRD, PASU-08. Assistant plans are reviewable office-runtime state behind their own scope gate, not module-view extension targets.",
+    ),
+    "PasuAssistantRun": (
+        "pasu_assistant_runs",
+        "Pasu PRD, PASU-08. Run progress is fenced assistant runtime state, not a record modules attach through a module-view extension.",
+    ),
 
     "Session": ("sessions", _CREDENTIAL),
     "ApiToken": ("api_tokens", _CREDENTIAL),
@@ -1097,6 +1105,19 @@ EVENT_EXEMPTIONS = {
     ),
     "deferCourtCalendarProposal": (
         "Leaves the proposal in the review queue. It writes no calendar row and emits no activity-stream event."
+    ),
+    "proposePasuAssistantPlan": (
+        "Writes audit rows only. A proposed plan is reviewable assistant state, not a firm record; the "
+        "acceptance's Kanban tasks are covered by decidePasuAssistantPlan's pasu_task.created."
+    ),
+    "editPasuAssistantPlan": (
+        "Writes audit rows only. Editing a proposed plan changes reviewable assistant state and emits no "
+        "activity-stream event."
+    ),
+    "startPasuAssistantRun": (
+        "Writes audit rows only. Starting a run opens assistant runtime state; the stage effects that touch "
+        "a firm record emit their own pasu_task events from executePasuAssistantStage and "
+        "reviewPasuAssistantStage."
     ),
 }
 

@@ -42,6 +42,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
+	"github.com/CharitonMedia/togavsu/internal/pasuassist"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -132,6 +133,7 @@ type App struct {
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
 	Calendar          *calendar.Service
 	PasuTasks         *pasutasks.Service
+	PasuAssistant     *pasuassist.Service
 	pasuModelCatalog  inference.Catalog
 	pasuTLSRoots      *x509.CertPool
 	pasuCatalogChecks sync.Map
@@ -507,6 +509,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app.Calendar, app.Files, app.Editor, app.DocTender = docs.Calendar, docs.Files, docs.Editor, docs.DocTender
 	app.openPasuTasks()
+	app.openPasuAssistant()
 	app.Trust.PasuNoticesVisible = app.pasuNoticesVisible
 	app.Trust.NoticeMatterViews = app.noticeMatterViews
 	app.Trust.NoticeRecipientRoles = app.noticeRecipientRoles
