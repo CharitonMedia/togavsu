@@ -162,6 +162,35 @@ func (a *App) pasuChatFileAccess(ctx context.Context, p domain.Principal, fileID
 	return kind == pasuChatOwner, nil
 }
 
+// pasuChatEventAllows enforces the conversation audience on activity-feed and
+// timeline events for Pasu office-library transcripts. Non-Pasu files pass
+// through to the existing file event rules unchanged.
+func (a *App) pasuChatEventAllows(ctx context.Context, p domain.Principal, fileID domain.ID) (bool, error) {
+	readCtx, rows, err := a.pasuChatReadRows(ctx)
+	if err != nil {
+		return false, err
+	}
+	convID, found, err := rows.conversationIDForFile(readCtx, fileID)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return true, nil
+	}
+	if pasutasks.RequireStaff(p) != nil {
+		return false, nil
+	}
+	_, _, err = a.pasuChatLoadRecordFrom(readCtx, rows, p, convID)
+	if err != nil {
+		var apiErr *domain.APIError
+		if errors.As(err, &apiErr) && (apiErr.Code == domain.CodeNotFound || apiErr.Code == domain.CodeForbidden) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 type pasuChatAttachmentRef struct {
 	FileID    domain.ID `json:"file_id"`
 	VersionID domain.ID `json:"version_id"`

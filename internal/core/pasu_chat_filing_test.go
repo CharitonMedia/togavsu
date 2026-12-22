@@ -111,6 +111,16 @@ func TestPGPasuChatOfficeFilingPreservesAudienceAndRevocation(t *testing.T) {
 	if strings.Contains(d.admin.must(http.StatusOK, "GET", "/api/v1/files?library=true", nil).body, fileID) {
 		t.Fatal("admin discovered private chat office transcript in library list")
 	}
+	// Firm-wide activity feed must not expose private office transcript events or conversation IDs.
+	for name, who := range map[string]*client{"admin": d.admin, "peer": peer, "outsider": outsider} {
+		evBody := who.must(http.StatusOK, "GET", "/api/v1/events", nil).body
+		if strings.Contains(evBody, fileID) || strings.Contains(evBody, id) {
+			t.Fatalf("%s discovered private chat office transcript in /api/v1/events", name)
+		}
+	}
+	if !strings.Contains(d.staff.must(http.StatusOK, "GET", "/api/v1/events", nil).body, fileID) {
+		t.Fatal("owner did not see their own chat office transcript filing event")
+	}
 
 	// Mark shared and add peer: peer and admin oversight can read (read-only); outsider stays denied.
 	d.staff.must(http.StatusOK, "PATCH", thread, map[string]any{"version": created["version"], "visibility": "shared"})
@@ -119,21 +129,30 @@ func TestPGPasuChatOfficeFilingPreservesAudienceAndRevocation(t *testing.T) {
 	peer.must(http.StatusOK, "GET", "/api/v1/files/"+fileID, nil)
 	d.admin.must(http.StatusOK, "GET", "/api/v1/files/"+fileID, nil)
 	outsider.must(http.StatusNotFound, "GET", "/api/v1/files/"+fileID, nil)
+	if strings.Contains(outsider.must(http.StatusOK, "GET", "/api/v1/events", nil).body, fileID) {
+		t.Fatal("outsider discovered shared chat office transcript in /api/v1/events")
+	}
 	// Shared reader and oversight admin cannot mutate the owner's transcript.
 	peer.must(http.StatusForbidden, "PATCH", "/api/v1/files/"+fileID, map[string]any{"shared_with_client": true})
 	d.admin.must(http.StatusForbidden, "PATCH", "/api/v1/files/"+fileID, map[string]any{"shared_with_client": true})
 
-	// Revoke peer share: peer loses file access immediately; admin oversight still sees shared conversation.
+	// Revoke peer share: peer loses file access and event visibility immediately; admin oversight still sees shared conversation.
 	d.staff.must(http.StatusOK, "DELETE", "/api/v1/pasu/chat/shares/"+shareID, nil)
 	peer.must(http.StatusNotFound, "GET", "/api/v1/files/"+fileID, nil)
 	if strings.Contains(peer.must(http.StatusOK, "GET", "/api/v1/files?library=true", nil).body, fileID) {
 		t.Fatal("revoked reader still saw chat office transcript in library list")
 	}
+	if strings.Contains(peer.must(http.StatusOK, "GET", "/api/v1/events", nil).body, fileID) {
+		t.Fatal("revoked reader still saw chat office transcript in /api/v1/events")
+	}
 
-	// Switch back to private: admin oversight also loses access immediately.
+	// Switch back to private: admin oversight also loses file and event visibility immediately.
 	cur := d.staff.must(http.StatusOK, "GET", thread, nil).json
 	d.staff.must(http.StatusOK, "PATCH", thread, map[string]any{"version": cur["version"], "visibility": "private"})
 	d.admin.must(http.StatusNotFound, "GET", "/api/v1/files/"+fileID, nil)
+	if strings.Contains(d.admin.must(http.StatusOK, "GET", "/api/v1/events", nil).body, fileID) {
+		t.Fatal("admin still saw chat office transcript event after conversation returned to private")
+	}
 	d.staff.must(http.StatusOK, "GET", "/api/v1/files/"+fileID, nil)
 }
 

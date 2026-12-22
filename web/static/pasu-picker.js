@@ -187,7 +187,7 @@ window.PasuPicker = (function () {
       active = (next + items.length) % items.length;
       var el = items[active];
       el.classList.add("is-active");
-      list.setAttribute("aria-activedescendant", el.id);
+      filter.setAttribute("aria-activedescendant", el.id);
       el.scrollIntoView({block: "nearest"});
     }
 
@@ -225,7 +225,7 @@ window.PasuPicker = (function () {
         list.appendChild(el);
       });
       active = -1;
-      list.removeAttribute("aria-activedescendant");
+      filter.removeAttribute("aria-activedescendant");
     }
 
     function render() {

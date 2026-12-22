@@ -681,7 +681,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 							return inference.ErrDenied
 						}
 						if effort != "" {
-							store, storeErr := a.inferenceStore()
+							store, storeErr := a.inferenceStoreForContext(ctx)
 							if storeErr != nil {
 								return inference.ErrDenied
 							}

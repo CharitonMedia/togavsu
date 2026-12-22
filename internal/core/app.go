@@ -541,6 +541,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	docs.Files.SetFeeSignatureFile(app.Billing.IsSignatureFile)
 	docs.Files.SetPasuFileAccess(app.pasuChatFileAccess)
 	app.Practice.SetModuleCheck(app.moduleEnabled)
+	app.Practice.SetFileEventCheck(app.pasuChatEventAllows)
 	if app.tools, err = loadTools(api.MCPTools); err != nil {
 		return fail(err)
 	}

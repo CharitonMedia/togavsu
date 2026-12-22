@@ -63,7 +63,9 @@
   var draftTimer = null;
   var draftDirty = false;
   var draftSave = null;
+  var draftVersion = null;
   var draftConflict = null;
+  var blockedEffort = "";
   var openSequence = 0;
   var blocked = false;
   var needsPick = false;
@@ -203,23 +205,35 @@
     return models;
   }
 
-  function rebuildEfforts(option) {
+  function rebuildEfforts(option, unavailableSaved) {
     var keep = effortEl.value;
     effortEl.replaceChildren();
     var efforts = (option && option.efforts) || [];
-    if (!efforts.length) {
+    var savedMissing = unavailableSaved && efforts.indexOf(unavailableSaved) === -1 ? unavailableSaved : "";
+    blockedEffort = savedMissing;
+    if (savedMissing) {
+      var badOpt = new Option((savedMissing === "auto" ? "Auto" : savedMissing) + " (unavailable)", savedMissing);
+      badOpt.dataset.unavailable = "true";
+      effortEl.add(badOpt);
+    }
+    efforts.forEach(function (e) {
+      effortEl.add(new Option(e === "auto" ? "Auto" : e, e));
+    });
+    if (!efforts.length && !savedMissing) {
       if (effortWrapEl) effortWrapEl.hidden = true;
       effortEl.disabled = true;
       effortEl.value = "";
       return;
     }
-    efforts.forEach(function (e) {
-      effortEl.add(new Option(e === "auto" ? "Auto" : e, e));
-    });
     if (effortWrapEl) effortWrapEl.hidden = false;
-    effortEl.disabled = false;
-    if (efforts.indexOf(keep) !== -1) effortEl.value = keep;
-    else effortEl.value = efforts[0];
+    effortEl.disabled = !efforts.length;
+    if (savedMissing) {
+      effortEl.value = savedMissing;
+    } else if (efforts.indexOf(keep) !== -1) {
+      effortEl.value = keep;
+    } else {
+      effortEl.value = efforts[0];
+    }
   }
 
   // ---------------------------------------------------------------- messages
@@ -379,6 +393,19 @@
 
   // ---------------------------------------------------------------- polling
 
+  function applyBackgroundRefresh(view) {
+    // Keep draftVersion decoupled from background message/thread refreshes so
+    // an edit made in another tab is never silently overwritten on the next
+    // autosave. Surface a conflict immediately if the server draft moved ahead.
+    var remoteMoved = draftVersion != null && view.version > draftVersion;
+    current = view;
+    isOwner = viewIsOwner(view);
+    renderThread();
+    if (remoteMoved && isOwner && !draftConflict) {
+      showDraftConflict(view);
+    }
+  }
+
   function schedulePoll() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (!current || !pendingIds(current).length) return;
@@ -395,9 +422,7 @@
         var view = await api("GET", "/conversations/" + encodeURIComponent(polledId));
         if (!current || current.id !== polledId || polledOpen !== openSequence) return;
         if (view.version < current.version) return;
-        current = view;
-        isOwner = viewIsOwner(view);
-        renderThread();
+        applyBackgroundRefresh(view);
       } catch (e) {
         if (!current || current.id !== polledId || polledOpen !== openSequence) return;
         // A transient poll failure must not spam: stop and let the user retry.
@@ -414,9 +439,7 @@
     var opened = openSequence;
     var next = await api("GET", "/conversations/" + encodeURIComponent(id));
     if (!current || current.id !== id || opened !== openSequence || next.version < current.version) return;
-    current = next;
-    isOwner = viewIsOwner(current);
-    renderThread();
+    applyBackgroundRefresh(next);
   }
 
   function viewIsOwner(view) {
@@ -442,9 +465,16 @@
     var opened = openSequence;
     var path = "/conversations/" + encodeURIComponent(id);
     var sel = picker.getValue();
-    var effort = sel && !(effortWrapEl && effortWrapEl.hidden) && effortEl.value ? effortEl.value : null;
+    var effort = null;
+    if (blockedEffort) {
+      effort = blockedEffort;
+    } else if (sel) {
+      // Send empty string (not null) when the selected model advertises no
+      // effort control so any effort saved for a previous model is cleared.
+      effort = (effortWrapEl && effortWrapEl.hidden) ? "" : (effortEl.value || "");
+    }
     var body = {
-      version: forceVersion != null ? forceVersion : current.version,
+      version: forceVersion != null ? forceVersion : (draftVersion != null ? draftVersion : current.version),
       draft_text: textEl.value,
       draft_connection_id: sel ? sel.connection_id : null,
       draft_connection_revision: sel && sel.connection_revision ? sel.connection_revision : null,
@@ -457,6 +487,7 @@
         var view = await api("PATCH", path, body);
         if (current && current.id === id && opened === openSequence && view.version >= current.version) {
           current = view;
+          draftVersion = view.version;
           clearDraftConflict();
         }
         return true;
@@ -496,7 +527,7 @@
 
   async function applyDraftSelection(draft, opening, id) {
     picker.reset();
-    rebuildEfforts(null);
+    rebuildEfforts(null, "");
     if (!draft || !draft.connection_id || !draft.model) return;
     // Resolve the saved draft selection against the current approved
     // catalog once. Adoption requires an exact connection, model and
@@ -515,8 +546,9 @@
       }) || null;
       if (matchedOption) {
         picker.setValue(matchedOption);
-        rebuildEfforts(matchedOption);
-        if (draft.effort && (matchedOption.efforts || []).indexOf(draft.effort) !== -1) {
+        var missingEffort = draft.effort && (matchedOption.efforts || []).indexOf(draft.effort) === -1 ? draft.effort : "";
+        rebuildEfforts(matchedOption, missingEffort);
+        if (draft.effort && !missingEffort) {
           effortEl.value = draft.effort;
         }
       }
@@ -525,8 +557,10 @@
       showBlocked("The saved model or effort choice is no longer approved or available at the revision it was saved with. Choose a current option to send; your draft text is kept.");
     } else if (!picker.getValue()) {
       showBlocked("The saved model choice is no longer in the approved catalog. Choose a model to send; your draft text is kept.");
-    } else if (draft.effort && (!matchedOption || (matchedOption.efforts || []).indexOf(draft.effort) === -1)) {
+    } else if (blockedEffort) {
       showBlocked("The saved effort choice is no longer advertised for this model. Choose a supported effort or model to send; your draft text is kept.");
+    } else if (matchedOption && matchedOption.availability === "unavailable") {
+      showBlocked("The saved model choice is currently reported unavailable. Choose another model to send; your draft text is kept.");
     }
   }
 
@@ -552,6 +586,7 @@
       var opening = openSequence;
       clearDraftConflict();
       current = fresh;
+      draftVersion = fresh.version;
       isOwner = viewIsOwner(fresh);
       draftDirty = false;
       needsPick = false;
@@ -582,12 +617,13 @@
       filingFolderEl.replaceChildren();
       filingFolderField.hidden = true;
       current = view;
+      draftVersion = view.version;
       isOwner = viewIsOwner(view);
       needsPick = false;
       showBlocked("");
       textEl.value = view.draft ? view.draft.text : "";
       picker.reset();
-      rebuildEfforts(null);
+      rebuildEfforts(null, "");
       threadEl.hidden = false;
       composerEl.hidden = !isOwner;
       shareForm.hidden = !isOwner;
@@ -662,7 +698,16 @@
   textEl.addEventListener("input", markDraftDirty);
   textEl.addEventListener("blur", function () { saveDraft(); });
   effortEl.addEventListener("change", function () {
-    if (needsPick) { needsPick = false; updateSendState(); }
+    var v = picker.getValue();
+    var supported = v && (v.efforts || []).indexOf(effortEl.value) !== -1;
+    if (supported) {
+      blockedEffort = "";
+      var badOpt = effortEl.querySelector('option[data-unavailable="true"]');
+      if (badOpt) badOpt.remove();
+      needsPick = false;
+      if (v.availability !== "unavailable") showBlocked("");
+    }
+    updateSendState();
     markDraftDirty();
   });
 
@@ -692,8 +737,11 @@
       showBlocked("");
       // The send carries the text, so the stored draft no longer needs it.
       try {
-        var updated = await api("PATCH", endpoint, {version: current.version, draft_text: ""});
-        if (current && current.id === threadID && updated.version >= current.version) current = updated;
+        var updated = await api("PATCH", endpoint, {version: draftVersion != null ? draftVersion : current.version, draft_text: ""});
+        if (current && current.id === threadID && updated.version >= current.version) {
+          current = updated;
+          draftVersion = updated.version;
+        }
       } catch (e) { /* the draft clearing is best-effort; the message is sent */ }
       notice("");
       await refreshThread();
@@ -716,9 +764,12 @@
     var opened = openSequence;
     var visibility = sharedEl.checked ? "shared" : "private";
     try {
-      var updated = await api("PATCH", "/conversations/" + encodeURIComponent(threadId), {version: current.version, visibility: visibility});
+      await flushDraft();
+      if (!current || current.id !== threadId || opened !== openSequence) return;
+      var updated = await api("PATCH", "/conversations/" + encodeURIComponent(threadId), {version: draftVersion != null ? draftVersion : current.version, visibility: visibility});
       if (!current || current.id !== threadId || opened !== openSequence) return;
       current = updated;
+      draftVersion = updated.version;
       notice(visibility === "private" ? "Conversation is private again; every share was revoked." : "Conversation is shared. Add colleagues below.");
       renderThread();
       loadList(true);
@@ -831,9 +882,13 @@
     load: loadModels,
     onChange: function () {
       needsPick = false;
-      showBlocked("");
       var v = picker.getValue();
-      rebuildEfforts(v);
+      rebuildEfforts(v, "");
+      if (v && v.availability === "unavailable") {
+        showBlocked("The selected model is currently reported unavailable. Choose another model to send; your draft text is kept.");
+      } else {
+        showBlocked("");
+      }
       markDraftDirty();
       updateSendState();
     }
