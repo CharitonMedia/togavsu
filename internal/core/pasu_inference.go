@@ -733,14 +733,3 @@ func (a *App) recordPasuAttempt(ctx context.Context, actor domain.Principal, id 
 	}
 	return nil
 }
-
-// resumePasuInference takes the worker service's persisted, versioned stage
-// state. Checkpoint verification and the gateway's live route policy both run
-// before a resumed request can use a different model.
-func (a *App) resumePasuInference(ctx context.Context, actor domain.Principal, cp inference.Checkpoint, model inference.Key, class inference.DataClass, prompt doctender.Request, verify func(context.Context, inference.Checkpoint, inference.Key, inference.DataClass) error) (doctender.Response, []inference.Attempt, error) {
-	req, grant, err := inference.ResumeGrant(cp, model, class, verify)
-	if err != nil {
-		return doctender.Response{}, nil, err
-	}
-	return a.callPasuInference(ctx, actor, req, prompt, grant)
-}

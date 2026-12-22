@@ -367,38 +367,20 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		attempts[1].Receipt.Marker != inference.Private {
 		t.Fatalf("receipt did not identify actual allowed fallback: %#v", attempts[1].Receipt)
 	}
-	checkpoint := inference.Checkpoint{RunID: "synthetic-run", StageID: "draft", ScopeID: "synthetic-matter", ContractRevision: "contract-v2",
-		Previous: a, Inputs: []inference.PinnedInput{{RecordID: "synthetic-record", VersionID: "record-v3"}}}
-	storedVersion := "record-v3"
-	verify := func(_ context.Context, cp inference.Checkpoint, k inference.Key, class inference.DataClass) error {
-		if cp.RunID != checkpoint.RunID || cp.ContractRevision != checkpoint.ContractRevision || cp.ScopeID != checkpoint.ScopeID ||
-			len(cp.Inputs) != 1 || cp.Inputs[0].RecordID != "synthetic-record" || cp.Inputs[0].VersionID != storedVersion || k != b || class != inference.Protected {
-			return inference.ErrDenied
-		}
-		return nil
-	}
-	resumed, resumeEvidence, err := f.app.resumePasuInference(context.Background(), actor, checkpoint, b, inference.Protected, prompt, verify)
-	if err != nil || resumed.Model != b.Model || len(resumeEvidence) != 1 || resumeEvidence[0].Receipt.FellBack || secondaryCalls.Load() != 2 {
-		t.Fatalf("authorized alternate checkpoint resume did not land on the pinned route: %v", err)
-	}
-	storedVersion = "record-v4"
-	if _, _, err := f.app.resumePasuInference(context.Background(), actor, checkpoint, b, inference.Protected, prompt, verify); !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 2 {
-		t.Fatalf("changed pinned source resumed: %v", err)
-	}
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": false})
 	if _, attempts, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant); !errors.Is(err, inference.ErrDenied) ||
-		len(attempts) != 0 || primaryCalls.Load() != 1 || secondaryCalls.Load() != 2 {
+		len(attempts) != 0 || primaryCalls.Load() != 1 || secondaryCalls.Load() != 1 {
 		t.Fatalf("disabled bot inference reached transport or produced an attempt: %d/%d, %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
 	}
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.chat_enabled", map[string]any{"value": false})
 	revokeWhilePrimary.Store(true)
 	_, attempts, err = f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
-	if !errors.Is(err, inference.ErrDenied) || primaryCalls.Load() != 2 || secondaryCalls.Load() != 2 || len(attempts) != 1 {
+	if !errors.Is(err, inference.ErrDenied) || primaryCalls.Load() != 2 || secondaryCalls.Load() != 1 || len(attempts) != 1 {
 		t.Fatalf("fallback after scope revoked: primary %d secondary %d attempts %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
 	}
 	_, attempts, err = f.app.callPasuInference(context.Background(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant)
-	if !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 2 || len(attempts) != 0 {
+	if !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 1 || len(attempts) != 0 {
 		t.Fatalf("resuming revoked alternative reached transport: secondary %d attempts %d, %v", secondaryCalls.Load(), len(attempts), err)
 	}
 	// Owning data must commit before dispatch. An open caller transaction

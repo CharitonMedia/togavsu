@@ -131,13 +131,6 @@ func TestGatewayRechecksFallbackAndResume(t *testing.T) {
 			if strings.Contains(string(data), "secret-") || strings.Contains(string(data), "example.test") || strings.Contains(string(data), "raw synthetic") {
 				t.Fatalf("attempt metadata leaks protected values: %s", data)
 			}
-			grants = nil
-			sends = nil
-			g.CheckGrant = func(context.Context, Key, DataClass) error { return ErrDenied }
-			_, err = g.Call(context.Background(), Request{Primary: b, Class: Protected})
-			if len(sends) != 0 || !errors.Is(err, ErrDenied) {
-				t.Fatalf("revoked resume sent %v, error %v", sends, err)
-			}
 		})
 	}
 }
@@ -211,61 +204,6 @@ func TestRegistryRejectsUnauthenticatedEditsAndUnboundReplacement(t *testing.T) 
 	next.Connections[0].Mode = "oauth"
 	if err := ValidateChange(admin, old, next); !errors.Is(err, ErrConfig) {
 		t.Fatalf("unverified login mode: %v", err)
-	}
-}
-
-func TestValidatedCheckpointResumesOnExplicitAlternateModel(t *testing.T) {
-	r, a, b, now := fixture()
-	a.Operation, b.Operation = BotStage, BotStage
-	b.Model = "alternate-synthetic-model"
-	for i, key := range []Key{a, b} {
-		r.Approvals[i].Route = key
-		r.Approvals[i].Evidence.Route = key
-	}
-	cp := Checkpoint{RunID: "run-fixture", StageID: "draft", ScopeID: "matter-one", ContractRevision: "contract-v2",
-		Inputs: []PinnedInput{{RecordID: "source-one", VersionID: "record-v4"}}, Previous: a}
-	version, scope := "record-v4", "matter-one"
-	verify := func(_ context.Context, actual Checkpoint, route Key, class DataClass) error {
-		if actual.RunID != cp.RunID || actual.StageID != cp.StageID || actual.ContractRevision != cp.ContractRevision ||
-			actual.ScopeID != scope || len(actual.Inputs) != 1 || actual.Inputs[0].RecordID != "source-one" ||
-			actual.Inputs[0].VersionID != version || route != b || class != Protected {
-			return ErrDenied
-		}
-		return nil
-	}
-	req, check, err := ResumeGrant(cp, b, Protected, verify)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sends := 0
-	g := Gateway{Current: func(context.Context) (Registry, error) { return r, nil }, Now: func() time.Time { return now }, CheckGrant: check,
-		Send: func(_ context.Context, d Dispatch) ([]byte, error) {
-			sends++
-			if d.Connection.ID != b.ConnectionID || d.Model != b.Model {
-				t.Fatal("resumed on the wrong model")
-			}
-			return []byte("synthetic resumed stage"), nil
-		}}
-	got, err := g.Call(context.Background(), req)
-	if err != nil || sends != 1 || len(got.Attempts) != 1 || got.Attempts[0].Receipt.Model != b.Model {
-		t.Fatalf("valid resume failed: %v %d %v", err, sends, got.Attempts)
-	}
-	version = "record-v5"
-	_, err = g.Call(context.Background(), req)
-	if !errors.Is(err, ErrDenied) || sends != 1 {
-		t.Fatalf("changed pin sent request: %v %d", err, sends)
-	}
-	version = "record-v4"
-	scope = "matter-two"
-	_, err = g.Call(context.Background(), req)
-	if !errors.Is(err, ErrDenied) || sends != 1 {
-		t.Fatalf("changed scope sent request: %v %d", err, sends)
-	}
-	scope = "matter-one"
-	r.Approvals[1].Approved = false
-	_, err = g.Call(context.Background(), req)
-	if !errors.Is(err, ErrDenied) || sends != 1 {
-		t.Fatalf("revoked route resumed: %v %d", err, sends)
 	}
 }
 
