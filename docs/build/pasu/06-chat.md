@@ -1,6 +1,6 @@
 # PASU-06: Native model-agnostic chat and conversation filing
 
-Status: planning draft; implementation pending.
+Status: implemented on `pasu/06-chat`; awaiting exact-head CI and independent Codex checkpoint.
 
 Target: build/pasu in Togavsu core.
 
@@ -32,4 +32,4 @@ Personal layout changes do not alter chat scope or filing permissions. Check aut
 **Comparison references** — [OpenMausBot](https://github.com/milind-soni/OpenMausBot/blob/a227aaf37b518e173c0a81a146ed89b6ae01c901/src/components/ModelPicker.tsx#L465-L492) · [T3 Code](https://github.com/pingdotgg/t3code/blob/adc4877315ccc6fa61d583e9e1b9775843a85ef9/apps/web/src/components/chat/ProviderModelPicker.tsx#L145-L161)
 
 ## Validation
-No implementation or tests have been performed. Before ready for review, provide actual test commands and results, failure paths, UI QC where applicable, exact revision, simplification/debt review and pending checks. Do not merge a planning-only draft as completed functionality.
+Implemented on `pasu/06-chat` with native Go unit, settings, API contract, and Postgres integration coverage; exact revision checks and independent Codex review run on PR #363.

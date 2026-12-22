@@ -388,9 +388,17 @@ func (p PasuTransport) Discover(ctx context.Context, c inference.Connection, aut
 // DiscoverCatalog also reports whether absence from this response can be
 // treated as evidence that a model is unavailable.
 func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, bool, error) {
+	ids, _, complete, err := p.DiscoverCatalogMetadata(ctx, c, authorize)
+	return ids, complete, err
+}
+
+// DiscoverCatalogMetadata discovers model IDs alongside any provider-advertised
+// effort options per model ID. Only valid, explicitly advertised effort tokens
+// are retained; nothing is inferred or synthesized.
+func (p PasuTransport) DiscoverCatalogMetadata(ctx context.Context, c inference.Connection, authorize func(context.Context) (string, error)) ([]string, map[string][]string, bool, error) {
 	provider, err := pasuProvider(c)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	caller := ctx
 	ctx, cancel := context.WithTimeout(caller, p.Timeout)
@@ -399,22 +407,77 @@ func (p PasuTransport) DiscoverCatalog(ctx context.Context, c inference.Connecti
 	base, client, err := p.client(ctx, c, expectKey)
 	if err != nil {
 		if caller.Err() != nil {
-			return nil, false, caller.Err()
+			return nil, nil, false, caller.Err()
 		}
 		if ctx.Err() != nil {
-			return nil, false, inference.ErrProvider
+			return nil, nil, false, inference.ErrProvider
 		}
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, provider: provider, expectKey: expectKey, rootCAs: p.RootCAs}
 	client.Transport = wire
 	return discoverPasuPages(caller, ctx, client, wire, base, provider)
 }
 
-func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *pasuRoundTripper, base, provider string) ([]string, bool, error) {
+type pasuDiscoveredModel struct {
+	ID               string   `json:"id"`
+	Efforts          []string `json:"efforts"`
+	SupportedEfforts []string `json:"supported_efforts"`
+	ReasoningEfforts []string `json:"reasoning_efforts"`
+	Capabilities     *struct {
+		Efforts          []string `json:"efforts"`
+		SupportedEfforts []string `json:"supported_efforts"`
+		ReasoningEfforts []string `json:"reasoning_efforts"`
+	} `json:"capabilities"`
+}
+
+func (m pasuDiscoveredModel) advertisedEfforts(secret string) ([]string, bool) {
+	raw := m.Efforts
+	if len(raw) == 0 {
+		raw = m.SupportedEfforts
+	}
+	if len(raw) == 0 {
+		raw = m.ReasoningEfforts
+	}
+	if len(raw) == 0 && m.Capabilities != nil {
+		switch {
+		case len(m.Capabilities.Efforts) > 0:
+			raw = m.Capabilities.Efforts
+		case len(m.Capabilities.SupportedEfforts) > 0:
+			raw = m.Capabilities.SupportedEfforts
+		case len(m.Capabilities.ReasoningEfforts) > 0:
+			raw = m.Capabilities.ReasoningEfforts
+		}
+	}
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if len(raw) > domain.PasuInferenceMaxEfforts {
+		return nil, false
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if secret != "" && strings.Contains(item, secret) {
+			return nil, false
+		}
+		e := strings.ToLower(strings.TrimSpace(item))
+		if !inference.ValidEffort(e) {
+			continue
+		}
+		if !seen[e] {
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
+	return out, true
+}
+
+func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *pasuRoundTripper, base, provider string) ([]string, map[string][]string, bool, error) {
 	seen := map[string]bool{}
 	cursors := map[string]bool{}
 	ids := []string{}
+	efforts := map[string][]string{}
 	cursor := ""
 	for range domain.PasuInferenceCatalogMaxPages {
 		path := base + "/models"
@@ -423,22 +486,22 @@ func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *p
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 		if err != nil {
-			return nil, false, inference.ErrConfig
+			return nil, nil, false, inference.ErrConfig
 		}
 		resp, err := client.Do(req)
 		if errors.Is(err, inference.ErrDenied) {
-			return nil, false, inference.ErrDenied
+			return nil, nil, false, inference.ErrDenied
 		}
 		if err != nil {
 			if caller.Err() != nil {
-				return nil, false, caller.Err()
+				return nil, nil, false, caller.Err()
 			}
-			return nil, false, inference.ErrProvider
+			return nil, nil, false, inference.ErrProvider
 		}
 		raw, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		var out struct {
-			Data    *[]struct{ ID string } `json:"data"`
+			Data    *[]pasuDiscoveredModel `json:"data"`
 			Error   json.RawMessage        `json:"error"`
 			HasMore *bool                  `json:"has_more"`
 			Next    string                 `json:"next"`
@@ -447,37 +510,42 @@ func discoverPasuPages(caller, ctx context.Context, client *http.Client, wire *p
 		if resp.StatusCode != http.StatusOK || err != nil || len(raw) > domain.PasuInferenceReplyMaxBytes ||
 			json.Unmarshal(raw, &out) != nil || out.Data == nil || pasuProviderError(out.Error) {
 			if caller.Err() != nil {
-				return nil, false, caller.Err()
+				return nil, nil, false, caller.Err()
 			}
-			return nil, false, inference.ErrProvider
+			return nil, nil, false, inference.ErrProvider
 		}
 		for _, v := range *out.Data {
 			if !inference.ValidModelID(v.ID) || wire.key != "" && strings.Contains(v.ID, wire.key) {
-				return nil, false, inference.ErrProvider
+				return nil, nil, false, inference.ErrProvider
 			}
 			if !seen[v.ID] {
 				seen[v.ID] = true
 				ids = append(ids, v.ID)
 			}
+			if modelEfforts, ok := v.advertisedEfforts(wire.key); !ok {
+				return nil, nil, false, inference.ErrProvider
+			} else if len(modelEfforts) > 0 {
+				efforts[v.ID] = modelEfforts
+			}
 		}
 		if provider == ProviderAnthropic && out.HasMore == nil {
-			return nil, false, inference.ErrProvider
+			return nil, nil, false, inference.ErrProvider
 		}
 		hasMore := out.HasMore != nil && *out.HasMore
 		if !hasMore && out.Next == "" {
-			return ids, true, nil
+			return ids, efforts, true, nil
 		}
 		// Claude documents after_id/last_id. OpenAI's model list has
 		// no documented cursor. Never request provider-supplied URLs.
 		if provider != ProviderAnthropic || !hasMore {
-			return ids, false, nil
+			return ids, efforts, false, nil
 		}
 		page := *out.Data
 		if len(page) == 0 || out.LastID != page[len(page)-one].ID || cursors[out.LastID] {
-			return nil, false, inference.ErrProvider
+			return nil, nil, false, inference.ErrProvider
 		}
 		cursor = out.LastID
 		cursors[cursor] = true
 	}
-	return ids, false, nil
+	return ids, efforts, false, nil
 }

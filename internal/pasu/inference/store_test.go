@@ -176,3 +176,51 @@ func TestStoreRefusesPlaintextAndChecksCurrentRouteAtCredentialOpen(t *testing.T
 		t.Fatalf("old approval opened credential: %v", err)
 	}
 }
+
+func TestStoreRememberCatalogMetadataBindsEffortsToExactRevision(t *testing.T) {
+	ctx := context.Background()
+	_, _, _, now := fixture()
+	actor := domain.Principal{UserID: domain.ID("synthetic-admin"), Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+	raw := settings.NewMemory()
+	s, err := NewStore(auditableFixture{Store: raw, log: func(settings.Change) error { return nil }}, make([]byte, 32), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1 := Connection{ID: "conn-a", Revision: 1}
+	changed, err := s.RememberCatalogMetadata(ctx, actor, c1, []string{"m1", "m2"}, map[string][]string{"m1": {"low", "high"}}, true)
+	if err != nil || !changed {
+		t.Fatalf("RememberCatalogMetadata rev 1 = %v, %v", changed, err)
+	}
+	k1 := Key{ConnectionID: "conn-a", ConnectionRevision: 1, Model: "m1", Operation: Chat}
+	k2 := Key{ConnectionID: "conn-a", ConnectionRevision: 1, Model: "m2", Operation: Chat}
+	kRev2 := Key{ConnectionID: "conn-a", ConnectionRevision: 2, Model: "m1", Operation: Chat}
+	meta, err := s.CatalogMetadata(ctx, []Key{k1, k2, kRev2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta[k1].Availability != ModelAvailable || !reflect.DeepEqual(meta[k1].Efforts, []string{"low", "high"}) {
+		t.Fatalf("rev 1 m1 metadata = %+v", meta[k1])
+	}
+	if meta[k2].Availability != ModelAvailable || len(meta[k2].Efforts) != 0 {
+		t.Fatalf("rev 1 m2 metadata = %+v", meta[k2])
+	}
+	if meta[kRev2].Availability != ModelUnknown || len(meta[kRev2].Efforts) != 0 {
+		t.Fatalf("rev 2 m1 should not inherit rev 1 efforts: %+v", meta[kRev2])
+	}
+	// Updating to revision 2 replaces revision 1 efforts cleanly.
+	c2 := Connection{ID: "conn-a", Revision: 2}
+	changed, err = s.RememberCatalogMetadata(ctx, actor, c2, []string{"m1"}, map[string][]string{"m1": {"auto", "medium"}}, true)
+	if err != nil || !changed {
+		t.Fatalf("RememberCatalogMetadata rev 2 = %v, %v", changed, err)
+	}
+	meta, err = s.CatalogMetadata(ctx, []Key{k1, kRev2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta[k1].Availability != ModelUnknown || len(meta[k1].Efforts) != 0 {
+		t.Fatalf("stale rev 1 retained metadata: %+v", meta[k1])
+	}
+	if meta[kRev2].Availability != ModelAvailable || !reflect.DeepEqual(meta[kRev2].Efforts, []string{"auto", "medium"}) {
+		t.Fatalf("rev 2 m1 metadata = %+v", meta[kRev2])
+	}
+}

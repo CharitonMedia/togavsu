@@ -87,6 +87,10 @@ func (a *App) pasuChatLoadRecord(ctx context.Context, p domain.Principal, id dom
 	if err != nil {
 		return pasuChatRecord{}, 0, err
 	}
+	return a.pasuChatLoadRecordFrom(ctx, rows, p, id)
+}
+
+func (a *App) pasuChatLoadRecordFrom(ctx context.Context, rows *pasuChatStore, p domain.Principal, id domain.ID) (pasuChatRecord, pasuChatAccess, error) {
 	rec, found, err := rows.getConv(ctx, id)
 	if err != nil {
 		return pasuChatRecord{}, 0, err
@@ -123,6 +127,39 @@ func (a *App) pasuChatLoadRecord(ctx context.Context, p domain.Principal, id dom
 		}
 	}
 	return rec, kind, nil
+}
+
+// pasuChatFileAccess enforces the conversation's participant and oversight
+// rules on Pasu office-library transcripts across every files service path
+// (Get, List, Search, Version, OpenVersion, UpdateMetadata, SaveVersion, Trash).
+func (a *App) pasuChatFileAccess(ctx context.Context, p domain.Principal, fileID domain.ID, action domain.Action) (bool, error) {
+	if pasutasks.RequireStaff(p) != nil {
+		return false, nil
+	}
+	readCtx, rows, err := a.pasuChatReadRows(ctx)
+	if err != nil {
+		return false, err
+	}
+	convID, found, err := rows.conversationIDForFile(readCtx, fileID)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		// Fail closed if a Pasu library file has no owning conversation mapping.
+		return false, nil
+	}
+	_, kind, err := a.pasuChatLoadRecordFrom(readCtx, rows, p, convID)
+	if err != nil {
+		var apiErr *domain.APIError
+		if errors.As(err, &apiErr) && (apiErr.Code == domain.CodeNotFound || apiErr.Code == domain.CodeForbidden) {
+			return false, nil
+		}
+		return false, err
+	}
+	if action == domain.ActionRead {
+		return true, nil
+	}
+	return kind == pasuChatOwner, nil
 }
 
 type pasuChatAttachmentRef struct {
@@ -286,11 +323,18 @@ func (a *App) pasuChatDraftBlocked(ctx context.Context, p domain.Principal, rec 
 	if err != nil {
 		return true
 	}
-	// The saved revision must match too: a changed or revoked connection
-	// revision keeps the draft blocked until the picker is used again. An
-	// unset revision (0) never matches, since approvals carry revision >= 1.
+	// The saved revision, availability, and advertised effort must all still
+	// match: a changed, revoked, or unavailable route keeps the draft blocked
+	// until the picker is used again. An unset revision (0) never matches,
+	// since approvals carry revision >= 1.
 	for _, m := range approved {
 		if m.ConnectionID == rec.DraftConnectionID && m.Model == rec.DraftModel && m.ConnectionRevision == uint64(rec.DraftConnectionRevision) {
+			if m.Availability == inference.ModelUnavailable {
+				return true
+			}
+			if rec.DraftEffort != "" && !slices.Contains(m.Efforts, rec.DraftEffort) {
+				return true
+			}
 			return false
 		}
 	}
@@ -316,7 +360,7 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 	var before int64
 	if raw := q.Get("before"); raw != "" {
 		var err error
-		if before, err = strconv.ParseInt(raw, 10, 64); err != nil || before < 0 {
+		if before, err = strconv.ParseInt(raw, 10, 64); err != nil || before < int64(none) {
 			writeErr(w, domain.Invalid("before", "expected a numeric cursor"))
 			return
 		}
@@ -337,7 +381,7 @@ func (a *App) pasuChatConversationList(w http.ResponseWriter, r *http.Request) {
 	gate := access.Gate{Policy: a.Practice.Policy}
 	out := make([]pasuChatConversationView, 0, len(entries))
 	for _, e := range entries {
-		if before > 0 && !(e.UpdatedAt < before || (e.UpdatedAt == before && e.ID < cursorID)) {
+		if before > int64(none) && !(e.UpdatedAt < before || (e.UpdatedAt == before && e.ID < cursorID)) {
 			continue
 		}
 		visible := e.OwnerID == p.UserID
@@ -413,7 +457,7 @@ func (a *App) pasuChatConversationCreate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	at := domain.UnixMicroUTC(a.now())
-	rec := pasuChatRecord{ID: id, OwnerID: p.UserID, MatterID: string(matterID), Visibility: "private", Version: 1, CreatedBy: p.UserID, CreatedAt: at, UpdatedAt: at}
+	rec := pasuChatRecord{ID: id, OwnerID: p.UserID, MatterID: string(matterID), Visibility: "private", Version: int64(oneTask), CreatedBy: p.UserID, CreatedAt: at, UpdatedAt: at}
 	rows, err := a.pasuChatRows()
 	if err != nil {
 		writeErr(w, err)
@@ -509,7 +553,7 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 		draftConnRev := c.DraftConnectionRevision
 		if len(in.DraftConnectionRev) > 0 && !bytesEqual(in.DraftConnectionRev, []byte("null")) {
 			var rev int64
-			if json.Unmarshal(in.DraftConnectionRev, &rev) != nil || rev < 1 {
+			if json.Unmarshal(in.DraftConnectionRev, &rev) != nil || rev < int64(oneTask) {
 				return nil, domain.Invalid("draft_connection_revision", "supply the connection revision the picker showed")
 			}
 			draftConnRev = rev
@@ -746,7 +790,7 @@ func (a *App) pasuChatOversight(w http.ResponseWriter, r *http.Request) {
 	var before int64
 	if raw := query.Get("before"); raw != "" {
 		before, err = strconv.ParseInt(raw, 10, 64)
-		if err != nil || before < 0 {
+		if err != nil || before < int64(none) {
 			writeErr(w, domain.Invalid("before", "expected a numeric cursor"))
 			return
 		}
@@ -773,7 +817,7 @@ func (a *App) pasuChatOversight(w http.ResponseWriter, r *http.Request) {
 		if matterFilter != "" && e.MatterID != matterFilter {
 			continue
 		}
-		if before > 0 && !(e.UpdatedAt < before || (e.UpdatedAt == before && e.ID < cursorID)) {
+		if before > int64(none) && !(e.UpdatedAt < before || (e.UpdatedAt == before && e.ID < cursorID)) {
 			continue
 		}
 		if e.MatterID != "" && gate.VisibleMatter(r.Context(), p, domain.ID(e.MatterID)) != nil {
@@ -906,7 +950,7 @@ func (a *App) pasuChatSaveFiling(r *http.Request, p domain.Principal, c pasuChat
 	if err != nil {
 		return nil, err
 	}
-	existing := -1
+	existing := -oneTask
 	for i := len(c.Filings) - 1; i >= 0; i-- {
 		f := c.Filings[i]
 		if f.Destination == destination && f.MatterID == string(matterID) && f.FolderID == folderID {
@@ -914,22 +958,31 @@ func (a *App) pasuChatSaveFiling(r *http.Request, p domain.Principal, c pasuChat
 			break
 		}
 	}
-	if existing >= 0 {
+	if existing >= none {
 		f := c.Filings[existing]
-		live, err := a.Files.Get(r.Context(), p, f.FileID)
+		checkDestination := func(live files.FileView) error {
+			if live.TrashedAt != nil || live.SharedWithClient || live.Library != (destination == "office") ||
+				!pasuChatDestinationID(live.MatterID, matterID) || !pasuChatDestinationID(live.FolderID, folderID) {
+				return domain.NotFound("filing")
+			}
+			return nil
+		}
+		// Hold the file row lock across destination/sharing validation,
+		// idempotency comparison, and version append inside this transaction so
+		// concurrent metadata changes cannot move or share the target file.
+		live, err := a.Files.LockFile(r.Context(), p, f.FileID)
 		if err != nil {
 			return nil, err
 		}
-		if live.TrashedAt != nil || live.SharedWithClient || live.Library != (destination == "office") ||
-			!pasuChatDestinationID(live.MatterID, matterID) || !pasuChatDestinationID(live.FolderID, folderID) {
-			return nil, domain.NotFound("filing")
+		if err := checkDestination(live); err != nil {
+			return nil, err
 		}
 		// Idempotent save: an unchanged transcript adds no version.
 		if v, err := a.Files.Version(r.Context(), p, f.FileID, f.VersionID); err == nil && v.SHA256 == sum {
 			return map[string]any{"created": false, "filing": pasuChatFilingView{FileID: f.FileID, VersionID: f.VersionID, Destination: destination, MatterID: string(matterID), FolderID: folderID, CreatedAt: v.CreatedAt}}, nil
 		}
 		v, err := a.Files.SaveVersion(r.Context(), p, f.FileID, strings.NewReader(transcript), int64(len(transcript)),
-			files.SaveOptions{How: "module", MediaType: "text/markdown"})
+			files.SaveOptions{How: "module", MediaType: "text/markdown", CheckLocked: checkDestination})
 		if err != nil {
 			return nil, err
 		}
@@ -966,6 +1019,11 @@ func (a *App) pasuChatSaveFiling(r *http.Request, p domain.Principal, c pasuChat
 	if err != nil {
 		return nil, err
 	}
+	if destination == "office" {
+		if err := rows.bindFile(r.Context(), p.UserID, f.ID, c.ID); err != nil {
+			return nil, err
+		}
+	}
 	at := domain.UnixMicroUTC(a.now())
 	_, err = rows.mutate(r.Context(), p.UserID, c.ID, func(rec *pasuChatRecord) ([]domain.ID, error) {
 		if rec.OwnerID != p.UserID {
@@ -992,7 +1050,7 @@ func pasuChatTranscript(c pasuChatRecord, messages []pasuChatMessageView) string
 		if m.State != "complete" {
 			fmt.Fprintf(&sb, "_This reply ended as %s._\n\n", m.State)
 		}
-		if m.State == "complete" && m.ConnectionID != "" {
+		if (m.State == "complete" || m.Provider != "" || m.Marker != "") && m.ConnectionID != "" {
 			route := "route: " + m.ConnectionID + " / " + m.Model
 			if m.Effort != "" {
 				route += " / effort " + m.Effort

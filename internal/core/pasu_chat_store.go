@@ -26,6 +26,7 @@ const (
 	pasuChatIndexKey      = "pasu.private.chat.index"
 	pasuChatConvKeyPrefix = "pasu.private.chat.conversation."
 	pasuChatMsgKeyPrefix  = "pasu.private.chat.msg."
+	pasuChatFileKeyPrefix = "pasu.private.chat.file."
 )
 
 // errPasuChatSkip tells mutate the record needs no write: the transaction
@@ -34,6 +35,7 @@ var errPasuChatSkip = errors.New("pasu chat: skip persist")
 
 func pasuChatConvKey(id domain.ID) string { return pasuChatConvKeyPrefix + string(id) }
 func pasuChatMsgKey(id domain.ID) string  { return pasuChatMsgKeyPrefix + string(id) }
+func pasuChatFileKey(id domain.ID) string { return pasuChatFileKeyPrefix + string(id) }
 
 // pasuChatRecord is one full conversation, sealed in its own settings row.
 type pasuChatRecord struct {
@@ -153,9 +155,20 @@ func (a *App) pasuChatRows() (*pasuChatStore, error) {
 
 func (a *App) pasuChatRowsForContext(ctx context.Context) (*pasuChatStore, error) {
 	if tx := audit.Tx(ctx, a.Pool); tx != nil {
-		return newPasuChatStore(db.SettingsStoreInTx(tx, "postgres"), a.setupKey, a.now)
+		return newPasuChatStore(db.SettingsInTx(tx, "postgres"), a.setupKey, a.now)
 	}
 	return a.pasuChatRows()
+}
+
+// pasuChatReadRows reads chat state without taking settings advisory locks,
+// using SettingsReadInTx when inside an existing transaction so file-access
+// checks never invert lock order with file row locks.
+func (a *App) pasuChatReadRows(ctx context.Context) (context.Context, *pasuChatStore, error) {
+	if tx := audit.Tx(ctx, a.Pool); tx != nil {
+		ctx = db.SettingsReadInTx(ctx, a.Pool, tx)
+	}
+	rows, err := a.pasuChatRows()
+	return ctx, rows, err
 }
 
 // getConv reads one conversation record. found is false when it does not exist.
@@ -194,13 +207,28 @@ func (s *pasuChatStore) conversationIDFor(ctx context.Context, messageID domain.
 	return domain.ID(raw), true, nil
 }
 
+// conversationIDForFile maps a filed office transcript's file id to its conversation.
+func (s *pasuChatStore) conversationIDForFile(ctx context.Context, fileID domain.ID) (domain.ID, bool, error) {
+	raw, found, err := s.rows.Get(ctx, pasuChatFileKey(fileID))
+	if err != nil || !found {
+		return "", false, err
+	}
+	return domain.ID(raw), true, nil
+}
+
+// bindFile maps an office transcript file id to its owning conversation inside
+// the active transaction so file-store reads enforce conversation audience.
+func (s *pasuChatStore) bindFile(ctx context.Context, actor, fileID, convID domain.ID) error {
+	return s.rows.Put(ctx, pasuChatFileKey(fileID), string(convID), s.now(), actor)
+}
+
 func pasuChatSortEntries(entries []pasuChatIndexEntry) {
 	slices.SortFunc(entries, func(x, y pasuChatIndexEntry) int {
 		if x.UpdatedAt != y.UpdatedAt {
 			if x.UpdatedAt > y.UpdatedAt {
-				return -1
+				return -oneTask
 			}
-			return 1
+			return oneTask
 		}
 		return strings.Compare(string(y.ID), string(x.ID))
 	})

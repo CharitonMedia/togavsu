@@ -41,36 +41,6 @@ func pasuChatCatalogAllow(_ context.Context, k inference.Key, class inference.Da
 	return nil
 }
 
-// pasuChatEffortAdverts maps a model ID to the effort levels the approved
-// metadata advertises for it. Production metadata carries no effort
-// advertisement yet, so the map stays empty: only Auto (empty effort) passes.
-// A non-empty effort must appear here to pass send validation and to show in
-// the picker. PONYTAIL: when #362/#364 metadata carries effort ads, populate
-// this from the catalog instead of the seam below. See PONYTAIL-DEBT.md.
-var pasuChatEffortAdverts struct {
-	sync.RWMutex
-	byModel map[string][]string
-}
-
-func pasuChatEffortFor(model string) []string {
-	pasuChatEffortAdverts.RLock()
-	defer pasuChatEffortAdverts.RUnlock()
-	// The picker contract publishes an array, so an unadvertised model reports
-	// an empty list rather than null.
-	out := slices.Clone(pasuChatEffortAdverts.byModel[model])
-	if out == nil {
-		return []string{}
-	}
-	return out
-}
-
-// pasuChatSetEffortAdverts is the test seam for synthetic effort metadata.
-func pasuChatSetEffortAdverts(byModel map[string][]string) {
-	pasuChatEffortAdverts.Lock()
-	defer pasuChatEffortAdverts.Unlock()
-	pasuChatEffortAdverts.byModel = byModel
-}
-
 type pasuChatModelOption struct {
 	ConnectionID       string   `json:"connection_id"`
 	Provider           string   `json:"provider"`
@@ -101,7 +71,7 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 	}
 	cursor := r.URL.Query().Get("cursor")
 	if cursor != "" {
-		if len(cursor) > 4096 {
+		if len(cursor) > domain.PasuChatCursorMaxBytes {
 			writeErr(w, domain.Invalid("cursor", "invalid model cursor"))
 			return
 		}
@@ -168,13 +138,17 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]pasuChatModelOption, 0, len(approved))
 	for _, m := range approved {
+		efforts := slices.Clone(m.Efforts)
+		if efforts == nil {
+			efforts = []string{}
+		}
 		out = append(out, pasuChatModelOption{
 			ConnectionID:       m.ConnectionID,
 			Provider:           providers[m.ConnectionID],
 			Model:              m.Model,
 			ConnectionRevision: int64(m.ConnectionRevision),
 			Availability:       string(m.Availability),
-			Efforts:            pasuChatEffortFor(m.Model),
+			Efforts:            efforts,
 		})
 	}
 	cursorFor := func(m pasuChatModelOption) string {
@@ -186,7 +160,7 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 	})
 	if cursor != "" {
 		for len(out) > 0 && cursorFor(out[0]) <= cursor {
-			out = out[1:]
+			out = out[oneTask:]
 		}
 	}
 	var next any
@@ -216,7 +190,7 @@ func pasuChatValidateSend(in pasuChatSendInput) error {
 	if in.ConnectionID == "" || in.Model == "" {
 		return domain.Invalid("model", "choose an approved model")
 	}
-	if in.ConnectionRevision <= 0 {
+	if in.ConnectionRevision <= int64(none) {
 		return domain.Invalid("connection_revision", "supply the connection revision the picker showed")
 	}
 	if len(in.Attachments) > domain.PasuChatAttachmentsMax {
@@ -230,21 +204,10 @@ func pasuChatValidateSend(in pasuChatSendInput) error {
 	return nil
 }
 
-// pasuChatCheckEffort accepts Auto (empty) always; a named effort must be
-// advertised for the exact model.
-func pasuChatCheckEffort(model, effort string) error {
-	if effort == "" {
-		return nil
-	}
-	if !slices.Contains(pasuChatEffortFor(model), effort) {
-		return domain.Conflict("the selected model does not advertise that effort; choose Auto or another model")
-	}
-	return nil
-}
-
-// pasuChatCheckSelection validates the exact selection against the current
-// approved projection before anything is persisted. A blocked choice is a
-// 409 with the draft untouched and no fallback attempt.
+// pasuChatCheckSelection validates the exact selection — connection, revision,
+// model, availability, and advertised effort — against the current approved
+// projection before anything is persisted. A blocked choice is a 409 with the
+// draft untouched and no fallback attempt.
 func (a *App) pasuChatCheckSelection(ctx context.Context, p domain.Principal, class inference.DataClass, in pasuChatSendInput) error {
 	selected := inference.Key{ConnectionID: in.ConnectionID, ConnectionRevision: uint64(in.ConnectionRevision), Model: in.Model, Operation: inference.Chat}
 	approved, err := a.pasuApprovedModels(ctx, p, inference.Chat, class, pasuChatCatalogAllow)
@@ -255,6 +218,9 @@ func (a *App) pasuChatCheckSelection(ctx context.Context, p domain.Principal, cl
 		if m.Key == selected {
 			if m.Availability == inference.ModelUnavailable {
 				return domain.Conflict("the selected model is reported unavailable; choose another model")
+			}
+			if in.Effort != "" && !slices.Contains(m.Efforts, in.Effort) {
+				return domain.Conflict("the selected model does not advertise that effort; choose an advertised effort or another model")
 			}
 			return nil
 		}
@@ -346,10 +312,6 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if err := pasuChatCheckEffort(in.Model, in.Effort); err != nil {
-		writeErr(w, err)
-		return
-	}
 	selected := inference.Key{ConnectionID: in.ConnectionID, ConnectionRevision: uint64(in.ConnectionRevision), Model: in.Model, Operation: inference.Chat}
 	userID, err := domain.NewID()
 	if err != nil {
@@ -397,7 +359,7 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 	// user text travels separately into startPasuChatRun, so only the pending
 	// assistant placeholder is omitted (by its state).
 	history := pasuChatHistory(*saved, lastSeq+1)
-	a.startPasuChatRun(r.Context(), p, id, selected, class, assistantID, in.Text, history, in.Attachments)
+	a.startPasuChatRun(r.Context(), p, id, selected, in.Effort, class, assistantID, in.Text, history, in.Attachments)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"user": pasuChatMessageView{
 			ID: userID, Seq: userSeq, Role: "user", Body: in.Text, State: "complete",
@@ -583,7 +545,7 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 	// A retry re-runs the recorded selection exactly. A stale revision is a
 	// conflict, never a silent re-route.
 	in := pasuChatSendInput{ConnectionID: msg.ConnectionID, ConnectionRevision: msg.ConnectionRevision, Model: msg.Model, Effort: msg.Effort}
-	if in.ConnectionID == "" || in.Model == "" || in.ConnectionRevision <= 0 {
+	if in.ConnectionID == "" || in.Model == "" || in.ConnectionRevision <= int64(none) {
 		writeErr(w, domain.Conflict("the recorded reply has no usable route; send a new message"))
 		return
 	}
@@ -592,10 +554,6 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		class = inference.Protected
 	}
 	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
-		writeErr(w, err)
-		return
-	}
-	if err := pasuChatCheckEffort(in.Model, in.Effort); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -648,7 +606,7 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	history := pasuChatHistory(*saved, original.Seq)
-	a.startPasuChatRun(r.Context(), p, convID, selected, class, assistantID, "", history, refs)
+	a.startPasuChatRun(r.Context(), p, convID, selected, in.Effort, class, assistantID, "", history, refs)
 	writeJSON(w, http.StatusCreated, pasuChatMessageView{
 		ID: assistantID, Seq: newSeq + 1, Role: "assistant", State: "pending", RetryOf: msgID,
 		ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model, Effort: in.Effort,
@@ -702,7 +660,7 @@ func (a *App) pasuChatRunActor(ctx context.Context, p domain.Principal, id domai
 	return current, nil
 }
 
-func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID domain.ID, selected inference.Key, class inference.DataClass, assistantID domain.ID, text string, history []pasuChatMessageView, refs []pasuChatAttachmentRef) {
+func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID domain.ID, selected inference.Key, effort string, class inference.DataClass, assistantID domain.ID, text string, history []pasuChatMessageView, refs []pasuChatAttachmentRef) {
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	pasuChatRuns.Store(string(assistantID), cancel)
 	go func() {
@@ -715,12 +673,22 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
 		if err == nil {
 			var prompt doctender.Request
-			prompt, err = a.pasuChatPrompt(runCtx, actor, history, text, refs)
+			prompt, err = a.pasuChatPrompt(runCtx, actor, history, text, effort, refs)
 			if err == nil {
 				resp, attempts, err = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
 					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
 						if k != selected || c != class {
 							return inference.ErrDenied
+						}
+						if effort != "" {
+							store, storeErr := a.inferenceStore()
+							if storeErr != nil {
+								return inference.ErrDenied
+							}
+							meta, metaErr := store.CatalogMetadata(ctx, []inference.Key{k})
+							if metaErr != nil || !slices.Contains(meta[k].Efforts, effort) {
+								return inference.ErrDenied
+							}
 						}
 						_, err := a.pasuChatRunActor(ctx, p, convID, class, refs)
 						return err
@@ -748,8 +716,21 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		_, _ = rows.mutate(fin, p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
 			for i := range c.Messages {
 				if c.Messages[i].ID == assistantID {
+					if c.Messages[i].State == "cancelled" {
+						// Cancel already settled the state; attach the attempted
+						// provider and privacy marker without altering cancelled state.
+						if provider == "" && marker == "" {
+							return nil, errPasuChatSkip
+						}
+						if c.Messages[i].Provider == "" {
+							c.Messages[i].Provider = provider
+						}
+						if c.Messages[i].Marker == "" {
+							c.Messages[i].Marker = marker
+						}
+						return nil, nil
+					}
 					if c.Messages[i].State != "pending" {
-						// The cancel route settled this reply first.
 						return nil, errPasuChatSkip
 					}
 					c.Messages[i].State = state
@@ -767,11 +748,11 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 
 const pasuChatSystemPrompt = "You are the firm's Pasu assistant. Answer the user, using the conversation history when it is present. Be concise, and say so when you cannot help."
 
-func (a *App) pasuChatPrompt(ctx context.Context, p domain.Principal, history []pasuChatMessageView, text string, refs []pasuChatAttachmentRef) (doctender.Request, error) {
+func (a *App) pasuChatPrompt(ctx context.Context, p domain.Principal, history []pasuChatMessageView, text, effort string, refs []pasuChatAttachmentRef) (doctender.Request, error) {
 	var parts []doctender.Part
 	// The most recent messages fit the budget; the oldest drop first.
 	lines := make([]string, 0, len(history))
-	used := 0
+	used := none
 	for i := len(history) - 1; i >= 0; i-- {
 		line := pasuChatRoleLabel(history[i].Role) + ": " + history[i].Body
 		if used+len([]rune(line)) > domain.PasuChatContextMaxChars || len(lines) >= domain.PasuChatHistoryMessages {
@@ -804,7 +785,7 @@ func (a *App) pasuChatPrompt(ctx context.Context, p domain.Principal, history []
 		}
 		parts = append(parts, doctender.Part{MediaType: dl.MediaType, Name: dl.Name, Data: data})
 	}
-	return doctender.Request{Task: "pasu_chat", System: pasuChatSystemPrompt, Parts: parts}, nil
+	return doctender.Request{Task: "pasu_chat", System: pasuChatSystemPrompt, Parts: parts, Effort: effort}, nil
 }
 
 func pasuChatSHA256(s string) string {

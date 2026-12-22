@@ -29,6 +29,12 @@
 .pasu-chat-picker-row label { display: grid; gap: .2rem; }
 .pasu-chat-picker-row :is(select, button[type="submit"]) { min-block-size: 2.75rem; }
 .pasu-chat-blocked { margin: 0; overflow-wrap: anywhere; }
+.pasu-chat-conflict { display: grid; gap: .4rem; border: 1px solid currentColor; border-radius: .5rem; padding: .5rem .65rem; overflow-wrap: anywhere; }
+.pasu-chat-conflict[hidden] { display: none; }
+.pasu-chat-conflict p { margin: 0; }
+.pasu-chat-conflict-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.pasu-chat-conflict-actions button { min-block-size: 2.75rem; }
+.pasu-chat-picker-row label[hidden] { display: none; }
 .pasu-chat-share, .pasu-chat-filing { inline-size: 100%; }
 .pasu-chat-shares, .pasu-chat-tasklinks { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; inline-size: 100%; }
 .pasu-chat-shares li, .pasu-chat-tasklinks li { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }

@@ -339,6 +339,8 @@ const (
 	PasuInferenceReplyMaxBytes             = 1 << 20
 	PasuInferenceCatalogMaxModels          = 4096
 	PasuInferenceCatalogMaxPages           = 8
+	PasuInferenceMaxEfforts                = 16
+	PasuChatCursorMaxBytes                 = 4096
 	PasuInferenceAuditGrace                = 5 * time.Second
 	PasuEmptyRegistryRevision       uint64 = 1
 )

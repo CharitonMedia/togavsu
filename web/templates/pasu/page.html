@@ -88,13 +88,21 @@
           <p class="muted" data-chat-thread-empty hidden>No messages yet. Write the first one below.</p>
           <form class="pasu-chat-composer" data-chat-composer hidden>
             <p class="pasu-chat-blocked" data-chat-blocked role="alert" hidden></p>
+            <div class="pasu-chat-conflict" data-chat-conflict role="alert" hidden>
+              <p data-chat-conflict-message></p>
+              <p class="muted" data-chat-conflict-preview></p>
+              <div class="pasu-chat-conflict-actions">
+                <button type="button" data-chat-conflict-keep>Keep my draft</button>
+                <button type="button" data-chat-conflict-load>Load newer draft</button>
+              </div>
+            </div>
             <label>Message
               <textarea data-chat-text name="text" rows="3" maxlength="16000" placeholder="Write to the firm's Pasu assistant…"></textarea>
             </label>
             <div class="pasu-chat-picker-row">
               <span data-chat-picker></span>
-              <label>Effort
-                <select data-chat-effort name="effort"><option value="">Auto</option></select>
+              <label data-chat-effort-wrap hidden>Effort
+                <select data-chat-effort name="effort" disabled></select>
               </label>
               <button type="submit" data-chat-send>Send</button>
             </div>
