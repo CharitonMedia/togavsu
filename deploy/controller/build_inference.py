@@ -151,6 +151,19 @@ class Gateway:
                 if not runs or agent.get("retired") or agent.get("pr") not in allowed or released.get(str(agent["pr"])) != agent.get("contract_digest") or not agent.get("contract_digest"):
                     continue
                 run = runs[-1]
+                number = agent["pr"]
+                if any(aid != agent_id and other.get("pr") == number and not other.get("retired")
+                       for aid, other in records.items()):
+                    continue
+                owner = scope
+                transfer = agent.get("owner_transfer", {})
+                if number == 364 and transfer:
+                    if transfer.get("to") != "t3" or transfer.get("contract") != agent["contract_digest"]:
+                        continue
+                    owner = "t3"
+                workers = {"openrouter", "cheaper-free", "cheaper-paid"} if owner == "t3" else {"local"}
+                if worker not in workers:
+                    continue
                 if (agent["task"] != "pr-" + str(agent["pr"]) or run["id"] != run_id or
                         run["worker"] != worker or model not in agent.get("model", "").split(",") or
                         any(run.get(k) for k in ("published", "rejected", "refused", "lost", "stopped"))):
