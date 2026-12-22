@@ -248,6 +248,18 @@
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "Dec 22, 2026: owner explicitly ordered three attempts per exact same issue, autonomous recovery without stoppages, and incorporation of the installed local controller changes into reviewed repository code."
+    },
+    "pr:387": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Control-only: increase Dot's concurrent development capacity for the already approved existing Pasu PRs; no product acceptance changes, other tasks, migration, deployment, publication, external model routing, or branch-protection changes.",
+      "criteria": {
+        "PAR-01": "Permit up to two simultaneous, isolated development jobs for Dot's already approved existing Pasu development PRs #363–365, admitting the next eligible exact locked branch without waiting for the previous development PR to merge. No overlapping work on one PR; #366 integration-only work must wait for all predecessors. Hold tasks without an approved contract or safe dependency-independent work.",
+        "PAR-02": "Each simultaneous Dot job has one distinct local B70 Qwen assigned for its entire admitted run, with no external fallback or duplicate model slot; release capacity only on verified terminal outcome. Existing T3 routing, shared $39/day cap, credentials, privacy, migration and both legacy STOP files remain unchanged.",
+        "PAR-03": "Preserve original dependency order for all Pasu merges, with verified predecessor completion and current-base exact independent checkpoint plus native CI before protected merge. Independent development cannot invent missing predecessor interfaces, modify another assignment, merge early, or relax any existing acceptance or correction limit.",
+        "PAR-04": "A verified terminal admitted local job with a published committed partial result and retained authentic bundle may receive an ordinary counted corrective dispatch solely for a genuine current-head locked scope or acceptance finding after verification, including the observed OpenCode compaction output limit; no blind retry, no outcome fabrication, and all existing per-defect and terminal-failure bounds are retained. Install reviewed changes without resetting durable state; validate focused existing controller compatibility and new behavior only."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Dec 22, 2026: owner explicitly directed Give dot more than one pr to work - she is capable; prior standing directives require reviewed permanent controller changes, exact same issue three-try limit, automatic recovery within approved boundaries, and Dot local-only."
     }
   },
   "task_contracts": {
