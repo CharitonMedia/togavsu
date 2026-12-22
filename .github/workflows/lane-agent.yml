@@ -47,6 +47,7 @@ permissions:
   issues: read
   actions: read
   checks: read
+  id-token: write
 concurrency:
   group: lane-${{ inputs.agent_id }}
   cancel-in-progress: false
@@ -99,6 +100,30 @@ jobs:
               sys.exit("Rejected dispatch: model outside approved allowlist")
           if os.environ["GITHUB_REF"] != "refs/heads/main" or os.environ["GITHUB_RUN_ATTEMPT"] != "1":
               sys.exit("Rejected dispatch: trusted main and fresh run required")
+          PY
+      - name: Admit exact scoped job
+        id: scoped
+        if: startsWith(inputs.task, 'pr-')
+        env:
+          BUILD_GATEWAY_URL: ${{ vars.TOGAVSU_BUILD_GATEWAY_URL }}
+          PROMPT_Z: ${{ inputs.prompt_z }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, urllib.parse, urllib.request
+          url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=" + urllib.parse.quote("togavsu-lawlab-scoped")
+          req = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+          with urllib.request.urlopen(req, timeout=20) as response:
+              oidc = json.load(response)["value"]
+          fields = {"run":"LANE_RUN","worker":"LANE_WORKER","model":"LANE_MODEL","task":"LANE_TASK",
+                    "branch":"LANE_BRANCH","base":"LANE_BASE","agent":"LANE_AGENT","prompt_z":"PROMPT_Z"}
+          req = urllib.request.Request(os.environ["BUILD_GATEWAY_URL"] + "/scoped/admit",
+              data=json.dumps({k:os.environ[v] for k,v in fields.items()}).encode(),
+              headers={"Authorization":"Bearer "+oidc,"Content-Type":"application/json"})
+          with urllib.request.urlopen(req, timeout=30) as response:
+              token = json.load(response)["token"]
+          print("::add-mask::" + token)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("token=" + token + "\n")
           PY
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -345,7 +370,7 @@ jobs:
         timeout-minutes: 270  # Below the job limit, so packaging always keeps committed work.
         env:
           # Each worker gets only its own credential.
-          BUILD_GATEWAY_TOKEN: ${{ secrets.TOGAVSU_BUILD_GATEWAY_TOKEN }}
+          BUILD_GATEWAY_TOKEN: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}
           GH_TOKEN: ${{ inputs.worker != 'codex' && github.token || '' }}  # Codex fetches nothing itself.
           # How long an OpenCode model gets to answer a one-line check before the lane tries the next model.
           LANE_PROBE_SECONDS: "60"  # Patrick set one minute on Dec 18, 2026.
@@ -480,7 +505,7 @@ jobs:
           CLAUDE_OUTCOME: ${{ steps.worker.outcome }}
           # Only the credential this lane's worker held: it is the one the scan must find, and the other
           # never enters a process that runs after worker-controlled code on this VM.
-          SECRET_GATEWAY: ${{ secrets.TOGAVSU_BUILD_GATEWAY_TOKEN }}
+          SECRET_GATEWAY: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}
           SECRET_GITHUB: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # -I: no checkout directory, user site or PYTHON* variables on the import path, so a module the

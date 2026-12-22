@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sqlite3
 import sys
 import uuid
 
@@ -20,6 +21,19 @@ ASSIGNMENTS = {
              (366, "pasu/09-acceptance")],
 }
 BASE = {"t3": "main", "pasu": "build/pasu"}
+# Reviewed admission snapshots: #313 explicitly reached review round seven;
+# #362 has extensive corrective history without durable pass accounting, so
+# conservatively exhaust its automated allowance rather than invent a reset.
+# The remaining exact heads are planning/brief-only, not prior correction passes.
+HISTORY = {
+    318: ("2101edae1567fb784eb31e32337357581fd42c69", 0),
+    313: ("704058c80c6675f2f38180f23ad9360dc4f19058", 7),
+    362: ("c2b3e84fddb1c9ffd61307e2a454e4ccc72c4756", 3),
+    363: ("86a876edf0cb8224ed17e2aa637ccc860c9188ea", 0),
+    364: ("8657f7d46b19c01dd593fc3f9739a43b44ac034a", 0),
+    365: ("a31c71a32177ed932544e8a78212e67ac32f042c", 0),
+    366: ("469ab7acd6123c92821307efa31b4f2cf46cd4a8", 0),
+}
 ROOT = Path.home() / "togavsu-control"
 PLAN = Path.home() / ".local/share/togavsu-controller/controller-plan.json"
 
@@ -73,7 +87,7 @@ class ScopedRemote(ActionsRemote):
     def dispatch_on(self, registry, agent_id, prompt, checked_head=None):
         agent = registry[agent_id]
         pr = self.bound(agent)
-        if len(agent["runs"]) >= 4:
+        if agent.get("prior_corrections", 3) >= 3 or agent.get("prior_corrections", 3) + len(agent["runs"]) >= 4:
             raise DispatchRefused("Initial run plus three corrections exhausted", halt=True)
         if agent["runs"] and not any(agent["runs"][-1].get(k) for k in ("published", "rejected", "refused", "lost", "stopped")):
             raise DispatchRefused("Earlier scoped run is unresolved", halt=True)
@@ -81,6 +95,11 @@ class ScopedRemote(ActionsRemote):
 
     def publish(self, agent_id, agent, entry, github):
         self.bound(agent)
+        ledger = Path.home() / ".config/togavsu-controller/build-budget.sqlite3"
+        with sqlite3.connect("file:" + str(ledger) + "?mode=ro", uri=True) as db:
+            lease = db.execute("SELECT job FROM scoped_leases WHERE run=?", (entry["id"],)).fetchone()
+        if not lease or lease[0] != str(github["id"]):
+            raise LaneRejected("Result is not from the admitted scoped job")
         return super().publish(agent_id, agent, entry, github)
 
 
@@ -96,17 +115,17 @@ class ScopedController(Controller):
         except (KeyError, ValueError, RuntimeError, TypeError):
             return False
 
-    def admins_accepted(self, protection):
-        # Main intentionally permits administrator access; inherited bypass_gaps checks
-        # all applicable review rules and exact required checks before any merge.
-        return protection_enforces_checkpoints(protection)
-
     def launch(self, spec, main):
         task, number = spec["id"], spec["existing_pr"]
         record = self.tasks.setdefault(task, {"agent_id": "bc-" + str(uuid.uuid4()),
             "pr": number, "expected_branch": spec["branch"], "repair_count": 0})
         if not self.approved_assignment(spec, record):
             return self.halt(task, record, "Scoped acceptance lock missing or changed")
+        prior = HISTORY[number][1]
+        record["correction_volume"] = max(record.get("correction_volume", 0), prior)
+        record["repair_count"] = max(record.get("repair_count", 0), prior)
+        if prior >= 3:
+            return self.halt(task, record, "Prior correction allowance exhausted or unverified; no automated reset")
         pr = self.remote.gh("pulls/" + str(number))
         if not exact_pr(pr, spec, self.base):
             return self.halt(task, record, "Existing PR identity changed")
@@ -144,7 +163,7 @@ class ScopedController(Controller):
             record["starting_sha"] = head
             registry[record["agent_id"]] = {"task": task, "branch": spec["branch"],
                 "pr": number, "pr_url": pr["html_url"], "starting_sha": head,
-                "assignment": "", "contract_digest": spec["contract_digest"], "worker": worker, "model": self.remote.worker_model(worker),
+                "assignment": "", "prior_corrections": prior, "contract_digest": spec["contract_digest"], "worker": worker, "model": self.remote.worker_model(worker),
                 "created_at": now(), "runs": []}
             self.remote.store(registry)
             self.save()
@@ -204,7 +223,8 @@ def request_number(state, scope, number, remote):
         if not p.get("merged") or not exact_pr(p, spec, BASE[scope], open_only=False):
             raise ValueError("Predecessor has not merged into assigned branch")
     spec = specs[numbers.index(number)]
-    if not exact_pr(remote.gh("pulls/" + str(number)), spec, BASE[scope]):
+    pr = remote.gh("pulls/" + str(number))
+    if not exact_pr(pr, spec, BASE[scope]):
         raise ValueError("Existing PR identity invalid")
     path = state / "requests.json"
     released = json.loads(path.read_text()) if path.exists() else {}
@@ -212,6 +232,8 @@ def request_number(state, scope, number, remote):
     if key in released and released[key] != spec["contract_digest"]:
         raise ValueError("Previously requested contract changed")
     if key not in released:
+        if pr["head"]["sha"] != HISTORY[number][0]:
+            raise ValueError("Admission head changed; prior correction usage must be reconciled")
         atomic(path, dict(released, **{key: spec["contract_digest"]}))
     return {"requested": number, "scope": scope, "dispatch": "queued; controller preflight required"}
 
@@ -256,6 +278,15 @@ def main():
         remote.released = released
         controller = ScopedController(remote, plan, state)
         controller.enforce_acceptance_locks = True
+        # Reuse the original audited main-only decision, if present; never
+        # substitute an implicit adoption or apply it to Pasu's protection.
+        if args.scope == "t3" and not controller.state.get("legacy_adoption_checked"):
+            legacy = json.loads((ROOT / ".build-state/controller.json").read_text())
+            adoption = legacy.get("adopted_protection")
+            if adoption and adoption.get("operator") and adoption.get("time") and adoption.get("enforce_admins") is False:
+                controller.state["adopted_protection"] = dict(adoption)
+            controller.state["legacy_adoption_checked"] = True
+            controller.save()
         controller.tick()
 
 
