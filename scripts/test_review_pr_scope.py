@@ -25,6 +25,8 @@ class ReviewScopeTests(unittest.TestCase):
         self.assertTrue(scope.review_only(change(b"scripts/check_review.py")
                                           + change(b"docs/build/WORKFLOW.md")))
         self.assertTrue({path.decode() for path in scope.PROTECTED_REVIEW_FILES} <= PROTECTED)
+        self.assertTrue(scope.review_only(change(b"docs/build/acceptance-locks.json")))
+        self.assertFalse(scope.review_only(change(b"docs/build/acceptance-locks.json") + change(b"internal/core/main.go")))
 
     def test_main_rename_disqualifies_review_only_branch_based_on_old_path(self):
         with tempfile.TemporaryDirectory() as repo:

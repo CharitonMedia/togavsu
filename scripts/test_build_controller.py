@@ -140,6 +140,35 @@ class ControllerTests(unittest.TestCase):
         self.remote.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
         self.remote.check_rows["Codex checkpoint"]["conclusion"] = "failure"
 
+    def test_missing_acceptance_lock_prevents_paid_dispatch(self):
+        self.controller.enforce_acceptance_locks = True
+        registry = {"version": 1, "contracts": {}, "task_digests": {}}
+        with patch.object(self.remote, "gh", return_value={
+                "content": base64.b64encode(json.dumps(registry).encode()).decode()}):
+            self.controller.launch({"id": "unapproved"}, BASE)
+        self.assertEqual(self.posts(), [])
+        self.assertTrue(self.controller.tasks["unapproved"]["launch_unsent"])
+        self.assertIn("HOLD", self.controller.tasks["unapproved"]["waiting"])
+
+    def test_unlocked_review_never_dispatches_or_merges(self):
+        self.controller.enforce_acceptance_locks = True
+        with patch.object(self.controller, "approved_assignment", return_value=True):
+            self.process()
+        self.assertIn("approved acceptance lock", self.record["review_hold"]["reason"])
+        self.assertFalse(self.record.get("completed"))
+        self.assertEqual(self.posts(), [])
+
+    def test_new_regression_requires_operator_before_correction(self):
+        self.controller.enforce_acceptance_locks = True
+        self.failed_review()
+        self.remote.report["contract_digest"] = "e" * 64
+        self.remote.report["findings"] = [{"kind": "regression", "detail": "New regression"}]
+        self.remote.context["contract_digest"] = "e" * 64
+        with patch.object(self.controller, "approved_assignment", return_value=True):
+            self.process()
+        self.assertIn("owner disposition", self.record["review_hold"]["reason"])
+        self.assertEqual(self.posts(), [])
+
     def test_advisory_notes_do_not_start_corrections_or_hold_merge(self):
         self.remote.report.update(review_complete=True, advisories=["Add a duplicate handoff note."])
         self.process()
@@ -3006,7 +3035,18 @@ class ControllerEnvironmentTests(unittest.TestCase):
         args = ["build_controller.py", "--plan", str(self.plan), "--state", str(self.state)]
         if dry:
             args.append("--dry-run")
+        original_gh = self.remote.gh
+        # The existing dispatch tests model an approved assignment; no real repository access.
+        registry = {"version": 1, "contracts": {},
+                    "task_digests": {"one": build_controller.hashlib.sha256(
+                        json.dumps(SPEC, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()},
+                    "task_contracts": {"one": {"criteria": ["AC-001"]}}}
+        def approved_gh(path, *args, **kwargs):
+            if path == "contents/docs/build/acceptance-locks.json?ref=main":
+                return {"content": base64.b64encode(json.dumps(registry).encode()).decode()}
+            return original_gh(path, *args, **kwargs)
         with patch.object(sys, "argv", args), patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": env_address}), \
+                patch.object(self.remote, "gh", side_effect=approved_gh), \
                 patch("build_controller.select_remote", return_value=self.remote) as select, \
                 patch("build_controller.Mailer", return_value=self.mailer), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:

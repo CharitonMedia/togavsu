@@ -86,6 +86,7 @@ PROTECTED = {
     "scripts/build_controller.py", "scripts/test_build_controller.py", "scripts/cursor_agents.py",
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
     "docs/build/controller-plan.json", "docs/build/tasks.json", "docs/build/review.schema.json",
+    "docs/build/acceptance-locks.json", "scripts/ci/review-pr-scope.py", "scripts/test_review_pr_scope.py",
     "docs/build/batch2-plan.json", "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/decisions/2026-12-03-lawpay-in-core.md",
     "docs/build/acceptance-release.json", "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md",
     "docs/build/prompts/codex-review.md", "togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
@@ -2095,6 +2096,11 @@ class Controller:
             self.save()
 
     def followup(self, task, record, snapshot, key, prompt, repair=True, problem=None):
+        spec = next(spec for spec in self.plan["tasks"] if spec["id"] == task)
+        if not self.approved_assignment(spec, record):
+            record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+            self.save()
+            return
         # Persist intent BEFORE non-idempotent POST; ambiguous replies never cause a replay.
         if record.get("intent"):
             self.halt(task, record, "Unreconciled delivery intent; refusing duplicate agent prompt")
@@ -2462,6 +2468,10 @@ class Controller:
         validate_snapshot(snapshot)  # Direct callers cannot bypass the observation boundary.
         observe_dispatch(record, snapshot)
         task = spec["id"]
+        if not self.approved_assignment(spec, record):
+            record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+            self.save()
+            return False
         if record.get("halted") == LEGACY_REPAIR_HALT:
             record.setdefault("recovered_halts", []).append({"reason": record.pop("halted"), "time": now()})
             self.event(task, "Recovered obsolete lifetime correction cap; history retained, bounded recovery policy applies")
@@ -2656,6 +2666,9 @@ class Controller:
             elapsed = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(record["check_wait"]["since"])).total_seconds()
             missing = sorted(required - checks.keys())
             if missing and elapsed > 900 and checks and all(c["status"] == "completed" for c in checks.values()):
+                if getattr(self, "enforce_acceptance_locks", False):
+                    self.hold_review(record, head, "Missing CI contexts require integration-lead attribution; no automatic correction")
+                    return False
                 self.followup(task, record, snapshot, "missing-checks:" + head,
                     "Your PR is missing required executable CI jobs: " + ", ".join(missing) + ". Wire the actual tests into CI, "
                     "run them and push on the same branch. Do not add placeholder success jobs or weaken required checks.",
@@ -2682,7 +2695,25 @@ class Controller:
             return False
         record.pop("review_hold", None)
         record.pop("evidence_wait", None)
+        locked = getattr(self, "enforce_acceptance_locks", False)
+        if locked and (not re.fullmatch(r"[0-9a-f]{64}", report.get("contract_digest", ""))
+                       or report["contract_digest"] != context.get("contract_digest")):
+            self.hold_review(record, head, "HOLD: review does not attest to an approved acceptance lock")
+            return False
         if report["verdict"] == "fail":
+            if locked and any(f.get("kind") == "regression" for f in report["findings"]):
+                self.hold_review(record, head, "New regression evidence requires owner disposition; no automatic correction")
+                return False
+            if locked:
+                if any(f.get("kind") == "scope" for f in report["findings"]):
+                    instruction = "Remove or split only the unauthorized scope identified below. Do not repair or add tests for removed features."
+                else:
+                    instruction = "Resolve only the failed locked acceptance criteria below. Do not add requirements, tests outside the approved contract, or unrelated fixes."
+                self.followup(task, record, snapshot, "review:" + head,
+                    "Independent checkpoint returned your existing PR #" + str(number) + ". " + instruction +
+                    " Keep the assignment and approved tests fixed, report actual results, and do not merge.\n\n" + json.dumps(report),
+                    problem=review_problem(report["findings"]))
+                return False
             self.followup(task, record, snapshot, "review:" + head,
                 "Independent Codex checkpoint failed for your existing PR #" + str(number) + ". Resolve ALL findings below "
                 "with regression tests on the SAME branch. Preserve PRD scope. Do not merge or weaken gates. "
@@ -2700,6 +2731,9 @@ class Controller:
             record.pop("stalled")
             self.event(task, "Infrastructure hold cleared on " + head)
         if failures:
+            if locked:
+                self.hold_review(record, head, "CI failed: integration lead must attribute failure to a locked criterion or concrete regression; no automatic correction")
+                return False
             code = [f for f in failures if f["name"] not in infra]
             aside = ("" if not infra else " These checks also failed because CI could not reach a server; they are not "
                      "yours to fix and will rerun: " + ", ".join(sorted(infra)) + ".")
@@ -2934,12 +2968,46 @@ class Controller:
                     or (f.get("previous_filename") and not f["previous_filename"].startswith("docs/build/reports/")) for f in files)):
                 raise ValueError("Tested revision is stale: code changed after the tests")
 
+    def approved_assignment(self, spec, record):
+        if not getattr(self, "enforce_acceptance_locks", False):
+            return True
+        try:
+            data = self.remote.gh("contents/docs/build/acceptance-locks.json?ref=main")
+            registry = json.loads(base64.b64decode(data["content"]))
+            task = spec["id"]
+            number = record.get("pr")
+            held_prs = {223, 269, 313, 318, 362, 363, 364, 365, 366}
+            entry = registry["contracts"].get("pr:" + str(number))
+            if number in held_prs and not entry:
+                return False
+            if record.get("submitted") and not number and not record.get("acceptance_authorized"):
+                return False
+            entry = entry or registry["contracts"].get("task:" + task, {})
+            actual = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":"),
+                                               ensure_ascii=False).encode()).hexdigest()
+            expected = entry.get("assignment_digest") if entry else registry["task_digests"].get(task)
+            if registry["version"] != 1 or expected != actual:
+                return False
+            if entry:
+                return (entry.get("repo") == REPO and entry.get("approved_by") == "Patrick Nolan"
+                        and bool(entry.get("approval_ref")) and bool(entry.get("criteria")))
+            return bool(registry.get("task_contracts", {}).get(task, {}).get("criteria"))
+        except (ValueError, KeyError, RuntimeError, TypeError, subprocess.TimeoutExpired):
+            return False
+
     def launch(self, spec, main):
         task = spec["id"]
         if self.occupied >= self.plan["max_implementation_agents"]:
             return
-        self.occupied += 1
         record = self.tasks.setdefault(task, {"agent_id": "bc-" + str(uuid.uuid4()), "starting_sha": main, "repair_count": 0})
+        if not self.approved_assignment(spec, record):
+            record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+            record["launch_unsent"] = True
+            self.save()
+            return
+        if getattr(self, "enforce_acceptance_locks", False):
+            record["acceptance_authorized"] = True
+        self.occupied += 1
         # This attempt may reach a worker even if its answer is lost, so it is no longer known unsent.
         record.pop("launch_unsent", None)
         self.save()
@@ -3042,6 +3110,10 @@ class Controller:
                 continue
             if record.get("launch_unsent") and not record.get("submitted"):
                 continue  # Its launch found every worker limited and sent nothing; the launch step retries it.
+            if not self.approved_assignment(specs[task], record):
+                record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+                self.occupied += 1  # Do not assume an unapproved prior worker is idle.
+                continue
             try:
                 snapshot = self.remote.agent(record)
                 validate_snapshot(snapshot)
@@ -3644,6 +3716,7 @@ def main():
             fcntl.flock(shared, fcntl.LOCK_EX)
         remote = select_remote(plan, state, args.dry_run)
         controller = Controller(remote, plan, state, args.dry_run, Mailer())
+        controller.enforce_acceptance_locks = True
         if args.test_alert:
             if args.dry_run:
                 print("WOULD email a test alert to " + to, flush=True)
