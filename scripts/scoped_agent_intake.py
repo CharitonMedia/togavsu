@@ -41,7 +41,11 @@ try:
     if cmd=='status': result=status()
     elif re.fullmatch(r'contract [0-9]+',cmd): result=contract(int(cmd.split()[1]))
     elif re.fullmatch(r'request (318|313)',cmd): result=scoped('request',cmd.split()[1])
-    elif re.fullmatch(r'disposition (318|313) (repair|rebuild) [0-9a-f]{40}',cmd): result=scoped(*cmd.split())
+    elif re.fullmatch(r'disposition (318|313) (repair|rebuild) [0-9a-f]{40}',cmd):
+        sys.path.insert(0,str(repo/'scripts'))
+        from scoped_pr_intake import agent_disposition_command
+        _,number,mode,head=cmd.split()
+        result=agent_disposition_command("t3",int(number),mode,head)
     else: raise ValueError('Unsupported operation; allowed: status, contract PR, request 318/313, disposition PR repair|rebuild EXACT_HEAD')
     print(json.dumps(result,separators=(',',':')))
 except Exception:

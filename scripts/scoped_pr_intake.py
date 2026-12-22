@@ -415,6 +415,8 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             or not proof.get('dispatched_problems')
             or not set(proof['dispatched_problems'])<=set(proof.get('problems',[]))):
             raise b.DispatchRefused('Interruption recovery does not match exact terminal run and assigned defects',halt=True)
+        if proof.get("rebuild_target")!=record.get("scoped_rebuild_targets",{}).get(proof["run"]):
+            raise DispatchRefused("Recovery changed the admitted rebuild strategy",halt=True)
         entries=record.get('worker_recovery_receipts',[])
         if not any(x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause'] and x.get('problems')==proof.get('problems') and x.get('dispatched_problems')==proof.get('dispatched_problems') for x in entries):
             raise b.DispatchRefused('Missing verified interruption receipt',halt=True)
@@ -747,6 +749,25 @@ def request_disposition(state,scope,number,mode,head,remote):
     return {"queued":number,"mode":mode,"head":head,"status":"verified disposition queued; controller dispatch only"}
 
 
+PARALLEL_RESTRICTION = ("Parallel development: work only on independent portions of your locked criteria in this PR. "
+    "Do not implement, invent, duplicate or import unmerged predecessor interfaces. Record genuinely dependency-blocked work honestly; "
+    "the controller holds corrections/readiness/merge until predecessors are verified merged, refreshes the target and reviews the exact integrated head.")
+
+
+def rebuild_prompt(target,prompt):
+    return ("The assigned agent requested replacement of the broken implementation. Rebuild this SAME PR from trusted target "+target+
+            " in the isolated lane using a normal forward commit preserving all existing history. Restore the tracked tree to that exact target, then implement ONLY the existing approved contract. Do not reset, force-push, change PR/branch identity, copy unapproved code from the broken version, change protected files or introduce new requirements. Work in small commits and keep model/tool output compact.\n"+prompt)
+
+
+def recovery_prompt(record,entry,number,prompt):
+    target=record.get("scoped_rebuild_targets",{}).get(entry["id"])
+    if target:
+        prompt=rebuild_prompt(target,prompt)
+    if number in PARALLEL_PASU:
+        prompt=PARALLEL_RESTRICTION+"\n"+prompt
+    return prompt,target
+
+
 def process_reliability(self,spec,record,snapshot,main):
     task=spec.get('id');number=spec.get('existing_pr')
     if (task not in ALLOWED or snapshot.get('status') not in ('FINISHED','ERROR')
@@ -924,14 +945,17 @@ def process_reliability(self,spec,record,snapshot,main):
                  'dispatched_problems':dispatched,'time':b.now()}
         if not bounded_recovery(record,receipt):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
+        prompt,rebuild_target=recovery_prompt(record,entry,number,compact_prompt(current,number))
         proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr),checkpoint=checkpoint_identity(check))
+        if rebuild_target:
+            proof["rebuild_target"]=rebuild_target
         old=record.pop('halted',None)
         if old:
             record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':entry['id'],'disposition':'Verified provider limit'})
         save_recovery_proof(self,record,proof)
         try:
             self.followup(task,record,snapshot,'rollover:'+entry['id'],
-                'Continue the same approved correction after the verified provider limit. '+compact_prompt(current,number),repair=False)
+                'Continue the same approved correction after the verified provider limit. '+prompt,repair=False)
         finally:
             self.remote._locked_reliability_proof=None
         return False
@@ -955,6 +979,9 @@ def process_reliability(self,spec,record,snapshot,main):
         record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':receipt['run'],'disposition':'Verified failed worker produced no commit; same approved assignment, safe bounded recovery','cause':receipt['cause']})
         self.save()
         proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'dispatched_problems':receipt['dispatched_problems'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)}
+        prompt,rebuild_target=recovery_prompt(record,entry,number,prompt)
+        if rebuild_target:
+            proof["rebuild_target"]=rebuild_target
         # Explicitly avoid replaying credential-shaped content. A new prompt,
         # not the old session/tool output, goes through the unchanged gateway.
         save_recovery_proof(self,record,proof)
@@ -1002,8 +1029,7 @@ def process_reliability(self,spec,record,snapshot,main):
         if record.get('halted') in (INTERRUPTED,LIMIT_HALT,RECOVERY_EXHAUSTED):
             record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified terminal published result, fresh locked review; prior history retained'})
     if directed and decision["mode"]=="rebuild":
-        prompt=("The assigned agent requested replacement of the broken implementation. Rebuild this SAME PR from trusted target "+main+
-                " in the isolated lane using a normal forward commit preserving all existing history. Restore the tracked tree to that exact target, then implement ONLY the existing approved contract. Do not reset, force-push, change PR/branch identity, copy unapproved code from the broken version, change protected files or introduce new requirements. Work in small commits and keep model/tool output compact.\n"+prompt)
+        prompt=rebuild_prompt(main,prompt)
     elif directed:
         prompt="The assigned agent requested a targeted correction of these current locked defects. "+prompt
     b.observe_dispatch(record,snapshot);self.save()
@@ -1161,7 +1187,7 @@ class ScopedController(Controller):
 
     def existing_pr_prompt(self,spec,prompt):
         if self.base=="build/pasu" and not super().launch_dependencies_ready(spec):
-            return prompt+"\n\nParallel development: work only on independent portions of your locked criteria in this PR. Do not implement, invent, duplicate or import unmerged predecessor interfaces. Record genuinely dependency-blocked work honestly; the controller holds corrections/readiness/merge until the predecessor is verified merged, refreshes the target and reviews the exact integrated head."
+            return prompt+"\n\n"+PARALLEL_RESTRICTION
         return prompt
 
     def approved_assignment(self, spec, record):
@@ -1312,9 +1338,14 @@ class ScopedController(Controller):
         proof = record.get("pending_scoped_proof")
         if proof:
             record.setdefault("scoped_attempts", {})[run_id] = proof.get("dispatched_problems",proof["problems"])
+            rebuild_target=proof.get("rebuild_target")
             if proof.get("agent_disposition") and record.get("agent_disposition")==proof["agent_disposition"]:
                 decision=record.pop("agent_disposition")
                 record.setdefault("agent_dispositions",[]).append(dict(decision,dispatched_run=run_id))
+                if decision["mode"]=="rebuild":
+                    rebuild_target=proof["reviewed_base"]
+            if rebuild_target:
+                record.setdefault("scoped_rebuild_targets",{})[run_id]=rebuild_target
             record.pop("pending_scoped_proof")
         super().acknowledge(record, run_id)
 
@@ -1383,6 +1414,27 @@ def request_number(state, scope, number, remote):
     return {"requested": number, "scope": scope, "dispatch": "queued; controller preflight required"}
 
 
+def agent_disposition_command(scope,number,mode,head):
+    """Only fixed-scope agent entry points call this internal routine."""
+    state=ROOT/(".build-state-scoped-"+scope)
+    with (state/"controller.lock").open("w") as own, (ROOT/"worker-rollover.lock").open("w") as shared:
+        fcntl.flock(own,fcntl.LOCK_EX)
+        fcntl.flock(shared,fcntl.LOCK_EX)
+        if (state/"STOP").exists():
+            raise ValueError("Scoped lane on hold")
+        plan=json.loads(PLAN.read_text())
+        plan.update(base_branch=BASE[scope],max_implementation_agents=2 if scope=="pasu" else 1,
+            max_corrections_per_assignment=3,max_repairs=3,tasks=[],held_tasks=[])
+        remote=select_remote(plan,state)
+        remote.__class__=ScopedRemote
+        configure_scoped_routing(remote,scope)
+        return request_disposition(state,scope,number,mode,head,remote)
+
+
+def dot_disposition(number,mode,head):
+    return agent_disposition_command("pasu",number,mode,head)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("scope", choices=ASSIGNMENTS)
@@ -1391,6 +1443,13 @@ def main():
     parser.add_argument("mode", choices=("repair","rebuild"), nargs="?")
     parser.add_argument("head", nargs="?")
     args = parser.parse_args()
+    if args.command=="disposition":
+        # Dot's local command cannot select T3's queue. The authenticated T3
+        # bridge independently fixes its scope without using the public CLI.
+        if args.scope!="pasu":
+            parser.error("Local disposition command is restricted to Dot's Pasu queue")
+        print(json.dumps(dot_disposition(args.number,args.mode,args.head or "")))
+        return
     state = ROOT / (".build-state-scoped-" + args.scope)
     state.mkdir(mode=0o700, exist_ok=True)
     path = state / "requests.json"
@@ -1412,9 +1471,6 @@ def main():
         configure_scoped_routing(remote, args.scope)
         if args.command == "request":
             print(json.dumps(request_number(state, args.scope, args.number, remote)))
-            return
-        if args.command == "disposition":
-            print(json.dumps(request_disposition(state,args.scope,args.number,args.mode,args.head or "",remote)))
             return
         released = json.loads(path.read_text()) if path.exists() else {}
         locks = contracts(remote)

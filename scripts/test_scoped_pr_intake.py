@@ -684,6 +684,52 @@ class ScopedIntakeTests(unittest.TestCase):
         c.followup.assert_not_called()
         review.assert_not_called()
 
+    def test_dot_command_cannot_select_t3_queue(self):
+        with patch.object(intake,"agent_disposition_command",return_value={"queued":363}) as action:
+            self.assertEqual(intake.dot_disposition(363,"repair","a"*40),{"queued":363})
+            action.assert_called_once_with("pasu",363,"repair","a"*40)
+            with patch.object(intake.sys,"argv",["scoped_pr_intake.py","t3","disposition","313","rebuild","a"*40]):
+                with self.assertRaises(SystemExit):
+                    intake.main()
+            action.assert_called_once()
+
+    def test_parallel_recovery_preserves_dependency_and_rebuild_prompt(self):
+        for limit in (True,False):
+            with self.subTest(limit=limit):
+                c,_,record,snapshot,pr=self.reliability_fixture("ERROR")
+                c.base="build/pasu"
+                spec=intake.spec_for(self.locks,364,"pasu/07-bot-runtime",363)
+                pr.update(self.prs[364])
+                pr.update(head=dict(pr["head"],sha="a"*40),draft=False)
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/364" else {"behind_by":1}
+                f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
+                report={"verdict":"fail","findings":[f]}
+                entry=c.remote.load.return_value["id"]["runs"][0]
+                if limit:snapshot["limit"]={"worker":"local"}
+                record["scoped_rebuild_targets"]={"current":"c"*40}
+                receipt={"run":"current","head":"a"*40,"cause":"OpenCode compaction output limit"}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=receipt):
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                self.assertFalse(c.followup.call_args.kwargs["repair"])
+                self.assertIn(intake.PARALLEL_RESTRICTION,c.followup.call_args.args[4])
+                self.assertIn("Rebuild this SAME PR from trusted target "+"c"*40,c.followup.call_args.args[4])
+                self.assertEqual(record["pending_scoped_proof"]["rebuild_target"],"c"*40)
+                self.assertEqual(record["pending_scoped_proof"]["mode"],"limit" if limit else "interruption")
+                controller=object.__new__(intake.ScopedController)
+                with patch.object(bc.Controller,"acknowledge"):
+                    controller.acknowledge(record,"next")
+                self.assertEqual(record["scoped_rebuild_targets"]["next"],"c"*40)
+
+    def test_acknowledged_rebuild_keeps_original_target(self):
+        c=object.__new__(intake.ScopedController)
+        decision={"mode":"rebuild","problems":["A"]}
+        record={"agent_disposition":decision,"pending_scoped_proof":{"mode":"review",
+            "problems":["A"],"reviewed_base":"b"*40,"agent_disposition":decision}}
+        with patch.object(bc.Controller,"acknowledge"):
+            c.acknowledge(record,"run-rebuild")
+        self.assertEqual(record["scoped_rebuild_targets"]["run-rebuild"],"b"*40)
+        self.assertEqual(record["agent_dispositions"][0]["dispatched_run"],"run-rebuild")
+
     def test_t3_mcp_disposition_does_not_expand_authority(self):
         import scoped_controller_mcp as mcp
         head="a"*40
