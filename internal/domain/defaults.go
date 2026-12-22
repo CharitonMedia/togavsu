@@ -112,6 +112,19 @@ const (
 	PasuTaskFirstDateYear  = 1
 )
 
+// Pasu native chat wire bounds (PASU-06). Contract ceilings, not firm settings.
+const (
+	// PasuChatTextMaxChars bounds one message body and the saved draft.
+	PasuChatTextMaxChars = 16000
+	// PasuChatAttachmentsMax caps the file references one message may carry.
+	PasuChatAttachmentsMax = 8
+	// PasuChatContextMaxChars bounds how much conversation history one send
+	// places in the model prompt.
+	PasuChatContextMaxChars = 60000
+	// PasuChatHistoryMessages caps how many recent messages the prompt may span.
+	PasuChatHistoryMessages = 40
+)
+
 // Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.
 const (
 	NotificationTitleMaxChars = 200
