@@ -93,8 +93,8 @@ def verify_predecessor(remote, spec, pr, base, state):
         raise ValueError("Predecessor administrator/review safeguards not verified")
     checks = remote.checks(head)
     required = REQUIRED | set(protection["required_status_checks"]["contexts"])
-    if not required <= checks.keys() or any(not check_satisfied(checks[n]) for n in required):
-        raise ValueError("Predecessor required checks not verified")
+    if not required <= checks.keys() or any(not check_satisfied(check) for check in checks.values()):
+        raise ValueError("Predecessor checks not verified")
     report, context = remote.review(checks["Codex checkpoint"])
     validate_review(report, context, pr, context["base"], "unassigned")
     if (report.get("verdict") != "pass" or report.get("contract_digest") != spec["contract_digest"]

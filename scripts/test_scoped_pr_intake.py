@@ -85,6 +85,21 @@ class ScopedIntakeTests(unittest.TestCase):
             self.assertEqual(saved["tasks"]["pr-362"]["completed"], completion)
             self.assertIn("363",json.loads((state/"requests.json").read_text()))
 
+    def test_predecessor_rejects_nonrequired_failed_or_pending_checks(self):
+        pr = dict(self.prs[362], merge_commit_sha="d" * 40)
+        remote = Mock()
+        remote.gh.return_value = {"required_status_checks": {"contexts": list(intake.REQUIRED)}}
+        checks = {name: {"status": "completed", "conclusion": "success"} for name in intake.REQUIRED}
+        with patch.object(intake, "protection_enforces_checkpoints", return_value=True), patch.object(intake, "Controller") as guard:
+            guard.return_value.admins_accepted.return_value = True
+            guard.return_value.bypass_gaps.return_value = []
+            for status, conclusion in (("completed", "failure"), ("in_progress", None)):
+                with self.subTest(status=status, conclusion=conclusion):
+                    remote.checks.return_value = dict(checks, **{"Core tests": {"status": status, "conclusion": conclusion}})
+                    with self.assertRaisesRegex(ValueError, "Predecessor checks not verified"):
+                        intake.verify_predecessor(remote, {}, pr, "build/pasu", Path("."))
+            remote.review.assert_not_called()
+
     def test_contract_binding_and_cap(self):
         with tempfile.TemporaryDirectory() as d:
             state = Path(d)
