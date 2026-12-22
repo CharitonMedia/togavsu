@@ -332,11 +332,11 @@ func TestPasuDiscoveryReadsDocumentedAnthropicCursor(t *testing.T) {
 	defer server.Close()
 	wire := &pasuRoundTripper{}
 	ctx := t.Context()
-	ids, complete, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
+	ids, _, complete, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
 	if err != nil || !complete || strings.Join(ids, ",") != "first,second" || requests.Load() != 2 {
 		t.Fatalf("expected complete two-page inventory: %v %v %v", ids, complete, err)
 	}
-	ids, complete, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
+	ids, _, complete, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
 	if err != nil || complete || strings.Join(ids, ",") != "first" || requests.Load() != 3 {
 		t.Fatalf("unknown provider pagination should stay partial: %v %v %v", ids, complete, err)
 	}
