@@ -514,6 +514,16 @@ func (a *App) pasuChatConversationEdit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A write-only token holds no chat read scope, so its response carries
+	// only the conversation envelope: no draft, messages, shares, filing or
+	// task links come back through a write route.
+	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_chat:read") {
+		pasuResult(w, pasuChatConversationView{
+			ID: rec.ID, OwnerID: rec.OwnerID, MatterID: rec.MatterID, Visibility: rec.Visibility, Version: rec.Version,
+			CreatedAt: domain.FormatUTC(time.UnixMicro(rec.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(rec.UpdatedAt)),
+		}, nil)
+		return
+	}
 	view, err := a.pasuChatView(r.Context(), p, *rec, pasuChatOwner)
 	if err != nil {
 		writeErr(w, err)
@@ -729,6 +739,12 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// Filing writes file-store records, so it also demands the file-write
+	// scope on top of the chat write scope.
+	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "files:write") {
+		writeErr(w, domain.Forbidden("missing Pasu operation scope: files:write"))
+		return
+	}
 	var in struct {
 		Destination string          `json:"destination"`
 		MatterID    json.RawMessage `json:"matter_id"`
@@ -900,6 +916,12 @@ func (a *App) pasuChatTaskLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.pasuChatGuard(r.Context(), p, true); err != nil {
 		writeErr(w, err)
+		return
+	}
+	// Task links read and reference board tasks, so they also demand the
+	// task read scope on top of the chat write scope.
+	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_tasks:read") {
+		writeErr(w, domain.Forbidden("missing Pasu operation scope: pasu_tasks:read"))
 		return
 	}
 	if err := pasu.Require(r.Context(), a.Settings, pasu.KanbanInbox); err != nil {
