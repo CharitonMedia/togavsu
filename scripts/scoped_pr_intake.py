@@ -417,16 +417,16 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             raise b.DispatchRefused('Interruption recovery does not match exact terminal run and assigned defects',halt=True)
         rebuild=record.get("scoped_rebuild_targets",{}).get(proof["run"])
         integrated=proof.get("integrated_from")
-        if number in PARALLEL_PASU:
+        if number in PARALLEL_PASU or rebuild:
             if (proof.get("reviewed_base")!=pr["base"]["sha"] or
                     self.gh("compare/"+pr["base"]["sha"]+"..."+head).get("behind_by")!=0):
-                raise DispatchRefused("Parallel recovery requires current integrated predecessor and review",halt=False)
+                raise DispatchRefused("Recovery requires current integrated target and review",halt=False)
         if integrated:
             prior=agent["runs"][-1]
-            if (number not in PARALLEL_PASU or integrated!=prior.get("base") or
+            if ((number not in PARALLEL_PASU and not rebuild) or integrated!=prior.get("base") or
                     integrated!=prior.get("published",{}).get("head") or
                     not verify_integrated_result(self,record,integrated,head)):
-                raise DispatchRefused("Parallel recovery integration chain not verified",halt=True)
+                raise DispatchRefused("Recovery integration chain not verified",halt=True)
             if proof.get("rebuild_target")!=(proof["reviewed_base"] if rebuild else None):
                 raise DispatchRefused("Integrated recovery changed the admitted rebuild strategy",halt=True)
         elif proof.get("rebuild_target")!=rebuild:
@@ -791,6 +791,7 @@ def process_reliability(self,spec,record,snapshot,main):
     b.validate_snapshot(snapshot)
     if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
     registry=self.remote.load();agent=registry[record['agent_id']];entry=agent['runs'][-1]
+    requires_current_target=bool(number in PARALLEL_PASU or record.get("scoped_rebuild_targets",{}).get(entry["id"]))
     if b.unobserved_run(record,snapshot) or snapshot.get('run_id')!=entry['id']:
         record['waiting']='Await verified latest dispatch; no replay'
         self.save()
@@ -886,7 +887,7 @@ def process_reliability(self,spec,record,snapshot,main):
             integrated_interruption=True
     if snapshot['status']=='ERROR' and not limit_result and not interruption_result and (
             evidence_only or report['verdict']=='pass' or
-            (number in PARALLEL_PASU and published==entry.get("base")==head)):
+            (requires_current_target and published==entry.get("base")==head)):
         try:
             interruption_result=verify_interruption(self,record,agent,entry,published)
         except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
@@ -918,9 +919,9 @@ def process_reliability(self,spec,record,snapshot,main):
                 except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
                     directed=False
     terminal_result=limit_result or bool(interruption_result) or bool(partial_result)
-    parallel_terminal=(number in PARALLEL_PASU and snapshot["status"]=="ERROR" and
+    current_target_terminal=(requires_current_target and snapshot["status"]=="ERROR" and
                        published==entry.get("base") and (limit_result or interruption_result))
-    if parallel_terminal and not directed:
+    if current_target_terminal and not directed:
         # Bind the interrupted attempt before changing the head. Launch
         # instructions alone cannot make predecessor-dependent code available.
         bound_attempt(record,agent,entry,findings)
@@ -928,9 +929,9 @@ def process_reliability(self,spec,record,snapshot,main):
             return refresh_scoped_target(self,spec,record,pr,head,main)
         if context.get("base")!=main:
             return refresh_review_context(self,record,pr,head,main,check)
-    if (number in PARALLEL_PASU and snapshot["status"]=="ERROR" and not directed
-            and published==entry.get("base") and not parallel_terminal and (behind or context.get("base")!=main)):
-        record["waiting"]="Await verified terminal result before parallel target integration"
+    if (requires_current_target and snapshot["status"]=="ERROR" and not directed
+            and published==entry.get("base") and not current_target_terminal and (behind or context.get("base")!=main)):
+        record["waiting"]="Await verified terminal result before target integration"
         self.save()
         return False
     completed_result=snapshot['status']=='FINISHED' or (terminal_result and (evidence_only or report['verdict']=='pass'))
@@ -964,7 +965,7 @@ def process_reliability(self,spec,record,snapshot,main):
     findings=identified
     # Required locked review and protected-file checks precede any rollover;
     # never continue an earlier prompt on a regression or unknown head.
-    integrated_rollover=bool(parallel_terminal and published!=head and not directed)
+    integrated_rollover=bool(current_target_terminal and published!=head and not directed)
     if integrated_rollover:
         bindings=record.get("scoped_attempts",{}).get(entry["id"],[])
         integrated_rollover=bool(set(bindings)&{finding_fingerprint(f) for f in findings})
@@ -983,7 +984,7 @@ def process_reliability(self,spec,record,snapshot,main):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
         prompt,rebuild_target=recovery_prompt(record,entry,number,compact_prompt(current,number),main if integrated_rollover else None)
         proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr),checkpoint=checkpoint_identity(check))
-        if number in PARALLEL_PASU:
+        if requires_current_target:
             proof["reviewed_base"]=context["base"]
         if integrated_rollover:
             proof["integrated_from"]=published
@@ -1025,7 +1026,7 @@ def process_reliability(self,spec,record,snapshot,main):
         self.save()
         proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'dispatched_problems':receipt['dispatched_problems'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)}
         prompt,rebuild_target=recovery_prompt(record,entry,number,prompt,main if integrated_rollover else None)
-        if number in PARALLEL_PASU:
+        if requires_current_target:
             proof["reviewed_base"]=context["base"]
         if integrated_rollover:
             proof["integrated_from"]=published

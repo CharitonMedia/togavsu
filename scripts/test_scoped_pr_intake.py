@@ -693,21 +693,21 @@ class ScopedIntakeTests(unittest.TestCase):
                     intake.main()
             action.assert_called_once()
 
-    def test_parallel_recovery_waits_for_predecessor_then_preserves_rebuild(self):
-        for limit in (True,False):
-            with self.subTest(limit=limit):
+    def test_recovery_waits_for_current_target_then_preserves_rebuild(self):
+        for number,limit in ((364,True),(364,False),(313,True),(313,False)):
+            with self.subTest(number=number,limit=limit):
                 c,_,record,snapshot,pr=self.reliability_fixture("ERROR")
-                c.base="build/pasu"
-                spec=intake.spec_for(self.locks,364,"pasu/07-bot-runtime",363)
-                pr.update(self.prs[364])
+                c.base=self.prs[number]["base"]["ref"]
+                spec=intake.spec_for(self.locks,number,self.prs[number]["head"]["ref"],363 if number==364 else 318)
+                pr.update(self.prs[number])
                 pr.update(head=dict(pr["head"],sha="a"*40),draft=False)
-                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/364" else {"behind_by":1}
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/"+str(number) else {"behind_by":1}
                 f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
                 report={"verdict":"fail","findings":[f]}
                 agent=c.remote.load.return_value["id"]
                 entry=agent["runs"][0]
                 entry["github_run_id"]=123
-                if limit:snapshot["limit"]={"worker":"local"}
+                if limit:snapshot["limit"]={"worker":"local" if number==364 else "openrouter"}
                 record["scoped_rebuild_targets"]={"current":"c"*40}
                 receipt={"run":"current","head":"a"*40,"job":123,"artifact":456,
                          "discarded_uncommitted":True,"cause":"OpenCode compaction output limit"}
@@ -722,7 +722,7 @@ class ScopedIntakeTests(unittest.TestCase):
                 pr["base"]["sha"]="b"*40
                 agent["expected_head"]="d"*40
                 record["scoped_integrations"]=[["a"*40,"b"*40,"d"*40]]
-                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/364" else {"behind_by":0}
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/"+str(number) else {"behind_by":0}
                 with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"refresh_review_context") as refresh:
                     intake.process_reliability(c,spec,record,snapshot,"b"*40)
                 c.followup.assert_not_called()
@@ -732,7 +732,7 @@ class ScopedIntakeTests(unittest.TestCase):
                 with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"b"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=None):
                     intake.process_reliability(c,spec,record,snapshot,"b"*40)
                 self.assertFalse(c.followup.call_args.kwargs["repair"])
-                self.assertIn(intake.PARALLEL_RESTRICTION,c.followup.call_args.args[4])
+                self.assertEqual(intake.PARALLEL_RESTRICTION in c.followup.call_args.args[4],number==364)
                 self.assertIn("Rebuild this SAME PR from trusted target "+"b"*40,c.followup.call_args.args[4])
                 proof=record["pending_scoped_proof"]
                 self.assertEqual(proof["rebuild_target"],"b"*40)
