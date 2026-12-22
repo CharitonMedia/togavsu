@@ -284,7 +284,7 @@ func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	var primaryCalls, secondaryCalls, catalogCalls atomic.Int32
 	var secondModelMissing atomic.Bool
-	var revokeWhilePrimary, omitUsage, pricedPrimary, stallPrimary atomic.Bool
+	var omitUsage, pricedPrimary, stallPrimary atomic.Bool
 	var revoked atomic.Bool
 	stalled := make(chan struct{})
 	first := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, incoming *http.Request) {
@@ -297,9 +297,6 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		if pricedPrimary.Load() {
 			_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"\"}}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}"))
 			return
-		}
-		if revokeWhilePrimary.Load() {
-			revoked.Store(true)
 		}
 		http.Error(w, "synthetic provider-only diagnostic", http.StatusTooManyRequests)
 	}))
@@ -341,7 +338,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	f.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": 1, "revision": 2,
 		"connections": connections, "approvals": approvals})
 	a, b := approvals[0].Route, approvals[1].Route
-	req := inference.Request{Primary: a, Fallback: &b, Class: inference.Protected}
+	req := inference.Request{Primary: a, Class: inference.Protected}
 	prompt := doctender.Request{Parts: []doctender.Part{{Text: "synthetic stage packet"}}}
 	grant := func(_ context.Context, k inference.Key, class inference.DataClass) error {
 		if class != inference.Protected || k == b && revoked.Load() {
@@ -349,39 +346,21 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		}
 		return nil
 	}
-	answer, attempts, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
-	if err != nil || answer.Text != "synthetic second response" || answer.PromptTokens != 3 || answer.CompletionTokens != 4 ||
-		primaryCalls.Load() != 1 || secondaryCalls.Load() != 1 || len(attempts) != 2 {
-		t.Fatalf("approved fallback: primary %d secondary %d attempts %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
-	}
-	if !answer.FellBack {
-		t.Fatal("response did not mark fallback")
-	}
-	var tokens int
-	var logUser string
-	if err := f.app.Pool.QueryRow("SELECT prompt_tokens,user_id FROM ai_call_log WHERE task='pasu.bot_stage'").Scan(&tokens, &logUser); err != nil || tokens != 3 || logUser != f.adminID {
-		t.Fatalf("native usage log lost token count or attribution: %d %q %v", tokens, logUser, err)
-	}
-	if !attempts[1].Receipt.FellBack || attempts[1].Receipt.ConnectionID != b.ConnectionID ||
-		attempts[1].Receipt.AccountID != connections[1].AccountID ||
-		attempts[1].Receipt.Marker != inference.Private {
-		t.Fatalf("receipt did not identify actual allowed fallback: %#v", attempts[1].Receipt)
+	_, attempts, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
+	if !errors.Is(err, inference.ErrProvider) || primaryCalls.Load() != 1 || secondaryCalls.Load() != 0 || len(attempts) != 1 || attempts[0].Succeeded {
+		t.Fatalf("provider failure reached a second route: primary %d secondary %d attempts %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
 	}
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": false})
 	if _, attempts, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant); !errors.Is(err, inference.ErrDenied) ||
-		len(attempts) != 0 || primaryCalls.Load() != 1 || secondaryCalls.Load() != 1 {
+		len(attempts) != 0 || primaryCalls.Load() != 1 || secondaryCalls.Load() != 0 {
 		t.Fatalf("disabled bot inference reached transport or produced an attempt: %d/%d, %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
 	}
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.bots_enabled", map[string]any{"value": true})
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/pasu.chat_enabled", map[string]any{"value": false})
-	revokeWhilePrimary.Store(true)
-	_, attempts, err = f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
-	if !errors.Is(err, inference.ErrDenied) || primaryCalls.Load() != 2 || secondaryCalls.Load() != 1 || len(attempts) != 1 {
-		t.Fatalf("fallback after scope revoked: primary %d secondary %d attempts %d, %v", primaryCalls.Load(), secondaryCalls.Load(), len(attempts), err)
-	}
+	revoked.Store(true)
 	_, attempts, err = f.app.callPasuInference(context.Background(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant)
-	if !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 1 || len(attempts) != 0 {
-		t.Fatalf("resuming revoked alternative reached transport: secondary %d attempts %d, %v", secondaryCalls.Load(), len(attempts), err)
+	if !errors.Is(err, inference.ErrDenied) || secondaryCalls.Load() != 0 || len(attempts) != 0 {
+		t.Fatalf("revoked alternative reached transport: secondary %d attempts %d, %v", secondaryCalls.Load(), len(attempts), err)
 	}
 	// Owning data must commit before dispatch. An open caller transaction
 	// must not hold the only pool connection while the provider check starts.
@@ -486,7 +465,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	stallPrimary.Store(true)
 	_, attempts, err = f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
 	if !errors.Is(err, inference.ErrProvider) || len(attempts) != 1 || primaryCalls.Load() != priorCalls+1 || secondaryCalls.Load() != laterCalls {
-		t.Fatalf("written request with no response silently fell back: %v (%d/%d calls)", err, primaryCalls.Load(), secondaryCalls.Load())
+		t.Fatalf("written request with no response produced another send: %v (%d/%d calls)", err, primaryCalls.Load(), secondaryCalls.Load())
 	}
 	var outcome string
 	if err := f.app.Pool.QueryRow("SELECT new_value FROM audit_log WHERE entity='pasu_ai_attempt' AND field='outcome' ORDER BY created_at DESC LIMIT 1").Scan(&outcome); err != nil ||

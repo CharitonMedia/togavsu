@@ -6,15 +6,9 @@ import (
 	"time"
 )
 
-// ErrRetryableProvider is the only upstream outcome that can use an explicit
-// fallback. A policy denial, cancellation, adapter/config error, or other
-// failure must not silently cause another send.
-var ErrRetryableProvider = errors.New("approved inference provider may be retried")
-
 type Request struct {
-	Primary  Key
-	Fallback *Key
-	Class    DataClass
+	Primary Key
+	Class   DataClass
 }
 
 // Dispatch identifies an authorized adapter invocation. The workspace that
@@ -48,16 +42,14 @@ type Gateway struct {
 	Now        func() time.Time
 }
 
-// Call delegates only approved named attempts to Send. It never consults a
-// separate default or secondary setting after this decision.
-// An ambiguous write or sent-without-response must not be classified as retryable.
+// Call delegates only the approved named attempt to Send. It never consults a
+// separate default or secondary setting.
 func (g Gateway) Call(ctx context.Context, req Request) (Result, error) {
 	var res Result
 	if g.Current == nil || g.CheckGrant == nil || g.Send == nil || g.Now == nil {
 		return res, ErrConfig
 	}
-	var retryable bool
-	try := func(k Key, fellBack bool) error {
+	try := func(k Key) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -75,7 +67,6 @@ func (g Gateway) Call(ctx context.Context, req Request) (Result, error) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rec.FellBack = fellBack
 		body, err := g.Send(ctx, Dispatch{Connection: c, Model: k.Model, Operation: k.Operation, Class: req.Class, Receipt: rec})
 		if errors.Is(err, ErrDenied) {
 			return ErrDenied
@@ -88,17 +79,14 @@ func (g Gateway) Call(ctx context.Context, req Request) (Result, error) {
 			return cause
 		}
 		if err != nil {
-			retryable = errors.Is(err, ErrRetryableProvider)
 			// Do not reflect a raw response body, provider URL or key.
 			return ErrProvider
 		}
 		res.Content = body
 		return nil
 	}
-	err := try(req.Primary, false)
-	if err != nil && retryable && req.Fallback != nil && *req.Fallback != req.Primary &&
-		req.Fallback.Operation == req.Primary.Operation {
-		err = try(*req.Fallback, true)
+	if err := try(req.Primary); err != nil {
+		return res, err
 	}
-	return res, err
+	return res, nil
 }

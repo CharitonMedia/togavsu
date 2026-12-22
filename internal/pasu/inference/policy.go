@@ -220,7 +220,6 @@ type Receipt struct {
 	EvidenceCheckedAt  time.Time `json:"evidence_checked_at,omitzero"`
 	EvidenceExpiresAt  time.Time `json:"evidence_expires_at,omitzero"`
 	RetentionDays      uint      `json:"retention_days,omitzero"`
-	FellBack           bool      `json:"fell_back"`
 }
 
 func opaque(s string) bool {

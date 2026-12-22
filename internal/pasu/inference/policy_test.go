@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -83,66 +80,14 @@ func TestRouteEvidenceIsExactAndCurrent(t *testing.T) {
 	}
 }
 
-func TestGatewayRechecksFallbackAndResume(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		edit     func(*Registry)
-		expected []string
-		want     error
-	}{
-		{"approved fallback", func(*Registry) {}, []string{"alpha", "beta"}, nil},
-		{"fallback revoked after primary receives", func(r *Registry) { r.Approvals[1].Approved = false }, []string{"alpha"}, ErrDenied},
-		{"fallback evidence missing after primary receives", func(r *Registry) { r.Approvals[1].Evidence = nil }, []string{"alpha"}, ErrDenied},
-		{"fallback cannot honor class after primary receives", func(r *Registry) { r.Approvals[1].AllowProtected = false }, []string{"alpha"}, ErrDenied},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r, a, b, now := fixture()
-			var sends, grants []string
-			g := Gateway{Current: func(context.Context) (Registry, error) { return r, nil }, Now: func() time.Time { return now },
-				CheckGrant: func(_ context.Context, k Key, c DataClass) error {
-					grants = append(grants, k.ConnectionID)
-					if c != Protected {
-						return ErrDenied
-					}
-					return nil
-				},
-				Send: func(_ context.Context, d Dispatch) ([]byte, error) {
-					sends = append(sends, d.Connection.ID)
-					if d.Connection.ID == "alpha" {
-						tc.edit(&r)
-						return nil, fmt.Errorf("%w: raw synthetic reply or secret must not surface", ErrRetryableProvider)
-					}
-					return []byte("synthetic response"), nil
-				}}
-			got, err := g.Call(context.Background(), Request{Primary: a, Fallback: &b, Class: Protected})
-			if !errors.Is(err, tc.want) || !reflect.DeepEqual(sends, tc.expected) || !reflect.DeepEqual(grants, []string{"alpha", "beta"}) {
-				t.Fatalf("dispatch=%v grants=%v err=%v", sends, grants, err)
-			}
-			if len(got.Attempts) != len(sends) || got.Attempts[0].Succeeded {
-				t.Fatalf("bad attempt evidence: %#v", got.Attempts)
-			}
-			if tc.want == nil {
-				last := got.Attempts[1]
-				if !last.Succeeded || !last.Receipt.FellBack || last.Receipt.AccountID != "firm-b" || last.Receipt.EndpointID != "endpoint-b" || last.Receipt.Marker != ZDR {
-					t.Fatalf("actual route mismatch: %#v", last)
-				}
-			}
-			data, _ := json.Marshal(got.Attempts)
-			if strings.Contains(string(data), "secret-") || strings.Contains(string(data), "example.test") || strings.Contains(string(data), "raw synthetic") {
-				t.Fatalf("attempt metadata leaks protected values: %s", data)
-			}
-		})
-	}
-}
-
-func TestGatewayNeverFallsBackOnPreflightOrCancellation(t *testing.T) {
-	r, a, b, now := fixture()
+func TestGatewayNeverRetriesOnCancellationOrDenial(t *testing.T) {
+	r, a, _, now := fixture()
 	g := Gateway{Current: func(context.Context) (Registry, error) { return r, nil }, Now: func() time.Time { return now },
 		CheckGrant: func(context.Context, Key, DataClass) error { return nil }}
 	ctx, cancel := context.WithCancel(context.Background())
-	req := Request{Primary: a, Fallback: &b, Class: Protected}
+	req := Request{Primary: a, Class: Protected}
 	count := 0
-	g.Send = func(context.Context, Dispatch) ([]byte, error) { count++; cancel(); return nil, ErrRetryableProvider }
+	g.Send = func(context.Context, Dispatch) ([]byte, error) { count++; cancel(); return nil, ErrProvider }
 	_, err := g.Call(ctx, req)
 	if count != 1 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("after cancellation sends=%d err=%v", count, err)
@@ -154,7 +99,7 @@ func TestGatewayNeverFallsBackOnPreflightOrCancellation(t *testing.T) {
 	r.Approvals[0].AllowProtected = false
 	_, err = g.Call(context.Background(), req)
 	if count != 1 || !errors.Is(err, ErrDenied) {
-		t.Fatalf("denied primary fell back: %d err=%v", count, err)
+		t.Fatalf("denied primary reached Send: %d err=%v", count, err)
 	}
 }
 

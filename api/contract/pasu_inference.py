@@ -35,9 +35,8 @@ _RECEIPT = _obj({
     "marker": {"type": "string", "enum": ["unknown", "local_private", "zdr_verified", "no_training_retention_applies", "other_approved_terms"]},
     "evidence_revision": _REV, "evidence_ref": _TEXT, "evidence_source": _TEXT,
     "evidence_checked_at": _STAMP, "evidence_expires_at": _STAMP, "retention_days": {"type": "integer", "minimum": 0},
-    "fell_back": _BOOL,
 }, ["connection_id", "connection_revision", "model", "operation", "provider", "endpoint_id",
-    "account_id", "policy_revision", "approval_revision", "marker", "fell_back"])
+    "account_id", "policy_revision", "approval_revision", "marker"])
 _CONFIG = {
     "revision": _REV,
     "connections": {"type": "array", "items": _CONNECTION},

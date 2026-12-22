@@ -647,15 +647,13 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 					Route: doctender.Route{Provider: p, Model: d.Model}, Outcome: outcomeID, Facts: facts, Succeeded: err == nil,
 				})
 			}
-			// Preserve the outcome regardless of what later accounting or
-			// a separately authorized fallback does.
+			// Preserve the outcome regardless of what later accounting does.
 			if logErr := a.recordPasuAttempt(auditCtx, actor, outcomeID, d.Receipt, facts, err == nil); logErr != nil {
 				return nil, logErr
 			}
 			if err != nil {
 				return nil, err
 			}
-			got.FellBack = d.Receipt.FellBack
 			answer = got
 			return nil, nil
 		},
@@ -688,14 +686,13 @@ type pasuAuditRoute struct {
 	ApprovalRevision uint64             `json:"approval_revision"`
 	EvidenceRevision uint64             `json:"evidence_revision,omitzero"`
 	Marker           inference.Marker   `json:"marker"`
-	FellBack         bool               `json:"fell_back"`
 }
 
 func pasuAuditRouteFor(r inference.Receipt) pasuAuditRoute {
 	return pasuAuditRoute{
 		Key:      inference.Key{ConnectionID: r.ConnectionID, ConnectionRevision: r.ConnectionRevision, Model: r.Model, Operation: r.Operation},
 		Provider: r.Provider, PolicyRevision: r.PolicyRevision, ApprovalRevision: r.ApprovalRevision, EvidenceRevision: r.EvidenceRevision,
-		Marker: r.Marker, FellBack: r.FellBack,
+		Marker: r.Marker,
 	}
 }
 

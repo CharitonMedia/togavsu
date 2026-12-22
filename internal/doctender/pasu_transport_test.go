@@ -100,7 +100,7 @@ func TestPasuTransportRawFailureIsNotPropagated(t *testing.T) {
 		status     int
 		want       error
 	}{
-		{"explicit rate limit", "synthetic-upstream-body-with-privileged-content", http.StatusTooManyRequests, inference.ErrRetryableProvider},
+		{"explicit rate limit", "synthetic-upstream-body-with-privileged-content", http.StatusTooManyRequests, inference.ErrProvider},
 		{"unknown upstream outcome", "synthetic-gateway-timeout", http.StatusGatewayTimeout, inference.ErrProvider},
 		{"mismatched model", `{"model":"other","usage":{"prompt_tokens":3,"completion_tokens":1}}`, http.StatusTooManyRequests, inference.ErrProvider},
 		{"invalid usage", `{"model":"synthetic","usage":{"prompt_tokens":-1}}`, http.StatusTooManyRequests, inference.ErrProvider},
@@ -225,7 +225,7 @@ func TestPasuTransportRechecksConnectedPeerAndRequiresIntent(t *testing.T) {
 	}
 }
 
-func TestPasuTransportAdmissionDeadlineDoesNotAllowFallback(t *testing.T) {
+func TestPasuTransportAdmissionDeadlineIsTerminal(t *testing.T) {
 	for _, phase := range []string{"intent", "grant"} {
 		t.Run(phase, func(t *testing.T) {
 			var calls atomic.Int32
@@ -247,7 +247,7 @@ func TestPasuTransportAdmissionDeadlineDoesNotAllowFallback(t *testing.T) {
 					}
 					return nil
 				}, Request{Parts: []Part{{Text: "synthetic request"}}})
-			if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, inference.ErrRetryableProvider) ||
+			if !errors.Is(err, context.DeadlineExceeded) ||
 				facts.WireState != "not_sent" || calls.Load() != 0 {
 				t.Fatalf("local admission deadline was not terminal: %v %#v", err, facts)
 			}

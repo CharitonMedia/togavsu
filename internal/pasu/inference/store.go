@@ -188,7 +188,6 @@ func (s *Store) WithCredential(ctx context.Context, d Dispatch, use func(string)
 		}
 		k := Key{ConnectionID: d.Connection.ID, ConnectionRevision: d.Connection.Revision, Model: d.Model, Operation: d.Operation}
 		current, rec, err := r.Evaluate(k, d.Class, s.now())
-		rec.FellBack = d.Receipt.FellBack
 		if err != nil || current != d.Connection || rec != d.Receipt {
 			return ErrDenied
 		}
@@ -209,7 +208,6 @@ func (s *Store) WithCredential(ctx context.Context, d Dispatch, use func(string)
 		// The prepare callback can wait on live scope; reject evidence
 		// that expired while waiting, before releasing the registry lock.
 		current, rec, err = r.Evaluate(k, d.Class, s.now())
-		rec.FellBack = d.Receipt.FellBack
 		if err != nil || current != d.Connection || rec != d.Receipt {
 			return ErrDenied
 		}

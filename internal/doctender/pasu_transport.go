@@ -147,7 +147,7 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, expec
 						return nil, ctx.Err()
 					}
 				}
-				return nil, inference.ErrRetryableProvider
+				return nil, inference.ErrProvider
 			},
 		},
 	}
@@ -165,10 +165,8 @@ type pasuRoundTripper struct {
 	status          int
 	key             string
 	started         bool
-	networkDeadline bool
 	written         atomic.Bool
 	capture         bool
-	replyRead       bool
 	structuredReply bool
 	reply           pasuWireReply
 }
@@ -253,7 +251,6 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	// The supplied dialer only uses the vetted peers collected at URL validation.
 	conn, err := p.transport.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		p.networkDeadline = errors.Is(ctx.Err(), context.DeadlineExceeded)
 		return nil, err
 	}
 	transferred := false
@@ -265,7 +262,6 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	tlsConn := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12, RootCAs: p.rootCAs})
 	conn = tlsConn
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
-		p.networkDeadline = errors.Is(ctx.Err(), context.DeadlineExceeded)
 		return nil, err
 	}
 	// TCP/TLS are now established with the vetted host. Persist intent before
@@ -316,7 +312,6 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 		if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
 			return nil, inference.ErrProvider
 		}
-		p.replyRead = true
 		trimmed := bytes.TrimSpace(raw)
 		p.structuredReply = bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("["))
 		var attribution struct {
@@ -367,9 +362,6 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	facts, validUsage := wire.facts()
 	if err != nil {
 		if ctx.Err() != nil {
-			if wire.networkDeadline {
-				return Response{}, PasuAttemptFacts{}, inference.ErrRetryableProvider
-			}
 			return Response{}, PasuAttemptFacts{}, ctx.Err()
 		}
 		switch {
@@ -382,12 +374,6 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
 		case facts.ModelReported && !facts.ModelMatched || wire.structuredReply && !validUsage:
 			return Response{}, facts, inference.ErrProvider
-		case !wire.started && errors.Is(err, inference.ErrRetryableProvider):
-			return Response{}, facts, inference.ErrRetryableProvider
-		// Only explicit rate limiting is retryable once a request has
-		// been sent. Server and gateway errors can conceal upstream work.
-		case wire.replyRead && wire.status == http.StatusTooManyRequests:
-			return Response{}, facts, inference.ErrRetryableProvider
 		default:
 			return Response{}, facts, inference.ErrProvider
 		}
@@ -405,8 +391,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		ans.CompletionTokens = *facts.CompletionTokens
 	}
 	if strings.TrimSpace(ans.Text) == "" {
-		// A 2xx body with no answer can be a refusal/content filter, even
-		// when metered. Only an explicit retryable wire failure qualifies.
+		// A 2xx body with no answer can be a refusal or content filter.
 		return Response{}, facts, inference.ErrProvider
 	}
 	// A compatible endpoint must not turn a write-only connection secret
