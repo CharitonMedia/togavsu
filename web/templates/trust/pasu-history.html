@@ -1,0 +1,25 @@
+<nav aria-label="Pasu notice history">
+  <a href="/notifications">Notifications</a>
+  <a href="/pasu/notices">My Pasu notice history</a>
+  {{if .CanInspectPasuHistory}}<a href="/pasu/notices?view=firm">Firm Pasu notice history</a>{{end}}
+</nav>
+<h1>{{.Title}}</h1>
+{{if .PasuNoticeHistory}}
+<article>
+  <h2>{{.PasuNoticeHistory.Title}}</h2>
+  <p>Original notice · {{dateTime .PasuNoticeHistory.CreatedAt .Zone}}</p>
+  <p>Recipient: {{.PasuNoticeHistory.UserID}}</p>
+  <p>This is the notice as recorded. It does not include newer task or matter contents.</p>
+  {{if .PasuHistoricalSource}}<p>Original item reference: <code>{{.PasuHistoricalSource}}</code></p>{{end}}
+  {{if .PasuCurrentLink}}<p><a href="{{.PasuCurrentLink}}">Open current item, if still available</a></p>{{end}}
+  <h3>Recorded actions</h3>
+  <ul>{{range .PasuHistoryEvents}}<li>{{.Label}} · {{dateTime .At $.Zone}} · {{.Actor}}</li>{{else}}<li>No action history is available for this notice.</li>{{end}}</ul>
+</article>
+{{else}}
+<ul class="notes">
+{{range .Notes}}
+<li><a href="{{.PasuHistoryPath}}">{{.Title}}</a> <small>{{dateTime .CreatedAt $.Zone}} · Recipient: {{.UserID}}</small></li>
+{{else}}<li>No Pasu notices.</li>{{end}}
+</ul>
+{{if .OlderPasuNotices}}<a href="{{.OlderPasuNotices}}">Older Pasu notices</a>{{end}}
+{{end}}

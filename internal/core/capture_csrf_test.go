@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -134,7 +135,7 @@ func TestCaptureUploadNameAndToolSchema(t *testing.T) {
 		segs: []string{"api", "v1", "contacts", "capture"},
 	}}}
 	app.tools[0].Transfer.Arguments = []string{"body", "file_base64"}
-	listed := app.listTools()
+	listed := app.listTools(domain.Principal{})
 	if len(listed) != 1 {
 		t.Fatalf("tools %+v", listed)
 	}

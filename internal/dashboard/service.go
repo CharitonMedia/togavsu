@@ -38,11 +38,17 @@ type Notification struct {
 	ReadAt *time.Time `json:"read_at"`
 }
 
+// NotificationPage is one page of visible notifications and its keyset cursor.
+type NotificationPage struct {
+	Items      []Notification
+	NextCursor string
+}
+
 // Notifier is the notifications record set (PRD 8.9). Each call is the viewer's own
 // notifications only; the implementation enforces that.
 type Notifier interface {
 	UnreadCount(ctx context.Context, p domain.Principal) (int, error)
-	Recent(ctx context.Context, p domain.Principal, limit int) ([]Notification, error)
+	Notifications(ctx context.Context, p domain.Principal, read *bool, cursor string, limit int) (NotificationPage, error)
 	MarkRead(ctx context.Context, p domain.Principal, id domain.ID) (Notification, error)
 	MarkAllRead(ctx context.Context, p domain.Principal) (int, error)
 }
@@ -291,6 +297,15 @@ func (s *Service) validate(viewer domain.Principal, page string, ws []LayoutWidg
 		if w.X < fixed.GridOrigin || w.W < fixed.MinWidgetSize || w.X+w.W > GridColumns || w.Y < fixed.GridOrigin || w.H < fixed.MinWidgetSize {
 			return domain.Invalid(field, "place the panel inside the 12-column grid: x and y 0 or more, w and h 1 or more, and x plus w no more than 12")
 		}
+		if def.ValidatePanel != nil {
+			if (w.X != domain.PanelMainX && w.X != sideX) || w.X > GridColumns || w.W > GridColumns-w.X ||
+				(w.X == domain.PanelMainX && w.W > mainW) || w.H > fixed.MaxWidgetHeight {
+				return domain.Invalid(field, "place the panel in its column with a supported height")
+			}
+			if err := def.ValidatePanel(w.WidgetID, panelPreferences(w)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -421,6 +436,9 @@ func (s *Service) RoleDefaultOn(ctx context.Context, role domain.Role, page stri
 		if def, ok = s.pages.get(page); !ok {
 			return RoleLayout{}, domain.Invalid("page", "page "+page+" doesn't keep layouts; GET /api/v1/layout-pages lists the pages that do")
 		}
+		if len(def.Roles) != 0 && !def.allowsRole(role) {
+			return RoleLayout{}, domain.NotFound("page")
+		}
 	}
 	l, ok, err := s.d.Store.RoleLayout(ctx, role, page)
 	if err != nil {
@@ -445,11 +463,19 @@ func (s *Service) RoleDefaultOn(ctx context.Context, role domain.Role, page stri
 // viewer's primary role when one is set, else the built-in role layout on home and the
 // page's declared arrangement elsewhere.
 func (s *Service) standard(ctx context.Context, p domain.Principal, page string) ([]LayoutWidget, error) {
-	rl, err := s.RoleDefaultOn(ctx, PrimaryRole(p), page)
+	rl, err := s.startingLayout(ctx, p, page)
 	if err != nil {
 		return nil, err
 	}
 	return rl.Widgets, nil
+}
+
+func (s *Service) startingLayout(ctx context.Context, p domain.Principal, page string) (RoleLayout, error) {
+	role := PrimaryRole(p)
+	if def, ok := s.pages.get(page); ok && len(def.Roles) != 0 {
+		role = def.startingRole(p)
+	}
+	return s.RoleDefaultOn(ctx, role, page)
 }
 
 // GetRoleLayout is the admin read of a role's home layout.
@@ -464,6 +490,9 @@ func (s *Service) GetRoleLayoutOn(ctx context.Context, p domain.Principal, role,
 	}
 	if err := admin(p); err != nil {
 		return RoleLayout{}, err
+	}
+	if def, ok := s.pages.get(rolePage(page)); ok && len(def.Roles) != 0 && !def.allowsViewer(p) {
+		return RoleLayout{}, domain.NotFound("page")
 	}
 	r, err := domain.ParseRole(role)
 	if err != nil {
@@ -499,6 +528,9 @@ func (s *Service) SetRoleLayoutOn(ctx context.Context, p domain.Principal, role,
 		def, ok := s.pages.get(page)
 		if ok && def.Admin && r != domain.RoleAdmin {
 			return RoleLayout{}, domain.Invalid("role", "only admins open this page, so only the admin role has a starting layout of it")
+		}
+		if ok && len(def.Roles) != 0 && (!def.allowsViewer(p) || !def.allowsRole(r)) {
+			return RoleLayout{}, domain.NotFound("page")
 		}
 		err = s.validate(as, page, ws)
 	}
@@ -554,7 +586,7 @@ func (s *Service) pageOK(p domain.Principal, page string) error {
 	if page == HomePage {
 		return nil
 	}
-	if def, ok := s.pages.get(page); !ok || (def.Admin && !p.HasRole(domain.RoleAdmin)) {
+	if def, ok := s.pages.get(page); !ok || !def.allowsViewer(p) {
 		return domain.NotFound("page")
 	}
 	return nil
@@ -888,8 +920,9 @@ func (s *Service) UpdateLayout(ctx context.Context, p domain.Principal, id domai
 	return out, nil
 }
 
-// DeleteLayout removes a saved layout. A staff user can still clear a setup of a page
-// they can no longer arrange. A module can delete only a setup of a page it declares.
+// DeleteLayout removes a saved layout. Staff can still clear a setup of a legacy
+// page they can no longer arrange, but role-scoped pages preserve hidden setups.
+// A module can delete only a setup of a page it declares.
 func (s *Service) DeleteLayout(ctx context.Context, p domain.Principal, id domain.ID) error {
 	if p.ModuleID != "" {
 		if _, err := s.raw(ctx, p, id); err != nil {
@@ -899,17 +932,25 @@ func (s *Service) DeleteLayout(ctx context.Context, p domain.Principal, id domai
 		return err
 	}
 	old := ""
-	if rows, err := s.d.Store.Layouts(ctx, p.UserID, ""); err == nil {
-		for _, row := range rows {
-			if row.ID != id {
-				continue
-			}
-			raw, err := encodeWidgets(row.Widgets)
-			if err != nil {
-				return err
-			}
-			old = row.Name + "\n" + raw
+	rows, err := s.d.Store.Layouts(ctx, p.UserID, "")
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.ID != id {
+			continue
 		}
+		// On pages that opt into role-based layout visibility, a user
+		// cannot act on a hidden setup after losing an eligible role.
+		if def, ok := s.pages.get(row.Page); ok && len(def.Roles) != 0 && !def.allowsViewer(p) {
+			return domain.NotFound("layout")
+		}
+		raw, err := encodeWidgets(row.Widgets)
+		if err != nil {
+			return err
+		}
+		old = row.Name + "\n" + raw
+		break
 	}
 	change := audit.Change{Entity: "layout", EntityID: id, Field: "delete", Old: old, New: "", Reason: "layout.deleted"}
 	return s.commitLayout(ctx, p, change, "layout.deleted", "Deleted a saved layout", func(ctx context.Context) error {
@@ -1006,18 +1047,19 @@ func (s *Service) ApplyLayoutOn(ctx context.Context, p domain.Principal, page st
 }
 
 func (s *Service) standardOption(ctx context.Context, p domain.Principal, page string) (Layout, error) {
-	if page == HomePage {
-		rl, err := s.RoleDefault(ctx, PrimaryRole(p))
-		if err != nil {
-			return Layout{}, err
-		}
-		return s.roleOption(p, rl), nil
-	}
-	ws, err := s.standard(ctx, p, page)
+	rl, err := s.startingLayout(ctx, p, page)
 	if err != nil {
 		return Layout{}, err
 	}
-	return Layout{ID: RoleOptionID, Page: page, Name: "Standard layout", UserID: p.UserID, Widgets: ws}, nil
+	if page == HomePage {
+		return s.roleOption(p, rl), nil
+	}
+	if def, ok := s.pages.get(page); ok && len(def.Roles) != 0 && !rl.UpdatedAt.IsZero() {
+		option := s.roleOption(p, rl)
+		option.Page = page
+		return option, nil
+	}
+	return Layout{ID: RoleOptionID, Page: page, Name: "Standard layout", UserID: p.UserID, Widgets: rl.Widgets}, nil
 }
 
 func (s *Service) roleOption(p domain.Principal, rl RoleLayout) Layout {

@@ -3278,7 +3278,7 @@ SCHEMAS = _register(
                 ),
             },
             ["id", "title", "tabs", "panels"],
-            "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 and w 8 for the main column, x 8 and w 4 for the side column, y its order, h 1. Module panels are named module.<module>.<item>.",
+            "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 for the main column and x 8 for the side, y its order, and default dimensions w 8 or 4 and h 1. Pasu panel width can shrink within its column and height ranges from 1 to 24. Pasu board filters may save state, priority, lane, assignment (firm board only), canonical column order and display labels. These are preferences, not record permissions. Module panels are named module.<module>.<item>.",
         ),
         "RoleLayout": _obj({"role": _ROLE, "page": {"type": "string", "description": "The page the layout is for: home, or a page id from GET /api/v1/layout-pages."}, "widgets": _arr(_ref("LayoutWidget"))}, ["role", "widgets"], "The admin-set starting layout for a role on one page."),
         "PanelMove": _obj({"past": {"type": "string", "description": "The id of the shown panel to swap with on up or down."}}, [], "Optional body of a single panel move."),
@@ -3318,6 +3318,14 @@ SCHEMAS = _register(
             ["user_id", "kind", "title", "link"],
             "A notification for one user.",
         ),
+
+        "PasuNoticeHistory": _obj({
+            "notice": _ref("Notification"),
+            "actions": _arr(_obj({"at": _dt(), "actor_id": {"type": "string"}, "label": {"type": "string"}},
+                                 ["at", "actor_id", "label"])),
+            "source_id": _uuid(),
+            "current_link": {"type": "string"},
+        }, ["notice", "actions"], "An original Pasu notice and its retained action metadata."),
 
         "ModuleMailWrite": {
             "type": "object",
@@ -4896,6 +4904,51 @@ def _accept_included(schema: dict) -> None:
 
 
 # Every extension target's read schema carries optional included, so include= has somewhere to put rows.
+# Pasu state and links are projections of the canonical native task service.
+_pasu_version = {"type": "integer", "minimum": 1}
+_pasu_due = {"anyOf": [{"type": "string", "format": "date"}, {"const": ""}]}
+_pasu_details = {
+    "title": {"type": "string", "minLength": 1, "maxLength": 250},
+    "description": {"type": "string", "maxLength": 16000},
+    "lane": {"type": "string", "minLength": 1, "maxLength": 80},
+    "priority": _enum(["low", "normal", "high", "urgent"]),
+    "due_on": _pasu_due,
+}
+_pasu_task = {
+    **_pasu_details, "id": _uuid(), "matter_id": _null(_uuid()), "assignee_id": _null(_uuid()),
+    "created_by": _uuid(), "created_at": _dt(), "updated_at": _dt(), "version": _pasu_version,
+    "state": _enum(["open", "done", "waived"]), "source": _enum(["manual", "stage"]),
+}
+SCHEMAS.update({
+    "PasuTask": _obj({**_pasu_task, "artifact": _ref("PasuArtifact"), "stage": _ref("PasuStage")}, list(_pasu_task)),
+    "PasuTaskDraft": _obj({
+        **_pasu_details, "matter_id": _null(_uuid()), "assignee_id": _null(_uuid()),
+    }, ["title"]),
+    "PasuTaskEdit": _obj({
+        **_pasu_details, "version": _pasu_version, "state": _enum(["open", "done", "waived"]),
+    }, ["version"]),
+    "PasuTaskVersion": _obj({"version": _pasu_version}, ["version"]),
+    "PasuTaskAssignment": _obj({"version": _pasu_version, "assignee_id": _null(_uuid())}, ["version", "assignee_id"]),
+    "PasuTaskArtifactWrite": _obj({"version": _pasu_version, "artifact": _null(_ref("PasuArtifact"))}, ["version", "artifact"]),
+    "PasuArtifact": _obj({"file_id": _uuid(), "version_id": _uuid()}, ["file_id", "version_id"]),
+    "PasuStage": _obj({"run_id": _uuid(), "stage_id": _uuid(), "checkpoint_id": _uuid()}, ["run_id", "stage_id", "checkpoint_id"]),
+    "PasuTaskComment": _obj({
+        "id": _uuid(), "task_id": _uuid(), "created_by": _uuid(), "created_at": _dt(), "body": {"type": "string"},
+    }, ["id", "task_id", "created_by", "created_at", "body"]),
+    "PasuTaskCommentWrite": _obj({"body": {"type": "string", "minLength": 1, "maxLength": 16000}}, ["body"]),
+    "PasuInboxItem": _obj({
+        "id": _uuid(), "task_id": _uuid(), "sender_id": _uuid(), "recipient_id": _uuid(),
+        "created_at": _dt(), "accepted_at": _null(_dt()), "accepted_task_version": _null(_pasu_version),
+    }, ["id", "task_id", "sender_id", "recipient_id", "created_at", "accepted_at", "accepted_task_version"]),
+    "PasuInboxDelegate": _obj({
+        "recipient_id": _uuid(), "request_key": {"type": "string", "minLength": 1, "maxLength": 100},
+    }, ["recipient_id", "request_key"]),
+    "PasuInboxSend": _obj({
+        "task_id": _uuid(), "recipient_id": _uuid(), "request_key": {"type": "string", "minLength": 1, "maxLength": 100},
+    }, ["task_id", "recipient_id", "request_key"]),
+})
+
+
 for _key, _schema_name, _scope, _reads in CORE_EXTENSION_TARGETS:
     _accept_included(SCHEMAS[_schema_name])
 

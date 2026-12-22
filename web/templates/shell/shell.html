@@ -101,6 +101,7 @@
 <aside class="popout" id="popout" role="dialog" aria-modal="true" aria-labelledby="popout-title" hidden><div id="popout-body"></div></aside>
 <nav class="tabbar" aria-label="Phone tabs">
   <a href="/">{{template "icon" "home"}}<span>Home</span></a>
+  {{range .Nav.Entries}}{{if eq .ID "pasu"}}<a href="{{.Path}}"{{if eq $.Active .ID}} aria-current="page"{{end}}>{{template "icon" .Icon}}<span>{{.Label}}</span></a>{{end}}{{end}}
   <a href="/search?scope=matters">{{template "icon" "briefcase"}}<span>Matters</span></a>
   {{if .CanCalendar}}<a href="/calendar">{{template "icon" "calendar"}}<span>Calendar</span></a>{{end}}
   <a href="/billing/time">{{template "icon" "clock"}}<span>Time</span></a>
