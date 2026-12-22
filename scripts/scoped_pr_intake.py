@@ -194,6 +194,22 @@ def finding_fingerprint(finding):
     return b.problem_fingerprints(b.review_problem([finding]))[0]
 
 
+def authorized_finding(finding, spec, changed_files, *, allow_regression=False):
+    kind = finding.get("kind")
+    if kind == "acceptance":
+        return finding.get("criterion") in spec["criteria"]
+    if kind == "scope":
+        return True
+    if kind != "regression" or not allow_regression:
+        return False
+    base, head = finding.get("base_evidence"), finding.get("head_evidence")
+    path = b.review_problem([finding])["review_findings"][0]["file"]
+    return (not finding.get("criterion") and not finding.get("criterion_text")
+            and isinstance(base, str) and isinstance(head, str)
+            and bool(base.strip()) and bool(head.strip()) and base.strip() != head.strip()
+            and bool(path) and any(path in (f["filename"], f.get("previous_filename")) for f in changed_files))
+
+
 def finding_bucket(finding):
     path = b.review_problem([finding])["review_findings"][0]["file"]
     return [finding["kind"], finding.get("criterion", ""), path]
@@ -564,6 +580,8 @@ def current_review(self,pr,spec,main):
 
 def compact_prompt(findings,number):
     text='\n'.join('- '+f['file']+': '+f['detail'] for f in findings)
+    if any(f.get('kind')=='regression' for f in findings):
+        text='Restore only behavior this PR broke, as established by the independent base/head evidence. Do not add new requirements.\n'+text
     guard=('External model policy: use only public Togavsu source and synthetic prompts. Never print token-shaped or credential-bearing values; never read secrets, .env, credential files, or environment contents. '
         'Use targeted source search and show only necessary logic, omitting credential-shaped fixture values entirely. If the gateway refuses content, do not try to evade that guard. Work on safe public source and synthetic noncredential fixtures only. '
         'Commit each finished change immediately on local lane. Limit tool output to small targeted snippets; avoid complete files or large diffs. Keep compaction summaries short. ')
@@ -781,7 +799,8 @@ def request_disposition(state,scope,number,mode,head,remote):
         raise ValueError("Disposition head moved")
     if any(l["name"].startswith("togavsu-task:") for l in pr.get("labels",[])):
         raise ValueError("Pinned assignment label changed")
-    for f in remote.changed_files(number):
+    changed_files=remote.changed_files(number)
+    for f in changed_files:
         paths={f["filename"],f.get("previous_filename","")}
         if paths & b.PROTECTED or any(p.startswith(("deploy/controller/",".cursor/",".github/")) for p in paths):
             raise ValueError("Protected control files cannot be disposed")
@@ -795,7 +814,7 @@ def request_disposition(state,scope,number,mode,head,remote):
     main=remote.gh("git/ref/heads/"+BASE[scope])["object"]["sha"]
     report,context,check=current_review(SimpleNamespace(remote=remote),pr,spec,main)
     if not report or report["verdict"]!="fail" or not report["findings"] or any(
-            f.get("kind") not in ("acceptance","scope") or (f["kind"]=="acceptance" and f.get("criterion") not in spec["criteria"])
+            not authorized_finding(f, spec, changed_files, allow_regression=mode=="repair")
             for f in report["findings"]):
         raise ValueError("No current authorized defect for disposition")
     findings=identified_findings(record,report["findings"])
@@ -813,12 +832,13 @@ def request_disposition(state,scope,number,mode,head,remote):
         raise ValueError("Rebuild already attempted for this defect; no repeat")
     old=record.get("agent_disposition")
     if old:
-        if valid_disposition(record,entry,head) and old.get("mode")==mode:
+        stale_regression = (any(f.get("kind")=="regression" for f in report["findings"])
+                            and old.get("checkpoint")!=checkpoint_identity(check))
+        if valid_disposition(record,entry,head) and old.get("mode")==mode and not stale_regression:
             return {"queued":number,"mode":mode,"head":head,"duplicate":True,"status":"already queued"}
-        if old.get("head")!=head and valid_disposition(record,entry,old.get("head")):
-            # The current head has already passed the exact controller-owned
-            # integration-chain verification above. Supersede, never reuse,
-            # the old authority; this call explicitly authorizes the new head.
+        if (old.get("head")!=head or stale_regression) and valid_disposition(record,entry,old.get("head")):
+            # A new head or superseded regression checkpoint requires fresh
+            # explicit authority. Retain the old direction in history.
             record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
         else:
             raise ValueError("Existing unresolved agent disposition")
@@ -933,7 +953,13 @@ def process_reliability(self,spec,record,snapshot,main):
             return refresh_scoped_target(self,spec,record,pr,head,main)
         record['waiting']='Await current checkpoint; no extra code dispatch';self.save();return False
     findings=report['findings']
-    if report['verdict']=='fail' and (not findings or any(f.get('kind') not in ('acceptance','scope') or (f['kind']=='acceptance' and f.get('criterion') not in spec['criteria']) for f in findings)):
+    has_regression=any(f.get('kind')=='regression' for f in findings)
+    regression_direction=bool(decision and decision.get('mode')=='repair'
+        and decision.get('agent')==('pasu' if self.base=='build/pasu' else 't3')
+        and decision.get('contract')==spec['contract_digest']
+        and decision.get('checkpoint')==checkpoint_identity(check))
+    if report['verdict']=='fail' and (not findings or any(
+            not authorized_finding(f,spec,changed_files,allow_regression=regression_direction) for f in findings)):
         return self.hold_review(record,head,'Unapproved or regression finding; no automatic correction')
     limit_result=bool(snapshot.get('limit') and entry.get('limit_marked') and published)
     if record.get('halted')==LIMIT_HALT and not limit_result:
@@ -995,6 +1021,8 @@ def process_reliability(self,spec,record,snapshot,main):
                     directed=bool(verify_interruption(self,record,agent,entry,published))
                 except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
                     directed=False
+    if has_regression and not directed:
+        return self.hold_review(record,head,'Introduced regression requires verified terminal exact-head repair direction')
     # Resume the same no-commit attempt only for its bound defects. A
     # fresh independent checkpoint can replace them with a genuinely distinct
     # locked finding, with or without integration. Honor a fresh exact direction as a counted
@@ -1066,7 +1094,7 @@ def process_reliability(self,spec,record,snapshot,main):
         return False
     findings=identified
     # Required locked review and protected-file checks precede any rollover;
-    # never continue an earlier prompt on a regression or unknown head.
+    # never continue an earlier prompt on an undirected regression or unknown head.
     integrated_rollover=bool(current_target_terminal and published!=head and not directed)
     if integrated_rollover:
         bindings=record.get("scoped_attempts",{}).get(entry["id"],[])
