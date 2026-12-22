@@ -11,18 +11,18 @@ SSH = r"C:\Windows\System32\OpenSSH\ssh.exe"
 TOOLS = [
     {"name": "controller_status", "description": "Read LawLab Togavsu hold state, approved routes and budget.", "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}, "annotations":{"readOnlyHint":True}},
     {"name": "pr_contract", "description": "Read live PR and the owner's frozen acceptance contract.", "inputSchema": {"type":"object","properties":{"pr":{"type":"integer","enum":[313,318,362,363,364,365,366]}},"required":["pr"],"additionalProperties":False},"annotations":{"readOnlyHint":True}},
-    {"name":"request_dispatch","description":"Queue only T3's assigned approved PR 318 or 313.","inputSchema":{"type":"object","properties":{"pr":{"type":"integer","enum":[318,313]}},"required":["pr"],"additionalProperties":False}},
-    {"name":"request_disposition","description":"Direct the controller to repair current locked findings or rebuild the broken implementation on your assigned T3 PR, preserving its history and acceptance lock. Use the exact current 40-character head from pr_contract. No arbitrary prompt, direct push or merge.","inputSchema":{"type":"object","properties":{"pr":{"type":"integer","enum":[318,313]},"head":{"type":"string","pattern":"^[0-9a-f]{40}$"},"mode":{"type":"string","enum":["repair","rebuild"]}},"required":["pr","head","mode"],"additionalProperties":False}},
+    {"name":"request_dispatch","description":"Queue only T3's assigned approved PR 318, 313 or 364.","inputSchema":{"type":"object","properties":{"pr":{"type":"integer","enum":[318,313,364]}},"required":["pr"],"additionalProperties":False}},
+    {"name":"request_disposition","description":"Direct the controller to repair current locked findings or rebuild the broken implementation on your assigned T3 PR, preserving its history and acceptance lock. Use the exact current 40-character head from pr_contract. No arbitrary prompt, direct push or merge.","inputSchema":{"type":"object","properties":{"pr":{"type":"integer","enum":[318,313,364]},"head":{"type":"string","pattern":"^[0-9a-f]{40}$"},"mode":{"type":"string","enum":["repair","rebuild"]}},"required":["pr","head","mode"],"additionalProperties":False}},
 ]
 
 def command_for(name, a):
     if name=="controller_status" and a=={}: return "status"
     if name=="pr_contract" and set(a)=={"pr"} and type(a["pr"]) is int and a["pr"] in (313,318,362,363,364,365,366):
         return "contract "+str(a["pr"])
-    if name=="request_dispatch" and set(a)=={"pr"} and type(a["pr"]) is int and a["pr"] in (318,313):
+    if name=="request_dispatch" and set(a)=={"pr"} and type(a["pr"]) is int and a["pr"] in (318,313,364):
         return "request "+str(a["pr"])
     if (name=="request_disposition" and set(a)=={"pr","mode","head"} and type(a["pr"]) is int
-        and a["pr"] in (318,313) and a["mode"] in ("repair","rebuild") and isinstance(a["head"],str)
+        and a["pr"] in (318,313,364) and a["mode"] in ("repair","rebuild") and isinstance(a["head"],str)
         and re.fullmatch(r"[0-9a-f]{40}",a["head"])):
         return "disposition "+str(a["pr"])+" "+a["mode"]+" "+a["head"]
     raise ValueError("Unsupported scoped call")
