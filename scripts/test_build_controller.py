@@ -5080,7 +5080,7 @@ class LanePackageScanTests(unittest.TestCase):
         step = text[text.index("- name: Package result"):]
         # The scanner runs isolated, and holds only the credential of the worker that ran.
         self.assertIn("python3 -I - <<'PY'\n", step)
-        self.assertIn("SECRET_GATEWAY: ${{ secrets.TOGAVSU_BUILD_GATEWAY_TOKEN }}", step)
+        self.assertIn("SECRET_GATEWAY: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}", step)
         self.assertNotIn("secrets.CURSOR_API_KEY", step)
         self.assertNotIn("secrets.CLAUDE_CODE_OAUTH_TOKEN", step)
         start = step.index("python3 -I - <<'PY'\n") + len("python3 -I - <<'PY'\n")
@@ -6454,10 +6454,10 @@ class RolloverWorkflowTests(unittest.TestCase):
         text = self.text()
         run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
         # Only the restricted LawLab gateway token reaches a model worker.
-        self.assertIn("BUILD_GATEWAY_TOKEN: ${{ secrets.TOGAVSU_BUILD_GATEWAY_TOKEN }}", run)
+        self.assertIn("BUILD_GATEWAY_TOKEN: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}", run)
         for key in ("OPENCODE_API_KEY", "OPENROUTER_API_KEY", "NVIDIA_API_KEY", "CURSOR_API_KEY"):
             self.assertNotIn(key + ":", run)
-        self.assertIn("SECRET_GATEWAY: ${{ secrets.TOGAVSU_BUILD_GATEWAY_TOKEN }}", text)
+        self.assertIn("SECRET_GATEWAY: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}", text)
         install = text[text.index("- name: Install OpenCode CLI"):text.index("- name: Check Codex sign-in")]
         self.assertIn("sha256sum --check --strict", install)
         self.assertIn('"$bin" --version', install)  # GITHUB_PATH reaches only later steps.

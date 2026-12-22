@@ -20,6 +20,12 @@ inputs, including the compressed assignment. A one-use job lease in the shared
 ledger issues a random scoped bearer credential; the legacy shared credential
 cannot authorize scoped inference. Only that admitted workflow may publish.
 The original audited main administrator adoption is reused, not generalized to
-Pasu. The prior correction history cannot be reset: #313 has at least seven
-rounds, #362 has unverified extensive corrections (held conservatively), and
-the five planning-only heads are pinned at zero. Unknown heads are held.
+Pasu. The original history is retained: #313 had at least seven rounds and #362
+had extensive earlier corrections with unknown exact accounting. Patrick
+explicitly authorized three correction passes apiece under the new locked
+contracts on December 21, 2026, starting at the pinned heads. No other reset
+is permitted. The five planning-only heads have zero prior corrections.
+Any intervening manual head change is held; exact controller-published heads
+and clean controller-requested target merges are the only automatic advances.
+Independently merged predecessors require verified same-head locked checkpoint,
+required CI, and target ancestry before durable dependency completion.

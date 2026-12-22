@@ -11,7 +11,7 @@ import sys
 import uuid
 
 from build_controller import (ActionsRemote, Controller, LaneRejected, DispatchRefused,
-                              atomic, now, select_remote, protection_enforces_checkpoints)
+                              atomic, now, select_remote, protection_enforces_checkpoints, REQUIRED, check_satisfied, validate_review)
 
 REPO = "CharitonMedia/togavsu"
 ASSIGNMENTS = {
@@ -36,6 +36,64 @@ HISTORY = {
 }
 ROOT = Path.home() / "togavsu-control"
 PLAN = Path.home() / ".local/share/togavsu-controller/controller-plan.json"
+
+
+# The owner expressly authorized three new-contract correction passes for
+# these two exact heads on Dec 21, 2026; historical accounting is preserved.
+OWNER_RESET = {
+    313: "Patrick Nolan, 2026-12-21: give 313 three correction passes under the new locked acceptance criteria; previous rounds were under the old rules.",
+    362: "Patrick Nolan, 2026-12-21: give 362 three correction passes under the new locked acceptance criteria; previous rounds were under the old rules.",
+}
+
+
+def prior_budget(number):
+    return 0 if number in OWNER_RESET else HISTORY[number][1]
+
+
+def integrated_head(remote, actual, expected, pending):
+    """Accept only an exact head or the exact tree/parents of a requested clean base merge."""
+    if actual == expected:
+        return True
+    if not pending or pending[0] != expected:
+        return False
+    try:
+        target = pending[1]
+        remote.git("fetch", "--no-tags", "--quiet", remote.push_url, actual, expected, target)
+        if remote.git("show", "-s", "--format=%P", actual).split() != [expected, target]:
+            return False
+        tree = remote.git("merge-tree", "--write-tree", expected, target).splitlines()[0]
+        return remote.git("show", "-s", "--format=%T", actual) == tree
+    except (RuntimeError, ValueError, IndexError):
+        return False
+
+
+def verify_predecessor(remote, spec, pr, base):
+    """No dependency credit for a bare merged flag or an administrator bypass."""
+    head, merged = pr["head"]["sha"], pr.get("merge_commit_sha")
+    if not isinstance(merged, str) or not re.fullmatch(r"[0-9a-f]{40}", merged):
+        raise ValueError("Predecessor merge SHA missing")
+    protection = remote.gh("branches/" + base + "/protection")
+    if not protection_enforces_checkpoints(protection):
+        raise ValueError("Predecessor target protection missing")
+    checks = remote.checks(head)
+    required = REQUIRED | set(protection["required_status_checks"]["contexts"])
+    if not required <= checks.keys() or any(not check_satisfied(checks[n]) for n in required):
+        raise ValueError("Predecessor required checks not verified")
+    report, context = remote.review(checks["Codex checkpoint"])
+    validate_review(report, context, pr, context["base"], "unassigned")
+    if (report.get("verdict") != "pass" or report.get("contract_digest") != spec["contract_digest"]
+            or context.get("contract_digest") != spec["contract_digest"]):
+        raise ValueError("Predecessor locked review not verified")
+    parents = [p["sha"] for p in remote.gh("commits/" + merged)["parents"]]
+    if parents not in ([context["base"]], [context["base"], head]):
+        raise ValueError("Predecessor merge was not against the independently reviewed base")
+    current = remote.gh("git/ref/heads/" + base)["object"]["sha"]
+    for older, newer in ((merged, current), (context["base"], merged)):
+        if older != newer:
+            graph = remote.gh("compare/" + older + "..." + newer)
+            if graph.get("behind_by") != 0 or graph.get("status") not in ("ahead", "identical"):
+                raise ValueError("Predecessor merge ancestry not verified")
+    return {"pr": pr["number"], "merge_sha": merged, "head": head, "report": pr["html_url"]}
 
 
 def digest(value):
@@ -91,16 +149,24 @@ class ScopedRemote(ActionsRemote):
             raise DispatchRefused("Initial run plus three corrections exhausted", halt=True)
         if agent["runs"] and not any(agent["runs"][-1].get(k) for k in ("published", "rejected", "refused", "lost", "stopped")):
             raise DispatchRefused("Earlier scoped run is unresolved", halt=True)
-        return super().dispatch_on(registry, agent_id, prompt, pr["head"]["sha"])
+        expected = agent.get("expected_head")
+        if pr["head"]["sha"] != expected or (checked_head is not None and checked_head != expected):
+            raise DispatchRefused("Scoped revision changed outside controller", halt=True)
+        return super().dispatch_on(registry, agent_id, prompt, expected)
 
     def publish(self, agent_id, agent, entry, github):
-        self.bound(agent)
+        pr = self.bound(agent)
+        if pr["head"]["sha"] != entry["base"] or agent.get("expected_head") != entry["base"]:
+            raise LaneRejected("Scoped PR changed during admitted run")
         ledger = Path.home() / ".config/togavsu-controller/build-budget.sqlite3"
         with sqlite3.connect("file:" + str(ledger) + "?mode=ro", uri=True) as db:
             lease = db.execute("SELECT job FROM scoped_leases WHERE run=?", (entry["id"],)).fetchone()
         if not lease or lease[0] != str(github["id"]):
             raise LaneRejected("Result is not from the admitted scoped job")
-        return super().publish(agent_id, agent, entry, github)
+        result = super().publish(agent_id, agent, entry, github)
+        if result.get("head"):
+            agent["expected_head"] = result["head"]
+        return result
 
 
 class ScopedController(Controller):
@@ -121,7 +187,10 @@ class ScopedController(Controller):
             "pr": number, "expected_branch": spec["branch"], "repair_count": 0})
         if not self.approved_assignment(spec, record):
             return self.halt(task, record, "Scoped acceptance lock missing or changed")
-        prior = HISTORY[number][1]
+        prior = prior_budget(number)
+        record["historical_corrections"] = HISTORY[number][1]
+        if number in OWNER_RESET:
+            record["correction_reset_approval"] = OWNER_RESET[number]
         record["correction_volume"] = max(record.get("correction_volume", 0), prior)
         record["repair_count"] = max(record.get("repair_count", 0), prior)
         if prior >= 3:
@@ -144,6 +213,11 @@ class ScopedController(Controller):
                 self.save()
                 return
         head = pr["head"]["sha"]
+        expected = record.get("expected_head", HISTORY[number][0])
+        if not integrated_head(self.remote, head, expected, record.get("update_requested")):
+            return self.halt(task, record, "Admission head changed outside controller")
+        record["expected_head"] = head
+        self.save()
         compare = self.remote.gh("compare/" + main + "..." + head)
         if compare.get("behind_by") != 0:
             key = [head, main]
@@ -162,11 +236,13 @@ class ScopedController(Controller):
             worker = self.remote.pick(registry)
             record["starting_sha"] = head
             registry[record["agent_id"]] = {"task": task, "branch": spec["branch"],
-                "pr": number, "pr_url": pr["html_url"], "starting_sha": head,
+                "pr": number, "pr_url": pr["html_url"], "starting_sha": head, "expected_head": head,
                 "assignment": "", "prior_corrections": prior, "contract_digest": spec["contract_digest"], "worker": worker, "model": self.remote.worker_model(worker),
                 "created_at": now(), "runs": []}
             self.remote.store(registry)
             self.save()
+        elif agent.get("expected_head") != head:
+            return self.halt(task, record, "Stored lane head changed before dispatch")
         super().launch(spec, main)
 
     def process(self, spec, record, snapshot, main):
@@ -176,6 +252,16 @@ class ScopedController(Controller):
             pr = self.remote.gh("pulls/" + str(spec["existing_pr"]))
             if not exact_pr(pr, spec, self.base, open_only=not bool(record.get("merge_intent"))):
                 return self.halt(spec["id"], record, "Existing PR identity changed")
+            if not pr.get("merged"):
+                registry = self.remote.load()
+                agent = registry[record["agent_id"]]
+                expected = agent.get("expected_head")
+                head = pr["head"]["sha"]
+                if not integrated_head(self.remote, head, expected, record.get("updated_for")):
+                    return self.halt(spec["id"], record, "Scoped head changed outside controller")
+                if head != expected:
+                    agent["expected_head"] = head
+                    self.remote.store(registry)
             if pr.get("draft"):
                 # A worker cannot directly mark ready. Require an explicit exact-head
                 # evidence handoff before the independent checkpoint is asked to accept it.
@@ -218,10 +304,19 @@ def request_number(state, scope, number, remote):
     locks = contracts(remote)
     specs = [spec_for(locks, n, b, numbers[i-1] if i else None)
              for i, (n, b) in enumerate(ASSIGNMENTS[scope])]
+    state_path = state / "controller.json"
+    controller_state = json.loads(state_path.read_text()) if state_path.exists() else {"tasks": {}, "events": [], "tick": 0}
     for spec in specs[:numbers.index(number)]:
         p = remote.gh("pulls/" + str(spec["existing_pr"]))
         if not p.get("merged") or not exact_pr(p, spec, BASE[scope], open_only=False):
             raise ValueError("Predecessor has not merged into assigned branch")
+        rec = controller_state["tasks"].setdefault(spec["id"], {})
+        completed = rec.get("completed")
+        if not completed or completed.get("head") != p["head"]["sha"] or completed.get("merge_sha") != p.get("merge_commit_sha"):
+            rec["completed"] = verify_predecessor(remote, spec, p, BASE[scope])
+            rec["pr"] = p["number"]
+            rec["expected_branch"] = spec["branch"]
+            atomic(state_path, controller_state)
     spec = specs[numbers.index(number)]
     pr = remote.gh("pulls/" + str(number))
     if not exact_pr(pr, spec, BASE[scope]):

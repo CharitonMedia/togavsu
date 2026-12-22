@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import build_controller as bc
 import scoped_pr_intake as intake
@@ -49,6 +49,34 @@ class ScopedIntakeTests(unittest.TestCase):
             self.prs[318]["base"]["ref"] = "build/pasu"
             with self.assertRaises(ValueError):
                 intake.request_number(state,"t3",318,self.remote)
+
+    def test_owner_reset_and_exact_revision_accounting(self):
+        self.assertEqual(intake.HISTORY[313][1], 7)
+        self.assertEqual(intake.HISTORY[362][1], 3)
+        self.assertEqual(set(intake.OWNER_RESET), {313, 362})
+        self.assertEqual(intake.prior_budget(313), 0)
+        self.assertEqual(intake.prior_budget(362), 0)
+        remote = Mock()
+        old, target, updated = "a"*40, "b"*40, "c"*40
+        self.assertTrue(intake.integrated_head(remote, old, old, None))
+        self.assertFalse(intake.integrated_head(remote, updated, old, None))
+        remote.git.side_effect = ["", old+" "+target, "d"*40, "d"*40]
+        self.assertTrue(intake.integrated_head(remote, updated, old, [old,target]))
+        remote.git.side_effect = ["", old+" "+target, "d"*40, "e"*40]
+        self.assertFalse(intake.integrated_head(remote, updated, old, [old,target]))
+
+    def test_independently_verified_predecessor_is_durably_reconciled(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d)
+            pr = self.prs[362]
+            pr.update(merged=True, state="closed", merge_commit_sha="d"*40)
+            completion = {"pr":362,"merge_sha":"d"*40,"head":pr["head"]["sha"],"report":"verified"}
+            with patch.object(intake,"verify_predecessor",return_value=completion) as verify:
+                intake.request_number(state,"pasu",363,self.remote)
+                verify.assert_called_once()
+            saved = json.loads((state/"controller.json").read_text())
+            self.assertEqual(saved["tasks"]["pr-362"]["completed"], completion)
+            self.assertIn("363",json.loads((state/"requests.json").read_text()))
 
     def test_contract_binding_and_cap(self):
         with tempfile.TemporaryDirectory() as d:
