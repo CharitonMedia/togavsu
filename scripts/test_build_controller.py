@@ -152,7 +152,8 @@ class ControllerTests(unittest.TestCase):
 
     def test_unlocked_review_never_dispatches_or_merges(self):
         self.controller.enforce_acceptance_locks = True
-        self.process()
+        with patch.object(self.controller, "approved_assignment", return_value=True):
+            self.process()
         self.assertIn("approved acceptance lock", self.record["review_hold"]["reason"])
         self.assertFalse(self.record.get("completed"))
         self.assertEqual(self.posts(), [])
@@ -163,7 +164,8 @@ class ControllerTests(unittest.TestCase):
         self.remote.report["contract_digest"] = "e" * 64
         self.remote.report["findings"] = [{"kind": "regression", "detail": "New regression"}]
         self.remote.context["contract_digest"] = "e" * 64
-        self.process()
+        with patch.object(self.controller, "approved_assignment", return_value=True):
+            self.process()
         self.assertIn("owner disposition", self.record["review_hold"]["reason"])
         self.assertEqual(self.posts(), [])
 

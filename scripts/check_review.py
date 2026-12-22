@@ -5,11 +5,15 @@ import os
 import re
 import sys
 import subprocess
+import urllib.request
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = "docs/build/acceptance-locks.json"
+OWNER = "pattalkslaw-del"
+HELD_PRS = {269, 313, 318, 362, 363, 364, 365, 366, 223}
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
                                      ensure_ascii=False).encode()).hexdigest()
@@ -24,7 +28,26 @@ def check_contract(contract):
     return contract
 
 
-def locked_contract(context, registry=None):
+def owner_approved_append(context, proposed):
+    """The candidate cannot attest to its own approval. Verify the owner's exact digest."""
+    expected = "APPROVE ACCEPTANCE LOCKS " + digest(proposed)
+    token = os.environ.get("GH_TOKEN")
+    if not token:
+        return False
+    for page in range(1, 101):
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/CharitonMedia/togavsu/issues/{int(context['pr'])}/comments?per_page=100&page={page}",
+            headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=15) as response:
+            comments = json.load(response)
+        if any(c["user"]["login"] == OWNER and c["body"].strip() == expected for c in comments):
+            return True
+        if len(comments) < 100:
+            break
+    return False
+
+
+def locked_contract(context, registry=None, authorize_append=False):
     """Resolve only control-owned, frozen acceptance requirements, never candidate prose."""
     if registry is None:
         registry = json.loads((ROOT / LOCK_PATH).read_text())
@@ -32,13 +55,34 @@ def locked_contract(context, registry=None):
         raise ValueError("Unknown acceptance-lock registry version")
     task = context["task_id"]
     repo = context.get("repo", "CharitonMedia/togavsu")
-    key = "task:" + task if task not in ("control", "unassigned") else "pr:" + str(context["pr"])
-    entry = registry["contracts"].get(key)
-    if entry is not None:
-        if entry.get("repo") != repo:
-            raise ValueError("Acceptance contract belongs to a different repository")
+    number = context.get("pr")
+    registry_only = False
+    candidate = ROOT / "candidate"
+    if repo == "CharitonMedia/togavsu" and candidate.is_dir() and "base" in context and "head" in context:
+        base, head = context["base"], context["head"]
+        if not all(re.fullmatch(r"[0-9a-f]{40}", rev) for rev in (base, head)):
+            raise ValueError("Invalid contract-approval revisions")
+        diff = subprocess.check_output(["git", "-C", str(candidate), "diff", "--name-only",
+                                       "--no-renames", base + "..." + head], text=True).splitlines()
+        if LOCK_PATH in diff:
+            proposed = json.loads(subprocess.check_output(["git", "-C", str(candidate), "show",
+                                                           head + ":" + LOCK_PATH], text=True))
+            if task != "control" or not append_only(registry, proposed):
+                raise ValueError("An acceptance-lock approval cannot alter an existing contract")
+            if authorize_append and not owner_approved_append(context, proposed):
+                raise ValueError("HOLD: owner must approve the exact proposed registry digest")
+            registry_only = diff == [LOCK_PATH]
+    entry = registry["contracts"].get("pr:" + str(number))
+    if entry is not None and entry.get("repo") == repo:
         if entry.get("approved_by") != "Patrick Nolan" or not str(entry.get("approval_ref", "")).strip():
             raise ValueError("HOLD: no recorded owner approval")
+        return check_contract(entry)
+    if repo == "CharitonMedia/togavsu" and number in HELD_PRS:
+        raise ValueError("HOLD: this existing PR requires individual owner approval regardless of task label")
+    entry = registry["contracts"].get("task:" + task)
+    if entry is not None:
+        if entry.get("repo") != repo or entry.get("approved_by") != "Patrick Nolan" or not str(entry.get("approval_ref", "")).strip():
+            raise ValueError("HOLD: no recorded owner approval for this repository")
         return check_contract(entry)
     if task in registry["task_digests"]:
         spec = registry["task_contracts"][task]
@@ -46,23 +90,10 @@ def locked_contract(context, registry=None):
             raise ValueError("Acceptance contract belongs to a different repository")
         return check_contract(dict(source=registry["task_source"], repo=repo, scope=spec["scope"],
                                    criteria={i: registry["criteria_catalog"][i] for i in spec["criteria"]}))
-    if task == "control" and repo == "CharitonMedia/togavsu":
-        # Approving a new contract is an administrative operation, not development.
-        # An unregistered control PR may ONLY append new contracts to the registry.
-        candidate = ROOT / "candidate"
-        base, head = context["base"], context["head"]
-        if not all(re.fullmatch(r"[0-9a-f]{40}", rev) for rev in (base, head)):
-            raise ValueError("Invalid contract-approval revisions")
-        diff = subprocess.check_output(["git", "-C", str(candidate), "diff", "--name-only",
-                                        "--no-renames", base + "..." + head], text=True).splitlines()
-        if diff == [LOCK_PATH]:
-            proposed = json.loads(subprocess.check_output(["git", "-C", str(candidate), "show",
-                                                           head + ":" + LOCK_PATH], text=True))
-            if not append_only(registry, proposed):
-                raise ValueError("An acceptance-lock approval cannot alter an existing contract")
-            return check_contract(dict(scope="Administrative approval of new acceptance locks only.",
-                criteria={"LOCK-01": "Only new explicitly approved numbered contracts are appended.",
-                          "LOCK-02": "Existing contract IDs, scope, criteria and snapshot remain unchanged."}))
+    if task == "control" and registry_only:
+        return check_contract(dict(scope="Administrative approval of new acceptance locks only.",
+            criteria={"LOCK-01": "Only new explicitly approved numbered contracts are appended.",
+                      "LOCK-02": "Existing contract IDs, scope, criteria and snapshot remain unchanged."}))
     raise ValueError("HOLD: no approved acceptance contract; owner approval is required before development or review")
 
 
@@ -144,6 +175,8 @@ def validate(report, base, head, expected_task=None, contract=None):
                           and bool(head_evidence.strip()) and base_evidence != head_evidence)
         else:
             authorized = not criterion and not finding["criterion_text"] and bool(head_evidence.strip())
+        if not authorized and kind in ("scope", "regression"):
+            raise ValueError("HOLD: incomplete scope or regression evidence; owner disposition required")
         if authorized:
             accepted.append(finding)
         else:
@@ -176,7 +209,7 @@ if __name__ == "__main__":
         report = json.loads(raw_path.read_text())
         context_path = Path(sys.argv[4])
         context = json.loads(context_path.read_text())
-        contract = locked_contract(context)
+        contract = locked_contract(context, authorize_append=True)
         report["verdict"] = validate(report, sys.argv[2], sys.argv[3], context["task_id"], contract)
         context["contract_digest"] = digest(contract)
         # The reviewer can read the workflow's context but only the validator can write it.

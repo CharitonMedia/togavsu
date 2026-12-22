@@ -103,7 +103,8 @@ class ReviewGateTests(unittest.TestCase):
         report = dict(self.report, findings=[finding], advisories=[])
         self.assertEqual(validate(report, self.base, self.head, contract=self.contract), "fail")
         report = dict(self.report, findings=[dict(finding, base_evidence="")], advisories=[])
-        self.assertEqual(validate(report, self.base, self.head, contract=self.contract), "pass")
+        with self.assertRaisesRegex(ValueError, "HOLD"):
+            validate(report, self.base, self.head, contract=self.contract)
 
     def test_scope_rejection_is_not_a_new_acceptance_requirement(self):
         finding = dict(self.blocker, kind="scope", criterion="", criterion_text="",
@@ -117,7 +118,7 @@ class ReviewGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact approved acceptance contract"):
             validate(dict(self.report, contract_digest="wrong"), self.base, self.head, contract=self.contract)
         with self.assertRaisesRegex(ValueError, "HOLD"):
-            locked_contract({"task_id": "unassigned", "pr": 362},
+            locked_contract({"task_id": "contracts", "pr": 362},
                             {"version": 1, "contracts": {}, "task_digests": {}})
         with self.assertRaisesRegex(ValueError, "HOLD"):
             locked_contract({"task_id": "unknown", "pr": 7},
