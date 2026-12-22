@@ -3033,7 +3033,18 @@ class ControllerEnvironmentTests(unittest.TestCase):
         args = ["build_controller.py", "--plan", str(self.plan), "--state", str(self.state)]
         if dry:
             args.append("--dry-run")
+        original_gh = self.remote.gh
+        # The existing dispatch tests model an approved assignment; no real repository access.
+        registry = {"version": 1, "contracts": {},
+                    "task_digests": {"one": build_controller.hashlib.sha256(
+                        json.dumps(SPEC, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()},
+                    "task_contracts": {"one": {"criteria": ["AC-001"]}}}
+        def approved_gh(path, *args, **kwargs):
+            if path == "contents/docs/build/acceptance-locks.json?ref=main":
+                return {"content": base64.b64encode(json.dumps(registry).encode()).decode()}
+            return original_gh(path, *args, **kwargs)
         with patch.object(sys, "argv", args), patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": env_address}), \
+                patch.object(self.remote, "gh", side_effect=approved_gh), \
                 patch("build_controller.select_remote", return_value=self.remote) as select, \
                 patch("build_controller.Mailer", return_value=self.mailer), \
                 patch("sys.stdout", new_callable=io.StringIO) as output:
