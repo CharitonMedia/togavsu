@@ -60,9 +60,11 @@ jobs:
             elif [ -f scripts/ci/product-test-plan.py ]; then
               read -r mode api backup <<< "$(python3 scripts/ci/product-test-plan.py "$BASE_SHA" "$HEAD_SHA" || echo full)"
               if [ "$mode" = focused ] && [[ "$api" =~ ^(true|false)$ && "$backup" =~ ^(true|false)$ ]]; then
-                echo "focused=true" >> "$GITHUB_OUTPUT"
-                echo "api=$api" >> "$GITHUB_OUTPUT"
-                echo "backup=$backup" >> "$GITHUB_OUTPUT"
+                {
+                  echo "focused=true"
+                  echo "api=$api"
+                  echo "backup=$backup"
+                } >> "$GITHUB_OUTPUT"
               fi
             fi
           fi
