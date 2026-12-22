@@ -4443,92 +4443,6 @@
       }
     },
     {
-      "name": "putMatterWall",
-      "method": "PUT",
-      "path": "/api/v1/matters/{matter_id}/wall",
-      "features": [
-        "matter-walls"
-      ],
-      "scopes": [
-        "matters:write"
-      ],
-      "roles": [
-        "admin"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "body": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "idempotency_key",
-          "context_token",
-          "body"
-        ]
-      }
-    },
-    {
-      "name": "getMatterWall",
-      "method": "GET",
-      "path": "/api/v1/matters/{matter_id}/wall",
-      "features": [
-        "matter-walls"
-      ],
-      "scopes": [
-        "matters:read"
-      ],
-      "roles": [
-        "admin"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "context_token"
-        ]
-      }
-    },
-    {
       "name": "listMatterMarker",
       "method": "GET",
       "path": "/api/v1/matter-markers",
@@ -12317,7 +12231,7 @@
           "context_token"
         ]
       },
-      "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, across walls, with starts_at, ends_at, and all_day only, paged as usual. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for visible events, assigned or not, plus events on walled matters with no assigned attendee user. An attendee who is an inactive user doesn't count, and reactivating that user drops the walled interval on the next read. No event id, title, matter, kind, attendee, video, or wall data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Removing a wall leaves unassigned occupancy as it was and returns assigned events on the next read. Ordinary event reads keep their walls and include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
+      "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, with starts_at, ends_at, and all_day only, paged as usual. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for every event that overlaps the interval, assigned or not. No event id, title, matter, kind, attendee, or video data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Ordinary event reads include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
     },
     {
       "name": "createCalendarEvent",
@@ -12373,7 +12287,7 @@
           "body"
         ]
       },
-      "description": "Creates one calendar event. A repeated Idempotency-Key with the same body returns the original result. Optional video marks a video booking: requested (boolean, required on create), provider (a manifest module id of 2 to 42 lowercase slug characters, or null), host_user_id (a new or changed host must be an active core user; null clears it), and provider_meeting_id (an opaque string up to 200 characters, or null). location carries the join link. On PATCH, omitted video is kept, null clears it, and an object merges only the fields it carries against the current row, even with other writers at work. requested is optional on PATCH; a null field clears it, and requested resets to false. An event with no video starts with requested false and null fields. A host who is later deactivated stays on an unchanged event. A bad video field returns validation naming that field. Changing the meeting id doesn't set requested. The usual staff and service write rules and walls apply. Calendar event notifications carry record ids only; recipients read the video fields with getCalendarEvent."
+      "description": "Creates one calendar event. A repeated Idempotency-Key with the same body returns the original result. Optional video marks a video booking: requested (boolean, required on create), provider (a manifest module id of 2 to 42 lowercase slug characters, or null), host_user_id (a new or changed host must be an active core user; null clears it), and provider_meeting_id (an opaque string up to 200 characters, or null). location carries the join link. On PATCH, omitted video is kept, null clears it, and an object merges only the fields it carries against the current row, even with other writers at work. requested is optional on PATCH; a null field clears it, and requested resets to false. An event with no video starts with requested false and null fields. A host who is later deactivated stays on an unchanged event. A bad video field returns validation naming that field. Changing the meeting id doesn't set requested. The usual staff and service write rules apply. Calendar event notifications carry record ids only; recipients read the video fields with getCalendarEvent."
     },
     {
       "name": "getCalendarEvent",
@@ -12423,7 +12337,7 @@
           "context_token"
         ]
       },
-      "description": "Returns the calendar event. A matter wall or a missing record is a not_found problem, with the same response either way. Optional video marks a video booking: requested (boolean, required on create), provider (a manifest module id of 2 to 42 lowercase slug characters, or null), host_user_id (a new or changed host must be an active core user; null clears it), and provider_meeting_id (an opaque string up to 200 characters, or null). location carries the join link. On PATCH, omitted video is kept, null clears it, and an object merges only the fields it carries against the current row, even with other writers at work. requested is optional on PATCH; a null field clears it, and requested resets to false. An event with no video starts with requested false and null fields. A host who is later deactivated stays on an unchanged event. A bad video field returns validation naming that field. Changing the meeting id doesn't set requested. The usual staff and service write rules and walls apply. Calendar event notifications carry record ids only; recipients read the video fields with getCalendarEvent."
+      "description": "Returns the calendar event. A missing record, or one the caller's role or client scope doesn't reach, is a not_found problem, with the same response either way. Optional video marks a video booking: requested (boolean, required on create), provider (a manifest module id of 2 to 42 lowercase slug characters, or null), host_user_id (a new or changed host must be an active core user; null clears it), and provider_meeting_id (an opaque string up to 200 characters, or null). location carries the join link. On PATCH, omitted video is kept, null clears it, and an object merges only the fields it carries against the current row, even with other writers at work. requested is optional on PATCH; a null field clears it, and requested resets to false. An event with no video starts with requested false and null fields. A host who is later deactivated stays on an unchanged event. A bad video field returns validation naming that field. Changing the meeting id doesn't set requested. The usual staff and service write rules apply. Calendar event notifications carry record ids only; recipients read the video fields with getCalendarEvent."
     },
     {
       "name": "updateCalendarEvent",
@@ -12479,7 +12393,7 @@
           "body"
         ]
       },
-      "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. Optional video marks a video booking: requested (boolean, required on create), provider (a manifest module id of 2 to 42 lowercase slug characters, or null), host_user_id (a new or changed host must be an active core user; null clears it), and provider_meeting_id (an opaque string up to 200 characters, or null). location carries the join link. On PATCH, omitted video is kept, null clears it, and an object merges only the fields it carries against the current row, even with other writers at work. requested is optional on PATCH; a null field clears it, and requested resets to false. An event with no video starts with requested false and null fields. A host who is later deactivated stays on an unchanged event. A bad video field returns validation naming that field. Changing the meeting id doesn't set requested. The usual staff and service write rules and walls apply. Calendar event notifications carry record ids only; recipients read the video fields with getCalendarEvent."
+      "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. Optional video marks a video booking: requested (boolean, required on create), provider (a manifest module id of 2 to 42 lowercase slug characters, or null), host_user_id (a new or changed host must be an active core user; null clears it), and provider_meeting_id (an opaque string up to 200 characters, or null). location carries the join link. On PATCH, omitted video is kept, null clears it, and an object merges only the fields it carries against the current row, even with other writers at work. requested is optional on PATCH; a null field clears it, and requested resets to false. An event with no video starts with requested false and null fields. A host who is later deactivated stays on an unchanged event. A bad video field returns validation naming that field. Changing the meeting id doesn't set requested. The usual staff and service write rules apply. Calendar event notifications carry record ids only; recipients read the video fields with getCalendarEvent."
     },
     {
       "name": "deleteCalendarEvent",
@@ -13550,7 +13464,7 @@
           "body"
         ]
       },
-      "description": "MCP tool link_external_event. Links an event that came in from an outside calendar to a matter and gives it a kind. It then becomes an ordinary Togavsu event and goes back out under calendar.sync_detail. The owner may link an event from their own calendar; staff may link one from the firm calendar. Matter walls apply."
+      "description": "MCP tool link_external_event. Links an event that came in from an outside calendar to a matter and gives it a kind. It then becomes an ordinary Togavsu event and goes back out under calendar.sync_detail. The owner may link an event from their own calendar; staff may link one from the firm calendar."
     },
     {
       "name": "listDeletedCalendarEvents",
@@ -13599,7 +13513,7 @@
           "context_token"
         ]
       },
-      "description": "Lists events deleted in an outside calendar that the caller may restore. Matter walls apply. An event from another user's own calendar is left out."
+      "description": "Lists events deleted in an outside calendar that the caller may restore. An event from another user's own calendar is left out."
     },
     {
       "name": "restoreCalendarEvent",
@@ -13643,7 +13557,7 @@
           "context_token"
         ]
       },
-      "description": "Brings back an event deleted in an outside calendar, under its own id, and sends it out again. Matter walls apply."
+      "description": "Brings back an event deleted in an outside calendar, under its own id, and sends it out again."
     },
     {
       "name": "listIcalFeed",
@@ -22588,7 +22502,7 @@
           "query"
         ]
       },
-      "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored."
+      "description": "Returns the trusted signing key. A missing record, or one the caller's role or client scope doesn't reach, is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored."
     },
     {
       "name": "updateTrustedKey",

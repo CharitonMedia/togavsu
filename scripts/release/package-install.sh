@@ -36,11 +36,25 @@ if outside:
 if re.search(r'^\s*build:', text, re.M):
     refuse('compose.yaml still builds images; package the rendered release compose')
 paths = sorted({s[2:] for s in sources} | {'deploy/release/cosign.pub', 'deploy/release/module-key.pub'})
-optional = ['deploy/trust/trust-local-certificate.ps1', 'deploy/trust/trust-local-certificate.sh']
+optional = ['deploy/trust/trust-local-certificate.ps1', 'deploy/trust/trust-local-certificate.sh', 'deploy/upgrade/recompose-core.sh']
 
 def git(*args):
     return subprocess.run(['git', *args], check=True, capture_output=True).stdout
 
+# Distinguish historical source-available tags from incomplete Apache metadata.
+# Git lookup errors are fatal; never silently omit notices on a new revision.
+try:
+    root_license = git('ls-tree', ref, '--', 'LICENSE').decode().split()
+    notice = git('ls-tree', ref, '--', 'NOTICE').decode().split()
+    hold = git('ls-tree', ref, '--', 'deploy/release/LICENSE-DISTRIBUTION-HOLD').decode().split()
+    license_bytes = git('cat-file', 'blob', root_license[2]) if len(root_license) >= 4 and root_license[1] == 'blob' else b''
+except (subprocess.CalledProcessError, IndexError):
+    refuse('LICENSE is missing at ' + ref)
+apache = b'Apache License' in license_bytes or bool(notice) or bool(hold)
+if apache:
+    if b'Apache License' not in license_bytes:
+        refuse('Apache LICENSE is missing or invalid at ' + ref)
+    paths += ['LICENSE', 'NOTICE', 'LICENSE-SUMMARY.md']
 files = []
 for path in paths + optional:
     try:

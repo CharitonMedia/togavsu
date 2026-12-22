@@ -329,12 +329,13 @@ func TestLawPayMissedChargeEmailRecipientsAndContent(t *testing.T) {
 			f, g, client, m, c, st := pmsFixture(t)
 			adminRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
 			staffRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
+			attorneyRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAttorney})
 			f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
 				return []domain.User{
-					{Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles},
-					{Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test"},
-					{Meta: domain.Meta{ID: f.id()}, Email: "admin2@example.test", Roles: adminRoles},
-					{Meta: domain.Meta{ID: f.staff.UserID}, Email: "staff@example.test", Roles: staffRoles},
+					{Active: true, Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles},
+					{Active: true, Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test", Roles: attorneyRoles},
+					{Active: true, Meta: domain.Meta{ID: f.id()}, Email: "admin2@example.test", Roles: adminRoles},
+					{Active: true, Meta: domain.Meta{ID: f.staff.UserID}, Email: "staff@example.test", Roles: staffRoles},
 				}, nil
 			}
 			if _, err := f.svc.d.Settings.Set(f.ctx, "lawpay.missed_charge_email_extra", "extra@example.test; admin@example.test", f.admin); err != nil {
@@ -357,11 +358,11 @@ func TestLawPayMissedChargeEmailRecipientsAndContent(t *testing.T) {
 			if !errors.As(err, &pe) || pe.TransactionID == "" || !strings.Contains(pe.Message, "contact the firm") {
 				t.Fatalf("charged failure %v", err)
 			}
-			if len(f.mail.sent) != 1 {
-				t.Fatalf("sent %d messages", len(f.mail.sent))
+			if len(f.mail.sent) != 2 || !reflect.DeepEqual(f.mail.sent[1].To, []string{"extra@example.test"}) {
+				t.Fatalf("sent %+v", f.mail.sent)
 			}
 			msg := f.mail.sent[0]
-			want := []string{"admin2@example.test", "admin@example.test", "attorney@example.test", "extra@example.test"}
+			want := []string{"admin2@example.test", "admin@example.test", "attorney@example.test"}
 			sort.Strings(msg.To)
 			if !reflect.DeepEqual(msg.To, want) {
 				t.Fatalf("recipients %v", msg.To)

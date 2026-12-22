@@ -221,7 +221,7 @@
 // shows the summary without opening the file). A link carries the summary in
 // data-summary, or names its file in data-file-id (or links to /files/<id> or
 // /api/v1/files/<id>/...) and the summary is read in one batch from
-// GET /api/v1/doc-tender/summaries, which applies walls, roles and attorney-only as the
+// GET /api/v1/doc-tender/summaries, which applies roles, client scope and attorney-only as the
 // viewer. A file with no summary yet gets no panel.
 (function () {
   "use strict";

@@ -73,8 +73,7 @@ Status is `fixed` (with where) or `open`. "Follow-up" names the CORE item in
 
 | Gap | Found by | Status | Evidence |
 | --- | --- | --- | --- |
-| Background modules cannot read deadlines/calendar, contact matters, addresses, firm zone, roles, custom-field definitions or directory/work email | batch 2 | fixed under existing approved read scopes | `TestCoreUpdate2DReadsWallsMailSettingsAndPhone` |
-| Background access and directory filters need consistent core wall enforcement | batch 2 | fixed: service principals remain outside every wall; inside-wall viewer context required; no membership metadata; directory checks caller before candidates | Same test; `TestCoreUpdate2DServiceWallsEveryRecord` |
+| Background modules cannot read deadlines/calendar, contact matters, addresses, firm zone, roles, custom-field definitions or directory/work email | batch 2 | fixed under existing approved read scopes | Public-kit read/mail/settings/phone test |
 | A background module cannot mail contact parties on its named matter | batch 2, CORE-04 | fixed under mail:send | Public-kit read/mail/settings/phone test |
 | A setup module cannot save its own settings or read applicable contract limits without firm-admin module scope | batch 2, CORE-20/31/36 | fixed: module_settings:write with admin viewer, allowlisted settings reads | Same public-kit test |
 | Provider cannot delegate forwarded consumer context; event push broadcasts/rewrites; oversize response has wrong code | batch 2, CORE-31 | fixed, subject to comparing separately held contract definitions absent from the base | `TestCoreUpdate2DContractForwardingTargetAndLimit` |
@@ -92,10 +91,9 @@ Status is `fixed` (with where) or `open`. "Follow-up" names the CORE item in
 | Modules approval tab omits manifest permission reasons | documents MOD-DOC-01; intake MOD-ITK-01 | fixed: signed declared reason returned and escaped beside every decision, including candidate updates | `TestCoreUpdate2FPermissionReasons` |
 | CSRF parsing consumes urlencoded /m/ form body and proxy returns 502 | intake client autosave | fixed: exact bytes restored, original parser ceiling and session CSRF enforced | `TestCoreUpdate2FProxyRestoresFormAfterCSRF` |
 | Trashing a core file emits no subscribed file.trashed delivery | intake cleanup | fixed: production event/queue, approved derived read scopes and sender core | `TestCoreUpdate2FFileTrashDelivery` |
-| Availability cannot return occupancy across matter walls | intake busy review | fixed: explicit view=busy has only starts_at/ends_at/all_day; detail reads retain not_found | `TestCoreUpdate2FBusyAcrossWalls` |
 | Additional named people cannot be checked or registered by a service | intake MOD-ITK-14 | fixed: names input retained/checked; createConflictRecord service author is module, source service | `TestCoreUpdate2FNamedConflictService`, `TestCoreUpdate2FAdditionalConflictNames` |
 | County get refuses an approved settings:read service | documents | fixed: scoped getCounty service read with live operation limit | `TestCoreUpdate2FCountyService` |
-| Background draft cannot publish status/human author or update its status | documents contract publication | fixed: status and validated optional on_behalf_of_user_id; own-module scoped status write; wall/role checks stay independent | `TestCoreUpdate2FPublicationAuthorAndStatus` |
+| Background draft cannot publish status/human author or update its status | documents contract publication | fixed: status and validated optional on_behalf_of_user_id; own-module scoped status write; role and scope checks stay independent | `TestCoreUpdate2FPublicationAuthorAndStatus` |
 | document.generated is rejected by the generic contract namespace rule | documents contract generation | fixed: exact named event allowed for documents.generate.v1 in the existing single targeted envelope; sender binding unchanged | `TestCoreUpdate2FDocumentGeneratedContractEnvelope` |
 | Modules cannot run real Doc Tender jobs without host services | documents MOD-DOC-22 | fixed: deterministic coretest adapters run real queue/pipeline, preserve category locks and persist failures | `TestCoreUpdate2FDocTenderCategoryHint`, `TestCoreUpdate2FDocTenderFailureIsRealQueueFailure` |
 | Intake card has no binding pre-matter payment approval/recovery contract | intake MOD-ITK-05 | fixed core side: processor.payment.v1 durable bounded authorization/recovery; processor module remains external | `TestCoreUpdate2FProcessorDeclineBeforeMatterAndApprovalRecovery`, `TestCoreUpdate2FProcessorConcurrentAndInvalidRequests` |
@@ -105,7 +103,7 @@ Status is `fixed` (with where) or `open`. "Follow-up" names the CORE item in
 | Review gap | Result | Regression evidence |
 | --- | --- | --- |
 | Core source labels collide with module status ownership | First-version upload owner is authoritative; only core-exclusive IDs are reserved. Approved IDs such as email, zoom and importer remain valid (corrected in fix pass 2) | `TestCoreUpdate2FFixStatusOwnership`, `TestCoreUpdate2FFixReservedSources`, `TestCoreUpdate2FFixPublishReservedSources` |
-| Named author leaks wall membership before caller access | Caller placement checked first; inaccessible targets have identical `not_found` responses for all authors | `TestCoreUpdate2FFixPublicationCallerFirst` |
+| Named author reveals file access before the caller's access is checked | Caller placement checked first; inaccessible targets have identical `not_found` responses for all authors | `TestCoreUpdate2FFixPublicationCallerFirst` |
 | Author ignores contact/attorney-only placement | Active firm author independently checks actual placement; all author failures share one validation response | `TestCoreUpdate2FFixPublicationAuthorPlacement` |
 | File events disclose hidden file IDs | Ordinary file events use module service read visibility at enqueue; targeted grants/books behavior retained | `TestCoreUpdate2FFixFileEventVisibility`, existing books pump regression |
 | Status ownership lookup distinguishes absent IDs | Missing and other-owner files share `scope_denied` | `TestCoreUpdate2FFixStatusExistenceOracle` |
@@ -118,7 +116,7 @@ Status is `fixed` (with where) or `open`. "Follow-up" names the CORE item in
 | Review gap | Result | Regression evidence |
 | --- | --- | --- |
 | Reservation blocks approved module IDs | Approved batch 1/batch 2 IDs, matter-clock, zoom and importer validate, install and authenticate; email contract links and marketplace publishing work. Core-only labels remain refused; source alone still grants no ownership | `TestCoreUpdate2FFix2ApprovedModuleIDs`, `TestCoreUpdate2FFix2PublishApprovedSources`, retained reserved-source/ownership tests |
-| Purged files lose every pending event | Enqueue checks the retained row’s placement, ignoring only purge. Visible file.purged and older pending events deliver once; walled/attorney-only files stay hidden; normal file reads stay not_found | `TestCoreUpdate2FFix2PurgedFileEvents`, `TestCoreUpdate2FFix2FileEventPolicyFailsClosed` |
+| Purged files lose every pending event | Enqueue checks the retained row’s placement, ignoring only purge. Visible file.purged and older pending events deliver once; attorney-only files stay hidden; normal file reads stay not_found | `TestCoreUpdate2FFix2PurgedFileEvents`, `TestCoreUpdate2FFix2FileEventPolicyFailsClosed` |
 | Client contact writes after the matter window | Existing target-base behavior: own shared contact files remain readable, but clients already cannot add contact-only files, directly or through a module. No policy change | `TestCoreUpdate2FFix2ClientOwnContactAfterAccessWindow`, also run against target base 4c215a3 |
 
 ### Core-update-2f contract and subscriber documentation
@@ -134,12 +132,12 @@ The file visibility guard applies to every non-targeted `file.*` event identifyi
 a file, including `file.updated`, `file.downloaded`, `file.trashed` and
 `file.purged`. It requires approved `events:read`, a matching subscription,
 approved `files:read` and service-principal read access to the current placement
-at enqueue. Matter walls, attorney-only restrictions and non-matter placement
+at enqueue. Attorney-only restrictions and non-matter placement
 checks apply; purge ignores only the retained row's purge marker. Targeted grants
 and books-reader filters retain their existing behavior.
 
 **Behavior change for existing subscribers:** without approved `files:read`, or
-for walled, attorney-only or non-matter files their service principal cannot read,
+for attorney-only or non-matter files their service principal cannot read,
 subscribers stop receiving `file.updated` and `file.downloaded`. Delegated viewer
 access does not grant background event access. The [batch 1 inventory](MODULE-KIT.md#which-first-party-modules-subscribe-to-file-events)
 lists all five module specs' subscriptions and read scopes; real-package
@@ -165,7 +163,7 @@ claimed by the core regression tests.
 
 | Module gap / failing acceptance | Status | Core evidence |
 | --- | --- | --- |
-| CORE-30 firm occupancy for service callers (`TestReviewBusyAcrossWalls`) | closed in 2h, refined in 2i: approved `calendar:read` occupancy returns start/end/all_day for walled events with no active attendee user; active assigned walled events stay out and all other detail reads retain walls | `TestCoreUpdate2HUnassignedOccupancy`, `TestCoreUpdate2HOccupancyHeaders`, updated `TestCoreUpdate2GFirmOccupancy` and `TestCoreUpdate2GOccupancyMemoryWindow` |
+| CORE-30 firm occupancy for service callers | closed in 2h, refined in 2i: approved `calendar:read` occupancy returns start/end/all_day for the firm's events; all other detail reads keep their role and scope rules | `TestCoreUpdate2HOccupancyHeaders`, updated `TestCoreUpdate2GFirmOccupancy` and `TestCoreUpdate2GOccupancyMemoryWindow` |
 
 
 ## Batch 2 calendar and contract gap fixes (core update 2i)
@@ -179,8 +177,7 @@ only (see CORE-CHANGES-2.md section 4.5).
 
 | Module gap | Status | Core evidence |
 | --- | --- | --- |
-| Intake cannot distinguish all-day walled occupancy from timed busy blocks | fixed: all_day is the sole widening of times-only intervals on REST/MCP and public kit | `TestCoreUpdate2IAllDayOccupancy` |
-| Walled events with only deactivated attendees disappear from booking availability | fixed: only active users count as assigned; service occupancy updates on reactivation; per-user busy retains its requested-user attendee filter and excludes unassigned events | `TestCoreUpdate2IDeactivatedAttendee` |
+| Intake cannot distinguish all-day occupancy from timed busy blocks | fixed: all_day is the sole widening of times-only intervals on REST/MCP and public kit | `TestCoreUpdate2IAllDayOccupancy` |
 | MOD-PHN-10 cannot identify a video booking, host or provider meeting on a calendar event | fixed: optional video metadata on create/update/get/list and notification-driven fetch; core migration 1700 in the core-update-2i range 1700-1749 (`internal/db/ranges.go`); partial PATCH merges concurrent fields, preserves unchanged inactive hosts and validates provider ids; join link remains location | `TestCoreUpdate2IVideo`, `TestCoreUpdate2IVideoPatchAndInactiveHost`, `TestCoreUpdate2IVideoConcurrentMerge`, `TestCoreUpdate2IMigrationAllocation` |
 | Phone cannot hand staff to intake with a call number | fixed: live approved link in either direction permits another enabled module's staff tab; target-declared params plus matter context checked against viewer access | `TestCoreUpdate2ILinkedNavigation` |
 

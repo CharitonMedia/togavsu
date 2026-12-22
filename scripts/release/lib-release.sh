@@ -72,14 +72,9 @@ import re
 import sys
 import tarfile
 
-IDS = 'documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log'.split()
-# The core release's images: core, supervisor and Laya, the category model (REL-01).
+IDS = 'documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log pdf'.split()
+# The core release's images: core, supervisor and the optional Laya runtime (REL-01).
 CORE_IMAGES = ['togavsu-core', 'togavsu-supervisor', 'togavsu-laya']
-# The only Laya model files the image may ship, as paths under deploy/laya/model/:
-# the weights, the encoder and tokenizer settings and the two model settings files,
-# plus the optional question file. Training data and the training checkpoint never ship.
-LAYA_REQUIRED = 'model.safetensors rl_agent_config.json checkpoint_meta.json encoder/config.json tokenizer/tokenizer.json tokenizer/tokenizer_config.json'.split()
-LAYA_OPTIONAL = ['question.json']
 SEMVER = r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?'
 DIGEST = r'sha256:[0-9a-f]{64}'
 
@@ -139,7 +134,7 @@ def main(args):
     elif mode == 'tags':
         rows = [line.split() for line in pathlib.Path(a[0]).read_text().splitlines() if line.strip() and not line.lstrip().startswith('#')]
         need(all(len(row) == 2 for row in rows), 'module tags file must contain <id> <tag> lines')
-        need(len(rows) == len(IDS) and {r[0] for r in rows} == set(IDS), 'module tags must name each of the 15 alpha modules exactly once')
+        need(len(rows) == len(IDS) and {r[0] for r in rows} == set(IDS), f'module tags must name each of the {len(IDS)} alpha modules exactly once')
         tags = dict(rows)
         for ident in IDS:
             need(re.fullmatch('v' + SEMVER, tags[ident]), 'invalid module tag: ' + tags[ident])
@@ -185,7 +180,7 @@ def main(args):
         doc = load(path)
         need(set(doc) == {'tag', 'modules'} and doc['tag'] == tag, 'modules.json core tag mismatch')
         rows = doc['modules']
-        need(len(rows) == len(IDS) and {r['id'] for r in rows} == set(IDS), 'modules.json must name all 15 alpha modules exactly once')
+        need(len(rows) == len(IDS) and {r['id'] for r in rows} == set(IDS), f'modules.json must name all {len(IDS)} alpha modules exactly once')
         keys = set('id repo tag version image digest package package_url package_sha256'.split())
         for row in rows:
             need(set(row) == keys, 'invalid modules.json record shape')
@@ -208,23 +203,6 @@ def main(args):
             need(len(members) == 1 and members[0].isfile(), 'expected one packaged manifest')
             text = archive.extractfile(members[0]).read().decode('utf-8')
         manifest(text, ident, version, image, digest)
-    elif mode == 'laya':
-        # sha256sum lines, paths relative to the model folder: <sha256>  ./<path>.
-        # Prints each path and its laya-model release asset name (/ written as __).
-        text = pathlib.Path(a[0]).read_bytes().decode('utf-8')
-        need('\r' not in text, 'laya-model.sha256 must use plain newlines')
-        paths = []
-        for line in text.splitlines():
-            match = re.fullmatch(r'[0-9a-f]{64} [ *]\./(\S+)', line)
-            need(match, 'laya-model.sha256 lines must read <sha256>  ./<path>: ' + line)
-            path = match[1]
-            need(path in LAYA_REQUIRED + LAYA_OPTIONAL, 'laya-model.sha256 names a file the Laya image may not ship: ' + path)
-            need(path not in paths, 'laya-model.sha256 names ' + path + ' twice')
-            paths.append(path)
-        missing = [path for path in LAYA_REQUIRED if path not in paths]
-        need(not missing, 'laya-model.sha256 is missing ' + ', '.join(missing))
-        for path in paths:
-            print(path, path.replace('/', '__'))
     elif mode == 'sha256':
         print(hashlib.sha256(pathlib.Path(a[0]).read_bytes()).hexdigest())
     else:
@@ -262,10 +240,21 @@ def option(name):
 
 try:
     if args[:1] == ['api']:
-        parts = args[1].split('/')
-        if len(parts) != 5 or parts[0] != 'repos' or parts[3] != 'tarball':
-            raise ValueError('only repo tarballs are supported')
-        sys.stdout.buffer.write((root / 'sources' / parts[1] / parts[2] / (parts[4] + '.tar.gz')).read_bytes())
+        parts = args[1].split('/', 4)
+        if len(parts) != 5 or parts[0] != 'repos':
+            raise ValueError('unexpected API route')
+        repo = root / 'sources' / parts[1] / parts[2]
+        if parts[3] == 'tarball':
+            sys.stdout.buffer.write((repo / (parts[4] + '.tar.gz')).read_bytes())
+        elif parts[3] == 'commits':
+            print((repo / (parts[4] + '.commit.json')).read_text())
+        elif parts[3] == 'contents' and parts[4].startswith('deploy/release?ref='):
+            revision = parts[4].split('=', 1)[1]
+            if len(revision) != 40 or any(x not in '0123456789abcdef' for x in revision):
+                raise ValueError('unexpected release tree revision')
+            print((repo / (revision + '.release-tree.json')).read_text())
+        else:
+            raise ValueError('unexpected API route')
     elif args[0] == 'release':
         operation, tag = args[1:3]
         directory = root / 'assets' / option('--repo') / tag

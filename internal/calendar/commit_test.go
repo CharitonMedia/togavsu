@@ -312,47 +312,31 @@ func TestConcurrentPatchIsRefusedNotLost(t *testing.T) {
 	}
 }
 
-// An admin off a matter's wall who makes a feed for an attorney on the wall holds its secret
-// URL, so that feed leaves the walled matter out; the attorney's own feed still has it.
-func TestAdminMadeFeedCarriesWalledMatters(t *testing.T) {
+// A feed made for an attorney carries every matter's events and deadlines, whoever
+// made it: every firm user reaches every matter.
+func TestFeedMadeForAnotherCarriesEveryMatter(t *testing.T) {
 	f := newFixture(t)
 	ada := f.attorney.UserID
 	open := f.matter("Open case")
-	sealed := f.walled("Sealed case")
+	second := f.matter("Second case")
 	f.event(f.attorney, EventInput{Title: "Open hearing", Kind: KindCourtDate, MatterID: open.ID, StartsAt: at(t, "2026-11-20 09:00"), EndsAt: at(t, "2026-11-20 10:00"), Attendees: []domain.ID{ada}})
-	f.event(f.attorney, EventInput{Title: "Sealed hearing", Kind: KindCourtDate, MatterID: sealed.ID, StartsAt: at(t, "2026-11-20 11:00"), EndsAt: at(t, "2026-11-20 12:00"), Attendees: []domain.ID{ada}})
-	f.deadline(f.attorney, DeadlineInput{MatterID: sealed.ID, Title: "Sealed report", DueOn: "2026-11-25", ResponsibleUserID: ada})
+	f.event(f.attorney, EventInput{Title: "Second hearing", Kind: KindCourtDate, MatterID: second.ID, StartsAt: at(t, "2026-11-20 11:00"), EndsAt: at(t, "2026-11-20 12:00"), Attendees: []domain.ID{ada}})
+	f.deadline(f.attorney, DeadlineInput{MatterID: second.ID, Title: "Second report", DueOn: "2026-11-25", ResponsibleUserID: ada})
 
-	_, adminLink, err := f.svc.CreateFeed(f.ctx, f.admin, ada)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := f.svc.Download(f.ctx, secretOf(t, adminLink))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// No wall keeps out a signed-in admin, so an admin-made feed carries the walled matter.
-	if ics := string(b); !strings.Contains(ics, "Open hearing") || !strings.Contains(ics, "Sealed hearing") {
-		t.Fatalf("admin-made feed for the attorney:\n%s", ics)
-	}
-	// A staff user off the wall who makes the attorney's feed still gets no walled matter.
-	_, staffLink, err := f.svc.CreateFeed(f.ctx, f.staff, ada)
-	if err == nil {
-		if b, err = f.svc.Download(f.ctx, secretOf(t, staffLink)); err != nil {
+	for _, maker := range []domain.Principal{f.admin, f.staff, f.attorney} {
+		_, link, err := f.svc.CreateFeed(f.ctx, maker, ada)
+		if err != nil {
+			if maker.UserID == ada || maker.HasRole(domain.RoleAdmin) {
+				t.Fatalf("%v create: %v", maker.Roles, err)
+			}
+			continue
+		}
+		b, err := f.svc.Download(f.ctx, secretOf(t, link))
+		if err != nil {
 			t.Fatal(err)
 		}
-		if ics := string(b); strings.Contains(ics, "Sealed") {
-			t.Fatalf("staff-made feed for the attorney:\n%s", ics)
+		if ics := string(b); !strings.Contains(ics, "Open hearing") || !strings.Contains(ics, "Second hearing") || !strings.Contains(ics, "Second report") {
+			t.Fatalf("%v-made feed for the attorney:\n%s", maker.Roles, ics)
 		}
-	}
-	_, ownLink, err := f.svc.CreateFeed(f.ctx, f.attorney, ada)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b, err = f.svc.Download(f.ctx, secretOf(t, ownLink)); err != nil {
-		t.Fatal(err)
-	}
-	if ics := string(b); !strings.Contains(ics, "Sealed hearing") || !strings.Contains(ics, "Sealed report") {
-		t.Fatalf("attorney's own feed lost the walled matter:\n%s", ics)
 	}
 }

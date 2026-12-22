@@ -17,13 +17,12 @@ import (
 func TestFilesSearchAndMatterLink(t *testing.T) {
 	d := newDocs(t)
 	open, _ := d.matter("Search files open", "files-open@example.test", nil)
-	hidden, _ := d.matter("Search files wall", "files-wall@example.test", nil)
+	second, _ := d.matter("Search files second", "files-second@example.test", nil)
 	file := d.upload(d.staff, open, "searchable-evidence.pdf", "application/pdf", []byte("synthetic PDF"), nil)
-	other := d.upload(d.atty, hidden, "searchable-secret.pdf", "application/pdf", []byte("secret PDF"), nil)
+	other := d.upload(d.atty, second, "searchable-second.pdf", "application/pdf", []byte("second PDF"), nil)
 	attorney := d.upload(d.atty, open, "searchable-attorney.pdf", "application/pdf", []byte("private PDF"), map[string]any{"attorney_only": true})
 	trashed := d.upload(d.staff, open, "searchable-trashed.pdf", "application/pdf", []byte("trashed PDF"), nil)
 	d.staff.must(http.StatusOK, "POST", "/api/v1/files/"+str(t, trashed, "id")+"/trash", nil)
-	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+hidden+"/wall", map[string]any{"user_ids": []string{d.attyID}})
 	fileID := str(t, file, "id")
 	target := "/practice/matters/" + open + "/files?q=" + url.QueryEscape(str(t, file, "name"))
 	for _, route := range []string{"/ui/search", "/search", "/api/v1/search"} {
@@ -32,11 +31,11 @@ func TestFilesSearchAndMatterLink(t *testing.T) {
 			if !strings.Contains(r.body, "searchable-evidence.pdf") || !strings.Contains(r.body, target) {
 				t.Errorf("%s %s missing file target %s", route, scope, target)
 			}
-			// Staff find firm-only files, as attorneys do.
-			if !strings.Contains(r.body, str(t, attorney, "name")) {
-				t.Errorf("%s %s hid a firm-only file from staff", route, scope)
+			// Staff find the file on the other matter too: every firm user reaches every matter.
+			if !strings.Contains(r.body, str(t, other, "name")) {
+				t.Errorf("%s %s missing the second matter's file", route, scope)
 			}
-			for _, name := range []string{str(t, other, "name"), str(t, trashed, "name")} {
+			for _, name := range []string{str(t, attorney, "name"), str(t, trashed, "name")} {
 				if strings.Contains(r.body, name) {
 					t.Errorf("%s leaked %s", route, name)
 				}
@@ -67,10 +66,9 @@ func TestFilesSearchAndMatterLink(t *testing.T) {
 		t.Error("matter page has no Files action")
 	}
 	d.staff.must(http.StatusOK, "GET", filesPath, nil)
-	d.staff.must(http.StatusNotFound, "GET", "/practice/matters/"+hidden+"/files", nil)
-	denied := d.staff.must(http.StatusNotFound, "GET", "/practice/matters/"+hidden, nil)
-	if strings.Contains(denied.body, `href="/practice/matters/`+hidden+`/files"`) {
-		t.Error("walled matter exposed Files link")
+	d.staff.must(http.StatusOK, "GET", "/practice/matters/"+second+"/files", nil)
+	if page := d.staff.must(http.StatusOK, "GET", "/practice/matters/"+second, nil); !strings.Contains(page.body, `href="/practice/matters/`+second+`/files"`) {
+		t.Error("the second matter page has no Files action")
 	}
 	// The Files scope keeps its staff role gate, even for a billing reader.
 	cli, _ := enrollUser(t, d.app, d.srv.URL, d.admin, "Search client", "search-client@example.test", domain.RoleClient)
@@ -88,8 +86,8 @@ func TestFilesSearchAndMatterLink(t *testing.T) {
 		c.must(denied, "GET", "/api/v1/search?q=searchable&scope=files", nil)
 		c.must(http.StatusForbidden, "GET", "/files/"+fileID+"/edit", nil)
 	}
-	// The direct API can still enforce file ownership/walls independently of search.
-	d.staff.must(http.StatusNotFound, "GET", "/api/v1/files/"+str(t, other, "id"), nil)
+	// The direct API serves the second matter's file to staff as well.
+	d.staff.must(http.StatusOK, "GET", "/api/v1/files/"+str(t, other, "id"), nil)
 }
 
 func TestFilesSearchReadOnlyTargets(t *testing.T) {

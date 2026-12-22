@@ -28,7 +28,7 @@ type MatterLister interface {
 	MatterLists(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
 }
 
-// MatterChoices lists matters for the calendar's matter pickers. Practice checks the walls.
+// MatterChoices lists matters for the calendar's matter pickers. Practice checks access.
 // ok is false when matters can't be listed; the form then takes a typed matter id.
 func (s *Service) MatterChoices(ctx context.Context, p domain.Principal) (out practice.MatterLists, ok bool, err error) {
 	if err := s.gate(ctx, p, domain.ActionRead, ""); err != nil {
@@ -52,7 +52,7 @@ type UserLister interface {
 
 // SearchMatters finds matters for the available-dates picker (PRD 8.16, "picked by
 // search"). It goes through practice search as the caller, then rechecks each hit
-// against the calendar gate, so a walled matter never appears.
+// against the calendar gate, so a matter the caller cannot read never appears.
 func (s *Service) SearchMatters(ctx context.Context, p domain.Principal, query string) ([]MatterChoice, error) {
 	if err := s.gate(ctx, p, domain.ActionRead, ""); err != nil {
 		return nil, err
@@ -70,8 +70,8 @@ func (s *Service) SearchMatters(ctx context.Context, p domain.Principal, query s
 	return out, nil
 }
 
-// PickedMatter labels the chosen matter for the picker. A walled or missing matter
-// is not_found.
+// PickedMatter labels the chosen matter for the picker. A missing or unreadable
+// matter is not_found.
 func (s *Service) PickedMatter(ctx context.Context, p domain.Principal, id domain.ID) (MatterChoice, error) {
 	if err := s.gate(ctx, p, domain.ActionRead, id); err != nil {
 		return MatterChoice{}, err

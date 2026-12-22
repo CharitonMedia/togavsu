@@ -240,16 +240,6 @@ func (h *Handler) markerJSON(w http.ResponseWriter, r *http.Request, p domain.Pr
 	writeDoc(w, http.StatusOK, row, err, markerDoc)
 }
 
-func (h *Handler) wallGetJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	id := domain.ID(r.PathValue("matter_id"))
-	rows, err := h.Svc.MatterWall(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, wallDoc(id, rows))
-}
-
 func (h *Handler) partiesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	rows, err := h.Svc.ListParties(r.Context(), p, domain.ID(r.URL.Query().Get("matter_id")), domain.ID(r.URL.Query().Get("contact_id")))
 	writeList(w, rows, err, partyDoc)

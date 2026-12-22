@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"html"
 	"io"
 	"mime/multipart"
@@ -126,7 +125,7 @@ func (e *env) noAccountNumber() {
 	}
 	for _, table := range tables {
 		var n int
-		if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM "`+table+`" t WHERE t::text LIKE '%98765%'`).Scan(&n); err != nil {
+		if err := e.db.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM "`+table+`" t WHERE t::text LIKE '%`+fullAccountNumber+`%' OR t::text LIKE '%9876501111%'`).Scan(&n); err != nil {
 			e.t.Fatalf("%s: %v", table, err)
 		}
 		if n != 0 {
@@ -698,81 +697,6 @@ func worksheetMissingEntry(t *testing.T) {
 	}
 	if _, err := e2.svc.Worksheet(e2.ctx, e2.attorney, e2.account, "30/11/2026", nil); apiCode(err) != "validation" {
 		t.Fatalf("bad end date %v", err)
-	}
-}
-
-// TRC-10 (import, matching and worksheet): someone outside a wall on a matter with money
-// in the account gets not_found from every bank import, matching and worksheet call,
-// and nothing is stored. Someone on every wall sees the whole account.
-func TestPGTRC10Walls(t *testing.T) {
-	e := newEnv(t)
-	walledClient := e.contact("Avery Sample")
-	m2 := e.newMatter("2026-0002", "Sample v. Placeholder", "hourly", 0, walledClient)
-	e.wall(m2.ID, e.attorney.UserID, e.admin.UserID)
-	e.dated(e.staff, TypeDeposit, 150000, "2026-11-02", "check", "")
-	walled := e.in(TypeDeposit, 731300)
-	walled.MatterID, walled.ClientID, walled.EffectiveOn = m2.ID, walledClient, "2026-11-03"
-	e.post(e.attorney, walled)
-	file := ofxFile("2026-11-30", "8813.00", ofxLine{"X1", "2026-11-04", "1500.00", "Deposit", ""}, ofxLine{"X2", "2026-11-05", "7313.00", "Deposit", ""})
-	srv := e.server(t)
-	attorney, other, staff := e.as(t, srv, "attorney"), e.as(t, srv, "other"), e.as(t, srv, "staff")
-	acct := "/api/v1/trust/accounts/" + string(e.account)
-
-	// The attorney on every wall imports; both lines match on their own.
-	code, body, _ := attorney.do("POST", acct+"/statements", importBody("nov.ofx", file, nil))
-	if res := decodeJSON[ImportResult](t, code, http.StatusCreated, body); res.AutoMatched != 2 {
-		t.Fatalf("attorney import %s", body)
-	}
-	lines, _ := e.svc.BankLines(e.ctx, e.attorney, e.account, BankLineFilter{})
-	ms, _ := e.svc.matchGroups(e.ctx, e.account, "")
-	counts := func() string {
-		return fmt.Sprint(e.count("bank_statement_imports"), e.count("bank_statement_lines"), e.count("bank_csv_mappings"), e.count("trust_matches"), e.count("trust_idempotency"))
-	}
-	before := counts()
-	hidden := []string{"731300", "7313.00", "Avery Sample", "Sample v. Placeholder"}
-	for _, c := range []caller{other, staff} {
-		calls := []struct {
-			method, path string
-			body         any
-		}{
-			{"POST", acct + "/statements", importBody("again.ofx", file, nil)},
-			{"POST", acct + "/statements:preview", importBody("again.ofx", file, nil)},
-			{"POST", acct + "/statements", importBody("nov.csv", []byte(debitCreditCSV), map[string]any{"mapping": bankstatement.Mapping{DateFormat: "YYYY-MM-DD", Date: "Transaction Date", Debit: "Debit", Credit: "Credit"}})},
-			{"GET", acct + "/statements", nil},
-			{"GET", acct + "/bank-lines", nil},
-			{"GET", acct + "/unmatched-entries", nil},
-			{"GET", acct + "/worksheet?end=2026-11-30", nil},
-			{"GET", "/api/v1/trust/match-suggestions?trust_account_id=" + string(e.account), nil},
-			{"POST", "/api/v1/trust/matches", MatchInput{TrustAccountID: e.account, BankLineIDs: []domain.ID{lines.Items[0].ID}, LedgerIDs: ms[0].LedgerIDs}},
-			{"GET", "/api/v1/trust/matches/" + string(ms[0].ID), nil},
-			{"POST", "/api/v1/trust/matches/" + string(ms[0].ID) + "/unmatch", nil},
-			{"GET", "/trust/bank/" + string(e.account), nil},
-			{"GET", "/trust/bank/" + string(e.account) + "/worksheet?end=2026-11-30", nil},
-		}
-		for _, call := range calls {
-			code, body, _ := c.do(call.method, call.path, call.body, "Idempotency-Key", "walled-"+c.as)
-			if code != http.StatusNotFound {
-				t.Fatalf("%s %s %s: %d %s", c.as, call.method, call.path, code, body)
-			}
-			for _, h := range hidden {
-				if strings.Contains(string(body), h) {
-					t.Fatalf("%s %s leaks %q: %s", c.as, call.path, h, body)
-				}
-			}
-		}
-		// The Bank statements list names the account and says why nothing shows.
-		code, page, _ := c.do("GET", "/trust/bank", nil)
-		if code != http.StatusOK || !strings.Contains(string(page), "not cleared to see") || strings.Contains(string(page), "/trust/bank/"+string(e.account)+"/import") {
-			t.Fatalf("%s bank list %d %s", c.as, code, page)
-		}
-	}
-	if after := counts(); after != before {
-		t.Fatalf("a refused call stored something: %s then %s", before, after)
-	}
-	// On every wall: the whole account, both matters.
-	w, err := e.svc.Worksheet(e.ctx, e.attorney, e.account, "2026-11-30", nil)
-	if err != nil || !w.Balanced || w.BookCents != 881300 || len(w.Clients) != 2 {
-		t.Fatalf("full worksheet %+v %v", w, err)
 	}
 }
 

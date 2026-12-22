@@ -59,17 +59,17 @@ func TestCoreUpdate2GEventDedupeNamespaces(t *testing.T) {
 	}
 }
 
-func TestCoreUpdate2GContactPaymentPumpWalls(t *testing.T) {
+func TestCoreUpdate2GContactPaymentPumpEveryMatter(t *testing.T) {
 	c, _, _, _ := processorFixture(t)
-	const consumer = "payment-wall-intake"
+	const consumer = "payment-contact-intake"
 	install2d(t, c, consumer, []string{"contracts:call", "payments:write", "contacts:write"}, "consumes:\n  - contract: processor.payment.v1\n")
 	c.Admin.Must(201, "POST", "/api/v1/modules/contract-links", map[string]any{"contract": "processor.payment.v1", "provider_id": "synthetic-processor", "consumer_id": consumer})
 	bot := c.ModuleClient(consumer)
 	path := "/api/v1/modules/contracts/processor.payment.v1/"
-	bot.Must(200, "POST", path+"authorize", processorRequest("wall-payment"))
-	contact := bot.Must(201, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Synthetic", "family_name": "Walls"})
+	bot.Must(200, "POST", path+"authorize", processorRequest("contact-payment"))
+	contact := bot.Must(201, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Synthetic", "family_name": "Payer"})
 	contactID := str(t, contact.JSON, "id")
-	payment := bot.Must(200, "POST", path+"record", map[string]any{"intent_id": "wall-payment", "contact_id": contactID})
+	payment := bot.Must(200, "POST", path+"record", map[string]any{"intent_id": "contact-payment", "contact_id": contactID})
 	paymentID := str(t, payment.JSON, "id")
 	// Refunds have their own record IDs and must resolve the parent payment.
 	refundIDs := []string{}
@@ -77,16 +77,17 @@ func TestCoreUpdate2GContactPaymentPumpWalls(t *testing.T) {
 		r := c.Attorney.Must(201, "POST", "/api/v1/payments/"+paymentID+"/refunds", map[string]any{"amount_cents": 100, "reason": "Synthetic refund", "status": status})
 		refundIDs = append(refundIDs, str(t, r.JSON, "id"))
 	}
-	c.Attorney.Must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": c.Walled, "contact_id": contactID, "role": "client"})
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	c.Attorney.Must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": other, "contact_id": contactID, "role": "client"})
 	c.Attorney.Must(200, "POST", "/api/v1/payments/"+paymentID+"/refunds/"+refundIDs[1]+"/status", map[string]any{"status": "failed"})
-	c.Handle("payment-wall-reader", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
-	install2d(t, c, "payment-wall-reader", []string{"payments:read"}, "", func(files map[string][]byte) {
+	c.Handle("payment-contact-reader", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	install2d(t, c, "payment-contact-reader", []string{"payments:read"}, "", func(files map[string][]byte) {
 		files["togavsu-module.yaml"] = []byte(strings.Replace(string(files["togavsu-module.yaml"]), "events:\n", "events:\n  - payment.*\n", 1))
 	})
 	check := func(want bool) {
 		c.DeliverEvents()
 		for _, recordID := range append([]string{paymentID}, refundIDs...) {
-			n := c.Count("SELECT COUNT(*) FROM core.module_deliveries WHERE module_id='payment-wall-reader' AND payload LIKE $1", "%"+recordID+"%")
+			n := c.Count("SELECT COUNT(*) FROM core.module_deliveries WHERE module_id='payment-contact-reader' AND payload LIKE $1", "%"+recordID+"%")
 			if (n > 0) != want {
 				t.Errorf("pump payment visible=%v want %v", n > 0, want)
 			}
@@ -122,11 +123,10 @@ func TestCoreUpdate2GContactPaymentPumpWalls(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	check(false)
-	// The attorney on the wall and the admin, whom no wall keeps out, see the payment;
-	// staff off the wall do not.
+	check(true)
+	// Every firm user sees the payment and its refunds.
 	for _, who := range []*coretest.User{c.Admin, c.Attorney, c.Staff} {
-		want := who != c.Staff
+		want := true
 		for _, surface := range []string{"/practice/activity", "/api/v1/events?limit=200"} {
 			r := who.Must(200, "GET", surface, nil)
 			if strings.Contains(r.Body, map[bool]string{true: "payment.created", false: paymentID}[surface == "/practice/activity"]) != want {
@@ -155,11 +155,6 @@ func TestCoreUpdate2GContactPaymentPumpWalls(t *testing.T) {
 			}
 		}
 	}
-	c.Wall(c.Walled, c.Admin, c.Attorney)
-	// A service principal has no user and remains off a wall. Removing the wall
-	// through the real API makes both payment events eligible for the pump.
-	c.Wall(c.Walled)
-	check(true)
 }
 
 func TestCoreUpdate2GOccupancyScopeRefusal(t *testing.T) {

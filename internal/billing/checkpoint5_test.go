@@ -47,11 +47,8 @@ func TestExpenseScreens(t *testing.T) {
 	defer markupOn(f.svc)() // this firm marks up expenses
 	a := newAPI(t, f)
 	m, _ := f.matter("Expense page", "hourly", 0, 0)
-	walled, _ := f.matter("Hidden expense", "hourly", 0, 0)
-	hidden := f.expense(walled.ID, 9_00, 0)
-	if err := f.ps.SetWall(f.ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
+	second, _ := f.matter("Second expense", "hourly", 0, 0)
+	other := f.expense(second.ID, 9_00, 0)
 	count := func() int {
 		rows, err := f.svc.Expenses(f.ctx, f.attorney, ExpenseFilter{})
 		if err != nil {
@@ -61,7 +58,7 @@ func TestExpenseScreens(t *testing.T) {
 	}
 
 	code, body := a.page(f.staff, "/billing/expenses")
-	if code != 200 || !strings.Contains(body, "Record expense") || !strings.Contains(body, "Bulk entry") || strings.Contains(body, "Hidden expense") {
+	if code != 200 || !strings.Contains(body, "Record expense") || !strings.Contains(body, "Bulk entry") {
 		t.Fatalf("expenses page %d", code)
 	}
 	if !strings.Contains(body, `href="/billing/expenses"`) {
@@ -174,12 +171,11 @@ func TestExpenseScreens(t *testing.T) {
 		t.Fatalf("missing csrf %d", code)
 	}
 
-	// Walls: the hidden expense's screen is not found for staff outside the wall.
-	if code, body := a.page(f.staff, "/billing/expenses/"+string(hidden.ID)); code != 404 || strings.Contains(body, "Hidden expense") {
-		t.Fatalf("walled expense page %d", code)
-	}
-	if code, _ := a.page(f.attorney, "/billing/expenses/"+string(hidden.ID)); code != 200 {
-		t.Fatalf("attorney inside the wall %d", code)
+	// Every firm user opens the other matter's expense screen.
+	for _, p := range []domain.Principal{f.staff, f.attorney} {
+		if code, _ := a.page(p, "/billing/expenses/"+string(other.ID)); code != 200 {
+			t.Fatalf("%v expense page %d", p.Roles, code)
+		}
 	}
 
 	// A billed expense is locked on its screen and refuses an edit.

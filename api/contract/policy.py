@@ -1,6 +1,6 @@
 """Derived access policy for the core contract.
 
-Interactive module calls intersect approved scopes with the viewer's role, walls,
+Interactive module calls intersect approved scopes with the viewer's role,
 ownership, sharing, and field restrictions. Client portal reads come from operations
 the core already publishes for a client. Noninteractive calls exist only when the
 core issues a bounded workflow grant and delivers it. File-byte downloads are
@@ -111,8 +111,6 @@ def payment_reversal_decision(operation: dict, call: dict) -> dict:
         return _denied("forbidden")
     if call["role"] not in access["roles"]:
         return _denied("forbidden")
-    if not matter_visible(call, call, single_record=True):
-        return _denied("not_found")
     branch = policy["trust_linked"] if call.get("trust_linked") else policy["operating"]
     if bearer_lacks_scopes(call, branch["scopes"]):
         return _denied(policy["insufficient_scopes"])
@@ -251,12 +249,6 @@ def payment_effect_decision(operation: dict, call: dict) -> dict:
         return _denied("forbidden")
     posts_trust = False
     for item in _effect_items(call):
-        row = {
-            "matter_walled": item.get("matter_walled", call.get("matter_walled")),
-            "matter_id": item.get("matter_id", call.get("matter_id")),
-        }
-        if not matter_visible(call, row):
-            return _denied("not_found")
         destination = item.get("destination", call.get("destination"))
         status = _item_payment_status(item)
         already = item.get("trust_already_posted", call.get("trust_already_posted", False))
@@ -292,8 +284,6 @@ def payment_effect_decision(operation: dict, call: dict) -> dict:
 
 def processor_issuance(policy: dict, module: dict, initialization: dict) -> dict:
     denied = _denied("forbidden")
-    if not matter_visible(initialization, initialization, single_record=True):
-        return _denied("not_found")
     if not policy.get("registered_module") or not module.get("registered"):
         return _denied(policy["unregistered"])
     recipient = module.get("recipient_id", module.get("module_id"))
@@ -360,8 +350,6 @@ def processor_callback(policy: dict, operation: dict, call: dict) -> str:
         return policy["missing_scope"]
     if call.get("matter_id") != grant.get("matter_id"):
         return policy["unrelated_matter"]
-    if call.get("matter_walled") and not matter_visible(call, {"matter_id": call.get("matter_id"), "matter_walled": True}, single_record=True):
-        return policy["unrelated_matter"]
     if call.get("contact_id") not in (None, grant.get("contact_id")):
         return policy["unrelated_resource"]
     if "invoice_id" in call and call.get("invoice_id") != grant.get("invoice_id"):
@@ -409,8 +397,6 @@ def malware_scan_decision(policy: dict, operation: dict, call: dict) -> str:
     if grant_scope_denial(call, needed):
         return policy["missing_scope"]
     if call.get("matter_id") != grant.get("matter_id"):
-        return policy["unrelated_matter"]
-    if call.get("matter_walled") and not matter_visible(call, {"matter_id": call.get("matter_id"), "matter_walled": True}, single_record=True):
         return policy["unrelated_matter"]
     if call.get("file_id") != grant.get("file_id"):
         return policy["unrelated_file"]
@@ -707,9 +693,6 @@ def custom_field_bulk_apply(operation: dict, call: dict, items: list[dict], hand
         needed = (access.get("record_type_scopes") or {}).get(record_type)
         if not needed or bearer_lacks_scopes(call, needed):
             return {"result": "scope_denied", **quiet}
-        if item.get("matter_id") or item.get("matter_walled"):
-            if not matter_visible(call, {"matter_id": item.get("matter_id"), "matter_walled": item.get("matter_walled")}):
-                return {"result": "not_found", **quiet}
         domain = domains.get(record_type)
         handler = (handlers or {}).get(domain) if domain else None
         if domain == "time":
@@ -773,10 +756,6 @@ def _financial_classification(record: dict | None) -> str | None:
 def _stored_file_hidden(caller: dict, record: dict) -> bool:
     if record.get("attorney_only") is True and not firm_person(caller):
         return True
-    matter_id = record.get("matter_id", caller.get("matter_id"))
-    walled = record.get("matter_walled")
-    if walled is True and not matter_visible(caller, {"matter_id": matter_id, "matter_walled": True}, single_record=True):
-        return True
     return False
 
 
@@ -824,8 +803,6 @@ def _file_row_denial(subject: dict, row: dict) -> str | None:
     if _trusted_file([row], row.get("id")) is None:
         return "not_found"
     if row.get("attorney_only") is True and not firm_person(subject):
-        return "not_found"
-    if not matter_visible(subject, {"matter_id": row.get("matter_id"), "matter_walled": row["matter_walled"]}, single_record=isinstance(row.get("matter_id"), str)):
         return "not_found"
     if _client_file_denied(subject, row):
         return "not_found"
@@ -1065,8 +1042,6 @@ def file_download_decision(operation: dict, call: dict) -> str:
         return "missing_confirm_input"
     if call.get("attorney_only") and call.get("role") in ("client", "accountant"):
         return "not_found"
-    if not matter_visible(call, call, single_record=True):
-        return "not_found"
     if call.get("role") == "client" and access.get("access_inherits") == "file" and call.get("file_id"):
         row = _stored_file_for_request(call)
         if row is None or _client_file_denied(call, row):
@@ -1104,13 +1079,6 @@ def trust_entry_authorization(operation: dict, call: dict) -> str:
             return "scope_denied"
         if call.get("role") not in roles:
             return "forbidden"
-        row = {
-            "matter_id": item.get("matter_id", call.get("matter_id")),
-            "matter_walled": item.get("matter_walled", call.get("matter_walled")),
-        }
-        if row["matter_id"] is not None or row["matter_walled"] or call.get("matter_membership") is not None:
-            if not matter_visible(call, row, single_record=row["matter_id"] is not None):
-                return "not_found"
     return "allowed"
 
 
@@ -1269,9 +1237,6 @@ def _processor_initialization_code(spec: dict, operation: dict, call: dict) -> s
         "trust_account_id": call.get("trust_account_id"),
         "caller_scopes": caller_scopes,
         "expires_at": call.get("expires_at"),
-        "matter_walled": bool(call.get("matter_walled")),
-        "on_wall": call.get("on_wall"),
-        "matter_membership": call.get("matter_membership"),
         "trust_accounts": call.get("trust_accounts"),
         "firm_id": call.get("firm_id"),
     }
@@ -1321,9 +1286,6 @@ def _conditional_scope_code(spec: dict, operation: dict, call: dict) -> str | No
             "source": call.get("source"),
             "assignment": call.get("assignment"),
             "matter_id": call.get("matter_id"),
-            "matter_walled": call.get("matter_walled"),
-            "on_wall": call.get("on_wall"),
-            "matter_membership": call.get("matter_membership"),
             "expires_at": call.get("expires_at"),
             "principal_matter_ids": call.get("principal_matter_ids"),
             "contact_id": call.get("contact_id"),
@@ -1334,64 +1296,6 @@ def _conditional_scope_code(spec: dict, operation: dict, call: dict) -> str | No
         return issue_api_token(operation, call)["result"]
     if access.get("recipient") == "self":
         return notification_recipient_decision(operation, call)
-    return None
-
-
-def _resolved_source_wall(subject: dict, matter_id: str) -> bool | None:
-    """Resolved wall boolean for one known matter.
-
-    A supplied matter_walls value wins, including null and any non-object. Those are unresolved and
-    do not fall through to a scalar. A genuinely omitted map uses the trusted scalar, which must be
-    a boolean. Omitted scalar evidence is unresolved.
-    """
-    if "matter_walls" in subject:
-        walls = subject.get("matter_walls")
-        if not isinstance(walls, dict) or matter_id not in walls:
-            return None
-        value = walls[matter_id]
-        return value if type(value) is bool else None
-    if "matter_walled" not in subject:
-        return None
-    value = subject.get("matter_walled")
-    return value if type(value) is bool else None
-
-
-def _item_matter_walled(call: dict, matter_id: str) -> bool | None:
-    """A resolved wall boolean, or None when the trusted value is not a boolean.
-
-    An id absent from the map stays walled. Null, strings, and numbers are unresolved, not unwalled.
-    An explicit null or non-object map does not fall through to the scalar. The item body is not a source.
-    """
-    if "matter_walls" in call:
-        walls = call.get("matter_walls")
-        if not isinstance(walls, dict):
-            return None
-        if matter_id not in walls:
-            return True
-        value = walls[matter_id]
-        return value if type(value) is bool else None
-    if call.get("matter_id") == matter_id and "matter_walled" in call:
-        value = call.get("matter_walled")
-        return value if type(value) is bool else None
-    return True
-
-
-def _batch_matter_denial(access: dict, call: dict) -> str | None:
-    """Every item matter is authorized before any batch effect. One inaccessible item rejects the batch."""
-    if not access.get("matter_wall"):
-        return None
-    items = call.get("items") if isinstance(call.get("items"), list) else None
-    if not items:
-        return None
-    for item in items:
-        if not isinstance(item, dict):
-            return "not_found"
-        matter_id = item.get("matter_id")
-        if not matter_id:
-            continue
-        walled = _item_matter_walled(call, matter_id)
-        if walled is None or not matter_visible(call, {"matter_id": matter_id, "matter_walled": walled}, single_record=True):
-            return "not_found"
     return None
 
 
@@ -1481,22 +1385,9 @@ def _file_record_request(operation: dict, subject: dict) -> bool:
 
 
 def _apply_file_parent(subject: dict, row: dict) -> str | None:
-    """The stored row's matter and restrictions replace caller flags.
-
-    The row's wall is authoritative for a file-record request. A trusted matter_walls map that
-    disagrees with the row for the row's matter, or is malformed, fails closed as not_found.
-    Otherwise the map carries the row's value, so the wall step cannot resolve a different answer.
-    """
+    """The stored row's matter and restrictions replace caller flags."""
     matter = row.get("matter_id")
-    if matter is not None and "matter_walls" in subject:
-        walls = subject.get("matter_walls")
-        if not isinstance(walls, dict):
-            return "not_found"
-        if matter in walls and walls[matter] is not row["matter_walled"]:
-            return "not_found"
-        subject["matter_walls"] = {**walls, matter: row["matter_walled"]}
     subject["attorney_only"] = row["attorney_only"]
-    subject["matter_walled"] = row["matter_walled"]
     if type(row.get("shared_with_client")) is bool:
         subject["shared"] = row["shared_with_client"]
     if matter is None:
@@ -1519,7 +1410,7 @@ def _canonical_file_row(subject: dict, file_id: str) -> tuple[dict | None, str |
     matter = row.get("matter_id") if "matter_id" in row else False
     if "matter_id" not in row or (matter is not None and (type(matter) is not str or not matter)):
         return None, "not_found"
-    if type(row.get("matter_walled")) is not bool or type(row.get("attorney_only")) is not bool:
+    if type(row.get("attorney_only")) is not bool:
         return None, "not_found"
     if subject.get("_caller_matter_supplied") and subject.get("_caller_matter_id") != matter:
         return None, "not_found"
@@ -1547,7 +1438,7 @@ def _bind_file_row_restrictions(operation: dict, subject: dict) -> str | None:
     """The path file's trusted row is the parent. Caller matter and flags cannot replace it.
 
     A Doc Tender job or exception is bound the same way through the file its trusted stored row names,
-    so its matter, wall, and attorney-only flag come from that file row and never from caller flags.
+    so its matter and attorney-only flag come from that file row and never from caller flags.
     """
     file_id, denial = _file_child_file_id(operation, subject)
     if denial:
@@ -1662,10 +1553,6 @@ def operation_authorization(spec: dict, operation: dict, call: dict) -> dict:
         if principal != "allowed":
             return {"result": principal, **denied}
         subject["principal_accepted"] = True
-    if not subject.get("noninteractive_accepted"):
-        batch = _batch_matter_denial(access, subject)
-        if batch:
-            return {"result": batch, **denied}
     conditional = _conditional_scope_code(spec, operation, subject)
     if conditional is not None and conditional != "allowed":
         return {"result": conditional, **denied}
@@ -1684,29 +1571,15 @@ def operation_authorization(spec: dict, operation: dict, call: dict) -> dict:
     file_lookup = _bind_file_row_restrictions(operation, subject)
     if file_lookup:
         return {"result": file_lookup, **denied, "events": []}
-    if access.get("matter_wall") and not subject.get("noninteractive_accepted"):
+    if access.get("access_inherits") in {"matter", "file"} and not subject.get("noninteractive_accepted"):
+        # The parent matter must resolve: a stored record whose matter is unknown is not_found.
         variant = _variant_matter_requirement(spec, operation, subject)
         if variant == "deny":
             return {"result": "not_found", **denied, "events": []}
-        matter_id = None
-        if variant == "none":
-            matter_id = None
-        elif subject.get("existing_record"):
+        if variant != "none" and subject.get("existing_record"):
             state = subject.get("stored_matter_state")
             mode = _parent_matter_mode(spec, operation)
-            if mode == "absent":
-                matter_id = subject.get("matter_id") if isinstance(subject.get("matter_id"), str) and subject.get("matter_id") else None
-            elif state == "matter" and isinstance(subject.get("stored_matter_id"), str):
-                matter_id = subject["stored_matter_id"]
-            elif state == "unassigned" and mode == "nullable":
-                matter_id = None
-            else:
-                return {"result": "not_found", **denied, "events": []}
-        elif isinstance(subject.get("matter_id"), str) and subject.get("matter_id"):
-            matter_id = subject["matter_id"]
-        if isinstance(matter_id, str):
-            walled = _resolved_source_wall(subject, matter_id)
-            if walled is None or not matter_visible(subject, {"matter_id": matter_id, "matter_walled": walled}, single_record=True):
+            if mode != "absent" and not (state == "matter" and isinstance(subject.get("stored_matter_id"), str)) and not (state == "unassigned" and mode == "nullable"):
                 return {"result": "not_found", **denied, "events": []}
     if operation.get("operationId") in {"getTrustFlag", "resolveTrustFlag"}:
         record = subject.get("stored_record")
@@ -1793,22 +1666,15 @@ _ORDINARY_MATTER_STATUSES = {"prospect", "open", "on_hold"}
 
 
 def _merge_matter_decision(subject: dict) -> dict:
-    """Both matter ids come from the request. Wall state comes only from trusted matter_walls."""
+    """Both matter ids come from the request. Each must be one the core holds (trusted known_matters)."""
     source = subject.get("matter_id")
     target = subject.get("survivor_id")
     quiet = {"effects": False, "public": False, "events": [], "relinked": False, "archived": False}
     if not isinstance(source, str) or not isinstance(target, str) or not source or not target or source == target:
         return {"result": "validation_failed", **quiet}
-    walls = subject.get("matter_walls")
-    if not isinstance(walls, dict) or source not in walls or target not in walls:
+    known = subject.get("known_matters")
+    if not isinstance(known, (list, tuple, set)) or source not in known or target not in known:
         return {"result": "not_found", **quiet}
-    for matter_id in (source, target):
-        walled = walls[matter_id]
-        if type(walled) is not bool:
-            return {"result": "not_found", **quiet}
-        row = {"matter_id": matter_id, "matter_walled": walled}
-        if not matter_visible(subject, row, single_record=True):
-            return {"result": "not_found", **quiet}
     return {"result": "allowed", "effects": True, "public": False, "events": ["matter.merged"], "relinked": True, "archived": True}
 
 
@@ -1839,10 +1705,8 @@ def _requested_matter_denial(subject: dict) -> str | None:
         return "not_found"
     if subject.get("stored_matter_state") == "matter" and requested == subject.get("stored_matter_id"):
         return None
-    walls = subject.get("matter_walls")
-    if not isinstance(walls, dict) or requested not in walls or type(walls[requested]) is not bool:
-        return "not_found"
-    if not matter_visible(subject, {"matter_id": requested, "matter_walled": walls[requested]}, single_record=True):
+    known = subject.get("known_matters")
+    if not isinstance(known, (list, tuple, set)) or requested not in known:
         return "not_found"
     return None
 
@@ -1912,7 +1776,7 @@ def _access_case_matches(case: dict, call: dict) -> bool:
 # Copied from the authenticated call only when that key is present. Arguments never write these.
 # include_views_decision reads current approvals, extensions, and published views.
 # payment_reversal_decision reads the stored opening and the original ledger row.
-# inherited history, notifications, and wall replacement read rows, caller_user_id, and user_ids.
+# inherited history and notifications read rows, caller_user_id, and user_ids.
 _PRESERVED_CONTEXT = (
     "current_approved_scopes",
     "extensions",
@@ -1930,10 +1794,9 @@ _PRESERVED_CONTEXT = (
     "from_date",
     "to_date",
     "user_ids",
-    "current_wall",
     "viewer_role",
     "description",
-    "matter_walls",
+    "known_matters",
     "stored_status",
     "status_before_close",
     "closed_on",
@@ -2149,8 +2012,6 @@ def _variant_matter_requirement(spec: dict, operation: dict, subject: dict) -> s
         subject["stored_matter_state"] = "matter"
         subject["stored_matter_id"] = matter
         subject["matter_id"] = matter
-        if type(record.get("matter_walled")) is bool and "matter_walled" not in subject:
-            subject["matter_walled"] = record["matter_walled"]
         return "matter"
     if type(matter) is str and matter:
         return "deny"
@@ -2175,7 +2036,7 @@ def _credential_kind(call: dict) -> str | None:
 
 
 def mcp_credential_rejection(arguments: dict) -> str | None:
-    planted = ("Authorization", "Host", "roles", "role", "on_wall", "matter_membership", "token_scopes", "scopes", "approved_scopes")
+    planted = ("Authorization", "Host", "roles", "role", "known_matters", "token_scopes", "scopes", "approved_scopes")
     if any(name in arguments for name in planted):
         return "forbidden"
     headers = arguments.get("headers") or {}
@@ -2259,7 +2120,7 @@ def _trusted_file(records: list, file_id) -> dict | None:
     matter = row.get("matter_id")
     if "matter_id" not in row or (matter is not None and (not isinstance(matter, str) or not matter)):
         return None
-    if type(row.get("matter_walled")) is not bool or type(row.get("attorney_only")) is not bool:
+    if type(row.get("attorney_only")) is not bool:
         return None
     return row
 
@@ -2269,9 +2130,7 @@ def _trusted_file_visible(subject: dict, row: dict | None) -> bool:
         return False
     if row.get("attorney_only") and not firm_person(subject):
         return False
-    if _client_file_denied(subject, row):
-        return False
-    return matter_visible(subject, {"matter_id": row.get("matter_id"), "matter_walled": row["matter_walled"]}, single_record=isinstance(row.get("matter_id"), str))
+    return not _client_file_denied(subject, row)
 
 
 def _bind_file_link(subject: dict, call: dict, path: dict, body: dict) -> None:
@@ -2307,11 +2166,10 @@ def _bind_file_link(subject: dict, call: dict, path: dict, body: dict) -> None:
         subject["stored_matter_state"] = "matter"
         subject["stored_matter_id"] = source_matter
         subject["matter_id"] = source_matter
-    subject["matter_walled"] = source["matter_walled"]
 
 
 def _mcp_operation_call(call: dict, arguments: dict, operation: dict) -> dict:
-    """Credential context plus path, query, and body. Arguments cannot supply a role, wall, or scope."""
+    """Credential context plus path, query, and body. Arguments cannot supply a role or scope."""
     path = arguments.get("path") if isinstance(arguments.get("path"), dict) else {}
     query = arguments.get("query") if isinstance(arguments.get("query"), dict) else {}
     body = arguments.get("body") if isinstance(arguments.get("body"), dict) else {}
@@ -2337,8 +2195,6 @@ def _mcp_operation_call(call: dict, arguments: dict, operation: dict) -> dict:
         "installed": call.get("installed"),
         "token_revoked": call.get("token_revoked"),
         "survivor_id": body.get("survivor_id") if isinstance(body.get("survivor_id"), str) else None,
-        "matter_membership": call.get("matter_membership"),
-        "on_wall": call.get("on_wall"),
         "owner": call.get("owner"),
         "record": call.get("record"),
         "attorney_only": call.get("attorney_only"),
@@ -2402,8 +2258,6 @@ def _mcp_operation_call(call: dict, arguments: dict, operation: dict) -> dict:
         "queue": body.get("queue", call.get("queue")),
         "replay": bool(call.get("replay")),
     }
-    if "matter_walled" in call:
-        subject["matter_walled"] = call.get("matter_walled")
     if subject.get("credential") == "session":
         subject.pop("token_scopes", None)
     elif "token_scopes" in call:
@@ -2452,8 +2306,6 @@ def _mcp_operation_call(call: dict, arguments: dict, operation: dict) -> dict:
                 subject["stored_matter_id"] = stored_value
             else:
                 subject["stored_matter_state"] = "unresolved"
-            if "matter_walled" not in subject and type(record.get("matter_walled")) is bool:
-                subject["matter_walled"] = record["matter_walled"]
         else:
             subject["stored_matter_state"] = "absent"
     if "matter_id" in body and (resource_update or "matter_id" in call):
@@ -2575,36 +2427,12 @@ def published_version_events(operation: dict, *, committed: bool, version_count:
     return [publication["event"]] * version_count
 
 
-def admin_passes_walls(caller: dict) -> bool:
-    """No wall keeps out a signed-in admin (Patrick, Dec 11, 2026), directly or through a
-    module acting for one. A module acting for no one has no viewer role and stays out."""
-    return caller.get("viewer_role", caller.get("role")) == "admin"
-
-
-def matter_visible(caller: dict, row: dict, *, single_record: bool = False) -> bool:
-    """Membership is the matter id. One on_wall flag does not open every walled row. An admin
-    passes every wall."""
-    if not row.get("matter_walled"):
-        return True
-    if admin_passes_walls(caller):
-        return True
-    matter_id = row.get("matter_id")
-    membership = caller.get("matter_membership")
-    if isinstance(membership, dict):
-        return bool(matter_id) and membership.get(matter_id) is True
-    if matter_id and caller.get("matter_id") == matter_id:
-        return bool(caller.get("on_wall"))
-    if single_record and not matter_id:
-        return bool(caller.get("on_wall"))
-    return False
-
-
 def matter_page(caller: dict, rows: list[dict], limit: int) -> dict:
-    """Keep rows the viewer can see. The cursor does not name a hidden matter."""
-    visible = [row for row in rows if matter_visible(caller, row)]
+    """Every firm user sees every matter's rows. The page holds limit rows."""
+    visible = list(rows)
     page = visible[:limit]
     return {
-        "data": [{key: value for key, value in row.items() if key != "matter_walled"} for row in page],
+        "data": [dict(row) for row in page],
         "total": len(visible),
         "next_cursor": None if len(visible) <= limit else "more",
     }
@@ -2613,13 +2441,11 @@ def matter_page(caller: dict, rows: list[dict], limit: int) -> dict:
 def authorized_badge_counts(operation: dict, caller: dict, rows: list[dict]) -> dict:
     """Sum sidebar badges from records the viewer can read. Filter before the count."""
     access = operation["x-togavsu-access"]
-    if not access.get("matter_wall") or access.get("badge_counts", {}).get("filter_before") != "count":
+    if access.get("badge_counts", {}).get("filter_before") != "count":
         return {"result": "forbidden", "badges": {}}
     totals: dict[str, int] = {}
     for row in rows:
-        if not matter_visible(caller, row):
-            continue
-        if row.get("attorney_only") and not firm_person(caller):
+        if row.get("attorney_only") and caller.get("role") not in ("attorney", "admin"):
             continue
         needed = list(row.get("required_scopes") or [])
         if any(scope not in set(caller.get("scopes") or []) for scope in needed):
@@ -2795,7 +2621,7 @@ def _attorney_only_file(row: dict) -> bool:
 
 def inherited_history_rows(operation: dict, caller: dict, rows: list[dict]) -> dict:
     rule = operation["x-togavsu-access"].get("inherited_record_access")
-    if not rule or not operation["x-togavsu-access"].get("matter_wall"):
+    if not rule:
         return {"result": "forbidden", "rows": []}
     visible = []
     hidden_tokens: set[str] = set()
@@ -2804,8 +2630,6 @@ def inherited_history_rows(operation: dict, caller: dict, rows: list[dict]) -> d
             for key in ("id", "record_id", "entity_id", "title", "link", "name"):
                 if isinstance(row.get(key), str):
                     hidden_tokens.add(row[key])
-            continue
-        if not matter_visible(caller, row):
             continue
         event_name = _event_name(row)
         published = event_read_scopes(event_name) if event_name else []
@@ -2817,7 +2641,6 @@ def inherited_history_rows(operation: dict, caller: dict, rows: list[dict]) -> d
             for key, value in row.items()
             if key
             not in {
-                "matter_walled",
                 "required_scopes",
                 "attorney_only",
                 "predelete",
@@ -3107,7 +2930,7 @@ def module_marker_registration(operation: dict, store: dict, call: dict) -> dict
 
 
 def attach_matter_marker(store: dict, call: dict) -> dict:
-    """Pin an active marker to a matter. The wall is the matter on this call."""
+    """Pin an active marker to a matter, the matter on this call."""
     quiet = {"attachment": None, "events": [], "mutated": False}
     if call.get("role") not in {"admin", "attorney", "staff"}:
         return {"result": "forbidden", **quiet}
@@ -3115,8 +2938,6 @@ def attach_matter_marker(store: dict, call: dict) -> dict:
         return {"result": "scope_denied", **quiet}
     if not call.get("matter_id"):
         return {"result": "validation_failed", **quiet}
-    if not matter_visible(call, call, single_record=True):
-        return {"result": "not_found", **quiet}
     marker = next((row for row in store.get("definitions") or [] if row.get("id") == call.get("marker_id")), None)
     if marker is None:
         return {"result": "not_found", **quiet}
@@ -3227,8 +3048,6 @@ def webhook_envelope(module: dict, event: dict) -> dict | None:
     approved = set(module.get("approved_scopes") or [])
     if not needed or approved.isdisjoint(needed):
         return None
-    if not matter_visible(module, event):
-        return None
     attorney_only_record = (
         event.get("attorney_only")
         or event.get("attorney_only_record")
@@ -3305,8 +3124,6 @@ def background_grant_issuance(operation: dict, module: dict, job: dict) -> dict:
     elif assignment == "matter":
         if not job.get("matter_id"):
             return {**denied, "result": "validation_failed"}
-        if not matter_visible(job, job, single_record=True):
-            return {**denied, "result": policy["wrong_matter"]}
         if not _configured_matter(job.get("principal_matter_ids"), job.get("matter_id")):
             return {**denied, "result": policy["wrong_matter"]}
         matter_id = job["matter_id"]
@@ -3386,8 +3203,6 @@ def background_grant_authorization(policy: dict, call: dict) -> str:
     if call.get("operation") not in grant.get("allowed_operations", []):
         return policy["operation_outside_grant"]
     if call.get("matter_id") != grant.get("matter_id"):
-        return policy["wrong_matter"]
-    if call.get("matter_walled") and not matter_visible(call, {"matter_id": call.get("matter_id"), "matter_walled": True}, single_record=True):
         return policy["wrong_matter"]
     operation_id = call.get("operation")
     if operation_id not in {"createFileUpload", "bulkFile"} and call.get("upload_id") not in grant.get("upload_ids", []):
@@ -3576,9 +3391,7 @@ def notification_recipient_decision(operation: dict, call: dict) -> str:
         return "not_found"
     if call.get("recipient_user_id") not in (None, call.get("caller_user_id")):
         return "not_found"
-    if not matter_visible(call, call, single_record=True):
-        return "not_found"
-    if call.get("attorney_only") and not firm_person(call):
+    if call.get("attorney_only") and call.get("role") not in ("attorney", "admin"):
         return "not_found"
     return "allowed"
 
@@ -3591,8 +3404,6 @@ def notification_page(operation: dict, caller: dict, rows: list[dict], limit: in
     for row in rows:
         if row.get("user_id") != caller.get("user_id"):
             continue
-        if not matter_visible(caller, row):
-            continue
         visible = notification_recipient_decision(
             operation,
             {
@@ -3600,7 +3411,6 @@ def notification_page(operation: dict, caller: dict, rows: list[dict], limit: in
                 "owner": "self",
                 "caller_user_id": caller.get("user_id"),
                 "recipient_user_id": row.get("user_id"),
-                "matter_walled": False,
                 "attorney_only": row.get("attorney_only"),
             },
         )
@@ -3721,20 +3531,13 @@ def _caller_can_open(caller: dict, roles: list, scopes: list) -> bool:
     return set(scopes) <= set(caller.get("scopes") or [])
 
 
-def _matter_filter_hidden(filters: dict, caller: dict) -> bool:
-    matter_id = filters.get("matter_id")
-    if not matter_id:
-        return False
-    return not matter_visible(caller, {"matter_walled": True, "matter_id": matter_id}, single_record=True)
-
-
 def open_widget_target(manifest: dict, widget_id: str, caller: dict, filters: dict | None = None) -> dict:
     """Open a widget's click-through, read in the core manifest shape.
 
     The widget's target names one of this manifest's tabs or one core page path, with the query
     parameters passed through. Only declared params pass. A widget with roles opens only for those
     roles, and the dashboard is a staff page, so a client gets nothing. A known core page also
-    needs the destination operation's role, scope, and wall; any other page path checks access
+    needs the destination operation's role and scope; any other page path checks access
     itself when it opens.
     """
     denied = {"result": "validation_failed", "path": None, "route": None, "operation": None, "filters": {}}
@@ -3762,8 +3565,6 @@ def open_widget_target(manifest: dict, widget_id: str, caller: dict, filters: di
         tab = next((item for item in manifest.get("tabs") or [] if isinstance(item, dict) and item.get("id") == tab_id), None)
         if tab is None or not core_module_path(tab.get("path")):
             return denied
-        if _matter_filter_hidden(passed, caller):
-            return {**denied, "result": "not_found"}
         return {"result": "allowed", "path": f"/m/{module_id}{tab['path']}", "route": None, "operation": None, "filters": passed}
     if not isinstance(page, str) or not page.startswith("/") or page.startswith("//") or not core_module_path(page):
         return denied
@@ -3773,8 +3574,6 @@ def open_widget_target(manifest: dict, widget_id: str, caller: dict, filters: di
         return {"result": "allowed", "path": page, "route": None, "operation": None, "filters": passed}
     if not _caller_can_open(caller, known["roles"], known["scopes"]):
         return {**denied, "result": "forbidden"}
-    if known["matter_wall"] and _matter_filter_hidden(passed, caller):
-        return {**denied, "result": "not_found"}
     return {"result": "allowed", "path": page, "route": route, "operation": known["operation"], "filters": passed}
 
 
@@ -4148,35 +3947,6 @@ def decide_module_permissions(
     return {"result": "installed", "outcome": "installed", "token_scopes": token, "permissions": listed, "version": version, "previous_version": kept}
 
 
-def replace_matter_wall(operation: dict, call: dict) -> dict:
-    """Check the current wall before replacing it. Denial leaves the membership and emits nothing."""
-    access = operation["x-togavsu-access"]
-    current = call.get("current_wall")
-    unchanged = {"mutated": False, "event": None, "wall": current}
-    if not access.get("matter_wall"):
-        return {"result": "forbidden", **unchanged}
-    role = call.get("viewer_role", call.get("role"))
-    if role not in access.get("roles", []):
-        return {"result": "forbidden", **unchanged}
-    if call.get("caller_module_id"):
-        module_scopes = call.get("module_scopes") if "module_scopes" in call else []
-        if any(scope not in module_scopes for scope in access.get("scopes", [])):
-            return {"result": "scope_denied", **unchanged}
-    elif bearer_lacks_scopes(call, access.get("scopes", [])):
-        return {"result": "scope_denied", **unchanged}
-    if not matter_visible(call, call, single_record=True):
-        return {"result": "not_found", **unchanged}
-    user_ids = call.get("user_ids")
-    if not isinstance(user_ids, list):
-        return {"result": "validation_failed", **unchanged}
-    return {
-        "result": "allowed",
-        "mutated": True,
-        "event": "matter.wall_changed",
-        "wall": {"matter_id": call.get("matter_id"), "user_ids": list(user_ids)},
-    }
-
-
 def sidebar_panel(module_id: str, panel, caller: dict | None = None) -> dict:
     """The PRD's panel under the sidebar top band. Core's manifest has no field for it yet, so
     install refuses a manifest that sets one, and no panel opens."""
@@ -4202,12 +3972,7 @@ def external_effect_decision(operation: dict, call: dict) -> dict:
             return {"result": "validation_failed", **denied}
         if scope == "all" and matter_id:
             return {"result": "validation_failed", **denied}
-        needs_wall = scope == "matter"
-    else:
-        needs_wall = bool(matter_id)
-    if needs_wall and not matter_visible(call, call, single_record=True):
-        return {"result": "not_found", **denied}
-    if not access.get("matter_wall") or access.get("authorize_before") != "external_effect":
+    if access.get("authorize_before") != "external_effect":
         return {"result": "forbidden", **denied}
     return {
         "result": "allowed",
@@ -4250,15 +4015,13 @@ def published_include(value) -> list[str]:
 
 
 def include_views_decision(operation: dict, call: dict) -> str:
-    """include= is the approved view scope, not a bypass of role or wall."""
+    """include= is the approved view scope, not a bypass of role."""
     access = operation["x-togavsu-access"]
     if "include_scope_pattern" not in access:
         return "forbidden"
     if call.get("role") not in access.get("roles", []):
         return "forbidden"
-    if access.get("matter_wall") and not matter_visible(call, call, single_record=True):
-        return "not_found"
-    if _hides_attorney_only_record(access) and not firm_person(call):
+    if _hides_attorney_only_record(access) and call.get("role") not in ("attorney", "admin"):
         return "not_found"
     approved = set(call.get("approved_scopes") or [])
     if "current_approved_scopes" in call:
@@ -4296,8 +4059,6 @@ def project_record(operation: dict, caller: dict, record: dict) -> dict:
     hidden = {"result": "not_found", "record": None, "redacted_fields": []}
     if caller.get("role") not in access.get("roles", []):
         return {"result": "forbidden", "record": None, "redacted_fields": []}
-    if access.get("matter_wall") and not matter_visible(caller, {**record, "matter_walled": record.get("matter_walled") or caller.get("matter_walled"), "matter_id": record.get("matter_id") or caller.get("matter_id")}, single_record=True):
-        return hidden
     record_hidden = record.get("attorney_only") is True and (
         access.get("attorney_only_files") == "not_found" or _hides_attorney_only_record(access)
     )
@@ -4450,8 +4211,6 @@ def trust_debit_decision(call: dict) -> dict:
     denied = {"ledger_mutated": False, "debited_account_id": None, "amount_cents": 0, "events": []}
     if call.get("role") not in FIRM_PERSON_ROLES:
         return {"result": "forbidden", **denied}
-    if not matter_visible(call, call, single_record=True):
-        return {"result": "not_found", **denied}
     if bearer_lacks_scopes(call, ["trust:withdraw"]):
         return {"result": "scope_denied", **denied}
     if not call.get("client_id") or not call.get("trust_account_id"):
@@ -4576,7 +4335,7 @@ def invoice_draft_decision(operation: dict, call: dict, matters: list[dict]) -> 
     drafted = []
     for matter_id in wanted:
         row = catalog.get(matter_id)
-        if row is None or not matter_visible(call, row):
+        if row is None:
             if mode == "date_range":
                 continue
             return {"result": "not_found", "reason": "matter", "drafted": []}
@@ -4588,7 +4347,7 @@ def invoice_draft_decision(operation: dict, call: dict, matters: list[dict]) -> 
 
 
 def _trust_flag_source_denial(caller: dict, flag: dict) -> str | None:
-    """The originating ledger matter must be visible. Scope does not erase that wall.
+    """The originating ledger entry must be the flag's trusted source, on a known matter.
 
     source is trusted context. A body copy of it is not this argument.
     """
@@ -4599,11 +4358,9 @@ def _trust_flag_source_denial(caller: dict, flag: dict) -> str | None:
     if not isinstance(entry_id, str) or not entry_id or source is None or source.get("trust_entry_id") != entry_id:
         return "not_found"
     matter_id = source.get("matter_id")
-    if not isinstance(matter_id, str) or not matter_id or type(source.get("matter_walled")) is not bool:
+    if not isinstance(matter_id, str) or not matter_id:
         return "not_found"
     if flag.get("scope") == "matter" and flag.get("matter_id") != matter_id:
-        return "not_found"
-    if not matter_visible(caller, {"matter_id": matter_id, "matter_walled": source["matter_walled"]}, single_record=True):
         return "not_found"
     return None
 
@@ -4667,7 +4424,7 @@ def trust_flag_rows(caller: dict, flags: list[dict], accounts: list[dict], query
             continue
         if query.get("status") not in (None, flag.get("status")):
             continue
-        projected = {key: value for key, value in flag.items() if key not in {"source", "matter_walled"}}
+        projected = {key: value for key, value in flag.items() if key not in {"source"}}
         projected["trust_entry_id"] = entry_id
         visible.append(projected)
     cursor = query.get("cursor")
@@ -4698,17 +4455,6 @@ def invoice_reconciliation_error(item: dict) -> str | None:
     if subtotal != sum(amounts) or total != subtotal + adjustment + interest or balance != total - paid - write_off:
         return "validation_failed"
     return None
-
-
-def _invoice_off_wall(item: dict, call: dict) -> bool:
-    """Each invoice names its matter. A call-wide on_wall flag does not admit the rest of the batch."""
-    return not matter_visible(
-        call,
-        {
-            "matter_walled": item.get("matter_walled", call.get("matter_walled")),
-            "matter_id": item.get("matter_id", call.get("matter_id")),
-        },
-    )
 
 
 def bulk_privilege_expansions(spec: dict) -> list[str]:
@@ -4843,12 +4589,10 @@ def bulk_invoice_apply(store: dict, operation: dict, call: dict) -> dict:
     if any(denial == "validation_failed" for denial in denials):
         return {"result": "validation_failed", **quiet}
     for item in items:
-        if _invoice_off_wall(item, call):
-            return {"result": "not_found", **quiet}
         if invoice_reconciliation_error(item):
             return {"result": "batch_rejected", **quiet}
     key = call.get("idempotency_key")
-    stored_items = [{key: value for key, value in item.items() if key not in {"matter_walled", "on_wall"}} for item in items]
+    stored_items = [dict(item) for item in items]
     body = json.dumps(stored_items, sort_keys=True, default=str)
     if key and key in store["idempotency"]:
         prior = store["idempotency"][key]

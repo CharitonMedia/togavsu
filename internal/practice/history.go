@@ -42,7 +42,7 @@ func (s *Service) History(ctx context.Context, p domain.Principal, entity string
 	return out, nil
 }
 
-// Timeline returns matter events, newest first. Walled matters are absent.
+// Timeline returns matter events, newest first.
 func (s *Service) Timeline(ctx context.Context, p domain.Principal, matter domain.ID) ([]TimelineEntry, error) {
 	if err := s.gateMatter(ctx, p, matter, domain.ActionRead); err != nil {
 		return nil, err
@@ -206,7 +206,7 @@ func (s *Service) moneyEventAllows(ctx context.Context, p domain.Principal, row 
 	return s.paymentReadable(ctx, p, row)
 }
 
-// feedAllows hides unreadable payments, walled matters, contacts and attorney-only files.
+// feedAllows hides unreadable payments, matters, contacts and attorney-only files.
 func (s *Service) feedAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
 	if !s.moneyEventAllows(ctx, p, row) {
 		return false
@@ -388,9 +388,9 @@ func (s *Service) DeleteEvent(ctx context.Context, id domain.ID) (err error) {
 	return nil
 }
 
-// FeedAllows reports whether p may see row in the Activities feed: not on a walled
-// matter p is not on, not about a contact p cannot read, and not naming an
-// attorney-only file unless p is an attorney, staff member or admin. The core's event list
+// FeedAllows reports whether p may see row in the Activities feed: not on a matter
+// p cannot read (role, client scope), not about a contact p cannot read, and not naming an
+// attorney-only file unless p is an attorney or admin. The core's event list
 // (listEvents) applies it to every row of core.events.
 func (s *Service) FeedAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
 	return s.feedAllows(ctx, p, row)

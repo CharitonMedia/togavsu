@@ -359,13 +359,8 @@ AND task = 'summarizer.summaries' AND user_id = $1 AND matter_id = $2`, string(e
 		}
 	}
 
-	// A walled matter is not_found before any provider is called; undeclared tasks and
-	// tokens without ai:use are refused.
+	// Undeclared tasks and tokens without ai:use are refused before any provider is called.
 	before := len(keys)
-	if r := e.do("POST", "/api/v1/ai/calls", map[string]any{"task": "summaries", "input": map[string]any{"prompt": "x"}, "matter_id": string(e.walled.ID)},
-		"Authorization", "Bearer "+token, modules.ContextHeader, e.contextFor("staff", "summarizer", "")); r.code != http.StatusNotFound {
-		t.Fatalf("walled matter: %d %s", r.code, r.body)
-	}
 	if r := e.do("POST", "/api/v1/ai/calls", map[string]any{"task": "drafting", "input": map[string]any{"prompt": "x"}}, "Authorization", "Bearer "+token); r.code != http.StatusBadRequest {
 		t.Fatalf("undeclared task: %d %s", r.code, r.body)
 	}
@@ -416,7 +411,7 @@ func TestPGWebhookRetries(t *testing.T) {
 	if _, _ = e.svc.Deliver(e.ctx); fails != 1 {
 		t.Fatal("retried before its scheduled time")
 	}
-	later, err := modules.New(modules.Deps{DB: e.app.Pool, Key: testKey, Audit: e.app.Audit, Settings: e.app.Settings, Walls: e.app.Practice.Policy.Walls, Contacts: e.app.Practice,
+	later, err := modules.New(modules.Deps{DB: e.app.Pool, Key: testKey, Audit: e.app.Audit, Settings: e.app.Settings, Matters: e.app.Practice.Policy.Matters, Contacts: e.app.Practice,
 		Users: e.app.Users, Tokens: modules.IdentityTokens{Svc: e.app.Identity}, Runtime: e.rt, Now: func() time.Time { return time.Now().Add(25 * time.Hour) }})
 	if err != nil {
 		t.Fatal(err)

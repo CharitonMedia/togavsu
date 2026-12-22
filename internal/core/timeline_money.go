@@ -43,7 +43,7 @@ func (a *App) moneyEventReadable(ctx context.Context, p domain.Principal, ev dom
 		case strings.HasPrefix(ev.Action, "trust_account."):
 			_, err := a.Trust.Account(ctx, p, ev.RecordID)
 			return err == nil
-		// Account-wide reconciliation events lack a matter wall. Leave them out of
+		// Account-wide reconciliation events lack a matter. Leave them out of
 		// scoped event reads rather than treating an absent matter as authorization.
 		default:
 			return !ev.MatterID.IsZero()
@@ -62,7 +62,7 @@ func (a *App) moneyEventReadable(ctx context.Context, p domain.Principal, ev dom
 		p = booksReaderPrincipal(p.ModuleID)
 	}
 	// Plan notices are already scope-gated on their independent webhook path.
-	// Here use the current billing service's read policy, including matter walls.
+	// Here use the current billing service's read policy, including client scope.
 	allowed, err := a.Billing.PaymentEventReadable(ctx, p, ev)
 	return allowed && err == nil
 }

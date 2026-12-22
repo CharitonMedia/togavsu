@@ -187,10 +187,9 @@ func (s *Service) FlushExceptionMail(ctx context.Context) error {
 	return s.dailyNotice(ctx)
 }
 
-// mailReviewers sends to doctender.review_recipients: "admins" and/or addresses. The
-// admins get adminBody, which may describe an item on a walled matter, because no wall
-// keeps an admin out (domain.PassesWalls); every other address gets body.
-func (s *Service) mailReviewers(ctx context.Context, subject, adminBody, body string) error {
+// mailReviewers sends to doctender.review_recipients: "admins" and/or addresses. Every
+// recipient gets the same body.
+func (s *Service) mailReviewers(ctx context.Context, subject, body string) error {
 	raw, err := s.setting(ctx, "doctender.review_recipients")
 	if err != nil {
 		return err
@@ -198,7 +197,7 @@ func (s *Service) mailReviewers(ctx context.Context, subject, adminBody, body st
 	var errs []error
 	for _, to := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' || r == ' ' }) {
 		if strings.EqualFold(to, "admins") {
-			errs = append(errs, s.d.Mail.MailAdmins(ctx, subject, adminBody))
+			errs = append(errs, s.d.Mail.MailAdmins(ctx, subject, body))
 			continue
 		}
 		errs = append(errs, s.d.Mail.Send(ctx, to, subject, body))
@@ -208,21 +207,12 @@ func (s *Service) mailReviewers(ctx context.Context, subject, adminBody, body st
 
 // restrictedItem says why an item may not be described in mail, or "" when it may.
 // Mail goes to lists that can't be checked per reader (doctender.review_recipients can
-// name any address), so an item on a walled matter, the file's own or the suggested
-// one, or on an attorney-only file is mailed by kind only. A file that can't be read
-// counts as walled. forAdmins is the copy that goes to the admins only: no wall keeps
-// an admin out, so a walled matter does not restrict it; attorney-only still does.
-func (s *Service) restrictedItem(ctx context.Context, e Exception, forAdmins bool) string {
-	const walled = "a file on a walled matter"
+// name any address), so an item on an attorney-only file is mailed by kind only, and so
+// is a file that can't be read.
+func (s *Service) restrictedItem(ctx context.Context, e Exception) string {
 	f, err := s.d.Files.Get(ctx, s.d.System, e.FileID)
 	if err != nil {
-		return walled
-	}
-	if !forAdmins && f.MatterID != nil && s.matterWalled(ctx, *f.MatterID) {
-		return walled
-	}
-	if m, _ := e.BestAnswer["matter_id"].(string); !forAdmins && s.matterWalled(ctx, domain.ID(m)) {
-		return walled
+		return "a file that can't be read"
 	}
 	if f.AttorneyOnly {
 		return "an attorney-only file"
@@ -230,8 +220,8 @@ func (s *Service) restrictedItem(ctx context.Context, e Exception, forAdmins boo
 	return ""
 }
 
-// forReader is the item as p may see it. A suggested matter p can't read (a wall, a
-// role) is removed with what matched it. An unmatched_matter item on a file that has a
+// forReader is the item as p may see it. A suggested matter p can't read (a role,
+// client scope, or a matter that is gone) is removed with what matched it. An unmatched_matter item on a file that has a
 // matter is only about the suggested matter, so a reader who can't read that matter
 // doesn't see the item at all (ok is false).
 func (s *Service) forReader(ctx context.Context, p domain.Principal, e Exception, f files.FileView) (Exception, bool) {
@@ -253,7 +243,7 @@ func (s *Service) forReader(ctx context.Context, p domain.Principal, e Exception
 	return e, true
 }
 
-// visibleFile is the file as p sees it; a walled, attorney-only or missing file is
+// visibleFile is the file as p sees it; an attorney-only or missing file is
 // not_found, exactly as files decides.
 func (s *Service) visibleFile(ctx context.Context, p domain.Principal, id domain.ID) (files.FileView, error) {
 	if p.Source != domain.SourceSystem && p.HasRole(domain.RoleClient) && !staffLike(p) {
@@ -275,7 +265,7 @@ type ExceptionQuery struct {
 }
 
 // Exceptions lists the review queue for an admin or attorney. Items on files the caller
-// can't see (a wall, attorney-only) are left out.
+// can't see (attorney-only) are left out.
 func (s *Service) Exceptions(ctx context.Context, p domain.Principal, q ExceptionQuery) ([]Exception, domain.ID, error) {
 	if !reviewer(p) {
 		return nil, "", domain.Forbidden("your role can't use the review queue")

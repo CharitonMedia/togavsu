@@ -28,7 +28,7 @@ import zlib
 REPO = "CharitonMedia/togavsu"
 # A plan may name another base_branch, such as an integration branch built beside main. Lane workflows are
 # always dispatched from main, where the protected Lane agent workflow lives.
-BASE_BRANCH_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}"
+BASE_BRANCH_PATTERN = r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,40}|build/pasu)"
 
 
 def base_branch(plan):
@@ -60,17 +60,55 @@ CHECK_WORKFLOWS = {"Codex checkpoint": ".github/workflows/codex-checkpoint.yml",
                    "release-checks": ".github/workflows/release-checks.yml"}
 for _name in ("Core tests", "API contract tests", "QA harness tests", "Supervisor tests", "Backup integration", "Supervisor image", "Full acceptance"):
     CHECK_WORKFLOWS[_name] = ".github/workflows/product-ci.yml"
+# Only these exact jobs may be omitted by a verified routing decision.
+FOCUSED_OMISSIONS = {
+    "Supervisor tests", "QA harness tests", "Supervisor image", "Supervisor suite",
+    "Supervisor checks and UI QC", "Supervisor update under load",
+    "Core strict database run", "Core image cases", "Core first run and demo build",
+}
+RACE_JOB = "Core race tests ${{ matrix.shard }}/${{ matrix.total }}"
+PRODUCT_ROUTED_JOBS = FOCUSED_OMISSIONS | {
+    "Core tests", "API contract tests", "Backup integration", "Core image build",
+    "Core format and vet", "Core go tests ${{ matrix.shard }}/${{ matrix.total }}", RACE_JOB,
+}
+
+
+def routed_omissions(plan):
+    flags = ("review_only", "focused", "api", "backup", "certify")
+    if any(type(plan.get(key)) is not bool for key in flags):
+        return set()
+    if plan["certify"]:
+        return set()
+    if plan["review_only"]:
+        return PRODUCT_ROUTED_JOBS if not plan["focused"] else set()
+    omitted = {RACE_JOB}
+    if plan["focused"]:
+        omitted |= FOCUSED_OMISSIONS
+        if not plan["api"]:
+            omitted.add("API contract tests")
+        if not plan["backup"]:
+            omitted.add("Backup integration")
+    return omitted
+
+
+def check_satisfied(check):
+    return (check.get("status") == "completed"
+            and (check.get("conclusion") == "success"
+                 or (check.get("conclusion") == "skipped" and check.get("not_selected") is True)))
+
+
 PROTECTED = {
     "AGENTS.md", "docs/build/AGENTS.md", "togavsu-core-prd.md",
     ".github/workflows/codex-checkpoint.yml", ".github/workflows/setup-checks.yml", ".github/workflows/lane-agent.yml",
-    "scripts/build_controller.py", "scripts/test_build_controller.py", "scripts/cursor_agents.py",
+    "scripts/build_controller.py", "scripts/scoped_pr_intake.py", "scripts/test_scoped_pr_intake.py", "scripts/test_build_controller.py", "scripts/test_build_inference.py", "scripts/cursor_agents.py",
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
     "docs/build/controller-plan.json", "docs/build/tasks.json", "docs/build/review.schema.json",
+    "docs/build/acceptance-locks.json", "scripts/ci/review-pr-scope.py", "scripts/test_review_pr_scope.py",
     "docs/build/batch2-plan.json", "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/decisions/2026-12-03-lawpay-in-core.md",
     "docs/build/acceptance-release.json", "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md",
     "docs/build/prompts/codex-review.md", "togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
     "togavsu-features-batch3-prd.md", "docs/build/acceptance-batch3.json",
-    ".github/workflows/module-checkpoint.yml", "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", "docs/build/module-tasks-layouts.json",
+    ".github/workflows/module-checkpoint.yml", "docs/build/prompts/module-review.md", "docs/build/module-tasks-batch3.json", "docs/build/module-tasks-layouts.json", "scripts/module_review_docs.py", "scripts/test_module_review_docs.py",
     "docs/decisions/2026-12-09-filed-text-records.md", "docs/build/acceptance-records.json",
     "docs/decisions/2026-12-11-failed-update-after-start.md",
 } | {"docs/modules/" + _m + "/SPEC.md" for _m in ("documents", "email", "client-portal", "lawpay-docuseal", "quickbooks")}
@@ -98,13 +136,19 @@ class AgentNotFound(Exception):
 class DispatchRefused(RuntimeError):
     """GitHub refused the dispatch, so nothing was sent; halt says a retry would not help."""
 
-    def __init__(self, message, halt=False):
+    def __init__(self, message, halt=False, live=False, pushed=False):
         super().__init__(message)
         self.halt = halt
+        self.live = live  # An earlier run on the lane may be working after all: it keeps its worker slot.
+        self.pushed = pushed  # The lane's branch holds commits nobody accounted for.
 
 
 class ObservationError(ValueError):
     """The response cannot establish worker execution state; observe again later."""
+
+    def __init__(self, message="", slots=1):
+        super().__init__(message)
+        self.slots = slots  # Worker slots the unobserved lane may be using: two when two Cursor runs may be live.
 
 
 def validate_snapshot(snapshot):
@@ -324,7 +368,7 @@ def validate_review(report, context, pr, main, expected_task=None):
     if context.get("body") != pr.get("body") or (context.get("title") or "") != (pr.get("title") or ""):
         raise ReviewSuperseded("PR evidence changed after the reviewed event")
     if expected_task is not None and [label["name"] for label in pr.get("labels", [])
-            if label["name"].startswith("togavsu-task:")] != ["togavsu-task:" + expected_task]:
+            if label["name"].startswith("togavsu-task:")] != ([] if expected_task == "unassigned" else ["togavsu-task:" + expected_task]):
         raise ReviewSuperseded("PR task identity changed after review")
     if context.get("head") != pr["head"]["sha"] or context.get("base") != main:
         raise ValueError("Stale review context")
@@ -489,6 +533,7 @@ class Remote:
             raise
 
     def checks(self, head):
+        self._product_routes = {}  # Revalidate the route on each fresh check inventory.
         checks = list(github_rows(lambda page: self.gh(
             f"commits/{head}/check-runs?per_page=100&page={page}")["check_runs"]))
         native = [self.native_check(c) for c in checks]
@@ -496,6 +541,58 @@ class Remote:
 
     def authentic_checkpoint(self, check):
         return check.get("name") == "Codex checkpoint" and self.native_check(check) is not None
+
+    def product_omissions(self, run, run_id):
+        """Read the exact receipt from the genuine routing job, never candidate prose."""
+        cache = getattr(self, "_product_routes", None)
+        if cache is None:
+            cache = self._product_routes = {}
+        key = (run_id, run.get("run_attempt"), run.get("head_sha"))
+        if key in cache:
+            return cache[key]
+        cache[key] = set()  # Any unverifiable evidence is a hold, not a pass.
+        try:
+            attempt = run["run_attempt"]
+            if type(attempt) is not int or attempt < 1:
+                return set()
+            jobs = self.gh(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+            if jobs["total_count"] != len(jobs["jobs"]):
+                return set()
+            scope = [j for j in jobs["jobs"] if j["name"] == "Product test routing"]
+            if len(scope) != 1:
+                return set()
+            source = scope[0]
+            if (source["run_id"] != run_id or source["run_attempt"] != attempt
+                    or source["head_sha"] != run["head_sha"] or source["conclusion"] != "success"
+                    or source["status"] != "completed"):
+                return set()
+            raw = self.gh(f"actions/jobs/{source['id']}/logs", binary=True).decode("utf-8")
+            receipts = re.findall(r"(?m)^\S+Z TOGAVSU_PRODUCT_PLAN=(\{[^\r\n]+\})\r?$", raw)
+            if len(receipts) != 1:
+                return set()
+            plan = json.loads(receipts[0])
+            base, head, number = plan["base"], plan["head"], plan["pr"]
+            if (type(number) is not int or number <= 0 or head != run["head_sha"]
+                    or not all(re.fullmatch(r"[0-9a-f]{40}", rev) for rev in (base, head))):
+                return set()
+            pr = self.gh(f"pulls/{number}")
+            if (pr["state"] != "open" or pr["base"]["sha"] != base or pr["head"]["sha"] != head
+                    or pr["head"]["ref"] != run["head_branch"]
+                    or any(pr[side]["repo"]["full_name"] != REPO for side in ("base", "head"))):
+                return set()
+            # A candidate workflow can invent a receipt; only unchanged trusted base
+            # workflow code can certify omissions. Its classifiers run at the base SHA.
+            path = "contents/.github/workflows/product-ci.yml?ref="
+            trusted = self.gh(path + base)
+            candidate = self.gh(path + head)
+            if (trusted.get("type") != "file" or candidate.get("type") != "file"
+                    or not re.fullmatch(r"[0-9a-f]{40}", trusted.get("sha", ""))
+                    or trusted["sha"] != candidate.get("sha")):
+                return set()
+            cache[key] = routed_omissions(plan)
+        except (RuntimeError, KeyError, TypeError, ValueError, OSError, subprocess.TimeoutExpired):
+            return set()
+        return cache[key]
 
     def native_check(self, check):
         if check.get("app", {}).get("id") != APP_ID:
@@ -522,6 +619,13 @@ class Remote:
         if job.get("status") not in {"queued", "in_progress", "completed", "waiting", "pending", "requested"}:
             return None
         native = dict(check, status=job["status"], conclusion=job.get("conclusion"))
+        native.pop("not_selected", None)
+        if (native["conclusion"] == "skipped" and run.get("path") == ".github/workflows/product-ci.yml"
+                and run.get("event") == "pull_request" and run.get("status") == "completed"
+                and run.get("conclusion") == "success" and check["name"] in PRODUCT_ROUTED_JOBS
+                and job.get("run_attempt") == run.get("run_attempt")
+                and check["name"] in self.product_omissions(run, run_id)):
+            native["not_selected"] = True
         if run.get("status") and run["status"] != "completed" and native["status"] == "completed":
             native.update(status="in_progress", conclusion=None)
         if run.get("status") == "completed" and run.get("conclusion") != "success" and native["conclusion"] == "success":
@@ -542,7 +646,7 @@ class Remote:
 
     def test_failures(self, checks):
         return [{"name": c["name"], "conclusion": c.get("conclusion"), "url": c.get("details_url")}
-                for c in checks.values() if c["status"] == "completed" and c.get("conclusion") != "success"]
+                for c in checks.values() if c["status"] == "completed" and not check_satisfied(c)]
 
     def infrastructure_failures(self, failures):
         # {check name: (run id, first matching log line)} for failures whose job log shows CI could not
@@ -571,8 +675,10 @@ LANE_WORKFLOW = ".github/workflows/lane-agent.yml"
 # NVIDIA_API_KEY. Each takes an ordered model list from the plan (zen_models, nvidia_models) and uses the first
 # model that answers.
 # go runs OpenCode Go on Patrick's Go plan with OPENCODE_API_KEY, openrouter runs OpenRouter with OPENROUTER_API_KEY.
-LANE_WORKERS = ("claude", "cursor", "codex", "zen", "go", "openrouter", "nvidia")
-OPENCODE_WORKERS = {"zen": "zen_models", "go": "go_models", "openrouter": "openrouter_models", "nvidia": "nvidia_models"}
+LANE_WORKERS = ("claude", "cursor", "codex", "zen", "go", "openrouter", "nvidia", "local", "cheaper-free", "cheaper-paid")
+FREE_FIRST_WORKERS = {"local", "zen", "openrouter", "cheaper-free", "cheaper-paid"}
+OPENCODE_WORKERS = {"zen": "zen_models", "go": "go_models", "openrouter": "openrouter_models", "nvidia": "nvidia_models", "local": "local_models",
+                    "cheaper-free": "cheaper_free_models", "cheaper-paid": "cheaper_paid_models"}
 OPENCODE_MODEL_LIMIT = 8  # Models one OpenCode lane may try, in order.
 LANE_MODEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,80}"  # Mirrors the Lane agent workflow's dispatch check.
 LANE_MODELS_PATTERN = LANE_MODEL_PATTERN + "(?:," + LANE_MODEL_PATTERN + "){0,%d}" % (OPENCODE_MODEL_LIMIT - 1)
@@ -606,6 +712,7 @@ TAG_AUTHOR = "pattalkslaw-del"  # The account the controller posts its tags as; 
 TAG_COMMENT_LIMIT = 65_000  # GitHub caps a comment body at 65,536 characters.
 TAG_AGENT_LINK = "https://cursor.com/agents/"  # Cursor links its agent from every acknowledgement it posts.
 TAG_WORKING = "Taking a look"  # Cursor's acknowledgement while its agent works.
+TAG_SILENT = "Cursor did not answer within 15 minutes"  # The refusal of a tag withdrawn as silent.
 # Cursor's replies carry no reference to the tag they answer, and every tag on a pull request answers with the same
 # agent link, so the controller stamps each tag with its run ID and credits work to a run by that ID alone.
 TAG_REQUEST = re.compile(r"Request ID:\s*`?(run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9A-Za-z-])")
@@ -693,7 +800,7 @@ class ActionsRemote(Remote):
 
     def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main",
                  shares=None, codex_model=None, models=None, rollover=None, limit_retry=None, worker_retry=None,
-                 lane_limits=None, shared_dir=None):
+                 lane_limits=None, shared_dir=None, free_first=False):
         shares = dict(shares or {worker: 1})
         for name, weight in shares.items():
             if name not in WORKERS:
@@ -708,6 +815,9 @@ class ActionsRemote(Remote):
         if len(set(rollover)) != len(rollover) or any(name not in WORKERS for name in rollover):
             raise ValueError("worker_rollover must list known lane workers once each: " + str(rollover))
         used = set(shares) | set(rollover)
+        self.free_first = free_first
+        if free_first and (not used <= FREE_FIRST_WORKERS or "cheaper-paid" in shares):
+            raise ValueError("Free-first plans allow paid DeepSeek only as rollover, never as a share")
         if "cursor" in used and not re.fullmatch(LANE_MODEL_PATTERN, model or ""):
             raise ValueError("Cursor lanes need a valid cursor_model")
         if "codex" in used and not re.fullmatch(LANE_MODEL_PATTERN, codex_model or ""):
@@ -827,6 +937,8 @@ class ActionsRemote(Remote):
             return None
         start = self.rollover.index(current) + 1 if current in self.rollover else 0
         ranked = [w for w in self.rollover[start:] + self.rollover[:start] if w in order and w != current]
+        if self.free_first:
+            ranked.sort(key=lambda w: w == "cheaper-paid")
         return next((w for w in ranked if not self.limited(w, clock) and not self.full(w, registry)), None)
 
     def load(self):
@@ -892,6 +1004,8 @@ class ActionsRemote(Remote):
             if self.limited(name, clock) or self.full(name, registry):
                 at = self.rollover.index(name) + 1 if name in self.rollover else 0
                 order = self.rollover[at:] + self.rollover[:at]  # Wraps, as next_worker does.
+                if self.free_first:
+                    order = sorted(order, key=lambda w: w == "cheaper-paid")
                 name = next((w for w in order if w != name and not self.limited(w, clock)
                              and not self.full(w, registry)), None)
                 if name is None:
@@ -983,6 +1097,8 @@ class ActionsRemote(Remote):
         # sent, when no worker it could move to is free.
         agent = registry[agent_id]
         current = agent.get("worker", "claude")  # Lanes from before the field ran Claude.
+        if self.free_first and current not in FREE_FIRST_WORKERS:
+            raise DispatchRefused("Legacy worker remains held; owner disposition required", halt=True)
         if not self.limited(current):
             if self.full(current, {k: v for k, v in registry.items() if k != agent_id}):
                 # Another lane holds the worker's only slot (OpenRouter's one lane, say): wait a minute for it.
@@ -1048,6 +1164,8 @@ class ActionsRemote(Remote):
 
     def dispatch_on(self, registry, agent_id, prompt, checked_head=None):
         agent = registry[agent_id]
+        if self.free_first and agent.get("worker") not in FREE_FIRST_WORKERS:
+            raise DispatchRefused("Legacy worker remains held; owner disposition required", halt=True)
         if agent.get("worker") == TAG_WORKER:
             return self.tag_dispatch(registry, agent_id, prompt)
         packed = base64.b64encode(zlib.compress(prompt.encode(), 9)).decode()
@@ -1298,7 +1416,18 @@ class ActionsRemote(Remote):
                                   + "; close that pull request, then retire the lane with --rehome", halt=True)
         # A follow-up repeats the whole assignment for the lane workflow; on the pull request it is already in the
         # first tag, so send only the new instruction and keep the comment inside GitHub's limit.
-        head = self.tag_branch_check(agent)
+        self.tag_recheck_silent(registry, agent)
+        try:
+            head = self.tag_branch_check(agent)
+        except DispatchRefused as error:
+            # A push answering the withdrawn tag fails the branch check: that run holds the lane and keeps its slot.
+            # The check's own finding is the evidence; no second read is needed for it.
+            if error.pushed:
+                self.tag_hold_silent(registry, agent, "Lane branch " + agent["branch"] + " moved after its tag was withdrawn "
+                                     "as silent; nothing new was sent")
+            self.tag_recheck_silent(registry, agent)
+            raise
+        self.tag_recheck_silent(registry, agent)  # The last read before the tag goes out.
         lead, split, instruction = prompt.partition("\n\n## New instruction\n\n")
         return self.tag_post(registry, agent_id, prompt, head, run_id, lead, split, instruction)
 
@@ -1326,11 +1455,11 @@ class ActionsRemote(Remote):
         if unstarted:
             raise DispatchRefused("Lane branch " + agent["branch"] + " has commits no request ID check covered before "
                                   "its first published run; inspect pull request #" + str(agent.get("pr")) + ", close it, "
-                                  "then retire the lane with --rehome", halt=True)
+                                  "then retire the lane with --rehome", halt=True, pushed=True)
         if unvalidated:
             raise DispatchRefused("Lane branch " + agent["branch"] + " has commits pushed after run " + published["id"]
                                   + " was published; inspect pull request #" + str(agent.get("pr")) + ", close it, then "
-                                  "retire the lane with --rehome", halt=True)
+                                  "retire the lane with --rehome", halt=True, pushed=True)
         return head
 
     def tag_post(self, registry, agent_id, prompt, head, run_id, lead, split, instruction):
@@ -1403,12 +1532,21 @@ class ActionsRemote(Remote):
             page += 1
         raise ObservationError("Lane pull request has too many comments to follow")
 
+    @staticmethod
+    def tag_stop_message(agent, entry, reason):
+        return (reason + " (run " + entry["id"] + ", pull request #" + str(agent.get("pr"))
+                + "); close that pull request, then retire the lane with --rehome")
+
+    def tag_stop_note(self, agent, entry, reason):
+        # Records the stop on ENTRY without saving, so a caller saves it in the same write as the hold it restores.
+        if not entry.get("stopped") and not self.dry:
+            entry["stopped"] = {"reason": self.tag_stop_message(agent, entry, reason), "time": now()}
+
     def tag_stop(self, agent, entry, reason):
         # Raised, never returned as ERROR: the run may still be live, so the controller keeps its worker slot and
         # alerts the operator instead of freeing the slot for another tag. The stop is saved, so a late answer
         # never reopens a run the controller has already stopped; only --rehome clears it.
-        message = (reason + " (run " + entry["id"] + ", pull request #" + str(agent.get("pr"))
-                   + "); close that pull request, then retire the lane with --rehome")
+        message = self.tag_stop_message(agent, entry, reason)
         if not entry.get("stopped") and not self.dry:
             entry["stopped"] = {"reason": message, "time": now()}
             # Saved into the registry as stored now, never a snapshot a caller held: another lane may have
@@ -1418,7 +1556,12 @@ class ActionsRemote(Remote):
                 if run.get("id") == entry["id"]:
                     run["stopped"] = entry["stopped"]
             self.store(fresh)
-        raise ObservationError(message)
+        raise ObservationError(message, self.tag_slots(agent))
+
+    @staticmethod
+    def tag_slots(agent):
+        # The newest run plus any earlier run held alongside it because Cursor answered it as the newer tag went out.
+        return 1 + sum(1 for r in agent.get("runs", [])[:-1] if r.get("held_with") and not r.get("published"))
 
     def tag_own(self, comments, entry, key, marker):
         # The controller's own comment carrying MARKER, recovered when its POST response was lost.
@@ -1432,6 +1575,148 @@ class ActionsRemote(Remote):
                 record["comment_id"] = found[0]["id"]
                 return True
         return False
+
+    def tag_keep_prompt(self, registry, agent, entry):
+        # A run tagged by an older controller kept no copy of its instruction: keep the tag's own text before the tag
+        # is deleted, so the worker that picks the lane up later gets the correction it carried.
+        if entry.get("prompt_z") or not entry.get("comment_id"):
+            return
+        rid = entry["id"]
+        try:
+            text = self.gh("issues/comments/" + str(entry["comment_id"])).get("body") or ""
+        except RuntimeError as error:
+            if "HTTP 404" not in str(error):
+                raise
+            text = ""
+        # Only the instruction: not the old tag's request ID rule, prefix or marker, which a new tag repeats
+        # with its own ID.
+        prefix = TAG_PREFIX.format(id=rid, branch=agent["branch"])
+        text = text[len(prefix):] if text.startswith(prefix) else text
+        rule = text.rfind(TAG_ID_RULE.format(id=rid))
+        text = text[:rule] if rule >= 0 else text
+        text = "\n".join(line for line in text.splitlines()
+                         if "Request ID:" not in line and "<!-- togavsu-lane" not in line).strip()
+        if text:
+            entry["prompt_z"] = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
+            self.store(registry)  # Saved before the tag is deleted, so a stop in between loses nothing.
+
+    def tag_late_answer(self, agent, entry, comments, gone=False):
+        # Whether Cursor answered or pushed after a tag it was taken to have left unanswered. Any "Taking a look" among
+        # the late replies is saved, so the operator and a later finish see the agent Cursor started. GONE counts a
+        # deleted branch as moved.
+        tag = entry.get("comment_id") or 0
+        late = [c for c in comments if c["user"]["login"] == TAG_BOT and c["id"] > tag]
+        self.tag_collect_acks(entry, late)
+        if late:
+            return True  # Settled by the reply alone; a failed branch read can't undo it.
+        head = self.branch_head(agent["branch"]) if entry.get("base") else entry.get("base")
+        moved = head != entry.get("base") and (gone or head is not None)
+        return bool(late or moved)
+
+    @staticmethod
+    def tag_collect_acks(entry, comments):
+        # Cursor's "Taking a look" replies among COMMENTS, kept on ENTRY. Reads nothing, so it can't fail.
+        acks = entry.setdefault("acks", [])
+        for c in comments:
+            if c["user"]["login"] == TAG_BOT and TAG_WORKING in (c.get("body") or "") and c["id"] not in acks:
+                acks.append(c["id"])
+
+    def tag_between(self, registry, agent, entry, comments):
+        # Earlier tags on this lane withdrawn as silent are not in play, but Cursor may still answer one of them after
+        # the next tag went out. Evidence that one did: a Cursor comment carrying its request ID (whenever it came);
+        # for the tag just before this one, a Cursor comment between the two tags (comment IDs only grow); and a
+        # second agent acknowledgement after this tag, since Cursor answers each tag once. Every run so answered gets
+        # its hold back, this run stops, and both count as live.
+        if self.dry or entry not in agent["runs"]:
+            return
+        runs = agent["runs"][:agent["runs"].index(entry)]
+        silent = [r for r in runs if r.get("refused", {}).get("reason") == TAG_SILENT and r.get("comment_id")]
+        if not silent:
+            return
+        prev = next((r for r in reversed(runs) if r.get("comment_id") or r.get("tag_posted")), None)
+        bot = [c for c in comments if c["user"]["login"] == TAG_BOT]
+        ids = lambda c: set(TAG_REQUEST.findall(c.get("body") or ""))
+        tag = entry.get("comment_id")
+        answered = []
+        for run in silent:
+            hits = [c for c in bot if c["id"] > run["comment_id"] and run["id"] in ids(c)]
+            if run is prev and tag:
+                hits += [c for c in bot if run["comment_id"] < c["id"] < tag and c not in hits]
+                # Cursor links its agent from every acknowledgement and answers each tag once: a second one after
+                # this tag, carrying no other request's ID, may be the withdrawn tag's.
+                # Only up to this run's re-request, whose own acknowledgement is expected.
+                upto = ((entry.get("rerequested") or {}).get("comment_id")
+                        or (float("inf") if not entry.get("rerequested") else tag))
+                linked = [c for c in bot if tag < c["id"] < upto and TAG_AGENT_LINK in (c.get("body") or "")
+                          and not ids(c) - {entry["id"]}]
+                if len(linked) > 1:
+                    hits += [c for c in linked if c not in hits and not ids(c)]
+            if hits:
+                answered.append((run, hits))
+        if not answered:
+            return
+        claimed = [c for _, hits in answered for c in hits]
+        if tag:
+            # The retry's own "Taking a look", if Cursor took it up too. An unattributable one is kept on both.
+            self.tag_collect_acks(entry, [c for c in bot if c["id"] > tag and (c not in claimed or not ids(c))])
+        reason = ("Cursor answered request ID " + ", ".join(r["id"] for r, _ in answered) + " after its tag was withdrawn "
+                  "as silent, after request ID " + entry["id"] + " was tagged")
+        for run, hits in answered:
+            self.tag_collect_acks(run, hits)
+            run.pop("refused")
+            run["lost"] = run.get("lost") or now()
+            run["held_with"] = entry["id"]  # Counted as another live run on this lane.
+            self.tag_stop_note(agent, run, reason)
+        entry["lost"] = entry.get("lost") or now()
+        self.tag_stop_note(agent, entry, reason)
+        self.store(registry)  # One write: the restored holds and the stops are saved together.
+        self.tag_stop(agent, entry, reason)
+
+    def tag_recheck_silent(self, registry, agent):
+        # A tag withdrawn as silent is not in play, so it does not hold back a new tag. Cursor may still have answered
+        # one since the last tick: checked once more right before a new tag is posted. The newest withdrawn tag is
+        # answered by any later Cursor reply or push; an older one (a later run may even have been published since) by
+        # a Cursor reply carrying its request ID.
+        last = next((r for r in reversed(agent["runs"]) if r.get("comment_id") or r.get("tag_posted")), None)
+        silent = [r for r in agent["runs"] if r.get("refused", {}).get("reason") == TAG_SILENT and r.get("comment_id")]
+        if not silent or not agent.get("pr") or self.dry:
+            return
+        try:
+            comments = self.tag_comments(agent["pr"])
+            bot = [c for c in comments if c["user"]["login"] == TAG_BOT]
+            answered = []
+            for run in silent:
+                hits = [c for c in bot if c["id"] > run["comment_id"]
+                        and run["id"] in TAG_REQUEST.findall(c.get("body") or "")]
+                self.tag_collect_acks(run, hits)
+                if hits or (run is last and self.tag_late_answer(agent, run, comments)):
+                    answered.append(run)
+        except (RuntimeError, subprocess.TimeoutExpired, ObservationError) as error:
+            # The comments could not be read, or the branch could not after none answered: nothing is known to be
+            # running, and nothing is sent.
+            raise DispatchRefused("Could not recheck the withdrawn tags on pull request #" + str(agent["pr"])
+                                  + ", nothing was sent: " + str(error)[-200:]) from error
+        if answered:
+            self.tag_hold_silent(registry, agent, "Cursor answered request ID " + ", ".join(r["id"] for r in answered)
+                                 + " after its tag was withdrawn as silent; nothing new was sent", answered)
+
+    def tag_hold_silent(self, registry, agent, reason, runs=None):
+        # Tags withdrawn as silent were answered after all (by default the newest tag, when it was): each gets its hold
+        # back and the lane keeps its worker slots, saved in one write, and nothing new is sent.
+        if runs is None:
+            last = next((r for r in reversed(agent["runs"]) if r.get("comment_id") or r.get("tag_posted")), None)
+            runs = [last] if last and last.get("refused", {}).get("reason") == TAG_SILENT else []
+        if not runs or self.dry:
+            return
+        newest = runs[-1]
+        for run in runs:
+            run.pop("refused", None)
+            run["lost"] = run.get("lost") or now()
+            if run is not agent["runs"][-1]:
+                run["held_with"] = agent["runs"][-1]["id"]  # Live alongside the lane's newest run.
+            self.tag_stop_note(agent, run, reason)
+        self.store(registry)
+        raise DispatchRefused(newest["stopped"]["reason"], halt=True, live=True)
 
     def tag_rerequest(self, registry, agent, entry, why):
         # The one re-request a run gets when Cursor's finish or its commits lack this run's ID. Recorded before the
@@ -1492,7 +1777,7 @@ class ActionsRemote(Remote):
     def tag_run(self, registry, agent, entry):
         status, updated = "CREATING", None
         if entry.get("stopped"):
-            raise ObservationError(entry["stopped"]["reason"])
+            raise ObservationError(entry["stopped"]["reason"], self.tag_slots(agent))
         if not agent.get("pr"):
             prs = self.gh("pulls?state=all&head=CharitonMedia:" + urllib.parse.quote(agent["branch"], safe=""))
             if len(prs) == 1:
@@ -1518,6 +1803,7 @@ class ActionsRemote(Remote):
         comments = self.tag_comments(agent["pr"]) if agent.get("pr") else []
         rid, clock = entry["id"], dt.datetime.now(dt.timezone.utc)
         changed = self.tag_own(comments, entry, "comment_id", "<!-- togavsu-lane-run: " + rid + " -->")
+        self.tag_between(registry, agent, entry, comments)
         rereq = entry.get("rerequested")
         if rereq:
             changed = self.tag_own(comments, entry, "rerequested", TAG_REREQUEST_MARK.format(id=rid)) or changed
@@ -1547,6 +1833,12 @@ class ActionsRemote(Remote):
             if note:
                 entry["unlinked_reply"] = {"reply": body(note)[:300], "time": now()}
                 changed = True
+        if entry.get("withdrawing") and not entry.get("refused") and not self.dry:
+            # The tag was being withdrawn when the last tick stopped. A "Taking a look" since then is outside the
+            # usual window but answers this tag (it was the lane's only tag): keep it before the run stops for it.
+            kept = list(entry.get("acks", []))
+            self.tag_late_answer(agent, entry, comments)
+            changed = changed or entry.get("acks", []) != kept
         if changed:
             self.store(registry)
         # Only an unacknowledged first tag can be refused. A re-request follows work Cursor already pushed under
@@ -1567,26 +1859,8 @@ class ActionsRemote(Remote):
             # Nothing pushed since the tag it answers: the branch is where it was then.
             if refusal and entry.get("base") and self.branch_head(agent["branch"]) != entry["base"]:
                 refusal = None
-            if refusal and not entry.get("prompt_z") and entry.get("comment_id"):
-                # A run tagged by an older controller kept no copy of its instruction: keep the tag's own text before
-                # the tag is deleted, so the worker that takes over gets the correction it carried.
-                try:
-                    text = self.gh("issues/comments/" + str(entry["comment_id"])).get("body") or ""
-                except RuntimeError as error:
-                    if "HTTP 404" not in str(error):
-                        raise
-                    text = ""
-                # Only the instruction: not the old tag's request ID rule, prefix or marker, which a new tag repeats
-                # with its own ID.
-                prefix = TAG_PREFIX.format(id=rid, branch=agent["branch"])
-                text = text[len(prefix):] if text.startswith(prefix) else text
-                rule = text.rfind(TAG_ID_RULE.format(id=rid))
-                text = text[:rule] if rule >= 0 else text
-                text = "\n".join(line for line in text.splitlines()
-                                 if "Request ID:" not in line and "<!-- togavsu-lane" not in line).strip()
-                if text:
-                    entry["prompt_z"] = base64.b64encode(zlib.compress(text.encode(), 9)).decode()
-                    self.store(registry)  # Saved before the tag is deleted, so a stop in between loses nothing.
+            if refusal:
+                self.tag_keep_prompt(registry, agent, entry)
             if refusal:
                 for comment in (entry.get("comment_id"), (rereq or {}).get("comment_id")):
                     if comment:
@@ -1599,6 +1873,16 @@ class ActionsRemote(Remote):
                 entry["refused"] = {"reason": "Cursor answered with its usage limit", "time": now(),
                                     "comment_id": refusal["id"]}
                 self.store(registry)
+        if (entry.get("refused", {}).get("reason") == TAG_SILENT and not self.dry
+                and self.tag_late_answer(agent, entry, comments)):
+            # Cursor answered (or pushed) after all, after the tag was withdrawn as silent: an agent may be running,
+            # so the run is no longer refused; it holds its slot and stops for the integration lead.
+            reason = "Cursor answered request ID " + rid + " after its tag was withdrawn as silent"
+            entry.pop("refused")
+            entry["lost"] = entry.get("lost") or now()
+            self.tag_stop_note(agent, entry, reason)
+            self.store(registry)  # One write: the restored hold and its stop are saved together.
+            self.tag_stop(agent, entry, reason)
         if entry.get("limit") and entry.get("refused"):
             return self.limit_snapshot(registry, agent, entry, {"status": "ERROR", "run_id": rid,
                 "git": {"branches": [branch]}, "updated_at": None, "created_at": entry["dispatched_at"]})
@@ -1621,7 +1905,17 @@ class ActionsRemote(Remote):
             if unseen and self.tag_commits(agent, entry, self.branch_head(agent["branch"]))[0]:
                 bare = unseen[-1:]
         posted = entry.get("comment_id") or entry.get("tag_posted")
-        late = (parse_time(entry["dispatched_at"]) or clock) < clock - LANE_DISPATCH_GRACE
+        # Measured from the tag itself when the controller found it on the pull request (dispatched_at is recorded
+        # before the draft PR and the tag exist), else from the dispatch.
+        # (With a rollover plan; without one the old timing from dispatch stands.)
+        tagged = (start if self.rollover and not rereq and entry.get("comment_id")
+                  and any(c["id"] == entry["comment_id"] for c in comments) else None)  # Seen on the PR, not inferred.
+        if not tagged and self.rollover and not rereq and entry.get("withdrawing"):
+            # The tag was being withdrawn as silent when the last tick stopped: its DELETE may have gone through, so
+            # it is no longer on the pull request. Its time was seen and saved before the DELETE.
+            tagged = parse_time(entry["withdrawing"].get("tag_time"))
+        sent = max([t for t in (tagged, parse_time(entry["dispatched_at"])) if t] or [clock])  # The later of the two.
+        late = sent < clock - LANE_DISPATCH_GRACE
         if done:
             updated = done[-1].get("updated_at")
             status = "FINISHED"
@@ -1651,6 +1945,40 @@ class ActionsRemote(Remote):
             self.tag_stop(agent, entry, "Cursor never answered the re-request for request ID " + rid)
         elif entry.get("answered") or rereq:
             status = "RUNNING"
+        elif (posted and entry.get("comment_id") and self.rollover and not fresh and not acks
+              and not entry.get("unlinked_reply") and not entry.get("lost") and not self.dry
+              and tagged and late and entry.get("base") and self.branch_head(agent["branch"]) == entry["base"]):
+            # Cursor sends no message when it is out of usage; it just never answers. Patrick (Dec 18, 2026): no answer
+            # to a tag in 15 minutes means Cursor is out. Nothing was pushed since the tag, so the tag is deleted (a
+            # late start can't pick it up), the run counts as refused, and Cursor is marked limited until it is tried
+            # again, as for a limit reply. Only a tag the controller found (its comment ID known) and no Cursor reply
+            # at all since it, counted from the tag's own time; a lost POST or any reply keeps the operator hold.
+            self.tag_keep_prompt(registry, agent, entry)
+            if not entry.get("withdrawing"):
+                # Saved before the DELETE: if its response is lost or the controller stops before the refusal is
+                # saved, the next tick finds the tag gone and finishes the withdrawal from this record.
+                entry["withdrawing"] = {"time": now(), "tag_time": since["created_at"]}
+                self.store(registry)
+            try:
+                self.gh("issues/comments/" + str(entry["comment_id"]), "DELETE")
+            except RuntimeError as error:
+                if "HTTP 404" not in str(error):
+                    raise
+            # Cursor may have answered between the read above and the delete: an agent may be running, so the run
+            # keeps the operator hold rather than counting as refused.
+            if self.tag_late_answer(agent, entry, self.tag_comments(agent["pr"]), gone=True):
+                reason = "Cursor answered the tag for request ID " + rid + " just as it was withdrawn"
+                entry["lost"] = now()
+                self.tag_stop_note(agent, entry, reason)
+                self.store(registry)
+                self.tag_stop(agent, entry, reason)
+            entry["limit"] = {"text": "Cursor did not answer the tag within 15 minutes, so it is treated as out of usage",
+                              "retry_after": None}
+            entry["refused"] = {"reason": TAG_SILENT, "time": now()}
+            entry.pop("withdrawing", None)
+            self.store(registry)
+            return self.limit_snapshot(registry, agent, entry, {"status": "ERROR", "run_id": rid,
+                "git": {"branches": [branch]}, "updated_at": None, "created_at": entry["dispatched_at"]})
         elif posted and (late or entry.get("lost")):
             # The tag may be on the pull request, so a late answer could still start an agent: hold the slot.
             if not entry.get("lost") and not self.dry:
@@ -1853,6 +2181,11 @@ class Controller:
             self.save()
 
     def followup(self, task, record, snapshot, key, prompt, repair=True, problem=None):
+        spec = next(spec for spec in self.plan["tasks"] if spec["id"] == task)
+        if not self.approved_assignment(spec, record):
+            record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+            self.save()
+            return
         # Persist intent BEFORE non-idempotent POST; ambiguous replies never cause a replay.
         if record.get("intent"):
             self.halt(task, record, "Unreconciled delivery intent; refusing duplicate agent prompt")
@@ -1923,7 +2256,7 @@ class Controller:
             + "Use synthetic data in the isolated lane. Do not merge, push " + self.base
             + ", force-push or change the controller, gates or acceptance criteria. "
             "Keep the original PR body current with actual tests and revisions.\n\n## Current assignment\n\n"
-            + json.dumps(spec) + "\n\n## Correction\n\n" + prompt
+            + json.dumps(spec) + ("\n\nPreserve the exact PR, locked criterion IDs and actual tested SHA." if spec.get("existing_pr") else "") + "\n\n## Correction\n\n" + prompt
         )
         prompt = with_operator_notes(record, prompt, public_only=self.tag_lane(record))
         if self.dry:
@@ -1938,8 +2271,10 @@ class Controller:
                 {"prompt": {"text": prompt + "\n\n" + CI_OWNERSHIP}})
         except DispatchRefused as error:
             # GitHub refused it, so nothing was sent: no uncertain delivery to hold for. Retry, up to three times.
+            # A refusal because the lane's withdrawn tag was answered after all keeps the slot for that run.
             record.pop("intent", None)
-            self.occupied -= 1
+            if not error.live:
+                self.occupied -= 1
             return self.dispatch_refused(task, record, "dispatch", error)
         except WorkersLimited as error:
             # Nothing was recorded or sent: every worker this lane could move to is at its limit. Wait, unstalled.
@@ -2218,6 +2553,10 @@ class Controller:
         validate_snapshot(snapshot)  # Direct callers cannot bypass the observation boundary.
         observe_dispatch(record, snapshot)
         task = spec["id"]
+        if not self.approved_assignment(spec, record):
+            record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+            self.save()
+            return False
         if record.get("halted") == LEGACY_REPAIR_HALT:
             record.setdefault("recovered_halts", []).append({"reason": record.pop("halted"), "time": now()})
             self.event(task, "Recovered obsolete lifetime correction cap; history retained, bounded recovery policy applies")
@@ -2333,10 +2672,11 @@ class Controller:
             return False
         expected_label = "togavsu-task:" + task
         task_labels = [label["name"] for label in pr.get("labels", []) if label["name"].startswith("togavsu-task:")]
-        if task_labels and task_labels != [expected_label]:
+        review_task = "unassigned" if spec.get("existing_pr") else task
+        if task_labels and (review_task == "unassigned" or task_labels != [expected_label]):
             self.halt(task, record, "PR assignment label contradicts pinned task identity")
             return False
-        if not task_labels:
+        if not task_labels and review_task != "unassigned":
             def bind_label():
                 try:
                     self.remote.gh("labels/" + urllib.parse.quote(expected_label, safe=""))
@@ -2412,6 +2752,9 @@ class Controller:
             elapsed = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(record["check_wait"]["since"])).total_seconds()
             missing = sorted(required - checks.keys())
             if missing and elapsed > 900 and checks and all(c["status"] == "completed" for c in checks.values()):
+                if getattr(self, "enforce_acceptance_locks", False):
+                    self.hold_review(record, head, "Missing CI contexts require integration-lead attribution; no automatic correction")
+                    return False
                 self.followup(task, record, snapshot, "missing-checks:" + head,
                     "Your PR is missing required executable CI jobs: " + ", ".join(missing) + ". Wire the actual tests into CI, "
                     "run them and push on the same branch. Do not add placeholder success jobs or weaken required checks.",
@@ -2426,7 +2769,7 @@ class Controller:
         codex = checks["Codex checkpoint"]
         try:
             report, context = self.remote.review(codex)
-            validate_review(report, context, pr, main, task)
+            validate_review(report, context, pr, main, review_task)
         except ReviewPending:
             record["waiting"] = "Codex workflow attempt queued or running"
             return False
@@ -2438,7 +2781,26 @@ class Controller:
             return False
         record.pop("review_hold", None)
         record.pop("evidence_wait", None)
+        locked = getattr(self, "enforce_acceptance_locks", False)
+        if locked and (not re.fullmatch(r"[0-9a-f]{64}", report.get("contract_digest", ""))
+                       or report["contract_digest"] != context.get("contract_digest")
+                       or (spec.get("existing_pr") and report["contract_digest"] != spec.get("contract_digest"))):
+            self.hold_review(record, head, "HOLD: review does not attest to an approved acceptance lock")
+            return False
         if report["verdict"] == "fail":
+            if locked and any(f.get("kind") == "regression" for f in report["findings"]):
+                self.hold_review(record, head, "New regression evidence requires owner disposition; no automatic correction")
+                return False
+            if locked:
+                if any(f.get("kind") == "scope" for f in report["findings"]):
+                    instruction = "Remove or split only the unauthorized scope identified below. Do not repair or add tests for removed features."
+                else:
+                    instruction = "Resolve only the failed locked acceptance criteria below. Do not add requirements, tests outside the approved contract, or unrelated fixes."
+                self.followup(task, record, snapshot, "review:" + head,
+                    "Independent checkpoint returned your existing PR #" + str(number) + ". " + instruction +
+                    " Keep the assignment and approved tests fixed, report actual results, and do not merge.\n\n" + json.dumps(report),
+                    problem=review_problem(report["findings"]))
+                return False
             self.followup(task, record, snapshot, "review:" + head,
                 "Independent Codex checkpoint failed for your existing PR #" + str(number) + ". Resolve ALL findings below "
                 "with regression tests on the SAME branch. Preserve PRD scope. Do not merge or weaken gates. "
@@ -2456,6 +2818,9 @@ class Controller:
             record.pop("stalled")
             self.event(task, "Infrastructure hold cleared on " + head)
         if failures:
+            if locked:
+                self.hold_review(record, head, "CI failed: integration lead must attribute failure to a locked criterion or concrete regression; no automatic correction")
+                return False
             code = [f for f in failures if f["name"] not in infra]
             aside = ("" if not infra else " These checks also failed because CI could not reach a server; they are not "
                      "yours to fix and will rerun: " + ", ".join(sorted(infra)) + ".")
@@ -2505,7 +2870,7 @@ class Controller:
                     self.halt(task, record, "GitHub did not enforce task-required product checks")
                     return False
         current_checks = self.remote.checks(head)
-        if (not required <= current_checks.keys() or any(c["status"] != "completed" or c.get("conclusion") != "success"
+        if (not required <= current_checks.keys() or any(not check_satisfied(c)
                 for c in current_checks.values()) or current_checks["Codex checkpoint"]["id"] != codex["id"]):
             record["waiting"] = "Checks changed during final refresh; await current results"
             return False
@@ -2519,7 +2884,7 @@ class Controller:
         if fresh["head"]["sha"] != head or current_main != main:
             return False
         try:
-            validate_review(report, context, fresh, main, task)
+            validate_review(report, context, fresh, main, review_task)
         except ReviewSuperseded as error:
             self.wait_for_review(record, fresh, str(error))
             return False
@@ -2690,12 +3055,46 @@ class Controller:
                     or (f.get("previous_filename") and not f["previous_filename"].startswith("docs/build/reports/")) for f in files)):
                 raise ValueError("Tested revision is stale: code changed after the tests")
 
+    def approved_assignment(self, spec, record):
+        if not getattr(self, "enforce_acceptance_locks", False):
+            return True
+        try:
+            data = self.remote.gh("contents/docs/build/acceptance-locks.json?ref=main")
+            registry = json.loads(base64.b64decode(data["content"]))
+            task = spec["id"]
+            number = record.get("pr")
+            held_prs = {223, 269, 313, 318, 362, 363, 364, 365, 366}
+            entry = registry["contracts"].get("pr:" + str(number))
+            if number in held_prs and not entry:
+                return False
+            if record.get("submitted") and not number and not record.get("acceptance_authorized"):
+                return False
+            entry = entry or registry["contracts"].get("task:" + task, {})
+            actual = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":"),
+                                               ensure_ascii=False).encode()).hexdigest()
+            expected = entry.get("assignment_digest") if entry else registry["task_digests"].get(task)
+            if registry["version"] != 1 or expected != actual:
+                return False
+            if entry:
+                return (entry.get("repo") == REPO and entry.get("approved_by") == "Patrick Nolan"
+                        and bool(entry.get("approval_ref")) and bool(entry.get("criteria")))
+            return bool(registry.get("task_contracts", {}).get(task, {}).get("criteria"))
+        except (ValueError, KeyError, RuntimeError, TypeError, subprocess.TimeoutExpired):
+            return False
+
     def launch(self, spec, main):
         task = spec["id"]
         if self.occupied >= self.plan["max_implementation_agents"]:
             return
-        self.occupied += 1
         record = self.tasks.setdefault(task, {"agent_id": "bc-" + str(uuid.uuid4()), "starting_sha": main, "repair_count": 0})
+        if not self.approved_assignment(spec, record):
+            record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+            record["launch_unsent"] = True
+            self.save()
+            return
+        if getattr(self, "enforce_acceptance_locks", False):
+            record["acceptance_authorized"] = True
+        self.occupied += 1
         # This attempt may reach a worker even if its answer is lost, so it is no longer known unsent.
         record.pop("launch_unsent", None)
         self.save()
@@ -2708,6 +3107,15 @@ class Controller:
             "Commit/push explicit paths and open a ready PR when your bounded assignment is complete. "
             "Keep original PR body current with tested code revision and results.\n\n" + json.dumps(spec)
             + "\n\n" + CI_OWNERSHIP)
+        if spec.get("existing_pr"):
+            prompt = ("Existing approved Togavsu PR #" + str(spec["existing_pr"]) + " only. Read the trusted build rules "
+                      "and apply the exact frozen numbered contract below. Evaluate the existing implementation first; "
+                      "reuse exact-revision evidence and run only the smallest relevant tests. No new requirements, "
+                      "private source, real client data, deployment, publication, direct push, new PR or control-file changes. "
+                      "Report each locked ID, actual test commands/results and exact final commit SHA in the existing PR body. "
+                      "Add READY FOR INDEPENDENT REVIEW only if all locked criteria are satisfied; otherwise report the blocker. "
+                      "Commit bounded changes on local lane; the controller handles GitHub. Synthetic data only.\n\n"
+                      + json.dumps(spec) + "\n\n" + CI_OWNERSHIP)
         try:
             result = self.effect("launch " + task, lambda: self.remote.cursor("POST", "/agents", {
                 "agentId": record["agent_id"], "name": "Togavsu " + task, "prompt": {"text": prompt},
@@ -2798,6 +3206,10 @@ class Controller:
                 continue
             if record.get("launch_unsent") and not record.get("submitted"):
                 continue  # Its launch found every worker limited and sent nothing; the launch step retries it.
+            if not self.approved_assignment(specs[task], record):
+                record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+                self.occupied += 1  # Do not assume an unapproved prior worker is idle.
+                continue
             try:
                 snapshot = self.remote.agent(record)
                 validate_snapshot(snapshot)
@@ -2820,7 +3232,9 @@ class Controller:
                     self.halt(task, record, "Cursor agent unavailable; verify existing worker before recovery")
                 continue
             except Exception as error:
-                self.occupied += 1  # Includes run-endpoint 404 and every unknown observation outcome.
+                # Includes run-endpoint 404 and every unknown observation outcome; a tag lane whose withdrawn run was
+                # answered as its retry went out may have two Cursor agents working.
+                self.occupied += getattr(error, "slots", 1)
                 if not record.get("submitted"):
                     record["launch_uncertain"] = True
                 record["last_error"] = observation_error(error)
@@ -3328,7 +3742,8 @@ def select_remote(plan, state, dry=False):
     # new lanes by weight across "cursor-tag", "cursor", "claude" and "codex"; the backend's own worker must have a
     # share. Codex lanes run on the LawLab Codex runner on Patrick's ChatGPT sign-in, with the plan's codex_model.
     backend = plan.get("worker_backend", "cursor")
-    lane = {"cursor": "cursor", "claude-actions": "claude", TAG_WORKER: TAG_WORKER}.get(backend)
+    lane = {"cursor": "cursor", "claude-actions": "claude", TAG_WORKER: TAG_WORKER,
+            "free-first": "local"}.get(backend)
     if lane:
         retry = plan.get("worker_limit_retry_minutes", 60)
         if isinstance(retry, bool) or not isinstance(retry, int) or retry < 1:
@@ -3338,7 +3753,7 @@ def select_remote(plan, state, dry=False):
                              models={name: plan.get(setting) for name, setting in OPENCODE_WORKERS.items()},
                              rollover=plan.get("worker_rollover"), limit_retry=dt.timedelta(minutes=retry),
                              worker_retry=plan.get("worker_limit_retry"), lane_limits=plan.get("worker_lane_limits"),
-                             shared_dir=state.resolve().parent)
+                             shared_dir=state.resolve().parent, free_first=backend == "free-first")
     if plan.get("worker_shares") or plan.get("worker_rollover"):
         raise ValueError("worker_shares and worker_rollover need a lane worker_backend (cursor-tag, cursor or claude-actions)")
     if backend != "cursor-cloud":
@@ -3398,6 +3813,7 @@ def main():
             fcntl.flock(shared, fcntl.LOCK_EX)
         remote = select_remote(plan, state, args.dry_run)
         controller = Controller(remote, plan, state, args.dry_run, Mailer())
+        controller.enforce_acceptance_locks = True
         if args.test_alert:
             if args.dry_run:
                 print("WOULD email a test alert to " + to, flush=True)

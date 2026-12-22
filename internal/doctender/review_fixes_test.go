@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -47,10 +46,10 @@ VALUES (?,?,?,?,'person',?,'',?,'','',?,'','','','','','','','',0,'test')`, "pos
 	return string(c)
 }
 
-// leaks reports which of the walled matter's details appear in s.
+// leaks reports which of the second matter's details appear in s.
 func leaks(s string) []string {
 	var out []string
-	for _, w := range []string{"Casey", "Sample", "2026-0002", "Sealed"} {
+	for _, w := range []string{"Casey", "Sample", "2026-0002", "Second matter"} {
 		if strings.Contains(s, w) {
 			out = append(out, w)
 		}
@@ -58,22 +57,22 @@ func leaks(s string) []string {
 	return out
 }
 
-// Codex P1: a matter-matching suggestion names a matter, so it is shown only to a
-// reviewer who may read that matter (an admin always may), and never goes into mail,
-// summaries or spend for anyone walled out of it.
-func TestMatterSuggestionRespectsWalls(t *testing.T) {
+// Codex P1, as revised for open matter access: a matter-matching suggestion is shown to
+// every reviewer, with what matched it, and its stored detail and the daily notice,
+// which can go to any address, name no matter. A grouping call's spend row is in every
+// reviewer's report.
+func TestMatterSuggestionShownToEveryReviewer(t *testing.T) {
 	e := newEnv(t)
-	// The walled matter (2026-0002, client Casey Sample): attorney and staff are on the
-	// wall; admin and outsider are not.
+	// The suggested matter is 2026-0002, client Casey Sample.
 	loose := e.noMatterFile(e.attorney, "loose.txt", "", []byte("LETTER TO THE COURT\nSigned by Casey Sample on 2026-10-01.\n"))
 	onOpen := e.upload(e.attorney, e.open, "hearing.txt", "text/plain", []byte("NOTICE OF HEARING\nCasey Sample will appear on 2026-12-01.\n"))
 	e.drain()
 
 	lex, oex := e.openExceptions(loose.ID), e.openExceptions(onOpen.ID)
-	if len(lex) != 1 || lex[0].Kind != "unmatched_matter" || lex[0].BestAnswer["matter_id"] != string(e.walled) {
+	if len(lex) != 1 || lex[0].Kind != "unmatched_matter" || lex[0].BestAnswer["matter_id"] != string(e.second) {
 		t.Fatalf("loose: %+v", lex)
 	}
-	if len(oex) != 1 || oex[0].Kind != "unmatched_matter" || oex[0].BestAnswer["matter_id"] != string(e.walled) {
+	if len(oex) != 1 || oex[0].Kind != "unmatched_matter" || oex[0].BestAnswer["matter_id"] != string(e.second) {
 		t.Fatalf("on open: %+v", oex)
 	}
 	// What is stored and shown as detail names no matter.
@@ -83,83 +82,33 @@ func TestMatterSuggestionRespectsWalls(t *testing.T) {
 		}
 	}
 
-	// The attorney on the wall sees the suggestion and why.
-	got, err := e.svc.Exception(e.ctx, e.attorney, lex[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.BestAnswer["matter_id"] != string(e.walled) || !strings.Contains(fmt.Sprint(got.BestAnswer["match_reason"]), "Casey Sample") {
-		t.Fatalf("attorney on the wall: %+v", got.BestAnswer)
-	}
-	if _, err := e.svc.Exception(e.ctx, e.attorney, oex[0].ID); err != nil {
-		t.Fatalf("attorney on the wall lost the on-matter item: %v", err)
-	}
-
-	// No wall keeps out a signed-in admin: the admin, off the wall, sees the suggestion
-	// and the on-matter item.
-	if got, err := e.svc.Exception(e.ctx, e.admin, lex[0].ID); err != nil || got.BestAnswer["matter_id"] != string(e.walled) {
-		t.Fatalf("admin off the wall: %v %+v", err, got.BestAnswer)
-	}
-	if _, err := e.svc.Exception(e.ctx, e.admin, oex[0].ID); err != nil {
-		t.Fatalf("admin off the wall lost the on-matter item: %v", err)
-	}
-
-	// A walled-out reviewer (an attorney) never learns the walled matter.
-	for _, p := range []domain.Principal{e.outsider} {
+	// Every reviewer sees the suggestion, why, and the on-matter item.
+	for _, p := range []domain.Principal{e.admin, e.attorney, e.attorney2} {
+		got, err := e.svc.Exception(e.ctx, p, lex[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.BestAnswer["matter_id"] != string(e.second) || !strings.Contains(fmt.Sprint(got.BestAnswer["match_reason"]), "Casey Sample") {
+			t.Fatalf("reviewer %v: %+v", p.Roles, got.BestAnswer)
+		}
+		if _, err := e.svc.Exception(e.ctx, p, oex[0].ID); err != nil {
+			t.Fatalf("reviewer %v lost the on-matter item: %v", p.Roles, err)
+		}
 		items, _, err := e.svc.Exceptions(e.ctx, p, ExceptionQuery{Status: "open"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, _ := json.Marshal(items)
-		if l := leaks(string(raw)); l != nil || strings.Contains(string(raw), string(e.walled)) {
-			t.Fatalf("walled-out list leaks %v: %s", l, raw)
-		}
-		var sawLoose bool
+		seen := map[domain.ID]bool{}
 		for _, x := range items {
-			if x.ID == oex[0].ID {
-				t.Fatal("a walled-out reviewer sees the item that is only about the walled matter")
-			}
-			if x.ID == lex[0].ID {
-				sawLoose = true
-				if _, ok := x.BestAnswer["matter_id"]; ok {
-					t.Fatalf("matter_id not redacted: %+v", x.BestAnswer)
-				}
-			}
+			seen[x.ID] = true
 		}
-		if !sawLoose {
-			t.Fatal("the loose file's item is hidden; only the suggestion should be")
+		if !seen[lex[0].ID] || !seen[oex[0].ID] {
+			t.Fatalf("reviewer %v queue misses an item: %+v", p.Roles, items)
 		}
-		if _, err := e.svc.Exception(e.ctx, p, oex[0].ID); !isCode(err, domain.CodeNotFound) {
-			t.Fatalf("walled-out read of the on-matter item: %v", err)
-		}
-		one, err := e.svc.Exception(e.ctx, p, lex[0].ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ = json.Marshal(one)
-		if l := leaks(string(raw)); l != nil || strings.Contains(string(raw), string(e.walled)) {
-			t.Fatalf("walled-out item leaks %v: %s", l, raw)
-		}
-		st, err := e.svc.Status(e.ctx, p, onOpen.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(st.Flags) != 0 {
-			t.Fatalf("walled-out flags %+v", st.Flags)
-		}
-		// Accept has nothing to accept for them, and does not reach the walled matter.
-		if _, err := e.svc.ResolveException(e.ctx, p, lex[0].ID, Resolve{Action: "accept"}); !isCode(err, domain.CodeValidation) {
-			t.Fatalf("walled-out accept: %v", err)
-		}
-	}
-	// The HTML item page renders the same redacted item.
-	row := (&Handler{Svc: e.svc}).row(httptest.NewRequest("GET", "/doc-tender/review", nil), e.outsider, mustException(t, e, e.outsider, lex[0].ID))
-	if l := leaks(row.BestJSON); l != nil || strings.Contains(row.BestJSON, string(e.walled)) {
-		t.Fatalf("item page leaks %v: %s", l, row.BestJSON)
 	}
 
-	// The daily notice goes to the admins; the copy for anyone else carries nothing
-	// about the walled matter.
+	// The daily notice, which can go to any address, carries nothing about the
+	// suggested matter.
 	if err := e.svc.FlushExceptionMail(e.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -175,36 +124,24 @@ func TestMatterSuggestionRespectsWalls(t *testing.T) {
 		t.Fatalf("notice leaks %v:\n%s", l, notice)
 	}
 
-	// A grouping call on the walled matter (a matter, no file) is not in a walled-out
-	// reviewer's spend report.
-	if err := e.svc.logCall(e.ctx, TaskGrouping, Response{Provider: "openai", Model: "gpt-test-strong", PromptTokens: 10}, Route{}, "", e.walled); err != nil {
+	// A grouping call on the second matter (a matter, no file) is in every reviewer's
+	// spend report.
+	if err := e.svc.logCall(e.ctx, TaskGrouping, Response{Provider: "openai", Model: "gpt-test-strong", PromptTokens: 10}, Route{}, "", e.second); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		p    domain.Principal
-		want bool
-	}{{e.admin, true}, {e.outsider, false}, {e.attorney, true}} {
-		rows, err := e.svc.Spend(e.ctx, c.p, SpendQuery{})
+	for _, p := range []domain.Principal{e.admin, e.attorney2, e.attorney} {
+		rows, err := e.svc.Spend(e.ctx, p, SpendQuery{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var saw bool
 		for _, r := range rows {
-			saw = saw || r.MatterID == string(e.walled)
+			saw = saw || r.MatterID == string(e.second)
 		}
-		if saw != c.want {
-			t.Fatalf("spend for %v shows the walled grouping row: %v", c.p.Roles, saw)
+		if !saw {
+			t.Fatalf("spend for %v misses the grouping row", p.Roles)
 		}
 	}
-}
-
-func mustException(t *testing.T, e *env, p domain.Principal, x domain.ID) Exception {
-	t.Helper()
-	got, err := e.svc.Exception(e.ctx, p, x)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return got
 }
 
 // Codex P1: Accept on an unmatched_matter item sets the suggested matter and lets the

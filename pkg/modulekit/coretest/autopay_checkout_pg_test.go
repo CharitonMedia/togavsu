@@ -255,33 +255,33 @@ func TestAutopayModuleCheckoutPendingGrant(t *testing.T) {
 	}
 }
 
-// TestAutopayModuleCheckoutReplayWall: an Idempotency-Key replay checks the caller again
-// before the module's page opens. A client walled out of the matter after the first
+// TestAutopayModuleCheckoutReplayLostAccess: an Idempotency-Key replay checks the caller
+// again before the module's page opens. A client who lost the matter after the first
 // submission gets the same answer a new submission for that matter gets, and the module
 // is not asked for a page.
-func TestAutopayModuleCheckoutReplayWall(t *testing.T) {
+func TestAutopayModuleCheckoutReplayLostAccess(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	body := autopayCheckoutBody(t, c)
-	first := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", "synthetic-wall-key")
+	first := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", "synthetic-lost-access-key")
 	if first.Code != http.StatusCreated || first.JSON["authorization_url"] == nil {
 		t.Fatalf("first submission: %d %s", first.Code, first.Body)
 	}
 	calls := len(scheduleCalls(pp, "start_autopay_payment"))
 
-	c.Wall(c.Open, c.Attorney)
+	loseClientAccess(t, c)
 	fresh := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body)
 	if fresh.Code != http.StatusNotFound {
-		t.Fatalf("a new submission for the walled matter: %d %s", fresh.Code, fresh.Body)
+		t.Fatalf("a new submission for the lost matter: %d %s", fresh.Code, fresh.Body)
 	}
-	replay := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", "synthetic-wall-key")
+	replay := c.Client.Do("POST", "/api/v1/payments/processor-initializations", body, "Idempotency-Key", "synthetic-lost-access-key")
 	if replay.Code != fresh.Code || replay.JSON["code"] != fresh.JSON["code"] || replay.JSON["authorization_url"] != nil {
-		t.Fatalf("replay after the wall: %d %s, want %d %s", replay.Code, replay.Body, fresh.Code, fresh.Body)
+		t.Fatalf("replay after losing access: %d %s, want %d %s", replay.Code, replay.Body, fresh.Code, fresh.Body)
 	}
 	if n := len(scheduleCalls(pp, "start_autopay_payment")); n != calls {
-		t.Fatalf("start_autopay_payment calls after the walled replay: %d, want %d", n, calls)
+		t.Fatalf("start_autopay_payment calls after the refused replay: %d, want %d", n, calls)
 	}
 	if !pp.LastSession(first.JSON["id"].(string)).Open {
-		t.Fatal("the walled replay ended the first page")
+		t.Fatal("the refused replay ended the first page")
 	}
 }
 
@@ -295,7 +295,7 @@ func checkoutPayment(c *coretest.Core, pp *coretest.PlanProcessor, start coretes
 
 // checkoutSetAside checks a checkout payment set aside after its client lost access: the
 // money recorded once as a completed trust deposit, no autopay, the initialization marked,
-// one set-aside line in the payment error log and one email and notice to the attorney on the wall.
+// one set-aside line in the payment error log and one email and notice to the responsible attorney.
 func checkoutSetAside(t *testing.T, c *coretest.Core, start coretest.Resp, charge string, mails int) {
 	t.Helper()
 	if n := c.Count(`SELECT count(*) FROM core.payments WHERE id = $1 AND reference_number = $2 AND status = 'completed' AND destination = 'trust'`, start.JSON["payment_id"], charge); n != 1 {
@@ -328,37 +328,37 @@ func checkoutSetAside(t *testing.T, c *coretest.Core, start coretest.Resp, charg
 	}
 }
 
-// TestAutopayModuleCheckoutWalledBeforePayment: a client walled out of the matter after
+// TestAutopayModuleCheckoutLostAccessBeforePayment: a client who lost the matter after
 // the module's page opened can't have a new payment recorded through the grant: a pending
 // one is refused and nothing is written. The module's completed charge is money already
 // collected, so it is kept once as a trust deposit but set aside: no autopay, the
-// initialization is marked, and staff on the wall are told by email and notice.
-func TestAutopayModuleCheckoutWalledBeforePayment(t *testing.T) {
+// initialization is marked, and the responsible attorney is told by email and notice.
+func TestAutopayModuleCheckoutLostAccessBeforePayment(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	start := c.Client.Must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c))
 	c.DeliverMail()
 	mails := len(c.Mail.To(c.Attorney.Email))
 
-	c.Wall(c.Open, c.Attorney)
-	if r := checkoutPayment(c, pp, start, "pending", "synthetic-walled-charge"); r.Code != http.StatusForbidden {
-		t.Fatalf("pending payment after the wall: %d %s", r.Code, r.Body)
+	loseClientAccess(t, c)
+	if r := checkoutPayment(c, pp, start, "pending", "synthetic-lost-access-charge"); r.Code != http.StatusForbidden {
+		t.Fatalf("pending payment after losing access: %d %s", r.Code, r.Body)
 	}
 	if n := c.Count(`SELECT count(*) FROM core.payments WHERE id = $1`, start.JSON["payment_id"]); n != 0 {
-		t.Fatalf("a payment was recorded for a walled client: %d", n)
+		t.Fatalf("a payment was recorded for a client who lost access: %d", n)
 	}
-	if r := pp.Pay(start, "synthetic-walled-charge"); r.Code != http.StatusCreated {
-		t.Fatalf("completed module payment after the wall: %d %s", r.Code, r.Body)
+	if r := pp.Pay(start, "synthetic-lost-access-charge"); r.Code != http.StatusCreated {
+		t.Fatalf("completed module payment after losing access: %d %s", r.Code, r.Body)
 	}
-	if r := checkoutPayment(c, pp, start, "completed", "synthetic-walled-charge"); r.Code != http.StatusCreated {
+	if r := checkoutPayment(c, pp, start, "completed", "synthetic-lost-access-charge"); r.Code != http.StatusCreated {
 		t.Fatalf("repeat of the completed payment: %d %s", r.Code, r.Body)
 	}
-	checkoutSetAside(t, c, start, "synthetic-walled-charge", mails)
+	checkoutSetAside(t, c, start, "synthetic-lost-access-charge", mails)
 }
 
-// TestAutopayModuleCheckoutWalledBeforeCompletion: a pending payment recorded while the
-// client could still pay, completed by the module after the client was walled out, is kept
+// TestAutopayModuleCheckoutLostAccessBeforeCompletion: a pending payment recorded while the
+// client could still pay, completed by the module after the client lost access, is kept
 // as the trust deposit and set aside in the same way, with no autopay.
-func TestAutopayModuleCheckoutWalledBeforeCompletion(t *testing.T) {
+func TestAutopayModuleCheckoutLostAccessBeforeCompletion(t *testing.T) {
 	c, pp := planModuleFixture(t)
 	start := c.Client.Must(http.StatusCreated, "POST", "/api/v1/payments/processor-initializations", autopayCheckoutBody(t, c))
 	if r := checkoutPayment(c, pp, start, "pending", "synthetic-ach-charge"); r.Code != http.StatusCreated {
@@ -367,14 +367,14 @@ func TestAutopayModuleCheckoutWalledBeforeCompletion(t *testing.T) {
 	c.DeliverMail()
 	mails := len(c.Mail.To(c.Attorney.Email))
 
-	c.Wall(c.Open, c.Attorney)
+	loseClientAccess(t, c)
 	grant := pp.Grant(start.JSON["payment_id"].(string))
 	done := func() coretest.Resp {
 		return c.ModuleClient("synthetic-plans").Do(http.MethodPost, "/api/v1/payments/"+start.JSON["payment_id"].(string)+"/status", map[string]any{"status": "completed"},
 			modules.TaskAuthorizationHeader, grant)
 	}
 	if r := done(); r.Code != http.StatusOK {
-		t.Fatalf("completing the pending payment after the wall: %d %s", r.Code, r.Body)
+		t.Fatalf("completing the pending payment after losing access: %d %s", r.Code, r.Body)
 	}
 	if r := done(); r.Code != http.StatusOK {
 		t.Fatalf("repeat completion: %d %s", r.Code, r.Body)
@@ -625,4 +625,19 @@ func TestAutopayModuleCheckoutRecoversInterruptedAnswer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// loseClientAccess takes the client user's party on the open matter off the client role,
+// so the client can no longer reach the matter.
+func loseClientAccess(t *testing.T, c *coretest.Core) {
+	t.Helper()
+	parties := c.Admin.Must(http.StatusOK, "GET", "/api/v1/matter-parties?matter_id="+c.Open, nil).JSON["data"].([]any)
+	for _, raw := range parties {
+		party := raw.(map[string]any)
+		if party["contact_id"] == c.ClientContact && party["role"] == "client" {
+			c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/matter-parties/"+party["id"].(string), map[string]any{"role": "witness"})
+			return
+		}
+	}
+	t.Fatal("no client party for the client user on the open matter")
 }

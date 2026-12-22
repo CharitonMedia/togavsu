@@ -66,17 +66,16 @@ func TestUIVisualQC(t *testing.T) {
 		t.Skip("TOGAVSU_UI_QC_OUT and TOGAVSU_UI_QC_NODE_MODULES are not set")
 	}
 	e := newEnv(t)
-	// Synthetic seed: open and walled matters, a phone, invoices, a trust flag,
+	// Synthetic seed: three matters, a phone, invoices, a trust flag,
 	// deadlines, events, time, a timer, help content and saved layouts.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.short_name", map[string]any{"value": "Synthetic Firm"})
 	harlow, number, harlowClient := e.matter("Estate of Harlow", nil)
 	e.admin.must(http.StatusCreated, "POST", "/api/v1/contact-phones", map[string]any{"contact_id": harlowClient, "label": "mobile", "phone": "+13125550187", "e164": "+13125550187", "primary": true})
 	moreno, _, morenoClient := e.matter("Guardianship of Moreno", nil)
-	walled, _, _ := e.matter("Walled Estate of Quist", nil)
-	e.wall(walled, e.atty.id, e.admin.id)
+	quist, _, _ := e.matter("Estate of Quist", nil)
 	invoice, _ := e.invoice(harlow)
 	today := firmToday()
-	for _, d := range []struct{ m, title string }{{harlow, "File inventory"}, {moreno, "Annual guardianship report"}, {walled, "Quist accounting"}} {
+	for _, d := range []struct{ m, title string }{{harlow, "File inventory"}, {moreno, "Annual guardianship report"}, {quist, "Quist accounting"}} {
 		e.atty.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"matter_id": d.m, "title": d.title, "due_on": time.Now().AddDate(0, 0, 4).Format("2006-01-02"), "responsible_user_id": e.staff.id})
 	}
 	start := time.Now().Truncate(time.Hour).Add(time.Hour).UTC()
@@ -97,8 +96,8 @@ func TestUIVisualQC(t *testing.T) {
 	e.staff.must(http.StatusOK, "PUT", "/api/v1/me/sidebar", map[string]any{"collapsed": false, "subgroups": []map[string]any{{"id": "money.trust", "collapsed": true}}})
 	e.createUser("Cora Client", "cora@client.example", "", domain.RoleClient)
 	cl := e.signIn("Cora Client", "cora@client.example")
-	// Account screens: a phone and picture on the attorney, a walled matter the admin can
-	// manage, and one issued token on each list.
+	// Account screens: a phone and picture on the attorney, and one issued token on each
+	// list.
 	e.atty.form("/me/profile", url.Values{"phone": {"+1 (314) 555-0142"}})
 	if r := upload(t, e.atty, pngBytes(t), true); r.code != http.StatusSeeOther {
 		t.Fatalf("seed picture: %d", r.code)
@@ -149,7 +148,7 @@ func TestUIVisualQC(t *testing.T) {
 	add(qcPage{Name: "07-profile", Role: "attorney", Path: "/me/profile", Full: true})
 	add(qcPage{Name: "01-home", Role: "staff", Path: "/", Full: true})
 	add(qcPage{Name: "02-search-phone", Role: "staff", Path: "/", Action: "search", Query: "5550187"})
-	add(qcPage{Name: "03-search-walled", Role: "staff", Path: "/search?q=Quist&scope=all"})
+	add(qcPage{Name: "03-search-all", Role: "staff", Path: "/search?q=Quist&scope=all"})
 	add(qcPage{Name: "04-timers", Role: "staff", Path: "/", Action: "timers"})
 	add(qcPage{Name: "05-timers-page", Role: "staff", Path: "/timers"})
 	add(qcPage{Name: "06-help", Role: "staff", Path: "/help"})

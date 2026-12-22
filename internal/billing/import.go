@@ -85,7 +85,7 @@ func ImportScopes(item InvoiceImport) []string {
 
 // authorizeImport checks the item privileges bulkInvoice names, each on the item's matter: a
 // draft is createInvoiceDrafts, sent, viewed and paid are sendInvoice, void is voidInvoice, a
-// write-off is writeOffInvoice, and an amount paid is createPayment. A wall is not_found.
+// write-off is writeOffInvoice, and an amount paid is createPayment.
 func (s *Service) authorizeImport(ctx context.Context, p domain.Principal, in InvoiceImport) error {
 	if err := s.allow(ctx, p, domain.ResInvoice, domain.ActionWrite, in.MatterID); err != nil {
 		return err
@@ -202,7 +202,7 @@ func (s *Service) bulkInvoices(ctx context.Context, p domain.Principal, items []
 }
 
 // importRow applies authorization before external-ref handling, so skips cannot leak
-// a walled or forbidden invoice. Only refs present before this run may be skipped.
+// a forbidden invoice. Only refs present before this run may be skipped.
 func (s *Service) importRow(t *txn, in InvoiceImport, i int, numbers map[string]bool, sources map[domain.ID]bool, existingRefs, seenRefs map[string]bool) (Invoice, bool, error) {
 	if in.MatterID.IsZero() {
 		return Invoice{}, false, domain.Invalid(fmt.Sprintf("items/%d/matter_id", i), "is required")
@@ -274,8 +274,8 @@ func isExternalRefUnique(err error) bool {
 
 // batchRejected is how one item's validation or reconciliation failure reaches the
 // caller: batch_rejected (422), the contract's code for an item that rejected the
-// all-or-nothing batch. Not found, forbidden and unauthenticated keep their codes, so a
-// wall still answers not_found; request-shape errors are checked before the batch and
+// all-or-nothing batch. Not found, forbidden and unauthenticated keep their codes;
+// request-shape errors are checked before the batch and
 // stay validation.
 func batchRejected(err error) error { return domain.BatchRejected(err) }
 

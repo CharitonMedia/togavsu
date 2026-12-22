@@ -403,7 +403,7 @@ func folderView(f Folder) FolderView {
 	return FolderView{ID: f.ID, CreatedAt: domain.FormatUTC(f.CreatedAt), CreatedBy: f.CreatedBy, UpdatedAt: domain.FormatUTC(f.UpdatedAt), MatterID: f.MatterID, Name: f.Name, SortOrder: f.SortOrder}
 }
 
-// Folders lists the folders of a matter the caller may read (walls, role and client
+// Folders lists the folders of a matter the caller may read (role and client
 // scope, matterReadable). The first time someone who can write files on the matter
 // opens it, its default folders are created: the matter's practice area defaults when
 // the directory knows them, else files.default_folders. A reader who cannot write

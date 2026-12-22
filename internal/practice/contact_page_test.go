@@ -578,36 +578,33 @@ func TestFixtureSSNDetection(t *testing.T) {
 	}
 }
 
-func TestContactPageKeepsWallsAndIdentifierRights(t *testing.T) {
+func TestContactPageOpensEveryMatterAndKeepsIdentifierRights(t *testing.T) {
 	f := newContactFixture(t)
 	ctx := context.Background()
-	hidden, err := f.svc.CreateContact(ctx, f.attorney, ContactInput{Kind: KindPerson, GivenName: "Hidden", FamilyName: "Heir"})
+	heir, err := f.svc.CreateContact(ctx, f.attorney, ContactInput{Kind: KindPerson, GivenName: "Quist", FamilyName: "Heir"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	walled := makeMatter(t, f.svc, f.attorney, f.area, "Walled estate of Quist", "")
-	if _, err := f.svc.AddParty(ctx, f.attorney, walled.ID, PartyInput{ContactID: hidden.ID, Role: "client", Primary: true}); err != nil {
+	quist := makeMatter(t, f.svc, f.attorney, f.area, "Estate of Quist", "")
+	if _, err := f.svc.AddParty(ctx, f.attorney, quist.ID, PartyInput{ContactID: heir.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.SetWall(ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
+	// Staff reach a contact on a matter the attorney opened, and that matter, like any user.
+	path := "/practice/contacts/" + string(heir.ID)
+	for _, p := range []domain.Principal{f.staff, f.attorney, f.admin} {
+		if page := getHTML(t, f.svc, p, path); !strings.Contains(page, "Estate of Quist") {
+			t.Fatalf("%v lost the matter on the contact page", p.Roles)
+		}
 	}
-	path := "/practice/contacts/" + string(hidden.ID)
-	if code := getCode(t, f.svc, f.staff, path); code != http.StatusNotFound {
-		t.Fatalf("staff opened a walled contact: %d", code)
+	if code, _, _ := postPage(t, f.svc, f.staff, path+"/emails", url.Values{"email": {"quist.heir@example.com"}}); code != http.StatusSeeOther {
+		t.Fatalf("staff could not add an email: %d", code)
 	}
-	if code, _, _ := postPage(t, f.svc, f.staff, path+"/emails", url.Values{"email": {"x@example.com"}}); code != http.StatusNotFound {
-		t.Fatalf("staff wrote to a walled contact: %d", code)
+	if form := getHTML(t, f.svc, f.staff, "/practice/contacts/new"); !strings.Contains(form, "Estate of Quist") {
+		t.Fatal("matter picker left out a matter staff may use")
 	}
-	if page := getHTML(t, f.svc, f.attorney, path); !strings.Contains(page, "Walled estate of Quist") {
-		t.Fatal("attorney on the wall lost the matter")
-	}
-	if form := getHTML(t, f.svc, f.staff, "/practice/contacts/new"); strings.Contains(form, "Walled estate of Quist") {
-		t.Fatal("matter picker offers a walled matter")
-	}
-	code, location, _ := postPage(t, f.svc, f.staff, "/practice/contacts", url.Values{"given_name": {"Sly"}, "family_name": {"Fox"}, "matter": {"Walled estate of Quist"}, "role": {"client"}})
-	if code != http.StatusUnprocessableEntity || location != "" {
-		t.Fatalf("staff attached to a walled matter: %d %s", code, location)
+	code, location, _ := postPage(t, f.svc, f.staff, "/practice/contacts", url.Values{"given_name": {"Sly"}, "family_name": {"Fox"}, "matter": {"Estate of Quist"}, "role": {"client"}})
+	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
+		t.Fatalf("staff could not attach a contact to the matter: %d %s", code, location)
 	}
 
 	open, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Open", FamilyName: "Book"})

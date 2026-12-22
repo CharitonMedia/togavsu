@@ -1,7 +1,6 @@
 package files
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -21,107 +20,86 @@ func ids(rows []FileView) map[domain.ID]bool {
 	return out
 }
 
-// TestPGWalledFileHiddenOutsideTheWall is AC-039's wall clause: a file on a walled
-// matter can't be listed, previewed, downloaded or searched from outside the wall, in
-// the service and over the API, and its Markdown copy follows the same wall (AC-050).
-func TestPGWalledFileHiddenOutsideTheWall(t *testing.T) {
+// TestPGEveryFirmUserReachesEveryMatter: matter access is open to the firm. Every staff,
+// attorney and admin user lists, reads, searches, downloads and files onto every
+// matter, in the service and over the API, and the Markdown copy follows the same
+// rule (AC-050).
+func TestPGEveryFirmUserReachesEveryMatter(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	secret := e.create(e.attorney, NewFile{Name: "settlement-terms.pdf", MatterID: e.walled}, "walled bytes")
-	md := "# Settlement\nThe quokka clause stays confidential.\n"
-	if _, err := e.svc.AddRendition(ctx, e.attorney, secret.ID, *secret.CurrentVersionID, "markdown", strings.NewReader(md), int64(len(md))); err != nil {
+	terms := e.create(e.attorney, NewFile{Name: "settlement-terms.pdf", MatterID: e.second}, "settlement bytes")
+	md := "# Settlement\nThe quokka clause.\n"
+	if _, err := e.svc.AddRendition(ctx, e.attorney, terms.ID, *terms.CurrentVersionID, "markdown", strings.NewReader(md), int64(len(md))); err != nil {
 		t.Fatal(err)
 	}
-	open := e.create(e.staff, NewFile{Name: "intake-notes.txt", MatterID: e.open}, "open bytes")
-
-	// Inside the wall (attorney and the staff member named on it) everything works.
-	for _, who := range []domain.Principal{e.attorney, e.staff} {
-		if _, err := e.svc.Get(ctx, who, secret.ID); err != nil {
-			t.Fatalf("inside wall get: %v", err)
+	for _, who := range []domain.Principal{e.admin, e.attorney, e.staff, e.staff2} {
+		if _, err := e.svc.Get(ctx, who, terms.ID); err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		listed, _, err := e.svc.List(ctx, who, ListQuery{MatterID: e.second})
+		if err != nil || !ids(listed)[terms.ID] {
+			t.Fatalf("matter list = %v %v", listed, err)
 		}
 		found, err := e.svc.Search(ctx, who, "quokka", 10)
-		if err != nil || !ids(found)[secret.ID] {
-			t.Fatalf("inside wall search = %v %v", found, err)
+		if err != nil || !ids(found)[terms.ID] {
+			t.Fatalf("search = %v %v", found, err)
+		}
+		if _, _, err := e.svc.MarkdownCopy(ctx, who, terms.ID); err != nil {
+			t.Fatalf("markdown: %v", err)
+		}
+		d, err := e.svc.OpenVersion(ctx, who, terms.ID, *terms.CurrentVersionID, true)
+		if err != nil {
+			t.Fatalf("download: %v", err)
+		}
+		d.Close()
+		if _, err := e.svc.Folders(ctx, who, e.second); err != nil {
+			t.Fatalf("folders: %v", err)
+		}
+		if _, err := e.svc.CreateUpload(ctx, who, UploadRequest{FileName: "x.txt", MatterID: e.second, SizeBytes: 1}); err != nil {
+			t.Fatalf("upload: %v", err)
 		}
 	}
 
-	out := e.outsider
-	if _, err := e.svc.Get(ctx, out, secret.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider get = %v", err)
-	}
-	if _, _, err := e.svc.List(ctx, out, ListQuery{MatterID: e.walled}); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider matter list = %v", err)
-	}
-	all, _, err := e.svc.List(ctx, out, ListQuery{})
-	if err != nil || ids(all)[secret.ID] || !ids(all)[open.ID] {
-		t.Fatalf("outsider unfiltered list = %v %v", all, err)
-	}
-	for _, q := range []string{"quokka", "settlement"} {
-		found, err := e.svc.Search(ctx, out, q, 10)
-		if err != nil || len(found) != 0 {
-			t.Fatalf("outsider search %q = %v %v", q, found, err)
-		}
-	}
-	if _, err := e.svc.OpenVersion(ctx, out, secret.ID, *secret.CurrentVersionID, true); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider download = %v", err)
-	}
-	if _, err := e.svc.Versions(ctx, out, secret.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider versions = %v", err)
-	}
-	if _, err := e.svc.Renditions(ctx, out, secret.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider renditions = %v", err)
-	}
-	if _, _, err := e.svc.MarkdownCopy(ctx, out, secret.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider markdown = %v", err)
-	}
-	if _, err := e.svc.History(ctx, out, secret.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider history = %v", err)
-	}
-	if err := e.svc.Archive(ctx, out, ArchiveRequest{FileIDs: []domain.ID{open.ID, secret.ID}, ConfirmQuarantine: true}, io.Discard); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider archive = %v", err)
-	}
-	if _, err := e.svc.Rename(ctx, out, secret.ID, "x"); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider rename = %v", err)
-	}
-	if _, err := e.svc.CreateUpload(ctx, out, UploadRequest{FileName: "x.txt", MatterID: e.walled, SizeBytes: 1}); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider upload into walled matter = %v", err)
-	}
-	if _, err := e.svc.Folders(ctx, out, e.walled); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider folders = %v", err)
-	}
-
-	// The same answers over HTTP: list, search, preview (inline), download, rendition.
-	srv := e.server(func(r *http.Request) (domain.Principal, error) { return out, nil })
+	srv := e.server(func(r *http.Request) (domain.Principal, error) { return e.staff2, nil })
 	for _, path := range []string{
-		"/api/v1/files/" + string(secret.ID),
-		"/api/v1/files/" + string(secret.ID) + "/versions/" + string(*secret.CurrentVersionID) + "/download?disposition=inline",
-		"/api/v1/files/" + string(secret.ID) + "/versions/" + string(*secret.CurrentVersionID) + "/download?confirm=true",
-		"/api/v1/files/" + string(secret.ID) + "/renditions",
-		"/api/v1/files?matter_id=" + string(e.walled),
+		"/api/v1/files/" + string(terms.ID),
+		"/api/v1/files/" + string(terms.ID) + "/versions/" + string(*terms.CurrentVersionID) + "/download?disposition=inline",
+		"/api/v1/files/" + string(terms.ID) + "/renditions",
+		"/api/v1/files?matter_id=" + string(e.second),
 	} {
 		resp, err := http.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, _ := io.ReadAll(resp.Body)
+		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound || bytes.Contains(body, []byte("walled bytes")) {
-			t.Fatalf("GET %s = %d %s", path, resp.StatusCode, body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s = %d", path, resp.StatusCode)
 		}
 	}
-	for _, path := range []string{"/api/v1/files?q=quokka", "/api/v1/files"} {
-		resp, err := http.Get(srv.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var page struct {
-			Data []FileView `json:"data"`
-		}
-		_ = json.NewDecoder(resp.Body).Decode(&page)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || ids(page.Data)[secret.ID] {
-			t.Fatalf("GET %s = %d %v", path, resp.StatusCode, page.Data)
-		}
+	missing, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	absent, err := http.Get(srv.URL + "/api/v1/files?matter_id=" + string(missing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	absent.Body.Close()
+	if absent.StatusCode != http.StatusNotFound {
+		t.Fatalf("list files for missing matter: %d", absent.StatusCode)
+	}
+	resp, err := http.Get(srv.URL + "/api/v1/files?q=quokka")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Data []FileView `json:"data"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&page)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !ids(page.Data)[terms.ID] {
+		t.Fatalf("search over HTTP = %d %v", resp.StatusCode, page.Data)
 	}
 }
 
@@ -132,7 +110,7 @@ func TestPGRolesAttorneyOnlyAccountantAndClient(t *testing.T) {
 	receipt := e.create(e.staff, NewFile{Name: "receipt.pdf", MatterID: e.open, FinancialClass: "receipt"}, "receipt")
 	plain := e.create(e.staff, NewFile{Name: "notes.txt", MatterID: e.open}, "notes")
 	shared := e.create(e.staff, NewFile{Name: "engagement.pdf", MatterID: e.open, SharedWithClient: true}, "shared")
-	walledShared := e.create(e.attorney, NewFile{Name: "w.pdf", MatterID: e.walled, SharedWithClient: true}, "w")
+	otherMatterShared := e.create(e.attorney, NewFile{Name: "w.pdf", MatterID: e.second, SharedWithClient: true}, "w")
 	ownContact := e.create(e.staff, NewFile{Name: "id-card.jpg", ContactID: e.clientContact, SharedWithClient: true}, "id")
 	otherContact := e.create(e.staff, NewFile{Name: "other.jpg", ContactID: e.otherContact, SharedWithClient: true}, "other")
 
@@ -161,6 +139,16 @@ func TestPGRolesAttorneyOnlyAccountantAndClient(t *testing.T) {
 	if err != nil || len(acct) != 1 || acct[0].ID != receipt.ID {
 		t.Fatalf("accountant list = %v %v", acct, err)
 	}
+	otherReceipt := e.create(e.staff, NewFile{Name: "other-receipt.pdf", MatterID: e.second, FinancialClass: "receipt"}, "receipt")
+	mixed := e.client
+	mixed.Roles = []domain.Role{domain.RoleClient, domain.RoleAccountant}
+	listed, _, err := e.svc.List(ctx, mixed, ListQuery{MatterID: e.second})
+	if err != nil || len(listed) != 1 || listed[0].ID != otherReceipt.ID {
+		t.Fatalf("mixed-role accountant list = %v %v", listed, err)
+	}
+	if _, _, err := e.svc.List(ctx, e.client, ListQuery{MatterID: e.second}); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("client list on unrelated matter = %v", err)
+	}
 	if _, err := e.svc.Get(ctx, e.accountant, plain.ID); !isCode(err, domain.CodeNotFound) {
 		t.Fatalf("accountant general file = %v", err)
 	}
@@ -170,7 +158,7 @@ func TestPGRolesAttorneyOnlyAccountantAndClient(t *testing.T) {
 
 	cl, _, err := e.svc.List(ctx, e.client, ListQuery{})
 	got := ids(cl)
-	if err != nil || !got[shared.ID] || !got[ownContact.ID] || got[plain.ID] || got[otherContact.ID] || got[walledShared.ID] || got[ao.ID] {
+	if err != nil || !got[shared.ID] || !got[ownContact.ID] || got[plain.ID] || got[otherContact.ID] || got[otherMatterShared.ID] || got[ao.ID] {
 		t.Fatalf("client list = %v %v", cl, err)
 	}
 	if _, err := e.svc.Trash(ctx, e.client, shared.ID); !isCode(err, domain.CodeForbidden) {

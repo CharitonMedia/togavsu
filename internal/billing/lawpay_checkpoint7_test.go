@@ -152,7 +152,7 @@ func TestCheckpoint7IntakeRecheckFailureReportsChargedOutcome(t *testing.T) {
 	f.svc.d.Practice = &checkpoint7ContactRead{Practice: f.svc.d.Practice, fail: true}
 	roles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
 	f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
-		return []domain.User{{Meta: domain.Meta{ID: f.admin.UserID}, Roles: roles, Email: "admin@example.test"}}, nil
+		return []domain.User{{Active: true, Meta: domain.Meta{ID: f.admin.UserID}, Roles: roles, Email: "admin@example.test"}}, nil
 	}
 	_, err = f.svc.RecordIntakePayment(f.ctx, p, contact, "intake-recheck", "standard_consultation", tx)
 	var charged *PaymentError

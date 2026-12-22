@@ -319,12 +319,6 @@ CORE_EXTENSION_EXCLUSIONS = {
         "webhook deliveries",
         'append-only delivery log. PRD 7: "the core delivers events by signed webhook with retries."',
     ),
-    "MatterWall": (
-        "matter_walls",
-        'access control on the matter. PRD 5: "matter_walls: matter and the users allowed in." getMatterWall publishes the '
-        "matter's member list with no row id, and the same schema is the putMatterWall body. A module keys its rows to "
-        "the matter, which walls already protect.",
-    ),
     "TrustBalanceRow": (
         "trust balances",
         'computed, not stored. PRD 5: "Balances: per client per matter, per client, and per trust account, computed from '
@@ -473,16 +467,16 @@ CORE_EXTENSION_EXCLUSIONS = {
 CORE_RECORDS_WITHOUT_READS = ("edit_locks", "doc_tender_units")
 
 CORE_PAGE_TARGETS = {
-    "time_entries": {"operation": "listTimeEntry", "scopes": ["time:read"], "roles": ["admin", "attorney", "staff", "accountant"], "matter_wall": True},
-    "matters": {"operation": "listMatter", "scopes": ["matters:read"], "roles": ["admin", "attorney", "staff", "client"], "matter_wall": True},
-    "deadlines": {"operation": "listDeadline", "scopes": ["deadlines:read"], "roles": ["admin", "attorney", "staff"], "matter_wall": True},
-    "calendar": {"operation": "listCalendarEvent", "scopes": ["calendar:read"], "roles": ["admin", "attorney", "staff"], "matter_wall": True},
-    "trust_alerts": {"operation": "listTrustFlag", "scopes": ["trust:read"], "roles": ["admin", "attorney", "staff", "accountant"], "matter_wall": True},
-    "replenishment_requests": {"operation": "listTrustReplenishment", "scopes": ["trust:read"], "roles": ["admin", "attorney", "staff", "accountant", "client"], "matter_wall": True},
-    "ar_aging": {"operation": "reportArAging", "scopes": ["reports:read"], "roles": ["admin", "attorney", "staff", "accountant"], "matter_wall": True},
-    "activity": {"operation": "listEvents", "scopes": ["events:read"], "roles": ["admin", "attorney", "staff"], "matter_wall": True},
-    "conflict_checks": {"operation": "listConflictChecks", "scopes": ["conflicts:read"], "roles": ["admin", "attorney", "staff"], "matter_wall": True},
-    "module_alerts": {"operation": "listModules", "scopes": ["modules:read"], "roles": ["admin"], "matter_wall": False},
+    "time_entries": {"operation": "listTimeEntry", "scopes": ["time:read"], "roles": ["admin", "attorney", "staff", "accountant"]},
+    "matters": {"operation": "listMatter", "scopes": ["matters:read"], "roles": ["admin", "attorney", "staff", "client"]},
+    "deadlines": {"operation": "listDeadline", "scopes": ["deadlines:read"], "roles": ["admin", "attorney", "staff"]},
+    "calendar": {"operation": "listCalendarEvent", "scopes": ["calendar:read"], "roles": ["admin", "attorney", "staff"]},
+    "trust_alerts": {"operation": "listTrustFlag", "scopes": ["trust:read"], "roles": ["admin", "attorney", "staff", "accountant"]},
+    "replenishment_requests": {"operation": "listTrustReplenishment", "scopes": ["trust:read"], "roles": ["admin", "attorney", "staff", "accountant", "client"]},
+    "ar_aging": {"operation": "reportArAging", "scopes": ["reports:read"], "roles": ["admin", "attorney", "staff", "accountant"]},
+    "activity": {"operation": "listEvents", "scopes": ["events:read"], "roles": ["admin", "attorney", "staff"]},
+    "conflict_checks": {"operation": "listConflictChecks", "scopes": ["conflicts:read"], "roles": ["admin", "attorney", "staff"]},
+    "module_alerts": {"operation": "listModules", "scopes": ["modules:read"], "roles": ["admin"]},
 }
 
 BACKGROUND_FILE_SEQUENCE = [
@@ -953,7 +947,6 @@ _GATE_QUALIFIERS = frozenset(
         "access_cases",
         "access_inherits",
         "accountant",
-        "admin_bypasses_wall",
         "admin_sees_others",
         "attorney_only",
         "attorney_only_files",
@@ -976,11 +969,9 @@ _GATE_QUALIFIERS = frozenset(
         "issuance",
         "item_privileges",
         "matter_id",
-        "matter_wall",
         "module_delegation",
         "module_principal",
         "noninteractive_workflow",
-        "off_wall",
         "owner",
         "owner_binding",
         "partial_core_write",
@@ -1204,7 +1195,7 @@ _SCOPE_READ_ALIAS = {
 }
 
 WEBHOOK_DELIVERY = {
-    "order": ["installed", "subscription", "scope", "matter_wall", "attorney_only", "owner", "serialize"],
+    "order": ["installed", "subscription", "scope", "attorney_only", "owner", "serialize"],
     "unauthorized_envelope": None,
     "grants_admin": False,
     "firmwide_bypass": False,
@@ -1253,10 +1244,8 @@ def _response_schema_names(operation: dict) -> set[str]:
     return found
 
 def publish_inherited_history(spec: dict) -> None:
-    """Firm logs, exports, and delivery history use the underlying record. No wall keeps out a signed-in admin."""
+    """Firm logs, exports, and delivery history use the underlying record."""
     rule = {
-        "matter_wall": True,
-        "admin_bypasses_wall": True,
         "unreadable_row": "omitted",
         "attorney_only_values": "redacted",
         "record_restrictions": [
@@ -1273,7 +1262,6 @@ def publish_inherited_history(spec: dict) -> None:
             {"record_type": "conflict_review", "fields": ["reason"], "effect": "redact_field"},
         ],
         "scopes_from": "underlying_record",
-        "membership": "per_matter_id",
     }
     for method, _path, operation in iter_operations(spec):
         if method != "get":
@@ -1281,8 +1269,6 @@ def publish_inherited_history(spec: dict) -> None:
         if not (_response_schema_names(operation) & HISTORY_RESPONSE_SCHEMAS):
             continue
         access = operation["x-togavsu-access"]
-        access["matter_wall"] = True
-        access["admin_bypasses_wall"] = True
         access["inherited_record_access"] = dict(rule)
 
 REQUIRED_BACKGROUND_EVENTS = {
@@ -1298,7 +1284,7 @@ REQUIRED_BACKGROUND_EVENTS = {
 # wildcard (email: matter.*, contact.*; quickbooks: invoice.*). Each takes its record's
 # read scope. Any other unmapped core event is not delivered to modules.
 SUBSCRIBED_EVENT_SCOPES = {
-    **{f"matter.{name}": ["matters:read"] for name in ("marker_removed", "marker_set", "party_added", "party_updated", "wall_set")},
+    **{f"matter.{name}": ["matters:read"] for name in ("marker_removed", "marker_set", "party_added", "party_updated")},
     **{
         f"contact.{name}": ["contacts:read"]
         for name in (
@@ -1354,7 +1340,6 @@ def publish_event_scopes(spec: dict) -> None:
     spec["x-togavsu-background-events"] = {
         event: {
             "scopes": list(scopes),
-            "matter_wall": True,
             "attorney_only": "redacted",
             "recipient": "subscribed_module",
             "unknown_event": "fail_closed",
@@ -1441,7 +1426,7 @@ _PATH_EVENT_FAMILY = {
 _EVENT_OWNERS: dict[str, dict] = {}
 
 def _owner_binding(access: dict) -> dict | None:
-    """Read constraint for a record another user must not receive. None when scope and wall are enough."""
+    """Read constraint for a record another user must not receive. None when scope and role are enough."""
     if access.get("recipient") == "self" and access.get("admin_sees_others") is False:
         return {"binding": "recipient", "admin_bypass": False}
     if access.get("feed_owner") == "self_or_admin" or access.get("owner") == "self_or_admin":
@@ -1524,16 +1509,13 @@ def operation_names_matter(spec: dict, path: str, operation: dict) -> bool:
     return False
 
 def publish_matter_effect_order(spec: dict) -> None:
-    """A write that names a matter authorizes that wall before any external effect."""
+    """A write that names a matter authorizes the caller on that matter before any external effect."""
     for method, path, operation in iter_operations(spec):
         if method == "get" or operation.get("x-togavsu-writes") is False:
             continue
         if not operation_names_matter(spec, path, operation):
             continue
         access = operation["x-togavsu-access"]
-        if not access.get("matter_wall"):
-            raise RuntimeError(f"{operation['operationId']} names a matter without a wall check")
-        access["admin_bypasses_wall"] = True
         access.setdefault("effect_order", "authorize_before_external_effect")
 
 def publish_trust_flags(spec: dict) -> None:

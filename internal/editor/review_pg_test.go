@@ -233,19 +233,17 @@ func unzipPart(t *testing.T, b []byte, name string) []byte {
 	return nil
 }
 
-// Nobody learns who is editing a file they may not edit: behind a wall, without
-// attorney-only access, or as a client or accountant, every lock-reading entry point
-// (Document above all) answers not found or forbidden, never edit_lock_held with the
-// holder's name and times. Codex checkpoint P1 on 87f7709.
+// Nobody learns who is editing a file they may not edit: without attorney-only access,
+// or as a client or accountant, every lock-reading entry point (Document above all)
+// answers not found or forbidden, never edit_lock_held with the holder's name and times. Codex checkpoint P1 on 87f7709.
 func TestPGLockHolderIsHiddenFromThoseWhoCannotEdit(t *testing.T) {
 	e := newEnv(t)
-	walled := e.create(e.attorney, "Walled.docx", e.walled, e.doc(), false)
 	secret := e.create(e.attorney, "Attorney only.docx", e.matter, e.doc(), true)
 	open := e.create(e.staff, "Open.docx", e.matter, e.doc(), false)
 	for _, l := range []struct {
 		who  domain.Principal
 		file domain.ID
-	}{{e.attorney, walled.ID}, {e.attorney, secret.ID}, {e.staff, open.ID}} {
+	}{{e.attorney, secret.ID}, {e.staff, open.ID}} {
 		if _, err := e.svc.AcquireLock(e.ctx, l.who, l.file); err != nil {
 			t.Fatal(err)
 		}
@@ -256,9 +254,7 @@ func TestPGLockHolderIsHiddenFromThoseWhoCannotEdit(t *testing.T) {
 		file domain.ID
 		want string
 	}{
-		{"outsider", e.outsider, walled.ID, domain.CodeNotFound},
-		{"accountant", e.accountant, secret.ID, domain.CodeForbidden},
-		{"module", e.moduleToken(), secret.ID, domain.CodeNotFound},
+		{"staff", e.staff, secret.ID, domain.CodeNotFound},
 		{"client", e.client, open.ID, domain.CodeForbidden},
 		{"accountant", e.accountant, open.ID, domain.CodeForbidden},
 	}

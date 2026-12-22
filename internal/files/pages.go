@@ -112,7 +112,7 @@ func (h *Handler) pageError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // filePageError draws the file page's refusal inside the app shell: a file that does
-// not exist and one the reader may not see get the same not-found message, so a wall
+// not exist and one the reader may not see get the same not-found message, so a refusal
 // does not tell anyone the file is there.
 func (h *Handler) filePageError(w http.ResponseWriter, r *http.Request, err error) {
 	var api *domain.APIError
@@ -145,8 +145,8 @@ func (h *Handler) static(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// matterPage is the matter's Files tab. Every row comes from Service.List, so walls
-// and roles apply exactly as they do to the API.
+// matterPage is the matter's Files tab. Every row comes from Service.List, so roles
+// and client scope apply exactly as they do to the API.
 func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	p, err := h.Principal(r)
 	if err != nil {
@@ -293,7 +293,7 @@ var editableExt = map[string]bool{"docx": true, "doc": true, "odt": true, "rtf":
 // Tender's state with what failed, the Process or Re-run button for admins and
 // attorneys, and Open, Download and Edit, in panels each user arranges
 // (pagelayout.FileLayout). Every read goes through the files service
-// as p, so a wall, a role or attorney-only hides the page exactly as it hides the file.
+// as p, so a role, client scope or attorney-only hides the page exactly as it hides the file.
 func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 	p, err := h.Principal(r)
 	if err != nil {

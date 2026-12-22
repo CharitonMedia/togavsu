@@ -9,64 +9,37 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-func TestEventWallsInService(t *testing.T) {
+func TestEventAccessInService(t *testing.T) {
 	f := newFixture(t)
 	open := f.matter("Open")
-	secret := f.walled("Sealed")
+	other := f.matter("Second")
 	vis := f.event(f.staff, EventInput{Title: "Open meeting", Kind: KindClientMeeting, MatterID: open.ID, StartsAt: at(t, "2026-11-12 09:00"), EndsAt: at(t, "2026-11-12 10:00")})
-	hid := f.event(f.attorney, EventInput{Title: "Sealed hearing", Kind: KindCourtDate, MatterID: secret.ID, StartsAt: at(t, "2026-11-12 11:00"), EndsAt: at(t, "2026-11-12 12:00")})
-	free := f.event(f.staff, EventInput{Title: "Office closed", Kind: KindBlock, AllDay: true, StartsAt: at(t, "2026-11-26 00:00"), EndsAt: at(t, "2026-11-26 00:00")})
+	att := f.event(f.attorney, EventInput{Title: "Hearing", Kind: KindCourtDate, MatterID: other.ID, StartsAt: at(t, "2026-11-12 11:00"), EndsAt: at(t, "2026-11-12 12:00")})
+	f.event(f.staff, EventInput{Title: "Office closed", Kind: KindBlock, AllDay: true, StartsAt: at(t, "2026-11-26 00:00"), EndsAt: at(t, "2026-11-26 00:00")})
 
-	for _, p := range []domain.Principal{f.staff} {
-		rows, err := f.svc.ListEvents(f.ctx, p, EventFilter{})
-		if err != nil {
-			t.Fatal(err)
+	// Every firm user reaches every matter's events.
+	for _, p := range []domain.Principal{f.staff, f.attorney, f.other, f.admin} {
+		if rows, err := f.svc.ListEvents(f.ctx, p, EventFilter{}); err != nil || len(rows) != 3 {
+			t.Fatalf("%v list: %d %v", p.Roles, len(rows), err)
 		}
-		if len(rows) != 2 || rows[0].ID != vis.ID || rows[1].ID != free.ID {
-			t.Fatalf("%v list: %+v", p.Roles, rows)
+		if _, err := f.svc.GetEvent(f.ctx, p, att.ID); err != nil {
+			t.Fatalf("%v get: %v", p.Roles, err)
 		}
-		if _, err := f.svc.GetEvent(f.ctx, p, hid.ID); code(err) != domain.CodeNotFound {
-			t.Fatalf("%v get walled: %v", p.Roles, err)
-		}
-		title := "x"
-		if _, err := f.svc.UpdateEvent(f.ctx, p, hid.ID, EventPatch{Title: &title}); code(err) != domain.CodeNotFound {
-			t.Fatalf("%v update walled: %v", p.Roles, err)
-		}
-		if err := f.svc.DeleteEvent(f.ctx, p, hid.ID); code(err) != domain.CodeNotFound {
-			t.Fatalf("%v delete walled: %v", p.Roles, err)
-		}
-		if _, err := f.svc.ListEvents(f.ctx, p, EventFilter{MatterID: secret.ID}); code(err) != domain.CodeNotFound {
-			t.Fatalf("%v filter by walled matter: %v", p.Roles, err)
-		}
-		// Neither creating on the walled matter nor moving an event onto it works.
-		if _, err := f.svc.CreateEvent(f.ctx, p, EventInput{Title: "sneak", Kind: KindOther, MatterID: secret.ID, StartsAt: at(t, "2026-11-12 09:00"), EndsAt: at(t, "2026-11-12 10:00")}); code(err) == "" {
-			t.Fatalf("%v created on walled matter", p.Roles)
-		}
-		mv := secret.ID
-		if _, err := f.svc.UpdateEvent(f.ctx, p, vis.ID, EventPatch{MatterID: &mv}); code(err) == "" {
-			t.Fatalf("%v moved event behind a wall", p.Roles)
+		if rows, err := f.svc.ListEvents(f.ctx, p, EventFilter{MatterID: other.ID}); err != nil || len(rows) != 1 {
+			t.Fatalf("%v filter by matter: %d %v", p.Roles, len(rows), err)
 		}
 	}
-	rows, _ := f.svc.ListEvents(f.ctx, f.attorney, EventFilter{})
-	if len(rows) != 3 {
-		t.Fatalf("attorney on the wall sees %d", len(rows))
+	// Staff may write events on any matter, including one the attorney made.
+	title := "Hearing moved"
+	if _, err := f.svc.UpdateEvent(f.ctx, f.staff, att.ID, EventPatch{Title: &title}); err != nil {
+		t.Fatalf("staff update: %v", err)
 	}
-	// No wall keeps out a signed-in admin: the admin, off the wall, lists and reads it.
-	if rows, _ := f.svc.ListEvents(f.ctx, f.admin, EventFilter{}); len(rows) != 3 {
-		t.Fatalf("admin off the wall sees %d", len(rows))
+	mv := other.ID
+	if _, err := f.svc.UpdateEvent(f.ctx, f.staff, vis.ID, EventPatch{MatterID: &mv}); err != nil {
+		t.Fatalf("staff move: %v", err)
 	}
-	if _, err := f.svc.GetEvent(f.ctx, f.admin, hid.ID); err != nil {
-		t.Fatalf("admin off the wall get: %v", err)
-	}
-	if _, err := f.svc.ListEvents(f.ctx, f.admin, EventFilter{MatterID: secret.ID}); err != nil {
-		t.Fatalf("admin off the wall filter: %v", err)
-	}
-	// A wall added later hides an existing event at once.
-	if err := f.practice.SetWall(f.ctx, f.admin, open.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.GetEvent(f.ctx, f.staff, vis.ID); code(err) != domain.CodeNotFound {
-		t.Fatalf("new wall not applied: %v", err)
+	if _, err := f.svc.CreateEvent(f.ctx, f.staff, EventInput{Title: "Prep", Kind: KindOther, MatterID: other.ID, StartsAt: at(t, "2026-11-13 09:00"), EndsAt: at(t, "2026-11-13 10:00")}); err != nil {
+		t.Fatalf("staff create: %v", err)
 	}
 	// Accountant and client roles cannot read or write the calendar at all.
 	for _, p := range []domain.Principal{f.accountant, f.client} {
@@ -212,12 +185,15 @@ func TestDeadlineLifecycle(t *testing.T) {
 		{"bad offset", DeadlineInput{MatterID: m.ID, Title: "x", DueOn: "2026-12-01", ResponsibleUserID: f.staff.UserID, Offsets: []int{-1}}},
 		{"no user", DeadlineInput{MatterID: m.ID, Title: "x", DueOn: "2026-12-01"}},
 		{"unknown user", DeadlineInput{MatterID: m.ID, Title: "x", DueOn: "2026-12-01", ResponsibleUserID: tid(999)}},
-		{"unknown matter", DeadlineInput{MatterID: tid(998), Title: "x", DueOn: "2026-12-01", ResponsibleUserID: f.staff.UserID}},
 	}
 	for _, c := range bad {
 		if _, err := f.svc.CreateDeadline(f.ctx, f.staff, c.in); code(err) != domain.CodeValidation {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+	// A matter that isn't there is not_found, the same answer as any missing record.
+	if _, err := f.svc.CreateDeadline(f.ctx, f.staff, DeadlineInput{MatterID: tid(998), Title: "x", DueOn: "2026-12-01", ResponsibleUserID: f.staff.UserID}); code(err) != domain.CodeNotFound {
+		t.Errorf("unknown matter: %v", err)
 	}
 	// Overdue is judged on the firm's date: 03:00 UTC Nov 21 is still Nov 20 in Chicago.
 	f.clock.Set(time.Date(2026, 11, 21, 3, 0, 0, 0, time.UTC))
@@ -245,15 +221,12 @@ func TestDeadlineLifecycle(t *testing.T) {
 func TestReminders(t *testing.T) {
 	f := newFixture(t)
 	m := f.matter("Case")
-	secret := f.walled("Sealed")
 	// Today is Tue 2026-11-10 (Chicago). Due Nov 17 with 7,1: the 7-day reminder is due now.
 	d := f.deadline(f.staff, DeadlineInput{MatterID: m.ID, Title: "Answer", DueOn: "2026-11-17", ResponsibleUserID: f.staff.UserID})
 	// Entered late: due Nov 12, offsets 7 and 1 both passed or not yet; only one reminder goes out.
 	late := f.deadline(f.staff, DeadlineInput{MatterID: m.ID, Title: "Late entry", DueOn: "2026-11-12", ResponsibleUserID: f.attorney.UserID})
 	f.deadline(f.staff, DeadlineInput{MatterID: m.ID, Title: "Already done", DueOn: "2026-11-11", ResponsibleUserID: f.staff.UserID, Status: StatusDone})
 	f.deadline(f.staff, DeadlineInput{MatterID: m.ID, Title: "Far off", DueOn: "2027-01-30", ResponsibleUserID: f.staff.UserID})
-	// Staff is responsible for a deadline on a matter later walled away from them.
-	walledFor := f.deadline(f.attorney, DeadlineInput{MatterID: secret.ID, Title: "Sealed filing", DueOn: "2026-11-11", ResponsibleUserID: f.staff.UserID})
 	ev := f.event(f.staff, EventInput{Title: "Mediation", Kind: KindOther, StartsAt: at(t, "2026-11-11 09:00"), EndsAt: at(t, "2026-11-11 12:00"), Attendees: []domain.ID{f.staff.UserID, f.attorney.UserID}})
 	f.event(f.staff, EventInput{Title: "Next week", Kind: KindOther, StartsAt: at(t, "2026-11-18 09:00"), EndsAt: at(t, "2026-11-18 10:00"), Attendees: []domain.ID{f.staff.UserID}})
 
@@ -262,7 +235,7 @@ func TestReminders(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Answer (7-day) to staff; Late entry (7 passed, 1 not yet) to the attorney; Mediation to
-	// both attendees. Nothing for done, far-off, the walled deadline, or next week's event.
+	// both attendees. Nothing for done, far-off, or next week's event.
 	if run.Sent != 4 || run.Emailed != 4 || f.mail.count() != 4 {
 		t.Fatalf("first run: %+v mails %d", run, f.mail.count())
 	}
@@ -272,7 +245,7 @@ func TestReminders(t *testing.T) {
 		titles = append(titles, n.Title)
 	}
 	got := strings.Join(titles, "|")
-	if !strings.Contains(got, "Deadline: Answer") || !strings.Contains(got, "Event: Mediation") || strings.Contains(got, "Sealed") {
+	if !strings.Contains(got, "Deadline: Answer") || !strings.Contains(got, "Event: Mediation") {
 		t.Fatalf("staff notices: %s", got)
 	}
 	// Idempotent: a second run at the same time sends nothing.
@@ -317,16 +290,7 @@ func TestReminders(t *testing.T) {
 	if newest.Kind != NoticeEvent || newest.Title != "Event: Next week" {
 		t.Fatalf("newest notice %+v", newest)
 	}
-	// A wall added after a notice was sent hides that notice from the dashboard.
-	if err := f.practice.SetWall(f.ctx, f.admin, m.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range mustNotices(t, f, f.staff) {
-		if n.MatterID == m.ID {
-			t.Fatal("notice on a newly walled matter still shown")
-		}
-	}
-	_, _ = ev, walledFor
+	_ = ev
 }
 
 func mustNotices(t *testing.T, f *fixture, p domain.Principal) []Notice {

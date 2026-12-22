@@ -7,6 +7,7 @@ PROTECTED_REVIEW_FILES = {
     b"docs/build/prompts/codex-review.md",
     b"docs/build/prompts/module-review.md",
     b"docs/build/review.schema.json",
+    b"docs/build/acceptance-locks.json",
     b"scripts/build_controller.py",
     b"scripts/check_review.py",
     b"scripts/test_build_controller.py",

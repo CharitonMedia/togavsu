@@ -10,14 +10,14 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// TestPGMarkdownCopyNameWallsAndSearch is AC-050 on the file store: the Markdown copy
+// TestPGMarkdownCopyNameAccessAndSearch is AC-050 on the file store: the Markdown copy
 // has the original's base name with .md and follows a rename, follows the original's
-// walls, and is what Files search matches. Reprocessing adds a Markdown version and
+// access, and is what Files search matches. Reprocessing adds a Markdown version and
 // keeps the old one.
-func TestPGMarkdownCopyNameWallsAndSearch(t *testing.T) {
+func TestPGMarkdownCopyNameAccessAndSearch(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	f := e.create(e.attorney, NewFile{Name: "smith-2026-0042-motion-to-withdraw-2026-10-15.docx", MatterID: e.walled}, "docx bytes")
+	f := e.create(e.attorney, NewFile{Name: "smith-2026-0042-motion-to-withdraw-2026-10-15.docx", MatterID: e.second}, "docx bytes")
 	md1 := "# Motion to withdraw\nCounsel cites the zephyr doctrine.\n"
 	r1, err := e.svc.AddRendition(ctx, e.attorney, f.ID, *f.CurrentVersionID, "markdown", strings.NewReader(md1), int64(len(md1)))
 	if err != nil {
@@ -34,11 +34,15 @@ func TestPGMarkdownCopyNameWallsAndSearch(t *testing.T) {
 	if err != nil || len(hits) != 1 || hits[0].ID != f.ID {
 		t.Fatalf("search = %v %v", hits, err)
 	}
-	// Outside the wall: no hit, no copy.
-	if hits, _ := e.svc.Search(ctx, e.outsider, "zephyr", 10); len(hits) != 0 {
-		t.Fatalf("outsider search = %v", hits)
+	// Every staff user finds it.
+	if hits, err := e.svc.Search(ctx, e.staff2, "zephyr", 10); err != nil || len(hits) != 1 {
+		t.Fatalf("second staff user search = %v %v", hits, err)
 	}
-	srv := e.server(func(*http.Request) (domain.Principal, error) { return e.outsider, nil })
+	// A client who is not a party on the matter: no hit, no copy.
+	if hits, _ := e.svc.Search(ctx, e.client, "zephyr", 10); len(hits) != 0 {
+		t.Fatalf("client search = %v", hits)
+	}
+	srv := e.server(func(*http.Request) (domain.Principal, error) { return e.client, nil })
 	resp, err := http.Get(srv.URL + "/api/v1/files/" + string(f.ID) + "/renditions/" + string(r1.ID))
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +50,7 @@ func TestPGMarkdownCopyNameWallsAndSearch(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound || strings.Contains(string(body), "zephyr") {
-		t.Fatalf("outsider rendition = %d %s", resp.StatusCode, body)
+		t.Fatalf("client rendition = %d %s", resp.StatusCode, body)
 	}
 	// Renaming the file carries the copy's name.
 	if _, err := e.svc.Rename(ctx, e.attorney, f.ID, "smith-2026-0042-withdrawal"); err != nil {
@@ -87,9 +91,9 @@ func TestPGMarkdownCopyNameWallsAndSearch(t *testing.T) {
 	if ver.StorageBackendID != rr.StorageBackendID {
 		t.Fatal("the Markdown copy is on another backend")
 	}
-	// Staff outside the wall cannot add a copy either.
-	if _, err := e.svc.AddRendition(ctx, e.outsider, f.ID, *f.CurrentVersionID, "markdown", strings.NewReader("x"), 1); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider add rendition = %v", err)
+	// The client cannot add a copy either.
+	if _, err := e.svc.AddRendition(ctx, e.client, f.ID, *f.CurrentVersionID, "markdown", strings.NewReader("x"), 1); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("client add rendition = %v", err)
 	}
 }
 

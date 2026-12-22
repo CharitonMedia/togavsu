@@ -8,20 +8,32 @@ tag=$1
 release_tag "$tag" || release_fail "not a release tag: $tag"
 [[ -f $2 ]] || release_fail "module tags file is missing: $2"
 release_require "$GH" "$COSIGN_BIN" "$TOGAVSU_MODULE_BIN" python3 jq tar
-RELEASE_KEY=${RELEASE_KEY:-$HOME/.local/share/togavsu-release/cosign.key}
-MODULE_KEY=${MODULE_KEY:-$HOME/.local/share/togavsu-release/module.seed}
-[[ -s $RELEASE_KEY && -s $MODULE_KEY ]] || release_fail "release and module private key files are required"
-[[ -s $RELEASE_PUBLIC_KEY && -s $MODULE_PUBLIC_KEY ]] || release_fail "release public keys are missing"
 release_work
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 release_data tags "$2" > "$work/tags"
+# Resolve the selected tag independently of release assets. Check its source
+# tree before opening signing keys, including when all images already verify.
+core_repo=$ORG/togavsu
+revision=$(release_gh api "repos/$core_repo/commits/$tag" |
+  jq -ers 'select(length == 1) | .[0].sha | select(type == "string" and test("^[a-f0-9]{40}$"))') ||
+  release_fail "could not resolve the source commit for $core_repo $tag"
+release_gh api "repos/$core_repo/contents/deploy/release?ref=$revision" > "$work/release-tree.json" ||
+  release_fail "could not read the release directory at $revision"
+jq -es 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.name | type == "string")) and all(.[]; .name != "LICENSE-DISTRIBUTION-HOLD"))' \
+  "$work/release-tree.json" >/dev/null || release_fail "distribution hold or invalid release directory at $revision"
+release_download "$core_repo" "$tag" digests.json "$work/core"
+jq -es --arg revision "$revision" 'length == 1 and (.[0] | type == "object" and .revision == $revision)' \
+  "$work/core/digests.json" >/dev/null || release_fail "core digest record does not match $revision"
+RELEASE_KEY=${RELEASE_KEY:-$HOME/.local/share/togavsu-release/cosign.key}
+MODULE_KEY=${MODULE_KEY:-$HOME/.local/share/togavsu-release/module.seed}
+[[ -s $RELEASE_KEY && -s $MODULE_KEY ]] || release_fail "release and module private key files are required"
+[[ -s $RELEASE_PUBLIC_KEY && -s $MODULE_PUBLIC_KEY ]] || release_fail "release public keys are missing"
 "$TOGAVSU_MODULE_BIN" key -key "$MODULE_KEY" > "$work/module.pub"
 cmp -s "$work/module.pub" "$MODULE_PUBLIC_KEY" || release_fail "MODULE_KEY does not match the release module public key"
 
 # Fetch and validate every source and record before any signature or upload.
-release_download "$ORG/togavsu" "$tag" digests.json "$work/core"
 release_data digests "$work/core/digests.json" "$tag" "$REGISTRY" '' > "$work/core/images"
 while read -r id module_tag; do
   dir=$work/$id

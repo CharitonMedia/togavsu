@@ -112,8 +112,8 @@ func TestPGBulkFilePublishesAllOrNothing(t *testing.T) {
 
 	files := e.count(`SELECT COUNT(*) FROM files`)
 	objects := e.count(`SELECT COUNT(*) FROM file_object_locations`)
-	u3 := e.stage(e.outsider, UploadRequest{FileName: "a.txt", MatterID: e.open}, "first")
-	u4 := e.stage(e.outsider, UploadRequest{FileName: "b.txt", MatterID: e.open}, "second")
+	u3 := e.stage(e.staff2, UploadRequest{FileName: "a.txt", MatterID: e.open}, "first")
+	u4 := e.stage(e.staff2, UploadRequest{FileName: "b.txt", MatterID: e.open}, "second")
 	// Counted after staging, which writes file_upload.created.
 	events := e.count(`SELECT COUNT(*) FROM events`)
 	// Objects on the local disk: a rejected batch drops the bytes it already stored.
@@ -150,46 +150,37 @@ func TestPGBulkFilePublishesAllOrNothing(t *testing.T) {
 			}
 		}
 	}
-	if _, err := e.svc.PublishBatch(ctx, e.outsider, []BulkItem{{UploadID: u3}, {UploadID: u3}}); !isCode(err, codeBatchRejected) {
+	if _, err := e.svc.PublishBatch(ctx, e.staff2, []BulkItem{{UploadID: u3}, {UploadID: u3}}); !isCode(err, codeBatchRejected) {
 		t.Fatalf("repeated upload_id = %v", err)
 	}
 	unchanged("a repeated upload_id", u3)
-	// The second item moves its file onto a walled matter the outsider is not on: the
-	// first item, already stored inside the transaction, is rolled back too.
-	walled := e.walled
-	if _, err := e.svc.PublishBatch(ctx, e.outsider, []BulkItem{{UploadID: u3}, {UploadID: u4, MatterID: &walled}}); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("walled item = %v", err)
+	// The second item moves its file onto a matter that does not exist: the first
+	// item, already stored inside the transaction, is rolled back too.
+	nowhere := id(t)
+	if _, err := e.svc.PublishBatch(ctx, e.staff2, []BulkItem{{UploadID: u3}, {UploadID: u4, MatterID: &nowhere}}); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("missing-matter item = %v", err)
 	}
-	unchanged("a walled item", u3, u4)
+	unchanged("a missing-matter item", u3, u4)
 	// Another user's upload is not found; an upload still receiving rejects the batch.
-	if _, err := e.svc.PublishBatch(ctx, e.outsider, []BulkItem{{UploadID: u3}, {UploadID: u1}}); !isCode(err, domain.CodeNotFound) {
+	if _, err := e.svc.PublishBatch(ctx, e.staff2, []BulkItem{{UploadID: u3}, {UploadID: u1}}); !isCode(err, domain.CodeNotFound) {
 		t.Fatalf("another user's upload = %v", err)
 	}
-	open, err := e.svc.CreateUpload(ctx, e.outsider, UploadRequest{FileName: "c.txt", MatterID: e.open, SizeBytes: 5})
+	open, err := e.svc.CreateUpload(ctx, e.staff2, UploadRequest{FileName: "c.txt", MatterID: e.open, SizeBytes: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
 	events = e.count(`SELECT COUNT(*) FROM events`) // the new upload wrote file_upload.created
-	if _, err := e.svc.PublishBatch(ctx, e.outsider, []BulkItem{{UploadID: u3}, {UploadID: open.ID}}); !isCode(err, codeBatchRejected) {
+	if _, err := e.svc.PublishBatch(ctx, e.staff2, []BulkItem{{UploadID: u3}, {UploadID: open.ID}}); !isCode(err, codeBatchRejected) {
 		t.Fatalf("unfinished upload = %v", err)
 	}
 	unchanged("an unfinished upload", u3, u4)
-	// Staff are firm people and may file an attorney-only item in a batch. Fresh
-	// uploads keep u3 and u4 staged for the HTTP checks below.
-	u5 := e.stage(e.outsider, UploadRequest{FileName: "e.txt", MatterID: e.open}, "fifth")
-	u6 := e.stage(e.outsider, UploadRequest{FileName: "f.txt", MatterID: e.open}, "sixth")
-	ao, err := e.svc.PublishBatch(ctx, e.outsider, []BulkItem{{UploadID: u5}, {UploadID: u6, AttorneyOnly: true}})
-	if err != nil || len(ao) != 2 || ao[0].AttorneyOnly || !ao[1].AttorneyOnly {
-		t.Fatalf("staff attorney-only batch = %+v %v", ao, err)
-	}
-	for _, u := range []domain.ID{u3, u4} {
-		if e.uploadStatus(u) != "staged" {
-			t.Fatalf("upload %s is %s", u, e.uploadStatus(u))
-		}
+	// Staff cannot make an attorney-only file; the batch writes nothing.
+	if _, err := e.svc.PublishBatch(ctx, e.staff2, []BulkItem{{UploadID: u3}, {UploadID: u4, AttorneyOnly: true}}); err == nil {
+		t.Fatal("staff published an attorney-only file")
 	}
 
 	// Over HTTP: 201 with data, 422 batch_rejected, and an empty batch is rejected.
-	srv := e.server(func(*http.Request) (domain.Principal, error) { return e.outsider, nil })
+	srv := e.server(func(*http.Request) (domain.Principal, error) { return e.staff2, nil })
 	post := func(body any) (int, map[string]any) {
 		raw, _ := json.Marshal(body)
 		resp, err := http.Post(srv.URL+"/api/v1/files:bulk", "application/json", bytes.NewReader(raw))
@@ -213,9 +204,8 @@ func TestPGBulkFilePublishesAllOrNothing(t *testing.T) {
 }
 
 // TestPGPublicationGrantGovernsBackgroundUploads is issueFilePublicationGrant: only an
-// installed, enabled module's own token gets a grant, for a matter it can reach (a
-// walled or missing one is not found, and an admin viewer does not widen it) or
-// unassigned. With an unassigned grant the module uploads and publishes with no matter
+// installed, enabled module's own token gets a grant, for a matter that exists (a
+// missing one is not found) or unassigned. With an unassigned grant the module uploads and publishes with no matter
 // and reviews only its own file; without one, after expiry, after a newer grant
 // revoked it, or once the module is off, it is refused; a matter grant keeps the
 // upload on its matter.
@@ -225,33 +215,24 @@ func TestPGPublicationGrantGovernsBackgroundUploads(t *testing.T) {
 	mod, other := moduleP("mail-intake"), moduleP("zoom-intake")
 	on := map[string]bool{"mail-intake": true, "zoom-intake": true}
 	e.modules(on)
-	open, walled := e.open, e.walled
+	open := e.open
 
 	if _, err := e.svc.IssueGrant(ctx, e.admin, GrantRequest{Assignment: "unassigned", Source: "email"}, ""); !isCode(err, domain.CodeForbidden) {
 		t.Fatalf("a human session got a grant: %v", err)
-	}
-	if _, err := e.svc.IssueGrant(ctx, mod, GrantRequest{Assignment: "matter", MatterID: &walled, Source: "email"}, ""); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("walled matter grant = %v", err)
-	}
-	viaAdmin := mod
-	viaAdmin.UserID, viaAdmin.Roles = e.admin.UserID, e.admin.Roles
-	if _, err := e.svc.IssueGrant(ctx, viaAdmin, GrantRequest{Assignment: "matter", MatterID: &walled, Source: "email"}, ""); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("an admin viewer widened the grant: %v", err)
 	}
 	missing := id(t)
 	if _, err := e.svc.IssueGrant(ctx, mod, GrantRequest{Assignment: "matter", MatterID: &missing, Source: "email"}, ""); !isCode(err, domain.CodeNotFound) {
 		t.Fatalf("missing matter grant = %v", err)
 	}
 	// Codex PR #55: an unassigned grant's contact is checked under the module, not
-	// only for existence. A contact seen only through a walled matter answers like a
-	// missing one, and an admin viewer does not widen it; a contact on a matter the
+	// only for existence. A missing contact is not found; a contact on a matter the
 	// module reaches is accepted (checked at the end, with a module of its own).
 	party := func(contact, matter domain.ID) {
 		t.Helper()
 		at := domain.UnixMicroUTC(e.clock.t)
 		if err := e.svc.st.exec(ctx, `INSERT INTO contacts (id, created_at, updated_at, created_by, kind, given_name, middle_name, family_name, prefix, suffix, full_name,
 preferred_name, also_known_as, date_of_birth, date_of_death, ssn_ein_ciphertext, entity_type, formation_state, formation_date, archived, source)
-VALUES (?,?,?,?,'person','Walled','','Party','','','Walled Party','','','','','','','','',0,'test')`, contact, at, at, string(domain.SystemUserID)); err != nil {
+VALUES (?,?,?,?,'person','Open','','Party','','','Open Party','','','','','','','','',0,'test')`, contact, at, at, string(domain.SystemUserID)); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.svc.st.exec(ctx, `INSERT INTO matter_parties (id, created_at, updated_at, created_by, matter_id, contact_id, role, is_primary, role_attributes, service_address, notes)
@@ -259,19 +240,11 @@ VALUES (?,?,?,?,?,?,'client',1,'{}','','')`, id(t), at, at, string(domain.System
 			t.Fatal(err)
 		}
 	}
-	walledContact, openContact, noContact := id(t), id(t), id(t)
-	party(walledContact, walled)
+	openContact, noContact := id(t), id(t)
 	party(openContact, open)
 	_, missingErr := e.svc.IssueGrant(ctx, mod, GrantRequest{Assignment: "unassigned", Source: "email", ContactID: &noContact}, "")
 	if !isCode(missingErr, domain.CodeNotFound) {
 		t.Fatalf("missing contact grant = %v", missingErr)
-	}
-	_, walledErr := e.svc.IssueGrant(ctx, mod, GrantRequest{Assignment: "unassigned", Source: "email", ContactID: &walledContact}, "")
-	if !isCode(walledErr, domain.CodeNotFound) || walledErr.Error() != missingErr.Error() {
-		t.Fatalf("walled contact grant = %v, want the missing contact's %v", walledErr, missingErr)
-	}
-	if _, err := e.svc.IssueGrant(ctx, viaAdmin, GrantRequest{Assignment: "unassigned", Source: "email", ContactID: &walledContact}, ""); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("an admin viewer widened the contact: %v", err)
 	}
 	if _, err := e.svc.IssueGrant(ctx, mod, GrantRequest{Assignment: "unassigned", Source: "fax"}, ""); !isCode(err, domain.CodeValidation) {
 		t.Fatalf("unknown source = %v", err)

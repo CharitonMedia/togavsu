@@ -333,77 +333,38 @@ func TestAC004AccountantReadOnly(t *testing.T) {
 func mustErr2[A, B any](_ A, _ B, err error) error { return err }
 func mustErr3[A, B any](_ A, _ B, err error) error { return err }
 
-// Matter walls hide billing everywhere: lists, gets, reports, worklist and drafting. No wall
-// keeps out a signed-in admin.
-func TestWallHidesBilling(t *testing.T) {
+// Every firm user reaches every matter's billing: lists, gets and reports.
+func TestEveryFirmUserReachesBilling(t *testing.T) {
 	f := newFx(t)
 	open, _ := f.matter("Open matter", "hourly", 0, 0)
-	secret, client := f.matter("Walled estate", "flat", 900_00, 0)
+	second, _ := f.matter("Second estate", "flat", 900_00, 0)
 	f.logTime(f.attorney, open.ID, "2026-06-01", 2, nil)
-	hidden := f.logTime(f.attorney, secret.ID, "2026-06-01", 2, nil)
-	invs, err := f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{MatterID: secret.ID})
+	entry := f.logTime(f.attorney, second.ID, "2026-06-01", 2, nil)
+	invs, err := f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{MatterID: second.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ps.SetWall(f.ctx, f.admin, secret.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []domain.Principal{f.staff, f.accountant} {
+	for _, p := range []domain.Principal{f.staff, f.accountant, f.admin, f.attorney} {
+		if _, err := f.svc.TimeEntry(f.ctx, p, entry.ID); err != nil {
+			t.Fatalf("%v time entry: %v", p.Roles, err)
+		}
+		if _, err := f.svc.Invoice(f.ctx, p, invs[0].ID); err != nil {
+			t.Fatalf("%v invoice: %v", p.Roles, err)
+		}
+		if _, err := f.svc.UnbilledReport(f.ctx, p, ReportFilter{MatterID: second.ID}); err != nil {
+			t.Fatalf("%v report: %v", p.Roles, err)
+		}
+		seen := false
 		rows, err := f.svc.TimeEntries(f.ctx, p, TimeFilter{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, r := range rows {
-			if r.MatterID == secret.ID {
-				t.Fatalf("time list leaked to %v", p.Roles)
-			}
+			seen = seen || r.MatterID == second.ID
 		}
-		wantCode(t, mustErr(f.svc.TimeEntry(f.ctx, p, hidden.ID)), domain.CodeNotFound)
-		wantCode(t, mustErr(f.svc.Invoice(f.ctx, p, invs[0].ID)), domain.CodeNotFound)
-		ilist, _ := f.svc.Invoices(f.ctx, p, InvoiceFilter{})
-		if len(ilist) != 0 {
-			t.Fatalf("invoice list leaked to %v", p.Roles)
+		if !seen {
+			t.Fatalf("%v time list lacks the second matter", p.Roles)
 		}
-		wl, _ := f.svc.Worklist(f.ctx, p)
-		for _, r := range wl.Flat {
-			if r.MatterID == secret.ID {
-				t.Fatal("worklist leaked")
-			}
-		}
-		rep, _ := f.svc.UnbilledReport(f.ctx, p, ReportFilter{})
-		for _, r := range rep.Rows {
-			if r["matter_id"] == secret.ID {
-				t.Fatal("report leaked")
-			}
-		}
-		wantCode(t, mustErr(f.svc.UnbilledReport(f.ctx, p, ReportFilter{MatterID: secret.ID})), domain.CodeNotFound)
-	}
-	wantCode(t, mustErr(f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{MatterIDs: []domain.ID{open.ID, secret.ID}})), domain.CodeNotFound)
-	ranged, err := f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{FromDate: "2026-01-01", ToDate: "2026-12-31"})
-	if err != nil || len(ranged) != 1 || ranged[0].MatterID != open.ID {
-		t.Fatalf("range draft: %v %+v", err, ranged)
-	}
-	wantCode(t, mustErr(f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{ContactID: client, MatterID: secret.ID, AmountCents: 1, Destination: DestOperating, Method: "cash"})), domain.CodeNotFound)
-	if _, err := f.svc.Invoice(f.ctx, f.attorney, invs[0].ID); err != nil {
-		t.Fatal("the attorney on the wall lost access")
-	}
-	// The admin, not on the wall, still sees the walled matter's billing.
-	if _, err := f.svc.TimeEntry(f.ctx, f.admin, hidden.ID); err != nil {
-		t.Fatalf("admin off the wall lost the time entry: %v", err)
-	}
-	if _, err := f.svc.Invoice(f.ctx, f.admin, invs[0].ID); err != nil {
-		t.Fatalf("admin off the wall lost the invoice: %v", err)
-	}
-	if _, err := f.svc.UnbilledReport(f.ctx, f.admin, ReportFilter{MatterID: secret.ID}); err != nil {
-		t.Fatalf("admin off the wall lost the report: %v", err)
-	}
-	seen := false
-	rows, _ := f.svc.TimeEntries(f.ctx, f.admin, TimeFilter{})
-	for _, r := range rows {
-		seen = seen || r.MatterID == secret.ID
-	}
-	if !seen {
-		t.Fatal("admin off the wall lost the time list row")
 	}
 }
 

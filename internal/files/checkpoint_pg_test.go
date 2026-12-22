@@ -147,9 +147,6 @@ func TestPGFolderArchiveLeavesOutHiddenFiles(t *testing.T) {
 	if err := e.svc.Archive(ctx, e.client, ArchiveRequest{FileIDs: []domain.ID{letter.ID, memo.ID}}, &bytes.Buffer{}); !isCode(err, domain.CodeNotFound) {
 		t.Fatalf("client naming the memo = %v", err)
 	}
-	if err := e.svc.Archive(ctx, e.outsider, ArchiveRequest{FolderID: mustFolder(t, e, e.walled)}, &bytes.Buffer{}); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider walled folder archive = %v", err)
-	}
 }
 
 func mustFolder(t *testing.T, e *env, matter domain.ID) domain.ID {

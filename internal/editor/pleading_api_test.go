@@ -14,8 +14,8 @@ import (
 )
 
 // pleadingMatters is a Matters with one open matter that has no parties yet and one
-// walled matter no test principal is on.
-type pleadingMatters struct{ open, walled domain.ID }
+// matter that is gone (deleted since a stored answer was made).
+type pleadingMatters struct{ open, gone domain.ID }
 
 func (m pleadingMatters) Matter(_ context.Context, _ domain.Principal, id domain.ID) (MatterInfo, error) {
 	if id == m.open {
@@ -28,7 +28,7 @@ func (m pleadingMatters) Matter(_ context.Context, _ domain.Principal, id domain
 // wordcraft-cli: every case here is refused before either is reached.
 func pleadingAPI(t *testing.T, idem Idem) (*httptest.Server, pleadingMatters) {
 	t.Helper()
-	m := pleadingMatters{open: "01a1c38b-0000-7000-8000-000000000001", walled: "01a1c38b-0000-7000-8000-000000000002"}
+	m := pleadingMatters{open: "01a1c38b-0000-7000-8000-000000000001", gone: "01a1c38b-0000-7000-8000-000000000002"}
 	who := map[string]domain.Principal{
 		"staff":      {UserID: "01a1c38b-0000-7000-8000-00000000000a", Roles: []domain.Role{domain.RoleStaff}},
 		"client":     {UserID: "01a1c38b-0000-7000-8000-00000000000b", Roles: []domain.Role{domain.RoleClient}},
@@ -65,7 +65,6 @@ func TestCreatePleadingRefusals(t *testing.T) {
 		{"signed out", "nobody", m.open, `{"type":"motion","title":"Motion to Continue"}`, 401, `"code":"unauthenticated"`},
 		{"client user", "client", m.open, `{"type":"motion","title":"Motion to Continue"}`, 403, "client users get no editor"},
 		{"accountant", "accountant", m.open, `{"type":"motion","title":"Motion to Continue"}`, 403, "the editor needs the admin, attorney, or staff role"},
-		{"walled matter", "staff", m.walled, `{"type":"motion","title":"Motion to Continue"}`, 404, `"code":"not_found"`},
 		{"missing matter", "staff", "01a1c38b-0000-7000-8000-0000000000ff", `{"type":"motion","title":"Motion to Continue"}`, 404, `"code":"not_found"`},
 		{"unknown type", "staff", m.open, `{"type":"brief","title":"Brief"}`, 400, "type is motion, notice, answer, or petition"},
 		{"empty title", "staff", m.open, `{"type":"motion","title":"  "}`, 400, "title is required"},
@@ -128,18 +127,18 @@ func TestCreatePleadingRunsInTheIdempotencyHook(t *testing.T) {
 	if gotOp != "createPleading/"+string(m.open) || gotKey != "replay" || gotBody != body {
 		t.Fatalf("hook got op %q key %q body %q", gotOp, gotKey, gotBody)
 	}
-	// A stored answer is not replayed once the matter is behind a wall the caller is not on.
+	// A stored answer is not replayed once the caller can no longer reach the matter.
 	gotOp = ""
-	req, _ := http.NewRequest("POST", srv.URL+"/api/v1/matters/"+string(m.walled)+"/pleadings", strings.NewReader(body))
+	req, _ := http.NewRequest("POST", srv.URL+"/api/v1/matters/"+string(m.gone)+"/pleadings", strings.NewReader(body))
 	req.Header.Set("X-Test-User", "staff")
 	req.Header.Set("Idempotency-Key", "replay")
-	walledRes, err := http.DefaultClient.Do(req)
+	goneRes, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	walledRes.Body.Close()
-	if walledRes.StatusCode != 404 || gotOp != "" {
-		t.Fatalf("replay on a walled matter: %d (hook ran for %q)", walledRes.StatusCode, gotOp)
+	goneRes.Body.Close()
+	if goneRes.StatusCode != 404 || gotOp != "" {
+		t.Fatalf("replay on a gone matter: %d (hook ran for %q)", goneRes.StatusCode, gotOp)
 	}
 	// A fresh key runs the service; its refusal comes back as the caller's error.
 	res, b = send("fresh")

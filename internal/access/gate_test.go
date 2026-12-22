@@ -12,12 +12,12 @@ import (
 )
 
 const (
-	openMatter   = domain.ID("matter-open")
-	walledMatter = domain.ID("matter-walled")
-	staffID      = domain.ID("user-staff")
-	adminID      = domain.ID("user-admin")
-	clientID     = domain.ID("user-client")
-	contactID    = domain.ID("contact-client")
+	openMatter  = domain.ID("matter-open")
+	otherMatter = domain.ID("matter-other")
+	staffID     = domain.ID("user-staff")
+	adminID     = domain.ID("user-admin")
+	clientID    = domain.ID("user-client")
+	contactID   = domain.ID("contact-client")
 )
 
 func staff() domain.Principal {
@@ -37,7 +37,6 @@ func client() domain.Principal {
 }
 
 type fake struct {
-	walls   []domain.MatterWall
 	parties []domain.MatterParty
 	users   map[domain.ID]domain.User
 }
@@ -48,35 +47,9 @@ func (f *fake) seed() {
 		adminID:  {Meta: domain.Meta{ID: adminID}, Active: true},
 		clientID: {Meta: domain.Meta{ID: clientID}, ContactID: contactID, Active: true},
 	}
-	f.walls = []domain.MatterWall{{Meta: domain.Meta{ID: "wall-1"}, MatterID: walledMatter, UserID: adminID}}
 	f.parties = []domain.MatterParty{{
 		Meta: domain.Meta{ID: "party-1"}, MatterID: openMatter, ContactID: contactID, Role: "client",
 	}}
-}
-
-func (f *fake) Insert(_ context.Context, row domain.MatterWall) error {
-	f.walls = append(f.walls, row)
-	return nil
-}
-func (f *fake) Delete(_ context.Context, id domain.ID) error {
-	var next []domain.MatterWall
-	for _, row := range f.walls {
-		if row.ID != id {
-			next = append(next, row)
-		}
-	}
-	f.walls = next
-	return nil
-}
-func (f *fake) List(_ context.Context, filter repository.Filter) (repository.Page[domain.MatterWall], error) {
-	var items []domain.MatterWall
-	for _, row := range f.walls {
-		if filter.MatterID != "" && row.MatterID != filter.MatterID {
-			continue
-		}
-		items = append(items, row)
-	}
-	return repository.Page[domain.MatterWall]{Items: items}, nil
 }
 
 func (f *fake) InsertParty(_ context.Context, row domain.MatterParty) error {
@@ -116,17 +89,9 @@ func (f *fake) ListUsers(context.Context, repository.Filter) (repository.Page[do
 	return repository.Page[domain.User]{}, errors.New("not used")
 }
 
-type wallsFake struct{ *fake }
 type partyFake struct{ *fake }
 type userFake struct{ *fake }
 
-func (w wallsFake) Insert(ctx context.Context, row domain.MatterWall) error {
-	return w.fake.Insert(ctx, row)
-}
-func (w wallsFake) Delete(ctx context.Context, id domain.ID) error { return w.fake.Delete(ctx, id) }
-func (w wallsFake) List(ctx context.Context, filter repository.Filter) (repository.Page[domain.MatterWall], error) {
-	return w.fake.List(ctx, filter)
-}
 func (p partyFake) Insert(ctx context.Context, row domain.MatterParty) error {
 	return p.fake.InsertParty(ctx, row)
 }
@@ -156,45 +121,42 @@ func newGate(t *testing.T) (Gate, *fake) {
 	t.Helper()
 	f := &fake{}
 	f.seed()
-	g := New(Reader{Walls: wallsFake{f}, Parties: partyFake{f}, Users: userFake{f}})
+	matters := matterFake{rows: map[domain.ID]domain.Matter{
+		openMatter:  {Meta: domain.Meta{ID: openMatter}, Status: "open"},
+		otherMatter: {Meta: domain.Meta{ID: otherMatter}, Status: "open"},
+	}}
+	g := New(Reader{Parties: partyFake{f}, Users: userFake{f}, Matters: matters})
 	return g, f
 }
 
-func TestStaffCannotSeeWalledMatterOnAnySurface(t *testing.T) {
+func TestEveryFirmUserSeesEveryMatter(t *testing.T) {
 	ctx := context.Background()
 	g, _ := newGate(t)
 	matters := []domain.Matter{
 		{Meta: domain.Meta{ID: openMatter}, Name: "Open"},
-		{Meta: domain.Meta{ID: walledMatter}, Name: "Walled"},
+		{Meta: domain.Meta{ID: otherMatter}, Name: "Other"},
 	}
-	visible, err := g.FilterMatters(ctx, staff(), matters)
+	attorney := domain.Principal{UserID: "user-attorney", Roles: []domain.Role{domain.RoleAttorney}, Source: domain.SourceUI}
+	for _, who := range []domain.Principal{staff(), admin(), attorney} {
+		visible, err := g.FilterMatters(ctx, who, matters)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(visible) != 2 {
+			t.Fatalf("%v list: %+v", who.Roles, visible)
+		}
+		for _, id := range []domain.ID{openMatter, otherMatter} {
+			if err := g.VisibleMatter(ctx, who, id); err != nil {
+				t.Fatalf("%v %s: %v", who.Roles, id, err)
+			}
+		}
+	}
+	visible, err := g.FilterMatters(ctx, client(), matters)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(visible) != 1 || visible[0].ID != openMatter {
-		t.Fatalf("list: %+v", visible)
-	}
-	for _, surface := range []string{"list", "search", "widget", "report", "api"} {
-		err := g.VisibleMatter(ctx, staff(), walledMatter)
-		if !IsNotFound(err) {
-			t.Fatalf("%s: %v", surface, err)
-		}
-	}
-	if err := g.VisibleMatter(ctx, admin(), walledMatter); err != nil {
-		t.Fatal(err)
-	}
-	// Patrick, Dec 11 2026: "An admin can't admin if they are walled out." An admin
-	// who is not on the wall still sees the matter.
-	off := admin()
-	off.UserID = "user-other-admin"
-	if err := g.VisibleMatter(ctx, off, walledMatter); err != nil {
-		t.Fatal(err)
-	}
-	// A module's service principal has no user, so it stays outside every wall even
-	// when it carries the admin role.
-	svc := domain.Principal{Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceService, ModuleID: "books"}
-	if err := g.VisibleMatter(ctx, svc, walledMatter); !IsNotFound(err) {
-		t.Fatalf("service principal: %v", err)
+	if len(visible) != 0 {
+		t.Fatalf("client list without share: %+v", visible)
 	}
 }
 
@@ -291,7 +253,7 @@ func TestAttorneyOnlyRedactionAndHistory(t *testing.T) {
 	if err != nil || full[0].New.Value != "opposing party" || full[0].New.Redacted {
 		t.Fatal(full, err)
 	}
-	if _, err := g.History(ctx, staff(), walledMatter, rows); !IsNotFound(err) {
+	if _, err := g.History(ctx, staff(), otherMatter, rows); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -311,7 +273,7 @@ func TestClientSeesOnlySharedMatter(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := shared
-	other.MatterID = walledMatter
+	other.MatterID = otherMatter
 	if err := g.Allow(ctx, client(), other); !IsNotFound(err) {
 		t.Fatal(err)
 	}

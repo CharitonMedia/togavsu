@@ -5,9 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -332,72 +330,6 @@ func TestPGTRC11ReminderStopsWhenSigned(t *testing.T) {
 	}
 	if n, err := e.svc.RemindReconciliations(e.ctx, jan); err != nil || n != 1 {
 		t.Fatalf("reopened month: %d %v", n, err)
-	}
-}
-
-// TRC-10 (sign-off and the report): for an account holding a walled matter's money,
-// someone outside the wall gets not_found on sign-off, reopen, the sign-off and the
-// report, whatever their role, and nothing is stored. Someone on every wall reads it.
-func TestPGTRC10SignoffWalls(t *testing.T) {
-	e := newEnv(t)
-	f := e.withReports()
-	walledClient := e.contact("Avery Sample")
-	m2 := e.newMatter("2026-0002", "Sample v. Placeholder", "hourly", 0, walledClient)
-	e.wall(m2.ID, e.attorney.UserID, e.admin.UserID)
-	walled := e.in(TypeDeposit, 731300)
-	walled.MatterID, walled.ClientID, walled.EffectiveOn = m2.ID, walledClient, "2026-11-03"
-	e.post(e.attorney, walled)
-	signed := e.reconcile(e.attorney, "2026-11-30", 731300)
-	if _, err := e.sign(e.attorney, signed.ID, "Synthetic: the statement isn't imported."); err != nil {
-		t.Fatal(err)
-	}
-	open := e.reconcile(e.attorney, "2026-10-31", 0)
-	srv := e.server(t)
-	other, staff := e.as(t, srv, "other"), e.as(t, srv, "staff")
-	counts := func() string {
-		return fmt.Sprint(e.count("trust_reconciliation_signoffs"), e.count("trust_reconciliations"), e.count("trust_idempotency"), f.count())
-	}
-	before := counts()
-	base := "/api/v1/trust/reconciliations/"
-	hidden := []string{"731300", "7313.00", "Avery Sample", "Sample v. Placeholder"}
-	for _, c := range []caller{other, staff} {
-		for _, call := range []struct {
-			method, path string
-			body         any
-		}{
-			{"POST", base + string(open.ID) + "/signoff", SignoffInput{Explanation: "x"}},
-			{"GET", base + string(signed.ID) + "/signoff", nil},
-			{"POST", base + string(signed.ID) + "/reopen", ReopenInput{Reason: "x"}},
-			{"GET", base + string(signed.ID) + "/report", nil},
-			{"GET", base + string(signed.ID) + "/report?format=csv&section=client_balances", nil},
-			{"GET", "/trust/reconciliations/" + string(signed.ID), nil},
-			{"GET", "/trust/reconciliations/" + string(signed.ID) + "/report", nil},
-		} {
-			code, body, _ := c.do(call.method, call.path, call.body, "Idempotency-Key", "walled-"+c.as)
-			if code != http.StatusNotFound {
-				t.Fatalf("%s %s %s: %d %s", c.as, call.method, call.path, code, body)
-			}
-			for _, h := range hidden {
-				if strings.Contains(string(body), h) {
-					t.Fatalf("%s %s leaks %q", c.as, call.path, h)
-				}
-			}
-		}
-		code, _, h := c.do("POST", "/trust/bank/"+string(e.account)+"/signoff", url.Values{"end": {"2026-11-30"}, "statement_balance": {"7313.00"}, "explanation": {"x"}})
-		if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "error=") {
-			t.Fatalf("%s worksheet sign-off %d %v", c.as, code, h)
-		}
-	}
-	if after := counts(); after != before {
-		t.Fatalf("a refused call stored something: %s then %s", before, after)
-	}
-	// On every wall: the whole report.
-	csv, _, err := e.svc.ReportCSV(e.ctx, e.admin, signed.ID, SectionClients)
-	if err != nil || !strings.Contains(string(csv), "Avery Sample") || !strings.Contains(string(csv), "7313.00") {
-		t.Fatalf("admin report %v %s", err, csv)
-	}
-	if _, _, err := e.svc.SignoffReport(e.ctx, e.admin, signed.ID); err != nil {
-		t.Fatal(err)
 	}
 }
 

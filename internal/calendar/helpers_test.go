@@ -62,8 +62,8 @@ func (m *mail) to(addr string) []string {
 
 func (m *mail) count() int { m.mu.Lock(); defer m.mu.Unlock(); return len(m.sent) }
 
-// fixture is a calendar service on the real practice service, so walls and matter
-// access come from practice exactly as in the running core.
+// fixture is a calendar service on the real practice service, so matter access
+// comes from practice exactly as in the running core.
 type fixture struct {
 	t        *testing.T
 	ctx      context.Context
@@ -149,16 +149,6 @@ func (f *fixture) matter(name string) domain.Matter {
 	f.t.Helper()
 	m, err := f.practice.CreateMatter(f.ctx, f.admin, practice.MatterInput{Name: name, PracticeAreaID: f.area, BillingType: practice.BillingHourly})
 	if err != nil {
-		f.t.Fatal(err)
-	}
-	return m
-}
-
-// walled creates a matter walled to the attorney only. Staff and the admin are not on it.
-func (f *fixture) walled(name string) domain.Matter {
-	f.t.Helper()
-	m := f.matter(name)
-	if err := f.practice.SetWall(f.ctx, f.admin, m.ID, []domain.ID{f.attorney.UserID}); err != nil {
 		f.t.Fatal(err)
 	}
 	return m

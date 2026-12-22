@@ -104,10 +104,6 @@ func TestCheckpointNoGoLoginAuditAndGenericStatusWrites(t *testing.T) {
 	if r := payer.do("GET", path, nil); r.code == 200 {
 		t.Fatal("client read conflict audit")
 	}
-	f.admin.must(200, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": []string{string(atty.UserID)}})
-	if r := f.staff.do("GET", path, nil); r.code == 200 {
-		t.Fatal("wall leaked conflict audit")
-	}
 }
 
 type checkpointCharge struct {

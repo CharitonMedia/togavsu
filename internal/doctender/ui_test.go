@@ -14,16 +14,16 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/files"
 )
 
-// A file's summary is the newest result's, read as the caller: a wall, a role and
-// attorney-only hide it exactly as they hide the file. Attorney-only means firm only,
-// so staff read it like an attorney; a client and an accountant read none.
+// A file's summary is the newest result's, read as the caller: a role and attorney-only
+// hide it exactly as they hide the file, every firm user reads it on every matter, and a
+// client reads none.
 func TestSummariesFollowFileAccess(t *testing.T) {
 	e := newEnv(t)
 	e.ai.set(func(f *fakeAI) {
 		f.label["SUMMARY PROBE"] = Label{WhatItIs: "letter", WhatItIsConfidence: 0.97, DocDateConfidence: 0.96, Summary: "First summary."}
 	})
 	open := e.upload(e.staff, e.open, "probe.txt", "text/plain", []byte("SUMMARY PROBE\n"))
-	walled := e.upload(e.staff, e.walled, "sealed.txt", "text/plain", []byte(motion))
+	second := e.upload(e.staff, e.second, "second.txt", "text/plain", []byte(motion))
 	body := []byte(motion)
 	ao, err := e.files.Create(e.ctx, e.attorney, files.NewFile{Name: "plea.txt", MatterID: e.open, MediaType: "text/plain", Source: "upload", AttorneyOnly: true},
 		bytes.NewReader(body), int64(len(body)))
@@ -33,7 +33,7 @@ func TestSummariesFollowFileAccess(t *testing.T) {
 	e.drain()
 	unprocessed := e.upload(e.staff, e.open, "later.txt", "text/plain", []byte(motion))
 
-	ids := []domain.ID{open.ID, walled.ID, ao.ID, unprocessed.ID, "not-a-uuid", open.ID}
+	ids := []domain.ID{open.ID, second.ID, ao.ID, unprocessed.ID, "not-a-uuid", open.ID}
 	got := func(p domain.Principal) map[domain.ID]string {
 		t.Helper()
 		rows, err := e.svc.Summaries(e.ctx, p, ids)
@@ -49,16 +49,14 @@ func TestSummariesFollowFileAccess(t *testing.T) {
 		}
 		return out
 	}
-	// The attorney is inside the wall and may read attorney-only files.
-	if s := got(e.attorney); len(s) != 3 || s[open.ID] != "First summary." || s[walled.ID] == "" || s[ao.ID] == "" {
-		t.Fatalf("attorney summaries %v", s)
+	// Attorneys read every matter's summaries, attorney-only files included.
+	for _, p := range []domain.Principal{e.attorney, e.attorney2} {
+		if s := got(p); len(s) != 3 || s[open.ID] != "First summary." || s[second.ID] == "" || s[ao.ID] == "" {
+			t.Fatalf("attorney summaries %v", s)
+		}
 	}
-	// Outside the wall: the walled file is left out.
-	if s := got(e.outsider); len(s) != 2 || s[walled.ID] != "" {
-		t.Fatalf("outsider summaries %v", s)
-	}
-	// Staff inside the wall read the attorney-only file's summary too.
-	if s := got(e.staff); len(s) != 3 || s[open.ID] != "First summary." || s[ao.ID] == "" || s[walled.ID] == "" {
+	// Staff read every matter's summaries, but not an attorney-only file's.
+	if s := got(e.staff); len(s) != 2 || s[ao.ID] != "" || s[second.ID] == "" {
 		t.Fatalf("staff summaries %v", s)
 	}
 	client := domain.Principal{UserID: e.staff.UserID, Roles: []domain.Role{domain.RoleClient}, Source: domain.SourceUI}
@@ -88,7 +86,7 @@ func TestSummariesFollowFileAccess(t *testing.T) {
 
 	// The agent endpoint takes repeated or comma-separated ids.
 	h := e.handler(t)
-	res := e.call(h, e.staff, "GET", "/api/v1/doc-tender/summaries?file_id="+string(open.ID)+","+string(ao.ID)+"&file_id="+string(walled.ID), "")
+	res := e.call(h, e.staff, "GET", "/api/v1/doc-tender/summaries?file_id="+string(open.ID)+","+string(ao.ID)+"&file_id="+string(second.ID), "")
 	if res.Code != http.StatusOK {
 		t.Fatalf("summaries %d %s", res.Code, res.Body)
 	}
@@ -98,7 +96,7 @@ func TestSummariesFollowFileAccess(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Data) != 3 || out.Data[0].FileID != open.ID || out.Data[1].FileID != ao.ID || out.Data[2].FileID != walled.ID {
+	if len(out.Data) != 2 || out.Data[0].FileID != open.ID || out.Data[1].FileID != second.ID {
 		t.Fatalf("endpoint rows %+v", out.Data)
 	}
 	if res := e.call(h, domain.Principal{UserID: "nobody"}, "GET", "/api/v1/doc-tender/summaries?file_id="+string(open.ID), ""); res.Code != http.StatusUnauthorized {
@@ -142,9 +140,8 @@ func (e *env) notices() []string {
 }
 
 // The needs-attention notice goes out once a day after doctender.daily_notice_time,
-// lists open matters only, names walled files in full for the admins and by kind only
-// for anyone else, retries an hour after a
-// failed send, and sends nothing on a day with nothing open.
+// lists open matters only, names every file in full (an attorney-only file is named by
+// kind only, TestReviewMailRedactsAttorneyOnlyFiles), retries an hour after a failed send, and sends nothing on a day with nothing open.
 func TestDailyNoticeOnceADay(t *testing.T) {
 	e := newEnv(t)
 	e.set("doctender.daily_notice_time", "16:00") // the env's clock starts at 15:00 UTC
@@ -152,7 +149,7 @@ func TestDailyNoticeOnceADay(t *testing.T) {
 	e.svc.d.Mail = flaky
 	damaged := damagedPDF()
 	e.upload(e.staff, e.open, "cut-off.pdf", "application/pdf", damaged)
-	e.upload(e.staff, e.walled, "sealed-scan.pdf", "application/pdf", damaged)
+	e.upload(e.staff, e.second, "second-scan.pdf", "application/pdf", damaged)
 	gone := e.upload(e.staff, e.other, "estate-scan.pdf", "application/pdf", damaged)
 	e.drain()
 	if len(e.openExceptions(gone.ID)) != 1 {
@@ -186,19 +183,18 @@ func TestDailyNoticeOnceADay(t *testing.T) {
 		t.Fatalf("%d notices after the retry", len(got))
 	}
 	n := got[0]
-	// The notice goes to the admins, and no wall keeps out a signed-in admin, so the
-	// walled file is named in full.
+	// The notice goes to the admins and names both open matters' files in full.
 	if !strings.HasPrefix(n, "admins|Doc Tender: 2 files need attention\n") || !strings.Contains(n, "Matter 2026-0001: cut-off.pdf") ||
-		!strings.Contains(n, "Matter 2026-0002: sealed-scan.pdf") || !strings.Contains(n, "since 2026-11-10 15:00") {
+		!strings.Contains(n, "Matter 2026-0002: second-scan.pdf") || !strings.Contains(n, "since 2026-11-10 15:00") {
 		t.Fatalf("notice:\n%s", n)
 	}
-	for _, leak := range []string{"a file on a walled matter", "estate-scan", "2026-0003", "—"} {
+	for _, leak := range []string{"estate-scan", "2026-0003", "—"} {
 		if strings.Contains(n, leak) {
 			t.Fatalf("notice carries %q:\n%s", leak, n)
 		}
 	}
-	// The copy for anyone else still names the walled file by kind only.
-	if _, general, err := e.svc.DailyNotice(e.ctx, ""); err != nil || !strings.Contains(general, "\n- a file on a walled matter\n") || strings.Contains(general, "sealed-scan") {
+	// Every recipient gets the same copy.
+	if _, general, err := e.svc.DailyNotice(e.ctx, ""); err != nil || !strings.Contains(general, "Matter 2026-0002: second-scan.pdf") {
 		t.Fatalf("general notice: %v\n%s", err, general)
 	}
 	// Once a day: later passes the same day send nothing more.
@@ -349,9 +345,9 @@ func TestViewerRunButtons(t *testing.T) {
 	if after := e.jobFor(done.ID); after.ID != before.ID {
 		t.Fatal("a closed matter's file was queued")
 	}
-	// A walled file is not found for someone outside the wall.
-	if _, err := e.svc.Tender(e.ctx, e.outsider, e.upload(e.staff, e.walled, "w.txt", "text/plain", []byte(motion)).ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("outsider read a walled file's state: %v", err)
+	// Any attorney reads a file's state on any matter.
+	if _, err := e.svc.Tender(e.ctx, e.attorney2, e.upload(e.staff, e.second, "w.txt", "text/plain", []byte(motion)).ID); err != nil {
+		t.Fatalf("second attorney read a file's state on another matter: %v", err)
 	}
 }
 

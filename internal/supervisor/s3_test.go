@@ -355,7 +355,7 @@ func TestAdvancingClockDoesNotFinishAnUncertainPut(t *testing.T) {
 	rec = httptest.NewRecorder()
 	NewMux("secret", ops, nil).ServeHTTP(rec, req)
 	if rec.Code == http.StatusNoContent {
-		t.Fatal("a second timeout of wall clock reported deletion")
+		t.Fatal("a second timeout of elapsed clock time reported deletion")
 	}
 	if owned, err = s.receiptBook().List("share"); err != nil || len(owned) != 1 {
 		t.Fatalf("tombstone lost: %+v %v", owned, err)

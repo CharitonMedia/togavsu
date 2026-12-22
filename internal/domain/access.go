@@ -47,27 +47,24 @@ const (
 	FileInvoicePDF FileClass = "invoice_pdf"
 	// FileTrustRecord is a trust record the trust service saves, such as a signed
 	// reconciliation report (PRD batch 3 section 7.8). Only the system reads or writes it
-	// through files; people reach it through trust, which applies trust roles and walls.
+	// through files; people reach it through trust, which applies trust roles.
 	FileTrustRecord FileClass = "trust_record"
 )
 
 // Decision reasons are stable strings for API errors.
 const (
 	ReasonUnauthenticated = "unauthenticated"
-	ReasonMatterWall      = "matter_wall"
 	ReasonRole            = "role"
 	ReasonAttorneyOnly    = "attorney_only"
 	ReasonClientScope     = "client_scope"
 	ReasonSystem          = "system"
 )
 
-// AccessInput is the pure policy input. The caller has already resolved the wall.
+// AccessInput is the pure policy input. The caller has already resolved client scope.
 type AccessInput struct {
 	Resource         Resource
 	Action           Action
 	MatterID         ID
-	Walled           bool
-	WallAllows       bool
 	AttorneyOnly     bool
 	FileClass        FileClass
 	ClientMatter     bool
@@ -92,41 +89,28 @@ type ResourceRef struct {
 	SharedWithClient bool
 }
 
-// WallView is the matter-wall slice identity loads for one caller.
-type WallView struct {
-	Walled       bool
-	Allows       bool
+// MatterView is what identity loads for one caller on one matter. Every signed-in
+// staff, attorney and admin user reaches every matter (decision of Dec 19, 2026).
+// ClientMatter reports a client user who is a client party on the
+// matter inside the client access window.
+type MatterView struct {
 	ClientMatter bool
 }
 
-// PassesWalls reports a principal no matter wall keeps out: a signed-in user who holds
-// the admin role. Patrick ruled on Dec 11, 2026: "An admin can't admin if they are walled
-// out." Walls still hold for every other role, and a module's service principal (no user)
-// stays outside every wall.
-func PassesWalls(p Principal) bool {
-	return !p.UserID.IsZero() && p.HasRole(RoleAdmin)
+// MatterReader loads a caller's view of one matter. Identity implements it.
+type MatterReader interface {
+	View(ctx context.Context, p Principal, matterID ID) (MatterView, error)
 }
 
-// Blocks reports whether this wall keeps p out: the matter is walled, p is not on the
-// wall, and p is not an admin.
-func (v WallView) Blocks(p Principal) bool {
-	return v.Walled && !v.Allows && !PassesWalls(p)
-}
+// ErrMatterReader is returned when a matter-scoped check has no matter reader.
+var ErrMatterReader = errors.New("access: matter reader required")
 
-// WallReader loads wall membership. Identity implements it.
-type WallReader interface {
-	View(ctx context.Context, p Principal, matterID ID) (WallView, error)
-}
-
-// ErrWallReader is returned when a matter-scoped check has no wall reader.
-var ErrWallReader = errors.New("access: wall reader required")
-
-// Policy checks roles and matter walls. It does not query SQL itself.
+// Policy checks roles and client scope. It does not query SQL itself.
 type Policy struct {
-	Walls WallReader
+	Matters MatterReader
 }
 
-// Authorize resolves the wall, then applies Decide.
+// Authorize resolves client scope, then applies Decide.
 func (p Policy) Authorize(ctx context.Context, pr Principal, ref ResourceRef) (Decision, error) {
 	in := AccessInput{
 		Resource:         ref.Resource,
@@ -137,35 +121,30 @@ func (p Policy) Authorize(ctx context.Context, pr Principal, ref ResourceRef) (D
 		SharedWithClient: ref.SharedWithClient,
 	}
 	if ref.MatterID != "" {
-		if p.Walls == nil {
-			return Decision{}, ErrWallReader
+		if p.Matters == nil {
+			return Decision{}, ErrMatterReader
 		}
-		view, err := p.Walls.View(ctx, pr, ref.MatterID)
+		view, err := p.Matters.View(ctx, pr, ref.MatterID)
 		if err != nil {
 			return Decision{}, err
 		}
-		in.Walled = view.Walled
-		in.WallAllows = view.Allows
 		in.ClientMatter = view.ClientMatter
 	}
 	return Decide(pr, in), nil
 }
 
-// Decide applies the role and wall rules. Walls are already resolved.
+// Decide applies the role and client-scope rules. Client scope is already resolved.
 func Decide(p Principal, in AccessInput) Decision {
 	if p.Source == SourceSystem {
 		return Decision{Allow: true, Reason: ReasonSystem}
 	}
-	// A module service principal with roles (the books reader, CORE-02) has no user id
-	// and sits outside every wall. Any other caller still needs a user.
+	// A module service principal with roles (the books reader, CORE-02) has no user id.
+	// Any other caller still needs a user.
 	if len(p.Roles) == 0 {
 		return Decision{Allow: false, Reason: ReasonUnauthenticated}
 	}
 	if p.UserID.IsZero() && !(p.Source == SourceService && p.ModuleID != "") {
 		return Decision{Allow: false, Reason: ReasonUnauthenticated}
-	}
-	if in.MatterID != "" && in.Walled && !in.WallAllows && !PassesWalls(p) {
-		return Decision{Allow: false, Reason: ReasonMatterWall}
 	}
 	if !roleAllows(p, in) {
 		if clientDenied(p, in) {

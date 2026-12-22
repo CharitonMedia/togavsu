@@ -65,7 +65,7 @@ func TestCoreUpdate2FFixPublicationCallerFirst(t *testing.T) {
 	bot := c.ModuleClient(module)
 	up := stage2f(t, bot, c.Open, "author-order.txt")
 	var want string
-	for _, matter := range []string{c.Walled, "00000000-0000-0000-0000-000000000000"} {
+	for _, matter := range []string{"00000000-0000-0000-0000-000000000000"} {
 		for _, author := range []string{"", c.Attorney.ID, c.Staff.ID, "00000000-0000-0000-0000-000000000000"} {
 			r := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": up, "matter_id": matter, "on_behalf_of_user_id": author})
 			if r.Code != http.StatusNotFound || r.JSON["code"] != "not_found" {
@@ -113,36 +113,19 @@ func TestCoreUpdate2FFixPublicationAuthorPlacement(t *testing.T) {
 	if r := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": up, "attorney_only": true, "on_behalf_of_user_id": c.Attorney.ID}, coretest.ContextHeader, viewer); r.Code != http.StatusCreated {
 		t.Fatalf("valid attorney: %d %s", r.Code, r.Body)
 	}
-	contact := c.Admin.Must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Synthetic", "family_name": "Walled Author"})
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	contact := c.Admin.Must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Synthetic", "family_name": "Other Author"})
 	contactID := str(t, contact.JSON, "id")
-	c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": c.Walled, "contact_id": contactID, "role": "client"})
-	// A service outside the contact's wall gets the same error for every author.
-	serviceUp := stage2f(t, bot, c.Open, "hidden-contact.txt")
-	want = ""
-	for _, author := range []string{"", c.Attorney.ID, c.Staff.ID, "00000000-0000-0000-0000-000000000000"} {
-		r := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": serviceUp, "contact_id": contactID, "on_behalf_of_user_id": author})
-		if r.Code != http.StatusNotFound {
-			t.Errorf("hidden caller contact: %d %s", r.Code, r.Body)
-		}
-		if want == "" {
-			want = r.Body
-		}
-		if r.Body != want {
-			t.Errorf("contact author oracle: %s vs %s", r.Body, want)
-		}
-	}
+	c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": other, "contact_id": contactID, "role": "client"})
+	// A contact on another matter takes any firm author, placed on a matter or the contact.
 	for _, placement := range []string{"matter", "contact"} {
 		up := stage2f(t, bot, c.Open, "contact-author.txt", coretest.ContextHeader, viewer)
 		body := map[string]any{"upload_id": up, "contact_id": contactID, "on_behalf_of_user_id": c.Staff.ID}
 		if placement == "contact" {
 			body["matter_id"] = ""
 		}
-		if r := bot.Do("POST", "/api/v1/files", body, coretest.ContextHeader, viewer); r.Code != http.StatusBadRequest {
-			t.Errorf("hidden contact author: %d %s", r.Code, r.Body)
-		}
-		body["on_behalf_of_user_id"] = c.Attorney.ID
 		if r := bot.Do("POST", "/api/v1/files", body, coretest.ContextHeader, viewer); r.Code != http.StatusCreated {
-			t.Fatalf("valid contact author: %d %s", r.Code, r.Body)
+			t.Fatalf("staff contact author: %d %s", r.Code, r.Body)
 		}
 	}
 	// A library publication still validates its named author and attorney-only flag. An
@@ -168,12 +151,13 @@ func TestCoreUpdate2FFixFileEventVisibility(t *testing.T) {
 	const module = "file-visibility"
 	c.Handle(module, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	install2d(t, c, module, []string{"files:read"}, "")
+	other, _ := c.Matter("Estate of Quist", "", nil)
 	for _, test := range []struct {
 		name, matter string
 		attorneyOnly bool
 		visible      bool
 	}{
-		{"walled", c.Walled, false, false}, {"attorney", c.Open, true, false}, {"open", c.Open, false, true},
+		{"other", other, false, true}, {"attorney", c.Open, true, false}, {"open", c.Open, false, true},
 	} {
 		up := stage2f(t, c.Attorney.Client, test.matter, test.name+".txt")
 		f := c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/files", map[string]any{"upload_id": up, "attorney_only": test.attorneyOnly})
@@ -187,14 +171,6 @@ func TestCoreUpdate2FFixFileEventVisibility(t *testing.T) {
 				t.Errorf("%s %s deliveries=%d visible=%v", test.name, action, n, test.visible)
 			}
 		}
-	}
-	// Visibility is evaluated when queued, after the wall changes, even for older events.
-	up := stage2f(t, c.Admin.Client, c.Open, "late-wall.txt")
-	f := c.Admin.Must(http.StatusCreated, "POST", "/api/v1/files", map[string]any{"upload_id": up})
-	c.Wall(c.Open, c.Attorney)
-	c.DeliverEvents()
-	if c.Count(`SELECT COUNT(*) FROM core.module_deliveries WHERE module_id=$1 AND payload LIKE $2`, module, "%"+str(t, f.JSON, "id")+"%") != 0 {
-		t.Error("event crossed wall erected before enqueue")
 	}
 }
 

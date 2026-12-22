@@ -96,7 +96,7 @@ func (s *Service) validateEvent(ctx context.Context, p domain.Principal, in *Eve
 	return s.gate(ctx, p, domain.ActionWrite, "")
 }
 
-// CreateEvent adds an event. Staff, attorneys and admins may write; walls apply.
+// CreateEvent adds an event. Staff, attorneys and admins may write.
 func (s *Service) CreateEvent(ctx context.Context, p domain.Principal, in EventInput) (Event, error) {
 	if err := s.gate(ctx, p, domain.ActionWrite, ""); err != nil {
 		return Event{}, err

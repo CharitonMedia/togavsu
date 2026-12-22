@@ -91,7 +91,7 @@ func (s *Service) SetAutopayStore(pool *sql.DB) { s.autopayDB = pool }
 func (s *Service) apConn(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.autopayDB) }
 
 // AutopayAuditMatter is the matter of an autopay, an autopay charge or a processor
-// initialization named in an audit row, so the audit log can keep that matter's wall. An
+// initialization named in an audit row, so the audit log can scope that row to its matter. An
 // initialization's rows carry its matter, contact, amount and autopay flag. scoped is
 // false for any other entity. A record that can't be read gives no matter, and the audit
 // log then drops the row.

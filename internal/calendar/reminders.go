@@ -18,7 +18,7 @@ type ReminderRun struct {
 }
 
 // userPrincipal is how a reminder recipient's access is evaluated: the user's own
-// roles and walls, so a wall added after the deadline was set still hides it.
+// roles and client scope as they stand when the reminder is sent.
 func userPrincipal(u domain.User) (domain.Principal, bool) {
 	roles, err := domain.ParseRoles(u.Roles)
 	if err != nil || !u.Active {

@@ -34,7 +34,7 @@ events:
 
 // TestCU302KitEvents is CU3-02 through the public kit: a module built only from
 // pkg/modulekit and coretest receives the core update 3 events it subscribes to, verified
-// and decoded with the kit, and none about the walled matter. It also reads a plan's
+// and decoded with the kit, on every matter. It also reads a plan's
 // portal link (CU3-03) with its own token.
 func TestCU302KitEvents(t *testing.T) {
 	c := coretest.New(t)
@@ -71,7 +71,8 @@ func TestCU302KitEvents(t *testing.T) {
 	c.ApproveAll("reminder-fixture")
 
 	plan := "01900000-0000-7000-8000-000000000001"
-	for _, matter := range []string{c.Open, c.Walled} {
+	other, _ := c.Matter("Estate of Quist", "", nil)
+	for _, matter := range []string{c.Open, other} {
 		for _, action := range modulekit.PaymentsEvents() {
 			c.EmitPaymentsEvent(action, "payment_plan", plan, matter)
 		}
@@ -99,8 +100,10 @@ func TestCU302KitEvents(t *testing.T) {
 			t.Errorf("%s on the open matter did not reach the module", action)
 			continue
 		}
-		if _, walled := got[action+" "+c.Walled]; walled {
-			t.Errorf("%s on the walled matter reached a module outside the wall", action)
+		if action != modulekit.EventInvoicesSent && action != modulekit.EventInvoicesDueSoon {
+			if _, seen := got[action+" "+other]; !seen {
+				t.Errorf("%s on the other matter did not reach the module", action)
+			}
 		}
 		if action == modulekit.EventInvoicesSent || action == modulekit.EventInvoicesDueSoon {
 			if ev.InvoiceID != invoice || ev.AmountCents == nil || *ev.AmountCents <= 0 {

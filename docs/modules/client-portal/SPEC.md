@@ -483,7 +483,7 @@ client-portal requests three optional view scopes. When lawpay-docuseal isn't in
 
 ## 8. Behaviors and acceptance criteria
 
-Synthetic fixtures: Ann Admin (admin), Avery Attorney (attorney, responsible on every matter), Sam Staff (staff, assigned to M1), Cal Accountant (accountant); contacts Casey Client, Drew Other and Jordan Coclient, each with a client user; matter M1 (open) with Casey as client party, M2 (open) with Drew, M3 (open) with Casey and Jordan; M4 walled to Avery, with Casey as client party.
+Synthetic fixtures: Ann Admin (admin), Avery Attorney (attorney, responsible on every matter), Sam Staff (staff, assigned to M1), Cal Accountant (accountant); contacts Casey Client, Drew Other and Jordan Coclient, each with a client user; matter M1 (open) with Casey as client party, M2 (open) with Drew, M3 (open) with Casey and Jordan; M4 (open) with Casey as client party and no staff assigned.
 
 **Access and isolation**
 
@@ -494,7 +494,7 @@ Synthetic fixtures: Ann Admin (admin), Avery Attorney (attorney, responsible on 
 - MOD-POR-05: Fifteen days after M1 closes (window 14), M1 leaves Casey's portal and Casey's core API calls on it answer 404. When Casey has no readable matter left, `/client/home` shows the access-ended page with the firm's name, phone and email. Reopening M1 restores it.
 - MOD-POR-06: Staff, attorney, admin and accountant users get 404 at `/portal/client-portal/home`; a client user gets 404 on every `/staff/*` page and staff endpoint.
 - MOD-POR-07: A context token issued for matter-clock is refused by client-portal; an expired token answers 401, and the page gets a fresh one from its parent frame (C2) and retries once.
-- MOD-POR-08: M4's threads appear in no inbox, badge, widget or search result for Sam, who is outside its wall.
+- MOD-POR-08: M4's threads appear in Sam's inbox, badges, widgets and search results, though Sam is not assigned to M4. Every signed-in staff user sees every matter.
 
 **Portal access**
 
@@ -527,7 +527,7 @@ Synthetic fixtures: Ann Admin (admin), Avery Attorney (attorney, responsible on 
 - MOD-POR-26: Casey opening the thread stamps Sam's messages read and writes one client-visible "viewed" timeline row. Sam opening it stamps Casey's messages read and lowers the badge.
 - MOD-POR-27: A closed thread refuses new messages from either side with 409. An archived thread leaves the staff inbox and stays readable.
 - MOD-POR-28: Sam retracts Sam's own message and Casey sees "Message removed"; Sam can't retract Casey's or Avery's.
-- MOD-POR-29: Searching a word from an M1 thread body finds the thread for Sam; searching a word from an M4 thread finds nothing for Sam.
+- MOD-POR-29: Searching a word from an M1 thread body finds the thread for Sam; searching a word from an M4 thread finds that thread for Sam too.
 
 **Payments and signing**
 

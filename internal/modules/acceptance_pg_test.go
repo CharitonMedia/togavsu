@@ -56,12 +56,12 @@ func pgCode(err error) string {
 }
 
 // AC-012, AC-033, AC-036: the sample module installs from a local file, asks for its
-// permissions, shows its widget, tab and guide, reads through include= inside walls,
+// permissions, shows its widget, tab and guide, reads through include= for every matter,
 // receives events and uninstalls, all on the running core.
 func TestPGSampleModuleLifecycle(t *testing.T) {
 	e := newEnv(t)
 	e.logTime(e.staff, e.open.ID, 10)
-	e.logTime(e.attorney, e.walled.ID, 5)
+	e.logTime(e.attorney, e.other.ID, 5)
 
 	// Install from a local file: awaiting approval, nothing runs yet.
 	r := e.do("POST", "/api/v1/modules", e.build(nil), e.as("admin")...)
@@ -160,8 +160,8 @@ WHERE c.contype = 'f' AND c.confdeltype = 'r' AND n.nspname = 'core' AND t.relna
 	if r.code != http.StatusOK || !strings.Contains(r.body, e.open.Number) || !strings.Contains(r.body, "1.0") {
 		t.Fatalf("staff widget: %d %s", r.code, r.body)
 	}
-	if strings.Contains(r.body, e.walled.Number) {
-		t.Fatal("staff widget shows the walled matter")
+	if !strings.Contains(r.body, e.other.Number) {
+		t.Fatal("staff widget lacks the other matter")
 	}
 	for _, h := range e.rt.Headers("matter-clock") {
 		if h.Get("Cookie") != "" || strings.Contains(h.Get("Authorization"), "core-token") {
@@ -169,7 +169,7 @@ WHERE c.contype = 'f' AND c.confdeltype = 'r' AND n.nspname = 'core' AND t.relna
 		}
 	}
 	r = e.do("GET", "/m/matter-clock/widget?context="+url.QueryEscape(e.contextFor("attorney", "matter-clock", "")), nil)
-	if r.code != http.StatusOK || !strings.Contains(r.body, e.walled.Number) || !strings.Contains(r.body, "0.5") {
+	if r.code != http.StatusOK || !strings.Contains(r.body, e.other.Number) || !strings.Contains(r.body, "0.5") {
 		t.Fatalf("attorney widget: %d %s", r.code, r.body)
 	}
 	// The widget's click-through opens the tab its manifest names.
@@ -182,7 +182,7 @@ WHERE c.contype = 'f' AND c.confdeltype = 'r' AND n.nspname = 'core' AND t.relna
 	if err := matterclock.SetTarget(e.ctx, mdb, string(e.open.ID), 120, "attorney-only note", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := matterclock.SetTarget(e.ctx, mdb, string(e.walled.ID), 80, "walled note", time.Now()); err != nil {
+	if err := matterclock.SetTarget(e.ctx, mdb, string(e.other.ID), 80, "other note", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	// Its login can't read core contacts, core matters or another schema.
@@ -213,27 +213,27 @@ WHERE c.contype = 'f' AND c.confdeltype = 'r' AND n.nspname = 'core' AND t.relna
 	if inc := included(t, r, "matter-clock.targets"); len(inc) != 1 || inc[0]["note"] != "attorney-only note" {
 		t.Fatalf("attorney include: %s", r.body)
 	}
-	r = e.do("GET", "/api/v1/matters/"+string(e.walled.ID)+"?include=matter-clock.targets", nil, e.as("staff")...)
-	if r.code != http.StatusNotFound || strings.Contains(r.body, "walled note") || strings.Contains(r.body, "80") {
-		t.Fatalf("staff read a walled matter's module rows: %d %s", r.code, r.body)
+	r = e.do("GET", "/api/v1/matters/"+string(e.other.ID)+"?include=matter-clock.targets", nil, e.as("staff")...)
+	if inc := included(t, r, "matter-clock.targets"); len(inc) != 1 || inc[0]["monthly_target_tenths"] != float64(80) || inc[0]["note"] != "[redacted]" {
+		t.Fatalf("staff include on the other matter: %d %s", r.code, r.body)
 	}
-	got, err := e.svc.Include(e.ctx, e.staff, nil, "matter", []domain.ID{e.open.ID, e.walled.ID}, []string{"matter-clock.targets"})
-	if err != nil || len(got) != 1 || got[e.walled.ID] != nil {
+	got, err := e.svc.Include(e.ctx, e.staff, nil, "matter", []domain.ID{e.open.ID, e.other.ID}, []string{"matter-clock.targets"})
+	if err != nil || len(got) != 2 || got[e.other.ID] == nil {
 		t.Fatalf("service include for staff: %v %v", got, err)
 	}
 	r = e.do("GET", "/api/v1/matters?include=matter-clock.targets", nil, e.as("staff")...)
-	if r.code != http.StatusOK || strings.Contains(r.body, "walled note") || !strings.Contains(r.body, `"monthly_target_tenths":120`) {
+	if r.code != http.StatusOK || strings.Contains(r.body, "other note") || !strings.Contains(r.body, `"monthly_target_tenths":120`) || !strings.Contains(r.body, `"monthly_target_tenths":80`) {
 		t.Fatalf("staff list include: %d %s", r.code, r.body)
 	}
 	if r := e.do("GET", "/api/v1/matters/"+string(e.open.ID)+"?include=matter-clock.nothing", nil, e.as("staff")...); r.code != http.StatusBadRequest {
 		t.Fatalf("unknown include: %d", r.code)
 	}
-	// The matter tab: staff can't open it for the walled matter; the attorney can.
-	if r := e.do("GET", "/modules/matter-clock/tabs/matter?matter_id="+string(e.walled.ID), nil, e.as("staff")...); r.code != http.StatusNotFound {
-		t.Fatalf("staff matter tab on walled matter: %d", r.code)
+	// The matter tab opens for staff and the attorney on every matter.
+	if r := e.do("GET", "/modules/matter-clock/tabs/matter?matter_id="+string(e.other.ID), nil, e.as("staff")...); r.code != http.StatusOK {
+		t.Fatalf("staff matter tab on the other matter: %d", r.code)
 	}
-	r = e.do("GET", "/m/matter-clock/matter?context="+url.QueryEscape(e.contextFor("attorney", "matter-clock", e.walled.ID)), nil)
-	if r.code != http.StatusOK || !strings.Contains(r.body, "8.0") || !strings.Contains(r.body, "walled note") {
+	r = e.do("GET", "/m/matter-clock/matter?context="+url.QueryEscape(e.contextFor("attorney", "matter-clock", e.other.ID)), nil)
+	if r.code != http.StatusOK || !strings.Contains(r.body, "8.0") || !strings.Contains(r.body, "other note") {
 		t.Fatalf("attorney matter tab: %d %s", r.code, r.body)
 	}
 
@@ -447,7 +447,7 @@ func TestPGHardDeleteBlockedAndRelink(t *testing.T) {
 	if err != nil || len(holders) != 1 || holders[0] != "matter-clock" {
 		t.Fatalf("holders: %v %v", holders, err)
 	}
-	if h, _ := e.svc.Schemas().Holders(e.ctx, "matters", e.walled.ID); len(h) != 0 {
+	if h, _ := e.svc.Schemas().Holders(e.ctx, "matters", e.other.ID); len(h) != 0 {
 		t.Fatalf("unlinked matter has holders: %v", h)
 	}
 	// Relink commits the module's part with two-phase commit when the merge transaction
@@ -455,7 +455,7 @@ func TestPGHardDeleteBlockedAndRelink(t *testing.T) {
 	var moved []modules.Relinked
 	if err := audit.WithTx(e.ctx, e.app.Pool, func(ctx context.Context) error {
 		var rerr error
-		moved, rerr = e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.walled.ID)
+		moved, rerr = e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.other.ID)
 		return rerr
 	}); err != nil {
 		t.Fatal(err)
@@ -463,7 +463,7 @@ func TestPGHardDeleteBlockedAndRelink(t *testing.T) {
 	if len(moved) != 1 || moved[0].Module != "matter-clock" || moved[0].Rows != 1 {
 		t.Fatalf("relink counts: %+v", moved)
 	}
-	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.walled.ID)) != 1 {
+	if e.count(`SELECT COUNT(*) FROM mod_matter_clock.matter_targets WHERE matter_id = $1`, string(e.other.ID)) != 1 {
 		t.Fatal("relink didn't move the row")
 	}
 	if e.count(`SELECT COUNT(*) FROM pg_prepared_xacts`) != 0 || e.count(`SELECT COUNT(*) FROM core.module_two_phase`) != 0 {
@@ -473,7 +473,7 @@ func TestPGHardDeleteBlockedAndRelink(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = audit.WithTx(e.ctx, e.app.Pool, func(ctx context.Context) error {
-		_, rerr := e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.walled.ID)
+		_, rerr := e.svc.Schemas().Relink(ctx, audit.Tx(ctx, e.app.Pool), "matters", e.open.ID, e.other.ID)
 		return rerr
 	})
 	if err == nil || !strings.Contains(err.Error(), "matter-clock") {
@@ -563,7 +563,7 @@ func TestPGPublishedViewNeedsApproval(t *testing.T) {
 	e.installSample()
 	dep := e.rt.Last("matter-clock")
 	mdb := e.moduleDB(dep.Secrets["togavsu_db_role"], dep.Secrets["togavsu_db_password"])
-	for id, v := range map[domain.ID]int{e.open.ID: 30, e.walled.ID: 40} {
+	for id, v := range map[domain.ID]int{e.open.ID: 30, e.other.ID: 40} {
 		if err := matterclock.SetTarget(e.ctx, mdb, string(id), v, "", time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -600,7 +600,7 @@ permissions:
 		t.Fatalf("install with an optional scope declined: %d %s", r.code, r.body)
 	}
 	token := e.rt.Last("target-reader").Secrets["togavsu_api_token"]
-	path := "/api/v1/modules/matter-clock/views/monthly_targets?record_id=" + string(e.open.ID) + "&record_id=" + string(e.walled.ID)
+	path := "/api/v1/modules/matter-clock/views/monthly_targets?record_id=" + string(e.open.ID) + "&record_id=" + string(e.other.ID)
 	ctxTok := e.contextFor("staff", "target-reader", "")
 	if r := e.do("GET", path, nil, "Authorization", "Bearer "+token, modules.ContextHeader, ctxTok); r.code != http.StatusForbidden {
 		t.Fatalf("view read before approval: %d %s", r.code, r.body)
@@ -617,14 +617,14 @@ permissions:
 	token = e.rt.Last("target-reader").Secrets["togavsu_api_token"]
 	ctxTok = e.contextFor("staff", "target-reader", "")
 	r = e.do("GET", path, nil, "Authorization", "Bearer "+token, modules.ContextHeader, ctxTok)
-	if r.code != http.StatusOK || !strings.Contains(r.body, `"monthly_target_tenths":30`) || strings.Contains(r.body, `"monthly_target_tenths":40`) {
+	if r.code != http.StatusOK || !strings.Contains(r.body, `"monthly_target_tenths":30`) || !strings.Contains(r.body, `"monthly_target_tenths":40`) {
 		t.Fatalf("staff view read after approval: %d %s", r.code, r.body)
 	}
 	r = e.do("GET", path, nil, "Authorization", "Bearer "+token, modules.ContextHeader, e.contextFor("attorney", "target-reader", ""))
 	if !strings.Contains(r.body, `"monthly_target_tenths":40`) {
 		t.Fatalf("attorney view read: %s", r.body)
 	}
-	// A module token without a viewer gets no rows on walled or open matters.
+	// A module token without a viewer gets no rows on any matter.
 	r = e.do("GET", path, nil, "Authorization", "Bearer "+token)
 	if r.code != http.StatusOK || strings.Contains(r.body, "monthly_target_tenths") {
 		t.Fatalf("viewerless view read: %d %s", r.code, r.body)
@@ -639,8 +639,8 @@ permissions:
 func TestPGContextTokens(t *testing.T) {
 	e := newEnv(t)
 	e.installSample()
-	if _, err := e.svc.IssueContext(e.ctx, e.staff, "matter-clock", e.walled.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("context on a walled matter: %v", err)
+	if _, err := e.svc.IssueContext(e.ctx, e.staff, "matter-clock", e.other.ID); err != nil {
+		t.Fatalf("staff context on the other matter: %v", err)
 	}
 	tok := e.contextFor("staff", "matter-clock", e.open.ID)
 	c, err := e.svc.VerifyContext(e.ctx, tok)
@@ -654,7 +654,7 @@ func TestPGContextTokens(t *testing.T) {
 	if _, err := e.svc.VerifyContext(e.ctx, payload+"e30."+mac); err == nil {
 		t.Fatal("altered payload accepted")
 	}
-	later, err := modules.New(modules.Deps{DB: e.app.Pool, Key: testKey, Audit: e.app.Audit, Settings: e.app.Settings, Walls: e.app.Practice.Policy.Walls, Contacts: e.app.Practice,
+	later, err := modules.New(modules.Deps{DB: e.app.Pool, Key: testKey, Audit: e.app.Audit, Settings: e.app.Settings, Matters: e.app.Practice.Policy.Matters, Contacts: e.app.Practice,
 		Users: e.app.Users, Tokens: modules.IdentityTokens{Svc: e.app.Identity}, Now: func() time.Time { return time.Now().Add(time.Hour) }})
 	if err != nil {
 		t.Fatal(err)

@@ -9,7 +9,6 @@ import "github.com/CharitonMedia/togavsu/internal/domain"
 type childIndex struct {
 	addresses, emails, phones, tags map[domain.ID][]domain.ID
 	partiesByMatter, partiesByCon   map[domain.ID][]domain.ID
-	walls                           map[domain.ID][]domain.ID
 }
 
 // children returns the index, building it if a write dropped it. The caller holds m.mu.
@@ -20,7 +19,6 @@ func (m *Memory) children() *childIndex {
 	x := &childIndex{
 		addresses: map[domain.ID][]domain.ID{}, emails: map[domain.ID][]domain.ID{}, phones: map[domain.ID][]domain.ID{},
 		tags: map[domain.ID][]domain.ID{}, partiesByMatter: map[domain.ID][]domain.ID{}, partiesByCon: map[domain.ID][]domain.ID{},
-		walls: map[domain.ID][]domain.ID{},
 	}
 	for id, r := range m.addresses {
 		x.addresses[r.ContactID] = append(x.addresses[r.ContactID], id)
@@ -37,9 +35,6 @@ func (m *Memory) children() *childIndex {
 	for id, r := range m.parties {
 		x.partiesByMatter[r.MatterID] = append(x.partiesByMatter[r.MatterID], id)
 		x.partiesByCon[r.ContactID] = append(x.partiesByCon[r.ContactID], id)
-	}
-	for id, r := range m.walls {
-		x.walls[r.MatterID] = append(x.walls[r.MatterID], id)
 	}
 	m.idx = x
 	return x
@@ -106,7 +101,7 @@ type timeTotal struct{ entries, increments int }
 // searchIndex holds each matter's, contact's and invoice's searched text, lowercased
 // once, so a search over 20,000 matters and contacts (AC-017) compares bytes instead of
 // lowercasing every name, email and phone on every request. It holds text only: every
-// hit is still checked for walls and role by the caller on every request. Memory builds
+// hit is still checked for role and client scope by the caller on every request. Memory builds
 // it on first search and drops it on any contact, email, phone, matter or invoice write.
 type searchIndex struct {
 	matters, contacts, invoices []searchRow

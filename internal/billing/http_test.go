@@ -522,15 +522,12 @@ func TestPagesRenderAndPost(t *testing.T) {
 	a := newAPI(t, f)
 	m, client := f.matter("Page will", "flat", 800_00, 0)
 	h, _ := f.matter("Hourly page", "hourly", 0, 0)
-	walled, _ := f.matter("Hidden page", "hourly", 0, 0)
+	other, _ := f.matter("Other page", "hourly", 0, 0)
 	f.logTime(f.attorney, h.ID, "2026-06-01", 3, nil)
-	f.logTime(f.attorney, walled.ID, "2026-06-01", 3, nil)
-	if err := f.ps.SetWall(f.ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
+	f.logTime(f.attorney, other.ID, "2026-06-01", 3, nil)
 	f.deposit(m.ID, client, 800_00)
 	code, body := a.page(f.staff, "/billing")
-	if code != 200 || !strings.Contains(body, "Ready to apply") || !strings.Contains(body, "Generate draft invoice") || strings.Contains(body, "Hidden page") {
+	if code != 200 || !strings.Contains(body, "Ready to apply") || !strings.Contains(body, "Generate draft invoice") || !strings.Contains(body, "Other page") {
 		t.Fatalf("worklist page %d", code)
 	}
 	if !strings.Contains(body, "Apply flat fee</button>") {
@@ -574,9 +571,8 @@ func TestPagesRenderAndPost(t *testing.T) {
 		t.Fatalf("zero payment must show an error: %s", loc)
 	}
 	for _, p := range []string{"/billing/invoices", "/billing/time", "/billing/payments", "/billing/reports/ar-aging", "/billing/reports/unbilled-time"} {
-		code, body := a.page(f.staff, p)
-		if code != 200 || strings.Contains(body, "Hidden page") {
-			t.Fatalf("%s: %d or leaked the wall", p, code)
+		if code, _ := a.page(f.staff, p); code != 200 {
+			t.Fatalf("%s: %d", p, code)
 		}
 	}
 	_, body = a.page(f.accountant, "/billing/time")

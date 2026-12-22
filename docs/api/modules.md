@@ -2,7 +2,7 @@
 
 A module calls the core with its install token. It adds `X-Togavsu-Context-Token` to act for the person on its screen and leaves it off to act as itself.
 
-Operation shapes, scopes, and `module_delegation` values are in `api/openapi/v1/openapi.json` and `api/openapi/v1/mcp-tools.json`. MCP access is in [mcp.md](mcp.md). Walls, grants, errors, paging, and webhook signatures are in [API conventions](conventions.md). How to build and test a module package is in the [module kit guide](../modules/MODULE-KIT.md).
+Operation shapes, scopes, and `module_delegation` values are in `api/openapi/v1/openapi.json` and `api/openapi/v1/mcp-tools.json`. MCP access is in [mcp.md](mcp.md). Access rules, grants, errors, paging, and webhook signatures are in [API conventions](conventions.md). How to build and test a module package is in the [module kit guide](../modules/MODULE-KIT.md).
 
 ## Module ids
 
@@ -43,7 +43,7 @@ Sidebar entries, `matter_items` panels and actions, quick-create items, and sear
 
 Sidebar entries take section, subgroup, icon, order, and badge fields. `GET /api/v1/nav/context` fills the badges as the viewer.
 
-A widget's `target` names one of the module's tabs (`tab`) or a core page (`page`), plus optional `params`. Opening the core page checks that page's role, scope, and matter wall, not only whether the widget shows. External, `javascript:`, `data:`, network, traversal, and other-module targets are refused.
+A widget's `target` names one of the module's tabs (`tab`) or a core page (`page`), plus optional `params`. Opening the core page checks that page's role and scope, not only whether the widget shows. External, `javascript:`, `data:`, network, traversal, and other-module targets are refused.
 
 ### Help pages
 
@@ -65,11 +65,11 @@ A marker has a plain-text label and a six-digit hex color. It may also name a di
 
 A module bearer token with no `X-Togavsu-Context-Token` is the module's service principal. It runs only operations whose `module_delegation` is `service_principal`, `delegated_viewer_or_service_principal`, or `delegated_viewer_or_noninteractive`; every other operation answers `scope_denied`. A junk `X-Togavsu-Task-Authorization` header doesn't open an unmarked write. Only `delegated_viewer_or_noninteractive` skips the service-call gate, and its handler then checks the grant.
 
-The service set reads contacts, matters, conflicts, calendar events, deadlines, notes, the timeline, Markdown renditions, file lists, matter parties filtered by contact, addresses, roles and field definitions, the firm time zone, the firm profile (`firm:read`), and the user directory (`users:directory`). It also writes: contacts with their emails and phones, matters, matter parties, notes, conflict records, calendar events, deadlines, file status, notifications, timeline events, and mail. Each operation needs its own read or write scope. County, practice area, party role, and custom field definition reads also take a module viewer call. `listContact` filters on exact `email` and `phone`. `getConflictCheck` runs as a service principal. `getPaymentPlan` (`payments:read`) runs as a service principal too, so a module can find a plan's payer and check its status before sending a plan notice; it returns only the plan's `id`, `matter_id`, `payer_contact_id` and `status`, and a plan on a walled matter answers `not_found`. Listing plans and a plan's occurrences still need a viewer.
+The service set reads contacts, matters, conflicts, calendar events, deadlines, notes, the timeline, Markdown renditions, file lists, matter parties filtered by contact, addresses, roles and field definitions, the firm time zone, the firm profile (`firm:read`), and the user directory (`users:directory`). It also writes: contacts with their emails and phones, matters, matter parties, notes, conflict records, calendar events, deadlines, file status, notifications, timeline events, and mail. Each operation needs its own read or write scope. County, practice area, party role, and custom field definition reads also take a module viewer call. `listContact` filters on exact `email` and `phone`. `getConflictCheck` runs as a service principal. `getPaymentPlan` (`payments:read`) runs as a service principal too, so a module can find a plan's payer and check its status before sending a plan notice; it returns only the plan's `id`, `matter_id`, `payer_contact_id` and `status`. Listing plans and a plan's occurrences still need a viewer.
 
 Forty-nine of these operations carry a per-module limit, `modules.service_call_limit.<operationId>` (120 calls a minute by default). A call over it gets 429 `rate_limited`. Operations without one of these settings are held only by the per-token `security.api_rate_per_minute` (600 by default).
 
-Walled records stay hidden from a service principal. Lists leave them out and gets return `not_found`, after event delivery too; reading one needs a context token for a viewer inside the wall. Events give no extra read access, and no response reveals wall membership. `GET /api/v1/matter-parties?contact_id=` leaves out walled matters with no sign that anything is missing. Lifting a wall returns the records on the next read, with no catch-up events. A delegated read uses the viewer's access at the time of the call.
+A service principal reads what its approved scopes reach, on every matter. Events give no extra read access. A delegated read uses the viewer's access at the time of the call.
 
 `GET /api/v1/user-directory?matter_id=` checks access for both the caller and each candidate. Rows for anyone but clients include `work_email`.
 
@@ -88,7 +88,7 @@ Module events are named on the matter timeline and the Activities Feed.
 
 ## Books reader
 
-`books:read` is for module tokens only. It gives marked money and books reads the accountant field set, firm-wide except walled matters. A walled matter is `not_found` on a get. Lists and trust balances leave it out, and its invoice, payment, expense, and trust events don't reach a books reader. Routes include `GET /api/v1/books/profile`, `/api/v1/books/matters/{matter_id}`, and `/api/v1/books/contacts/{contact_id}`.
+`books:read` is for module tokens only. It gives marked money and books reads the accountant field set, firm-wide. Routes include `GET /api/v1/books/profile`, `/api/v1/books/matters/{matter_id}`, and `/api/v1/books/contacts/{contact_id}`.
 
 ## Notifications
 
@@ -98,15 +98,15 @@ Module events are named on the matter timeline and the Activities Feed.
 - `audience` with a `matter_id`: `responsible_attorney`, `matter_team`, or `admins_and_responsible_attorney`; or `admins`, which needs no matter
 - `recipient_roles` (`admin`, `accountant`), on a service call only
 
-A service call that names a walled `matter_id` gets `not_found`, with no count that would reveal wall membership.
+A service call that names a `matter_id` that doesn't exist gets `not_found`.
 
 ## Mail
 
-`POST /api/v1/mail/messages` (`mail:send`) resolves addresses inside the core and never returns them. The timeline's `mail.sent` row carries only the subject. A service send may go to contact parties on a named matter with no wall.
+`POST /api/v1/mail/messages` (`mail:send`) resolves addresses inside the core and never returns them. The timeline's `mail.sent` row carries only the subject. A service send may go to contact parties on a named matter.
 
 System mail can route through a module that declares `container.system_mail` and holds `mail:system`, once an admin turns on `mail.route_through_email_module` (off by default). The core sends through SMTP instead when that setting is off, no enabled module declares the route, the module answers 503 `not_configured`, or the call fails with a network error that isn't a timeout, such as a refused connection or an unknown host. Alerts about the routing module itself go through SMTP. A 422 from the module fails that message for good. Any other error keeps a queued message and tries the module again with the same `Idempotency-Key`, spread over `api.webhook_window_hours`; after `api.webhook_attempts` tries it goes by SMTP. A message the module may already have sent (a timeout or a dropped connection after the request went out, or a 409 `in_progress` or `idempotency_conflict`) never falls back to SMTP. It's held and keeps going to the module under the same key until the module answers, and the admins get one notice, naming only the mail id, once its tries are used up.
 
-`POST /api/v1/mail/matches` and `POST /api/v1/mail/filing-grants` leave out walled matters on service calls.
+`POST /api/v1/mail/matches` and `POST /api/v1/mail/filing-grants` cover every matter on service calls.
 
 ## Secrets
 
@@ -149,7 +149,7 @@ The target must be a declared staff tab (`home` or `matter`) of an enabled modul
 - Params from the `page` query and from `params` pass through only if the target tab names them in `tabs[].params`; `params` wins on a matching key.
 - A `matter` tab also gets `matter_id` without declaring it, after the core checks the viewer can read that matter. Missing, malformed, or unreadable matter context is refused.
 
-Navigation grants no record access; context tokens and matter walls still apply on the target. Same-module and core-page navigation keep their allowlist.
+Navigation grants no record access; context tokens, roles and scopes still apply on the target. Same-module and core-page navigation keep their allowlist.
 
 ### Restore notice
 
@@ -181,7 +181,7 @@ Manifest `staff_banner` reserves a fixed-height sandboxed frame above every staf
 
 ## Client portal
 
-Client tabs use `placement: client` and live at `/portal` and `/portal/{module_id}/{tab_id}`. Client matter reads, trust reads (`/api/v1/me/trust`, `/api/v1/me/trust-ledger`), contact self-edit (`/api/v1/me/contact`), client access management (`client_access:*` scopes), and appointments (`/api/v1/me/appointments`) apply the same walls and the `client_access.days_after_close` window.
+Client tabs use `placement: client` and live at `/portal` and `/portal/{module_id}/{tab_id}`. Client matter reads, trust reads (`/api/v1/me/trust`, `/api/v1/me/trust-ledger`), contact self-edit (`/api/v1/me/contact`), client access management (`client_access:*` scopes), and appointments (`/api/v1/me/appointments`) apply the same client scope and the `client_access.days_after_close` window.
 
 On `PATCH /api/v1/me/contact`:
 
@@ -195,7 +195,7 @@ On `PATCH /api/v1/me/contact`:
 
 ### Portal links
 
-`GET /api/v1/portal/links?kind=invoice|plan|payment_method|signature&id=` (`getPortalLink`, `invoices:read`, staff or a module) returns `{kind, id, url}`, the absolute client portal address for that record. An invoice's address is the one the core's invoice email carries, `/portal/client-portal/invoices?invoice_id={id}` on the firm's host, and needs the client portal module turned on. A plan gives `/portal/plans/{id}` and a payment method `/portal/plans/{id}/method`. A signature request (its `signature_request_id`) gives `/portal/signatures/{id}`, a core page that checks the signed-in client is a signer on that request and only then opens lawpay-docuseal's `sign` tab, which opens DocuSeal for that signer; anyone else, and a request that is finished, declined, voided or expired, gets a plain page saying so. It needs lawpay-docuseal turned on. The caller must be able to read the record, so walls apply. A module that texts or emails a client a link sends this address and never builds one. Every address needs the client to sign in, and a signed-out browser on a portal page goes to the sign-in page. 409 when the firm's host isn't set or, for an invoice, the client portal module is off, or, for a signature request, lawpay-docuseal is off.
+`GET /api/v1/portal/links?kind=invoice|plan|payment_method|signature&id=` (`getPortalLink`, `invoices:read`, staff or a module) returns `{kind, id, url}`, the absolute client portal address for that record. An invoice's address is the one the core's invoice email carries, `/portal/client-portal/invoices?invoice_id={id}` on the firm's host, and needs the client portal module turned on. A plan gives `/portal/plans/{id}` and a payment method `/portal/plans/{id}/method`. A signature request (its `signature_request_id`) gives `/portal/signatures/{id}`, a core page that checks the signed-in client is a signer on that request and only then opens lawpay-docuseal's `sign` tab, which opens DocuSeal for that signer; anyone else, and a request that is finished, declined, voided or expired, gets a plain page saying so. It needs lawpay-docuseal turned on. The caller must be able to read the record, so role and client scope apply. A module that texts or emails a client a link sends this address and never builds one. Every address needs the client to sign in, and a signed-out browser on a portal page goes to the sign-in page. 409 when the firm's host isn't set or, for an invoice, the client portal module is off, or, for a signature request, lawpay-docuseal is off.
 
 ## Contact phone actions
 
@@ -203,7 +203,7 @@ Manifest `contact_phone_items` adds actions to a contact's phone rows and needs 
 
 ## Phone lookup
 
-`GET /api/v1/contacts/lookup-phone?e164=` (`lookupContactPhone`, CORE-43) needs `contacts:read` and works with a viewer or the module's own token. It returns every contact whose current phone number is that E.164 number, with the contact's name, the phone's id, and the contact's open and on-hold matters by number and name. Stored numbers typed with spaces, dashes or brackets match too. Encode the plus as `%2B`. Walls apply: a walled matter the caller is outside of is left out, so a module's own token can get a contact with no matter. The kit has `modulekit.PhoneLookupPath`, `modulekit.PhoneLookupContact` and `coretest.Core.LookupPhone`.
+`GET /api/v1/contacts/lookup-phone?e164=` (`lookupContactPhone`, CORE-43) needs `contacts:read` and works with a viewer or the module's own token. It returns every contact whose current phone number is that E.164 number, with the contact's name, the phone's id, and the contact's open and on-hold matters by number and name. Stored numbers typed with spaces, dashes or brackets match too. Encode the plus as `%2B`. A contact whose matters are all closed comes back with no matter. The kit has `modulekit.PhoneLookupPath`, `modulekit.PhoneLookupContact` and `coretest.Core.LookupPhone`.
 
 ## Files
 
@@ -213,7 +213,7 @@ When a module asks for a zip archive, the core checks each of its `entries` as t
 
 ### File share links
 
-`GET /api/v1/files/{file_id}/share-link` (`getFileShareLink`, CORE-44) needs `files:read` and `files:share`, and the caller must be able to read the file, so walls and attorney-only rules apply. It returns `{url, expires_at}`. The address, `https://{firm host}/share/f/{secret}`, needs no sign-in and serves the file's current version once; a second open, or an open after `files.share_link_minutes` (60 by default), answers 410. A file trashed, quarantined or walled away from the maker since answers 410 too. The core keeps only a hash of the secret and audits the link without it. The address appears only in the response that made it: hand it to the provider and never store, log or show it. The kit has `modulekit.GetFileShareLink` and `modulekit.FileShareScope`.
+`GET /api/v1/files/{file_id}/share-link` (`getFileShareLink`, CORE-44) needs `files:read` and `files:share`, and the caller must be able to read the file, so role, scope and attorney-only rules apply. It returns `{url, expires_at}`. The address, `https://{firm host}/share/f/{secret}`, needs no sign-in and serves the file's current version once; a second open, or an open after `files.share_link_minutes` (60 by default), answers 410. A file trashed, quarantined or no longer readable by the maker since answers 410 too. The core keeps only a hash of the secret and audits the link without it. The address appears only in the response that made it: hand it to the provider and never store, log or show it. The kit has `modulekit.GetFileShareLink` and `modulekit.FileShareScope`.
 
 ### Publishing as a person
 
@@ -228,7 +228,7 @@ A module service status write covers only files the module published, plus the s
 Every non-targeted `file.*` event that names a file, including `file.updated`, `file.downloaded`, `file.trashed`, and `file.purged`, needs approved `events:read`, a matching subscription, approved `files:read`, and the module's service read access to the file where it sits now. That check runs before the event is queued:
 
 - A module without `files:read` doesn't get `file.updated` or `file.downloaded`.
-- Walled, attorney-only, and non-matter (contact-only or library) files the module's service principal can't read produce no delivery. A delegated viewer's access doesn't count for background delivery.
+- Attorney-only and non-matter (contact-only or library) files the module's service principal can't read produce no delivery. A delegated viewer's access doesn't count for background delivery.
 - Purging doesn't hold back `file.purged` or older pending events; the check ignores only the purge marker. File reads and byte downloads still return `not_found` after a purge.
 - A missing file service or file row fails closed. Other visibility errors stop the event from being queued.
 
@@ -236,7 +236,7 @@ Targeted publication grants and books-reader filtering keep their own rules. Of 
 
 ### Core update 3 events
 
-`invoices.sent` (beside `invoice.sent`), `invoices.due_soon` (once a day for each open invoice due today or in the next 14 days), `calendar.event_created`, `calendar.event_updated` and `calendar.event_deleted` (beside `calendar_event.*`), and the `payments.*` plan and autopay events go out on the same bus with the read scope of the record they name (`invoices:read`, `calendar:read`, `payments:read`) and the same wall rules. `invoices.*` and `payments.*` add `invoice_id`, `plan_id`, `occurrence_id`, `autopay_id`, `payment_id` and `amount_cents` where they apply; an invoice's `amount_cents` is its balance due. None carries card or bank details. An event sent under a second name has its own id.
+`invoices.sent` (beside `invoice.sent`), `invoices.due_soon` (once a day for each open invoice due today or in the next 14 days), `calendar.event_created`, `calendar.event_updated` and `calendar.event_deleted` (beside `calendar_event.*`), and the `payments.*` plan and autopay events go out on the same bus with the read scope of the record they name (`invoices:read`, `calendar:read`, `payments:read`) and the same scope rules. `invoices.*` and `payments.*` add `invoice_id`, `plan_id`, `occurrence_id`, `autopay_id`, `payment_id` and `amount_cents` where they apply; an invoice's `amount_cents` is its balance due. None carries card or bank details. An event sent under a second name has its own id.
 
 ## Payments and records
 
@@ -246,9 +246,9 @@ A payment processor registers through `payment_processor` and uses the delivered
 
 Refunds live in `payment_refunds`. A pending refund sends a `refund_authorization` grant to the module the payment came from. That module presents the grant in `X-Togavsu-Task-Authorization` on `updatePaymentRefundStatus`, in place of a viewer. Completing a trust refund posts a trust entry under the [below-zero rule](conventions.md#below-zero-flag).
 
-The signature module recorded on a fee agreement may move it from `sent` to `signed`. A service call on a walled matter is `not_found`.
+The signature module recorded on a fee agreement may move it from `sent` to `signed`.
 
-Contact-only payment extensions returned through `include` and published module views use billing's contact-party wall check, the same as `GET /api/v1/payments/{payment_id}`. If the contact is later placed only on a matter the viewer can't read, the payment's module rows disappear for that viewer; a viewer with access keeps them, and removing the wall brings them back on the next read. Payments tied to a matter follow that matter's rules.
+Contact-only payment extensions returned through `include` and published module views use billing's contact-party check, the same as `GET /api/v1/payments/{payment_id}`. Payments tied to a matter follow that matter's rules.
 
 ### Conflict check names
 
@@ -367,7 +367,7 @@ The consumer calls `POST /api/v1/modules/contracts/{contract}/{operation}` (`cal
 
 A contract has one provider per firm unless every linked provider declares `many: true`. A `many: false` provider already linked blocks a second one, even if the new one sets `many: true`. On a many-provider contract, the consumer lists linked provider ids with `GET /api/v1/modules/contracts/{contract}/providers` and picks one with `X-Togavsu-Contract-Provider` (a module id, never an address). Without that header, the earliest link by `created_at`, then `id`, is used.
 
-When the consumer sent a viewer context, the provider gets a fresh context signed for it. The provider verifies or delegates it with its own bearer, and live links, roles, matter walls, and both modules' scopes still apply. Unlinking voids the forwarded context.
+When the consumer sent a viewer context, the provider gets a fresh context signed for it. The provider verifies or delegates it with its own bearer, and live links, roles, client scope, and both modules' scopes still apply. Unlinking voids the forwarded context.
 
 ## Core-brokered contract events
 
@@ -381,7 +381,7 @@ Both kinds bind `X-Togavsu-Sender` to the provider that pushed them, through unl
 
 ## Payment plans contract
 
-`payment.plans.v1` has no consumer module: the core is the consumer. A processor module that has the contract's setup (enabled, `payment_processor` declared, all five operations provided, `contracts:provide` and `payments:write` approved) runs the payment plans saved with it. The core calls the module's declared paths itself, signed with the module's webhook secret and the core's own sender (`X-Togavsu-Sender: core`, `X-Togavsu-Contract-Consumer: core`), with no context token, after it checks roles and walls. There's no contract link to make, and `callModuleContract` doesn't carry this contract.
+`payment.plans.v1` has no consumer module: the core is the consumer. A processor module that has the contract's setup (enabled, `payment_processor` declared, all five operations provided, `contracts:provide` and `payments:write` approved) runs the payment plans saved with it. The core calls the module's declared paths itself, signed with the module's webhook secret and the core's own sender (`X-Togavsu-Sender: core`, `X-Togavsu-Contract-Consumer: core`), with no context token, after it checks roles. There's no contract link to make, and `callModuleContract` doesn't carry this contract.
 
 The module pushes `plan.authorization_finished`, `plan.occurrence_paid` and `plan.occurrence_failed` in the broadcast envelope to `POST /api/v1/modules/contracts/payment.plans.v1/events`, with `contracts:provide` and `payments:write` on its bearer. The targeted envelope is refused. The core records the event in the same request and forwards it to no module: 204 once recorded or for a repeat `event_id`, 404 for an unknown `plan_id`, 403 when the plan is recorded with another module or the pushing module lacks its setup. See [Payment plans](../payments/payment-plans.md) for what each event records.
 
@@ -458,11 +458,11 @@ A module service principal with approved `calendar:read` can read firm-wide occu
 GET /api/v1/calendar-events?view=occupancy&from_time=…&to_time=…
 ```
 
-On MCP this is `listCalendarEvent`. It returns intervals for events on matters with no wall, events with no matter, and walled events with no assigned attendee. An event counts as assigned when it has at least one active attendee user; deactivated users don't count. Reactivating an attendee hides that walled interval on the next read. Removing a wall leaves unassigned intervals as they were and adds assigned ones on the next read. The installer's own wall membership grants nothing.
+On MCP this is `listCalendarEvent`. It returns intervals for every event, with or without a matter.
 
-Each interval holds only `starts_at`, `ends_at`, and `all_day`; an id, title, matter, kind, attendee, video, or walled flag is never in it. Every live event gives its own interval, overlaps included, and an interval from a walled event looks exactly like any other, down to its order, paging, caching, and errors. The usual date range and paging limits apply. User, matter, and kind filters are refused, and a viewer can't use occupancy.
+Each interval holds only `starts_at`, `ends_at`, and `all_day`; an id, title, matter, kind, attendee, or video is never in it. Every live event gives its own interval, overlaps included. The usual date range and paging limits apply. User, matter, and kind filters are refused, and a viewer can't use occupancy.
 
-`view=busy&user_id=` needs an active user and returns `starts_at`, `ends_at`, and `all_day` across walls for events where that user is an attendee. Unassigned walled events show only on the service occupancy read. Ordinary event lists and gets keep every wall.
+`view=busy&user_id=` needs an active user and returns `starts_at`, `ends_at`, and `all_day` for events where that user is an attendee. Ordinary event lists and gets keep their role and scope rules.
 
 <a id="core-update-2i-calendar-video-metadata-and-linked-navigation"></a>
 ### Calendar events take an optional `video` object
@@ -489,7 +489,7 @@ On PATCH, `requested` is optional:
 
 Two writers changing different fields merge against the current row under the event's lock. A bad video field, including a malformed, missing, or newly assigned deactivated host, returns `validation` naming the field.
 
-Staff and service principals with approved `calendar:write` use the normal calendar write and delegation rules. `video` is readable wherever the event is; occupancy and busy show none of it. `calendar_event.created` and `calendar_event.updated` keep their envelope and carry no `video`; fetch it with `getCalendarEvent`, where the event's wall applies.
+Staff and service principals with approved `calendar:write` use the normal calendar write and delegation rules. `video` is readable wherever the event is; occupancy and busy show none of it. `calendar_event.created` and `calendar_event.updated` keep their envelope and carry no `video`; fetch it with `getCalendarEvent`, where the event's access rules apply.
 
 The kit exposes `CalendarVideo`, `CalendarVideoPatch`, `CalendarOccupancyBlock`, and `CalendarBusyBlock`. In coretest, `c.CalendarOccupancy(moduleID, from, to)` calls the real service endpoint.
 

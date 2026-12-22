@@ -141,6 +141,15 @@ func (s *Service) readInvoice(ctx context.Context, p domain.Principal, inv Invoi
 	})
 }
 
+// CheckInvoiceRead applies the invoice's read policy without marking it viewed.
+func (s *Service) CheckInvoiceRead(ctx context.Context, p domain.Principal, id domain.ID) error {
+	inv, err := s.invoice(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.readInvoice(ctx, p, inv)
+}
+
 // forReader returns inv as p may see it: a client-only principal gets only the InvoiceClient
 // allowlist (ClientInvoice), so every surface built on the service (API, pages, MCP, modules,
 // portal) is redacted here rather than in its handler.
@@ -197,6 +206,9 @@ func (s *Service) markViewed(ctx context.Context, p domain.Principal, id domain.
 // each narrowed to the client allowlist.
 func (s *Service) Invoices(ctx context.Context, p domain.Principal, f InvoiceFilter) ([]Invoice, error) {
 	if err := s.gate.Allow(ctx, p, domain.ResourceRef{Resource: domain.ResInvoice, Action: domain.ActionRead}); err != nil && !ClientOnly(p) {
+		return nil, err
+	}
+	if err := s.checkBillingMatterFilter(ctx, p, f.MatterID); err != nil {
 		return nil, err
 	}
 	w := Where{MatterID: f.MatterID, FromDate: f.FromDate, ToDate: f.ToDate, Head: true, Desc: f.Newest, ByDue: f.ByDue, DueBefore: f.DueBefore}

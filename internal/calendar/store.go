@@ -2,7 +2,6 @@ package calendar
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -24,10 +23,6 @@ type Store interface {
 	// EventsBetween lists, in start order, at least every event overlapping [from, to):
 	// callers still apply the exact window test.
 	EventsBetween(ctx context.Context, from, to time.Time) ([]Event, error)
-	// OccupancyCandidates projects EventsBetween into intervals and the inputs to
-	// the service's occupancy wall policy, including current active-user assignment.
-	// User lookup failures fail the read. It uses the same start/id order.
-	OccupancyCandidates(ctx context.Context, from, to time.Time) ([]OccupancyCandidate, error)
 	// EventsAfter is EventsBetween in start order from just after the event at (start,
 	// id) (zero after: from the first), at most limit events. A non-zero matter keeps
 	// only that matter's events, so a matter's page does not page through the calendar.
@@ -159,35 +154,6 @@ func (m *Memory) EventsAfter(ctx context.Context, _, _ time.Time, matter domain.
 // EventsBetween is Events; the caller's window test does the narrowing.
 func (m *Memory) EventsBetween(ctx context.Context, _, _ time.Time) ([]Event, error) {
 	return m.Events(ctx)
-}
-
-func (m *Memory) OccupancyCandidates(ctx context.Context, from, to time.Time) ([]OccupancyCandidate, error) {
-	rows, err := m.EventsBetween(ctx, from, to)
-	if err != nil {
-		return nil, err
-	}
-	var out []OccupancyCandidate
-	active := map[domain.ID]bool{}
-	for _, row := range rows {
-		candidate := OccupancyCandidate{StartsAt: row.StartsAt, EndsAt: row.EndsAt, MatterID: row.MatterID, AllDay: row.AllDay}
-		for _, id := range row.Attendees {
-			assigned, ok := active[id]
-			if !ok {
-				u, err := m.users.Get(ctx, id)
-				if err != nil && !errors.Is(err, repository.ErrNotFound) && !isCode(err, domain.CodeNotFound) {
-					return nil, err
-				}
-				assigned = err == nil && u.Active
-				active[id] = assigned
-			}
-			if assigned {
-				candidate.HasActiveAttendee = true
-				break
-			}
-		}
-		out = append(out, candidate)
-	}
-	return out, nil
 }
 
 func (m *Memory) Events(context.Context) ([]Event, error) {

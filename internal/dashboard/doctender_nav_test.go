@@ -15,7 +15,7 @@ import (
 var _ ReviewQueue = (*doctender.Service)(nil)
 
 // fakeQueue counts per viewer, the way doctender.Service.OpenCount answers only with the
-// items the viewer's walls and roles let them read.
+// items the viewer's role lets them read.
 type fakeQueue struct {
 	counts map[domain.ID]int
 	asked  []domain.Principal
@@ -46,8 +46,8 @@ func hasSection(nc NavContext, id string) bool {
 }
 
 // PRD 8.21 / AC-019: the review queue is the Doc Tender entry in the sidebar's Documents
-// section, with a live count, for admins, attorneys and staff; the count is the Doc Tender
-// service's answer for the viewer, so walled items the viewer can't read are not counted.
+// section, with a live count, for admins and attorneys only; the count is the Doc Tender
+// service's answer for the viewer, so items the viewer can't read are not counted.
 func TestDocTenderSidebarEntryAndLiveCount(t *testing.T) {
 	ctx := context.Background()
 	svc, _, _ := newTestService(t, nil)

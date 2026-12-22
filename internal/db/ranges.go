@@ -61,6 +61,9 @@ func MigrationRanges() []MigrationRange {
 		// 2412, and goose refuses a lower version that arrives later. 2413-2419 stay
 		// with court-calendaring.
 		{Task: "page-layouts", Min: 2420, Max: 2429},
+		{Task: "d2-core-hooks", Min: 2430, Max: 2439},
+		{Task: "open-matter-access", Min: 2440, Max: 2449},
+		{Task: "optional-decision-model", Min: 2460, Max: 2469},
 	}
 }
 

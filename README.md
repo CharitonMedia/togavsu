@@ -1,6 +1,6 @@
 # Togavsu
 
-Togavsu is source-available practice management software for solo and small law firms. Your firm runs its own copy with Docker, and the data stays in your own Postgres database. The website is [togavsu.com](https://togavsu.com).
+Togavsu is open-source practice management software for solo and small law firms. Your firm runs its own copy with Docker, and the data stays in your own Postgres database. The website is [togavsu.com](https://togavsu.com).
 
 ![Attorney Home screen in the Togavsu public demo, at a sample law firm with made-up clients](docs/images/attorney-home.webp)
 
@@ -24,7 +24,7 @@ The trust ledger is locked in the database before the app first starts, and the 
 
 A client's trust balance can go negative. Togavsu posts the entry anyway and raises a flag, which goes by email to every admin and the lead attorney and stays open until an attorney, staff member or admin resolves it with a note.
 
-## An agent works inside one user's role and matter walls
+## An agent works inside one user's role
 
 An agent connects at `/mcp` with a token an admin issues for one user. Each call goes through the same handler as the REST API under `/api/v1`, and the token's scopes can't go past that user's role.
 
@@ -56,7 +56,7 @@ Follow [the install guide](docs/release/INSTALL.md), or have Claude Code or Code
 - Codex: open this repository and ask it to install Togavsu. [AGENTS.md](AGENTS.md) points it at the skill.
 - Any other agent: give it the `skills/togavsu-setup` folder from this repository.
 
-## Fifteen modules, all free and signed
+## Sixteen modules, all free and signed
 
 Modules add features such as email, a client portal, intake, and QuickBooks sync. Each signed release of the core carries every module's signed package as `<id>.signed.json`, matched to that core version. Each package is also attached to its own release in its `CharitonMedia/togavsu-<module>` repository. A source build has no signed packages, so it runs without modules until a signed release is out.
 
@@ -66,9 +66,9 @@ To install a module once a signed release is listed:
 2. Open Administrative > Modules and marketplace. Under **Install from a file**, pick the file and click **Install**.
 3. Approve each permission it asks for, then click **Save decisions**. A required permission you decline cancels the install.
 
-## Chariton Media licenses hosting at $500 a year plus $2 a seat a month
+## Apache-2.0: free to self-host or host commercially
 
-Each install serves one firm. Anyone who hosts Togavsu for pay, or serves it to a firm other than their own, needs that license. There's no warranty. [LICENSE-SUMMARY.md](LICENSE-SUMMARY.md) explains [LICENSE](LICENSE) in plain English.
+The original core and public module SDK are licensed under Apache-2.0. Each install serves one firm. There is no software license fee for commercial hosting. Independent modules and third-party components retain their own terms. Optional managed hosting and support are separate services. [LICENSE-SUMMARY.md](LICENSE-SUMMARY.md) explains [LICENSE](LICENSE).
 
 ## Report a bug
 

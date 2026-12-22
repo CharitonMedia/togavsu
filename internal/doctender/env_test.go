@@ -114,11 +114,10 @@ func testDB(t *testing.T) *sql.DB {
 	return pool
 }
 
-// directory is the files Directory, wall reader and Doc Tender Matters for a test.
+// directory is the files Directory, matter reader and Doc Tender Matters for a test.
 type directory struct {
 	mu      sync.Mutex
 	matters map[domain.ID]MatterInfo
-	walls   map[domain.ID][]domain.ID
 }
 
 func (d *directory) Matter(_ context.Context, id domain.ID) (MatterInfo, error) {
@@ -161,17 +160,8 @@ func (f filesDir) OpenMatters(ctx context.Context) ([]files.Matter, error) {
 
 func (f filesDir) UserContact(context.Context, domain.ID) (domain.ID, error) { return "", nil }
 
-func (d *directory) View(_ context.Context, p domain.Principal, matter domain.ID) (domain.WallView, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	v := domain.WallView{}
-	for _, u := range d.walls[matter] {
-		v.Walled = true
-		if u == p.UserID {
-			v.Allows = true
-		}
-	}
-	return v, nil
+func (d *directory) View(context.Context, domain.Principal, domain.ID) (domain.MatterView, error) {
+	return domain.MatterView{}, nil
 }
 
 func (d *directory) setStatus(id domain.ID, status string) {
@@ -241,8 +231,8 @@ type quiet struct{}
 
 func (quiet) SettingChanged(context.Context, settings.Change) error { return nil }
 
-// env is one test install: users of every role, an open client matter, a walled
-// matter, a closed matter, the files store on local disk, the settings registry, a
+// env is one test install: users of every role (two attorneys), an open client
+// matter, a second open matter, a closed matter, the files store on local disk, the settings registry, a
 // test model provider on the OpenAI wire, and Tesseract as the second reader.
 type env struct {
 	t     *testing.T
@@ -263,10 +253,8 @@ type env struct {
 	laya   *fakeLaya
 	router *Router
 
-	// accountant is a person outside the firm's case work: no review queue, no
-	// attorney-only file. Staff are firm people and see what an attorney sees.
-	admin, attorney, staff, accountant, outsider, system domain.Principal
-	open, walled, closed, other                          domain.ID
+	admin, attorney, staff, attorney2, system domain.Principal
+	open, second, closed, other               domain.ID
 }
 
 func id(t *testing.T) domain.ID {
@@ -299,6 +287,11 @@ func (glyphReader) Read(_ context.Context, img []byte) (string, error) {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWithLaya(t, true)
+}
+
+func newEnvWithLaya(t *testing.T, enableLaya bool) *env {
+	t.Helper()
 	ctx := context.Background()
 	pool := testDB(t)
 	e := &env{t: t, ctx: ctx, pool: pool, mail: &mailbox{}, notes: &notices{}, clock: &clock{t: time.Date(2026, 11, 10, 15, 0, 0, 0, time.UTC)}}
@@ -319,8 +312,7 @@ VALUES (?,?,?,?,?,?,?,1,0,NULL,'','')`, u, at, at, sys, name, string(u)+"@exampl
 	e.admin = user("Admin", `["admin","attorney"]`, domain.RoleAdmin, domain.RoleAttorney)
 	e.attorney = user("Attorney", `["attorney"]`, domain.RoleAttorney)
 	e.staff = user("Staff", `["staff"]`, domain.RoleStaff)
-	e.accountant = user("Accountant", `["accountant"]`, domain.RoleAccountant)
-	e.outsider = user("Outsider", `["attorney"]`, domain.RoleAttorney)
+	e.attorney2 = user("Second Attorney", `["attorney"]`, domain.RoleAttorney)
 	dt := user("Doc Tender", `["admin"]`, domain.RoleAdmin)
 	e.system = domain.Principal{UserID: dt.UserID, Source: domain.SourceSystem}
 	area := id(t)
@@ -333,17 +325,16 @@ VALUES (?,?,?,?,?,?,?,?,'',?,'','','','','','','hourly',0,0,?)`, m, at, at, sys,
 		return m
 	}
 	e.open = matter("2026-0001", "open", "23AR-CV00825")
-	e.walled = matter("2026-0002", "open", "")
+	e.second = matter("2026-0002", "open", "")
 	e.closed = matter("2025-0099", "closed", "")
 	e.other = matter("2026-0003", "open", "24JE-DR01234")
 	e.dir = &directory{
 		matters: map[domain.ID]MatterInfo{
 			e.open:   {ID: e.open, Number: "2026-0001", Name: "Example dissolution", Status: "open", CaseNumber: "23AR-CV00825", ClientFirst: "Jordan", ClientLast: "Example", Parties: []string{"Jordan Example", "Riley Example"}},
-			e.walled: {ID: e.walled, Number: "2026-0002", Name: "Sealed matter", Status: "open", ClientFirst: "Casey", ClientLast: "Sample", Parties: []string{"Casey Sample"}},
+			e.second: {ID: e.second, Number: "2026-0002", Name: "Second matter", Status: "open", ClientFirst: "Casey", ClientLast: "Sample", Parties: []string{"Casey Sample"}},
 			e.closed: {ID: e.closed, Number: "2025-0099", Name: "Old matter", Status: "closed", ClientLast: "Archive", Parties: []string{"Pat Archive"}},
 			e.other:  {ID: e.other, Number: "2026-0003", Name: "Acme estate", Status: "open", CaseNumber: "24JE-DR01234", ClientOrg: "Acme Holding Company of Missouri LLC", Parties: []string{"Morgan Testperson"}},
 		},
-		walls: map[domain.ID][]domain.ID{e.walled: {e.attorney.UserID, e.staff.UserID, e.system.UserID}},
 	}
 	reg, err := settings.New(settings.NewMemory(), quiet{})
 	if err != nil {
@@ -361,7 +352,7 @@ VALUES (?,?,?,?,?,?,?,?,'',?,'','','','','','','hourly',0,0,?)`, m, at, at, sys,
 	root := t.TempDir()
 	var svc *Service
 	e.files, err = files.New(files.Config{
-		Pool: pool, Audit: aud, Settings: reg, Directory: filesDir{e.dir}, Walls: e.dir, Mail: e.mail, Key: key,
+		Pool: pool, Audit: aud, Settings: reg, Directory: filesDir{e.dir}, Matters: e.dir, Mail: e.mail, Key: key,
 		StagingDir: root + "/staging", Now: e.clock.now,
 		OnVersion: func(ctx context.Context, ev files.VersionCreated) {
 			if svc != nil {
@@ -382,10 +373,12 @@ VALUES (?,?,?,?,?,?,?,?,'',?,'','','','','','','hourly',0,0,?)`, m, at, at, sys,
 	e.set("ai.primary_fast_model", "gpt-test-fast")
 	e.set("ai.speech_to_text_model", "whisper-test")
 	e.laya = newFakeLaya(t)
-	e.set("doctender.laya_url", e.laya.srv.URL)
+	if enableLaya {
+		e.set("doctender.laya_url", e.laya.srv.URL)
+	}
 	e.router = &Router{Settings: reg, BaseURLs: map[string]string{ProviderOpenAI: e.ai.srv.URL, ProviderAnthropic: e.ai.srv.URL}}
 	e.extra = map[string]string{}
-	e.deps = Deps{Pool: pool, Files: e.files, Settings: overlay{reg: reg, extra: e.extra}, Models: e.router, Matters: e.dir, Walls: e.dir, Mail: e.mail, Notify: e.notes, Audit: aud,
+	e.deps = Deps{Pool: pool, Files: e.files, Settings: overlay{reg: reg, extra: e.extra}, Models: e.router, Matters: e.dir, MatterViews: e.dir, Mail: e.mail, Notify: e.notes, Audit: aud,
 		Second: secondReader(t), System: e.system, Worker: "worker-1", Now: e.clock.now}
 	svc, err = New(e.deps)
 	if err != nil {

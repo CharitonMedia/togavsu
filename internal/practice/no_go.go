@@ -249,7 +249,7 @@ type NoGoLoginAttempt struct {
 	Outcome string    `json:"outcome"`
 }
 
-// NoGoAudits applies the same walls and attorney-only reason rule as conflict reads.
+// NoGoAudits applies the same matter access and attorney-only reason rule as conflict reads.
 func (s *Service) NoGoAudits(ctx context.Context, p domain.Principal, matter domain.ID) ([]NoGoAuditRecord, error) {
 	if err := s.gateMatterShared(ctx, p, matter, domain.ActionRead, false); err != nil {
 		return nil, err

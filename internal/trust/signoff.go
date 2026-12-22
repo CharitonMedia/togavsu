@@ -24,10 +24,8 @@ import (
 // unsigned trust_reconciliations row through the Reconcile service, and the signed
 // version and its report stay. Signing the new row makes the next version.
 //
-// Access: signing needs a role listed in trust.recon_signoff_roles (default attorney,
-// staff and admin); reopening needs the admin role; reading needs trust read. Every call is
-// about one bank account, so a caller outside the wall of any matter with money in the
-// account gets not_found and nothing is stored, as for import and matching.
+// Access: signing needs a role listed in trust.recon_signoff_roles (default attorney
+// and admin); reopening needs the admin role; reading needs trust read.
 
 // Sign-off row actions.
 const (
@@ -256,8 +254,6 @@ func (s *Service) allowRead(ctx context.Context, who domain.Principal) error {
 }
 
 // allowSign checks that who holds a role the firm lists in trust.recon_signoff_roles.
-// Callers check the account's walls first, so someone outside a wall gets not_found
-// whatever their role.
 func (s *Service) allowSign(ctx context.Context, who domain.Principal) error {
 	if err := s.allowRead(ctx, who); err != nil {
 		return err
@@ -315,21 +311,6 @@ func (s *Service) personName(ctx context.Context, who domain.Principal) string {
 	return u.Name
 }
 
-// reconForWrite loads a reconciliation and checks the account's walls. A wall hides it.
-func (s *Service) reconForWrite(ctx context.Context, who domain.Principal, id domain.ID) (Reconciliation, error) {
-	r, err := s.reconciliation(ctx, id)
-	if err != nil {
-		return Reconciliation{}, err
-	}
-	if _, err := s.reconAccount(ctx, who, r.TrustAccountID); err != nil {
-		if apiCode(err) == domain.CodeNotFound {
-			return Reconciliation{}, domain.NotFound("trust_reconciliation")
-		}
-		return Reconciliation{}, err
-	}
-	return r, nil
-}
-
 // SignReconciliation signs one stored reconciliation (PRD 7.7): the worksheet on its
 // statement date with its statement balance is frozen with the period's match groups,
 // and the report PDF is saved. A reconciliation that doesn't balance needs an
@@ -344,7 +325,7 @@ func (s *Service) SignReconciliation(ctx context.Context, who domain.Principal, 
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
-		r, err := s.reconForWrite(ctx, who, id)
+		r, err := s.reconciliation(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -537,7 +518,7 @@ func (s *Service) ReopenReconciliation(ctx context.Context, who domain.Principal
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
-		r, err := s.reconForWrite(ctx, who, id)
+		r, err := s.reconciliation(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -633,13 +614,13 @@ func signoffView(row signoffRow, all []signoffRow) (Signoff, error) {
 	return so, nil
 }
 
-// readSignoffs checks trust read and the account's walls for a reconciliation, then
+// readSignoffs checks trust read for a reconciliation, then
 // answers it with every sign-off row of its account.
 func (s *Service) readSignoffs(ctx context.Context, who domain.Principal, id domain.ID) (Reconciliation, []signoffRow, error) {
 	if err := s.allowRead(ctx, who); err != nil {
 		return Reconciliation{}, nil, err
 	}
-	r, err := s.reconForWrite(ctx, who, id)
+	r, err := s.reconciliation(ctx, id)
 	if err != nil {
 		return Reconciliation{}, nil, err
 	}

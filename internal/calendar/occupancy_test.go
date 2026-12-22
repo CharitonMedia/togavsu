@@ -1,7 +1,6 @@
 package calendar
 
 import (
-	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -16,20 +15,13 @@ func TestCoreUpdate2GOccupancyMemoryWindow(t *testing.T) {
 	for _, offset := range []time.Duration{-2 * time.Hour, 0, 2 * time.Hour} {
 		f.event(f.staff, EventInput{Title: "Synthetic interval", Kind: KindBlock, StartsAt: start.Add(offset), EndsAt: start.Add(offset + time.Hour)})
 	}
-	walled := f.walled("Synthetic walled occupancy")
-	f.event(f.attorney, EventInput{Title: "Hidden", Kind: KindBlock, MatterID: walled.ID, StartsAt: start, EndsAt: start.Add(time.Hour)})
+	m := f.matter("Synthetic matter occupancy")
+	f.event(f.attorney, EventInput{Title: "On a matter", Kind: KindBlock, MatterID: m.ID, StartsAt: start, EndsAt: start.Add(time.Hour)})
 	p := domain.Principal{Source: domain.SourceService, ModuleID: "occupancy-fixture", Roles: []domain.Role{domain.RoleStaff}, Scopes: []string{"calendar:read"}}
 	filter := EventFilter{From: start, To: start.Add(time.Hour)}
 	rows, err := f.svc.ListOccupancy(f.ctx, p, filter)
 	if err != nil || len(rows) != 2 || rows[0].StartsAt != start.UTC().Format(time.RFC3339) {
 		t.Fatalf("window: %+v %v", rows, err)
-	}
-	if err := f.practice.SetWall(f.ctx, f.attorney, walled.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	rows, err = f.svc.ListOccupancy(f.ctx, p, filter)
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("lifting wall: %+v %v", rows, err)
 	}
 	p.Scopes = nil
 	if _, err := f.svc.ListOccupancy(f.ctx, p, filter); code(err) != domain.CodeForbidden {
@@ -37,39 +29,19 @@ func TestCoreUpdate2GOccupancyMemoryWindow(t *testing.T) {
 	}
 }
 
-type occupancyWallReader struct {
-	domain.WallReader
-	calls int
-}
-
-func (w *occupancyWallReader) View(ctx context.Context, p domain.Principal, id domain.ID) (domain.WallView, error) {
-	w.calls++
-	return w.WallReader.View(ctx, p, id)
-}
-
-func TestCoreUpdate2HOccupancyMemoryPolicy(t *testing.T) {
+// Assigned and unassigned matter events show the same interval shape.
+func TestCoreUpdate2HOccupancyMemoryShape(t *testing.T) {
 	f := newFixture(t)
-	walled := f.walled("Synthetic booking")
+	m := f.matter("Synthetic booking")
 	start := at(t, "2026-11-21 10:00")
 	input := EventInput{Title: "Private", Kind: KindOther, StartsAt: start, EndsAt: start.Add(time.Hour)}
 	f.event(f.staff, input)
-	input.MatterID = walled.ID
-	hidden := f.event(f.attorney, input)
-	spy := &occupancyWallReader{WallReader: f.svc.d.Policy.Walls}
-	f.svc.d.Policy.Walls = spy
+	input.MatterID = m.ID
+	input.Attendees = []domain.ID{f.attorney.UserID}
+	f.event(f.attorney, input)
 	p := domain.Principal{Source: domain.SourceService, ModuleID: "booking", Roles: []domain.Role{domain.RoleStaff}, Scopes: []string{"calendar:read"}}
-	filter := EventFilter{From: start, To: start.Add(time.Hour)}
-	rows, err := f.svc.ListOccupancy(f.ctx, p, filter)
-	if err != nil || len(rows) != 2 || !reflect.DeepEqual(rows[0], rows[1]) || spy.calls != 0 {
-		t.Fatalf("unassigned intervals have different shape or wall path: %v %v calls=%d", rows, err, spy.calls)
-	}
-	// Assigning even one user restores the normal wall exclusion. No stale cache.
-	hidden.Attendees = []domain.ID{f.attorney.UserID}
-	if err := f.store.PutEvent(f.ctx, hidden); err != nil {
-		t.Fatal(err)
-	}
-	rows, err = f.svc.ListOccupancy(f.ctx, p, filter)
-	if err != nil || len(rows) != 1 || spy.calls != 1 {
-		t.Fatalf("assigned wall policy: %v %v calls=%d", rows, err, spy.calls)
+	rows, err := f.svc.ListOccupancy(f.ctx, p, EventFilter{From: start, To: start.Add(time.Hour)})
+	if err != nil || len(rows) != 2 || !reflect.DeepEqual(rows[0], rows[1]) {
+		t.Fatalf("occupancy: %v %v", rows, err)
 	}
 }

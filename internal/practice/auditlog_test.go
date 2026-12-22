@@ -9,40 +9,39 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// TestAuditLogKeepsWallAndRedaction is the service half of the audit-log read scope
-// (AC-003, AC-024): an admin outside a wall gets no ledger row for that matter, its
-// party contact or its note; an admin on the wall does; attorney-only values stay
-// redacted for a caller who cannot read them; rows from other services pass through.
-func TestAuditLogKeepsWallAndRedaction(t *testing.T) {
+// TestAuditLogScopeAndRedaction is the service half of the audit-log read scope
+// (AC-024): every staff, attorney and admin user gets the ledger rows of every matter,
+// its party contact and its note; a client who is not a party gets none of them;
+// attorney-only values stay redacted for a caller who cannot read them; rows from other
+// services pass through.
+func TestAuditLogScopeAndRedaction(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
-	inside := person(tid(1), domain.RoleAdmin)
-	outside := person(tid(4), domain.RoleAdmin)
+	first := person(tid(1), domain.RoleAdmin)
+	second := person(tid(4), domain.RoleAdmin)
 	attorney := person(tid(2), domain.RoleAttorney)
 	staff := person(tid(3), domain.RoleStaff)
+	client := person(tid(5), domain.RoleClient)
 	for _, u := range []struct {
 		p    domain.Principal
 		name string
-	}{{inside, "Ines Inside"}, {outside, "Otto Outside"}, {attorney, "Ada Attorney"}, {staff, "Sam Staff"}} {
+	}{{first, "Ines First"}, {second, "Otto Second"}, {attorney, "Ada Attorney"}, {staff, "Sam Staff"}, {client, "Cy Client"}} {
 		putUser(t, db, u.p, u.name)
 	}
-	area := makeArea(t, svc, inside, "Probate")
+	area := makeArea(t, svc, first, "Probate")
 
-	walled := makeMatter(t, svc, inside, area, "Walled Quist estate", "")
-	if err := svc.SetWall(ctx, inside, walled.ID, []domain.ID{inside.UserID}); err != nil {
+	quist := makeMatter(t, svc, first, area, "Quist estate", "")
+	if _, err := svc.UpdateMatter(ctx, first, quist.ID, MatterInput{Name: "Quist estate II", PracticeAreaID: area, BillingType: BillingHourly}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.UpdateMatter(ctx, inside, walled.ID, MatterInput{Name: "Walled Quist estate II", PracticeAreaID: area, BillingType: BillingHourly}); err != nil {
-		t.Fatal(err)
-	}
-	heir, err := svc.CreateContact(ctx, inside, ContactInput{Kind: KindPerson, FullName: "Hidden Heir Zebulon"})
+	heir, err := svc.CreateContact(ctx, first, ContactInput{Kind: KindPerson, FullName: "Heir Zebulon"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.AddParty(ctx, inside, walled.ID, PartyInput{ContactID: heir.ID, Role: "client", Primary: true}); err != nil {
+	if _, err := svc.AddParty(ctx, first, quist.ID, PartyInput{ContactID: heir.ID, Role: "client", Primary: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.CreateNote(ctx, inside, NoteInput{MatterID: walled.ID, Title: "Walled memo title", Body: "Walled memo body"}); err != nil {
+	if _, err := svc.CreateNote(ctx, first, NoteInput{MatterID: quist.ID, Title: "Quist memo title", Body: "Quist memo body"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -61,7 +60,7 @@ func TestAuditLogKeepsWallAndRedaction(t *testing.T) {
 	ledger = append(ledger,
 		domain.AuditEntry{Meta: domain.Meta{ID: tid(90)}, Entity: "setting", EntityID: "practice.matter_page_size", Field: "value", NewValue: "25"},
 		domain.AuditEntry{Meta: domain.Meta{ID: tid(91)}, Entity: "note", EntityID: tid(92), Field: "body", NewValue: "orphan-note-body"},
-		domain.AuditEntry{Meta: domain.Meta{ID: tid(93)}, Entity: "matter", EntityID: walled.ID, Field: "name", NewValue: "ledger-only-walled-name"},
+		domain.AuditEntry{Meta: domain.Meta{ID: tid(93)}, Entity: "matter", EntityID: quist.ID, Field: "name", NewValue: "ledger-only-quist-name"},
 	)
 
 	dump := func(rows []HistoryRow) string {
@@ -71,40 +70,27 @@ func TestAuditLogKeepsWallAndRedaction(t *testing.T) {
 		}
 		return string(raw)
 	}
-	leaks := []string{string(walled.ID), string(heir.ID), "Quist", "Zebulon", "Walled memo", "orphan-note-body", "ledger-only-walled-name"}
-
-	// No wall keeps out a signed-in admin, so the admin off the wall reads the walled
-	// rows too. Staff, also off the wall, receive none of them.
-	out := dump(svc.AuditLog(ctx, outside, ledger))
-	for _, want := range []string{"Walled Quist estate II", "Zebulon", "Walled memo", "ledger-only-walled-name", "Open Rivera estate", "practice.matter_page_size"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("admin outside the wall is missing %q: %s", want, out)
+	for name, who := range map[string]domain.Principal{"first admin": first, "second admin": second, "attorney": attorney, "staff": staff} {
+		out := dump(svc.AuditLog(ctx, who, ledger))
+		for _, want := range []string{"Quist estate II", "Zebulon", "Quist memo", "ledger-only-quist-name", "Open Rivera estate", "practice.matter_page_size"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("%s is missing %q: %s", name, want, out)
+			}
+		}
+		if strings.Contains(out, "orphan-note-body") {
+			t.Fatalf("an unscoped note row reached %s: %s", name, out)
 		}
 	}
-	if strings.Contains(out, "orphan-note-body") {
-		t.Fatalf("an unscoped note row reached the admin outside the wall: %s", out)
-	}
-	walledOut := dump(svc.AuditLog(ctx, staff, ledger))
-	for _, leak := range leaks {
-		if strings.Contains(walledOut, leak) {
-			t.Fatalf("staff outside the wall received %q: %s", leak, walledOut)
+	clientOut := dump(svc.AuditLog(ctx, client, ledger))
+	for _, leak := range []string{string(quist.ID), string(heir.ID), "Quist", "Zebulon", "orphan-note-body", "Open Rivera estate"} {
+		if strings.Contains(clientOut, leak) {
+			t.Fatalf("a client who is no party received %q: %s", leak, clientOut)
 		}
-	}
-	if !strings.Contains(walledOut, "Open Rivera estate") {
-		t.Fatalf("staff outside the wall lost readable rows: %s", walledOut)
 	}
 
-	in := dump(svc.AuditLog(ctx, inside, ledger))
-	for _, want := range []string{"Walled Quist estate II", "Zebulon", "Walled memo", "ledger-only-walled-name"} {
-		if !strings.Contains(in, want) {
-			t.Fatalf("admin on the wall is missing %q: %s", want, in)
-		}
-	}
-	if !strings.Contains(in, secret) {
-		t.Fatal("admin didn't receive the conflict reason", in)
-	}
-	if strings.Contains(in, "orphan-note-body") {
-		t.Fatalf("an unscoped note row reached an admin: %s", in)
+	in := dump(svc.AuditLog(ctx, first, ledger))
+	if strings.Contains(in, secret) || !historyRedacted(svc.AuditLog(ctx, first, ledger), "reason") {
+		t.Fatal("admin without attorney received conflict reason", in)
 	}
 
 	staffRows := svc.AuditLog(ctx, staff, ledger)

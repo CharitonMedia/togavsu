@@ -112,9 +112,8 @@ func TestCoreUpdate2DContactPhoneItemsRESTAndMCPScopes(t *testing.T) {
 				}).JSON, "id")
 			}
 			openPhone := phone(c.ClientContact)
-			walled, contact := c.Matter("Synthetic phone wall", "", nil)
-			wallPhone := phone(contact)
-			c.Wall(walled, c.Attorney)
+			_, contact := c.Matter("Synthetic phone other", "", nil)
+			otherPhone := phone(contact)
 			list := func(client *coretest.Client, phoneID string, status int) map[string]any {
 				t.Helper()
 				if transport == "MCP" {
@@ -141,13 +140,12 @@ func TestCoreUpdate2DContactPhoneItemsRESTAndMCPScopes(t *testing.T) {
 				}
 			}
 			assertItems(list(reader, openPhone, http.StatusOK), 1)
-			if hidden := list(reader, wallPhone, http.StatusNotFound); hidden["code"] != "not_found" {
-				t.Fatalf("walled contact phone: %v", hidden)
-			}
-			// Prove the phone exists and the refusal applies the caller's wall.
-			inside := list(c.AgentToken(coretest.Attorney, "contacts:read"), wallPhone, http.StatusOK)
-			if rows, ok := inside["data"].([]any); !ok || len(rows) != 1 {
-				t.Fatalf("inside-wall phone action missing: %v", inside)
+			// Every firm user reaches the phone actions of a contact on any matter.
+			for _, who := range []string{coretest.Staff, coretest.Attorney} {
+				got := list(c.AgentToken(who, "contacts:read"), otherPhone, http.StatusOK)
+				if rows, ok := got["data"].([]any); !ok || len(rows) != 1 {
+					t.Fatalf("%s phone action on another matter's contact: %v", who, got)
+				}
 			}
 			// A new optional permission opens the update approval flow. Decline
 			// contacts:read there while keeping the module and its item enabled.

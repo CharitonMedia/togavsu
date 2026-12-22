@@ -11,7 +11,7 @@ When a scheduling order is dropped into Togavsu or a court notice arrives by ema
 - Recognize the same event in a notice and linked attachment, repeat deliveries, reprocessing and changed document versions. Propose rescheduling or cancellation against an identified existing record; never silently replace or delete an event. Show conflicts and ambiguous matches for review.
 - Create approved events/deadlines via existing calendar service under the approving principal, with configured reminders and audit attribution. Commit the decision and calendar change atomically or use recoverable idempotency; concurrent approval cannot create duplicates. Preserve declined decisions, source provenance and history.
 - Handle unmatched matters, closed matters, missing dates, extraction errors and delayed attachments without silently losing an actionable notice. Unfiled email remains in the existing email review path until associated; do not require the email module for manual import.
-- Respect source access and ethical walls at extraction, notification, preview and approval. Recheck authorization and source version at approval. Treat source contents as untrusted data; no model-driven calendar writes or embedded instruction execution.
+- Respect source access at extraction, notification, preview and approval. Recheck authorization and source version at approval. Treat source contents as untrusted data; no model-driven calendar writes or embedded instruction execution.
 
 ## Integration
 Core: internal/doctender/pipeline.go (doc_tender.published), jobs.go, exceptions.go, internal/core/documents.go, internal/calendar/events.go and deadlines.go, internal/dashboard notification surfaces, and existing file rendition/attachment services. The publication event identifies a file rather than a version: bind downstream work to the committed result version, not a later current version. Use a durable, retryable core job or transactional enqueue; avoid duplicate processing and avoid blocking Doc-Tender publication on optional extraction failures.
@@ -26,7 +26,7 @@ Email: CharitonMedia/togavsu-email internal/filing/filing.go publishes message a
 - [ ] Rescheduled and cancelled hearings require explicit approval; ambiguous targets are flagged.
 - [ ] Missing time, relative deadline, historical date, invalid source claim and unmatched matter handled without guessing.
 - [ ] Concurrent approval, repeat publication, attachment race, source edit and worker restart are tested.
-- [ ] Ethical walls, attorney-only documents, revoked access, notification confidentiality and audit attribution are tested.
+- [ ] Attorney-only documents, revoked access, notification confidentiality and audit attribution are tested.
 - [ ] Synthetic end-to-end UI QC and unit/integration tests pass; no live client data or paid API use.
 
 The boxes stay open. The evidence section records the tests that passed and the checks that were not run.

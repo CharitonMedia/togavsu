@@ -95,6 +95,9 @@ func (s *Service) Jobs(ctx context.Context, p domain.Principal, q JobQuery) ([]J
 	}
 	where, args := `id > ? AND file_id IS NOT NULL`, []any{string(q.Cursor)}
 	if q.MatterID != "" {
+		if _, err := s.d.MatterViews.View(ctx, p, q.MatterID); err != nil {
+			return nil, "", err
+		}
 		where, args = where+` AND matter_id = ?`, append(args, string(q.MatterID))
 	}
 	if q.FileID != "" {

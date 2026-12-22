@@ -178,7 +178,7 @@ The two formats can't be mixed. Neither one uses a top-level `type`.
 
 ### Payment events and timeline appends
 
-Contact-only payment and refund events follow the parent payment's contact walls on reads and on delivery.
+Contact-only payment and refund events follow the parent payment's contact access on reads and on delivery.
 
 Ordinary timeline appends under shared roots are classified by `record_type`. `payment`, `payment_refund`, and `processor_initialization` use the current money record visibility checks, whatever their action name. An appended `payment.future_event` on a `fee_agreement` follows ordinary matter visibility on Activities and on REST and MCP event reads, and subscribed modules can still receive it. Exact core actions such as `payment.created` stay reserved; modules can't append them. Binding contract envelopes can't use core roots either.
 
@@ -188,11 +188,11 @@ The module API covers these in more depth: [calendar occupancy](../api/modules.m
 
 ### Occupancy
 
-On REST `GET /api/v1/calendar-events?view=occupancy` and MCP `listCalendarEvent`, a service principal with approved `calendar:read` also gets walled events that have no active attendee user. A deactivated attendee doesn't count as assigned. Reactivating one hides the walled event again on the next read.
+On REST `GET /api/v1/calendar-events?view=occupancy` and MCP `listCalendarEvent`, a service principal with approved `calendar:read` gets every event's interval, whether or not the event has an active attendee user.
 
-`view=busy` keeps its filter to the requested user's events and leaves out unassigned walled events; only service occupancy includes them.
+`view=busy` keeps its filter to the requested user's events.
 
-Each interval is exactly `starts_at`, `ends_at`, and `all_day`, with no event id, title, matter, kind, attendee, video, or wall data. The usual date range and paging limits apply. All other service reads and user detail reads keep the walls.
+Each interval is exactly `starts_at`, `ends_at`, and `all_day`, with no event id, title, matter, kind, attendee, or video data. The usual date range and paging limits apply.
 
 ### Video
 
