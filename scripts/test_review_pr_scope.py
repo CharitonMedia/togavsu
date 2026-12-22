@@ -103,7 +103,13 @@ class ReviewScopeTests(unittest.TestCase):
         spec.loader.exec_module(module)
         for path, expected in (
             (b"internal/calendar/events.go", "focused false false"),
-            (b"internal/core/calendarpages.go", "focused true false"),
+            (b"internal/core/calendarpages.go", "full"),
+            (b"internal/core/http.go", "full"),
+            (b"internal/core/sample_firm.go", "full"),
+            (b"internal/core/test_install.go", "full"),
+            (b"internal/identity/demo.go", "full"),
+            (b"internal/calsync/pages.go", "full"),
+            (b"internal/core/calsync_save_browser_pg_test.go", "full"),
             (b"internal/storage/files.go", "focused false true"),
             (b"internal/db/schema.go", "full"),
             (b"internal/core/documents.go", "full"),
@@ -114,6 +120,17 @@ class ReviewScopeTests(unittest.TestCase):
             self.assertEqual(module.plan(change(path)), expected)
         self.assertEqual(module.plan(change(b"internal/calendar/events.go", status=b"D", new_mode=b"000000")), "full")
         self.assertEqual(module.plan(change(b"internal/calendar/events.go") + change(b"go.mod")), "full")
+        self.assertEqual(module.plan(change(b"internal/calendar/events.go") + change(b"internal/billing/billing.go")), "full")
+        self.assertEqual(module.plan(change(b"internal/calendar/events.go") + change(b"internal/calendar/events_test.go")), "focused false false")
+        # Exercise both sides of a tagged change at exact Git revisions.
+        from unittest.mock import patch
+        raw = change(b"internal/calendar/events.go")
+        with patch.object(module.subprocess, "check_output", side_effect=["base", raw,
+                b"//go:build demo\npackage calendar", b"package calendar"]):
+            self.assertEqual(module.revision_plan("base", "head"), "full")
+        workflow = (ROOT / ".github/workflows/product-ci.yml").read_text()
+        for convention in ("github.head_ref == 'batch2'", "'/togavsu-integrate-'", "'-integration'", "'/togavsu-release'", "'-release-'"):
+            self.assertIn(convention, workflow)
 
     def test_release_checks_still_run_for_every_pull_request(self):
         workflow = (ROOT / ".github/workflows/release-checks.yml").read_text()
