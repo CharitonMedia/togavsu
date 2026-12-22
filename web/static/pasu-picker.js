@@ -26,20 +26,43 @@ window.PasuPicker = (function () {
   "use strict";
   var seq = 0;
 
-  function optionLabel(option) {
+  function baseLabel(option) {
     var parts = [];
     if (option.provider) parts.push(option.provider);
     parts.push(option.model);
+    return parts.join(" · ");
+  }
+
+  // Another choice that would render the same provider · model base is a
+  // different exact route whenever its connection or revision differs.
+  function hasTwin(option, siblings) {
+    return !!siblings && siblings.some(function (o) {
+      return o !== option && baseLabel(o) === baseLabel(option);
+    });
+  }
+
+  function optionLabel(option, siblings) {
+    var parts = [baseLabel(option)];
+    // Exact routes must stay distinguishable (P06-03): when another choice
+    // shares the provider · model base, name the connection identity and the
+    // revision the choice was approved at.
+    if (hasTwin(option, siblings)) {
+      parts.push("conn " + (option.connection_id || "?") + " rev " +
+        (option.connection_revision == null ? "?" : option.connection_revision));
+    }
     // The wire carries the lowercase availability value ("available",
     // "unavailable", "unknown"); only "unavailable" earns the label.
     if (option.availability === "unavailable") parts.push("unavailable");
     return parts.join(" · ");
   }
 
-  // The same connection+model pair is the same choice, even when the option
-  // object came from a saved draft rather than the loaded list.
+  // The same exact route — connection identity, approved revision and model —
+  // is the same choice, even when the option object came from a saved draft
+  // rather than the loaded list. A choice at another revision of the same
+  // connection, or on another connection, is a different selection.
   function sameOption(a, b) {
-    return !!a && !!b && a.connection_id === b.connection_id && a.model === b.model;
+    return !!a && !!b && a.connection_id === b.connection_id &&
+      a.connection_revision === b.connection_revision && a.model === b.model;
   }
 
   function create(opts) {
@@ -147,7 +170,7 @@ window.PasuPicker = (function () {
     }
 
     function label() {
-      triggerText.textContent = value ? optionLabel(value) : "Choose model…";
+      triggerText.textContent = value ? optionLabel(value, options) : "Choose model…";
     }
 
     function emitChange(option) {
@@ -175,7 +198,7 @@ window.PasuPicker = (function () {
       return options.filter(function (o) {
         if (activeProviders.length && activeProviders.indexOf(o.provider || "") === -1) return false;
         if (!q) return true;
-        return optionLabel(o).toLowerCase().indexOf(q) !== -1 ||
+        return optionLabel(o, options).toLowerCase().indexOf(q) !== -1 ||
           String(o.connection_id).toLowerCase().indexOf(q) !== -1;
       });
     }
@@ -195,7 +218,7 @@ window.PasuPicker = (function () {
         el.id = id + "-opt-" + i;
         el.setAttribute("role", "option");
         el.setAttribute("aria-selected", String(sameOption(o, value)));
-        el.textContent = optionLabel(o);
+        el.textContent = optionLabel(o, options);
         el.addEventListener("click", function () { emitChange(o); });
         list.appendChild(el);
       });
@@ -215,6 +238,9 @@ window.PasuPicker = (function () {
           rebuildRail();
           status.textContent = options.length ? "" : "No approved models are available for this workspace yet.";
           renderList();
+          // The saved selection may only be distinguishable against the
+          // freshly loaded choices; relabel the trigger with them.
+          label();
           if (options.length) filter.focus();
         })
         .catch(function (e) {
