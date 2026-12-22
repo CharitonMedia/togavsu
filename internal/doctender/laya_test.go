@@ -1,12 +1,18 @@
 package doctender
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,6 +84,223 @@ JOIN file_versions v ON v.id = r.file_version_id WHERE v.file_id = $1 ORDER BY r
 	return key, how
 }
 
+func TestCategoryHTTPClientUsesOnlyDirectInternalAddresses(t *testing.T) {
+	client := categoryHTTPClient(nil, time.Second, false)
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil || transport.DialContext == nil {
+		t.Fatal("the production decision client must use direct checked connections")
+	}
+	link := []netip.Prefix{netip.MustParsePrefix("172.19.0.2/24"), netip.MustParsePrefix("fd00::2/64")}
+	for _, tc := range []struct {
+		host   string
+		ips    []string
+		secure bool
+		link   []netip.Prefix
+		want   bool
+	}{
+		{"laya-decision", []string{"172.19.0.3", "fd00::3"}, false, link, true},
+		{"laya-decision", []string{"172.19.0.3", "192.168.50.5"}, false, link, false},
+		{"laya-decision", []string{"192.168.50.5"}, false, link, false},
+		{"laya-decision", []string{"172.19.0.3"}, false, nil, false},
+		{"laya-decision", []string{"172.19.0.1"}, false, link, false},
+		{"laya-decision", []string{"172.19.0.3", "fd00::1"}, false, link, false},
+		{"laya-decision", []string{"172.19.0.2"}, false, link, false},
+		{"laya-decision", []string{"127.0.0.1"}, false, link, false},
+		{"laya-decision", nil, false, link, false},
+		{"laya-decision", []string{"192.168.50.5"}, true, nil, true},
+		{"laya-decision", []string{"192.0.2.5"}, true, nil, false},
+		{"localhost", []string{"127.0.0.1", "::1"}, false, nil, true},
+		{"localhost", []string{"172.19.0.3"}, false, link, false},
+		{"10.0.0.1", []string{"10.0.0.1"}, false, nil, false},
+		{"10.0.0.1", []string{"10.0.0.1"}, true, nil, true},
+		{"10.0.0.1", []string{"10.0.0.2"}, true, nil, false},
+		{"192.0.2.5", []string{"192.0.2.5"}, true, nil, false},
+	} {
+		var ips []netip.Addr
+		for _, raw := range tc.ips {
+			ips = append(ips, netip.MustParseAddr(raw))
+		}
+		if got := internalCategoryIPs(tc.host, ips, tc.secure, tc.link); got != tc.want {
+			t.Fatalf("host %s, HTTPS %t, addresses %v, link %v: accepted %t, want %t", tc.host, tc.secure, tc.ips, tc.link, got, tc.want)
+		}
+	}
+}
+
+func TestCategoryLinkOnlyAcceptsOneMarkedInterface(t *testing.T) {
+	defaultLink := net.Interface{Name: "eth0", Flags: net.FlagUp}
+	marked := net.Interface{Name: "tgvdec0", Flags: net.FlagUp}
+	if got := categoryLink([]net.Interface{defaultLink, marked}); got == nil || got.Name != marked.Name {
+		t.Fatalf("private category link: got %v", got)
+	}
+	if categoryLink([]net.Interface{defaultLink}) != nil {
+		t.Fatal("a general-purpose Docker link passed as the private category link")
+	}
+	if categoryLink([]net.Interface{marked, {Name: "tgvdec1"}}) != nil {
+		t.Fatal("ambiguous category links must fail closed")
+	}
+	marked.Flags = 0
+	if categoryLink([]net.Interface{marked}) != nil {
+		t.Fatal("a down interface passed as the private category link")
+	}
+}
+
+func TestCategoryHTTPClientClosesStalledTLSHandshake(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+		if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			done <- err
+			return
+		}
+		n, err := io.Copy(io.Discard, conn)
+		if err == nil && n == 0 {
+			err = errors.New("client closed without starting a TLS handshake")
+		}
+		done <- err
+	}()
+	// The overall test guard is deliberately longer than the transport's own
+	// deadline. The transport must close the socket rather than leave it idle.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+listener.Addr().String()+"/v1/categorize", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := categoryHTTPClient(nil, time.Second, true)
+	resp, err := client.Do(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	var timeout net.Error
+	if !errors.As(err, &timeout) || !timeout.Timeout() || ctx.Err() != nil {
+		t.Fatalf("expected a TLS timeout before the outer deadline, got %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("stalled TLS connection did not close cleanly: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the transport left the TLS socket open")
+	}
+}
+
+func TestCategoryHTTPClientDoesNotFollowRedirects(t *testing.T) {
+	called := false
+	injected := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		called = true
+		return nil
+	}}
+	client := categoryHTTPClient(injected, time.Second, false)
+	if err := client.CheckRedirect(nil, nil); err != http.ErrUseLastResponse || called {
+		t.Fatalf("category redirects must be refused: %v, underlying callback called: %t", err, called)
+	}
+	if err := injected.CheckRedirect(nil, nil); err != nil || !called {
+		t.Fatal("category redirect policy must not change the shared client")
+	}
+}
+
+func TestPGCategoryServiceDiagnosticsStayOutOfMarkdown(t *testing.T) {
+	const diagnostic = "synthetic-service-only-diagnostic"
+	for _, tc := range []struct {
+		name, body, check string
+		status            int
+	}{
+		{"redirect", diagnostic, "category model answered 307", http.StatusTemporaryRedirect},
+		{"error", diagnostic, "category model answered 503", http.StatusServiceUnavailable},
+		{"invalid JSON", diagnostic, "category model answer was not valid JSON", http.StatusOK},
+		{"inactive category", `{"category":"` + diagnostic + `","confidence":0.99,"model":"` + diagnostic + `\nnot-an-id"}`, "category model returned an inactive category", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnvWithLaya(t, false)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/categorize" {
+					t.Error("the internal decision client followed a redirect")
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				if tc.status == http.StatusTemporaryRedirect {
+					w.Header().Set("Location", "/unused")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			e.set("doctender.laya_url", srv.URL)
+			f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+			e.drain()
+			if key, how := e.categoryHow(string(f.ID)); key != "court_filing" || how != "model" {
+				t.Fatalf("fallback decision = %q by %q", key, how)
+			}
+			_, md := e.markdown(e.attorney, f.ID)
+			if !strings.Contains(md, tc.check) || strings.Contains(md, diagnostic) {
+				t.Fatalf("expected a sanitized category check %q in the Markdown copy", tc.check)
+			}
+
+		})
+	}
+}
+
+// A fresh install uses the administrator's Categorizing selection through the
+// existing provider router. The providers are loopback fakes, not live services.
+func TestCategoryModelFreshInstallUsesAdminSelection(t *testing.T) {
+	for _, provider := range []string{ProviderLocal, ProviderOpenAI} {
+		t.Run(provider, func(t *testing.T) {
+			e := newEnvWithLaya(t, false)
+			if address, err := e.reg.Get(e.ctx, "doctender.laya_url"); err != nil || address != "" {
+				t.Fatalf("default decision service = %q: %v", address, err)
+			}
+			const model = "admin-selected-category-model"
+			if provider == ProviderLocal {
+				e.set("ai.openai_api_key", "")
+				e.set("ai.primary_provider", ProviderLocal)
+				e.set("ai.local_base_url", e.ai.srv.URL)
+				e.set("ai.local_api_key", "test-openai-key")
+				e.set("ai.task_overrides", `{"categorizing":{"provider":"local","model":"admin-selected-category-model"}}`)
+			} else {
+				e.set("ai.categorizing_model", model)
+			}
+			e.laya.answer("MOTION TO WITHDRAW", "correspondence", 0.99)
+			f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+			e.drain()
+			if key, how := e.categoryHow(string(f.ID)); key != "court_filing" || how != "model" {
+				t.Fatalf("category result %q by %q", key, how)
+			}
+			if n := e.laya.count(); n != 0 {
+				t.Fatalf("unconfigured decision service was called %d times", n)
+			}
+			if n := e.ai.callCount("categorizing:" + model); n != 1 {
+				t.Fatalf("selected categorizing model received %d calls", n)
+			}
+			if n := e.aiCalls("file_id = ? AND task = ? AND provider = ? AND model = ?", string(f.ID), TaskCategorizing, provider, model); n != 1 {
+				t.Fatalf("expected one call logged for %s/%s, got %d", provider, model, n)
+			}
+
+			// Enabling a compatible internal service takes effect without restarting,
+			// ahead of the chosen fallback model when the decision is confident.
+			e.set("doctender.laya_url", e.laya.srv.URL)
+			next := e.upload(e.staff, e.open, "second-motion.txt", "text/plain", []byte(motion+"\nSecond copy for the opt-in test."))
+			e.drain()
+			if key, how := e.categoryHow(string(next.ID)); key != "correspondence" || how != "laya" {
+				t.Fatalf("opted-in category result %q by %q", key, how)
+			}
+			if e.laya.count() != 1 || e.ai.callCount("categorizing:"+model) != 1 {
+				t.Fatal("the opted-in service should handle the second file without asking the fallback")
+			}
+		})
+	}
+}
+
 // The category model's pick is applied when it is at least doctender.review_confidence
 // sure, and no language model is asked.
 func TestCategoryModelDecidesWhenSure(t *testing.T) {
@@ -106,7 +329,7 @@ func TestLanguageModelDecidesWhenTheCategoryModelIsUnsure(t *testing.T) {
 	for _, tc := range []struct {
 		name, laya string
 		conf       float64
-	}{{"unsure", "court_filing", 0.80}, {"not a category", "nonsense", 0.99}} {
+	}{{"unsure", "court_filing", 0.80}, {"not a category", "nonsense", 0.99}, {"invalid confidence", "court_filing", 1.5}} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			e.laya.answer("MOTION TO WITHDRAW", tc.laya, tc.conf)
@@ -122,6 +345,7 @@ func TestLanguageModelDecidesWhenTheCategoryModelIsUnsure(t *testing.T) {
 			if e.laya.count() != 1 || e.ai.callCount("categorizing:") != 1 {
 				t.Fatalf("category model %d calls, language model %d", e.laya.count(), e.ai.callCount("categorizing:"))
 			}
+
 		})
 	}
 }
@@ -242,13 +466,13 @@ func TestCategoryPromptCarriesTheRules(t *testing.T) {
 }
 
 // The training file holds each categorized document an admin can open, its text and
-// its category, and marks the ones a person chose. No wall keeps out a signed-in admin,
-// so a walled matter's files are in it too; staff can't download it.
+// its category, and marks the ones a person chose, from every matter; staff can't
+// download it.
 func TestCategoryTrainingFile(t *testing.T) {
 	e := newEnv(t)
 	a := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
 	b := e.upload(e.staff, e.open, "letter.txt", "text/plain", []byte("LETTER to opposing counsel about the hearing.\n"))
-	sealed := e.upload(e.staff, e.walled, "sealed.txt", "text/plain", []byte("MOTION TO SEAL\n"))
+	second := e.upload(e.staff, e.second, "second.txt", "text/plain", []byte("MOTION TO SEAL\n"))
 	e.drain()
 	key := "contracts_agreements"
 	if _, err := e.files.UpdateMetadata(e.ctx, e.attorney, b.ID, files.Metadata{CategoryID: &key}); err != nil {
@@ -273,8 +497,8 @@ func TestCategoryTrainingFile(t *testing.T) {
 	if n != 3 || len(rows) != 3 {
 		t.Fatalf("%d rows: %+v", n, rows)
 	}
-	if _, ok := rows[sealed.ID]; !ok {
-		t.Fatalf("the walled matter's file is missing for the admin: %+v", rows)
+	if _, ok := rows[second.ID]; !ok {
+		t.Fatalf("the second matter's file is missing for the admin: %+v", rows)
 	}
 	if r := rows[a.ID]; r.Category != "court_filing" || r.Corrected || !strings.Contains(r.Text, "Counsel for Jordan Example") {
 		t.Fatalf("motion row %+v", r)
@@ -349,5 +573,96 @@ func TestCategoryModelCallLogged(t *testing.T) {
 	e.drain()
 	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", "laya", TaskCategorizing, string(f.ID)); n != 1 {
 		t.Fatalf("%d category model calls logged", n)
+	}
+}
+
+// A newly selected remote categorizing model must not be able to put its
+// response body in the file's review item, timeline, or emailed notice.
+func TestPGSelectedCategoryModelKeepsProviderDiagnosticsPrivate(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	const diagnostic = "synthetic-provider-private-diagnostic"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte("Choose exactly one category for the document")) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, diagnostic)
+			return
+		}
+		e.ai.srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	e.router.BaseURLs[ProviderOpenAI] = srv.URL
+	e.set("ai.categorizing_model", "chosen-category-model")
+	f := e.upload(e.staff, e.open, "synthetic-private-reply.txt", "text/plain", []byte(motion))
+	e.drain()
+	for _, wait := range []time.Duration{minuteUnit, 10 * minuteUnit, hourUnit} {
+		e.clock.advance(wait + secondUnit)
+		e.drain()
+	}
+	ex := e.openExceptions(f.ID)
+	if len(ex) != 1 || ex[0].Kind != "category_failed" ||
+		!strings.Contains(ex[0].Detail, "categorizing model request failed") || strings.Contains(ex[0].Detail, diagnostic) {
+		t.Fatal("the category review did not retain a safe error")
+	}
+	var summary string
+	if err := e.pool.QueryRowContext(e.ctx, `SELECT summary FROM events WHERE record_id = $1 AND action = 'doc_tender.exception_opened'`, f.ID).Scan(&summary); err != nil ||
+		!strings.Contains(summary, "categorizing model request failed") || strings.Contains(summary, diagnostic) {
+		t.Fatalf("the category timeline did not retain a safe error: %v", err)
+	}
+	subject, body, err := e.svc.DailyNotice(e.ctx, "")
+	if err != nil || subject == "" || !strings.Contains(body, "Category not decided") {
+		t.Fatalf("expected the notice to include the open category review: %v", err)
+	}
+	e.set("doctender.review_recipients", "admins")
+	before := len(e.mail.all())
+	if err := e.svc.mailReviewers(e.ctx, subject, body); err != nil {
+		t.Fatal(err)
+	}
+	mail := e.mail.all()[before:]
+	if len(mail) != 1 || !strings.Contains(mail[0], "Category not decided") || strings.Contains(mail[0], diagnostic) {
+		t.Fatal("provider diagnostics appeared in the delivered review email")
+	}
+}
+
+type removedCategoryProvider struct {
+	Settings
+	removed *atomic.Bool
+}
+
+func (s removedCategoryProvider) Get(ctx context.Context, key string) (string, error) {
+	if s.removed.Load() && (key == "ai.primary_provider" || key == "ai.openai_api_key") {
+		return "", nil
+	}
+	return s.Settings.Get(ctx, key)
+}
+
+func TestPGCategoryRoutingHoldsWhenAIIsRemovedAfterPreflight(t *testing.T) {
+	e := newEnvWithLaya(t, false)
+	var removed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		removed.Store(true)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	e.router.Settings = removedCategoryProvider{Settings: e.router.Settings, removed: &removed}
+	e.set("doctender.laya_url", srv.URL)
+	f := e.upload(e.staff, e.open, "synthetic-lost-ai-settings.txt", "text/plain", []byte(motion))
+	e.drain()
+	job := e.jobFor(f.ID)
+	if !removed.Load() || job.Status != StatusHeldAISetup {
+		t.Fatalf("categorization should wait for AI setup, got %s", job.Status)
+	}
+	var attempts int
+	if err := e.pool.QueryRowContext(e.ctx, `SELECT attempts FROM doc_tender_units WHERE job_id = $1 AND unit = 'categorize'`, job.ID).Scan(&attempts); err != nil || attempts != 0 {
+		t.Fatalf("AI setup hold consumed %d categorization attempts: %v", attempts, err)
+	}
+	if items := e.openExceptions(f.ID); len(items) != 0 {
+		t.Fatalf("AI setup hold raised a category exception: %v", items)
 	}
 }

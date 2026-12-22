@@ -1,7 +1,7 @@
 [
   {
     "id": "REL-01",
-    "requirement": "GitHub Actions builds and pushes linux/amd64 images to ghcr.io/charitonmedia for core, supervisor, the category model togavsu-laya and exactly these 15 modules: documents, email, client-portal, quickbooks, lawpay-docuseal, intake, discovery, phone, phone-zoom, phone-google, workflows, matter-wiki, quick-notes, todays-docket and mileage-log. togavsu-laya is built from deploy/laya for the processor with the shipped Laya model files (the weights, the encoder and tokenizer settings and the two model settings files), downloaded from the laya-model-v4 draft release on CharitonMedia/togavsu and checked against the SHA-256 hashes committed in deploy/release/laya-model.sha256; a missing or changed file stops the build, and training data, the training checkpoint and client documents never go in the image. Each release records its image digests in digests.json and refuses to overwrite an existing digest record."
+    "requirement": "GitHub Actions builds and pushes linux/amd64 images to ghcr.io/charitonmedia for core, supervisor, the optional decision runtime togavsu-laya and exactly these 15 modules: documents, email, client-portal, quickbooks, lawpay-docuseal, intake, discovery, phone, phone-zoom, phone-google, workflows, matter-wiki, quick-notes, todays-docket and mileage-log. togavsu-laya, built from deploy/laya for the processor, is an optional runtime. Its build context excludes trained weights, model settings, training data, checkpoints and client documents. It does not fetch any model assets. Firms supply authorized model files through a local runtime mount. Each release records its image digests in digests.json and refuses to overwrite an existing digest record."
   },
   {
     "id": "REL-02",
@@ -29,7 +29,7 @@
   },
   {
     "id": "REL-08",
-    "requirement": "The core release compose.yaml pins core, migrate, supervisor, laya and laya-train to the release tag and recorded image digest, has no build sections or local image tags, refuses a digest record without togavsu-laya, and sets TOGAVSU_RELEASE_INDEX to the public index URL or the candidate URL for rc tags. It passes the applicable compose checks and the supervisor still verifies the core image signature before every update."
+    "requirement": "The core release compose.yaml pins core, migrate, supervisor and the optional laya and laya-train services to the release tag and recorded image digest, has no build sections or local image tags, refuses a digest record without togavsu-laya, and keeps both Laya services out of the default service graph. It sets TOGAVSU_RELEASE_INDEX to the public index URL or the candidate URL for rc tags. It passes the applicable compose checks and the supervisor still verifies the core image signature before every update."
   },
   {
     "id": "REL-09",

@@ -46,9 +46,9 @@ type Deps struct {
 	// Placement is the file's current matter. Approval fails closed when it cannot be read.
 	Placement func(ctx context.Context, file domain.ID) (domain.ID, error)
 	// Matter returns the matter status and its responsible attorney. It is a system
-	// lookup used while extracting, not the caller's wall check.
+	// lookup used while extracting, not the caller's access check.
 	Matter func(ctx context.Context, id domain.ID) (status string, responsible domain.ID, err error)
-	// SeeMatter fails when the caller cannot read that matter. Nil skips the wall check.
+	// SeeMatter fails when the caller cannot read that matter. Nil skips the check.
 	SeeMatter func(ctx context.Context, p domain.Principal, matter domain.ID) error
 	// Restricted reports whether the file is attorney-only. Nil leaves the flag unset.
 	Restricted func(ctx context.Context, file domain.ID) (bool, error)
@@ -587,6 +587,11 @@ func addDays(iso string, n int) (string, error) {
 
 // Queue lists unresolved proposals the caller may read.
 func (s *Service) Queue(ctx context.Context, p domain.Principal, f ListFilter) ([]Proposal, error) {
+	if s.d.SeeMatter != nil && !f.MatterID.IsZero() {
+		if err := s.d.SeeMatter(ctx, p, f.MatterID); err != nil {
+			return nil, err
+		}
+	}
 	f.Unresolved = true
 	rows, err := s.d.Store.List(ctx, f)
 	if err != nil {

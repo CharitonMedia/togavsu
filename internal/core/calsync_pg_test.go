@@ -465,59 +465,18 @@ func testCalendarSyncOutsideOnlyEvents(t *testing.T, b syncBackend) {
 	}
 }
 
-// CAL-09 and walls: a walled matter's event is Busy on the firm calendar and outside
-// the wall; a user outside the wall can't read, link to or restore it.
-func TestCalendarSyncWalls(t *testing.T) { forEachBackend(t, testCalendarSyncWalls) }
+// Every firm user reaches every matter's calendar events: Riley, on no matter, reads an
+// attorney's matter event. Staff can't manage accounts or other people's links.
+func TestCalendarSyncEveryMatter(t *testing.T) { forEachBackend(t, testCalendarSyncEveryMatter) }
 
-func testCalendarSyncWalls(t *testing.T, b syncBackend) {
+func testCalendarSyncEveryMatter(t *testing.T, b syncBackend) {
 	s := newSyncSuite(t, b)
-	firmCalendar := s.firmCal
-	sealed, _ := s.matter("Sealed Guardianship", "sealed@example.test", nil)
-	s.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+sealed+"/wall", map[string]any{"user_ids": []string{s.adminID, s.attyID}})
-	attyLink := s.admin.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "owner_user_id": s.attyID}).json
-	rileyLink := s.admin.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "owner_user_id": s.rileyID}).json
-	s.sync(s.admin, str(t, attyLink, "id"))
-	s.sync(s.admin, str(t, rileyLink, "id"))
-	id := s.event(s.atty, map[string]any{"title": "Guardianship hearing", "kind": "court_date", "matter_id": sealed,
-		"starts_at": s.at(6, 15), "ends_at": s.at(6, 16), "location": "Testcounty Courthouse", "notes": "Sealed notes",
-		"attendee_user_ids": []string{s.attyID, s.rileyID}})
-	for _, cal := range []string{firmCalendar, "riley@firm.example"} {
-		if r := s.remote(cal, id); r.Title != "Busy" || r.Location != "" || r.Description != "" {
-			t.Fatalf("CAL-09 %s holds %+v", cal, r)
-		}
-	}
-	if r := s.remote(str(t, attyLink, "calendar_id"), id); r.Title != "Guardianship hearing" {
-		t.Fatalf("CAL-09 inside the wall %+v", r)
-	}
-	for _, c := range s.b.calls() {
-		if c.Calendar != str(t, attyLink, "calendar_id") && strings.Contains(c.Title+c.Description+c.Location, "Guardianship") {
-			t.Fatalf("CAL-09 %s received the walled title", c.Calendar)
-		}
-	}
-	s.riley.must(http.StatusNotFound, "GET", "/api/v1/calendar-events/"+id, nil)
-	// Riley can't link an outside event to the walled matter.
-	day := time.Now().UTC().AddDate(0, 0, 5).Truncate(24 * time.Hour)
-	s.b.outsideAdd("riley@firm.example", calsync.Remote{Title: "Call", Start: day.Add(14 * time.Hour), End: day.Add(15 * time.Hour)}, "riley@firm.example")
-	s.sync(s.riley, str(t, rileyLink, "id"))
-	ext := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar-events?origin=external", nil).json["data"].([]any)
-	if len(ext) != 1 {
-		t.Fatalf("Riley's outside events %v", ext)
-	}
-	res := s.riley.do("POST", "/api/v1/calendar/events/"+ext[0].(map[string]any)["id"].(string)+"/link-matter", map[string]any{"matter_id": sealed, "kind": "other"})
-	if res.code != http.StatusNotFound || strings.Contains(res.body, "Sealed") {
-		t.Fatalf("link to a walled matter: %d %s", res.code, res.body)
-	}
-	// A walled event deleted outside stays behind the wall in the deleted list.
-	gone := s.event(s.atty, map[string]any{"title": "Guardianship meeting", "kind": "client_meeting", "matter_id": sealed,
-		"starts_at": s.at(6, 17), "ends_at": s.at(6, 18)})
-	s.b.outsideDelete(firmCalendar, s.remote(firmCalendar, gone).ID, "ada@firm.example")
-	s.sync(s.admin, s.firm)
-	if body := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar/deleted-events", nil).body; strings.Contains(body, gone) || strings.Contains(body, "Guardianship") {
-		t.Fatalf("Riley sees the walled deleted event: %s", body)
-	}
-	s.riley.must(http.StatusNotFound, "POST", "/api/v1/calendar/deleted-events/"+gone+"/restore", map[string]any{})
-	if body := s.atty.must(http.StatusOK, "GET", "/api/v1/calendar/deleted-events", nil).body; !strings.Contains(body, gone) {
-		t.Fatal("the attorney inside the wall can't see it")
+	matter, _ := s.matter("Guardianship of Example", "guardianship@example.test", nil)
+	id := s.event(s.atty, map[string]any{"title": "Guardianship hearing", "kind": "court_date", "matter_id": matter,
+		"starts_at": s.at(6, 15), "ends_at": s.at(6, 16), "location": "Testcounty Courthouse",
+		"attendee_user_ids": []string{s.attyID}})
+	if r := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar-events/"+id, nil); !strings.Contains(r.body, "Guardianship hearing") {
+		t.Fatalf("Riley reading the matter's event: %s", r.body)
 	}
 	// Staff can't manage accounts or other people's links.
 	s.staff.must(http.StatusForbidden, "GET", "/api/v1/calendar/accounts", nil)

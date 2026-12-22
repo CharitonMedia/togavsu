@@ -100,7 +100,7 @@ def render_laya(match):
 
 text, layas = re.subn(r"^(?:  #[^\n]*\n)*  laya(?:-train)?:\n(?:(?!^  \S|^\S)[^\n]*\n)*", render_laya, text, flags=re.M)
 if layas != 2:
-    refuse("expected laya and laya-train services")
+    refuse("expected optional laya and laya-train services")
 if re.search(r"^\s+build:", text, re.M) or ":local" in text:
     refuse("a build section or local image tag is left")
 sys.stdout.write(text)

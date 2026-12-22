@@ -26,8 +26,7 @@ import (
 // Access: reading needs trust read; importing and matching need trust deposit, which
 // admins, attorneys and staff hold, or the accountant role (PRD 7.10: the accountant can
 // import, match and read). Every call is about one bank account, whose totals count every
-// matter with money in it, so a caller outside the wall of any such matter gets
-// not_found and nothing is stored (the existing reconciliation rule).
+// matter with money in it.
 
 // Match states for a bank line or a ledger entry.
 const (
@@ -268,51 +267,6 @@ func (s *Service) allowReconWrite(ctx context.Context, who domain.Principal) err
 	return err
 }
 
-// reconAccount loads the account and checks the caller may see every matter with money
-// in it. Anything else is not_found, the same answer as a missing account.
-func (s *Service) reconAccount(ctx context.Context, who domain.Principal, id domain.ID) (Account, error) {
-	a, err := s.account(ctx, id)
-	if err != nil {
-		return Account{}, err
-	}
-	rd := &readable{s: s, who: who, seen: map[domain.ID]bool{}}
-	ok, err := s.seesWholeAccount(ctx, rd, id)
-	if err != nil {
-		return Account{}, err
-	}
-	if !ok {
-		return Account{}, domain.NotFound("trust_account")
-	}
-	return a, nil
-}
-
-// seesWholeAccount reports whether rd may read every matter with ledger rows in the
-// account, whatever their dates.
-func (s *Service) seesWholeAccount(ctx context.Context, rd *readable, account domain.ID) (bool, error) {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT DISTINCT matter_id FROM trust_ledger WHERE trust_account_id = $1`, string(account))
-	if err != nil {
-		return false, err
-	}
-	var matters []domain.ID
-	for rows.Next() {
-		var m string
-		if err := rows.Scan(&m); err != nil {
-			rows.Close()
-			return false, err
-		}
-		matters = append(matters, domain.ID(m))
-	}
-	if err := rows.Close(); err != nil {
-		return false, err
-	}
-	for _, m := range matters {
-		if ok, err := rd.ok(ctx, m); err != nil || !ok {
-			return false, err
-		}
-	}
-	return true, nil
-}
-
 // matchDays is trust.recon_match_days.
 func (s *Service) matchDays(ctx context.Context) (int, error) {
 	return s.intSetting(ctx, "trust.recon_match_days")
@@ -476,7 +430,7 @@ func (s *Service) PreviewStatement(ctx context.Context, who domain.Principal, ac
 	if err := s.allowReconWrite(ctx, who); err != nil {
 		return ImportPreview{}, err
 	}
-	a, err := s.reconAccount(ctx, who, account)
+	a, err := s.account(ctx, account)
 	if err != nil {
 		return ImportPreview{}, err
 	}
@@ -543,7 +497,7 @@ func (s *Service) ImportStatement(ctx context.Context, who domain.Principal, acc
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
-		a, err := s.reconAccount(ctx, who, account)
+		a, err := s.account(ctx, account)
 		if err != nil {
 			return err
 		}
@@ -1100,7 +1054,7 @@ func (s *Service) Match(ctx context.Context, who domain.Principal, in MatchInput
 		if err := s.lock(ctx); err != nil {
 			return err
 		}
-		if _, err := s.reconAccount(ctx, who, in.TrustAccountID); err != nil {
+		if _, err := s.account(ctx, in.TrustAccountID); err != nil {
 			return err
 		}
 		var err error
@@ -1202,7 +1156,7 @@ func (s *Service) Unmatch(ctx context.Context, who domain.Principal, group domai
 		if err != nil {
 			return err
 		}
-		if _, err := s.reconAccount(ctx, who, account); err != nil {
+		if _, err := s.account(ctx, account); err != nil {
 			if code := apiCode(err); code == "not_found" {
 				return domain.NotFound("trust_match")
 			}
@@ -1263,7 +1217,7 @@ func apiCode(err error) string {
 
 // Reads.
 
-// readBook checks trust read and the account's walls, then loads its book.
+// readBook checks trust read and the account, then loads its book.
 func (s *Service) readBook(ctx context.Context, who domain.Principal, account domain.ID) (*book, int, error) {
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, ""); err != nil {
 		return nil, 0, err
@@ -1271,7 +1225,7 @@ func (s *Service) readBook(ctx context.Context, who domain.Principal, account do
 	if clientOnly(who) {
 		return nil, 0, domain.Forbidden("role does not allow this trust operation")
 	}
-	if _, err := s.reconAccount(ctx, who, account); err != nil {
+	if _, err := s.account(ctx, account); err != nil {
 		return nil, 0, err
 	}
 	b, err := s.loadBook(ctx, account)

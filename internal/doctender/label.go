@@ -411,26 +411,35 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		if a, err := s.askLaya(ctx, w.file.Name, c.Body); err != nil {
 			note = "category model not used: " + err.Error()
 		} else {
+			modelID := layaModel(a)
+			// Keep the existing zero-cost log for a returned category-model answer.
+			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: modelID}, Route{}, w.file.ID, w.job.MatterID); err != nil {
+				return unitWork{}, err
+			}
 			a.Category = strings.TrimSpace(a.Category)
-			out.Laya = &CategoryAnswer{Category: a.Category, Confidence: a.Confidence}
-			// Every model call is on the AI call log, the category model's too (no tokens, no cost).
-			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: layaModel(a)}, Route{}, w.file.ID, w.job.MatterID); err != nil {
-				return unitWork{}, err
+			_, active := byKey[a.Category]
+			switch {
+			case a.Confidence < float64(zero) || a.Confidence > float64(one):
+				note = "category model confidence must be between 0 and 1"
+			case !active:
+				note = "category model returned an inactive category"
+			default:
+				out.Laya = &CategoryAnswer{Category: a.Category, Confidence: a.Confidence}
+				min, err := s.threshold(ctx)
+				if err != nil {
+					return unitWork{}, err
+				}
+				model := "laya"
+				if modelID != "laya" {
+					model += "/" + modelID
+				}
+				if a.Confidence >= min {
+					out.Answer, out.How = *out.Laya, "laya"
+					return unitWork{Method: "categorizing", Model: model, Passed: true, CheckMethod: "category_model",
+						CheckResult: fmt.Sprintf("category model chose %s at %.3f", a.Category, a.Confidence), Text: jsonText(out)}, nil
+				}
+				note = fmt.Sprintf("category model chose %s at %.3f, below %.3f", a.Category, a.Confidence, min)
 			}
-			min, err := s.threshold(ctx)
-			if err != nil {
-				return unitWork{}, err
-			}
-			model := "laya"
-			if a.Model != "" {
-				model = "laya/" + a.Model
-			}
-			if _, ok := byKey[a.Category]; ok && a.Confidence >= min {
-				out.Answer, out.How = *out.Laya, "laya"
-				return unitWork{Method: "categorizing", Model: model, Passed: true, CheckMethod: "category_model",
-					CheckResult: fmt.Sprintf("category model chose %s at %.3f", a.Category, a.Confidence), Text: jsonText(out)}, nil
-			}
-			note = fmt.Sprintf("category model chose %s at %.3f, below %.3f or not active", a.Category, a.Confidence, min)
 		}
 		resp, err := s.d.Models.Call(ctx, Request{Task: TaskCategorizing, Check: fallback, System: categoryPrompt(cats), JSON: true,
 			Parts: []Part{{Text: quoted(c.Body)}}, FileID: w.file.ID, MatterID: w.job.MatterID})
@@ -440,22 +449,42 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 			work.CheckMethod, work.CheckModel = "fallback model", model
 		}
 		if err != nil {
-			return work, err
+			return work, categoryRoutingError(err)
 		}
 		var a CategoryAnswer
 		if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &a); err != nil {
-			work.CheckResult = strings.TrimSpace(note + "; unreadable category answer: " + err.Error())
+			work.CheckResult = strings.TrimPrefix(note+"; language model category answer was not valid JSON", "; ")
 			return work, nil
 		}
 		a.Category = strings.TrimSpace(a.Category)
 		if _, ok := byKey[a.Category]; !ok {
-			work.CheckResult = strings.TrimSpace(fmt.Sprintf("%s; the model chose %q, which is not an active category", note, a.Category))
+			work.CheckResult = strings.TrimPrefix(note+"; language model returned an inactive category", "; ")
 			return work, nil
 		}
 		out.Answer, out.How = a, "model"
 		work.Passed, work.Text = true, jsonText(out)
 		return work, nil
 	}}
+}
+
+// A categorization error can become review detail, a matter timeline entry,
+// or a daily notice. Never copy remote diagnostics into those records. Keep
+// the worker's existing provider-down and cancellation paths distinct.
+func categoryRoutingError(err error) error {
+	var down *ProviderDown
+	safe := errors.New("categorizing model request failed")
+	switch {
+	case errors.As(err, &down):
+		return &ProviderDown{Provider: down.Provider, Err: safe}
+	case errors.Is(err, ErrNoAI):
+		return ErrNoAI
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	default:
+		return safe
+	}
 }
 
 // matchOutcome is step 5.
@@ -466,11 +495,12 @@ type matchOutcome struct {
 	Best      domain.ID
 	BestLabel string
 	// Reason is the review item's detail. It names no other matter: the item, the
-	// email and the timeline are read by people who may be walled from Best.
+	// email and the timeline are read by people who may not read Best (outside mail
+	// recipients, a client on the file's matter).
 	Reason string
 	// Why is what matched Best (a case number, a party). It names Best's details, so it
 	// is kept in best_answer.match_reason and redacted with matter_id for readers
-	// walled from Best.
+	// who can't read Best.
 	Why string
 	// Review is set when a person must confirm the matter.
 	Review bool

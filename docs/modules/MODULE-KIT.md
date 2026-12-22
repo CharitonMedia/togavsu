@@ -349,7 +349,7 @@ The names in `runtime_criteria`, and where this guide describes each behavior:
 
 | Names | Section |
 | --- | --- |
-| `module.service_reads`, `module.named_activity`, `module.contact_mail` | [Background calls](#background-calls-have-no-viewer-and-stay-outside-every-matter-wall) |
+| `module.service_reads`, `module.named_activity`, `module.contact_mail` | [Background calls](#background-calls-have-no-viewer) |
 | `module.own_settings` | [Module settings](#module-settings) |
 | `contract.forwarded_context`, `contract.targeted_events`, `contract.too_large` | [Contract calls](#contract-calls) |
 | `webhook.timestamp`, `webhook.forward_authorization` | [Timestamped core webhooks](#timestamped-core-webhooks-and-provider-callbacks) |
@@ -358,7 +358,7 @@ The names in `runtime_criteria`, and where this guide describes each behavior:
 | `migration.up_only` | [Holding back migrations](#holding-back-migrations) (the kit reads only Goose Up sections) |
 | `coretest.converter` | [Testing with coretest](#testing-with-coretest) |
 | `module.permission_reasons`, `module.form_proxy` | [Intake forms](#intake-forms-conflict-names-file-authors-and-generated-documents) |
-| `calendar.busy_across_walls` | [Busy times across walls](#busy-times-across-walls) |
+| `calendar.busy` | [Busy times](#busy-times) |
 | `conflict.named_people`, `module.county_read` | [Conflict checks and counties](#conflict-checks-and-counties) |
 | `file.publication_author`, `file.service_status`, `file.trashed_delivery` | [File publication and file events](#file-publication-and-file-events) |
 | `coretest.doc_tender` | [Running Doc Tender jobs](#running-doc-tender-jobs) |
@@ -384,7 +384,7 @@ A module's container loses anything it writes when the supervisor replaces it, a
 update does. Keep records in your schema. Firm files (anything a person at the firm or
 a client would open, such as a document, a scan, an attachment or a recording) go
 through the core's Files API (`publishFile`, `files:write`), never into a module folder.
-The core applies matter walls and attorney-only rules to those files, keeps their
+The core applies role, scope and attorney-only rules to those files, keeps their
 versions and audits who opened them; a module folder has none of that. The data folder
 is for the module's private working state: a cache, an index, a queue, a sync cursor,
 something the module can rebuild or that no one reads directly. Name one folder in the
@@ -1027,8 +1027,7 @@ func TestModule(t *testing.T) {
 ```
 
 People are real signed-in users (session cookie and CSRF), one of every role. `c.Open` is
-a matter everyone can see, whose client party the client user is; `c.Walled` is a matter
-walled to the attorney. `pkg/modulekit/coretest/coretest_pg_test.go` runs the sample
+a matter everyone can see, whose client party the client user is. `pkg/modulekit/coretest/coretest_pg_test.go` runs the sample
 module, Matter Clock, through the harness.
 
 Some outside pieces are stand-ins:
@@ -1069,7 +1068,7 @@ left column is the name there and the right column is the `coretest` name.
 | module bearer plus context token | `c.ModuleClient(id).Do(method, path, body, coretest.ContextHeader, token)` |
 | agent bearer token | `c.AgentToken(who, scopes...)` |
 | `e.srv.URL` | `c.URL` |
-| `e.open`, `e.walled` | `c.Open`, `c.Walled` (ids); `c.Matter(...)` and `c.Wall(...)` for more |
+| `e.open` | `c.Open` (id); `c.Matter(...)` for more |
 | `e.activity`, `e.logTime(p, matter, n)` | `c.Activity`, `c.LogTime(who, matter, n)` |
 | event pump and delivery | `c.DeliverEvents()` |
 | `e.count(q)`, `e.schemaExists(id)` | `c.Count(q)`, `c.SchemaExists(id)` |
@@ -1080,7 +1079,7 @@ left column is the name there and the right column is the `coretest` name.
 (`coretest.Admin` and the like).
 
 <a id="core-update-2d-background-reads-and-callback-work"></a>
-## Background calls have no viewer and stay outside every matter wall
+## Background calls have no viewer
 
 Request permissions in the signed manifest; the admin approves them at install. The
 module's bearer stays bound by those approvals on REST and MCP. A background call is
@@ -1102,14 +1101,10 @@ These reads use the ordinary `/api/v1` endpoints and their MCP tools. Each opera
 live setting, `modules.service_call_limit.<operationId>`, that limits calls per minute per
 module; the default is 120. User directory rows include `work_email` for staff and modules. A
 client caller gets only `id` and `name`. With `?matter_id=`, the directory first checks the
-caller's matter access, then returns only active users whose current roles and wall
-membership allow that matter. A service principal can use that filter only for matters
-without a wall.
+caller's matter access, then returns only active users whose current roles allow that
+matter.
 
-For a walled record, use a context token for a viewer inside the wall. A service
-principal gets `not_found` on a walled get, and its lists leave walled records out.
-Delivered events grant no extra record access, and no record response discloses wall
-membership.
+Delivered events grant no extra record access.
 
 How the core records module calls:
 
@@ -1121,8 +1116,7 @@ How the core records module calls:
 
 Under `mail:send`, a service principal can send to `to_contact_ids` with `matter_id`. The
 core resolves only the current primary addresses of parties on that matter, if the module
-can reach it. Nonparties and contacts without an address are skipped. A walled matter stays
-out of reach for a service send. Addresses never appear in responses. The audit and outbox
+can reach it. Nonparties and contacts without an address are skipped. Addresses never appear in responses. The audit and outbox
 record the matter, and each successful send adds `mail.sent` to its timeline.
 
 ### Module settings
@@ -1307,16 +1301,16 @@ Urlencoded forms sent through `/m/` keep their exact bytes after session CSRF pa
 repeated keys and empty fields included. The parser's size ceiling and CSRF checks still
 apply, and a refused cookie write never reaches the module.
 
-### Busy times across walls
+### Busy times
 
 For one user's busy times, read
 `GET /api/v1/calendar-events?view=busy&user_id=…&from_time=…&to_time=…` with
 `calendar:read` (or MCP `listCalendarEvent` with the same query). Both timestamps are
 RFC3339; the interval must run forward, stay within the available-dates maximum range, and
 name an active user. Standard pagination applies. Rows hold **only** `starts_at`,
-`ends_at`, and `all_day`, even across walls. Don't use matter or kind filters in this view.
+`ends_at`, and `all_day`. Don't use matter or kind filters in this view.
 It exposes no event ids, titles, matter data, or attendee identifiers. Ordinary calendar
-reads still leave out hidden events and answer `not_found` on walled detail gets.
+reads keep their role and scope rules.
 
 ### Conflict checks and counties
 
@@ -1327,7 +1321,7 @@ settings limit this input: `practice.conflict_additional_names_max` (default 20)
 either returns `validation` on `names` before anything is scored or stored, through REST,
 MCP, and direct service calls. Register each additional person with `createConflictRecord`
 under `conflicts:write`; a service call records the module as author with source
-`service`. Checks need `conflicts:read`. Wall and attorney-only redaction applies to both.
+`service`. Checks need `conflicts:read`. Attorney-only redaction applies to both.
 
 `getCounty` accepts a `settings:read` service call. Each of these calls has its own
 `modules.service_call_limit.<operationId>` setting, like the background reads.
@@ -1344,7 +1338,7 @@ without a named author. After that, every invalid author returns the same `valid
 error on `on_behalf_of_user_id`.
 
 A service with `files:write` can update the status of files its module published, and
-still can't reach a walled or attorney-only file. A file's owner is the explicit
+still can't reach an attorney-only file. A file's owner is the explicit
 `owner_module_id` of its first-version upload, whatever its `source`; a later version
 grants no ownership. A status write refused for ownership answers `scope_denied`, for a
 missing id and another module's file alike.
@@ -1358,8 +1352,8 @@ module only when both of these hold:
 - Its service principal can read the file's current placement when the event is queued.
 
 A subscriber without approved `files:read` gets no `file.updated` or `file.downloaded`.
-Nor does it get events for a file its service principal can't read (walled,
-attorney-only, contact-only, or library), even when a viewer could read the file. After a
+Nor does it get events for a file its service principal can't read (attorney-only,
+contact-only, or library), even when a viewer could read the file. After a
 purge, the check uses the retained row and ignores only its purge marker; ordinary reads
 of a purged file still return `not_found`. If the check can't run, the event isn't queued.
 Targeted publication grants and books-reader filtering keep their own rules.
@@ -1378,7 +1372,7 @@ deleted." for every caller, admins included:
 - `trashFile` and `purgeFile`
 - a move to another matter. A record published with no matter can be filed on one once.
 
-Its name, folder, status, category and sharing still change, and walls and attorney-only
+Its name, folder, status, category and sharing still change, and role, scope and attorney-only
 rules still apply to reading it. Closing and reopening its matter work as before. A
 database trigger (migration 2320 in `internal/files/migrations`) refuses the same changes,
 and any delete or `TRUNCATE`, even from raw SQL.
@@ -1507,15 +1501,12 @@ Keep the token out of URLs and shared caches. Frame responses are
 ### Firm occupancy
 
 `calendar-events?view=occupancy&from_time=…&to_time=…` is a service-only read under
-approved `calendar:read`. It includes events without a wall, and walled events with no
-active attendee user; a deactivated attendee doesn't count. Reactivating that user hides
-the walled interval on the next read. Rows hold **only** `starts_at`, `ends_at`, and
+approved `calendar:read`. It includes the firm's events. Rows hold **only** `starts_at`, `ends_at`, and
 `all_day`, the same shape as `view=busy`. The usual range, filter, and paging checks
 apply. `modulekit.CalendarOccupancyBlock` is the row type, and
 `c.CalendarOccupancy(moduleID, from, to)` reads it in coretest.
 
-`view=busy` keeps its filter to the requested user as attendee and leaves out walled events
-with no one assigned. The deactivated-attendee rule applies only to service occupancy. See
+`view=busy` keeps its filter to the requested user as attendee. See
 [calendar video](../api/modules.md#calendar-events-take-an-optional-video-object) for
 `modulekit.CalendarVideo` and location join links, and
 [linked navigation](../api/modules.md#linked-navigation) for staff handoffs between
@@ -1554,7 +1545,7 @@ The core refuses:
 - a pending, declined, or trust receipt;
 - a changed target.
 
-Matter and contact walls are checked on replay too. The full binding and refusal rules are
+Matter and contact access is checked on replay too. The full binding and refusal rules are
 in the [record contract](../contracts/README.md#record-the-approved-receipt).
 `c.RecordProcessorPayment(consumerID, request)` runs the same call in coretest.
 
@@ -1619,7 +1610,7 @@ still require a staff viewer.
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `scope_denied` | 403 | The required approved scope or public operation is missing. |
-| `not_found` | 404 | The contact is missing, hidden by a matter wall, or has the wrong creation module or workflow. |
+| `not_found` | 404 | The contact is missing, out of the caller's reach, or has the wrong creation module or workflow. |
 | `conflict` | 409 | The contact already has an account, including an inactive one, or the email is in use. |
 | `validation` | 400 | Required input is missing or invalid, or the contact has no valid primary email. |
 
@@ -1689,8 +1680,7 @@ in the module, then `modulekit.ParseEvent(body)`. `modulekit.Event` has the usua
 `record_id` and `matter_id`, and `invoices.*` and `payments.*` add `invoice_id`,
 `plan_id`, `occurrence_id`, `autopay_id`, `payment_id` and `amount_cents` where they
 apply. An invoice event's `amount_cents` is the balance due when it was queued; read the
-invoice for its due date. No event carries card or bank details. An event about a walled
-matter never reaches a module, because its service principal sits outside every wall.
+invoice for its due date. No event carries card or bank details.
 
 `invoices.sent` and `calendar.event_*` go out beside the older `invoice.sent` and
 `calendar_event.*`, with ids of their own, so subscribe to one set or the other.
@@ -1718,9 +1708,8 @@ the sign-in page. In coretest, `c.PortalLink(module, kind, id)` makes the call.
 plus encoded. With `contacts:read` it returns `[]modulekit.PhoneLookupContact`: every
 contact whose current phone is that E.164 number, each with its open and on-hold matters
 (`modulekit.PhoneLookupMatter`: id, number, name, status). Stored numbers typed with
-spaces, dashes or brackets match. A walled matter is left out for a caller outside the
-wall, so a module's own token can get a contact back with no matter; never treat that
-contact as unmatched to the walled matter. In coretest, `c.LookupPhone(module, e164)`.
+spaces, dashes or brackets match. A contact whose matters are all closed comes back with no
+matter. In coretest, `c.LookupPhone(module, e164)`.
 
 ### Payment plan reads
 
@@ -1729,8 +1718,7 @@ With `payments:read`, a module's own token can read one plan:
 `payments.plan_occurrence_failed` to find the payer (`payer_contact_id`, any contact on
 the matter) and to check the status is still `offered`, `active` or `past_due` before
 sending a notice. The answer holds only `id`, `matter_id`, `payer_contact_id` and
-`status`; amounts, dates, invoices and the authorization record need a viewer. A plan on
-a walled matter answers `not_found`. Listing plans still needs a viewer. In coretest,
+`status`; amounts, dates, invoices and the authorization record need a viewer. Listing plans still needs a viewer. In coretest,
 `c.ModulePaymentPlan(module, id)` returns a `coretest.PaymentPlan` with those four fields.
 
 ### File share links

@@ -74,7 +74,7 @@ const moduleToolsSpec = `{
 
 // An installed module's screen actions are /mcp tools of the core: a bot connected
 // only to /mcp lists them and runs them as the viewer, and the core's role, scope and
-// matter-wall checks on the context token apply exactly as they do on the screen.
+// matter checks on the context token apply exactly as they do on the screen.
 func TestMCPListsAndRunsModuleTools(t *testing.T) {
 	x := newExt(t)
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
@@ -556,25 +556,13 @@ func TestMCPListsAndRunsModuleTools(t *testing.T) {
 		t.Fatalf("pinNote reached the module as %+v", c)
 	}
 
-	// A matter the viewer can see goes on the token; a walled matter stops the call
-	// before the module.
+	// The viewer's matter goes on the token.
 	open, _ := x.matter("Open Clock Matter", "", nil)
-	walled, _ := x.matter("Walled Clock Matter", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
 	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"matter_id": open, "query": map[string]any{"folder": "inbox"}})); isErr {
 		t.Fatalf("listNotes on an open matter: %v", out)
 	}
 	if c := last(); c.matter != open {
 		t.Fatalf("module saw matter %v, want %s", c.matter, open)
-	}
-	before = count()
-	if isErr, out := moduleToolOut(t, modCall(x.app, x.staff, "matter-clock__listNotes", map[string]any{"matter_id": walled, "query": map[string]any{"folder": "inbox"}})); !isErr || out["code"] != "not_found" {
-		t.Fatalf("walled matter over MCP: %v %v", isErr, out)
-	}
-	if count() != before {
-		t.Fatal("a walled matter's call reached the module")
 	}
 
 	// A bearer token needs modules:read, as the context-token route does.

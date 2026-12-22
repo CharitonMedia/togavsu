@@ -68,7 +68,7 @@ func (p *processorInbox) last(t *testing.T) (map[string]any, string) {
 // reserves the payment id, writes no payment and no trust row, and delivers the grant to
 // that module only. The processor then records exactly that payment with the grant and no
 // viewer, and completes it; a mismatched, reused, expired or foreign grant is refused.
-// Unregistered modules, walls and missing scopes are refused before any grant is issued.
+// Unregistered modules, missing matters and missing scopes are refused before any grant is issued.
 func TestReleaseProcessorInitialization(t *testing.T) {
 	var skew atomic.Int64
 	x := newExt(t, func(c *Config) { c.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) } })
@@ -81,8 +81,6 @@ func TestReleaseProcessorInitialization(t *testing.T) {
 	}
 	x.approveOnTab("pay-proc")
 	matter, clientID := x.matter("Estate of Pell", "", nil)
-	walled, walledClient := x.matter("Estate of Rook", "", nil)
-	x.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{x.adminID, x.attyID}})
 	initiate := func(c *client, body map[string]any) resp {
 		return c.do("POST", "/api/v1/payments/processor-initializations", body)
 	}
@@ -100,8 +98,8 @@ func TestReleaseProcessorInitialization(t *testing.T) {
 	if r := initiate(x.staff, unregistered); r.code != http.StatusForbidden {
 		t.Fatalf("unregistered processor: %d %s", r.code, r.body)
 	}
-	if r := initiate(x.staff, operating(walled, walledClient, 50_00)); r.code != http.StatusNotFound {
-		t.Fatalf("walled matter: %d %s", r.code, r.body)
+	if r := initiate(x.staff, operating(string(mustID(t)), clientID, 50_00)); r.code != http.StatusNotFound {
+		t.Fatalf("missing matter: %d %s", r.code, r.body)
 	}
 	if r := initiate(x.acct, operating(matter, clientID, 50_00)); r.code != http.StatusForbidden {
 		t.Fatalf("accountant: %d %s", r.code, r.body)

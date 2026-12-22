@@ -5,3 +5,7 @@
 credentials
 .env
 .env.*
+# Never send locally supplied decision models or training files into a core build.
+/deploy/laya/model
+/deploy/laya/model.*
+/laya-models

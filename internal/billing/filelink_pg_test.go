@@ -73,7 +73,7 @@ func realFilesFx(t *testing.T) *realFiles {
 	}
 	root := t.TempDir()
 	fs, err := files.New(files.Config{Pool: pool, Audit: aud, Settings: reg, Directory: files.PracticeDirectory{Store: f.pm},
-		Walls: f.ps.Policy.Walls, Key: key, StagingDir: root + "/staging"})
+		Matters: f.ps.Policy.Matters, Key: key, StagingDir: root + "/staging"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,22 +175,17 @@ func shaOf(b []byte) string {
 
 // PRD 5 "receipt (a file record)" and AC-004 against the merged files service: an expense
 // names only an untrashed receipt file on its own matter that the caller can read under the
-// files service's roles, walls and attorney-only rules, and the expense screen's upload makes
+// files service's roles and attorney-only rules, and the expense screen's upload makes
 // a receipt file record an accountant can read.
 func TestRealFilesExpenseReceipts(t *testing.T) {
 	r := realFilesFx(t)
 	m, _ := r.matterPG("Receipt estate")
 	other, _ := r.matterPG("Other estate")
-	walled, _ := r.matterPG("Walled estate")
-	if err := r.ps.SetWall(r.ctx, r.admin, walled.ID, []domain.ID{r.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
 	receipt := string(domain.FileReceipt)
 	ok := r.upload(r.admin, files.NewFile{Name: "courier.pdf", MatterID: m.ID, FinancialClass: receipt})
 	general := r.upload(r.admin, files.NewFile{Name: "pleading.pdf", MatterID: m.ID})
 	elsewhere := r.upload(r.admin, files.NewFile{Name: "other.pdf", MatterID: other.ID, FinancialClass: receipt})
 	secret := r.upload(r.admin, files.NewFile{Name: "secret.pdf", MatterID: m.ID, FinancialClass: receipt, AttorneyOnly: true})
-	behindWall := r.upload(r.attorney, files.NewFile{Name: "walled.pdf", MatterID: walled.ID, FinancialClass: receipt})
 	trashed := r.upload(r.admin, files.NewFile{Name: "trashed.pdf", MatterID: m.ID, FinancialClass: receipt})
 	if _, err := r.files.Trash(r.ctx, r.admin, trashed.ID); err != nil {
 		t.Fatal(err)
@@ -201,7 +196,7 @@ func TestRealFilesExpenseReceipts(t *testing.T) {
 		t.Fatalf("readable receipt: %+v %v", row, err)
 	}
 	for name, id := range map[string]domain.ID{"general file": general.ID, "other matter": elsewhere.ID, "attorney-only for staff": secret.ID,
-		"trashed": trashed.ID, "missing": r.id(), "walled matter's receipt": behindWall.ID} {
+		"trashed": trashed.ID, "missing": r.id()} {
 		_, err := r.svc.CreateExpense(r.ctx, r.staff, receiptInput(r.fx, m.ID, id))
 		if ae := (*domain.APIError)(nil); !errors.As(err, &ae) || ae.Field != "receipt_file_id" {
 			t.Fatalf("%s: want invalid receipt_file_id, got %v", name, err)
@@ -464,12 +459,12 @@ func TestRealFilesInvoiceLogo(t *testing.T) {
 	}
 }
 
-// The logo read passes every wall, so a matter file or an attorney-only file named as the
+// The logo read runs as the system, so a matter file or an attorney-only file named as the
 // logo prints no logo, on the client's copy or anyone else's.
 func TestRealFilesInvoiceLogoOnlyLibrary(t *testing.T) {
 	r := realFilesFx(t)
 	r.svc.d.Logo = r.link.Logo
-	m, contact := r.matterPG("Walled logo estate")
+	m, contact := r.matterPG("Logo estate")
 	client := r.clientOf(contact)
 	r.logTime(r.attorney, m.ID, "2026-06-01", 4, nil)
 	inv := r.sent(m.ID)
@@ -644,13 +639,10 @@ func TestRealFilesDocumentOfRecordQuarantineConfirm(t *testing.T) {
 	if code != http.StatusSeeOther || hdr.Get("Location") != want+"?confirm=true" {
 		t.Fatalf("confirmed redirect: %d %s", code, hdr.Get("Location"))
 	}
-	// Confirming opens nothing the caller can't read: staff can read this invoice, but its
-	// document of record sits behind a wall staff isn't on.
-	walled, _ := r.matterPG("Walled estate")
-	if err := r.ps.SetWall(r.ctx, r.admin, walled.ID, []domain.ID{r.attorney.UserID, r.admin.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	hidden, err := r.files.Create(r.ctx, r.attorney, files.NewFile{Name: "hidden.pdf", MatterID: walled.ID, MediaType: "application/pdf"}, bytes.NewReader(original), int64(len(original)))
+	// Confirming opens nothing the caller can't read: the accountant can read this invoice, but its
+	// document of record is an attorney-only file.
+	second, _ := r.matterPG("Second estate")
+	hidden, err := r.files.Create(r.ctx, r.attorney, files.NewFile{Name: "hidden.pdf", MatterID: second.ID, MediaType: "application/pdf", AttorneyOnly: true}, bytes.NewReader(original), int64(len(original)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -661,20 +653,20 @@ func TestRealFilesDocumentOfRecordQuarantineConfirm(t *testing.T) {
 	if err := r.st.Put(r.ctx, kindInvoice, string(inv.ID), inv); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.svc.Invoice(r.ctx, r.staff, inv.ID); err != nil {
-		t.Fatalf("staff can't read the invoice, so the file check is never reached: %v", err)
+	if _, err := r.svc.Invoice(r.ctx, r.accountant, inv.ID); err != nil {
+		t.Fatalf("accountant can't read the invoice, so the file check is never reached: %v", err)
 	}
-	if _, err := r.files.Versions(r.ctx, r.staff, hidden.ID); err == nil {
-		t.Fatal("staff can read the walled file")
+	if _, err := r.files.Versions(r.ctx, r.accountant, hidden.ID); err == nil {
+		t.Fatal("accountant can read the attorney-only file")
 	}
-	code, body, _ = a.do(r.staff, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf")
+	code, body, _ = a.do(r.accountant, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf")
 	if code != http.StatusNotFound || bytes.Contains(body, original) {
-		t.Fatalf("staff read a walled document of record by confirming: %d %s", code, body)
+		t.Fatalf("accountant read an attorney-only document of record by confirming: %d %s", code, body)
 	}
-	if _, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.staff, inv.ID, true); err == nil {
-		t.Fatal("DocumentOfRecordPDF opened a walled file for staff")
+	if _, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.accountant, inv.ID, true); err == nil {
+		t.Fatal("DocumentOfRecordPDF opened an attorney-only file for an accountant")
 	}
 	if pdf, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.attorney, inv.ID, true); err != nil || !bytes.Equal(pdf, original) {
-		t.Fatalf("the attorney on the wall: %v %q", err, pdf)
+		t.Fatalf("the attorney: %v %q", err, pdf)
 	}
 }

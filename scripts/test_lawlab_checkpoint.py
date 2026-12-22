@@ -25,6 +25,13 @@ class LawLabTests(unittest.TestCase):
         self.pr = dict(state="open", number=222, base=dict(ref, ref=lawlab.BASE_BRANCH),
                        head=dict(ref, sha="b" * 40), labels=[], title="Proposal", body="Scope")
         self.current = lawlab.review_context(self.pr)
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from check_review import digest
+        self.contract = {"scope": "Review proposal", "criteria": {"TEST-01": "Review proposal"}}
+        self.contract_digest = digest(self.contract)
+        lock = patch("check_review.locked_contract", return_value=self.contract)
+        lock.start()
+        self.addCleanup(lock.stop)
         owner = {"login": lawlab.OWNER}
         self.run_record = dict(path=lawlab.WORKFLOW_PATH, event="workflow_dispatch", head_branch="main",
                                run_attempt=1, actor=owner, triggering_actor=owner,
@@ -42,7 +49,7 @@ class LawLabTests(unittest.TestCase):
         (directory / "review-context.json").write_text(json.dumps(self.current), encoding="utf-8")
         report = dict(reviewed_base=self.current["base"], reviewed_head=self.current["head"],
                       task_id="unassigned", review_complete=True, summary="Proposal reviewed", findings=[],
-                      advisories=["Consider an example in a follow-up."])
+                      advisories=["Consider an example in a follow-up."], contract_digest=self.contract_digest)
         (directory / "review-result.json").write_text(json.dumps(report), encoding="utf-8")
 
     def test_fresh_publication_and_changed_context(self):

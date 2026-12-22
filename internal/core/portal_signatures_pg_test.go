@@ -3,9 +3,12 @@ package core
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,8 +127,8 @@ func sigPortalClient(t *testing.T, x *ext, grantor *client, contact, email, link
 // address for a signature request; the page sends a signed-out browser to the sign-in
 // page, opens the signing module's sign tab only for a signed-in client who is a signer
 // on an open request, and shows a plain refusal to another client, to staff, and for a
-// finished, declined, voided or expired request. A walled matter's request gets no
-// address for a module or staff user outside the wall.
+// finished, declined, voided or expired request. A request on any matter gets its
+// address for the module, staff and the attorney alike.
 func TestCORE42SignatureLink(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
@@ -140,23 +143,20 @@ func TestCORE42SignatureLink(t *testing.T) {
 
 	open, avery := x.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
 	other, second := x.matter("Placeholder Estate", "second.client@client.example", nil)
-	walled, walledClient := x.matter("Walled v. Placeholder", "walled.client@client.example", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
+	third, thirdClient := x.matter("Third v. Placeholder", "third.client@client.example", nil)
 	openFile := str(t, x.upload(x.staff, open, "engagement.pdf", "application/pdf", []byte("%PDF-1.4 engagement"), nil), "id")
 	otherFile := str(t, x.upload(x.staff, other, "release.pdf", "application/pdf", []byte("%PDF-1.4 release"), nil), "id")
-	walledFile := str(t, x.upload(x.atty, walled, "walled.pdf", "application/pdf", []byte("%PDF-1.4 walled"), nil), "id")
+	thirdFile := str(t, x.upload(x.atty, third, "third.pdf", "application/pdf", []byte("%PDF-1.4 third"), nil), "id")
 	// The signing module files the copy the client signs as shared with the client.
 	x.staff.must(http.StatusOK, "PATCH", "/api/v1/files/"+openFile, map[string]any{"shared_with_client": true})
-	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+walledFile, map[string]any{"shared_with_client": true})
+	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+thirdFile, map[string]any{"shared_with_client": true})
 	unsharedFile := str(t, x.upload(x.staff, open, "unshared.pdf", "application/pdf", []byte("%PDF-1.4 unshared"), nil), "id")
 	attyFile := str(t, x.upload(x.atty, open, "attorney.pdf", "application/pdf", []byte("%PDF-1.4 attorney only"), nil), "id")
 	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+attyFile, map[string]any{"shared_with_client": true})
 	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+attyFile, map[string]any{"attorney_only": true})
 
 	ids := map[string]string{}
-	for _, k := range []string{"open", "signed", "completed", "declined", "void", "expired", "walled", "unknown", "unshared", "attorney"} {
+	for _, k := range []string{"open", "signed", "completed", "declined", "void", "expired", "third", "unknown", "unshared", "attorney"} {
 		id, err := domain.NewID()
 		if err != nil {
 			t.Fatal(err)
@@ -205,10 +205,12 @@ func TestCORE42SignatureLink(t *testing.T) {
 	slot(ids["declined"], openFile, open, avery, "declined", nil)
 	slot(ids["void"], openFile, open, avery, "void", nil)
 	slot(ids["expired"], openFile, open, avery, "awaiting_client", now-3600)
-	slot(ids["walled"], walledFile, walled, walledClient, "awaiting_client", nil)
+	slot(ids["third"], thirdFile, third, thirdClient, "awaiting_client", nil)
 	slot(ids["unshared"], unsharedFile, open, avery, "awaiting_client", nil)
 	slot(ids["attorney"], attyFile, open, avery, "awaiting_client", nil)
 	_ = otherFile
+
+	testAutomatedSigningSMS(t, x, open, avery, second, ids["open"], ids["unknown"])
 
 	// A module holding invoices:read gets the address; staff get the same one.
 	link := str(t, asModule.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil).json, "url")
@@ -219,25 +221,22 @@ func TestCORE42SignatureLink(t *testing.T) {
 	if got := str(t, x.staff.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil).json, "url"); got != link {
 		t.Errorf("staff got %q, the module %q", got, link)
 	}
-	// The same operation over MCP: getPortalLink with kind signature, walls applied.
+	// The same operation over MCP: getPortalLink with kind signature.
 	mcp := mcpCall(x.staff, "getPortalLink", map[string]any{"query": map[string]any{"kind": "signature", "id": ids["open"]}})
 	if res, ok := mcp.json["result"].(map[string]any); mcp.code != http.StatusOK || !ok || res["isError"] == true || !strings.Contains(mcpText(res), link) {
 		t.Errorf("getPortalLink over MCP: %d %s", mcp.code, mcp.body)
 	}
-	mcp = mcpCall(x.staff, "getPortalLink", map[string]any{"query": map[string]any{"kind": "signature", "id": ids["walled"]}})
-	if res, ok := mcp.json["result"].(map[string]any); mcp.code == http.StatusOK && ok && res["isError"] != true || strings.Contains(mcp.body, "/portal/signatures/") {
-		t.Errorf("getPortalLink over MCP for staff outside the wall: %d %s", mcp.code, mcp.body)
+	mcp = mcpCall(x.staff, "getPortalLink", map[string]any{"query": map[string]any{"kind": "signature", "id": ids["third"]}})
+	if res, ok := mcp.json["result"].(map[string]any); mcp.code != http.StatusOK || !ok || res["isError"] == true || !strings.Contains(mcp.body, "/portal/signatures/"+ids["third"]) {
+		t.Errorf("getPortalLink over MCP for staff on the third matter: %d %s", mcp.code, mcp.body)
 	}
 	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["unknown"], nil); r.code != http.StatusNotFound {
 		t.Errorf("unknown signature request: %d %s", r.code, r.body)
 	}
-	// Walls: the module's service principal and staff sit outside the wall; the attorney inside it.
-	for name, c := range map[string]*client{"module": asModule, "staff": x.staff} {
-		if r := c.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["walled"], nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
-			t.Errorf("walled request link for the %s outside the wall: %d %s", name, r.code, r.body)
-		}
+	// Every matter: the module's service principal, staff and the attorney get the link.
+	for _, c := range []*client{asModule, x.staff, x.atty} {
+		c.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["third"], nil)
 	}
-	x.atty.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=signature&id="+ids["walled"], nil)
 	// A request on a file the firm hasn't shared with the client, or marked attorney-only,
 	// follows the file: staff get no link for the attorney-only one, the attorney does.
 	if r := x.staff.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["attorney"], nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
@@ -300,7 +299,7 @@ func TestCORE42SignatureLink(t *testing.T) {
 		}
 	}
 	// A request the client isn't a signer on, and one they can't see.
-	for _, k := range []string{"walled", "unknown", "unshared", "attorney"} {
+	for _, k := range []string{"third", "unknown", "unshared", "attorney"} {
 		if got := averyClient.raw("GET", pathOf(k), nil); got.code != http.StatusNotFound || !strings.Contains(got.body, "for your account") {
 			t.Errorf("%s request for Avery Sample: %d location=%q %s", k, got.code, got.loc, got.body)
 		}
@@ -314,11 +313,10 @@ func TestCORE42SignatureLink(t *testing.T) {
 	if got := secondClient.raw("GET", path, nil); got.code != http.StatusNotFound || got.loc != "" || !strings.Contains(got.body, "for your account") {
 		t.Errorf("another client on the open request: %d location=%q %s", got.code, got.loc, got.body)
 	}
-	// The core's wall covers every reader not on it, the matter's own client included, so
-	// the walled matter's signer is refused like any other read of that matter.
-	walledPortal := sigPortalClient(t, x, x.atty, walledClient, "walled.client@client.example", "")
-	if got := walledPortal.raw("GET", pathOf("walled"), nil); got.code != http.StatusNotFound || got.loc != "" || strings.Contains(got.body, "/m/lawpay-docuseal") {
-		t.Errorf("the walled matter's client on its request: %d location=%q %s", got.code, got.loc, got.body)
+	// The third matter's own client, a signer there, gets its sign tab.
+	thirdPortal := sigPortalClient(t, x, x.atty, thirdClient, "third.client@client.example", "")
+	if got := thirdPortal.raw("GET", pathOf("third"), nil); got.code != http.StatusSeeOther || got.loc != "/portal/lawpay-docuseal/sign?signing_request_id="+ids["third"] {
+		t.Errorf("the third matter's client on its request: %d location=%q %s", got.code, got.loc, got.body)
 	}
 	// Staff signed in to the firm get the plain page, not the signing tab.
 	if got := x.staff.raw("GET", path, nil); got.code != http.StatusNotFound || got.loc != "" || !strings.Contains(got.body, "for clients") {
@@ -339,5 +337,113 @@ func TestCORE42SignatureLink(t *testing.T) {
 	}
 	if r := asModule.do("GET", "/api/v1/portal/links?kind=signature&id="+ids["open"], nil); r.code != http.StatusConflict {
 		t.Errorf("signature link with the signing module off: %d %s", r.code, r.body)
+	}
+}
+
+// Exercise the existing reminder envelope and grant against a linked provider
+// that resolves the portal URL with its own bearer, as texting does.
+func testAutomatedSigningSMS(t *testing.T, x *ext, matter, contact, unrelated, request, missing string) {
+	t.Helper()
+	var delivered atomic.Int32
+	x.rt.Serve("texting", func(m testkit.Module) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			delivered.Add(1)
+			body, err := io.ReadAll(r.Body)
+			sender, verifyErr := modules.VerifyWebhookSender(m.WebhookSecret, r.Header, body, time.Now(), 0)
+			if err != nil || verifyErr != nil || sender != "sms-consumer" || r.Header.Get(modules.ContextHeader) != "" {
+				t.Errorf("provider received unexpected request: sender=%q read=%v verify=%v", sender, err, verifyErr)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			var env struct {
+				Input struct {
+					Body     string `json:"body"`
+					LinkKind string `json:"link_kind"`
+					LinkID   string `json:"link_id"`
+				} `json:"input"`
+			}
+			if err := json.Unmarshal(body, &env); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			provider := newClient(t, x.srv.URL)
+			provider.bearer = m.Token
+			reply := provider.do("GET", "/api/v1/portal/links?kind="+env.Input.LinkKind+"&id="+env.Input.LinkID, nil)
+			if reply.code != http.StatusOK || reply.json["url"] != "https://firm.example/portal/signatures/"+request || !strings.Contains(env.Input.Body, "{link}") {
+				t.Errorf("provider signing link: %d %s", reply.code, reply.body)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":"synthetic-text","status":"sent"}}`))
+		})
+	})
+	pkg := x.build(func(f map[string][]byte) {
+		f[modules.ManifestFile] = patchManifest(f[modules.ManifestFile], "texting", "Texting fixture",
+			"  - scope: contracts:provide\n    reason: Provide SMS.\n  - scope: invoices:read\n    reason: Resolve portal links.\n",
+			"provides:\n  - contract: sms.send.v1\n    operations:\n      - name: send\n        path: /send\n")
+	})
+	if _, problem := x.tabForm(x.admin, "install", nil, pkg); problem != "" {
+		t.Fatalf("install texting fixture: %s", problem)
+	}
+	x.approveOnTab("texting")
+
+	x.rt.Handle("sms-consumer", http.NotFoundHandler())
+	const consumerManifest = `id: sms-consumer
+name: Signing reminder consumer
+version: "1.0.0"
+author: Example Law LLC
+container:
+  image: ghcr.io/example/signing-reminder
+  digest: sha256:7777777777777777777777777777777777777777777777777777777777777777
+  port: 8080
+permissions:
+  - scope: contracts:call
+    reason: Send signing reminders.
+consumes:
+  - contract: sms.send.v1
+`
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(consumerManifest))); problem != "" {
+		t.Fatalf("install SMS consumer: %s", problem)
+	}
+	x.approveOnTab("sms-consumer")
+	x.admin.must(http.StatusCreated, "POST", "/api/v1/modules/contract-links", map[string]any{
+		"contract": "sms.send.v1", "consumer_id": "sms-consumer", "provider_id": "texting",
+	})
+	consumer := newClient(t, x.srv.URL)
+	consumer.bearer = x.rt.Last("sms-consumer").Secrets["togavsu_api_token"]
+	if response := consumer.do("GET", "/api/v1/matters/"+matter, nil); response.code != http.StatusForbidden {
+		t.Fatalf("consumer's contract grant allows a separate matter read: %d %s", response.code, response.body)
+	}
+	send := func(matterID, contactID string) map[string]any {
+		id, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return consumer.must(http.StatusOK, "POST", "/api/v1/modules/contracts/sms.send.v1/send", map[string]any{
+			"request_id": id,
+			"input":      map[string]string{"matter_id": matterID, "contact_id": contactID, "body": "Please sign: {link}", "kind": "reminder", "link_kind": "signature", "link_id": request},
+		}).json
+	}
+	if response := send(matter, contact); response["ok"] != true {
+		t.Fatalf("signing reminder: %v", response)
+	}
+	for _, tc := range []struct{ matter, contact, code string }{
+		{missing, contact, "not_allowed"},
+		{matter, unrelated, "invalid_input"},
+	} {
+		response := send(tc.matter, tc.contact)
+		problem, _ := response["error"].(map[string]any)
+		if response["ok"] != false || problem["code"] != tc.code {
+			t.Fatalf("refused reminder: %v, want %s", response, tc.code)
+		}
+	}
+	if got := delivered.Load(); got != 1 {
+		t.Fatalf("provider received %d requests, want 1", got)
+	}
+	audit := x.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=module_contract_call&limit=50", nil)
+	if got := strings.Count(audit.body, "consumer=sms-consumer provider=texting status=200 result=refused"); got < 2 {
+		t.Fatalf("missing audit entries for refused reminders: %s", audit.body)
 	}
 }

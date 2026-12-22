@@ -4,7 +4,7 @@
 # release key, which is kept off GitHub). It must refuse a digest the tag did not record,
 # a payload naming another digest, and a signature the release key did not make, attach
 # nothing when it refuses, and attach a good signature that cosign verify --key then
-# accepts, for core and for the Laya category model (togavsu-laya), which the default
+# accepts, for core and for the optional Laya runtime (togavsu-laya), which the default
 # allowlist names. Synthetic images only; everything is removed on exit.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail

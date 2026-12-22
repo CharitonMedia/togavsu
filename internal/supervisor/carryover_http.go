@@ -10,12 +10,12 @@ import (
 // docs/platform/interfaces.md for the wire format.
 
 // carryIgnored holds the fields an older core sent with a bring-back or a leave-out:
-// the matters and wall versions it checked matter walls on. Carry-over is admin-only and
-// an admin is never walled off from a matter, so the supervisor accepts them, since the
-// decoder refuses unknown fields, and reads neither.
+// the matters and access-list versions it checked. Carry-over is admin-only and an
+// admin reaches every matter, so the supervisor accepts them, since the decoder refuses
+// unknown fields, and reads neither.
 type carryIgnored struct {
-	Expect      json.RawMessage `json:"expect,omitempty"`
-	ExpectWalls json.RawMessage `json:"expect_walls,omitempty"`
+	Expect       json.RawMessage `json:"expect,omitempty"`
+	ExpectAccess json.RawMessage `json:"expect_walls,omitempty"`
 }
 
 func (h *handlers) carryover() (*Carryover, bool) {

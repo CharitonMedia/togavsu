@@ -97,22 +97,20 @@ Plans post the CORE-41 events `payments.plan_offered`, `payments.plan_activated`
 | `POST /api/v1/payment-plans/{id}/take-installment` | `takePaymentPlanInstallment` | payments:write, staff session only |
 | `POST /api/v1/payment-plans/{id}/checked` | `markPaymentPlanChecked` | payments:write, staff |
 
-Walls and roles are checked in the billing service. An agent or module token can offer, change, withdraw and cancel a plan, but authorizing, changing the method and taking an installment are refused for tokens: they happen only on the client's portal page or the staff phone page, with Hosted Fields. Payments recorded by a plan show `payment_plan_id`, `plan_applications` and `unapplied_cents` on `GET /api/v1/payments/{id}`.
+Roles are checked in the billing service. An agent or module token can offer, change, withdraw and cancel a plan, but authorizing, changing the method and taking an installment are refused for tokens: they happen only on the client's portal page or the staff phone page, with Hosted Fields. Payments recorded by a plan show `payment_plan_id`, `plan_applications` and `unapplied_cents` on `GET /api/v1/payments/{id}`.
 
-## Walls
+## Who sees a plan
 
-A plan on a walled matter is seen only by people on the wall and by admins, on every page, API call, MCP tool and module call. Its emails and links follow the same rule:
+Every signed-in staff, attorney and admin user sees every plan, on every page, API call, MCP tool and module call. The client sees a plan only through the client portal. Its emails and links follow these rules:
 
-- The payer has to be able to open the plan. On a walled matter that means an active client portal user for the payer's contact who is on the wall. Otherwise offering or changing the plan is refused, so no email or link names the matter.
-- If the wall changes later so the payer is outside it, the payer's emails carry no portal link.
-- Staff emails and notices about the plan go only to the attorney if the wall names them, and to the admins, whom no wall keeps out. The extra missed-charge addresses are on no wall, so for a walled matter they get the email without the client or matter.
-- `GET /api/v1/portal/links?kind=plan` (CORE-42) applies the same checks: the caller must read the plan, walls applied, and the payer must be able to open it.
+- The payer has to be able to open the plan in the client portal. Otherwise offering or changing the plan is refused, so no email or link names the matter.
+- `GET /api/v1/portal/links?kind=plan` (CORE-42) applies the same checks: the caller must read the plan, and the payer must be able to open it.
 
 ## Another processor (5.8)
 
 When **Payment processor** names a module, plans show only if that module meets the setup in `docs/modules/contracts/payment.plans.v1.md`: it's enabled, declares `payment_processor`, provides `payment.plans.v1` with all five operations (`create_plan`, `update_method`, `cancel_plan`, `schedule_invoice` and `cancel_scheduled`), and the admin approved its `contracts:provide` and `payments:write` scopes. Without one, the Billing tab says "Payment plans need LawPay or a payment module that supports plans." A module plan's destination must be one the module declares, and a trust plan's deposits land in **Togavsu trust account** (`lawpay.core_trust_account`).
 
-The core is the contract's only consumer. It checks roles and walls, or the client's own portal session, then calls the module itself, signed with the module's webhook secret and the core's own sender (`X-Togavsu-Sender: core`, `X-Togavsu-Contract-Consumer: core`) and no context token. Every call is audited as a contract call with consumer `core`.
+The core is the contract's only consumer. It checks roles, or the client's own portal session, then calls the module itself, signed with the module's webhook secret and the core's own sender (`X-Togavsu-Sender: core`, `X-Togavsu-Contract-Consumer: core`) and no context token. Every call is audited as a contract call with consumer `core`.
 
 **Which module serves a plan.** When staff save a new plan, the core records on it (`payment_plans.processor`) the module **Payment processor** names. Every later call and event for that plan goes to that module, whatever the setting says later. Changing the setting moves only new plans. A push from any other module about the plan is refused (403) and records nothing.
 

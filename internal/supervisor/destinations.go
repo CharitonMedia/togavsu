@@ -1461,7 +1461,7 @@ const maxChecksumSidecar = 128
 // UncertainAt is when a mutating upload lost its acknowledgment. It is not
 // the backup's Created time. The client deadline does not bound the server,
 // so an uncertain receipt stays until the object is observed and removed.
-// Elapsed wall time is not evidence that the original PUT finished.
+// Elapsed clock time is not evidence that the original PUT finished.
 type OwnedObject struct {
 	DestinationID string    `json:"destination_id"`
 	Name          string    `json:"name"`

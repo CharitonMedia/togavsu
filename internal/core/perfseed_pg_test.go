@@ -25,9 +25,8 @@ const (
 	perfUsers        = 50
 	perfMatters      = 20000
 	perfTimePer      = 50 // 20,000 x 50 = 1,000,000 time entries
-	perfWalled       = 400
 	perfTrustMatters = 5000
-	perfSeedVersion  = "ac017-v3"
+	perfSeedVersion  = "ac017-v4"
 )
 
 // perfAccount is a signed-in harness user whose secrets live in perf.harness, so a
@@ -228,18 +227,6 @@ func seedPerf(t *testing.T, app *App, base string) perfSeed {
 		evAt := time.Now().UTC().Add(-time.Duration(i%60) * 24 * time.Hour)
 		add("event", seedID(7, uint64(i)), domain.Event{Meta: domain.Meta{ID: seedID(7, uint64(i)), CreatedAt: evAt, UpdatedAt: evAt, CreatedBy: adminID}, ActorKind: "staff", ActorID: adminID,
 			Action: "matter.created", RecordType: "matter", RecordID: mid, MatterID: mid, Summary: "Matter opened: " + m.Name})
-		// Walls: every 50th matter is walled to its attorney and the first-run admin.
-		// Some walled matters include the staff user, most do not.
-		if i%(perfMatters/perfWalled) == 1 {
-			who := []domain.ID{m.ResponsibleAttorneyID, adminID}
-			if i%200 == 1 {
-				who = append(who, seed.Staff.ID)
-			}
-			for k, uid := range who {
-				wid := seedID(8, uint64(i*4+k))
-				add("wall", wid, domain.MatterWall{Meta: meta(wid, adminID), MatterID: mid, UserID: uid})
-			}
-		}
 	}
 	start := time.Now()
 	if err := copyRows(ctx, app.Pool, "practice_records", []string{"kind", "id", "seq", "body"}, practice); err != nil {

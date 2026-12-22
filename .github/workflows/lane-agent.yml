@@ -34,8 +34,8 @@ on:
         description: Which CLI runs the assignment
         required: false
         type: choice
-        options: [claude, cursor, codex, zen, go, openrouter, nvidia]
-        default: claude
+        options: [local, zen, openrouter, cheaper-free, cheaper-paid]
+        default: local
       model:
         description: Cursor or Codex model, or the comma-separated models an OpenCode worker tries in order
         required: false
@@ -53,9 +53,8 @@ concurrency:
 jobs:
   lane:
     name: Lane agent
-    # Codex lanes run on the one LawLab runner that holds the Codex sign-in; its job-started guard admits only
-    # this workflow, dispatched from main by pattalkslaw-del with worker codex.
-    runs-on: ${{ inputs.worker == 'codex' && 'togavsu-codex-build' || 'ubuntu-latest' }}
+    # All admitted builds use isolated LawLab runners; no Codex sign-in is mounted.
+    runs-on: [self-hosted, linux, togavsu-lawlab]
     timeout-minutes: 300
     env:
       LANE_AGENT: ${{ inputs.agent_id }}
@@ -74,14 +73,59 @@ jobs:
                    "LANE_RUN": r"run-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
                    "LANE_TASK": r"[a-z0-9][a-z0-9-]{0,40}",
                    # cursor/: a Cursor CLI lane (worker "cursor"); Cursor tag lanes never run here.
-                   "LANE_BRANCH": r"(?:claude|cursor)/togavsu-[a-z0-9-]{1,60}",
-                   "LANE_BASE": r"[0-9a-f]{40}", "LANE_WORKER": r"claude|cursor|codex|zen|go|openrouter|nvidia"}
+                   "LANE_BRANCH": r"(?:claude|cursor)/togavsu-[a-z0-9-]{1,60}|claude/(?:release-add-pdf-module|staff-full-access)|pasu/(?:05-inference|06-chat|07-bot-runtime|08-assistant-ui|09-acceptance)",
+                   "LANE_BASE": r"[0-9a-f]{40}", "LANE_WORKER": r"local|zen|openrouter|cheaper-free|cheaper-paid"}
           model = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,80}"
-          rules["LANE_MODEL"] = (model + r"(?:," + model + r"){0,7}" if os.environ.get("LANE_WORKER") in ("zen", "go", "openrouter", "nvidia")
+          rules["LANE_MODEL"] = (model + r"(?:," + model + r"){0,7}" if os.environ.get("LANE_WORKER") in ("zen", "go", "openrouter", "nvidia", "local", "cheaper-free", "cheaper-paid")
                                  else model)
           bad = [k for k, rule in rules.items() if not re.fullmatch(rule, os.environ.get(k, ""))]
           if bad or os.environ["GITHUB_ACTOR"] != "pattalkslaw-del":
               sys.exit("Rejected dispatch: " + ", ".join(bad or ["actor"]))
+          scoped = {"pr-318": "claude/release-add-pdf-module", "pr-313": "claude/staff-full-access",
+                    "pr-362": "pasu/05-inference", "pr-363": "pasu/06-chat",
+                    "pr-364": "pasu/07-bot-runtime", "pr-365": "pasu/08-assistant-ui",
+                    "pr-366": "pasu/09-acceptance"}
+          task, branch = os.environ["LANE_TASK"], os.environ["LANE_BRANCH"]
+          if task in scoped or branch in scoped.values():
+              if scoped.get(task) != branch:
+                  sys.exit("Rejected dispatch: scoped task/branch mismatch")
+          elif task.startswith("pr-"):
+              sys.exit("Rejected dispatch: unknown scoped PR")
+          allowed = {"local": {"qwen4-xenithium-b70-1", "qwen4-xenithium-b70-2"},
+                     "zen": {"deepseek-v4.1-flash-free"}, "openrouter": {"openrouter/free"},
+                     "cheaper-free": {"beam-contributor", "nemotron-3.5-lightning-free", "glyph-cluster", "flint-v1.1"},
+                     "cheaper-paid": {"deepseek-v4.1-flash-1214"}}
+          if not set(os.environ["LANE_MODEL"].split(",")) <= allowed[os.environ["LANE_WORKER"]]:
+              sys.exit("Rejected dispatch: model outside approved allowlist")
+          if os.environ["GITHUB_REF"] != "refs/heads/main" or os.environ["GITHUB_RUN_ATTEMPT"] != "1":
+              sys.exit("Rejected dispatch: trusted main and fresh run required")
+          PY
+      - name: Admit exact scoped job
+        id: scoped
+        if: startsWith(inputs.task, 'pr-')
+        env:
+          BUILD_GATEWAY_URL: ${{ vars.TOGAVSU_BUILD_GATEWAY_URL }}
+          PROMPT_Z: ${{ inputs.prompt_z }}
+          SCOPED_ADMISSION_KEY: ${{ secrets.TOGAVSU_SCOPED_ADMISSION_KEY }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, hmac, json, os, urllib.request
+          key = os.environ["SCOPED_ADMISSION_KEY"]
+          if not key:
+              raise SystemExit("Scoped admission unavailable")
+          fields = {"run":"LANE_RUN","worker":"LANE_WORKER","model":"LANE_MODEL","task":"LANE_TASK",
+                    "branch":"LANE_BRANCH","base":"LANE_BASE","agent":"LANE_AGENT","prompt_z":"PROMPT_Z"}
+          body = {k:os.environ[v] for k,v in fields.items()}
+          raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+          job = os.environ["GITHUB_RUN_ID"]
+          signature = hmac.new(key.encode(), job.encode() + b"\n" + raw, hashlib.sha256).hexdigest()
+          req = urllib.request.Request(os.environ["BUILD_GATEWAY_URL"] + "/scoped/admit",
+              data=raw, headers={"Authorization":"Bearer "+job+":"+signature,"Content-Type":"application/json"})
+          with urllib.request.urlopen(req, timeout=30) as response:
+              token = json.load(response)["token"]
+          print("::add-mask::" + token)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("token=" + token + "\n")
           PY
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -110,8 +154,9 @@ jobs:
           rm "$RUNNER_TEMP/cursor-cli.tar.gz"
           echo "$RUNNER_TEMP/cursor-cli" >> "$GITHUB_PATH"
       - name: Install OpenCode CLI
-        if: contains(fromJSON('["zen", "go", "openrouter", "nvidia"]'), inputs.worker)
+        if: contains(fromJSON('["zen", "openrouter", "local", "cheaper-free", "cheaper-paid"]'), inputs.worker)
         env:
+          BUILD_GATEWAY_URL: ${{ vars.TOGAVSU_BUILD_GATEWAY_URL }}
           OPENCODE_VERSION: v2.2.0
           OPENCODE_SHA256: 6d597970a8cc448f1b9a9f645532584b339dd3ab9583bb5f063f13d83e54768f
         run: |
@@ -135,16 +180,12 @@ jobs:
           models = os.environ["LANE_MODEL"].split(",")
           config = {"$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled", "mcp": {},
                     "permission": {"edit": "allow", "bash": "allow", "webfetch": "allow"}}
-          if os.environ["LANE_WORKER"] == "nvidia":
-              config["provider"] = {"nvidia": {"npm": "@ai-sdk/openai-compatible", "name": "NVIDIA",
-                  "options": {"baseURL": "https://integrate.api.nvidia.com/v1", "apiKey": "{env:NVIDIA_API_KEY}"},
-                  "models": {m: {"name": m} for m in models}}}
-          elif os.environ["LANE_WORKER"] == "go":
-              config["provider"] = {"opencode-go": {"options": {"apiKey": "{env:OPENCODE_API_KEY}"}}}
-          elif os.environ["LANE_WORKER"] == "openrouter":
-              config["provider"] = {"openrouter": {"options": {"apiKey": "{env:OPENROUTER_API_KEY}"}}}
-          # zen gets no key: OpenCode Zen serves its free models without one, and with none no paid model can
-          # answer, so a Zen lane never bills anyone (Patrick, Dec 18, 2026: nothing paid).
+          worker = os.environ["LANE_WORKER"]
+          route = ("/scoped/" + os.environ["LANE_RUN"] if os.environ["LANE_TASK"].startswith("pr-") else "")
+          config["provider"] = {worker: {"npm": "@ai-sdk/openai-compatible", "name": worker,
+              "options": {"baseURL": os.environ["BUILD_GATEWAY_URL"] + route + "/" + worker + "/v1",
+                          "apiKey": "{env:BUILD_GATEWAY_TOKEN}"},
+              "models": {m: {"name": m, "limit": {"context": 131072, "output": 16384}} for m in models}}}
           with open(sys.argv[1], "w") as stream:
               json.dump(config, stream)
           PY
@@ -301,7 +342,7 @@ jobs:
           $TOGAVSU_TEST_DATABASE_URL and synthetic data only. The repository's .git folder is read-only to you, so do
           not commit: leave all finished work in the working tree, and the workflow commits it when you finish."""
           else:
-              environment = f"""You run headless in an isolated GitHub-hosted VM on local branch `lane`, checked out at
+              environment = f"""You run headless in an isolated LawLab runner container on local branch `lane`, checked out at
           {os.environ['LANE_BASE']}. Go, Node, Python and Docker are available; use Docker for Postgres and
           synthetic data only. This VM has a read-only GitHub token: you cannot push, open or edit pull
           requests, and must not try. Commit all finished work to the current local branch with clear messages
@@ -331,11 +372,7 @@ jobs:
         timeout-minutes: 270  # Below the job limit, so packaging always keeps committed work.
         env:
           # Each worker gets only its own credential.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          CURSOR_API_KEY: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}
-          NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}
-          OPENCODE_API_KEY: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}
-          OPENROUTER_API_KEY: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}
+          BUILD_GATEWAY_TOKEN: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}
           GH_TOKEN: ${{ inputs.worker != 'codex' && github.token || '' }}  # Codex fetches nothing itself.
           # How long an OpenCode model gets to answer a one-line check before the lane tries the next model.
           LANE_PROBE_SECONDS: "60"  # Patrick set one minute on Dec 18, 2026.
@@ -348,10 +385,9 @@ jobs:
             cursor-agent -p --force --trust --model "$LANE_MODEL" --output-format json \
               < "$RUNNER_TEMP/lane-out/prompt.md" > "$RUNNER_TEMP/lane-claude.json" 2> >(tee -a "$errors" >&2)
           elif [ "$LANE_WORKER" = zen ] || [ "$LANE_WORKER" = go ] || [ "$LANE_WORKER" = openrouter ] \
-              || [ "$LANE_WORKER" = nvidia ]; then
+              || [ "$LANE_WORKER" = nvidia ] || [ "$LANE_WORKER" = local ] \
+              || [ "$LANE_WORKER" = cheaper-free ] || [ "$LANE_WORKER" = cheaper-paid ]; then
             provider=$LANE_WORKER
-            [ "$LANE_WORKER" = zen ] && provider=opencode
-            [ "$LANE_WORKER" = go ] && provider=opencode-go
             chosen=""
             IFS=, read -ra models <<< "$LANE_MODEL"
             for model in "${models[@]}"; do
@@ -471,11 +507,7 @@ jobs:
           CLAUDE_OUTCOME: ${{ steps.worker.outcome }}
           # Only the credential this lane's worker held: it is the one the scan must find, and the other
           # never enters a process that runs after worker-controlled code on this VM.
-          SECRET_OAUTH: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          SECRET_CURSOR: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}
-          SECRET_NVIDIA: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}
-          SECRET_GO: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}
-          SECRET_OPENROUTER: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}
+          SECRET_GATEWAY: ${{ startsWith(inputs.task, 'pr-') && steps.scoped.outputs.token || (!startsWith(inputs.task, 'pr-') && secrets.TOGAVSU_BUILD_GATEWAY_TOKEN) || '' }}
           SECRET_GITHUB: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # -I: no checkout directory, user site or PYTHON* variables on the import path, so a module the
@@ -564,7 +596,7 @@ jobs:
               retry_after = max(int(f) for f in found) if found and limit_text else None
           forms = set()
           values = [os.environ.get(name, "") for name in ("SECRET_OAUTH", "SECRET_CURSOR", "SECRET_NVIDIA", "SECRET_GO", "SECRET_OPENROUTER",
-                                                          "SECRET_GITHUB")]
+                                                          "SECRET_GATEWAY", "SECRET_GITHUB")]
           if os.environ.get("LANE_WORKER") == "codex":
               # The Codex sign-in is a file on the runner, not a secret: scan for its tokens the same way, both as
               # they were before Codex ran and as they are now, after any refresh during the run.

@@ -9,11 +9,12 @@
 // best answer; the file stays listed, viewable and downloadable throughout.
 //
 // Access: every job, exception and result is read through the files service as the
-// caller, so walls, roles and attorney-only files apply exactly as they do to the file
-// itself, in the API, the review queue and the Doc Tender pages. A matter-matching
-// suggestion names another matter, so it is checked against that matter's wall for
-// each reader (Deps.Walls) and removed, with what matched it, for anyone walled from
-// it; mail and the daily notice, which go to lists, say nothing about a walled matter.
+// caller, so roles, client scope and attorney-only files apply exactly as they do to
+// the file itself, in the API, the review queue and the Doc Tender pages. A
+// matter-matching suggestion names another matter, so it is checked against that
+// matter's role and client rules for each reader (Deps.MatterViews) and removed, with
+// what matched it, for anyone who can't read that matter; mail and the daily notice,
+// which go to lists, name an attorney-only file by kind only.
 // A grouped photo PDF is as restricted as its most restricted photo, and photos are
 // grouped only within one matter or, with no matter, one contact.
 //

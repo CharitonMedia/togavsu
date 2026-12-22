@@ -245,33 +245,6 @@ func (p *Postgres) EventsBetween(ctx context.Context, from, to time.Time) ([]Eve
 	return p.events(ctx, `WHERE starts_at < $1 AND (ends_at > $2 OR starts_at >= $2)`, hi, lo)
 }
 
-// OccupancyCandidates loads intervals, placement and current active assignment in
-// one query. User lookup failures fail the query; walls remain service policy.
-func (p *Postgres) OccupancyCandidates(ctx context.Context, from, to time.Time) ([]OccupancyCandidate, error) {
-	rows, err := p.q(ctx).QueryContext(ctx, `SELECT e.starts_at, e.ends_at, e.all_day, e.matter_id,
-EXISTS (SELECT 1 FROM calendar_event_attendees a JOIN users u ON u.id = a.user_id
-        WHERE a.event_id = e.id AND u.active = 1)
-FROM calendar_events e
-WHERE e.starts_at < $1 AND (e.ends_at > $2 OR e.starts_at >= $2)
-ORDER BY e.starts_at, e.id`, to.UnixMicro(), from.UnixMicro())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []OccupancyCandidate
-	for rows.Next() {
-		var row OccupancyCandidate
-		var matter sql.NullString
-		var allDay int
-		if err := rows.Scan(&row.StartsAt, &row.EndsAt, &allDay, &matter, &row.HasActiveAttendee); err != nil {
-			return nil, err
-		}
-		row.MatterID, row.AllDay = domain.ID(matter.String), allDay == pgTrue
-		out = append(out, row)
-	}
-	return out, rows.Err()
-}
-
 // EventsAfter reads one ordered batch through the start index of migration 1263, of one
 // matter's events when matter is set.
 func (p *Postgres) EventsAfter(ctx context.Context, from, to time.Time, matter domain.ID, after Event, limit int) ([]Event, error) {

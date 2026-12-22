@@ -10,7 +10,7 @@ import (
 )
 
 // Core update 3 events for modules (CORE-41). They go out on the same bus, with the
-// same scopes and wall rules, as every other core event. Each carries ids and amounts
+// same scopes and record checks, as every other core event. Each carries ids and amounts
 // only, never card or bank details.
 const (
 	InvoicesSent         = "invoices.sent"

@@ -65,11 +65,10 @@ func (a *App) moduleEnabled(ctx context.Context, module string) (bool, error) {
 	return in.Enabled, nil
 }
 
-// matterAccess applies the matter wall and role to one matter. A missing matter and a
-// wall that keeps the caller out are both not_found. A module's own token (noninteractive)
-// may reach an unwalled matter only, and only while the module is installed and
-// enabled. An admin's own call passes every wall (domain.PassesWalls); a module's own
-// token has no user and never does.
+// matterAccess applies the caller's role and client scope to one matter. A missing
+// matter, and one the caller's role or client scope doesn't reach, are both not_found.
+// A module's own token (noninteractive) reaches any matter while the module is
+// installed and enabled; eventWriter and the module routes check that.
 func (a *App) matterAccess(ctx context.Context, p domain.Principal, matter domain.ID, action domain.Action) error {
 	if _, err := a.Store.Matter(ctx, matter); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -78,13 +77,6 @@ func (a *App) matterAccess(ctx context.Context, p domain.Principal, matter domai
 		return err
 	}
 	if moduleOwn(p) {
-		view, err := a.Practice.Policy.Walls.View(ctx, p, matter)
-		if err != nil {
-			return err
-		}
-		if view.Walled {
-			return domain.NotFound("matter")
-		}
 		return nil
 	}
 	return access.Gate{Policy: a.Practice.Policy}.Allow(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: action, MatterID: matter})
@@ -312,7 +304,7 @@ func (a *App) bulkEventJSON(w http.ResponseWriter, r *http.Request) {
 		out, err := a.appendEvents(ctx, p, body.Items, func(i int) string { return "items[" + strconv.Itoa(i) + "]." })
 		if err != nil {
 			// An invalid item rejects the whole batch (batch_rejected, as bulkEvent's
-			// contract lists); a walled matter stays not_found.
+			// contract lists); a missing matter stays not_found.
 			return idemResult{}, domain.BatchRejected(err)
 		}
 		return idemResult{Status: http.StatusCreated, Body: map[string]any{"data": out}}, nil
@@ -422,11 +414,9 @@ func (a *App) parseEventQuery(ctx context.Context, r *http.Request) (eventQuery,
 	return out, nil
 }
 
-// listEventsJSON is the Activities feed over core.events, newest first. A row on a
-// walled matter the caller is not on, an event about an attorney-only file for a caller
-// who is neither attorney nor admin, and a contact event about a contact the caller
-// cannot read (one who exists only on walled matters) are omitted, as practice's feed
-// omits them. A matter filter the caller cannot see is not_found.
+// listEventsJSON is the Activities feed over core.events, newest first. An event about
+// an attorney-only file for a caller who is neither attorney nor admin is omitted, as
+// practice's feed omits it. A matter filter the caller cannot see is not_found.
 func (a *App) listEventsJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := a.principal(r)
 	if err != nil {

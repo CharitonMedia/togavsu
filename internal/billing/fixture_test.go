@@ -223,8 +223,8 @@ type fx struct {
 	admin, attorney, staff, staff2, accountant domain.Principal
 	activity, expType, area, account           domain.ID
 	n                                          uint64
-	// walled is a matter projectionScenario walls to the attorney.
-	walled domain.ID
+	// third is the matter projectionScenario's attorney bills.
+	third domain.ID
 }
 
 func tid(n uint64) domain.ID {
@@ -294,7 +294,7 @@ func (f *fx) newService(a audit.Store) {
 	if f.link != nil {
 		tr = f.link
 	}
-	svc, err := New(Deps{Store: f.st, Practice: f.pm, Walls: f.ps.Policy.Walls, Audit: aud, Trust: tr,
+	svc, err := New(Deps{Store: f.st, Practice: f.pm, Matters: f.ps.Policy.Matters, Audit: aud, Trust: tr,
 		Mail: f.mail, Mirror: f.pm, Now: func() time.Time { return f.now }})
 	if err != nil {
 		f.t.Fatal(err)

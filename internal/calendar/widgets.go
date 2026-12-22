@@ -63,7 +63,7 @@ func DeadlineQuery(from, to string, matter domain.ID) (DeadlineFilter, map[strin
 
 // UpcomingDeadlinesWidget lists the caller's visible open deadlines in the range,
 // overdue ones first. Its title opens the deadlines page with the same range and
-// each row opens that deadline. A walled matter's deadline is absent.
+// each row opens that deadline. A deadline the caller cannot read is absent.
 func (s *Service) UpcomingDeadlinesWidget(ctx context.Context, p domain.Principal, from, to string, matter domain.ID) (Widget, error) {
 	var every int
 	return s.UpcomingDeadlinesWidgetTop(ctx, p, from, to, matter, every)

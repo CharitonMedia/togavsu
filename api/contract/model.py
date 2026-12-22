@@ -169,13 +169,11 @@ MODULE_DELEGATION_POLICY = {
     "intersection": [
         "approved_scopes",
         "viewer_role",
-        "matter_wall",
         "ownership",
         "client_shared",
         "attorney_only",
         "field_restrictions",
     ],
-    "scope_bypasses_wall": False,
     "scope_bypasses_viewer_role": False,
     "grants_admin": False,
     "firmwide_bypass": False,
@@ -232,16 +230,6 @@ MODULE_DELEGATION_POLICY = {
             "operation_scope": "matters:read",
             "module_scopes": ["matters:read"],
             "viewer_role": "staff",
-            "matter_walled": True,
-            "on_wall": False,
-            "result": "not_found",
-        },
-        {
-            "operation_scope": "matters:read",
-            "module_scopes": ["matters:read"],
-            "viewer_role": "staff",
-            "matter_walled": True,
-            "on_wall": True,
             "result": "allowed",
         },
         {
@@ -265,14 +253,6 @@ MODULE_DELEGATION_POLICY = {
             "viewer_role": "staff",
             "operation_roles": ["admin"],
             "result": "forbidden",
-        },
-        {
-            "operation_scope": "files:read",
-            "module_scopes": ["files:read"],
-            "viewer_role": "client",
-            "matter_walled": True,
-            "on_wall": False,
-            "result": "not_found",
         },
         {
             "operation_scope": "files:read",
@@ -524,7 +504,6 @@ class Contract:
             "roles": roles or [],
             "scopes": scopes,
             "public": public,
-            "matter_wall": bool((extra_access or {}).get("matter_wall", False)),
             "client": (extra_access or {}).get("client", "deny" if not public else "public"),
         }
         if extra_access:
@@ -625,7 +604,6 @@ class Contract:
         filters: list[str] | None = None,
         events: dict[str, str] | None = None,
         replaceable: str | None = None,
-        matter_wall: bool = False,
         client: str = "deny",
         accountant: str | None = None,
         extra_access: dict | None = None,
@@ -637,7 +615,7 @@ class Contract:
         events = events or {}
         plural = plural or f"{singular}s"
         features = [feature, *(extra_features or [])]
-        access = {"matter_wall": matter_wall, "client": client}
+        access = {"client": client}
         if accountant:
             access["accountant"] = accountant
         if extra_access:
@@ -683,7 +661,7 @@ class Contract:
             item,
             operation_id=f"get{schema}",
             summary=f"Get a {singular}",
-            description=f"Returns the {singular}. A matter wall or a missing record is a not_found problem, with the same response either way.",
+            description=f"Returns the {singular}. A missing record, or one the caller's role or client scope doesn't reach, is a not_found problem, with the same response either way.",
             **common,
             features=features,
             roles=read_roles,

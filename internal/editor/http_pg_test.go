@@ -22,7 +22,7 @@ import (
 func (e *env) server(dist fstest.MapFS) (*httptest.Server, map[string]domain.Principal) {
 	e.t.Helper()
 	who := map[string]domain.Principal{"staff": e.staff, "other": e.other, "admin": e.admin, "client": e.client, "attorney": e.attorney,
-		"outsider": e.outsider, "accountant": e.accountant}
+		"staff2": e.staff2, "accountant": e.accountant}
 	var d fs.FS
 	if dist != nil {
 		d = dist
@@ -220,11 +220,14 @@ func TestPGNewPleadingFormMakesAFileAndOpensIt(t *testing.T) {
 	if res, _ := call(t, srv, "staff", "GET", "/matters/"+string(e.matter)+"/pleadings/new", nil); res.StatusCode != 200 {
 		t.Fatalf("pleading form = %d", res.StatusCode)
 	}
-	// The form follows the matter as the POST does: an outsider of a walled matter, a
-	// matter that does not exist and a client user all get no form.
-	for user, path := range map[string]string{"outsider": "/matters/" + string(e.walled), "staff": "/matters/01a1c38b-0000-7000-8000-000000000000", "client": "/matters/" + string(e.matter)} {
+	// The form follows the matter as the POST does: any staff user gets it on any
+	// matter; a matter that does not exist and a client user get no form.
+	if res, _ := call(t, srv, "staff2", "GET", "/matters/"+string(e.second)+"/pleadings/new", nil); res.StatusCode != 200 {
+		t.Fatalf("second staff user pleading form on another matter = %d", res.StatusCode)
+	}
+	for user, path := range map[string]string{"staff": "/matters/01a1c38b-0000-7000-8000-000000000000", "client": "/matters/" + string(e.matter)} {
 		res, b := call(t, srv, user, "GET", path+"/pleadings/new", nil)
-		if want := map[string]int{"outsider": 404, "staff": 404, "client": 403}[user]; res.StatusCode != want || strings.Contains(string(b), `name="title"`) {
+		if want := map[string]int{"staff": 404, "client": 403}[user]; res.StatusCode != want || strings.Contains(string(b), `name="title"`) {
 			t.Fatalf("%s pleading form for %s = %d, want %d", user, path, res.StatusCode, want)
 		}
 	}
@@ -258,7 +261,7 @@ func TestPGCreatePleadingOverTheAPI(t *testing.T) {
 		want             string
 	}{
 		{"staff", path, `{"type":"motion","title":""}`, 400, "title is required"},
-		{"outsider", "/api/v1/matters/" + string(e.walled) + "/pleadings", `{"type":"motion","title":"Motion"}`, 404, "not_found"},
+		{"staff", "/api/v1/matters/01a1c38b-0000-7000-8000-000000000000/pleadings", `{"type":"motion","title":"Motion"}`, 404, "not_found"},
 		{"client", path, `{"type":"motion","title":"Motion"}`, 403, "client users get no editor"},
 		{"accountant", path, `{"type":"motion","title":"Motion"}`, 403, "forbidden"},
 	} {

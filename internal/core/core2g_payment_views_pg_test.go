@@ -15,7 +15,7 @@ import (
 
 // Exercise Include directly as well as HTTP: a payment endpoint can already filter
 // its parent row before the include middleware reaches the vulnerable service check.
-func TestCoreUpdate2GContactPaymentExtensionWalls(t *testing.T) {
+func TestCoreUpdate2GContactPaymentExtensionViews(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
 	x.rt.Handle("matter-clock", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
@@ -49,47 +49,36 @@ func TestCoreUpdate2GContactPaymentExtensionWalls(t *testing.T) {
 	}
 	matter, _ := x.matter("Synthetic later placement", "", nil)
 	x.admin.must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": matter, "contact_id": contactID, "role": "client"})
-	wallAdmin, wallAdminID := enrollUser(t, x.app, x.srv.URL, x.admin, "Wall Custodian", "custodian@firm.example", domain.RoleAdmin)
-	x.admin.must(200, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": []string{x.attyID, string(wallAdminID)}})
 	scope := []string{modules.ViewScope("matter-clock", "monthly_targets")}
-	for _, lifted := range []bool{false, true} {
-		if lifted {
-			wallAdmin.must(200, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": []string{}})
+	// Every firm user sees a payment's extension rows once the payment's contact is on a matter.
+	for _, who := range []*client{x.staff, x.atty} {
+		p := x.principal(who)
+		inc, err := x.app.Modules.Include(ctx, p, nil, "payment", []domain.ID{domain.ID(id)}, []string{"matter-clock.targets"})
+		if err != nil {
+			t.Fatal(err)
 		}
-		for _, who := range []*client{x.staff, x.atty} {
-			want := lifted || who == x.atty
-			p := x.principal(who)
-			inc, err := x.app.Modules.Include(ctx, p, nil, "payment", []domain.ID{domain.ID(id)}, []string{"matter-clock.targets"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := len(inc[domain.ID(id)]["matter-clock.targets"]); (got == 1) != want {
-				t.Errorf("lifted=%v user=%s Include rows=%d want visible=%v", lifted, p.UserID, got, want)
-			}
-			// Include of a published view also checks the approved view scope.
-			inc, err = x.app.Modules.Include(ctx, p, scope, "payment", []domain.ID{domain.ID(id)}, []string{"matter-clock.monthly_targets"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := len(inc[domain.ID(id)]["matter-clock.monthly_targets"]); (got == 1) != want {
-				t.Errorf("lifted=%v user=%s published Include rows=%d want visible=%v", lifted, p.UserID, got, want)
-			}
-			rows, err := x.app.Modules.ReadView(ctx, p, scope, true, "matter-clock", "monthly_targets", []domain.ID{domain.ID(id)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if (len(rows) == 1) != want {
-				t.Errorf("lifted=%v user=%s scoped view rows=%d want visible=%v", lifted, p.UserID, len(rows), want)
-			}
-			view := who.must(200, "GET", "/api/v1/modules/matter-clock/views/monthly_targets?record_id="+id, nil)
-			if strings.Contains(view.body, `"monthly_target_tenths":37`) != want {
-				t.Errorf("lifted=%v HTTP view visible want=%v: %s", lifted, want, view.body)
-			}
-			code := 404
-			if want {
-				code = 200
-			}
-			who.must(code, "GET", "/api/v1/payments/"+id+"?include=matter-clock.targets", nil)
+		if got := len(inc[domain.ID(id)]["matter-clock.targets"]); got != 1 {
+			t.Errorf("user=%s Include rows=%d want 1", p.UserID, got)
 		}
+		// Include of a published view also checks the approved view scope.
+		inc, err = x.app.Modules.Include(ctx, p, scope, "payment", []domain.ID{domain.ID(id)}, []string{"matter-clock.monthly_targets"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(inc[domain.ID(id)]["matter-clock.monthly_targets"]); got != 1 {
+			t.Errorf("user=%s published Include rows=%d want 1", p.UserID, got)
+		}
+		rows, err := x.app.Modules.ReadView(ctx, p, scope, true, "matter-clock", "monthly_targets", []domain.ID{domain.ID(id)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Errorf("user=%s scoped view rows=%d want 1", p.UserID, len(rows))
+		}
+		view := who.must(200, "GET", "/api/v1/modules/matter-clock/views/monthly_targets?record_id="+id, nil)
+		if !strings.Contains(view.body, `"monthly_target_tenths":37`) {
+			t.Errorf("HTTP view not visible: %s", view.body)
+		}
+		who.must(200, "GET", "/api/v1/payments/"+id+"?include=matter-clock.targets", nil)
 	}
 }

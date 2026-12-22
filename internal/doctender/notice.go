@@ -32,16 +32,15 @@ type attentionLine struct {
 	file   string
 	what   []string
 	since  time.Time
-	// hidden is why the file may only be named by kind (a walled matter, an
-	// attorney-only file); "" when it may be described.
+	// hidden is why the file may only be named by kind (an attorney-only file);
+	// "" when it may be described.
 	hidden string
 }
 
 // needsAttention lists the files with an open item on matters that are not closed,
 // in matter number then file name order. Mail goes to lists that can't be checked per
-// reader, so a file on a walled matter or an attorney-only file carries no matter,
-// name or detail (restrictedItem).
-func (s *Service) needsAttention(ctx context.Context, forAdmins bool) ([]attentionLine, error) {
+// reader, so an attorney-only file carries no matter, name or detail (restrictedItem).
+func (s *Service) needsAttention(ctx context.Context) ([]attentionLine, error) {
 	open, err := s.exceptionsWhere(ctx, `status = 'open' ORDER BY opened_at, id`)
 	if err != nil {
 		return nil, err
@@ -58,7 +57,7 @@ func (s *Service) needsAttention(ctx context.Context, forAdmins bool) ([]attenti
 				byFile[e.FileID] = nil
 				continue
 			}
-			line = &attentionLine{file: f.Name, since: e.openedAt, hidden: s.restrictedItem(ctx, e, forAdmins)}
+			line = &attentionLine{file: f.Name, since: e.openedAt, hidden: s.restrictedItem(ctx, e)}
 			if f.MatterID != nil {
 				m, err := s.d.Matters.Matter(ctx, *f.MatterID)
 				if err != nil {
@@ -76,7 +75,7 @@ func (s *Service) needsAttention(ctx context.Context, forAdmins bool) ([]attenti
 		if line == nil {
 			continue
 		}
-		if h := s.restrictedItem(ctx, e, forAdmins); h != "" {
+		if h := s.restrictedItem(ctx, e); h != "" {
 			line.hidden = h
 		}
 		what := e.Label()
@@ -108,17 +107,7 @@ func (s *Service) needsAttention(ctx context.Context, forAdmins bool) ([]attenti
 // with times in zone (firm time), as any recipient may read it. It is empty when
 // nothing needs attention.
 func (s *Service) DailyNotice(ctx context.Context, zone string) (subject, body string, err error) {
-	return s.dailyNoticeFor(ctx, zone, false)
-}
-
-// DailyNoticeAdmins is the copy of DailyNotice that goes to the admins: an admin is
-// never walled out, so a file on a walled matter is described in full.
-func (s *Service) DailyNoticeAdmins(ctx context.Context, zone string) (subject, body string, err error) {
-	return s.dailyNoticeFor(ctx, zone, true)
-}
-
-func (s *Service) dailyNoticeFor(ctx context.Context, zone string, forAdmins bool) (subject, body string, err error) {
-	lines, err := s.needsAttention(ctx, forAdmins)
+	lines, err := s.needsAttention(ctx)
 	if err != nil || len(lines) == zero {
 		return "", "", err
 	}
@@ -196,10 +185,6 @@ func (s *Service) dailyNotice(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, adminBody, err := s.DailyNoticeAdmins(ctx, zone)
-	if err != nil {
-		return err
-	}
 	if subject == "" {
 		return s.markRan(ctx, "notice", today)
 	}
@@ -211,7 +196,7 @@ func (s *Service) dailyNotice(ctx context.Context) error {
 	if err := s.markRan(ctx, "notice_try", today); err != nil {
 		return err
 	}
-	if err := s.mailReviewers(ctx, subject, adminBody, body); err != nil {
+	if err := s.mailReviewers(ctx, subject, body); err != nil {
 		return fmt.Errorf("doctender: daily notice: %w", err)
 	}
 	if err := s.markRan(ctx, "notice_mail", today); err != nil {

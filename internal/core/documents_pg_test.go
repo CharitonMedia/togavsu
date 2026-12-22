@@ -134,16 +134,15 @@ func ids(list []map[string]any) map[string]bool {
 // TestDocumentsCalendarDeadlines is the calendar-deadlines phase case (AC-011 calendar
 // half, AC-027) on the running core: deadlines and events are stored in Postgres and
 // survive a restart; the upcoming deadlines widget's target opens the deadlines page
-// with the same date range and each row opens its deadline; a staff user outside a
-// matter wall never reaches the walled deadline through the widget, list, page, API,
-// /mcp or the firm iCal feed; available dates lists only days with no court date, block
+// with the same date range and each row opens its deadline; a staff user reaches every
+// matter's deadline through the widget, list, page, API, /mcp and the firm iCal feed;
+// available dates lists only days with no court date, block
 // or all-day event, as a pleading and a letter, and never changes the calendar.
 func TestDocumentsCalendarDeadlines(t *testing.T) {
 	d := newDocs(t)
 	t.Setenv("TZ", "UTC")
 	open, _ := d.matter("Rivera Dissolution", "", map[string]any{"case_number": "26AR-DR00123", "court": "Circuit Court of Adair County"})
-	walled, _ := d.matter("Sealed Guardianship", "", nil)
-	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{d.adminID, d.attyID}})
+	second, _ := d.matter("Guardianship of Example", "", nil)
 
 	today := firmToday(t)
 	day := func(n int) string { return today.AddDate(0, 0, n).Format("2006-01-02") }
@@ -154,10 +153,10 @@ func TestDocumentsCalendarDeadlines(t *testing.T) {
 	inRange := deadline(d.staff, open, "Answer due", day(3))
 	overdue := deadline(d.staff, open, "Disclosures late", day(-4))
 	later := deadline(d.staff, open, "Pretrial brief", day(40))
-	hidden := deadline(d.atty, walled, "Sealed report", day(2))
-	// A staff user cannot put a deadline on a matter they cannot see.
-	if r := d.staff.do("POST", "/api/v1/deadlines", map[string]any{"matter_id": walled, "title": "x", "due_on": day(1), "responsible_user_id": d.attyID}); r.code != http.StatusNotFound {
-		t.Fatalf("staff deadline on a walled matter: %d %s", r.code, r.body)
+	other := deadline(d.atty, second, "Second report", day(2))
+	// A deadline on a missing matter is refused as not found, like any missing record.
+	if r := d.staff.do("POST", "/api/v1/deadlines", map[string]any{"matter_id": string(mustID(t)), "title": "x", "due_on": day(1), "responsible_user_id": d.attyID}); r.code != http.StatusNotFound {
+		t.Fatalf("staff deadline on a missing matter: %d %s", r.code, r.body)
 	}
 
 	// Postgres holds them, and a restarted core serves them.
@@ -181,8 +180,8 @@ func TestDocumentsCalendarDeadlines(t *testing.T) {
 			t.Fatalf("row target %v", row)
 		}
 	}
-	if !seen[inRange] || !seen[overdue] || seen[later] || seen[hidden] {
-		t.Fatalf("widget rows %v (in range %s, overdue %s, later %s, walled %s)", seen, inRange, overdue, later, hidden)
+	if !seen[inRange] || !seen[overdue] || seen[later] || !seen[other] {
+		t.Fatalf("widget rows %v (in range %s, overdue %s, later %s, second matter %s)", seen, inRange, overdue, later, other)
 	}
 	// The click-through: the page with the widget's own query lists the same rows, and
 	// each row opens its deadline page.
@@ -197,26 +196,25 @@ func TestDocumentsCalendarDeadlines(t *testing.T) {
 		}
 		d.staff.must(http.StatusOK, "GET", "/calendar/deadlines/"+id, nil)
 	}
-	if strings.Contains(page, "Sealed") {
-		t.Fatal("the deadlines page shows the walled deadline to staff")
+	if !strings.Contains(page, "Second report") {
+		t.Fatal("the deadlines page misses the second matter's deadline")
 	}
 	list := d.staff.must(http.StatusOK, "GET", "/api/v1/deadlines?"+vals.Encode(), nil)
-	if got := ids(items(t, list)); got[hidden] || !got[inRange] {
+	if got := ids(items(t, list)); !got[other] || !got[inRange] {
 		t.Fatalf("deadline list for staff %v", got)
 	}
-	for _, path := range []string{"/calendar/deadlines/" + hidden, "/api/v1/deadlines/" + hidden} {
-		if r := d.staff.do("GET", path, nil); r.code != http.StatusNotFound || strings.Contains(r.body, "Sealed") {
-			t.Fatalf("staff %s: %d %s", path, r.code, r.body)
+	for _, path := range []string{"/calendar/deadlines/" + other, "/api/v1/deadlines/" + other} {
+		if r := d.staff.must(http.StatusOK, "GET", path, nil); !strings.Contains(r.body, "Second report") {
+			t.Fatalf("staff %s: %s", path, r.body)
 		}
 	}
-	d.atty.must(http.StatusOK, "GET", "/api/v1/deadlines/"+hidden, nil)
 	// The same answer over /mcp.
-	call := mcpCall(d.staff, toolName(t, "GET", "/api/v1/deadlines/{deadline_id}"), map[string]any{"path": map[string]any{"deadline_id": hidden}})
-	if !strings.Contains(call.body, `"isError":true`) || strings.Contains(call.body, "Sealed report") {
-		t.Fatalf("MCP read of the walled deadline: %s", call.body)
+	call := mcpCall(d.staff, toolName(t, "GET", "/api/v1/deadlines/{deadline_id}"), map[string]any{"path": map[string]any{"deadline_id": other}})
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, "Second report") {
+		t.Fatalf("MCP read of the second matter's deadline: %s", call.body)
 	}
 	call = mcpCall(d.staff, toolName(t, "GET", "/api/v1/deadlines"), map[string]any{})
-	if strings.Contains(call.body, `"isError":true`) || strings.Contains(call.body, "Sealed report") || !strings.Contains(call.body, "Answer due") {
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, "Second report") || !strings.Contains(call.body, "Answer due") {
 		t.Fatalf("MCP deadline list: %s", call.body)
 	}
 	// Signed out, the widget and the page refuse.
@@ -251,7 +249,7 @@ func TestDocumentsCalendarDeadlines(t *testing.T) {
 	event(d.atty, "Office block", "block", wd[1], 8, 17, false, "")
 	event(d.atty, "Conference", "other", wd[2], 0, 23, true, "")
 	event(d.staff, "Client meeting", "client_meeting", wd[3], 10, 11, false, open)
-	sealed := event(d.atty, "Sealed hearing", "court_date", wd[4], 9, 10, false, walled)
+	secondHearing := event(d.atty, "Second hearing", "court_date", wd[4], 9, 10, false, second)
 	before := d.count(`SELECT COUNT(*) FROM calendar_events`)
 	beforeAudit := d.count(`SELECT COUNT(*) FROM audit_log`)
 	res := d.staff.must(http.StatusOK, "POST", "/api/v1/calendar/available-dates", map[string]any{
@@ -264,7 +262,7 @@ func TestDocumentsCalendarDeadlines(t *testing.T) {
 	}
 	want := []string{day(wd[3]), day(wd[5]), day(wd[6])}
 	if strings.Join(dates, ",") != strings.Join(want, ",") {
-		t.Fatalf("available dates %v, want %v (court date, block, all-day event and a walled court date are busy; a client meeting is not)", dates, want)
+		t.Fatalf("available dates %v, want %v (court date, block, all-day event and the second matter's court date are busy; a client meeting is not)", dates, want)
 	}
 	pleading, letter := res["pleading"].(string), res["letter"].(string)
 	for _, s := range []string{"AVAILABLE DATES FOR HEARING", "26AR-DR00123", "CERTIFICATE OF SERVICE"} {
@@ -274,9 +272,6 @@ func TestDocumentsCalendarDeadlines(t *testing.T) {
 	}
 	if !strings.Contains(letter, "Dear Counsel:") || !strings.Contains(letter, "1 Synthetic Plaza") || strings.Contains(letter, "CERTIFICATE OF SERVICE") {
 		t.Fatalf("letter:\n%s", letter)
-	}
-	if strings.Contains(pleading+letter, "Sealed") {
-		t.Fatal("available dates named the walled hearing")
 	}
 	if after := d.count(`SELECT COUNT(*) FROM calendar_events`); after != before {
 		t.Fatalf("available dates changed the calendar: %d events, was %d", after, before)
@@ -288,12 +283,9 @@ func TestDocumentsCalendarDeadlines(t *testing.T) {
 	if r := d.staff.do("POST", "/api/v1/calendar/available-dates", map[string]any{"user_id": d.attyID, "start_date": day(9), "end_date": day(2)}); r.code != http.StatusBadRequest {
 		t.Fatalf("reversed window: %d %s", r.code, r.body)
 	}
-	// The walled event is hidden from staff, also on the firm iCal feed.
-	if r := d.staff.do("GET", "/api/v1/calendar-events/"+sealed, nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff read of a walled event: %d", r.code)
-	}
-	// The staff user is on every event's attendee list, the walled one included; the feed
-	// still leaves it out.
+	// Staff read the second matter's event, also on the firm iCal feed.
+	d.staff.must(http.StatusOK, "GET", "/api/v1/calendar-events/"+secondHearing, nil)
+	// The staff user is on every event's attendee list, so the feed lists them all.
 	feed := d.staff.must(http.StatusCreated, "POST", "/api/v1/ical-feeds", map[string]any{"owner_user_id": d.staffID}).json
 	feedURL := ""
 	for _, k := range []string{"url", "feed_url"} {
@@ -306,7 +298,7 @@ func TestDocumentsCalendarDeadlines(t *testing.T) {
 		t.Fatalf("feed %v", feed)
 	}
 	ics := anon.must(http.StatusOK, "GET", u.Path, nil).body
-	if !strings.Contains(ics, "BEGIN:VCALENDAR") || !strings.Contains(ics, "Hearing") || strings.Contains(ics, "Sealed") {
+	if !strings.Contains(ics, "BEGIN:VCALENDAR") || !strings.Contains(ics, "Hearing") || !strings.Contains(ics, "Second hearing") {
 		t.Fatalf("staff feed:\n%s", ics)
 	}
 	d.staff.must(http.StatusOK, "POST", "/api/v1/ical-feeds/"+str(t, feed, "feed", "id")+"/revoke", map[string]any{})
@@ -401,14 +393,14 @@ func localObjects(t *testing.T, root string) int {
 
 // TestDocumentsStorageVersionsMoves is the storage-versions-moves phase case (AC-039,
 // AC-040, AC-050) on the running core over HTTP: a 1 GiB upload (64 MiB with -short)
-// survives a dropped connection and a core restart and its SHA-256 matches; a file on a
-// walled matter can't be listed, read, previewed, downloaded, archived or searched from
-// outside the wall, over the API or /mcp; every save adds a version and none changes;
+// survives a dropped connection and a core restart and its SHA-256 matches; a file on
+// any matter is listed, read, previewed, downloaded and searched by every firm user,
+// over the API and /mcp; every save adds a version and none changes;
 // all files move local disk -> S3 -> Dropbox while staying readable, with old copies
 // deleted only after the admin confirms; a changed byte fails the read and mails the
 // admins; the file-bytes backup brings every version and Markdown copy back with
-// matching SHA-256s; the Markdown copy has the original's base name, follows its wall
-// and is what Files search matches.
+// matching SHA-256s; the Markdown copy has the original's base name and is what Files
+// search matches.
 func TestDocumentsStorageVersionsMoves(t *testing.T) {
 	prov := NewProvider()
 	defer prov.Close()
@@ -418,8 +410,7 @@ func TestDocumentsStorageVersionsMoves(t *testing.T) {
 	})
 	ctx := context.Background()
 	open, _ := d.matter("Rivera Dissolution", "", nil)
-	walled, _ := d.matter("Sealed Guardianship", "", nil)
-	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{d.adminID, d.attyID}})
+	second, _ := d.matter("Guardianship of Example", "", nil)
 
 	// --- Resumable upload (AC-039) ---
 	size := 1 << 30
@@ -514,10 +505,10 @@ func TestDocumentsStorageVersionsMoves(t *testing.T) {
 		}
 	}
 
-	// --- Walls (AC-039) and the Markdown copy (AC-050) ---
+	// --- Every matter's files (AC-039) and the Markdown copy (AC-050) ---
 	d.useProvider()
-	secretBody := []byte("SEALED REPORT\nNEEDLE-BRAVO-4410\n")
-	sealed := d.upload(d.atty, walled, "sealed report.txt", "text/plain", secretBody, nil)
+	secretBody := []byte("SECOND REPORT\nNEEDLE-BRAVO-4410\n")
+	sealed := d.upload(d.atty, second, "second report.txt", "text/plain", secretBody, nil)
 	sealedID, sealedV := str(t, sealed, "id"), str(t, sealed, "current_version_id")
 	d.drain()
 	for _, id := range []string{fileID, sealedID} {
@@ -542,34 +533,27 @@ func TestDocumentsStorageVersionsMoves(t *testing.T) {
 	if !strings.Contains(mdBody, "NEEDLE-ALPHA-7731") {
 		t.Fatalf("markdown copy:\n%s", mdBody)
 	}
-	// Files search matches the Markdown copy's text, inside the wall only.
+	// Files search matches the Markdown copy's text, for every firm user.
 	if hits := ids(items(t, d.staff.must(http.StatusOK, "GET", "/api/v1/files?q=NEEDLE-ALPHA-7731", nil))); !hits[fileID] {
 		t.Fatalf("search for the Markdown text: %v", hits)
 	}
-	if hits := ids(items(t, d.atty.must(http.StatusOK, "GET", "/api/v1/files?q=NEEDLE-BRAVO-4410", nil))); !hits[sealedID] {
-		t.Fatalf("attorney inside the wall: %v", hits)
+	for _, c := range []*client{d.staff, d.atty} {
+		if hits := ids(items(t, c.must(http.StatusOK, "GET", "/api/v1/files?q=NEEDLE-BRAVO-4410", nil))); !hits[sealedID] {
+			t.Fatalf("search for the second matter's Markdown text: %v", hits)
+		}
 	}
-	if r := d.staff.must(http.StatusOK, "GET", "/api/v1/files?q=NEEDLE-BRAVO-4410", nil); strings.Contains(r.body, sealedID) {
-		t.Fatalf("staff search found the walled file: %s", r.body)
-	}
-	if r := d.staff.must(http.StatusOK, "GET", "/api/v1/files", nil); strings.Contains(r.body, sealedID) || !strings.Contains(r.body, fileID) {
+	if r := d.staff.must(http.StatusOK, "GET", "/api/v1/files", nil); !strings.Contains(r.body, sealedID) || !strings.Contains(r.body, fileID) {
 		t.Fatalf("staff file list: %s", r.body)
 	}
 	srends := items(t, d.atty.must(http.StatusOK, "GET", "/api/v1/files/"+sealedID+"/renditions", nil))
 	for _, path := range []string{"/api/v1/files/" + sealedID, "/api/v1/files/" + sealedID + "/versions", "/api/v1/files/" + sealedID + "/renditions",
 		"/api/v1/files/" + sealedID + "/versions/" + sealedV + "/download", "/api/v1/files/" + sealedID + "/versions/" + sealedV + "/download?disposition=inline",
-		"/api/v1/files/" + sealedID + "/renditions/" + srends[0]["id"].(string), "/api/v1/files/" + sealedID + "/doc-tender-result", "/api/v1/files?matter_id=" + walled} {
-		r := d.staff.do("GET", path, nil)
-		if (r.code != http.StatusNotFound && !(strings.Contains(path, "matter_id") && r.code == http.StatusOK && !strings.Contains(r.body, sealedID))) || strings.Contains(r.body, "NEEDLE-BRAVO") {
-			t.Fatalf("staff GET %s: %d %s", path, r.code, r.body)
-		}
-	}
-	if r := d.staff.do("POST", "/api/v1/file-archives", map[string]any{"file_ids": []string{sealedID}}); r.code != http.StatusNotFound {
-		t.Fatalf("staff zip of the walled file: %d", r.code)
+		"/api/v1/files/" + sealedID + "/renditions/" + srends[0]["id"].(string), "/api/v1/files/" + sealedID + "/doc-tender-result", "/api/v1/files?matter_id=" + second} {
+		d.staff.must(http.StatusOK, "GET", path, nil)
 	}
 	call := mcpCall(d.staff, toolName(t, "GET", "/api/v1/files/{file_id}"), map[string]any{"path": map[string]any{"file_id": sealedID}})
-	if !strings.Contains(call.body, `"isError":true`) || strings.Contains(call.body, "sealed") {
-		t.Fatalf("MCP read of the walled file: %s", call.body)
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, sealedID) {
+		t.Fatalf("MCP read of the second matter's file: %s", call.body)
 	}
 
 	// --- Moves local -> S3 -> Dropbox (AC-040) ---
@@ -771,7 +755,7 @@ func docText(t *testing.T, cli, ext string, b []byte) string {
 // Pleading fills its caption from the matter; the Document editor tab and the editor API
 // show commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94; an editor run fills merge fields
 // as a new version, a run that reads a local file is refused, and a conversion to PDF is
-// a new file linked to its source, over the API and /mcp, with walls applied.
+// a new file linked to its source, over the API and /mcp, with roles applied.
 func TestDocumentsLawCraftEditor(t *testing.T) {
 	cliPath := wordcraft(t)
 	clk := newTestClock()
@@ -794,8 +778,7 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 	_ = client
 	other := str(t, d.admin.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "John", "family_name": "Roe"}).json, "id")
 	d.admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": matter, "contact_id": other, "role": "opposing party", "primary": true})
-	walled, _ := d.matter("Sealed Guardianship", "", nil)
-	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{d.adminID, d.attyID}})
+	missing := string(mustID(t)) // no such matter or file
 
 	// The pinned commit, on the editor API and the Document editor tab.
 	const pin = "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94"
@@ -920,12 +903,12 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 	if pf["matter_id"] != matter || pf["name"] != "Motion to Continue.docx" {
 		t.Fatalf("pleading file %v", pf)
 	}
-	if r := d.staff.do("GET", "/matters/"+walled+"/pleadings/new", nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff New Pleading on a walled matter: %d", r.code)
+	if r := d.staff.do("GET", "/matters/"+missing+"/pleadings/new", nil); r.code != http.StatusNotFound {
+		t.Fatalf("staff New Pleading on a missing matter: %d", r.code)
 	}
 
 	// The same New Pleading over the API (createPleading), as a bot calls it: 201 with
-	// the file, once per Idempotency-Key, the form's messages, walls, roles and scope.
+	// the file, once per Idempotency-Key, the form's messages, a missing matter, roles and scope.
 	api := "/api/v1/matters/" + matter + "/pleadings"
 	answer := map[string]any{"type": "answer", "title": "Answer to Motion"}
 	first := d.staff.do("POST", api, answer, "Idempotency-Key", "pleading-1")
@@ -956,10 +939,10 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 		code int
 		want string
 	}{
-		"no title":      {d.staff.do, api, map[string]any{"type": "motion", "title": ""}, http.StatusBadRequest, "title is required"},
-		"unknown type":  {d.staff.do, api, map[string]any{"type": "brief", "title": "Brief"}, http.StatusBadRequest, "type is motion, notice, answer, or petition"},
-		"walled matter": {d.staff.do, "/api/v1/matters/" + walled + "/pleadings", map[string]any{"type": "motion", "title": "Motion"}, http.StatusNotFound, "not_found"},
-		"accountant":    {d.acct.do, api, map[string]any{"type": "motion", "title": "Motion"}, http.StatusForbidden, "forbidden"},
+		"no title":       {d.staff.do, api, map[string]any{"type": "motion", "title": ""}, http.StatusBadRequest, "title is required"},
+		"unknown type":   {d.staff.do, api, map[string]any{"type": "brief", "title": "Brief"}, http.StatusBadRequest, "type is motion, notice, answer, or petition"},
+		"missing matter": {d.staff.do, "/api/v1/matters/" + missing + "/pleadings", map[string]any{"type": "motion", "title": "Motion"}, http.StatusNotFound, "not_found"},
+		"accountant":     {d.acct.do, api, map[string]any{"type": "motion", "title": "Motion"}, http.StatusForbidden, "forbidden"},
 	} {
 		if r := c.do("POST", c.path, c.body); r.code != c.code || !strings.Contains(r.body, c.want) {
 			t.Errorf("createPleading %s: %d %s", name, r.code, r.body)
@@ -983,9 +966,9 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 	if strings.Contains(mc.body, `"isError":true`) || !strings.Contains(mc.body, "Petition for Modification.docx") {
 		t.Fatalf("createPleading over /mcp: %s", mc.body)
 	}
-	mw := mcpCall(d.staff, tool, map[string]any{"path": map[string]any{"matter_id": walled}, "body": map[string]any{"type": "motion", "title": "Motion"}})
+	mw := mcpCall(d.staff, tool, map[string]any{"path": map[string]any{"matter_id": missing}, "body": map[string]any{"type": "motion", "title": "Motion"}})
 	if !strings.Contains(mw.body, `"isError":true`) || !strings.Contains(mw.body, "not_found") {
-		t.Fatalf("createPleading over /mcp on a walled matter: %s", mw.body)
+		t.Fatalf("createPleading over /mcp on a missing matter: %s", mw.body)
 	}
 
 	// --- AC-042: runs and conversions ---
@@ -1052,13 +1035,12 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 	if !strings.Contains(links, letterID) || !strings.Contains(links, "conversion") {
 		t.Fatalf("the PDF is not linked to its source: %s", links)
 	}
-	// Walls and roles apply: staff can't run on a walled file, the accountant has no editor.
-	sealed := d.upload(d.atty, walled, "Sealed letter.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", letter, nil)
-	if r := d.staff.do("POST", "/api/v1/files/"+str(t, sealed, "id")+"/editor-runs", map[string]any{"commands": merge, "save_as": "version"}); r.code != http.StatusNotFound {
-		t.Fatalf("staff run on a walled file: %d %s", r.code, r.body)
+	// Roles apply: staff can't run on a missing file, the accountant has no editor.
+	if r := d.staff.do("POST", "/api/v1/files/"+missing+"/editor-runs", map[string]any{"commands": merge, "save_as": "version"}); r.code != http.StatusNotFound {
+		t.Fatalf("staff run on a missing file: %d %s", r.code, r.body)
 	}
-	if r := d.staff.do("GET", "/files/"+str(t, sealed, "id")+"/edit", nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff edit page of a walled file: %d", r.code)
+	if r := d.staff.do("GET", "/files/"+missing+"/edit", nil); r.code != http.StatusNotFound {
+		t.Fatalf("staff edit page of a missing file: %d", r.code)
 	}
 	if r := d.acct.do("POST", "/api/v1/files/"+letterID+"/editor-runs", map[string]any{"commands": merge, "save_as": "version"}); r.code != http.StatusForbidden && r.code != http.StatusNotFound {
 		t.Fatalf("accountant run: %d %s", r.code, r.body)
@@ -1163,10 +1145,6 @@ func testDocTenderArrival(t *testing.T) {
 	matter, clientContact := d.matter("Example Dissolution", "", map[string]any{"case_number": "23AR-CV00825"})
 	number := str(t, d.admin.must(http.StatusOK, "GET", "/api/v1/matters/"+matter, nil).json, "number")
 	other, _ := d.matter("Estate of Other", "", nil)
-	walled, _ := d.matter("Sealed Guardianship", "", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
 	clientUser, err := d.app.Identity.CreateUser(ctx, d.adminCaller(), identity.NewUser{Name: "Cleo Client", Email: "cleo@client.example",
 		Password: "synthetic-password-cleo", Roles: []domain.Role{domain.RoleClient}, ContactID: domain.ID(clientContact)})
 	if err != nil {
@@ -1208,15 +1186,15 @@ func testDocTenderArrival(t *testing.T) {
 	got = append(got, str(t, d.upload(asModule, matter, "module output.txt", "text/plain", body("2026-10-16"), nil), "id"))
 	got = append(got, str(t, d.upload(asPortalClient, matter, "from client.txt", "text/plain", body("2026-10-17"), nil), "id"))
 	// Failure paths: a client user's own session stays read-only (PRD 4); the module's
-	// token can't reach a matter behind a wall; the client through the portal can't
+	// token can't reach a missing matter; the client through the portal can't
 	// write onto a matter they are not a client on.
 	up := map[string]any{"file_name": "x.txt", "size_bytes": 10, "media_type": "text/plain"}
 	with := func(m string) map[string]any { up["matter_id"] = m; return up }
 	if r := asClient.do("POST", "/api/v1/file-uploads", with(matter)); r.code != http.StatusForbidden {
 		t.Fatalf("a client user's direct upload: %d %s", r.code, r.body)
 	}
-	if r := asModule.do("POST", "/api/v1/file-uploads", with(walled)); r.code != http.StatusNotFound {
-		t.Fatalf("a module token's upload behind a wall: %d %s", r.code, r.body)
+	if r := asModule.do("POST", "/api/v1/file-uploads", with(string(mustID(t)))); r.code != http.StatusNotFound {
+		t.Fatalf("a module token's upload onto a missing matter: %d %s", r.code, r.body)
 	}
 	if r := asPortalClient.do("POST", "/api/v1/file-uploads", with(other)); r.code != http.StatusNotFound {
 		t.Fatalf("a client's portal upload onto another matter: %d %s", r.code, r.body)
@@ -1348,8 +1326,7 @@ func testDocTenderCorpus(t *testing.T) {
 	ctx := context.Background()
 	matter, _ := d.matter("Example Dissolution", "", map[string]any{"case_number": "23AR-CV00825"})
 	number := str(t, d.admin.must(http.StatusOK, "GET", "/api/v1/matters/"+matter, nil).json, "number")
-	walled, _ := d.matter("Sealed Guardianship", "", nil)
-	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{d.adminID, d.attyID}})
+	second, _ := d.matter("Guardianship of Example", "", nil)
 
 	// Before AI is set up every file is stored, listed and held (PRD 8.21).
 	held := str(t, d.upload(d.staff, matter, "early.txt", "text/plain", []byte(motionText), nil), "id")
@@ -1520,26 +1497,22 @@ func testDocTenderCorpus(t *testing.T) {
 		t.Fatalf("scan Markdown:\n%.600s", scanMD)
 	}
 
-	// --- AC-050: the Markdown copy is what Files search matches; walls; base name ---
+	// --- AC-050: the Markdown copy is what Files search matches, on every matter; base name ---
 	if hits := ids(items(t, d.staff.must(http.StatusOK, "GET", "/api/v1/files?q=PLAINTIFF+EXHIBIT+FOR+HEARING", nil))); !hits[scan] {
 		t.Fatalf("search for text only the scanned pixels hold: %v", hits)
 	}
-	sealedScan := str(t, d.upload(d.atty, walled, "sealed-scan.pdf", "application/pdf", ScannedPDF(1), nil), "id")
+	sealedScan := str(t, d.upload(d.atty, second, "second-scan.pdf", "application/pdf", ScannedPDF(1), nil), "id")
 	d.drain()
 	smd, _ := d.markdown(d.atty, sealedScan)
 	sname := str(t, d.atty.must(http.StatusOK, "GET", "/api/v1/files/"+sealedScan, nil).json, "name")
 	if smd["name"] != strings.TrimSuffix(sname, ".pdf")+".md" {
 		t.Fatalf("Markdown copy %v of %s", smd["name"], sname)
 	}
-	if r := d.staff.do("GET", "/api/v1/files/"+sealedScan+"/renditions/"+smd["id"].(string), nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff outside the wall read its Markdown copy: %d", r.code)
+	d.staff.must(http.StatusOK, "GET", "/api/v1/files/"+sealedScan+"/renditions/"+smd["id"].(string), nil)
+	if r := d.staff.must(http.StatusOK, "GET", "/api/v1/files?q=PLAINTIFF+EXHIBIT+FOR+HEARING", nil); !strings.Contains(r.body, sealedScan) {
+		t.Fatal("staff search missed the second matter's Markdown copy")
 	}
-	if r := d.staff.must(http.StatusOK, "GET", "/api/v1/files?q=PLAINTIFF+EXHIBIT+FOR+HEARING", nil); strings.Contains(r.body, sealedScan) {
-		t.Fatal("staff search matched the walled Markdown copy")
-	}
-	if r := d.staff.do("GET", "/api/v1/files/"+sealedScan+"/doc-tender-result", nil); r.code != http.StatusNotFound {
-		t.Fatalf("staff read the walled result: %d", r.code)
-	}
+	d.staff.must(http.StatusOK, "GET", "/api/v1/files/"+sealedScan+"/doc-tender-result", nil)
 	var archive bytes.Buffer
 	if _, err := d.app.Files.ExportBytes(ctx, d.adminP(), &archive, nil); err != nil {
 		t.Fatal(err)
@@ -1547,7 +1520,7 @@ func testDocTenderCorpus(t *testing.T) {
 	inBackup := map[string]bool{}
 	_ = tarEach(archive.Bytes(), func(name string, _ []byte) { inBackup[strings.TrimPrefix(name, "objects/")] = true })
 	if !inBackup[smd["id"].(string)] {
-		t.Fatal("the walled file's Markdown copy is not in the backup")
+		t.Fatal("the second matter's Markdown copy is not in the backup")
 	}
 	// Each critical field is cited to the page it was read on.
 	res := d.atty.must(http.StatusOK, "GET", "/api/v1/files/"+held+"/doc-tender-result", nil).json
@@ -1811,8 +1784,8 @@ func TestCoreDataDirMatchesTheSupervisorMount(t *testing.T) {
 // files (one processed by Doc Tender, one in the review queue), a deadline, an event and
 // a DOCX, then drives headless Chromium over every changed screen as the roles that use
 // them (scripts/ci/documents-qc.mjs). Every page must load without a console or page
-// error or a failed request; a walled deadline is a 404 page for staff and a signed-out
-// visitor lands on sign-in. It runs when TOGAVSU_QC_DIR, CHROME and PUPPETEER_CORE are
+// error or a failed request; staff open another matter's deadline like any other, and a
+// signed-out visitor lands on sign-in. It runs when TOGAVSU_QC_DIR, CHROME and PUPPETEER_CORE are
 // set, and writes the screenshots and qc.json there.
 func TestDocumentsScreens(t *testing.T) {
 	out := os.Getenv("TOGAVSU_QC_DIR")
@@ -1829,12 +1802,11 @@ func TestDocumentsScreens(t *testing.T) {
 	})
 	d.useProvider()
 	matter, _ := d.matter("Example Dissolution", "", map[string]any{"case_number": "23AR-CV00825", "court": "Circuit Court"})
-	walled, _ := d.matter("Sealed Guardianship", "", nil)
-	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{d.adminID, d.attyID}})
+	second, _ := d.matter("Guardianship of Example", "", nil)
 	today := firmToday(t)
 	deadline := str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"matter_id": matter, "title": "Answer due",
 		"due_on": today.AddDate(0, 0, 3).Format("2006-01-02"), "responsible_user_id": d.attyID}).json, "id")
-	hidden := str(t, d.atty.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"matter_id": walled, "title": "Sealed report",
+	other := str(t, d.atty.must(http.StatusCreated, "POST", "/api/v1/deadlines", map[string]any{"matter_id": second, "title": "Second report",
 		"due_on": today.AddDate(0, 0, 2).Format("2006-01-02"), "responsible_user_id": d.attyID}).json, "id")
 	event := str(t, d.staff.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Hearing", "kind": "court_date",
 		"starts_at": today.AddDate(0, 0, 1).Add(9 * time.Hour).Format(time.RFC3339), "ends_at": today.AddDate(0, 0, 1).Add(11 * time.Hour).Format(time.RFC3339),
@@ -1891,7 +1863,7 @@ func TestDocumentsScreens(t *testing.T) {
 		{"13-doc-tender-item", "attorney", "/doc-tender/review/" + exception, 0},
 		{"14-doc-tender-tab", "admin", "/admin/doc-tender", 0},
 		{"15-doc-tender-guide", "staff", "/doc-tender/guide", 0},
-		{"16-walled-deadline-staff", "staff", "/calendar/deadlines/" + hidden, 0},
+		{"16-second-deadline-staff", "staff", "/calendar/deadlines/" + other, 0},
 		{"17-signed-out-calendar", "anonymous", "/calendar", 0},
 	}
 	plan := map[string]any{"base": d.srv.URL, "pages": steps,
@@ -1926,8 +1898,6 @@ func TestDocumentsScreens(t *testing.T) {
 	for _, p := range got.Pages {
 		want := http.StatusOK
 		switch p.Name {
-		case "16-walled-deadline-staff":
-			want = http.StatusNotFound
 		case "17-signed-out-calendar":
 			if p.Landed != "/login" {
 				t.Errorf("%s landed on %s", p.Name, p.Landed)
@@ -1942,9 +1912,6 @@ func TestDocumentsScreens(t *testing.T) {
 		}
 		if len(console) > 0 || len(p.Failed) > 0 {
 			t.Errorf("%s: console %v, failed requests %v", p.Name, p.Console, p.Failed)
-		}
-		if strings.Contains(p.Title, "Sealed") {
-			t.Errorf("%s shows the walled matter", p.Name)
 		}
 	}
 	summary, _ := json.MarshalIndent(map[string]any{"pages": got.Pages, "editor_dist": os.Getenv("TOGAVSU_EDITOR_DIST") != ""}, "", " ")

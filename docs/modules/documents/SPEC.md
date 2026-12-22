@@ -13,7 +13,7 @@ It builds on the core and owns nothing the core already owns (PRD 9.8 item 1, 9.
 - **Files.** Every template body, component body and generated output is a core file record with core versions. The module keeps no file bytes in its schema or on its volume; it holds working copies in memory or a temp folder for one request and drops them when the request ends.
 - **Editor.** Template bodies and generated drafts open in LawCraft through the core editor (PRD 8.20). The module ships no editor. Its token fill is a mechanical text replacement in a DOCX's XML, not an editing surface.
 - **Doc Tender.** Generated drafts go through Doc Tender like any other new file: it names, categorizes and files them (PRD 8.21). The module never renames a file after publishing it and never fights Doc Tender's folder choice. Template library files are kept out of Doc Tender by the core change CC-1.
-- **Access.** Every core call carries the viewer's context token, so walls, roles and attorney-only rules come from the core. Module rows are shown only for core records the API returns to that viewer.
+- **Access.** Every core call carries the viewer's context token, so roles, client scope and attorney-only rules come from the core. Module rows are shown only for core records the API returns to that viewer.
 
 ## 2. What Unified does today and how it carries over
 
@@ -269,7 +269,7 @@ Schema `mod_documents`, created by the core at install. Ids are UUIDv7 text, as 
 
 - View `generated_documents`: `generated_files` joined to `templates`, columns `file_id`, `template_id`, `template_name`, `run_id`, `template_version_number`. Published for other modules (the signing module reads it to find generated fee agreements) under `views:documents.generated_documents:read`.
 
-Extension tables `generated` (file) and `attorney` (user) are read through `include=`, for example `GET /api/v1/files?matter_id={id}&include=documents.generated`, so the core applies walls and roles to module rows. The module declares no custom fields.
+Extension tables `generated` (file) and `attorney` (user) are read through `include=`, for example `GET /api/v1/files?matter_id={id}&include=documents.generated`, so the core applies roles and client scope to module rows. The module declares no custom fields.
 
 ## 5. Core API calls
 
@@ -278,7 +278,7 @@ Every call sends the module token and, for anything a viewer triggers, `X-Togavs
 | Method and path | Operation | Scope | Used for |
 | --- | --- | --- | --- |
 | GET /api/v1/matters | listMatter | matters:read | Quick-create matter picker |
-| GET /api/v1/matters/{matter_id} | getMatter | matters:read | Matter tokens, custom fields, wall check before any module page |
+| GET /api/v1/matters/{matter_id} | getMatter | matters:read | Matter tokens, custom fields, access check before any module page |
 | GET /api/v1/matter-parties | listMatterParty | matters:read | Client, opposing and served parties |
 | GET /api/v1/contacts/{contact_id} | getContact | contacts:read | Party names, also known as, contact custom fields |
 | GET /api/v1/contact-addresses | listContactAddress | contacts:read | Current primary address |
@@ -415,7 +415,7 @@ A package is a named, ordered list of templates, at most `max_package_templates`
 The Drafts tab lists generated files the viewer can see whose status is draft, newest first, filtered by `matter_id` when given, with the template, run date and (with `doc_tender:read`) Doc Tender's status. Each row offers Open in editor (CC-6) and Mark final; a Final filter shows final files with Mark draft. Status writes call `markFileStatus`; the status shows as a tag and never enters the name. The widget shows the same list, top eight, for the last `drafts_window_days` days. Visibility is checked per row with `getFile` as the viewer, and a row the core hides is skipped.
 
 - **MOD-DOC-25** Mark final sets the file's status to final and removes it from the default list; Mark draft returns it.
-- **MOD-DOC-26** A staff user off a walled matter's wall sees none of its drafts in the tab or the widget, and the matter's module pages return 404.
+- **MOD-DOC-26** A staff user not assigned to a matter still sees its drafts in the tab and the widget. An accountant or client sees none of them, and the matter's module pages return 404 for them.
 - **MOD-DOC-27** The widget's click-through opens `/modules/documents/tabs/drafts?matter_id=…` and the tab shows only that matter's drafts.
 
 ### 7.7 Bulk download
@@ -485,14 +485,14 @@ Acceptance tests in `internal/modules/module_documents_pg_test.go` (package `mod
 - `TestPGDocumentsLibrary`: MOD-DOC-03, 06 to 09.
 - `TestPGDocumentsGenerate`: MOD-DOC-15, 16, 18 to 22 (scans every `mod_documents` table, the module's captured log and `core.events` for the typed value).
 - `TestPGDocumentsPackages`: MOD-DOC-23, 24.
-- `TestPGDocumentsDrafts`: MOD-DOC-25 to 27, with a wall on a second synthetic matter.
+- `TestPGDocumentsDrafts`: MOD-DOC-25 to 27, with a second synthetic matter the staff user is not assigned to.
 - `TestPGDocumentsZip`: MOD-DOC-28, 29, 31, 32 (a cut client connection for the interrupted case).
 - `TestPGDocumentsVersionTools`: MOD-DOC-33.
 - `TestPGDocumentsAttorneys`: MOD-DOC-34.
 - `TestPGDocumentsEventsRelease`: MOD-DOC-35, 36.
 - `TestPGDocumentsAccessAndLifecycle`: MOD-DOC-37 to 39.
 
-Failure cases are part of each test: refused upload, unresolved token, refused component, package over the cap, off-wall viewer, accountant and client 404s, bad webhook signature, duplicate event, purge refusal, quarantine without confirmation. The module-core lane adds core tests for CC-1 to CC-7 beside the code it changes.
+Failure cases are part of each test: refused upload, unresolved token, refused component, package over the cap, unassigned staff viewer, accountant and client 404s, bad webhook signature, duplicate event, purge refusal, quarantine without confirmation. The module-core lane adds core tests for CC-1 to CC-7 beside the code it changes.
 
 ## 9. Code layout
 

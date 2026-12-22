@@ -474,32 +474,17 @@ func TestPLN58ModulePlanStaysWithItsModule(t *testing.T) {
 	}
 }
 
-// TestPLN58ModulePlanWalls: walls and roles apply before the core calls the module, and
-// a module can push events only for plans recorded with it.
-func TestPLN58ModulePlanWalls(t *testing.T) {
+// TestPLN58ModulePlanAccess: every firm user reads the plan, roles apply before the core
+// calls the module, and a module can push events only for plans recorded with it.
+func TestPLN58ModulePlanAccess(t *testing.T) {
 	c, pp := planModuleFixture(t)
-	c.Wall(c.Open, c.Attorney, c.Client)
 	plan := c.OfferPaymentPlan(c.Open, c.ClientContact, 60000, 0, 2, "month", planDay(10))
 	for _, path := range []string{"", "/occurrences"} {
-		if r := c.Staff.Do("GET", "/api/v1/payment-plans/"+plan.ID+path, nil); r.Code != http.StatusNotFound {
-			t.Fatalf("staff outside the wall read %s: %d", path, r.Code)
+		if r := c.Staff.Do("GET", "/api/v1/payment-plans/"+plan.ID+path, nil); r.Code != http.StatusOK {
+			t.Fatalf("staff read %s: %d %s", path, r.Code, r.Body)
 		}
 	}
-	for _, path := range []string{"/withdraw", "/checked"} {
-		if r := c.Staff.Do("POST", "/api/v1/payment-plans/"+plan.ID+path, nil); r.Code < 400 {
-			t.Fatalf("staff outside the wall posted %s: %d", path, r.Code)
-		}
-	}
-	if r := c.Staff.Do("POST", "/api/v1/payment-plans/"+plan.ID+"/authorize", map[string]any{"authorize": true}); r.Code < 400 {
-		t.Fatalf("staff outside the wall authorized: %d %s", r.Code, r.Body)
-	}
-	if r := c.Staff.Do("GET", "/billing/plans/"+plan.ID+"/phone", nil); r.Code < 400 {
-		t.Fatalf("staff outside the wall opened phone enrollment: %d", r.Code)
-	}
-	if len(pp.Calls()) != 0 {
-		t.Fatal("a refused caller reached the module")
-	}
-	// Phone enrollment by the attorney inside the wall sends the attorney to the module,
+	// Phone enrollment by the attorney sends the attorney to the module,
 	// which sends the browser back to the staff plan page.
 	r := c.Attorney.Do("POST", "/billing/plans/"+plan.ID+"/phone", url.Values{"idempotency_key": {"pln58-phone"}, "authorize": {"true"}})
 	session := pp.LastSession(plan.ID)
@@ -521,10 +506,10 @@ func TestPLN58ModulePlanWalls(t *testing.T) {
 		t.Fatalf("plan after a refused push: %v", got.Raw)
 	}
 	if r, _ := pp.Finish(session.ID, "active", nil); r.Code != http.StatusNoContent {
-		t.Fatalf("finish on a walled plan: %d %s", r.Code, r.Body)
+		t.Fatalf("finish on the plan: %d %s", r.Code, r.Body)
 	}
 	if got := c.GetPaymentPlan(c.Attorney, plan.ID); got.Status != "active" || got.Raw["authorized_kind"] != "staff_phone" {
-		t.Fatalf("walled plan after the event: %v", got.Raw)
+		t.Fatalf("plan after the event: %v", got.Raw)
 	}
 }
 

@@ -10,6 +10,7 @@
 #   lint                 gofmt and go vet
 #   go SHARD TOTAL       one shard of the full run of every package
 #   race SHARD TOTAL     one shard of the -race -short run of core and practice
+#   focused BASE HEAD    tests for changed packages and direct importers
 #   strict               the -v database run that fails on any skip
 #   image-cases          the phase 4 cases inside the core image
 # Shards come from scripts/ci/go-test-shard.py; together they run every test once.
@@ -90,7 +91,7 @@ full() {
 # wordcraft-cli (TOGAVSU_REQUIRE_WORDCRAFT_CLI makes a missing CLI a failure, not a skip).
 strict() {
   log=$work/strict.log
-  go test -count=1 -timeout 0 -v -run 'PG|Postgres|Durable|Core|FirstRun|Contract|Walls|Bearer|Practice|Fresh|Setup|Finance|Trust|Billing|DocumentsCalendar|DocumentsStorage|DocumentsLawCraft|DocumentsDocTender|PurgedFile|DTCorpus|ExtensionsModule|ExtensionsMarketplace|ExtensionsAI|ExtensionsUI' ./internal/core/ ./internal/practice/ ./internal/identity/ ./internal/audit/ ./internal/db/ ./internal/ledgerseal/ ./internal/modules/ ./internal/trust/ ./internal/billing/ ./internal/calendar/ ./internal/doctender/ >"$log" 2>&1 || { cat "$log"; exit 1; }
+  go test -count=1 -timeout 0 -v -run 'PG|Postgres|Durable|Core|FirstRun|Contract|Roles|Bearer|Practice|Fresh|Setup|Finance|Trust|Billing|DocumentsCalendar|DocumentsStorage|DocumentsLawCraft|DocumentsDocTender|PurgedFile|DTCorpus|ExtensionsModule|ExtensionsMarketplace|ExtensionsAI|ExtensionsUI' ./internal/core/ ./internal/practice/ ./internal/identity/ ./internal/audit/ ./internal/db/ ./internal/ledgerseal/ ./internal/modules/ ./internal/trust/ ./internal/billing/ ./internal/calendar/ ./internal/doctender/ >"$log" 2>&1 || { cat "$log"; exit 1; }
   if grep -E -- '--- SKIP' "$log"; then
     echo "a database test was skipped" >&2
     exit 1
@@ -140,6 +141,17 @@ case "$mode" in
     tools
     python3 scripts/ci/go-test-shard.py --suite race --shard "$2" --total "$3" -race -short -- ./internal/core/ ./internal/practice/
     ;;
+  focused)
+    need_db
+    tools
+    python3 scripts/ci/affected-go-packages.py "$2" "$3" >"$work/packages"
+    cat "$work/packages"
+    # Test each selected package once, preserving the existing timeout policy.
+    supervisor=$(grep -e '/internal/supervisor$' -e '/cmd/supervisor$' "$work/packages" || true)
+    rest=$(grep -v -e '/internal/supervisor$' -e '/cmd/supervisor$' "$work/packages" || true)
+    if [ -n "$rest" ]; then go test -count=1 -timeout 0 $rest; fi
+    if [ -n "$supervisor" ]; then go test -count=1 -timeout 30m $supervisor; fi
+    ;;
   strict)
     need_db
     tools
@@ -150,7 +162,7 @@ case "$mode" in
     sh scripts/ci/test-core-image-cases.sh
     ;;
   *)
-    echo "usage: test-core.sh [all | release | lint | go SHARD TOTAL | race SHARD TOTAL | strict | image-cases]" >&2
+    echo "usage: test-core.sh [all | release | lint | go SHARD TOTAL | race SHARD TOTAL | focused BASE HEAD | strict | image-cases]" >&2
     exit 2
     ;;
 esac

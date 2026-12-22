@@ -61,6 +61,9 @@ RUN groupadd --gid 65532 scanner \
     && chmod 755 /etc/clamav \
     && chmod 644 /etc/clamav/freshclam.conf
 COPY --from=build /out/marketplace-scanner /usr/local/bin/marketplace-scanner
+COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
+COPY third-party/go/ /usr/share/licenses/togavsu/third-party/go/
+COPY --from=build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
 LABEL togavsu.role=marketplace-scanner
 USER 65532:65532
 EXPOSE 8091

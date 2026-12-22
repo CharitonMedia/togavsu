@@ -48,7 +48,7 @@ type Deps struct {
 	Key      []byte
 	Audit    *audit.Service
 	Settings Settings
-	Walls    domain.WallReader
+	Matters  domain.MatterReader
 	Users    Users
 	Tokens   Tokens
 	Help     Help
@@ -67,7 +67,9 @@ type Deps struct {
 	// no contact-keyed module row is readable, so a composition that leaves it out fails
 	// closed.
 	Contacts ContactReader
-	Phone    func(context.Context, domain.Principal, domain.ID) (domain.ContactPhone, error)
+	// SMSParties checks matter access and returns the requested contact's party rows.
+	SMSParties func(context.Context, domain.Principal, domain.ID, ...domain.ID) ([]domain.MatterParty, error)
+	Phone      func(context.Context, domain.Principal, domain.ID) (domain.ContactPhone, error)
 	// BooksContactOK reports whether a books:read module may receive contact.updated for
 	// the contact (CORE-02). moduleID is the installed module so the books-reader principal
 	// is authenticated. Nil drops every contact.updated for books:read modules.
@@ -76,6 +78,10 @@ type Deps struct {
 	// including events queued after purge; ordinary file reads still refuse purge.
 	// Nil fails closed for file.* events that identify a file.
 	FileReadable func(ctx context.Context, moduleID string, fileID domain.ID) (bool, error)
+	// ReadInvoice checks invoice visibility without marking it viewed. Nil denies client reads.
+	ReadInvoice func(context.Context, domain.Principal, domain.ID) error
+	// ReadClientTrustEntry checks that the linked contact owns a client ledger entry.
+	ReadClientTrustEntry func(context.Context, domain.Principal, domain.ID) error
 	// PaymentRecordReadable applies billing's live read policy to contact-only payment
 	// extensions and views. Nil refuses those rows.
 	PaymentRecordReadable func(context.Context, domain.Principal, domain.ID) (bool, error)
@@ -147,8 +153,8 @@ type Installed struct {
 
 // New checks dependencies.
 func New(d Deps) (*Service, error) {
-	if d.DB == nil || len(d.Key) != limits().AESKeyBytes || d.Audit == nil || d.Settings == nil || d.Walls == nil || d.Users == nil || d.Tokens == nil {
-		return nil, errors.New("modules: db, 32-byte key, audit, settings, walls, users and tokens are required")
+	if d.DB == nil || len(d.Key) != limits().AESKeyBytes || d.Audit == nil || d.Settings == nil || d.Matters == nil || d.Users == nil || d.Tokens == nil {
+		return nil, errors.New("modules: db, 32-byte key, audit, settings, matters, users and tokens are required")
 	}
 	if d.Now == nil {
 		d.Now = time.Now

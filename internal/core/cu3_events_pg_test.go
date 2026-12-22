@@ -72,8 +72,7 @@ func cu3CalendarRound(x *ext, matter string) string {
 }
 
 // TestCU302ModuleEvents is CU3-02 (CORE-41): each new core event reaches a fixture module
-// holding the matching scope, and none about a walled matter reaches a module outside
-// the wall. A module without the record's read scope gets none. Bodies carry ids and
+// holding the matching scope. A module without the record's read scope gets none. Bodies carry ids and
 // amounts only. invoices.due_soon goes once per invoice per day.
 func TestCU302ModuleEvents(t *testing.T) {
 	x := newExt(t)
@@ -94,15 +93,9 @@ func TestCU302ModuleEvents(t *testing.T) {
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/billing.payment_terms_days", map[string]any{"value": 7})
 
 	open, _ := x.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
-	walled, _ := x.matter("Walled v. Placeholder", "walled.sample@client.example", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
 	openInvoice := cu3SentInvoice(x, open)
-	cu3SentInvoice(x, walled)
 	cu3CalendarRound(x, open)
-	cu3CalendarRound(x, walled)
-	for _, matter := range []string{open, walled} {
+	for _, matter := range []string{open} {
 		for _, action := range modules.PaymentsEvents {
 			id, _ := domain.NewID()
 			plan, _ := domain.NewID()
@@ -138,9 +131,6 @@ func TestCU302ModuleEvents(t *testing.T) {
 		if n := queued("reminders", `action = $2 AND payload LIKE $3`, action, "%"+open+"%"); n != 1 {
 			t.Errorf("%s about the open matter queued %d times to the scoped module; want 1", action, n)
 		}
-	}
-	if n := queued("reminders", `payload LIKE $2`, "%"+walled+"%"); n != 0 {
-		t.Errorf("%d events about the walled matter were queued to a module outside the wall", n)
 	}
 	if n := queued("bystander", `TRUE`); n != 0 {
 		t.Errorf("a module without invoices:read, calendar:read or payments:read got %d events", n)
@@ -200,12 +190,11 @@ func TestCU302ModuleEvents(t *testing.T) {
 
 // TestCU303PortalLink is CU3-03 (CORE-42): the portal link for an invoice equals the
 // address in the core's invoice email for that invoice, and opening it without a session
-// shows the portal sign-in page. Plan and payment method links sit on the same host, a
-// walled invoice gets no link for a module outside the wall, and a module without
+// shows the portal sign-in page. Plan and payment method links sit on the same host, an
+// invoice on any matter gets its link for the module, staff and the attorney, and a module without
 // invoices:read is refused.
 func TestCU303PortalLink(t *testing.T) {
 	x := newExt(t)
-	ctx := context.Background()
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	x.rt.Handle("client-portal", http.NotFoundHandler())
 	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extPortalManifest+"  - scope: invoices:read\n"))); problem != "" {
@@ -216,12 +205,9 @@ func TestCU303PortalLink(t *testing.T) {
 	asModule.bearer = x.rt.Last("client-portal").Secrets["togavsu_api_token"]
 
 	open, payer := x.matter("Sample v. Placeholder", "avery.sample@client.example", nil)
-	walled, _ := x.matter("Walled v. Placeholder", "walled.sample@client.example", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
-		t.Fatal(err)
-	}
+	second, _ := x.matter("Second v. Placeholder", "second.sample@client.example", nil)
 	invoice := cu3SentInvoice(x, open)
-	walledInvoice := cu3SentInvoice(x, walled)
+	secondInvoice := cu3SentInvoice(x, second)
 
 	link := str(t, asModule.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=invoice&id="+invoice, nil).json, "url")
 	want := "https://firm.example/portal/client-portal/invoices?invoice_id=" + invoice
@@ -264,14 +250,10 @@ func TestCU303PortalLink(t *testing.T) {
 		t.Errorf("payment method link %q", got)
 	}
 
-	// Walls: a module's service principal sits outside every wall.
-	if r := asModule.do("GET", "/api/v1/portal/links?kind=invoice&id="+walledInvoice, nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
-		t.Errorf("walled invoice link for a module outside the wall: %d %s", r.code, r.body)
+	// Every matter: the module's service principal, staff and the attorney get the link.
+	for _, c := range []*client{asModule, x.staff, x.atty} {
+		c.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=invoice&id="+secondInvoice, nil)
 	}
-	if r := x.staff.do("GET", "/api/v1/portal/links?kind=invoice&id="+walledInvoice, nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
-		t.Errorf("walled invoice link for staff outside the wall: %d %s", r.code, r.body)
-	}
-	x.atty.must(http.StatusOK, "GET", "/api/v1/portal/links?kind=invoice&id="+walledInvoice, nil)
 	for _, bad := range []string{"kind=receipt&id=" + invoice, "kind=invoice&id=not-an-id"} {
 		if r := asModule.do("GET", "/api/v1/portal/links?"+bad, nil); r.code != http.StatusBadRequest && r.code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: %d %s", bad, r.code, r.body)
@@ -336,8 +318,7 @@ func cu3MailText(t *testing.T, raw string) string {
 // TestCU302AutopayEventsResolveTheCharge is CU3-02 (CORE-41) for the autopay events the
 // core emits itself: a charge LawPay schedules from a real autopay, and the same charge
 // failing, each reach a module with payments:read carrying the charge's record id, its
-// autopay, its invoice and its amount, read from invoice_autopay_charges. The same events
-// on a walled matter, which the module is outside, reach it not at all.
+// autopay, its invoice and its amount, read from invoice_autopay_charges.
 func TestCU302AutopayEventsResolveTheCharge(t *testing.T) {
 	g := fake.NewLawPay()
 	x := newExt(t, func(c *Config) { c.LawPayGateway = func(string, string) adapters.LawPay { return g } })
@@ -357,27 +338,18 @@ func TestCU302AutopayEventsResolveTheCharge(t *testing.T) {
 	x.approveOnTab("reminders")
 
 	open, openContact := f.matter("Sample v. Placeholder", apClientEmail, nil)
-	walled, walledContact := f.matter("Walled v. Placeholder", "walled.sample@client.example", nil)
 	ro := &autopayRig{f: f, g: g, matter: open, contact: openContact, client: pmsClient(t, f, openContact, apClientEmail)}
 	ro.autopayID, ro.sourceTx = ro.pay(t, ro.client, open, apCapCents)
-	rw := &autopayRig{f: f, g: g, matter: walled, contact: walledContact, client: pmsClient(t, f, walledContact, "walled.sample@client.example")}
-	rw.autopayID, rw.sourceTx = rw.pay(t, rw.client, walled, apCapCents)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(f.attyID)}); err != nil {
-		t.Fatal(err)
-	}
 
 	openInvoice, due := ro.invoice(t, open, 25, 300_00)
-	walledInvoice, walledDue := rw.invoice(t, walled, 20, 300_00)
 	openCharge, openSID, _, openCents := ro.charge(t, openInvoice)
-	walledCharge, walledSID, _, _ := rw.charge(t, walledInvoice)
 	if openCents != 75000 {
 		t.Fatalf("open charge amount %d", openCents)
 	}
 	g.OccurrenceOutcomes(openSID, fake.Decline)
-	g.OccurrenceOutcomes(walledSID, fake.Decline)
-	ro.reach(t, max(due, walledDue))
+	ro.reach(t, due)
 	ro.poll(t)
-	for _, charge := range []string{openCharge, walledCharge} {
+	for _, charge := range []string{openCharge} {
 		if f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed'`, charge) != 1 {
 			t.Fatalf("charge %s did not fail", charge)
 		}
@@ -392,10 +364,6 @@ func TestCU302AutopayEventsResolveTheCharge(t *testing.T) {
 			t.Errorf("%s about the open matter queued %d times; want 1", action, n)
 		}
 	}
-	if n := f.count(`SELECT COUNT(*) FROM core.module_deliveries WHERE module_id = 'reminders' AND (payload LIKE $1 OR payload LIKE $2 OR payload LIKE $3)`,
-		"%"+walled+"%", "%"+walledCharge+"%", "%"+walledInvoice+"%"); n != 0 {
-		t.Errorf("%d events about the walled matter were queued to a module outside the wall", n)
-	}
 
 	if _, err := x.app.Modules.Deliver(ctx); err != nil {
 		t.Fatal(err)
@@ -405,10 +373,6 @@ func TestCU302AutopayEventsResolveTheCharge(t *testing.T) {
 	for _, body := range watcher.bodies {
 		action, _ := body["action"].(string)
 		if action != modules.PaymentsAutopayScheduled && action != modules.PaymentsAutopayFailed {
-			continue
-		}
-		if body["matter_id"] == walled || body["record_id"] == walledCharge || body["invoice_id"] == walledInvoice || body["autopay_id"] == rw.autopayID {
-			t.Errorf("%s about the walled matter reached a module outside the wall: %v", action, body)
 			continue
 		}
 		if got[action] != nil {

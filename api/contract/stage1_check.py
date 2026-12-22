@@ -38,7 +38,6 @@ DECISION_RESULTS = {
     "highlighted",
     "audited",
     "missing_event",
-    "missing_wall",
     "field_locked",
     "conflict",
     "quarantine_confirmation_required",
@@ -369,7 +368,7 @@ def write_stage1_documents() -> None:
                 "change": "Search documents invoice and staff file targets and the Files service access checks. Invoice email returns 409 mail_not_configured with setup guidance while leaving the invoice unchanged. The MCP catalog and coverage do not inline these descriptions or error codes.",
             },
             {
-                "id": "merge-matter-both-walls",
+                "id": "merge-matter-both-matters",
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "mergeMatter's description now says both matters must be visible. The MCP catalog and coverage do not inline that description.",
             },
@@ -382,11 +381,6 @@ def write_stage1_documents() -> None:
                 "id": "stopped-timer-response",
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "stopTimer's TimerStopResult now references StoppedTimer, whose status is stopped. The MCP tool still names TimerStopResult. Active Timer values stay running or paused.",
-            },
-            {
-                "id": "merge-wall-boolean",
-                "files": ["api/openapi/v1/openapi.json"],
-                "change": "mergeMatter's description says each wall value must be a resolved boolean. Null is not unwalled.",
             },
             {
                 "id": "file-reparent-both-matters",
@@ -431,12 +425,17 @@ def write_stage1_documents() -> None:
             {
                 "id": "doc-tender-status-reprocess-model-choices",
                 "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
-                "change": "The core's Doc Tender routes join the contract so tokens and /mcp reach them: getDocTenderStatus (GET /api/v1/files/{file_id}/doc-tender-status, staff, doc_tender:read), reprocessDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-reprocess, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) and getDocTenderModelChoices (GET /api/v1/doc-tender/model-choices, admin, doc_tender:read). The two file routes carry the file wall. The settings catalog adds ai.model_prices (json, AI tab, default {}), the price table AI call costs read.",
+                "change": "The core's Doc Tender routes join the contract so tokens and /mcp reach them: getDocTenderStatus (GET /api/v1/files/{file_id}/doc-tender-status, staff, doc_tender:read), reprocessDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-reprocess, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) and getDocTenderModelChoices (GET /api/v1/doc-tender/model-choices, admin, doc_tender:read). The two file routes carry the file's role rules. The settings catalog adds ai.model_prices (json, AI tab, default {}), the price table AI call costs read.",
+            },
+            {
+                "id": "optional-doctender-decision-service",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "The Doc Tender decision-model endpoint defaults to empty for new installs. Admins can choose a Categorizing model on the AI tab or opt in to an internal category service.",
             },
             {
                 "id": "ai-call-log-filters",
                 "files": ["api/openapi/v1/openapi.json"],
-                "change": "listAiCalls (GET /api/v1/ai/calls) gains the task, provider and module_id query filters the AI tab's call log uses, and its description says the log is newest first and omits calls on matters behind a wall the admin is not on. The MCP catalog still describes query as one object, and coverage does not list parameters, so their bytes stay the same.",
+                "change": "listAiCalls (GET /api/v1/ai/calls) gains the task, provider and module_id query filters the AI tab's call log uses, and its description says the log is newest first and lists every call. The MCP catalog still describes query as one object, and coverage does not list parameters, so their bytes stay the same.",
             },
             {
                 "id": "core-update-2a-service-principal",
@@ -476,12 +475,12 @@ def write_stage1_documents() -> None:
             {
                 "id": "doc-tender-summaries",
                 "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
-                "change": "getDocTenderSummaries (GET /api/v1/doc-tender/summaries, staff, doc_tender:read) returns the newest Doc Tender summary of up to api.max_page_size files (default 200) named by file_id, leaving out files the caller cannot read and files with no summary. The file wall applies.",
+                "change": "getDocTenderSummaries (GET /api/v1/doc-tender/summaries, staff, doc_tender:read) returns the newest Doc Tender summary of up to api.max_page_size files (default 200) named by file_id, leaving out files the caller cannot read and files with no summary. The file's role rules apply.",
             },
             {
                 "id": "doc-tender-rerun",
                 "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
-                "change": "rerunDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-rerun, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) re-runs naming and category on the file's current version, keeping its reads; a closed matter is refused and the file wall applies.",
+                "change": "rerunDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-rerun, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) re-runs naming and category on the file's current version, keeping its reads; a closed matter is refused and the file's role rules apply.",
             },
             {
                 "id": "core-update-3-events-and-portal-links",
@@ -491,7 +490,7 @@ def write_stage1_documents() -> None:
             {
                 "id": "portal-link-signature-kind",
                 "files": ["api/openapi/v1/openapi.json"],
-                "change": "CORE-42 kind signature. getPortalLink takes kind signature with a signature request id and returns /portal/signatures/{id} on the firm's host, after the caller's read of that request through lawpay-docuseal's signature_requests view, so walls apply; 409 when lawpay-docuseal is off. The page needs the portal sign-in, checks that the client is a signer on the request and only then opens the module's sign tab.",
+                "change": "CORE-42 kind signature. getPortalLink takes kind signature with a signature request id and returns /portal/signatures/{id} on the firm's host, after the caller's read of that request through lawpay-docuseal's signature_requests view; 409 when lawpay-docuseal is off. The page needs the portal sign-in, checks that the client is a signer on the request and only then opens the module's sign tab.",
             },
             {
                 "id": "settings-and-manifest-match-core",
@@ -611,18 +610,6 @@ def write_stage1_documents() -> None:
                 arguments["body"] = bodies[operation]
                 probe["request"] = {"tool": operation, "arguments": arguments}
                 rewritten.append(probe)
-        elif fixture["id"] == "reg-bulkTimeEntry-item-flag-ignored":
-            fixture["fixture_kind"] = "policy_probe"
-            fixture["label"] = "Malformed TimeEntryWrite. matter_walled is not a published field. The trusted wall still denies the item."
-            rewritten.append(fixture)
-            valid_id = "reg-bulkTimeEntry-trusted-wall"
-            if valid_id not in existing_ids:
-                valid = json.loads(json.dumps(fixture))
-                valid["id"] = valid_id
-                valid["fixture_kind"] = "endpoint"
-                valid["label"] = "Schema-valid TimeEntryWrite. The same trusted wall denies the item. The item body does not carry matter_walled."
-                valid["request"]["arguments"]["body"]["items"][0].pop("matter_walled", None)
-                rewritten.append(valid)
         else:
             fixture.setdefault("fixture_kind", "endpoint")
             rewritten.append(fixture)
@@ -730,11 +717,6 @@ def _source_line(lines: list[str], fixture: dict) -> int:
         "reg-listCalendarEvent-core": "core calendar list",
         "reg-createCalendarEvent-routed": "calendar write routes",
         "reg-createCalendarEvent-history-does-not-keep-write": "history flag does not keep a write",
-        "reg-bulkTimeEntry-unwalled": "unwalled time batch",
-        "reg-bulkTimeEntry-call-flag": "call wall flag for one matter",
-        "reg-bulkTimeEntry-mixed-off-wall": "mixed unwalled and off-wall",
-        "reg-bulkTimeEntry-mixed-on-wall": "mixed unwalled and on-wall",
-        "reg-bulkTimeEntry-item-flag-ignored": "item flag does not clear a wall",
         "reg-issueFilePublicationGrant-effective": "publication grant effective scopes",
         "reg-issueFilePublicationGrant-empty-approval": "empty approval ignores stale module scopes",
         "reg-issueFilePublicationGrant-empty-token": "empty token ignores stale module scopes",

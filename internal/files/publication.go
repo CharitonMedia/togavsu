@@ -16,7 +16,7 @@ func publicationStatus(status string) error {
 }
 
 // publicationAuthor checks the named person without substituting that person for
-// the module principal. The module's independent wall and file checks still apply.
+// the module principal. The module's independent matter and file checks still apply.
 func (s *Service) publicationAuthor(ctx context.Context, p domain.Principal, id, matter, contact domain.ID, attorneyOnly bool) (domain.ID, error) {
 	if id == "" {
 		return "", nil

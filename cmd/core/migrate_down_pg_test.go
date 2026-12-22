@@ -135,6 +135,33 @@ func TestMigrateDownCommand(t *testing.T) {
 	}
 	sealed("refused migrate-down")
 
+	// Removing matter walls deletes existing memberships. The supervisor must
+	// restore a snapshot because the migration cannot be undone in place.
+	const dropMatterWalls = 2440
+	if code, out, errs := down(strconv.Itoa(dropMatterWalls)); code != 3 || outValue(out, "reverted") != "none" || !strings.Contains(errs, "down section") {
+		t.Fatalf("migrate-down for removed matter walls: exit %d stdout %q stderr %q", code, out, errs)
+	}
+	if after := coreObjects(t, admin); !slices.Equal(before, after) {
+		t.Fatalf("the refused matter-wall undo changed the schema: %v -> %v", before, after)
+	}
+	all = slices.DeleteFunc(all, func(version int) bool { return version == dropMatterWalls })
+	// The reversible cases below require a contiguous migration tail. Reset
+	// only the marker for this already-tested one-way cleanup in the fixture.
+	resetOneWayMarker := func() {
+		t.Helper()
+		if _, err := admin.ExecContext(ctx, `DELETE FROM core.schema_migrations WHERE owner = $1 AND version = $2`, db.CoreOwner, dropMatterWalls); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resetOneWayMarker()
+	// On reapply the one-way marker is pending too, at its original number.
+	// Later reversible migrations still run after it.
+	withMatterWallCleanup := func(versions []int) []int {
+		want := append(slices.Clone(versions), dropMatterWalls)
+		slices.Sort(want)
+		return want
+	}
+
 	// Undo the newest migrations until one removes a schema object. Data-only
 	// migrations (such as SMTP setting preservation) are reversible too, but
 	// cannot be made to fail by creating a conflicting schema object.
@@ -200,11 +227,8 @@ func TestMigrateDownCommand(t *testing.T) {
 	if _, err := admin.ExecContext(ctx, clear); err != nil {
 		t.Fatalf("%s: %v", clear, err)
 	}
-	var remaining []string
-	for _, version := range all[blockedIndex:] {
-		remaining = append(remaining, strconv.Itoa(version))
-	}
-	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != strings.Join(remaining, ",") {
+	remaining := withMatterWallCleanup(all[blockedIndex:])
+	if code, out, errs := migrateNow(); code != 0 || !slices.Equal(parsedVersions(t, outValue(out, "applied")), remaining) {
 		t.Fatalf("migrate after clearing the way: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	sealed("migrate again")
@@ -222,17 +246,18 @@ func TestMigrateDownCommand(t *testing.T) {
 	// Undoing the migrations from the one that created an append-only table (2300, the
 	// trust reconciliation sign-offs) to the newest drops that table. That is a good
 	// undo: it exits 0, and every append-only table still there stays sealed.
+	resetOneWayMarker()
 	const signoffs = 2300
-	var tail []string
+	var tail []int
 	for _, v := range all {
 		if v >= signoffs {
-			tail = append(tail, strconv.Itoa(v))
+			tail = append(tail, v)
 		}
 	}
-	if len(tail) == 0 || tail[0] != strconv.Itoa(signoffs) {
+	if len(tail) == 0 || tail[0] != signoffs {
 		t.Fatalf("migration %d is not among %v", signoffs, all)
 	}
-	list := strings.Join(tail, ",")
+	list := joinVersions(tail)
 	if code, out, errs := down(list); code != 0 || outValue(out, "reverted") == "" {
 		t.Fatalf("migrate-down %s: exit %d stdout %q stderr %q", list, code, out, errs)
 	}
@@ -242,7 +267,7 @@ func TestMigrateDownCommand(t *testing.T) {
 	if err := db.VerifySealedPresent(ctx, appDB); err != nil {
 		t.Fatalf("after migrate-down %s: %v", list, err)
 	}
-	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != list {
+	if code, out, errs := migrateNow(); code != 0 || !slices.Equal(parsedVersions(t, outValue(out, "applied")), withMatterWallCleanup(tail)) {
 		t.Fatalf("migrate after undoing %s: exit %d stdout %q stderr %q", list, code, out, errs)
 	}
 	sealed("migrate after undoing the sign-offs")
