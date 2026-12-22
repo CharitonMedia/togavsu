@@ -161,11 +161,11 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 }
 
 type pasuChatSendInput struct {
-	Text               string                 `json:"text"`
-	ConnectionID       string                 `json:"connection_id"`
-	ConnectionRevision int64                  `json:"connection_revision"`
-	Model              string                 `json:"model"`
-	Effort             string                 `json:"effort"`
+	Text               string                  `json:"text"`
+	ConnectionID       string                  `json:"connection_id"`
+	ConnectionRevision int64                   `json:"connection_revision"`
+	Model              string                  `json:"model"`
+	Effort             string                  `json:"effort"`
 	Attachments        []pasuChatAttachmentRef `json:"attachments"`
 }
 

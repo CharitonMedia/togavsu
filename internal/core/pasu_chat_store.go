@@ -119,7 +119,7 @@ func pasuChatIndexEntryOf(rec *pasuChatRecord) pasuChatIndexEntry {
 		Shares: rec.Shares, DraftText: rec.DraftText, DraftConnectionID: rec.DraftConnectionID,
 		DraftModel: rec.DraftModel, DraftEffort: rec.DraftEffort,
 		DraftConnectionRevision: rec.DraftConnectionRevision,
-		Version: rec.Version, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
+		Version:                 rec.Version, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt,
 		Messages: len(rec.Messages),
 	}
 }
