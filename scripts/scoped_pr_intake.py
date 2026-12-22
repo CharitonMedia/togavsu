@@ -564,6 +564,9 @@ def available_local_model(remote, registry, agent_id):
 
 def dispatch_scoped_on(remote,registry,agent_id,prompt,head):
     agent=registry[agent_id]
+    if any(aid != agent_id and other.get("pr") == agent.get("pr") and not other.get("retired")
+           for aid, other in registry.items()):
+        raise DispatchRefused("Duplicate scoped assignment", halt=True)
     if agent.get("worker") not in scoped_workers(agent.get("pr")) or (
             agent.get("pr")==T3_PASU_PR and not transferred_runtime(agent)):
         raise DispatchRefused("Worker routing violates assigned scope",halt=True)
@@ -1398,6 +1401,22 @@ class ScopedRemote(ActionsRemote):
             if not transferred_runtime(agent):
                 raise DispatchRefused("Await verified terminal scoped handoff",halt=False)
             with assignment_routing(self,T3_PASU_PR):
+                if agent["worker"] == "cheaper-paid":
+                    others = {aid: other for aid, other in registry.items() if aid != agent_id}
+                    for worker in self.shares:
+                        if self.limited(worker) or self.full(worker, others):
+                            continue
+                        model = self.worker_model(worker)
+                        if not model:
+                            continue
+                        undo = {"worker": agent["worker"], "model": agent.get("model")}
+                        agent.setdefault("rollovers", []).append({
+                            "from": agent["worker"], "to": worker, "time": now(),
+                            "reason": "Free route available at dispatch", "undo": undo,
+                        })
+                        agent["worker"], agent["model"] = worker, model
+                        self.store(registry)
+                        return {"head": None}
                 return super().reroute(registry,agent_id)
         return super().reroute(registry,agent_id)
 

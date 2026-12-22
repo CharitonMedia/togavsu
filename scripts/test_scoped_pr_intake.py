@@ -1244,9 +1244,29 @@ class ScopedIntakeTests(unittest.TestCase):
             run["worker"]="cheaper-free";agent["model"]="beam-contributor"
             write()
             self.assertIsNotNone(g.scoped_record("runtime","cheaper-free",agent["model"]))
+            (state/"lane-agents.json").write_text(json.dumps({"same":agent,"duplicate":agent}))
+            self.assertIsNone(g.scoped_record("runtime","cheaper-free",agent["model"]))
             agent["owner_transfer"]["contract"]="other"
             write()
             self.assertIsNone(g.scoped_record("runtime","cheaper-free",agent["model"]))
+
+    def test_runtime_dispatch_refuses_duplicate_agent(self):
+        agent={"pr":364,"worker":"cheaper-free"}
+        with self.assertRaisesRegex(intake.DispatchRefused,"Duplicate scoped assignment"):
+            intake.dispatch_scoped_on(Mock(),{"same":agent,"duplicate":agent},"same","synthetic","a"*40)
+
+    def test_paid_runtime_reroutes_to_free_at_dispatch(self):
+        remote=Mock(free_first=True,shares={"local":1},rollover=["local"],lane_limits={"local":2})
+        remote.limited.return_value=False
+        remote.full.side_effect=lambda worker, others: worker=="openrouter"
+        remote.worker_model.return_value="beam-contributor"
+        agent={"pr":364,"worker":"cheaper-paid","model":"paid","contract_digest":"digest",
+               "owner_transfer":{"to":"t3","contract":"digest"}}
+        registry={"same":agent}
+        self.assertEqual(intake.ScopedRemote.reroute(remote,registry,"same"),{"head":None})
+        self.assertEqual(agent["worker"],"cheaper-free")
+        self.assertEqual(agent["rollovers"][-1]["undo"],{"worker":"cheaper-paid","model":"paid"})
+        self.assertEqual(remote.shares,{"local":1})
 
     def test_scoped_routes_are_separate(self):
         remote=Mock(free_first=True,models={},lane_limits={})
@@ -1273,6 +1293,7 @@ class ScopedIntakeTests(unittest.TestCase):
             (s/"lane-agents.json").write_text(json.dumps(records))
             g=gateway.Gateway(root,root)
             self.assertFalse(g.scoped_run(run_id,"local","qwen4-xenithium-b70-1",g.token))
+            self.assertIsNone(g.scoped_record(run_id,"local","qwen4-xenithium-b70-1"))
             # Verify a dedicated admission signature, including exact body and
             # GitHub run identity; the legacy bearer cannot mint a lease.
             (root/"scoped-admission.key").write_text("dedicated-test-key")
@@ -1288,15 +1309,15 @@ class ScopedIntakeTests(unittest.TestCase):
                     g.verify_job("123:"+signature,run_id,{"changed":True})
             g.verify_job=Mock(return_value="123")
             r=records["id"]
-            r.update(branch="claude/release-add-pdf-module")
-            r["runs"][0].update(base="a"*40,prompt_z="fixed")
+            r.update(branch="claude/release-add-pdf-module",model="openrouter/free")
+            r["runs"][0].update(base="a"*40,prompt_z="fixed",worker="openrouter")
             (s/"lane-agents.json").write_text(json.dumps(records))
-            payload={"run":run_id,"worker":"local","model":"qwen4-xenithium-b70-1",
+            payload={"run":run_id,"worker":"openrouter","model":"openrouter/free",
                 "task":"pr-318","branch":r["branch"],"base":"a"*40,"agent":"id","prompt_z":"fixed"}
             with self.assertRaises(gateway.Rejected):
                 g.admit(dict(payload,prompt_z="changed"),"signed-job")
             token=g.admit(payload,"signed-job")
-            self.assertTrue(g.scoped_run(run_id,"local","qwen4-xenithium-b70-1",token))
+            self.assertTrue(g.scoped_run(run_id,"openrouter","openrouter/free",token))
             with self.assertRaises(gateway.Rejected):
                 g.admit(payload,"signed-job")
             self.assertFalse(g.scoped_run(run_id,"cheaper-paid",gateway.PAID))
@@ -1304,7 +1325,7 @@ class ScopedIntakeTests(unittest.TestCase):
             with self.assertRaises(gateway.Rejected):
                 g.call("local",{})
             (s/"STOP").touch()
-            self.assertFalse(g.scoped_run(run_id,"local","qwen4-xenithium-b70-1",token))
+            self.assertFalse(g.scoped_run(run_id,"openrouter","openrouter/free",token))
 
 
 if __name__=="__main__":

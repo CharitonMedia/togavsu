@@ -17,3 +17,10 @@ Implementation begins only after this approved contract is recorded on trusted m
 - Verified the actual #364 terminal GitHub workflow 51125652955 and matching existing gateway lease using the isolated copy of live state. Same PR head f92aa721afea9f9a6dd99a4361b89bdf923757ed, same agent and original run history; selected approved OpenRouter external route in the copy only.
 - No live ownership or gateway changes before protected merge. Dot's #363 current corrective run remains undisturbed. Install the reviewed gateway and adapter only when safe for in-flight jobs.
 - Existing dependency gates still hold #364 corrections until #363 is verified merged. No other releases, tests, budgets or product contracts changed.
+
+## Exact checkpoint correction
+
+- Gateway admission checks the worker owner for every scoped assignment and rejects duplicate non-retired assignment records. Scoped dispatch also refuses duplicate records rather than launching on an ambiguous owner.
+- At dispatch time #364 rechecks the existing free routes before using a paid route selected during transfer. A route with no approved model is not selected. The existing rollback preserves the prior route if dispatch was not recorded.
+- Private checks: 56 scoped intake tests and four gateway tests passed, including duplicate rejection, owner separation and recovering free capacity. No live job, paid provider call, or installation was performed for this revision.
+- Protected merge of the exact reviewed revision must precede installation. Post-merge acceptance remains open until the installed checkout and adapter are verified and, once the predecessor and review permit dispatch, the real T3 assignment and matching gateway lease are observed.
