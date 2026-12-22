@@ -30,6 +30,11 @@ BASE = {"t3": "main", "pasu": "build/pasu"}
 PARALLEL_PASU = {363, 364, 365}
 LOCAL_MODELS = ("qwen4-xenithium-b70-2", "qwen4-xenithium-b70-1")
 RECOVERY_EXHAUSTED = "Three verified recoveries of identical worker failure exhausted"
+# Older installed controllers classified an unmatched attempt as a hard halt.
+# Keep that record for audit, but permit independently verified fresh direction.
+UNMATCHED_RECOVERY_HALTS = ("No current finding matches the limited attempt",
+                            "No current finding matches the interrupted attempt")
+
 # A lost dispatch is unknown, not a terminal workflow receipt. Keep its
 # reserved physical model even if the generic controller stopped observing it.
 RUN_TERMINAL_KEYS = ("published", "rejected", "refused")
@@ -775,7 +780,7 @@ def request_disposition(state,scope,number,mode,head,remote):
             raise ValueError("Protected control files cannot be disposed")
     if not verify_integrated_result(remote,record,entry.get("published",{}).get("head"),head) or not terminal_admitted(remote,entry):
         raise ValueError("Latest worker not independently verified terminal")
-    if record.get("halted") not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT,RECOVERY_EXHAUSTED):
+    if record.get("halted") not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT,RECOVERY_EXHAUSTED)+UNMATCHED_RECOVERY_HALTS:
         raise ValueError("Unsafe or unresolved non-worker halt")
     if mode=="repair" and (record.get("halted")==RECOVERY_EXHAUSTED or
             ordinary_repair_exhausted(remote,record,agent,entry)):
@@ -845,7 +850,7 @@ def recovery_prompt(record,entry,number,prompt,new_target=None,*,directed_repair
 def process_reliability(self,spec,record,snapshot,main):
     task=spec.get('id');number=spec.get('existing_pr')
     if (task not in ALLOWED or snapshot.get('status') not in ('FINISHED','ERROR')
-        or any(record.get(k) for k in ('intent','completed')) or (record.get('merge_intent') and not known_refused_merge(record)) or record.get('halted') not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT,RECOVERY_EXHAUSTED)):
+        or any(record.get(k) for k in ('intent','completed')) or (record.get('merge_intent') and not known_refused_merge(record)) or record.get('halted') not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT,RECOVERY_EXHAUSTED)+UNMATCHED_RECOVERY_HALTS):
         return self._process_existing(spec,record,snapshot,main)
     b.validate_snapshot(snapshot)
     if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
@@ -1063,7 +1068,11 @@ def process_reliability(self,spec,record,snapshot,main):
         current=[f for f in findings if finding_fingerprint(f) in problems
                  and (not directed_recovery or finding_fingerprint(f) in decision["problems"])]
         if not current:
-            return self.halt(task,record,'No current finding matches the limited attempt')
+            # Never replay an old attempt for a distinct current finding.
+            # Waiting preserves eligibility for a fresh exact agent direction.
+            record["waiting"]="Prior recovery findings no longer match; await fresh locked disposition"
+            self.save()
+            return False
         dispatched=sorted({finding_fingerprint(f) for f in current})
         receipt={'run':entry['id'],'head':head,'cause':'provider usage limit','problems':problems,
                  'dispatched_problems':dispatched,'time':b.now()}
@@ -1105,7 +1114,11 @@ def process_reliability(self,spec,record,snapshot,main):
         findings=[f for f in findings if finding_fingerprint(f) in problems
                   and (not directed_recovery or finding_fingerprint(f) in decision["problems"])]
         if not findings:
-            return self.halt(task,record,'No current finding matches the interrupted attempt')
+            # Never replay an old attempt for a distinct current finding.
+            # Waiting preserves eligibility for a fresh exact agent direction.
+            record["waiting"]="Prior recovery findings no longer match; await fresh locked disposition"
+            self.save()
+            return False
         prompt=compact_prompt(findings,number)
         receipt['problems']=problems
         receipt['dispatched_problems']=sorted({finding_fingerprint(f) for f in findings})
@@ -1172,7 +1185,7 @@ def process_reliability(self,spec,record,snapshot,main):
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('stalled'),'time':b.now(),'disposition':'Owner rule: distinct exact defect has its own three-try window; prior history retained','head':head,'fingerprints':fingerprints})
     record['agent_status']=snapshot['status']
     if directed or partial_result or limit_result or integrated_interruption:
-        if record.get('halted') in (INTERRUPTED,LIMIT_HALT,RECOVERY_EXHAUSTED):
+        if record.get('halted') in (INTERRUPTED,LIMIT_HALT,RECOVERY_EXHAUSTED)+UNMATCHED_RECOVERY_HALTS:
             record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified terminal published result, fresh locked review; prior history retained'})
     if directed and decision["mode"]=="rebuild":
         prompt=rebuild_prompt(main,prompt)

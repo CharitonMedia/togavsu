@@ -662,6 +662,14 @@ class ScopedIntakeTests(unittest.TestCase):
                 self.assertEqual(queued["halted"],intake.RECOVERY_EXHAUSTED)
                 self.assertEqual(queued["agent_disposition"]["run"],entry["id"])
                 self.assertTrue(intake.request_disposition(state,"t3",313,"rebuild",head,remote)["duplicate"])
+                # A prior installed controller may have persisted an unmatched
+                # recovery halt. Both fresh strategies remain exactly scoped.
+                record["worker_recovery_receipts"]=[]
+                for reason in intake.UNMATCHED_RECOVERY_HALTS:
+                    for mode in ("repair","rebuild"):
+                        record["halted"]=reason
+                        save()
+                        self.assertEqual(intake.request_disposition(state,"t3",313,mode,head,remote)["mode"],mode)
                 record["repair_problems"]={intake.finding_fingerprint(f):{"attempts":3}}
                 save()
                 with self.assertRaises(ValueError):intake.request_disposition(state,"t3",313,"rebuild",head,remote)
@@ -946,6 +954,38 @@ class ScopedIntakeTests(unittest.TestCase):
         self.assertEqual(record["superseded_agent_dispositions"],[decision])
         self.assertNotIn("agent_disposition",record)
         self.assertEqual(record["scoped_attempts"]["current"],["old-defect"])
+
+    def test_unmatched_automatic_tick_preserves_future_exact_repair(self):
+        for limit,legacy in ((True,False),(True,True),(False,False),(False,True)):
+            with self.subTest(limit=limit,legacy=legacy):
+                c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+                c.plan={"max_corrections_per_assignment":3}
+                agent=c.remote.load.return_value["id"]
+                entry=agent["runs"][0]
+                entry.update(github_run_id=123,limit_marked=limit)
+                if limit:snapshot["limit"]={"worker":"openrouter"}
+                record["scoped_attempts"]={"current":["old-defect"]}
+                if legacy:
+                    record["halted"]=intake.UNMATCHED_RECOVERY_HALTS[0 if limit else 1]
+                f={"kind":"acceptance","criterion":"A","file":"new.py","detail":"Distinct fresh locked defect"}
+                key=intake.finding_fingerprint(f)
+                report={"verdict":"fail","findings":[f]}
+                receipt={"run":"current","head":"a"*40,"job":123,"artifact":456,
+                         "cause":"credential-shaped content refused","discarded_uncommitted":True}
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"terminal_admitted",return_value=True),patch.object(intake,"verify_interruption",return_value=receipt):
+                    intake.process_reliability(c,spec,record,snapshot,"a"*40)
+                    c.followup.assert_not_called()
+                    c.halt.assert_not_called()
+                    self.assertIn("await fresh locked disposition",record["waiting"])
+                    decision={"mode":"repair","run":"current","job":123,"head":"a"*40,
+                        "published":"a"*40,"contract":spec["contract_digest"],"problems":[key]}
+                    record["agent_disposition"]=decision
+                    intake.process_reliability(c,spec,record,snapshot,"a"*40)
+                self.assertTrue(c.followup.call_args.kwargs["repair"])
+                self.assertEqual(record["pending_scoped_proof"]["agent_disposition"],decision)
+                self.assertNotIn("halted",record)
+                self.assertEqual(record["scoped_attempts"]["current"],["old-defect"])
 
     def test_t3_directed_credential_refusal_committed_partial(self):
         for mode in ("repair","rebuild"):
