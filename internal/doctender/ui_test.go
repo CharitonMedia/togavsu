@@ -55,8 +55,8 @@ func TestSummariesFollowFileAccess(t *testing.T) {
 			t.Fatalf("attorney summaries %v", s)
 		}
 	}
-	// Staff read every matter's summaries, but not an attorney-only file's.
-	if s := got(e.staff); len(s) != 2 || s[ao.ID] != "" || s[second.ID] == "" {
+	// Staff read every matter's summaries, including firm-only files.
+	if s := got(e.staff); len(s) != 3 || s[ao.ID] == "" || s[second.ID] == "" {
 		t.Fatalf("staff summaries %v", s)
 	}
 	client := domain.Principal{UserID: e.staff.UserID, Roles: []domain.Role{domain.RoleClient}, Source: domain.SourceUI}

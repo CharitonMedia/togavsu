@@ -174,10 +174,6 @@ func TestPGBulkFilePublishesAllOrNothing(t *testing.T) {
 		t.Fatalf("unfinished upload = %v", err)
 	}
 	unchanged("an unfinished upload", u3, u4)
-	// Staff cannot make an attorney-only file; the batch writes nothing.
-	if _, err := e.svc.PublishBatch(ctx, e.staff2, []BulkItem{{UploadID: u3}, {UploadID: u4, AttorneyOnly: true}}); err == nil {
-		t.Fatal("staff published an attorney-only file")
-	}
 
 	// Over HTTP: 201 with data, 422 batch_rejected, and an empty batch is rejected.
 	srv := e.server(func(*http.Request) (domain.Principal, error) { return e.staff2, nil })
@@ -198,7 +194,7 @@ func TestPGBulkFilePublishesAllOrNothing(t *testing.T) {
 	if code, out := post(map[string]any{"items": []any{map[string]any{"upload_id": u3}, map[string]any{"upload_id": u3}}}); code != http.StatusUnprocessableEntity || out["code"] != codeBatchRejected {
 		t.Fatalf("repeated id over HTTP = %d %v", code, out)
 	}
-	if code, out := post(map[string]any{"items": []any{map[string]any{"upload_id": u3}, map[string]any{"upload_id": u4}}}); code != http.StatusCreated || len(out["data"].([]any)) != 2 {
+	if code, out := post(map[string]any{"items": []any{map[string]any{"upload_id": u3}, map[string]any{"upload_id": u4, "attorney_only": true}}}); code != http.StatusCreated || len(out["data"].([]any)) != 2 || out["data"].([]any)[1].(map[string]any)["attorney_only"] != true {
 		t.Fatalf("bulk over HTTP = %d %v", code, out)
 	}
 }

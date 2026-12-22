@@ -71,51 +71,47 @@ func TestUISystemTabAuditScope(t *testing.T) {
 		}
 	}
 
-	// Admin alone sees the matter rows but cannot read the conflict reason.
+	// Admin alone sees the matter rows and firm-only conflict reason.
 	admin := auditPanel(t, e.admin)
-	if !strings.Contains(admin, "Quist Sealed Rename") || strings.Contains(admin, secret) || !strings.Contains(admin, practice.Redacted) {
+	if !strings.Contains(admin, "Quist Sealed Rename") || !strings.Contains(admin, secret) {
 		t.Fatalf("admin-only audit scope is wrong:\n%s", admin)
 	}
-	if api := e.admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body; strings.Contains(api, secret) || !strings.Contains(api, practice.Redacted) {
-		t.Fatalf("core audit-log does not redact the conflict reason for Admin alone: %s", api)
+	if api := e.admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body; !strings.Contains(api, secret) {
+		t.Fatalf("core audit-log omits the firm-only conflict reason for Admin alone: %s", api)
 	}
 
 	// A second admin sees the renamed matter's rows, through the page and through the
-	// core API alike, with the conflict reason redacted.
+	// core API alike, with the firm-only conflict reason.
 	out := auditPanel(t, second)
 	if !strings.Contains(out, "Quist Sealed Rename") {
 		t.Fatalf("second admin lost the renamed matter on the System tab:\n%s", out)
 	}
-	if api := second.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body; !strings.Contains(api, "Quist") || strings.Contains(api, secret) || !strings.Contains(api, practice.Redacted) {
-		t.Fatalf("core audit-log hides the matter from an admin or fails to redact the conflict reason: %s", api)
+	if api := second.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body; !strings.Contains(api, "Quist") || !strings.Contains(api, secret) {
+		t.Fatalf("core audit-log hides the matter or firm-only conflict reason from an admin: %s", api)
 	}
-	if strings.Contains(out, secret) || !strings.Contains(out, practice.Redacted) {
-		t.Fatalf("second admin must see the open matter's conflict row redacted:\n%s", out)
+	if !strings.Contains(out, secret) {
+		t.Fatalf("second admin must see the open matter's firm-only conflict row:\n%s", out)
 	}
 
-	// The System hook as a principal without attorney-only access (staff assigned to the
-	// open matter): the conflict reason is redacted, the renamed matter is shown.
+	// The System hook for staff: the firm-only conflict reason and renamed matter are shown.
 	ledger := audit.NewPostgres(e.app.Pool)
 	rows, err := auditRows(ctx, e.principal(e.staff), ledger, e.app, 500)
 	if err != nil {
 		t.Fatal(err)
 	}
-	redacted, quist := false, false
+	found, quist := false, false
 	for _, row := range rows {
 		if strings.Contains(row.Old+row.New, "Quist") {
 			quist = true
 		}
-		if strings.Contains(row.Old+row.New, "Zephyr") {
-			t.Fatalf("attorney-only reason unredacted for staff: %+v", row)
-		}
 		if row.Field == "conflict_reason" {
-			if !row.Redacted || row.New != practice.Redacted {
-				t.Fatalf("conflict reason row not redacted: %+v", row)
+			if row.Redacted || row.New != secret {
+				t.Fatalf("firm-only conflict reason unavailable to staff: %+v", row)
 			}
-			redacted = true
+			found = true
 		}
 	}
-	if !redacted {
+	if !found {
 		t.Fatalf("staff lost the open matter's conflict row entirely: %+v", rows)
 	}
 	if !quist {

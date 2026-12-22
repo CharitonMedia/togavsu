@@ -433,6 +433,8 @@ func (e *env) handler(t *testing.T) *Handler {
 			return e.staff, nil
 		case string(e.attorney2.UserID):
 			return e.attorney2, nil
+		case string(e.accountant.UserID):
+			return e.accountant, nil
 		}
 		return domain.Principal{}, domain.Unauthenticated("no session")
 	})

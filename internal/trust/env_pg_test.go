@@ -229,6 +229,7 @@ func newEnv(t *testing.T) *env {
 	e.other = user("Oren Otherattorney", "oren@example.test", domain.RoleAttorney)
 	e.staff = user("Sam Staff", "sam.staff@example.test", domain.RoleStaff)
 	e.accountant = user("Cal Accountant", "cal.accountant@example.test", domain.RoleAccountant)
+	e.module = domain.Principal{Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceService, ModuleID: "matter-clock"}
 	e.client = user("Cli Ent", "client@example.test", domain.RoleClient)
 	svc, err := New(Deps{DB: app, Audit: aud, Settings: reg, Practice: mem, Users: ids.Users(), Matters: memMatters{}, Events: e.events,
 		BalanceSink: func(_ context.Context, row domain.TrustBalance) error {

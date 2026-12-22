@@ -195,7 +195,7 @@ func TestRealFilesExpenseReceipts(t *testing.T) {
 	if err != nil || row.FileID != ok.ID {
 		t.Fatalf("readable receipt: %+v %v", row, err)
 	}
-	for name, id := range map[string]domain.ID{"general file": general.ID, "other matter": elsewhere.ID, "attorney-only for staff": secret.ID,
+	for name, id := range map[string]domain.ID{"general file": general.ID, "other matter": elsewhere.ID,
 		"trashed": trashed.ID, "missing": r.id()} {
 		_, err := r.svc.CreateExpense(r.ctx, r.staff, receiptInput(r.fx, m.ID, id))
 		if ae := (*domain.APIError)(nil); !errors.As(err, &ae) || ae.Field != "receipt_file_id" {
@@ -204,7 +204,10 @@ func TestRealFilesExpenseReceipts(t *testing.T) {
 		_, err = r.svc.UpdateExpense(r.ctx, r.staff, row.ID, ExpenseInput{ReceiptFileID: &id})
 		wantInvalidField(t, err, "receipt_file_id")
 	}
-	// The attorney may read the attorney-only receipt, so the files service lets it through.
+	// Staff and attorneys may read and link firm-only receipts.
+	if _, err := r.svc.UpdateExpense(r.ctx, r.staff, row.ID, ExpenseInput{ReceiptFileID: &secret.ID}); err != nil {
+		t.Fatalf("firm-only receipt for staff: %v", err)
+	}
 	if _, err := r.svc.UpdateExpense(r.ctx, r.attorney, row.ID, ExpenseInput{ReceiptFileID: &secret.ID}); err != nil {
 		t.Fatalf("attorney-only receipt for an attorney: %v", err)
 	}

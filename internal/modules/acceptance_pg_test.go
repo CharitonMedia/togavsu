@@ -214,7 +214,7 @@ WHERE c.contype = 'f' AND c.confdeltype = 'r' AND n.nspname = 'core' AND t.relna
 		t.Fatalf("attorney include: %s", r.body)
 	}
 	r = e.do("GET", "/api/v1/matters/"+string(e.other.ID)+"?include=matter-clock.targets", nil, e.as("staff")...)
-	if inc := included(t, r, "matter-clock.targets"); len(inc) != 1 || inc[0]["monthly_target_tenths"] != float64(80) || inc[0]["note"] != "[redacted]" {
+	if inc := included(t, r, "matter-clock.targets"); len(inc) != 1 || inc[0]["monthly_target_tenths"] != float64(80) || inc[0]["note"] != "other note" {
 		t.Fatalf("staff include on the other matter: %d %s", r.code, r.body)
 	}
 	got, err := e.svc.Include(e.ctx, e.staff, nil, "matter", []domain.ID{e.open.ID, e.other.ID}, []string{"matter-clock.targets"})
@@ -222,7 +222,7 @@ WHERE c.contype = 'f' AND c.confdeltype = 'r' AND n.nspname = 'core' AND t.relna
 		t.Fatalf("service include for staff: %v %v", got, err)
 	}
 	r = e.do("GET", "/api/v1/matters?include=matter-clock.targets", nil, e.as("staff")...)
-	if r.code != http.StatusOK || strings.Contains(r.body, "other note") || !strings.Contains(r.body, `"monthly_target_tenths":120`) || !strings.Contains(r.body, `"monthly_target_tenths":80`) {
+	if r.code != http.StatusOK || !strings.Contains(r.body, "other note") || !strings.Contains(r.body, `"monthly_target_tenths":120`) || !strings.Contains(r.body, `"monthly_target_tenths":80`) {
 		t.Fatalf("staff list include: %d %s", r.code, r.body)
 	}
 	if r := e.do("GET", "/api/v1/matters/"+string(e.open.ID)+"?include=matter-clock.nothing", nil, e.as("staff")...); r.code != http.StatusBadRequest {

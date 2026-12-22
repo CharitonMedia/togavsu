@@ -256,7 +256,6 @@ func TestPGEditorAccessFollowsTheFile(t *testing.T) {
 		file domain.ID
 		want string
 	}{
-		{e.staff, secret.ID, domain.CodeNotFound},
 		{e.client, open.ID, domain.CodeForbidden},
 		{e.accountant, open.ID, domain.CodeForbidden},
 		{e.staff, scan.ID, domain.CodeValidation},

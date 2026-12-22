@@ -984,6 +984,10 @@ func (s *Service) writeCalendar(ctx context.Context, p domain.Principal, row Pro
 	}
 	row.AttorneyOnly = s.rowRestricted(ctx, row)
 	safe := releaseText(row, row.AttorneyOnly || withhold, false, audCalendar)
+	if withhold {
+		safe.Location, safe.Time, safe.EndTime, safe.TimeFrom = "", "", "", ""
+		safe.Fingerprint = fingerprint(safe)
+	}
 	if row.AttorneyOnly || withhold {
 		// A reviewer may type a different title or place. The flag that confirms
 		// the extracted words does not copy them onto the calendar.

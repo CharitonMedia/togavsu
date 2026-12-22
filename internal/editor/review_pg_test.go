@@ -254,7 +254,6 @@ func TestPGLockHolderIsHiddenFromThoseWhoCannotEdit(t *testing.T) {
 		file domain.ID
 		want string
 	}{
-		{"staff", e.staff, secret.ID, domain.CodeNotFound},
 		{"client", e.client, open.ID, domain.CodeForbidden},
 		{"accountant", e.accountant, open.ID, domain.CodeForbidden},
 	}

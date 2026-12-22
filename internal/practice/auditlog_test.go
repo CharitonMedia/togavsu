@@ -89,8 +89,8 @@ func TestAuditLogScopeAndRedaction(t *testing.T) {
 	}
 
 	in := dump(svc.AuditLog(ctx, first, ledger))
-	if strings.Contains(in, secret) || !historyRedacted(svc.AuditLog(ctx, first, ledger), "reason") {
-		t.Fatal("admin without attorney received conflict reason", in)
+	if !strings.Contains(in, secret) || historyRedacted(svc.AuditLog(ctx, first, ledger), "reason") {
+		t.Fatal("admin without attorney lost firm-only conflict reason", in)
 	}
 
 	staffRows := svc.AuditLog(ctx, staff, ledger)
