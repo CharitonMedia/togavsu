@@ -155,47 +155,37 @@ func (p PasuTransport) client(ctx context.Context, c inference.Connection, expec
 }
 
 type pasuRoundTripper struct {
-	transport       *http.Transport
-	authorize       func(context.Context) (string, error)
-	intent          func(context.Context) error
-	provider        string
-	model           string
-	expectKey       bool
-	rootCAs         *x509.CertPool
-	status          int
-	key             string
-	started         bool
-	written         atomic.Bool
-	capture         bool
-	structuredReply bool
-	reply           pasuWireReply
+	transport *http.Transport
+	authorize func(context.Context) (string, error)
+	intent    func(context.Context) error
+	provider  string
+	model     string
+	expectKey bool
+	rootCAs   *x509.CertPool
+	status    int
+	key       string
+	started   bool
+	written   atomic.Bool
+	capture   bool
+	reply     pasuWireReply
 }
 
 type pasuWireReply struct {
 	Error json.RawMessage `json:"error"`
 	Model *string         `json:"model"`
-	Usage struct {
-		Prompt     *int `json:"prompt_tokens"`
-		Completion *int `json:"completion_tokens"`
-		Input      *int `json:"input_tokens"`
-		Output     *int `json:"output_tokens"`
-	} `json:"usage"`
-	valid bool
 }
 
-// PasuAttemptFacts reports only safe typed facts. Missing usage is not zero;
-// a reported model is distinct from the approved request's model.
+// PasuAttemptFacts reports only the safe typed delivery-state and model
+// attribution facts dispatch validation needs. A reported model is distinct
+// from the approved request's model.
 type PasuAttemptFacts struct {
-	Sent             bool   `json:"sent"`
-	WireState        string `json:"wire_state"`
-	ModelReported    bool   `json:"model_reported"`
-	ModelMatched     bool   `json:"model_matched"`
-	UsageReported    bool   `json:"usage_reported"`
-	PromptTokens     *int   `json:"prompt_tokens,omitempty"`
-	CompletionTokens *int   `json:"completion_tokens,omitempty"`
+	Sent          bool   `json:"sent"`
+	WireState     string `json:"wire_state"`
+	ModelReported bool   `json:"model_reported"`
+	ModelMatched  bool   `json:"model_matched"`
 }
 
-func (p *pasuRoundTripper) facts() (PasuAttemptFacts, bool) {
+func (p *pasuRoundTripper) facts() PasuAttemptFacts {
 	f := PasuAttemptFacts{Sent: p.written.Load(), WireState: "not_sent"}
 	if f.Sent {
 		f.WireState = "request_written"
@@ -204,20 +194,7 @@ func (p *pasuRoundTripper) facts() (PasuAttemptFacts, bool) {
 	}
 	f.ModelReported = p.reply.Model != nil
 	f.ModelMatched = f.ModelReported && *p.reply.Model == p.model
-	if !p.reply.valid {
-		return f, false
-	}
-	in, out := p.reply.Usage.Prompt, p.reply.Usage.Completion
-	if p.provider == ProviderAnthropic {
-		in, out = p.reply.Usage.Input, p.reply.Usage.Output
-	}
-	valid := func(n *int) bool { return n == nil || *n >= zero && *n <= domain.PasuInferenceMaxReportedTokens }
-	if !valid(in) || !valid(out) {
-		return f, false
-	}
-	f.PromptTokens, f.CompletionTokens = in, out
-	f.UsageReported = in != nil && out != nil
-	return f, true
+	return f
 }
 
 type pasuBoundedBody struct {
@@ -312,14 +289,12 @@ func (p *pasuRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 		if readErr != nil || len(raw) > domain.PasuInferenceReplyMaxBytes {
 			return nil, inference.ErrProvider
 		}
-		trimmed := bytes.TrimSpace(raw)
-		p.structuredReply = bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("["))
-		var attribution struct {
-			Model *string `json:"model"`
+		// Record only reply attribution for dispatch evidence; a reply that
+		// does not parse reports no model at all.
+		var reply pasuWireReply
+		if json.Unmarshal(raw, &reply) == nil {
+			p.reply = reply
 		}
-		modelErr := json.Unmarshal(raw, &attribution)
-		p.reply.valid = json.Unmarshal(raw, &p.reply) == nil && modelErr == nil
-		p.reply.Model = attribution.Model
 		resp.Body = io.NopCloser(bytes.NewReader(raw))
 	} else {
 		resp.Body = pasuBoundedBody{io.LimitReader(resp.Body, int64(domain.PasuInferenceReplyMaxBytes)+int64(one)), resp.Body}
@@ -347,7 +322,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		return Response{}, PasuAttemptFacts{WireState: "not_sent"}, err
 	}
 	wire := &pasuRoundTripper{transport: client.Transport.(*http.Transport), authorize: authorize, intent: intent, provider: provider, model: d.Model, expectKey: d.Connection.CredentialRef != "", rootCAs: p.RootCAs, capture: true}
-	defer func() { facts, _ = wire.facts() }()
+	defer func() { facts = wire.facts() }()
 	client.Transport = wire
 	r := &Router{HTTP: client}
 	route := Route{Provider: provider, Model: d.Model}
@@ -359,7 +334,7 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 	} else {
 		ans, err = r.chat(ctx, base, "", route, req)
 	}
-	facts, validUsage := wire.facts()
+	facts = wire.facts()
 	if err != nil {
 		if ctx.Err() != nil {
 			return Response{}, PasuAttemptFacts{}, ctx.Err()
@@ -372,23 +347,12 @@ func (p PasuTransport) Call(ctx context.Context, d inference.Dispatch, authorize
 		case wire.started && !wire.written.Load() && wire.status == zero:
 			// An ambiguous partial write is not automatically replayed.
 			return Response{}, PasuAttemptFacts{}, inference.ErrProvider
-		case facts.ModelReported && !facts.ModelMatched || wire.structuredReply && !validUsage:
-			return Response{}, facts, inference.ErrProvider
 		default:
 			return Response{}, facts, inference.ErrProvider
 		}
 	}
-	if !validUsage || facts.ModelReported && !facts.ModelMatched || pasuProviderError(wire.reply.Error) {
+	if facts.ModelReported && !facts.ModelMatched || pasuProviderError(wire.reply.Error) {
 		return Response{}, facts, inference.ErrProvider
-	}
-	// A missing counter remains absent in typed facts and usage history.
-	// The request response retains whichever provider counts were reported.
-	ans.PromptTokens, ans.CompletionTokens = zero, zero
-	if facts.PromptTokens != nil {
-		ans.PromptTokens = *facts.PromptTokens
-	}
-	if facts.CompletionTokens != nil {
-		ans.CompletionTokens = *facts.CompletionTokens
 	}
 	if strings.TrimSpace(ans.Text) == "" {
 		// A 2xx body with no answer can be a refusal or content filter.

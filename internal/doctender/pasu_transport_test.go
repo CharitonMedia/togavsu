@@ -102,9 +102,7 @@ func TestPasuTransportRawFailureIsNotPropagated(t *testing.T) {
 	}{
 		{"explicit rate limit", "synthetic-upstream-body-with-privileged-content", http.StatusTooManyRequests, inference.ErrProvider},
 		{"unknown upstream outcome", "synthetic-gateway-timeout", http.StatusGatewayTimeout, inference.ErrProvider},
-		{"mismatched model", `{"model":"other","usage":{"prompt_tokens":3,"completion_tokens":1}}`, http.StatusTooManyRequests, inference.ErrProvider},
-		{"invalid usage", `{"model":"synthetic","usage":{"prompt_tokens":-1}}`, http.StatusTooManyRequests, inference.ErrProvider},
-		{"malformed structured usage", `{"model":"synthetic","usage":{"prompt_tokens":"unknown"}}`, http.StatusTooManyRequests, inference.ErrProvider},
+		{"mismatched model", `{"model":"other"}`, http.StatusTooManyRequests, inference.ErrProvider},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -255,18 +253,15 @@ func TestPasuTransportAdmissionDeadlineIsTerminal(t *testing.T) {
 	}
 }
 
-func TestPasuProviderModelAndUsageValidation(t *testing.T) {
+func TestPasuProviderModelAndErrorValidation(t *testing.T) {
 	for _, tc := range []struct {
-		name, meta                        string
-		wantErr, known, reported, matched bool
+		name, meta                 string
+		wantErr, reported, matched bool
 	}{
-		{"approved response and known usage", `,"model":"selected","usage":{"prompt_tokens":3,"completion_tokens":2}`, false, true, true, true},
-		{"explicit different model", `,"model":"different","usage":{"prompt_tokens":3,"completion_tokens":2}`, true, true, true, false},
-		{"provider error envelope with answer text", `,"error":{"message":"synthetic failure"}`, true, false, false, false},
-		{"model omitted and usage unknown", "", false, false, false, false},
-		{"one counter omitted", `,"model":"selected","usage":{"prompt_tokens":3}`, false, false, true, true},
-		{"known zero is preserved", `,"model":"selected","usage":{"prompt_tokens":0,"completion_tokens":0}`, false, true, true, true},
-		{"negative compatibility usage", `,"model":"selected","usage":{"prompt_tokens":-1,"completion_tokens":3}`, true, false, true, true},
+		{"approved response and matched model", `,"model":"selected"`, false, true, true},
+		{"explicit different model", `,"model":"different"`, true, true, false},
+		{"provider error envelope with answer text", `,"error":{"message":"synthetic failure"}`, true, false, false},
+		{"model omitted", "", false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -276,12 +271,7 @@ func TestPasuProviderModelAndUsageValidation(t *testing.T) {
 			tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
 			ans, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "selected"},
 				func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
-			partial := tc.name == "one counter omitted"
-			if partial && (facts.PromptTokens == nil || *facts.PromptTokens != 3 || ans.PromptTokens != 3) {
-				t.Fatalf("known input count was lost: answer %v, facts %#v", ans, facts)
-			}
-			if (err != nil) != tc.wantErr || !facts.Sent || facts.UsageReported != tc.known || facts.ModelReported != tc.reported || facts.ModelMatched != tc.matched ||
-				(facts.PromptTokens != nil) != (tc.known || partial) || (facts.CompletionTokens != nil) != tc.known {
+			if (err != nil) != tc.wantErr || !facts.Sent || facts.ModelReported != tc.reported || facts.ModelMatched != tc.matched {
 				t.Fatalf("answer %v facts %#v err %v", ans, facts, err)
 			}
 			if !tc.wantErr && ans.Model != "selected" {
@@ -311,14 +301,14 @@ func TestPasuDiscoverySeparatesProviderTimeoutFromCallerCancellation(t *testing.
 func TestPasuTransportRefusesCredentialInCompletion(t *testing.T) {
 	const key = "synthetic-private-provider-credential"
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"model":"fixture","choices":[{"message":{"content":"echo ` + key + `"}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}`))
+		_, _ = w.Write([]byte(`{"model":"fixture","choices":[{"message":{"content":"echo ` + key + `"}}]}`))
 	}))
 	defer server.Close()
 	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
 	dispatch := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1", CredentialRef: "fixture"}, Model: "fixture"}
-	ans, facts, err := tr.Call(t.Context(), dispatch, func(context.Context) (string, error) { return key, nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
-	if !errors.Is(err, inference.ErrProvider) || ans.Text != "" || !facts.UsageReported {
-		t.Fatal("credential-bearing completion was not rejected with safe accounting")
+	ans, _, err := tr.Call(t.Context(), dispatch, func(context.Context) (string, error) { return key, nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
+	if !errors.Is(err, inference.ErrProvider) || ans.Text != "" {
+		t.Fatal("credential-bearing completion was not rejected")
 	}
 }
 

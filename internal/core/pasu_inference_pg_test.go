@@ -284,7 +284,7 @@ func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	var primaryCalls, secondaryCalls, catalogCalls atomic.Int32
 	var secondModelMissing atomic.Bool
-	var omitUsage, stallPrimary atomic.Bool
+	var stallPrimary atomic.Bool
 	var revoked atomic.Bool
 	stalled := make(chan struct{})
 	first := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, incoming *http.Request) {
@@ -309,11 +309,7 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 			return
 		}
 		secondaryCalls.Add(1)
-		if omitUsage.Load() {
-			_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"synthetic unmetered response\"}}]}"))
-			return
-		}
-		_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"synthetic second response\"}}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4}}"))
+		_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"synthetic second response\"}}]}"))
 	}))
 	defer second.Close()
 	f := newFin(t, pasuTestTrust(first, second))
@@ -383,11 +379,6 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	if err := f.app.Pool.QueryRow(observed).Scan(&after); err != nil || after != before+2 {
 		t.Fatalf("completed attempt was not recorded: %d to %d, %v", before, after, err)
 	}
-	omitUsage.Store(true)
-	if _, _, err := f.app.callPasuInference(context.Background(), actor, inference.Request{Primary: b, Class: inference.Protected}, prompt, grant); err != nil {
-		t.Fatalf("a response with unreported usage should still succeed: %v", err)
-	}
-	omitUsage.Store(false)
 
 	assertPicker := func(expect inference.ModelAvailability) {
 		t.Helper()
