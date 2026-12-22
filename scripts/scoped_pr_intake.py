@@ -244,7 +244,12 @@ def finding_span(finding):
     # Only explicit independent source locations establish separateness.
     # Do not infer semantics from reworded descriptions.
     file=finding.get("file") or ""
-    match=re.search(r"(?::|#L)([0-9]+)(?:-[Ll]?([0-9]+))?$",file)
+    path=b.review_problem([finding])["review_findings"][0]["file"]
+    if not path or not file.startswith(path):
+        return None
+    location=file[len(path):]
+    match=(re.fullmatch(r":([0-9]+)(?::[0-9]+)?(?:-([0-9]+)(?::[0-9]+)?)?",location)
+           or re.fullmatch(r"#L([0-9]+)(?:-L?([0-9]+))?",location))
     if not match:
         return None
     start=int(match.group(1))
@@ -335,7 +340,7 @@ def bounded_recovery(record, receipt):
     receipts = record.setdefault("worker_recovery_receipts", [])
     prior = next((x for x in receipts if x["run"] == receipt["run"]), None)
     if prior:
-        return (all(prior.get(k) == receipt.get(k) for k in ("head", "cause", "problems"))
+        return (all(prior.get(k) == receipt.get(k) for k in ("head", "cause", "problems", "dispatched_problems"))
                 and "rollover:" + receipt["run"] not in record.get("delivered", []))
     if sum(x["cause"] == receipt["cause"] for x in receipts) >= 3:
         return False
@@ -392,10 +397,12 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             raise DispatchRefused('Verified admitted worker limit required',halt=True)
         if (intent.get('repair') or intent.get('key')!='rollover:'+proof['run']
             or proof['run'] != agent['runs'][-1]['id']
-            or record.get('scoped_attempts', {}).get(proof['run']) != proof.get('problems')):
+            or record.get('scoped_attempts', {}).get(proof['run']) != proof.get('problems')
+            or not proof.get('dispatched_problems')
+            or not set(proof['dispatched_problems'])<=set(proof.get('problems',[]))):
             raise b.DispatchRefused('Interruption recovery does not match exact terminal run and assigned defects',halt=True)
         entries=record.get('worker_recovery_receipts',[])
-        if not any(x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause'] and x.get('problems')==proof.get('problems') for x in entries):
+        if not any(x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause'] and x.get('problems')==proof.get('problems') and x.get('dispatched_problems')==proof.get('dispatched_problems') for x in entries):
             raise b.DispatchRefused('Missing verified interruption receipt',halt=True)
         if sum(x['cause']==proof['cause'] for x in entries)>3:
             raise b.DispatchRefused('Three recoveries of same worker failure exhausted',halt=True)
@@ -495,11 +502,14 @@ def verify_interruption(self,record,agent,entry,head):
     found=[a for a in arts if a['name']=='lane-'+entry['id'] and not a['expired'] and a['size_in_bytes']<1000000]
     if len(found)!=1:return None
     with zipfile.ZipFile(io.BytesIO(self.remote.gh('actions/artifacts/'+str(found[0]['id'])+'/zip',binary=True))) as z:
+        # A failed lane's dirty worktree is not a published commit. The
+        # trusted packager creates a bundle only for a changed committed head.
+        # Require the exact unchanged result and absence of any commit bundle.
         result=[i for i in z.infolist() if i.filename=='lane-result.json' and i.file_size<1000000]
-        if len(result)!=1:return None
+        if len(result)!=1 or any(Path(i.filename).name=='lane.bundle' for i in z.infolist()):return None
         d=json.loads(z.read(result[0]))
     if not (d.get('agent_id')==record['agent_id'] and d.get('run_id')==entry['id'] and d.get('task')==agent['task'] and d.get('branch')==agent['branch'] and d.get('head')==d.get('base')==head
-        and d.get('claude_outcome')=='failure' and d.get('uncommitted') is False):
+        and d.get('claude_outcome')=='failure' and type(d.get('uncommitted')) is bool):
         return None
     jobs=self.remote.gh('actions/runs/'+str(jid)+'/jobs')['jobs'];jobs=[j for j in jobs if j['name']=='Lane agent' and j.get('run_id')==jid and j['conclusion']=='failure' and j.get('runner_name','').startswith('lawlab-togavsu-')]
     if len(jobs)!=1:return None
@@ -507,7 +517,7 @@ def verify_interruption(self,record,agent,entry,head):
     if len(log)>30000000:return None
     cause=terminal_worker_cause(log,jobs[0])
     if not cause:return None
-    return {'run':entry['id'],'job':jid,'artifact':found[0]['id'],'head':head,'cause':cause,'time':b.now()}
+    return {'run':entry['id'],'job':jid,'artifact':found[0]['id'],'head':head,'cause':cause,'discarded_uncommitted':d['uncommitted'],'time':b.now()}
 
 def refresh_scoped_target(self, spec, record, pr, head, main):
     key = [head, main]
@@ -633,19 +643,29 @@ def process_reliability(self,spec,record,snapshot,main):
             'disposition':'Obsolete lifetime-launch refusal; exact independent locked review and retained history govern'})
         self.save()
     evidence_only=bool(findings) and all(f.get('kind')=='acceptance' and f.get('file')=='review-context.json' and 'no source change is required' in f.get('detail','').lower() for f in findings)
-    completed_result=snapshot['status']=='FINISHED' or (limit_result and (evidence_only or report['verdict']=='pass'))
+    interruption_result=None
+    if snapshot['status']=='ERROR' and not limit_result and (evidence_only or report['verdict']=='pass'):
+        try:
+            interruption_result=verify_interruption(self,record,agent,entry,published)
+        except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
+            interruption_result=None
+        if interruption_result:
+            record.setdefault('verified_interrupted_results',{})[entry['id']]=interruption_result
+            self.save()
+    terminal_result=limit_result or bool(interruption_result)
+    completed_result=snapshot['status']=='FINISHED' or (terminal_result and (evidence_only or report['verdict']=='pass'))
     if behind and completed_result:
         return refresh_scoped_target(self,spec,record,pr,head,main)
     if completed_result and context.get('base')!=main:
         return refresh_review_context(self,record,pr,head,main,check)
-    if limit_result and completed_result and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
+    if terminal_result and completed_result and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),
-            'disposition':'Verified published result ended on provider limit; independent evidence disposition, no extra worker'})
+            'disposition':'Verified terminal published result; independent evidence disposition, no extra worker'})
         self.save()
     if completed_result and (evidence_only or (report['verdict']=='pass' and pr.get('draft'))):
         return reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,evidence_only)
-    if limit_result and report['verdict']=='pass':
-        return reconcile_limited_pass(self,spec,record,snapshot,pr,head,main,report,context,check,protection)
+    if terminal_result and report['verdict']=='pass':
+        return reconcile_terminal_pass(self,spec,record,snapshot,pr,head,main,report,context,check,protection)
     if report['verdict']=='pass' or evidence_only:
         return self._process_existing(spec,record,snapshot,main)
     # Current bound PR is open and the refusal happened after this exact
@@ -672,7 +692,9 @@ def process_reliability(self,spec,record,snapshot,main):
         current=[f for f in findings if finding_fingerprint(f) in problems]
         if not current:
             return self.halt(task,record,'No current finding matches the limited attempt')
-        receipt={'run':entry['id'],'head':head,'cause':'provider usage limit','problems':problems,'time':b.now()}
+        dispatched=sorted({finding_fingerprint(f) for f in current})
+        receipt={'run':entry['id'],'head':head,'cause':'provider usage limit','problems':problems,
+                 'dispatched_problems':dispatched,'time':b.now()}
         if not bounded_recovery(record,receipt):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
         proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr),checkpoint=checkpoint_identity(check))
@@ -699,12 +721,13 @@ def process_reliability(self,spec,record,snapshot,main):
             return self.halt(task,record,'No current finding matches the interrupted attempt')
         prompt=compact_prompt(findings,number)
         receipt['problems']=problems
+        receipt['dispatched_problems']=sorted({finding_fingerprint(f) for f in findings})
         if not bounded_recovery(record,receipt):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
         old=record.pop('halted',None)
         record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':receipt['run'],'disposition':'Verified failed worker produced no commit; same approved assignment, safe bounded recovery','cause':receipt['cause']})
         self.save()
-        proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)}
+        proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'dispatched_problems':receipt['dispatched_problems'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)}
         # Explicitly avoid replaying credential-shaped content. A new prompt,
         # not the old session/tool output, goes through the unchanged gateway.
         save_recovery_proof(self,record,proof)
@@ -747,33 +770,33 @@ def process_reliability(self,spec,record,snapshot,main):
     return False
 
 
-def reconcile_limited_pass(self,spec,record,snapshot,pr,head,main,report,context,check,protection):
+def reconcile_terminal_pass(self,spec,record,snapshot,pr,head,main,report,context,check,protection):
     """A published, independently accepted result can be merge-ready despite
-    the worker's terminal limit. Preserve its actual ERROR outcome and re-use
+    the worker's terminal interruption. Preserve its actual ERROR outcome and re-use
     the same normal protected merge path, never synthesize a CI or worker receipt."""
     checks=self.remote.checks(head)
     required=b.REQUIRED|set(spec.get("required_checks",[]))|set(protection["required_status_checks"]["contexts"])
     if (not required<=set(protection["required_status_checks"]["contexts"]) or not required<=checks.keys()
             or not same_checkpoint(checks.get("Codex checkpoint"),check)
             or not all(b.check_satisfied(x) for x in checks.values()) or check.get("conclusion")!="success"):
-        record["waiting"]="Await exact-head native checks for published provider-limit result"
+        record["waiting"]="Await exact-head native checks for published terminal result"
         self.save()
         return False
     fresh=self.remote.gh("pulls/"+str(pr["number"]))
     if not exact_pr(fresh,spec,self.base) or reviewed_pr_signature(fresh)!=reviewed_pr_signature(pr):
         return False
     b.validate_review(report,context,fresh,main,"unassigned")
-    record["verified_limited_result"]={"head":head,"run":snapshot["run_id"],"worker_status":snapshot["status"],
+    record["verified_terminal_result"]={"head":head,"run":snapshot["run_id"],"worker_status":snapshot["status"],
         "check":check["id"],"time":b.now(),"basis":"Published result independently accepted with all native CI verified"}
     self.save()
     # Explicit scoped completion disposition; the actual ERROR snapshot
     # remains unchanged. The base controller's ordinary review and merge gates
     # run again. The in-memory authority is not reused by later ticks.
-    self._verified_limited_completion=(record["agent_id"],snapshot["run_id"],head)
+    self._verified_terminal_completion=(record["agent_id"],snapshot["run_id"],head)
     try:
         return self._process_existing(spec,record,snapshot,main)
     finally:
-        self._verified_limited_completion=None
+        self._verified_terminal_completion=None
 
 
 def reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,evidence_only):
@@ -950,21 +973,21 @@ class ScopedController(Controller):
     def process(self, spec, record, snapshot, main):
         # A lost merge response is reconciled under the existing exact merge
         # intent, not by dispatching a worker or inventing a success snapshot.
-        receipt=record.get("verified_limited_result", {})
+        receipt=record.get("verified_terminal_result", {})
         merge=record.get("merge_intent", {})
         if (merge and not known_refused_merge(record) and receipt.get("head")==merge.get("head")
                 and receipt.get("run")==snapshot.get("run_id")
                 and receipt.get("worker_status")==snapshot.get("status")=="ERROR"):
-            self._verified_limited_completion=(record["agent_id"],snapshot["run_id"],receipt["head"])
+            self._verified_terminal_completion=(record["agent_id"],snapshot["run_id"],receipt["head"])
             try:
                 return self._process_existing(spec,record,snapshot,main)
             finally:
-                self._verified_limited_completion=None
+                self._verified_terminal_completion=None
         return process_reliability(self, spec, record, snapshot, main)
 
     def published_result_ready(self, record, snapshot):
-        receipt=record.get("verified_limited_result", {})
-        authority=getattr(self,"_verified_limited_completion",None)
+        receipt=record.get("verified_terminal_result", {})
+        authority=getattr(self,"_verified_terminal_completion",None)
         return (super().published_result_ready(record,snapshot)
                 or (snapshot["status"]=="ERROR" and receipt.get("worker_status")=="ERROR"
                     and receipt.get("run")==snapshot.get("run_id")
@@ -1001,7 +1024,7 @@ class ScopedController(Controller):
     def acknowledge(self, record, run_id):
         proof = record.get("pending_scoped_proof")
         if proof:
-            record.setdefault("scoped_attempts", {})[run_id] = proof["problems"]
+            record.setdefault("scoped_attempts", {})[run_id] = proof.get("dispatched_problems",proof["problems"])
             record.pop("pending_scoped_proof")
         super().acknowledge(record, run_id)
 

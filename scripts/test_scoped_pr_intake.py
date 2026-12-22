@@ -186,7 +186,7 @@ class ScopedIntakeTests(unittest.TestCase):
             remote.bound.return_value={"number":318,"head":{"sha":head},"base":{"ref":"main"},"mergeable":True}
             agent={"task":"pr-318","worker":"openrouter","prior_corrections":0,
                 "expected_head":head,"runs":[{"id":"run-last","published":{"head":head}}]}
-            receipt={"run":"run-last","head":head,"cause":"OpenCode compaction output limit","problems":["only-this-defect"]}
+            receipt={"run":"run-last","head":head,"cause":"OpenCode compaction output limit","problems":["only-this-defect"],"dispatched_problems":["only-this-defect"]}
             record={"agent_id":"id","intent":{"key":"rollover:run-last","previous_run":"run-last",
                 "repair":False},"worker_recovery_receipts":[receipt]}
             proof=dict(receipt,task="pr-318",mode="interruption",review_signature=intake.reviewed_pr_signature(remote.bound.return_value),checkpoint=intake.checkpoint_identity(CHECK))
@@ -416,6 +416,70 @@ class ScopedIntakeTests(unittest.TestCase):
         self.assertIn("Await exact-head",record["waiting"])
         c.remote.gh.assert_not_called()
         c.remote.graphql.assert_not_called()
+
+    def test_terminal_dirty_worktree_without_published_commit_is_recoverable(self):
+        import io, zipfile
+        head="a"*40
+        entry={"id":"run-current","base":head,"published":{"head":head},"github_run_id":123}
+        agent={"task":"pr-363","branch":"pasu/06-chat"}
+        record={"agent_id":"id"}
+        result=dict(agent,agent_id="id",run_id="run-current",head=head,base=head,
+                    claude_outcome="failure",uncommitted=True)
+        run={"id":123,"path":".github/workflows/lane-agent.yml","event":"workflow_dispatch",
+             "head_branch":"main","run_attempt":1,"display_title":"Lane run-current","status":"completed","conclusion":"failure"}
+        job={"id":456,"run_id":123,"name":"Lane agent","runner_name":"lawlab-togavsu-4","conclusion":"failure",
+             "steps":[{"name":"Run assignment","started_at":"2026-12-22T01:00:00Z","completed_at":"2026-12-22T01:00:10Z"}]}
+        log=b"2026-12-22T01:00:05Z Error: Compaction summary reached the output token limit\n2026-12-22T01:00:06Z ##[error]Process completed with exit code 1.\n"
+        def artifact(bundle):
+            out=io.BytesIO()
+            with zipfile.ZipFile(out,"w") as z:
+                z.writestr("lane-result.json",json.dumps(result))
+                if bundle:z.writestr("lane.bundle","unexpected")
+            return out.getvalue()
+        remote=Mock()
+        replies={"actions/runs/123":run,"actions/runs/123/artifacts":{"artifacts":[{"name":"lane-run-current","id":789,"expired":False,"size_in_bytes":100}]},
+            "actions/artifacts/789/zip":artifact(False),"actions/runs/123/jobs":{"jobs":[job]},"actions/jobs/456/logs":log}
+        remote.gh.side_effect=lambda path,**kwargs: replies[path]
+        c=Mock(remote=remote)
+        with patch.object(intake.sqlite3,"connect") as connect:
+            connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value=("123",)
+            receipt=intake.verify_interruption(c,record,agent,entry,head)
+            self.assertTrue(receipt["discarded_uncommitted"])
+            replies["actions/artifacts/789/zip"]=artifact(True)
+            self.assertIsNone(intake.verify_interruption(c,record,agent,entry,head))
+
+    def test_full_line_column_span_does_not_misidentify_overlap(self):
+        original={"kind":"acceptance","criterion":"A","file":"internal/api.go:21:5-23:8","detail":"Missing validation"}
+        duplicate=dict(original,file="internal/api.go:22",detail="Validation absent")
+        other=dict(original,file="internal/api.go:50:3-51:8",detail="Different finding")
+        self.assertEqual(intake.finding_span(original),(21,23))
+        self.assertEqual(intake.finding_span(other),(50,51))
+        record={"repair_problems":{intake.finding_fingerprint(original):{"attempts":3}}}
+        result=intake.identified_findings(record,[original,duplicate,other])
+        self.assertEqual(result,[original,other])
+
+    def test_acknowledged_recovery_binds_only_actual_dispatched_subset(self):
+        c=object.__new__(intake.ScopedController)
+        record={"pending_scoped_proof":{"mode":"interruption","problems":["A","B"],"dispatched_problems":["A"]}}
+        with patch.object(bc.Controller,"acknowledge") as ack:
+            c.acknowledge(record,"new-run")
+        self.assertEqual(record["scoped_attempts"]["new-run"],["A"])
+        ack.assert_called_once()
+
+    def test_verified_no_commit_interruption_can_reconcile_evidence_without_worker(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        record["halted"]=intake.INTERRUPTED
+        c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+        c.remote.changed_files.return_value=[]
+        f={"kind":"acceptance","criterion":"A","file":"review-context.json","detail":"No source change is required"}
+        report={"verdict":"fail","findings":[f]}
+        receipt={"run":"current","head":"a"*40,"cause":"OpenCode compaction output limit"}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=receipt),patch.object(intake,"reconcile_evidence",return_value=False) as reconcile:
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        reconcile.assert_called_once()
+        c.followup.assert_not_called()
+        self.assertEqual(snapshot["status"],"ERROR")
+        self.assertNotIn("halted",record)
 
     def test_scoped_render1_runner_requires_exact_id_without_global_expansion(self):
         job={"runner_name":"render-1-codex-6","runner_id":46}
