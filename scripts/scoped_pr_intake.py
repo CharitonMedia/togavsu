@@ -415,11 +415,11 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
         raise b.DispatchRefused('Exact scoped repair authority does not match persisted intent',halt=True)
     if not agent['runs'][-1].get('published'):
         raise b.DispatchRefused('Earlier scoped run unresolved',halt=True)
+    decision=proof.get("agent_disposition")
+    if decision and (record.get("agent_disposition")!=decision or not valid_disposition(record,agent["runs"][-1],head)
+                     or not set(proof.get("dispatched_problems",proof["problems"]))<=set(decision["problems"])):
+        raise DispatchRefused("Agent direction does not match exact persisted current defect authority",halt=True)
     if proof['mode']=='review':
-        decision=proof.get("agent_disposition")
-        if decision and (record.get("agent_disposition")!=decision or not valid_disposition(record,agent["runs"][-1],head)
-                         or not set(proof["problems"])<=set(decision["problems"])):
-            raise DispatchRefused("Agent direction does not match exact persisted current defect authority",halt=True)
         if decision and decision["mode"]=="repair" and ordinary_repair_exhausted(self,record,agent,agent["runs"][-1]):
             raise DispatchRefused(RECOVERY_EXHAUSTED,halt=True)
         if proof.get('reviewed_base')!=pr['base'].get('sha'):
@@ -430,6 +430,8 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             or any(windows.get(k,{}).get('attempts',3)>=3 for k in proof['problems'])):
             raise b.DispatchRefused('Three-attempt per-defect guard refused correction',halt=True)
     elif proof['mode'] in ('limit','interruption'):
+        if decision and decision["mode"]!="repair":
+            raise DispatchRefused("Only an ordinary repair direction may use bounded recovery",halt=True)
         if proof['mode']=='limit' and not agent['runs'][-1].get('limit_marked'):
             raise DispatchRefused('Verified admitted worker limit required',halt=True)
         if (intent.get('repair') or intent.get('key')!='rollover:'+proof['run']
@@ -440,13 +442,13 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             raise b.DispatchRefused('Interruption recovery does not match exact terminal run and assigned defects',halt=True)
         rebuild=record.get("scoped_rebuild_targets",{}).get(proof["run"])
         integrated=proof.get("integrated_from")
-        if number in PARALLEL_PASU or rebuild:
+        if number in PARALLEL_PASU or rebuild or decision:
             if (proof.get("reviewed_base")!=pr["base"]["sha"] or
                     self.gh("compare/"+pr["base"]["sha"]+"..."+head).get("behind_by")!=0):
                 raise DispatchRefused("Recovery requires current integrated target and review",halt=False)
         if integrated:
             prior=agent["runs"][-1]
-            if ((number not in PARALLEL_PASU and not rebuild) or integrated!=prior.get("base") or
+            if ((number not in PARALLEL_PASU and not rebuild and not decision) or integrated!=prior.get("base") or
                     integrated!=prior.get("published",{}).get("head") or
                     not verify_integrated_result(self,record,integrated,head)):
                 raise DispatchRefused("Recovery integration chain not verified",halt=True)
@@ -730,7 +732,8 @@ def ordinary_repair_exhausted(remote,record,agent,entry):
     if not published or published!=entry.get("base"):
         return False  # A genuinely committed partial is a counted correction.
     receipts=record.get("worker_recovery_receipts",[])
-    exhausted={x["cause"] for x in receipts if sum(y["cause"]==x["cause"] for y in receipts)>=3}
+    prior=[x for x in receipts if x["run"]!=entry["id"] or "rollover:"+entry["id"] in record.get("delivered",[])]
+    exhausted={x["cause"] for x in prior if sum(y["cause"]==x["cause"] for y in prior)>=3}
     if not exhausted:
         return False
     if entry.get("limit_marked"):
@@ -839,7 +842,8 @@ def process_reliability(self,spec,record,snapshot,main):
     b.validate_snapshot(snapshot)
     if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
     registry=self.remote.load();agent=registry[record['agent_id']];entry=agent['runs'][-1]
-    requires_current_target=bool(number in PARALLEL_PASU or record.get("scoped_rebuild_targets",{}).get(entry["id"]))
+    requires_current_target=bool(number in PARALLEL_PASU or record.get("scoped_rebuild_targets",{}).get(entry["id"])
+                                 or record.get("agent_disposition",{}).get("mode")=="repair")
     if b.unobserved_run(record,snapshot) or snapshot.get('run_id')!=entry['id']:
         record['waiting']='Await verified latest dispatch; no replay'
         self.save()
@@ -969,6 +973,12 @@ def process_reliability(self,spec,record,snapshot,main):
                     directed=bool(verify_interruption(self,record,agent,entry,published))
                 except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
                     directed=False
+    # A verified no-commit ordinary repair is the same interrupted attempt,
+    # not a new counted correction. Use the existing recovery receipt/bound.
+    directed_recovery=bool(directed and decision["mode"]=="repair" and
+        snapshot["status"]=="ERROR" and published==entry.get("base"))
+    if directed_recovery:
+        directed=False
     terminal_result=limit_result or bool(interruption_result) or bool(partial_result)
     current_target_terminal=(requires_current_target and snapshot["status"]=="ERROR" and
                        published==entry.get("base") and (limit_result or interruption_result))
@@ -1025,7 +1035,8 @@ def process_reliability(self,spec,record,snapshot,main):
         problems=bound_attempt(record,agent,entry,findings)
         if problems is None:
             return self.halt(task,record,'Worker limit attempt identity unavailable')
-        current=[f for f in findings if finding_fingerprint(f) in problems]
+        current=[f for f in findings if finding_fingerprint(f) in problems
+                 and (not directed_recovery or finding_fingerprint(f) in decision["problems"])]
         if not current:
             return self.halt(task,record,'No current finding matches the limited attempt')
         dispatched=sorted({finding_fingerprint(f) for f in current})
@@ -1035,6 +1046,8 @@ def process_reliability(self,spec,record,snapshot,main):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
         prompt,rebuild_target=recovery_prompt(record,entry,number,compact_prompt(current,number),main if integrated_rollover else None)
         proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr),checkpoint=checkpoint_identity(check))
+        if directed_recovery:
+            proof["agent_disposition"]=decision
         if requires_current_target:
             proof["reviewed_base"]=context["base"]
         if integrated_rollover:
@@ -1064,7 +1077,8 @@ def process_reliability(self,spec,record,snapshot,main):
         problems=bound_attempt(record,agent,entry,findings)
         if problems is None:
             return self.halt(task,record,'Interrupted attempt identity not verified')
-        findings=[f for f in findings if finding_fingerprint(f) in problems]
+        findings=[f for f in findings if finding_fingerprint(f) in problems
+                  and (not directed_recovery or finding_fingerprint(f) in decision["problems"])]
         if not findings:
             return self.halt(task,record,'No current finding matches the interrupted attempt')
         prompt=compact_prompt(findings,number)
@@ -1076,6 +1090,8 @@ def process_reliability(self,spec,record,snapshot,main):
         record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':receipt['run'],'disposition':'Verified failed worker produced no commit; same approved assignment, safe bounded recovery','cause':receipt['cause']})
         self.save()
         proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'dispatched_problems':receipt['dispatched_problems'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)}
+        if directed_recovery:
+            proof["agent_disposition"]=decision
         prompt,rebuild_target=recovery_prompt(record,entry,number,prompt,main if integrated_rollover else None)
         if requires_current_target:
             proof["reviewed_base"]=context["base"]
@@ -1094,6 +1110,10 @@ def process_reliability(self,spec,record,snapshot,main):
         return refresh_scoped_target(self,spec,record,pr,head,main)
     if context.get('base')!=main:
         return refresh_review_context(self,record,pr,head,main,check)
+    if directed_recovery:
+        record["waiting"]="Ordinary no-commit direction requires matching authenticated recovery findings"
+        self.save()
+        return False
     if directed:
         if decision["mode"]=="rebuild" and {finding_fingerprint(f) for f in report["findings"]}!=set(decision["problems"]):
             record["waiting"]="Rebuild disposition superseded by fresh locked findings; request on current head"

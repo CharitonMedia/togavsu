@@ -788,6 +788,36 @@ class ScopedIntakeTests(unittest.TestCase):
                 c.halt.assert_called_once_with(spec["id"],record,intake.RECOVERY_EXHAUSTED)
                 self.assertNotIn("agent_disposition",record)
 
+    def test_directed_no_commit_repair_records_same_cause_recovery(self):
+        for limit in (True,False):
+            with self.subTest(limit=limit):
+                c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+                entry=c.remote.load.return_value["id"]["runs"][0]
+                entry.update(github_run_id=123,limit_marked=limit)
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+                cause="provider usage limit" if limit else "credential-shaped content refused"
+                record["worker_recovery_receipts"]=[{"run":"prior-"+str(i),"cause":cause} for i in range(2)]
+                if limit:snapshot["limit"]={"worker":"openrouter"}
+                f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
+                keys=[intake.finding_fingerprint(f)]
+                decision={"mode":"repair","run":"current","job":123,"head":"a"*40,
+                    "published":"a"*40,"contract":spec["contract_digest"],"problems":keys}
+                record["agent_disposition"]=decision
+                report={"verdict":"fail","findings":[f]}
+                receipt={"run":"current","head":"a"*40,"cause":cause}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"terminal_admitted",return_value=True),patch.object(intake,"verify_interruption",return_value=receipt):
+                    intake.process_reliability(c,spec,record,snapshot,"a"*40)
+                self.assertFalse(c.followup.call_args.kwargs["repair"])
+                self.assertEqual(len(record["worker_recovery_receipts"]),3)
+                self.assertEqual(record["worker_recovery_receipts"][-1]["cause"],cause)
+                self.assertEqual(record["pending_scoped_proof"]["agent_disposition"],decision)
+                self.assertTrue(intake.bounded_recovery(record,record["worker_recovery_receipts"][-1]))
+                controller=object.__new__(intake.ScopedController)
+                with patch.object(bc.Controller,"acknowledge"):
+                    controller.acknowledge(record,"new-run")
+                self.assertNotIn("agent_disposition",record)
+                self.assertFalse(intake.bounded_recovery(record,dict(record["worker_recovery_receipts"][-1],run="new-run")))
+
     def test_acknowledged_rebuild_keeps_original_target(self):
         c=object.__new__(intake.ScopedController)
         decision={"mode":"rebuild","problems":["A"]}
