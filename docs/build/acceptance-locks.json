@@ -126,6 +126,85 @@
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "Owner instruction 2026-12-21: Approved. Get that PR merged with those four acceptance criteria locked. Keep the $39/day hard cap and everything else on hold."
+    },
+    "pr:362": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Desktop admin configuration and shared server catalog/validation only; chat/bot picker UI is later. No new native provider integration not already supported, workstation runtime, generic policy editor, live provider tests, or legacy inference routing change.",
+      "criteria": {
+        "P05-01": "Server-owned provider connection configuration; desktop admin exposes only required fields, write-only credentials, and supported host authentication. Staff require no workstation provider sign-in. Unsupported integrations cannot be selected; no paid fallback.",
+        "P05-02": "Approved model catalog is keyed by connection revision/model ID, separates availability from authorization and saved selection, refreshes on picker open only, coalesces duplicate refreshes, discards stale results, preserves the last working catalog on failure, and blocks a confirmed missing saved model without losing the prompt or substituting a route.",
+        "P05-03": "Admin-only model contract records and approval edits retain nonsecret before/after fields in the existing append-only event log. Discovery cannot change approvals/contracts; incomplete edits are refused. Authorization and credential reads precede provider I/O; caller-owned transactions cannot start a turn and final dispatch rechecks authorization/availability."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner delegated batch authorization on December 21, 2026: boundaries previously set; agents are authorized to work within the existing handoff contracts, without separate approval interruptions. No expansion, no other PRs, no migration work or deployment."
+    },
+    "pr:363": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Chat, approved model/effort picker, authorized conversation and filing. Reusable picker for #364. No bot runtime, implicit sharing, private memory retrieval, or new provider integrations.",
+      "criteria": {
+        "P06-01": "Approved native chat preserves history and draft, supports streaming/cancel/retry where available, resolves only authorized references/attachments, and records actual route and privacy marker. Unavailable or revoked choice blocks send without losing draft or falling back. Chat remains usable when bots/board are off; disabling chat preserves records.",
+        "P06-02": "Personal drafts, explicit shared conversations, admin oversight and authorized matter-folder/office filing use existing scope and file-store rules; one idempotent versioned transcript save, denied/revoked sharing, no cross-scope/private-memory access, API/MCP parity and optional board task linking when enabled. Layout changes do not alter permissions.",
+        "P06-03": "Compact Model \u00b7 Effort picker refreshes #362 approved metadata on open, provides provider rail/search, supported effort only (Auto only if advertised), and explicit exact connection/revision/model selection. Browsing does not change selection; effort may change independently; historical sends retain actual selection. No polling, send-time health check, key exposure or silent fallback.",
+        "P06-04": "Picker is reusable for #364, accessible by keyboard with visible focus, Escape/focus restoration, labeled loading/empty/unavailable states and responsive desktop/phone layout."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner delegated batch authorization on December 21, 2026: boundaries previously set; agents are authorized to work within the existing handoff contracts, without separate approval interruptions. No expansion, no other PRs, no migration work or deployment."
+    },
+    "pr:364": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Native bot identities, persistent queue, scoped grants, resource limits, logical ICM checkpoints and shared picker. No per-bot VM/process/model, arbitrary filesystem/shell access, full automatic plan generator or unapproved actions.",
+      "criteria": {
+        "P07-01": "Each user has a default personal assistant and can create/configure/archive additional identities within admin-approved grants and resource limits. Only admins publish firm/shared workers; users invoke approved profiles. Archive preserves history; no model can grant permissions.",
+        "P07-02": "Persistent queue/run status, actor attribution, cancellation/revocation, idempotency and approval gates enforce configurable resource budgets; default 1\u20132 active jobs queue excess work. Ten or more logical identities are measurable without idle per-bot model/process; admission warns on memory pressure.",
+        "P07-03": "Firm/user/matter/run ICM namespaces use access-checked native storage, AGENTS.md catalogs, CONTEXT.md contracts, versioned references and DB-authoritative checkpoints. Cold restart or approved model switch resumes without duplicate effects; deny traversal, symlink escapes, cross-scope access, instruction/tool elevation and revoked/disabled routes.",
+        "P07-04": "Reuse #363's exact model/effort picker semantics in bot header. A change binds only the next accepted turn; admission captures exact selection. Queued/running work and admin profiles/grants/budgets are unchanged after selection changes/restart. Block unavailable saved choices before queue/inference, preserve input, never fall back."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner delegated batch authorization on December 21, 2026: boundaries previously set; agents are authorized to work within the existing handoff contracts, without separate approval interruptions. No expansion, no other PRs, no migration work or deployment."
+    },
+    "pr:365": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Bounded objective-to-plan and first specialist workers (document summary, scheduling proposal, draft only if already safe); optional Workflows calls. No full workflow designer, autonomous filing/client messaging/financial changes, or automatic ICM architecture generation.",
+      "criteria": {
+        "P08-01": "An authorized synthetic office task becomes a reviewable validated scoped plan with stage input references, actions, outputs, checks, dependencies and grants. Staff can edit/accept once, then see linked Kanban/run progress and results.",
+        "P08-02": "A fresh authorized worker can orient from checkpoint/contracts, perform an allowed stage, pause at a failed check and resume with another approved model. Stage review/edit is required where configured; use versioned artifacts without overwriting originals.",
+        "P08-03": "Deny out-of-scope tools/actions, permission escalation, duplicate task/effects and unapproved external actions. Preserve actor attribution, audit and blocked/failed states."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner delegated batch authorization on December 21, 2026: boundaries previously set; agents are authorized to work within the existing handoff contracts, without separate approval interruptions. No expansion, no other PRs, no migration work or deployment."
+    },
+    "pr:366": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Integrated verification on the exact Pasu build. No new product feature, main promotion, release or deployment. Deferred optional AI/voice/RAG/adapters and automatic plan generation are not merge blockers.",
+      "criteria": {
+        "P09-01": "Exact integrated revision supports independent switch combinations, near-top navigation, two-user layout independence, shared canonical board/inbox state, permitted chat/filing, and preservation of records through enable/disable.",
+        "P09-02": "On representative modest host, default 1\u20132 active jobs admit/queue work for ten or more logical identities, with creation warning, correct grants/archive/history and safe resource limits. Integrated checkpoint/restart/model-switch, failed stage review, cross-scope/traversal/injection denials and no duplicate authoritative effects pass.",
+        "P09-03": "Exact revision passes required integration certification: fresh synthetic install/current-core upgrade, access/provider guard regressions, backup/restore and UI QC; immutable file/audit records preserved. Report commands, actual results, applicable prior evidence, rollback and honestly deferred/blocked features. Patrick's separate user/release acceptance remains pending."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner delegated batch authorization on December 21, 2026: boundaries previously set; agents are authorized to work within the existing handoff contracts, without separate approval interruptions. No expansion, no other PRs, no migration work or deployment."
+    },
+    "pr:318": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Add the PDF module to the core release manifest and affected release metadata/verification only; no PDF module implementation, private repository changes, marketplace upload, release publishing or tag. This is the smaller, cleaner first T3 assignment if Patrick approves it.",
+      "criteria": {
+        "PDF-01": "Release module list includes `pdf` / `CharitonMedia/togavsu-pdf` once; affected release helpers, module/image counts, manifest generation, verification tests and docs consistently reflect 16 modules and 19 images (derive counts from the list where supported). No unrelated release changes.",
+        "PDF-02": "Existing local release dry-run verifies the 16-module manifest; affected release checks are green on the exact head. Remove the temporary assignment brief before merge as specified in the existing PR.",
+        "PDF-03": "The existing PDF repo's private visibility is accounted for: identify whether release fetch can access the artifact; if access/publication requires Patrick's decision, state that dependency honestly. Do not expose private source, change repo visibility, add broad credentials, publish, tag, upload or deploy. Discovery's dependent release remains a separate decision."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner delegated batch authorization on December 21, 2026: boundaries previously set; agents are authorized to work within the existing handoff contracts, without separate approval interruptions. No expansion, no other PRs, no migration work or deployment."
+    },
+    "pr:313": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Existing PR's role parity and identifier handling only, including directly affected access paths. This is sensitive and broader than #318; do not overhaul unrelated roles, add matter walls, change authentication architecture or broaden to module-service access. Main's current role and matter-wall decisions govern; the old PR description's references to matter walls are historical, not authorization to restore them.",
+      "criteria": {
+        "STAFF-01": "Staff and attorney firm-person capabilities are equivalent across existing UI/API actions and staff API keys (billing, trust/payment, practice/conflicts/merges, Doc Tender, files, court profiles), with settings/users/roles/access remaining admin-only and existing explicitly admin-only reconciliation reopening unchanged. Client, accountant and module-service restrictions remain enforced; no new matter walls.",
+        "STAFF-02": "Attorney, staff and admin contact pages display SSN/EIN masked to last four; explicit Show reveals full value and logs each view. Staff may set/replace identifiers. Lists/write responses stay masked; an authorized single-contact read returns full value and logs its view for assembly/agents. Unauthorized roles cannot obtain values. Preserve existing history/purge behavior, and no real identifiers are included in tests or model inputs.",
+        "STAFF-03": "Firm-only material is visible to authorized firm persons and withheld from clients, accountants and module-service identities; use consistent Firm only wording. Staff access to conflict reasons/history, Doc Tender summaries and file history is consistent. Active assigned staff receive the described payment notices; reconciliation signer default includes staff; firm-only court settings retain time/place without exposing notice text. Existing protected admin boundaries remain intact."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner delegated batch authorization on December 21, 2026: boundaries previously set; agents are authorized to work within the existing handoff contracts, without separate approval interruptions. No expansion, no other PRs, no migration work or deployment."
     }
   },
   "task_contracts": {
