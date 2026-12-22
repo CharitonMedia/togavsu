@@ -561,15 +561,26 @@
   async function loadShareUsers() {
     if (usersCache || !isOwner) return;
     try {
-      var res = await fetch("/api/v1/users", {credentials: "same-origin", headers: {Accept: "application/json"}});
-      var out = await res.json();
-      if (!res.ok) throw new Error((out && out.message) || "Colleagues could not be loaded.");
+      // Colleagues come from the staff directory (CORE-19), which every firm
+      // role may read. /api/v1/users is administrator-only and refuses the
+      // ordinary owner, so it cannot feed this selector.
       var cache = {};
-      (out.data || []).forEach(function (u) {
-        if (!u.active) return;
-        if (!u.roles.some(function (r) { return staffRoles.indexOf(r) !== -1; })) return;
-        cache[u.id] = u;
-      });
+      var cursor = "";
+      var pages = 0;
+      for (;;) {
+        var q = "?active=true" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "");
+        var res = await fetch("/api/v1/user-directory" + q, {credentials: "same-origin", headers: {Accept: "application/json"}});
+        var out = await res.json().catch(function () { return null; });
+        if (!res.ok) throw new Error((out && (out.message || (out.error && out.error.message))) || "Colleagues could not be loaded.");
+        ((out && out.data) || []).forEach(function (u) {
+          if (!u.active) return;
+          if (!(u.roles || []).some(function (r) { return staffRoles.indexOf(r) !== -1; })) return;
+          cache[u.id] = u;
+        });
+        cursor = (out && out.page && out.page.next_cursor) || "";
+        pages += 1;
+        if (!cursor || pages > 100) break;
+      }
       usersCache = cache;
       shareUserEl.replaceChildren();
       var placeholder = document.createElement("option");
