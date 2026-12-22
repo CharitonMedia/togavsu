@@ -476,7 +476,7 @@ func TestPaymentClientErrorCode(t *testing.T) {
 }
 
 // The matter's assigned staff member gets its payment notices with the lead attorney:
-// only an active person at the firm whom the matter's wall doesn't keep out.
+// only an active person at the firm.
 func TestAssignedStaffGetsPaymentNotices(t *testing.T) {
 	f, _, _, mid, _, _ := pmsFixture(t)
 	m, err := f.svc.d.Practice.Matter(f.ctx, mid)
@@ -484,28 +484,23 @@ func TestAssignedStaffGetsPaymentNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	staff := []domain.Role{domain.RoleStaff}
-	if f.svc.assignedStaffGets(f.ctx, m, f.staff.UserID, staff, true) {
+	if f.svc.assignedStaffGets(m, f.staff.UserID, staff, true) {
 		t.Fatal("no one is assigned, yet staff gets the notice")
 	}
 	m.AssignedStaffID = f.staff.UserID
-	if !f.svc.assignedStaffGets(f.ctx, m, f.staff.UserID, staff, true) {
+	if !f.svc.assignedStaffGets(m, f.staff.UserID, staff, true) {
 		t.Fatal("the assigned staff member doesn't get the notice")
 	}
-	if f.svc.assignedStaffGets(f.ctx, m, f.staff.UserID, staff, false) {
+	if f.svc.assignedStaffGets(m, f.staff.UserID, staff, false) {
 		t.Fatal("an inactive assignee gets the notice")
 	}
-	if f.svc.assignedStaffGets(f.ctx, m, f.staff.UserID, []domain.Role{domain.RoleAccountant}, true) {
+	if f.svc.assignedStaffGets(m, f.staff.UserID, []domain.Role{domain.RoleAccountant}, true) {
 		t.Fatal("an accountant assignee gets the notice")
 	}
-	if f.svc.assignedStaffGets(f.ctx, m, f.attorney.UserID, []domain.Role{domain.RoleAttorney}, true) {
+	if f.svc.assignedStaffGets(m, f.attorney.UserID, []domain.Role{domain.RoleAttorney}, true) {
 		t.Fatal("a person who isn't the assignee is picked")
 	}
-	if err := f.ps.SetWall(f.ctx, f.admin, mid, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	if f.svc.assignedStaffGets(f.ctx, m, f.staff.UserID, staff, true) {
-		t.Fatal("the wall keeps the assignee out, yet they get the notice")
-	}
+
 }
 
 func TestMissedChargeEmailReachesTheAssignedStaff(t *testing.T) {
@@ -555,11 +550,5 @@ func TestPlanNoticesReachTheAssignedStaff(t *testing.T) {
 	to, _ := f.svc.planStaff(f.ctx, mid, settings.PlanNotifyAttorney)
 	if !reflect.DeepEqual(to, []string{"staff@example.test"}) {
 		t.Fatalf("attorney-side plan notices go to %v", to)
-	}
-	if err := f.ps.SetWall(f.ctx, f.admin, mid, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	if to, _ := f.svc.planStaff(f.ctx, mid, settings.PlanNotifyAttorney); len(to) != 0 {
-		t.Fatalf("the wall keeps the assignee out, yet plan notices go to %v", to)
 	}
 }

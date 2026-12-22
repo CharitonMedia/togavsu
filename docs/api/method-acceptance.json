@@ -14,7 +14,7 @@
   "test_trust_ledger_is_append_only": {"go_owner": "trust", "tasks": ["trust"], "acceptance": ["AC-006"], "prd": ["8.4"]},
   "test_below_zero_posts_and_flags": {"go_owner": "trust", "tasks": ["trust"], "acceptance": ["AC-005"], "prd": ["8.4"]},
   "test_accountant_cannot_write_billing_or_trust": {"go_owner": "billing", "tasks": ["billing", "trust"], "acceptance": ["AC-004"], "prd": ["8.3", "8.4"]},
-  "test_conflict_decisions_are_attorney_only": {"go_owner": "practice", "tasks": ["practice"], "acceptance": [], "prd": ["8"], "acceptance_note": "The practice task covers conflict decisions. No acceptance id states that only an attorney may decide."},
+  "test_conflict_decisions_are_for_firm_people": {"go_owner": "practice", "tasks": ["practice"], "acceptance": [], "prd": ["8"], "acceptance_note": "The practice task covers conflict decisions. No acceptance id states that only an attorney may decide."},
   "test_search_is_firm_only": {"go_owner": "practice", "tasks": ["practice"], "acceptance": ["AC-020"], "prd": ["8"]},
   "test_matter_reads_take_includes": {"go_owner": "practice", "tasks": ["practice"], "acceptance": ["AC-003"], "prd": ["8"]},
   "test_layout_cap": {"go_owner": "ui", "tasks": ["ui"], "acceptance": ["AC-010"], "prd": ["8"]},

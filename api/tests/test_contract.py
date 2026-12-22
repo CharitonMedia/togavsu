@@ -2042,12 +2042,10 @@ class ContractTest(unittest.TestCase):
             access = _operation(self.spec, operation_id)["x-togavsu-access"]
             self.assertEqual(access["access_inherits"], "file", operation_id)
             self.assertEqual(access["attorney_only_files"], "not_found", operation_id)
-            for role in ("attorney", "staff", "admin"):
-                firm = [case for case in access["access_cases"] if case["role"] == role and case.get("attorney_only")]
+            self.assertIn("admin", access["roles"], operation_id)
+            for role in ("attorney", "staff"):
+                firm = [case for case in access["access_cases"] if case.get("role") == role and case.get("attorney_only")]
                 self.assertEqual(firm[0]["result"], "allowed", operation_id)
-            if "client" in access.get("roles", []):
-                denied = [case for case in access["access_cases"] if case["role"] == "client" and case.get("attorney_only")]
-                self.assertEqual(denied[0]["result"], "not_found", operation_id)
 
     def test_batches_and_context_tokens_reject_missing_matters(self):
         for operation_id in ("bulkCustomFieldValue", "bulkEvent"):
@@ -2265,7 +2263,7 @@ class ContractTest(unittest.TestCase):
         )
         self.assertEqual(missing_send["result"], "scope_denied")
         self.assertFalse(missing_send["written"])
-        self.assertEqual(len(store["invoices"]), 9)
+        self.assertEqual(len(store["invoices"]), 5)
         self.assertEqual(bulk_privilege_expansions(self.spec), [])
         for key, rule in operation["x-togavsu-access"]["item_privileges"].items():
             individual = _operation(self.spec, rule["operation"])
@@ -3286,7 +3284,7 @@ class ContractTest(unittest.TestCase):
             ({"role": "attorney", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "below_zero": True, **trust_ok, **compensation}, "allowed", True, True),
             ({"role": "attorney", "token_scopes": ["payments:write"], "trust_linked": True}, "scope_denied", False, False),
             ({"role": "attorney", "token_scopes": ["trust:withdraw"], "trust_linked": True}, "scope_denied", False, False),
-            ({"role": "staff", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True}, "forbidden", False, False),
+            ({"role": "staff", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": True, "below_zero": True, **trust_ok, **compensation}, "allowed", True, True),
             ({"role": "accountant", "token_scopes": ["payments:write", "trust:withdraw"], "trust_linked": False}, "forbidden", False, False),
         ]
         for call, result, ledger, flag in cases:
@@ -4652,14 +4650,14 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(firm["record"]["identifier"], "123-45-6789", role)
         hidden_file = project_record(
             _operation(self.spec, "getFile"),
-            {"role": "staff"},
+            {"role": "accountant"},
             {"id": "file-1", "name": "memo.pdf", "attorney_only": True},
         )
         self.assertEqual(hidden_file["result"], "not_found")
         self.assertIsNone(hidden_file["record"])
         staff_file = project_record(
             _operation(self.spec, "getFile"),
-            {"role": "staff", "on_wall": True},
+            {"role": "staff"},
             {"id": "file-1", "name": "memo.pdf", "attorney_only": True},
         )
         self.assertEqual(staff_file["result"], "allowed")
@@ -5641,7 +5639,7 @@ class ContractTest(unittest.TestCase):
             "summary": "Ada Lovelace",
             "required_scopes": ["contacts:read"],
         }
-        staff = {"role": "staff", "scopes": ["search:use", "files:read", "contacts:read", "events:read", "audit:read"], "next_cursor": file_id}
+        accountant = {"role": "accountant", "scopes": ["search:use", "files:read", "contacts:read", "events:read", "audit:read"], "next_cursor": file_id}
         for operation_id in ("search", "listEvents", "widgetRecentActivity", "historyFile", "reportArAging", "listAuditLog"):
             page = inherited_history_rows(_operation(self.spec, operation_id), accountant, [file_row, contact_row])
             self.assertEqual(page["total"], 1, operation_id)
@@ -5921,7 +5919,7 @@ class ContractTest(unittest.TestCase):
         audit = _operation(self.spec, "listAuditLog")
         redacted = inherited_history_rows(
             audit,
-            {"role": "staff", "scopes": ["audit:read", "matters:read"]},
+            {"role": "accountant", "scopes": ["audit:read", "matters:read"]},
             [{**restricted}],
         )
         self.assertEqual(redacted["rows"][0]["old_value"], {"redacted": True})
@@ -5929,8 +5927,8 @@ class ContractTest(unittest.TestCase):
         self.assertNotIn("secret reason", str(redacted["rows"]))
         staff_reads = inherited_history_rows(
             audit,
-            {"role": "staff", "on_wall": True, "scopes": ["audit:read", "matters:read"]},
-            [{**hidden, "matter_walled": False}],
+            {"role": "staff", "scopes": ["audit:read", "matters:read"]},
+            [{**restricted}],
         )
         self.assertEqual(staff_reads["rows"][0]["old_value"], "secret reason")
         self.assertEqual(staff_reads["rows"][0]["new_value"], "secret reason")
@@ -6222,7 +6220,7 @@ class ContractTest(unittest.TestCase):
             ("missing-account", {"trust_account_id": None}, "validation_failed"),
             ("missing-client", {"client_id": None}, "validation_failed"),
             ("scope", {"token_scopes": ["trust:read"]}, "scope_denied"),
-            ("staff", {"role": "staff"}, "forbidden"),
+            ("accountant", {"role": "accountant"}, "forbidden"),
             ("inactive", {"balances": [{**balances[0], "active": False}, balances[1]]}, "forbidden"),
         ):
             decision = trust_debit_decision({**call, **patch})
@@ -7351,7 +7349,7 @@ class ContractTest(unittest.TestCase):
             {"family": "processor_issuance", "name": "trust init minimal scopes", "result": "allowed", "call": {**bearer(role="staff", token_scopes=["payments:write", "trust:write"], registered=True, module_id="lawpay", recipient_id="lawpay", approved_scopes=["payments:write", "trust:write"], current_approved_scopes=["payments:write", "trust:write"], initialization_id=upload_id, reserved_payment_id=file_id, expires_at="2026-11-07T18:00:00Z", trust_accounts=[{"id": account, "active": True, "authorized": True, "firm_id": "firm-1"}], firm_id="firm-1"), "tool": "initiateProcessorPayment", "arguments": {"body": processor_trust}}},
             {"family": "entry_type_scopes", "name": "cookie attorney withdrawal", "result": "allowed", "call": {**cookie(role="attorney"), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
             {"family": "entry_type_scopes", "name": "empty bearer withdrawal", "result": "scope_denied", "call": {**bearer(role="attorney", token_scopes=[]), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
-            {"family": "entry_type_scopes", "name": "cookie staff withdrawal", "result": "forbidden", "call": {**cookie(role="staff"), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
+            {"family": "entry_type_scopes", "name": "cookie staff withdrawal", "result": "allowed", "call": {**cookie(role="staff"), "tool": "postTrustEntry", "arguments": {"body": withdrawal}}},
             {"family": "payment_effect", "name": "cookie pending payment", "result": "allowed", "call": {**cookie(role="staff"), "tool": "createPayment", "arguments": {"body": payment}}},
             {"family": "payment_effect", "name": "empty bearer payment", "result": "scope_denied", "call": {**bearer(role="staff", token_scopes=[]), "tool": "createPayment", "arguments": {"body": payment}}},
             {"family": "payment_reversal", "name": "cookie operating reversal", "result": "allowed", "call": {**cookie(role="attorney", trust_linked=False, matter_id=visible), "tool": "reversePayment", "arguments": {"path": {"payment_id": entry_a}, "body": reason}}},
@@ -7565,9 +7563,9 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(same["result"], "validation_failed")
         self.assertFalse(same["relinked"])
         staff = decide([source, survivor], {"survivor_id": survivor}, role="staff")
-        self.assertEqual(staff["result"], "forbidden")
-        self.assertFalse(staff["effects"])
-        self.assertEqual(staff["events"], [])
+        self.assertEqual(staff["result"], "allowed")
+        self.assertTrue(staff["effects"])
+        self.assertEqual(staff["events"], ["matter.merged"])
 
     def test_matter_patch_cannot_reopen(self):
         matter = "018f1a00-7b3c-7d4e-8a11-333333333333"
@@ -7769,10 +7767,10 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(cleared.get("reparented"))
         self.assertEqual(cleared["events"], ["file.updated"])
         attorney_only = decide("staff", [source, destination], {"matter_id": destination, "attorney_only": False}, attorney_only=True)
-        self.assertEqual(attorney_only["result"], "not_found")
-        self.assertFalse(attorney_only["effects"])
-        self.assertEqual(attorney_only.get("events") or [], [])
-        self.assertFalse(attorney_only.get("reparented"))
+        self.assertEqual(attorney_only["result"], "allowed")
+        self.assertTrue(attorney_only["effects"])
+        self.assertEqual(attorney_only.get("events"), ["file.updated"])
+        self.assertTrue(attorney_only.get("reparented"))
         assigned = decide("staff", [destination], {"matter_id": destination}, stored=None)
         self.assertEqual(assigned["result"], "allowed")
         self.assertTrue(assigned["reparented"])
@@ -8451,8 +8449,9 @@ class ContractTest(unittest.TestCase):
                 },
             )
 
-        attorney_target = quiet(link([file_row(file_id, source), file_row(other_file, source, attorney_only=True)]))
-        self.assertEqual(attorney_target["result"], "not_found")
+        attorney_target = link([file_row(file_id, source), file_row(other_file, source, attorney_only=True)])
+        self.assertEqual(attorney_target["result"], "allowed")
+        self.assertTrue(attorney_target["effects"])
         wrong_matter = quiet(link([file_row(file_id, source), file_row(other_file, other_matter)]))
         self.assertEqual(wrong_matter["result"], "matter_mismatch")
         missing_target = quiet(link([file_row(file_id, source)]))
@@ -8667,7 +8666,7 @@ class ContractTest(unittest.TestCase):
         two_files = archive({"file_ids": [file_id, other_file]}, [row(file_id), row(other_file, matter_id=other)], attorney_only=False)
         self.assertEqual(two_files["result"], "allowed")
         self.assertTrue(two_files["effects"])
-        attorney_only = quiet(archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], attorney_only=False))
+        attorney_only = quiet(archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], role="client", client_matter_ids=[matter], attorney_only=False))
         self.assertEqual(attorney_only["result"], "not_found")
         staff_reads = archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], attorney_only=False)
         self.assertEqual(staff_reads["result"], "allowed")

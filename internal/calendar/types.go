@@ -1,7 +1,6 @@
 package calendar
 
 import (
-	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -58,22 +57,6 @@ type Event struct {
 	ExternalOwner domain.ID
 	// BusyOnly shows the event to everyone but ExternalOwner as busy with no title.
 	BusyOnly bool
-}
-
-// SupersededPrefix starts the line added to a court date's notes when a newer date
-// for that hearing replaces it. The entry stays on the calendar as the record of what
-// was set; it sends no reminders and holds no time.
-const SupersededPrefix = "Superseded: "
-
-// Superseded reports whether a line of the event's notes marks it replaced by a newer
-// date.
-func (e Event) Superseded() bool {
-	for _, line := range strings.Split(e.Notes, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), SupersededPrefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // IsExternal reports whether the event came in from an outside calendar and was never

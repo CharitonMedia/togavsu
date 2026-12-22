@@ -364,6 +364,7 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, act
 		if err != nil && !errors.Is(err, repository.ErrNotFound) {
 			return domain.Decision{}, err
 		}
+		in.ClientMatter = own != "" && own == f.ContactID
 	}
 	if own, err := s.ownUnassigned(ctx, p, f, action); err != nil || own {
 		return domain.Decision{Allow: own}, err

@@ -500,7 +500,7 @@ def write_stage1_documents() -> None:
             {
                 "id": "staff-full-access",
                 "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
-                "change": "Attorneys, staff and admins read the same case and client information. Contact identifiers (SSN and EIN), conflict reasons and attorney-only files and their rows are shown to all three, signed in or through an agent acting for one of them; clients, accountants and a module reading as itself keep the redacted or hidden view. Admins now read conflict reasons too. mergeContact and mergeMatter take staff. The Doc Tender review queue (retryDocTenderJob, the exception reads, resolveDocTenderException, reprocessDocTenderFile and rerunDocTenderFile) takes staff. The contact.identifier_viewed event joins the event list. Matter walls and attorney or admin sign-off actions are unchanged.",
+                "change": "Attorneys, staff and admins read the same case and client information. Contact identifiers (SSN and EIN), conflict reasons and attorney-only files and their rows are shown to all three, signed in or through an agent acting for one of them; clients, accountants and a module reading as itself keep the redacted or hidden view. Admins now read conflict reasons too. mergeContact and mergeMatter take staff. The Doc Tender review queue (retryDocTenderJob, the exception reads, resolveDocTenderException, reprocessDocTenderFile and rerunDocTenderFile) takes staff. The contact.identifier_viewed event joins the event list. Matter walls remain removed; admin-only actions are unchanged.",
             },
             {
                 "id": "trust-check-details",

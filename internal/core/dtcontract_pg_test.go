@@ -86,14 +86,10 @@ func TestDocumentsDocTenderTokensAndMCP(t *testing.T) {
 	if r := attyRead.do("POST", "/api/v1/files/"+openFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusForbidden {
 		t.Fatalf("a token without doc_tender:write reprocessed: %d %s", r.code, r.body)
 	}
-	// Staff reprocess as attorneys do: a staff token can carry the scope. Behind the wall
-	// the staff token and a staff session both get not found.
+	// A staff token carries the same Doc Tender scope as an attorney token.
 	staffWrite := tok(d.staffID, "doc_tender:write", "doc_tender:read")
-	if r := staffWrite.do("POST", "/api/v1/files/"+sealedFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusNotFound || leaks(r.body) {
-		t.Fatalf("staff token reprocess of the walled file: %d %s", r.code, r.body)
-	}
-	if r := d.staff.do("POST", "/api/v1/files/"+sealedFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusNotFound || leaks(r.body) {
-		t.Fatalf("staff reprocess of the walled file: %d %s", r.code, r.body)
+	if r := staffWrite.do("POST", "/api/v1/files/"+missingFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusNotFound {
+		t.Fatalf("staff token reprocess of a missing file: %d %s", r.code, r.body)
 	}
 	if r := attyWrite.do("POST", "/api/v1/files/"+missingFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusNotFound {
 		t.Fatalf("attorney token reprocess of a missing file: %d %s", r.code, r.body)

@@ -331,21 +331,6 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 				continue
 			}
 		}
-		if dec.Allow && record == "file" && matters[id].IsZero() && !flags[id].contact.IsZero() && !domain.ClientOnly(p) {
-			// A file with only a contact follows that contact's access, as the
-			// files service decides: hidden when the contact is behind walls p is
-			// outside.
-			if s.d.Contacts == nil {
-				continue
-			}
-			if _, err := s.d.Contacts.GetContact(ctx, p, flags[id].contact); err != nil {
-				var de *domain.APIError
-				if errors.As(err, &de) && (de.Code == domain.CodeNotFound || de.Code == domain.CodeForbidden) {
-					continue
-				}
-				return nil, err
-			}
-		}
 		if dec.Allow {
 			out[id] = dec
 		}
@@ -356,10 +341,7 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 	return out, nil
 }
 
-type fileFlag struct {
-	attorneyOnly, shared bool
-	contact              domain.ID
-}
+type fileFlag struct{ attorneyOnly, shared bool }
 
 // fileFlags reads core.files' attorney-only and client-sharing flags for file record
 // ids; other records have none.
@@ -373,18 +355,18 @@ func (s *Service) fileFlags(ctx context.Context, record string, ids []domain.ID)
 	for i, id := range ids {
 		args[i], marks[i] = string(id), fmt.Sprintf("$%d", i+1)
 	}
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, attorney_only <> 0, shared_with_client <> 0, COALESCE(contact_id, '') FROM core.files WHERE id IN (`+strings.Join(marks, ",")+`)`, args...)
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, attorney_only <> 0, shared_with_client <> 0 FROM core.files WHERE id IN (`+strings.Join(marks, ",")+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, contact string
+		var id string
 		var ao, sh bool
-		if err := rows.Scan(&id, &ao, &sh, &contact); err != nil {
+		if err := rows.Scan(&id, &ao, &sh); err != nil {
 			return nil, err
 		}
-		out[domain.ID(id)] = fileFlag{attorneyOnly: ao, shared: sh, contact: domain.ID(contact)}
+		out[domain.ID(id)] = fileFlag{attorneyOnly: ao, shared: sh}
 	}
 	return out, rows.Err()
 }

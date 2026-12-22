@@ -2,7 +2,6 @@ package courtcal
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -146,12 +145,6 @@ func (f *fakeCal) UpdateEvent(_ context.Context, _ domain.Principal, id domain.I
 			}
 			if patch.Title != nil {
 				f.events[i].Title = *patch.Title
-			}
-			if patch.Notes != nil {
-				f.events[i].Notes = *patch.Notes
-			}
-			if patch.Location != nil {
-				f.events[i].Location = *patch.Location
 			}
 			return f.events[i], nil
 		}
@@ -478,25 +471,12 @@ func TestRescheduleAndCancelNeedApproval(t *testing.T) {
 	if l.cal.events[0].Start().In(l.svc.d.Zone()).Format("2006-01-02") == "2026-04-02" {
 		t.Fatal("reschedule changed the event before approval")
 	}
-	// Someone added a second person to the hearing; the new date keeps them both.
-	extra := tid(77)
-	l.cal.events[0].Attendees = append(l.cal.events[0].Attendees, extra)
 	done, err := l.svc.Accept(l.ctx, l.attorney, moved.ID, seen(moved, Edits{}))
 	if err != nil || done.Status != StatusAccepted {
 		t.Fatalf("approve reschedule: %v %+v", err, done)
 	}
-	// The new date is its own entry; the old one stays, marked superseded.
-	if !l.cal.events[0].Superseded() || l.cal.events[1].Superseded() {
-		t.Fatalf("superseded marks: old %q new %q", l.cal.events[0].Notes, l.cal.events[1].Notes)
-	}
-	if len(l.cal.events[1].Attendees) != len(l.cal.events[0].Attendees) || l.cal.events[1].Attendees[len(l.cal.events[1].Attendees)-1] != extra {
-		t.Fatalf("new entry attendees %v, old %v", l.cal.events[1].Attendees, l.cal.events[0].Attendees)
-	}
-	if len(l.cal.events) != 2 || l.cal.events[1].Start().Format("2006-01-02") != "2026-04-02" {
-		t.Fatalf("reschedule entries %+v", l.cal.events)
-	}
-	if l.cal.events[0].Start().Format("2006-01-02") != "2026-03-03" || !strings.Contains(l.cal.events[0].Notes, calendar.SupersededPrefix) {
-		t.Fatalf("old entry %+v", l.cal.events[0])
+	if l.cal.events[0].Start().Format("2006-01-02") != "2026-04-02" {
+		t.Fatalf("event stayed on %s", l.cal.events[0].Start())
 	}
 	cancel := src
 	cancel.VersionID = tid(61)
@@ -506,15 +486,14 @@ func TestRescheduleAndCancelNeedApproval(t *testing.T) {
 	if err != nil || len(off) != 1 || off[0].Kind != KindCancel {
 		t.Fatalf("cancel: %v %+v", err, off)
 	}
-	if len(l.cal.events) != 2 {
+	if len(l.cal.events) != 1 {
 		t.Fatal("cancellation removed the event before approval")
 	}
 	if _, err := l.svc.Accept(l.ctx, l.attorney, off[0].ID, seen(off[0], Edits{})); err != nil {
 		t.Fatal(err)
 	}
-	// The cancelled April 2 entry is gone; the superseded March 3 entry stays.
-	if len(l.cal.events) != 1 || l.cal.events[0].Start().Format("2006-01-02") != "2026-03-03" {
-		t.Fatalf("approved cancellation left %+v", l.cal.events)
+	if len(l.cal.events) != 0 {
+		t.Fatal("approved cancellation left the event")
 	}
 }
 

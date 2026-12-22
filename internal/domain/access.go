@@ -173,12 +173,6 @@ func attorneyOnly(in AccessInput) bool {
 // admin, signed in or working through an agent or module on that person's behalf. Each
 // sees the same case and client information. A module's own token, with no person
 // behind it, is not one.
-// ClientOnly reports whether p is a client and holds no firm role (admin,
-// attorney, staff or accountant), so a client's own-record rules apply to it alone.
-func ClientOnly(p Principal) bool {
-	return p.HasRole(RoleClient) && !p.HasRole(RoleAdmin) && !p.HasRole(RoleAttorney) && !p.HasRole(RoleStaff) && !p.HasRole(RoleAccountant)
-}
-
 func FirmPerson(p Principal) bool {
 	if p.UserID.IsZero() {
 		return false

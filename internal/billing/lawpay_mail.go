@@ -24,7 +24,7 @@ func (s *Service) missedChargeEmail(ctx context.Context, contact, matter domain.
 }
 
 // missedChargeEmailReference sends the missed-charge email to the admins, the matter's
-// responsible attorney and the extra addresses, each with the client, matter, amount and
+// responsible attorney, assigned active staff and extra addresses, each with client, matter, amount and
 // transaction.
 func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matter domain.ID, reference string, amount domain.Cents, account, transaction string) error {
 	if s.d.Mail == nil || s.lawpay.Users == nil {
@@ -65,7 +65,7 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 		if err != nil || !activeBillingStaff(u, roles) {
 			continue
 		}
-		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID {
+		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID || s.assignedStaffGets(m, u.ID, roles, u.Active) {
 			add(u.Email)
 		}
 	}

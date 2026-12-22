@@ -31,7 +31,7 @@ SHARED = {
     "client": "shared",
     "accountant": "receipts-and-invoice-pdfs",
     "attorney_only_files": "not_found",
-    "access_cases": SHARED_FILE_ACCESS_CASES,
+    "access_cases": FILE_ACCESS_CASES,
 }
 PERSON_LOCK = {
     "fields": ["name", "category", "matter", "grouping"],
