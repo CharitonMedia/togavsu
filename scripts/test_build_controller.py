@@ -5080,8 +5080,9 @@ class LanePackageScanTests(unittest.TestCase):
         step = text[text.index("- name: Package result"):]
         # The scanner runs isolated, and holds only the credential of the worker that ran.
         self.assertIn("python3 -I - <<'PY'\n", step)
-        self.assertIn("SECRET_OAUTH: ${{ inputs.worker == 'claude' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}", step)
-        self.assertIn("SECRET_CURSOR: ${{ inputs.worker == 'cursor' && secrets.CURSOR_API_KEY || '' }}", step)
+        self.assertIn("SECRET_GATEWAY: ${{ secrets.TOGAVSU_BUILD_GATEWAY_TOKEN }}", step)
+        self.assertNotIn("secrets.CURSOR_API_KEY", step)
+        self.assertNotIn("secrets.CLAUDE_CODE_OAUTH_TOKEN", step)
         start = step.index("python3 -I - <<'PY'\n") + len("python3 -I - <<'PY'\n")
         lines = []
         for line in step[start:].splitlines():
@@ -6464,7 +6465,7 @@ class RolloverWorkflowTests(unittest.TestCase):
         self.assertIn("OPENCODE_SHA256:", install)
         self.assertIn('"mcp": {}', install)
         self.assertIn('"share": "disabled"', install)
-        self.assertIn("SECRET_NVIDIA: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", text)
+        self.assertNotIn("secrets.NVIDIA_API_KEY", text)
 
 
 class RolloverPackageTests(unittest.TestCase):
