@@ -245,6 +245,79 @@ class ScopedIntakeTests(unittest.TestCase):
             self.assertEqual(verify.call_count,2)
             self.assertFalse(intake.verify_integrated_result(remote,record,"h","unapproved"))
 
+    def test_legacy_history_recovers_authenticated_prior_defect_identity(self):
+        old={"kind":"acceptance","criterion":"A","file":"old.py:2","detail":"Old defect"}
+        new=dict(old,file="new.py:3",detail="Different defect")
+        key=intake.finding_fingerprint(old)
+        head="a"*40
+        base="b"*40
+        spec=intake.spec_for(self.locks,318,"claude/release-add-pdf-module")
+        pr=self.prs[318]
+        report={"task_id":"unassigned","reviewed_head":head,"reviewed_base":base,
+                "verdict":"fail","findings":[old],"summary":"locked failure","contract_digest":spec["contract_digest"]}
+        context={"task_id":"unassigned","head":head,"base":base,"pr":318,"body":"prior body",
+                 "title":"prior title","base_ref":"main","contract_digest":spec["contract_digest"]}
+        remote=Mock()
+        check={"id":123,"name":"Codex checkpoint","status":"completed","conclusion":"failure"}
+        remote.gh.side_effect=lambda path: {"check_runs":[check]} if "/check-runs?" in path else {"behind_by":0}
+        remote.native_check.return_value=check
+        remote.review.return_value=(report,context)
+        record={"repair_problems":{key:{"attempts":3}},"delivered":["review:"+head+":recovery:old"]}
+        self.assertFalse(intake.identify_findings(record,[new]))
+        intake.reconcile_legacy_findings(remote,record,spec,pr,base)
+        self.assertTrue(intake.identify_findings(record,[new]))
+        self.assertEqual(record["repair_problems"][key]["attempts"],3)
+        self.assertEqual(record["scoped_history_receipts"]["123"]["head"],head)
+
+    def reliability_fixture(self, status):
+        spec=intake.spec_for(self.locks,318,"claude/release-add-pdf-module")
+        head="a"*40
+        pr=dict(self.prs[318],head=dict(self.prs[318]["head"],sha=head),
+                mergeable=True,draft=True)
+        record={"agent_id":"id"}
+        snapshot={"status":status,"run_id":"current"}
+        controller=Mock(base="main")
+        controller.approved_assignment.return_value=True
+        controller.remote.load.return_value={"id":{"expected_head":head,"runs":[
+            {"id":"current","base":head,"published":{"head":head},"limit_marked":True}]}}
+        controller.remote.bound.return_value=pr
+        controller.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":1}
+        return controller,spec,record,snapshot,pr
+
+    def test_draft_refresh_before_waiting_on_stale_review(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
+        with patch.object(bc,"validate_snapshot"), patch.object(intake,"protection_enforces_checkpoints",return_value=True), patch.object(intake,"current_review",return_value=(None,None,None)) as review:
+            intake.process_reliability(c,spec,record,snapshot,"b"*40)
+        self.assertEqual(record["updated_for"],["a"*40,"b"*40])
+        c.remote.gh.assert_any_call("pulls/318/update-branch","PUT",{"expected_head_sha":"a"*40})
+        review.assert_called_once()
+        c.followup.assert_not_called()
+
+    def test_unchanged_interruption_remains_recoverable_behind_clean_target(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        pr["draft"]=False
+        f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
+        report={"verdict":"fail","findings":[f]}
+        c.remote.changed_files.return_value=[]
+        receipt={"run":"current","head":"a"*40,"cause":"OpenCode compaction output limit"}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},{})),patch.object(intake,"verify_interruption",return_value=receipt) as verify:
+            intake.process_reliability(c,spec,record,snapshot,"b"*40)
+        verify.assert_called_once()
+        c.followup.assert_called_once()
+        self.assertFalse(c.followup.call_args.kwargs["repair"])
+        self.assertEqual(record["scoped_attempts"]["current"],[intake.finding_fingerprint(f)])
+
+    def test_limit_never_rolls_over_regression_even_if_behind(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        snapshot["limit"]={"worker":"openrouter"}
+        report={"verdict":"fail","findings":[{"kind":"regression","file":"x.py"}]}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{},{})) as review:
+            intake.process_reliability(c,spec,record,snapshot,"b"*40)
+        review.assert_called_once()
+        c.hold_review.assert_called_once()
+        c.followup.assert_not_called()
+        c.roll_over.assert_not_called()
+
     def test_scoped_render1_runner_requires_exact_id_without_global_expansion(self):
         job={"runner_name":"render-1-codex-6","runner_id":46}
         self.assertFalse(bc.Remote().checkpoint_runner_allowed(job))

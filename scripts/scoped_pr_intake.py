@@ -182,6 +182,62 @@ def finding_bucket(finding):
     return [finding["kind"], finding.get("criterion", ""), path]
 
 
+def reconcile_legacy_findings(remote, record, spec, pr, main):
+    """Attribute historical windows only from retained, independently
+    authenticated review artifacts for actual delivered correction heads."""
+    windows = record.get("repair_problems", {})
+    history = record.setdefault("scoped_issue_history", {})
+    missing = {k for k, w in windows.items() if w.get("attempts", 0) and k not in history}
+    if not missing:
+        return
+    last = record.get("scoped_history_lookup")
+    if last and last.get("head")==pr["head"]["sha"] and b.age(last["time"])<300:
+        return
+    record["scoped_history_lookup"]={"head":pr["head"]["sha"],"time":b.now()}
+    heads = {key.split(":")[1] for key in record.get("delivered", [])
+             if re.fullmatch(r"review:[0-9a-f]{40}(?::.*)?", key)}
+    receipts = record.setdefault("scoped_history_receipts", {})
+    for head in sorted(heads):
+        if not missing:
+            break
+        # Native check identity, guarded runner, retained validator verdict,
+        # exact recorded review head, original target and immutable contract.
+        raw = b.github_rows(lambda page: remote.gh(
+            f"commits/{head}/check-runs?per_page=100&page={page}")["check_runs"])
+        for check in raw:
+            if check.get("name") != "Codex checkpoint" or check.get("conclusion") != "failure":
+                continue
+            if str(check["id"]) in receipts:
+                continue
+            try:
+                native = remote.native_check(check)
+                if not native or native.get("status") != "completed" or native.get("conclusion") != "failure":
+                    continue
+                report, context = remote.review(native)
+                archived = dict(pr, head={"sha": head}, body=context["body"],
+                                title=context["title"], labels=[])
+                b.validate_review(report, context, archived, context["base"], "unassigned")
+                if (report["verdict"] != "fail"
+                        or report.get("contract_digest") != spec["contract_digest"]
+                        or context.get("contract_digest") != spec["contract_digest"]
+                        or remote.gh("compare/"+context["base"]+"..."+main).get("behind_by") != 0):
+                    continue
+                matched = {}
+                for f in report["findings"]:
+                    if f.get("kind") not in ("acceptance", "scope") or (f["kind"] == "acceptance" and f.get("criterion") not in spec["criteria"]):
+                        continue
+                    key = finding_fingerprint(f)
+                    if key in missing:
+                        matched[key] = finding_bucket(f)
+                for key, bucket in matched.items():
+                    history[key] = bucket
+                    missing.discard(key)
+                receipts[str(check["id"])] = {"head": head, "findings": matched}
+            except (ValueError, KeyError, RuntimeError, b.ReviewPending, b.ReviewSuperseded, zipfile.BadZipFile):
+                # Missing/expired/unverified evidence does not reset a window.
+                continue
+
+
 def identify_findings(record, findings):
     """A new wording is not proof of a distinct defect. Keep exact identity
     and hold ambiguous same-bucket replacements or unattributed legacy history."""
@@ -390,6 +446,22 @@ def verify_interruption(self,record,agent,entry,head):
     if not cause:return None
     return {'run':entry['id'],'job':jid,'artifact':found[0]['id'],'head':head,'cause':cause,'time':b.now()}
 
+def refresh_scoped_target(self, spec, record, pr, head, main):
+    key = [head, main]
+    if record.get("updated_for") == key:
+        record.setdefault("update_requested_at", b.now())
+        if b.age(record["update_requested_at"]) > 900:
+            return self.halt(spec["id"], record, "Accepted clean branch update did not advance within 15 minutes")
+    else:
+        record["updated_for"] = key
+        record["update_requested_at"] = b.now()
+        self.save()
+        self.remote.gh("pulls/"+str(pr["number"])+"/update-branch", "PUT", {"expected_head_sha":head})
+    record["waiting"] = "Await clean target integration and fresh checkpoint"
+    self.save()
+    return False
+
+
 def process_reliability(self,spec,record,snapshot,main):
     task=spec.get('id');number=spec.get('existing_pr')
     if (task not in ALLOWED or snapshot.get('status') not in ('FINISHED','ERROR')
@@ -427,28 +499,22 @@ def process_reliability(self,spec,record,snapshot,main):
         record['waiting']='Await known integration status'
         self.save()
         return False
-    if snapshot.get('limit') and entry.get('limit_marked') and published==head:
-        # The existing publish path validated the admitted job and result.
-        problems=bound_attempt(record,agent,entry,[])
-        if problems is None:
-            return self.halt(task,record,'Worker limit attempt identity unavailable')
-        receipt={'run':entry['id'],'head':head,'cause':'provider usage limit','problems':problems,'time':b.now()}
-        if not bounded_recovery(record,receipt):
-            return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
-        proof=dict(receipt,task=task,mode='limit')
-        save_recovery_proof(self,record,proof)
-        try:
-            self.roll_over(task,record,snapshot)
-        finally:
-            self.remote._locked_reliability_proof=None
+    behind = self.remote.gh('compare/'+main+'...'+head).get('behind_by')
+    if not isinstance(behind,int):
+        record['waiting']='Await verified target comparison'
+        self.save()
         return False
-    if not pr.get('draft') and self.remote.gh('compare/'+main+'...'+head).get('behind_by')!=0:
-        return self._process_existing(spec,record,snapshot,main)
+    # A completed draft needs the same safe clean update as a ready PR.
+    # An interrupted unchanged run must first recover its exact admitted head.
     try:
         report,context,check=current_review(self,pr,spec,main)
     except (ValueError,KeyError,RuntimeError,b.ReviewPending,b.ReviewSuperseded,zipfile.BadZipFile):
+        if behind and snapshot['status']=='FINISHED':
+            return refresh_scoped_target(self,spec,record,pr,head,main)
         record['waiting']='Await exact locked review evidence';self.save();return False
     if not report:
+        if behind and snapshot['status']=='FINISHED':
+            return refresh_scoped_target(self,spec,record,pr,head,main)
         record['waiting']='Await current checkpoint; no extra code dispatch';self.save();return False
     findings=report['findings']
     if report['verdict']=='fail' and (not findings or any(f.get('kind') not in ('acceptance','scope') or (f['kind']=='acceptance' and f.get('criterion') not in spec['criteria']) for f in findings)):
@@ -457,17 +523,45 @@ def process_reliability(self,spec,record,snapshot,main):
         paths={f['filename'],f.get('previous_filename','')}
         if paths & b.PROTECTED or any(p.startswith(('deploy/controller/','.cursor/','.github/')) for p in paths):
             return self.halt(task,record,'Worker changed protected control files')
+    if behind and snapshot['status']=='FINISHED':
+        return refresh_scoped_target(self,spec,record,pr,head,main)
     evidence_only=bool(findings) and all(f.get('kind')=='acceptance' and f.get('file')=='review-context.json' and 'no source change is required' in f.get('detail','').lower() for f in findings)
     if snapshot['status']=='FINISHED' and (evidence_only or (report['verdict']=='pass' and pr.get('draft'))):
         return reconcile_evidence(self,spec,record,pr,head,report,context,check,protection,evidence_only)
     if report['verdict']=='pass' or evidence_only:
         return self._process_existing(spec,record,snapshot,main)
     if not identify_findings(record,findings):
-        record['waiting']='Ambiguous defect identity; prior attempts retained, no new correction'
-        self.save()
+        reconcile_legacy_findings(self.remote,record,spec,pr,main)
+        if not identify_findings(record,findings):
+            record['waiting']='Ambiguous defect identity; prior attempts retained, no new correction'
+            self.save()
+            return False
+    # Required locked review and protected-file checks precede any rollover;
+    # never continue an earlier prompt on a regression or unknown head.
+    limit = bool(snapshot.get('limit') and entry.get('limit_marked') and published == head)
+    if limit and snapshot['status']=='ERROR' and entry.get('base')==head:
+        problems=bound_attempt(record,agent,entry,findings)
+        if problems is None:
+            return self.halt(task,record,'Worker limit attempt identity unavailable')
+        current=[f for f in findings if finding_fingerprint(f) in problems]
+        if not current:
+            return self.halt(task,record,'No current finding matches the limited attempt')
+        receipt={'run':entry['id'],'head':head,'cause':'provider usage limit','problems':problems,'time':b.now()}
+        if not bounded_recovery(record,receipt):
+            return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
+        proof=dict(receipt,task=task,mode='limit')
+        old=record.pop('halted',None)
+        if old:
+            record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':entry['id'],'disposition':'Verified provider limit'})
+        save_recovery_proof(self,record,proof)
+        try:
+            self.followup(task,record,snapshot,'rollover:'+entry['id'],
+                'Continue the same approved correction after the verified provider limit. '+compact_prompt(current,number),repair=False)
+        finally:
+            self.remote._locked_reliability_proof=None
         return False
     prompt=compact_prompt(findings,number)
-    if snapshot['status']=='ERROR':
+    if snapshot['status']=='ERROR' and not (limit and entry.get('base')!=head):
         try:receipt=verify_interruption(self,record,agent,entry,head)
         except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):receipt=None
         if not receipt:return self._process_existing(spec,record,snapshot,main)
@@ -506,7 +600,10 @@ def process_reliability(self,spec,record,snapshot,main):
         prompt=compact_prompt(findings,number)
     if record.get('stalled',{}).get('kind')=='correction_ceiling':
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('stalled'),'time':b.now(),'disposition':'Owner rule: distinct exact defect has its own three-try window; prior history retained','head':head,'fingerprints':fingerprints})
-    record['agent_status']='FINISHED';b.observe_dispatch(record,snapshot);self.save()
+    record['agent_status']=snapshot['status']
+    if limit and record.get('halted')==INTERRUPTED:
+        record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified published partial result, fresh locked review'})
+    b.observe_dispatch(record,snapshot);self.save()
     save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints})
     old=self.plan.get('max_corrections_per_assignment',3)
     # Only for this exact authenticated review; three-per-problem logic and
