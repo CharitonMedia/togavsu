@@ -235,7 +235,18 @@ class ScopedIntakeTests(unittest.TestCase):
                 save()
                 with self.assertRaisesRegex(bc.DispatchRefused,"changed the admitted rebuild strategy"):
                     intake.verified_recovery_dispatch(remote,{"id":agent},"id","replacement",head,proof)
-                self.assertEqual(dispatch.call_count,1)
+                proof.pop("rebuild_target")
+                receipt["problems"]=["A","B"]
+                receipt["dispatched_problems"]=["A","B"]
+                proof["problems"]=["A","B"]
+                record["scoped_attempts"]["run-last"]=["A","B"]
+                save()
+                with self.assertRaisesRegex(bc.DispatchRefused,"Missing verified interruption receipt"):
+                    intake.verified_recovery_dispatch(remote,{"id":agent},"id","repair",head,proof)
+                self.assertTrue(intake.bounded_recovery(record,dict(receipt,dispatched_problems=["A"])))
+                save()
+                self.assertEqual(intake.verified_recovery_dispatch(remote,{"id":agent},"id","repair",head,proof),"recovered")
+                self.assertEqual(dispatch.call_count,2)
 
     def test_rewording_does_not_reopen_exhausted_issue(self):
         a={"kind":"acceptance","criterion":"A","file":"a.py:10","detail":"Missing validation"}
@@ -266,6 +277,28 @@ class ScopedIntakeTests(unittest.TestCase):
         self.assertFalse(intake.bounded_recovery(record,{"run":"fourth","cause":"provider usage limit"}))
         record["delivered"]=["rollover:2"]
         self.assertFalse(intake.bounded_recovery(record,{"run":"2","cause":"provider usage limit"}))
+
+    def test_undelivered_recovery_accepts_verified_narrowing_without_extra_count(self):
+        for integrated in (False,True):
+            with self.subTest(integrated=integrated):
+                first={"run":"current","head":"a"*40,"cause":"provider usage limit",
+                       "problems":["A","B","C"],"dispatched_problems":["A","B"]}
+                record={"worker_recovery_receipts":[first]}
+                head="d"*40 if integrated else "a"*40
+                if integrated:record["scoped_integrations"]=[["a"*40,"b"*40,head]]
+                full=dict(first,head=head)
+                self.assertTrue(intake.bounded_recovery(record,full,integrated=integrated))
+                narrow=dict(full,dispatched_problems=["A"])
+                self.assertTrue(intake.bounded_recovery(record,narrow,integrated=integrated))
+                self.assertTrue(intake.bounded_recovery(record,narrow,integrated=integrated))
+                self.assertEqual(len(record["worker_recovery_receipts"]),1)
+                self.assertEqual(first["dispatched_problems"],["A","B"])
+                auth=first["integrated_authorizations" if integrated else "same_head_authorizations"]
+                self.assertEqual(len([x for x in auth if x["dispatched_problems"]==["A"]]),1)
+                self.assertFalse(intake.bounded_recovery(record,dict(narrow,dispatched_problems=["C"]),integrated=integrated))
+                self.assertFalse(intake.bounded_recovery(record,dict(narrow,cause="different"),integrated=integrated))
+                record["delivered"]=["rollover:current"]
+                self.assertFalse(intake.bounded_recovery(record,narrow,integrated=integrated))
 
     def test_terminal_failure_requires_actual_last_worker_error(self):
         job={"steps":[{"name":"Run assignment","started_at":"2026-12-22T01:00:00Z",

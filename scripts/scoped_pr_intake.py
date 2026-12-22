@@ -365,18 +365,20 @@ def bounded_recovery(record, receipt, integrated=False):
         if ("rollover:"+receipt["run"] in record.get("delivered",[]) or
                 any(prior.get(k)!=receipt.get(k) for k in ("cause","problems"))):
             return False
-        if prior["head"]==receipt["head"]:
-            return prior.get("dispatched_problems")==receipt.get("dispatched_problems")
-        # One pending, undelivered recovery may follow a verified clean
-        # integration. Keep the original receipt and count unchanged.
-        if (not integrated or not recorded_integration_chain(record,prior["head"],receipt["head"]) or
-                not set(receipt["dispatched_problems"])<=set(prior["dispatched_problems"])):
+        same_head=prior["head"]==receipt["head"]
+        if same_head and prior.get("dispatched_problems")==receipt.get("dispatched_problems"):
+            return True
+        # An undelivered receipt may be narrowed by a fresh locked review
+        # or a verified exact direction. Never enlarge its original scope,
+        # replace the original receipt, or charge another recovery.
+        narrowed=set(receipt.get("dispatched_problems") or [])
+        if not narrowed or not narrowed<=set(prior.get("dispatched_problems") or []):
             return False
-        authorizations=prior.setdefault("integrated_authorizations",[])
-        same=next((x for x in authorizations if x["head"]==receipt["head"]),None)
-        if same:
-            return all(same.get(k)==receipt.get(k) for k in ("run","cause","problems","dispatched_problems"))
-        authorizations.append(dict(receipt,from_head=prior["head"]))
+        if not same_head and (not integrated or not recorded_integration_chain(record,prior["head"],receipt["head"])):
+            return False
+        authorizations=prior.setdefault("same_head_authorizations" if same_head else "integrated_authorizations",[])
+        if not any(all(x.get(k)==receipt.get(k) for k in ("run","head","cause","problems","dispatched_problems")) for x in authorizations):
+            authorizations.append(dict(receipt,from_head=prior["head"]))
         return True
     if sum(x["cause"] == receipt["cause"] for x in receipts) >= 3:
         return False
@@ -470,12 +472,17 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             return (x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause']
                     and x.get('problems')==proof.get('problems') and x.get('dispatched_problems')==proof.get('dispatched_problems'))
         original=next((x for x in entries if x["run"]==proof["run"]),None)
-        if not original or (not matches(original) and not (
-                integrated and original.get("cause")==proof["cause"] and original.get("problems")==proof["problems"]
-                and set(proof["dispatched_problems"])<=set(original.get("dispatched_problems",[]))
-                and recorded_integration_chain(record,original["head"],head)
-                and any(x.get("from_head")==original["head"] and matches(x)
-                        for x in original.get("integrated_authorizations",[])))):
+        def authorized_subset():
+            if not original or original.get("cause")!=proof["cause"] or original.get("problems")!=proof["problems"]:
+                return False
+            if not set(proof["dispatched_problems"])<=set(original.get("dispatched_problems",[])):
+                return False
+            same_head=original["head"]==head
+            if not same_head and (not integrated or not recorded_integration_chain(record,original["head"],head)):
+                return False
+            return any(x.get("from_head")==original["head"] and matches(x)
+                       for x in original.get("same_head_authorizations" if same_head else "integrated_authorizations",[]))
+        if not original or (not matches(original) and not authorized_subset()):
             raise b.DispatchRefused('Missing verified interruption receipt',halt=True)
         if sum(x['cause']==proof['cause'] for x in entries)>3:
             raise b.DispatchRefused('Three recoveries of same worker failure exhausted',halt=True)
