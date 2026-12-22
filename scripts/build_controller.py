@@ -100,7 +100,7 @@ def check_satisfied(check):
 PROTECTED = {
     "AGENTS.md", "docs/build/AGENTS.md", "togavsu-core-prd.md",
     ".github/workflows/codex-checkpoint.yml", ".github/workflows/setup-checks.yml", ".github/workflows/lane-agent.yml",
-    "scripts/build_controller.py", "scripts/scoped_pr_intake.py", "scripts/test_scoped_pr_intake.py", "scripts/test_build_controller.py", "scripts/test_build_inference.py", "scripts/cursor_agents.py",
+    "scripts/build_controller.py", "scripts/scoped_pr_intake.py", "scripts/scoped_agent_intake.py", "scripts/scoped_controller_mcp.py", "scripts/test_scoped_pr_intake.py", "scripts/test_build_controller.py", "scripts/test_build_inference.py", "scripts/cursor_agents.py",
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
     "docs/build/controller-plan.json", "docs/build/tasks.json", "docs/build/review.schema.json",
     "docs/build/acceptance-locks.json", "scripts/ci/review-pr-scope.py", "scripts/test_review_pr_scope.py",
@@ -489,6 +489,9 @@ class Remote:
         return {"status": status, "run_id": run_id, "git": run.get("git", {}),
             "updated_at": run.get("updatedAt"), "created_at": run.get("createdAt")}
 
+    def checkpoint_runner_allowed(self, job):
+        return job.get("runner_name") == CODEX_RUNNER
+
     def review(self, check):
         if not self.authentic_checkpoint(check):
             raise ValueError("Checkpoint is not the protected workflow's actual check run")
@@ -516,7 +519,7 @@ class Remote:
         if not job_id:
             raise ValueError("Codex review has no job link")
         job = self.gh("actions/jobs/" + job_id.group(1))
-        if job.get("runner_name") != CODEX_RUNNER:
+        if not self.checkpoint_runner_allowed(job):
             raise ValueError("Codex review did not run on the guarded Render-1 runner")
         failed = check.get("conclusion") != "success"
         try:
@@ -2549,6 +2552,9 @@ class Controller:
                     return prs[0]
         return None
 
+    def published_result_ready(self, record, snapshot):
+        return snapshot["status"] == "FINISHED"
+
     def process(self, spec, record, snapshot, main):
         validate_snapshot(snapshot)  # Direct callers cannot bypass the observation boundary.
         observe_dispatch(record, snapshot)
@@ -2619,12 +2625,12 @@ class Controller:
         record.pop("active_watch", None)
         if record.get("stalled", {}).get("kind") == "active_run":
             record.pop("stalled")
-        if snapshot["status"] == "FINISHED":
+        if self.published_result_ready(record, snapshot):
             self.reset_fixed_problems(task, record, ["interrupted"], "run finished")
-        if snapshot["status"] != "FINISHED" and snapshot.get("limit"):
+        if not self.published_result_ready(record, snapshot) and snapshot.get("limit"):
             self.roll_over(task, record, snapshot)
             return False
-        if snapshot["status"] != "FINISHED":
+        if not self.published_result_ready(record, snapshot):
             self.followup(task, record, snapshot, "interrupted:" + str(snapshot.get("run_id")),
                 "Your previous run ended with status " + str(snapshot["status"]) + ". Resume the same assignment and branch, "
                 "diagnose the interruption, finish tests and PR evidence, and push. Do not merge or bypass gates.")
@@ -3082,6 +3088,12 @@ class Controller:
         except (ValueError, KeyError, RuntimeError, TypeError, subprocess.TimeoutExpired):
             return False
 
+    def launch_dependencies_ready(self, spec):
+        return all(self.tasks.get(dep, {}).get("completed") for dep in spec["depends_on"])
+
+    def existing_pr_prompt(self, spec, prompt):
+        return prompt
+
     def launch(self, spec, main):
         task = spec["id"]
         if self.occupied >= self.plan["max_implementation_agents"]:
@@ -3116,6 +3128,7 @@ class Controller:
                       "Add READY FOR INDEPENDENT REVIEW only if all locked criteria are satisfied; otherwise report the blocker. "
                       "Commit bounded changes on local lane; the controller handles GitHub. Synthetic data only.\n\n"
                       + json.dumps(spec) + "\n\n" + CI_OWNERSHIP)
+            prompt = self.existing_pr_prompt(spec, prompt)
         try:
             result = self.effect("launch " + task, lambda: self.remote.cursor("POST", "/agents", {
                 "agentId": record["agent_id"], "name": "Togavsu " + task, "prompt": {"text": prompt},
@@ -3271,7 +3284,7 @@ class Controller:
             if (record.get("submitted") or record.get("halted") or record.get("launch_uncertain")
                     or record.get("intent") or "last_dispatched_run" in record):
                 continue
-            if not all(self.tasks.get(dep, {}).get("completed") for dep in spec["depends_on"]):
+            if not self.launch_dependencies_ready(spec):
                 continue
             if task in self.plan.get("held_tasks", []):
                 continue  # Operator hold: launch only after Patrick approves this assignment.
