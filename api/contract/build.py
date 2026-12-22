@@ -360,6 +360,8 @@ def render_mcp(spec: dict) -> dict:
             }
             if access.get("view_scopes"):
                 tool["view_scopes"] = access["view_scopes"]
+            if access.get("module_delegation") == "none" and access.get("record_type_scopes"):
+                tool["record_type_scopes"] = access["record_type_scopes"]
             if access.get("module_delegation"):
                 tool["module_delegation"] = access["module_delegation"]
             limit = next((parameter for parameter in operation.get("parameters") or [] if parameter.get("name") == "limit"), None)

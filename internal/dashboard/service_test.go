@@ -434,7 +434,7 @@ func TestMySettingsAndNotificationPrefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][2]bool{"trust_flag": {true, true}, "deadline_reminder": {true, true}, "court_calendar": {true, true}, "replenishment": {true, false}, "matter_assignment": {true, false}, "update_failure": {true, true}, "module_alert": {true, true}, "module_egress_denied": {true, true}}
+	want := map[string][2]bool{"trust_flag": {true, true}, "deadline_reminder": {true, true}, "court_calendar": {true, true}, "replenishment": {true, false}, "matter_assignment": {true, false}, domain.PasuTaskNoticeKind: {true, false}, "update_failure": {true, true}, "module_alert": {true, true}, "module_egress_denied": {true, true}}
 	for _, p := range prefs {
 		if w := want[p.Kind]; p.InApp != w[0] || p.Email != w[1] {
 			t.Fatalf("default %s: %+v", p.Kind, p)
@@ -445,6 +445,9 @@ func TestMySettingsAndNotificationPrefs(t *testing.T) {
 	}
 	if _, err := svc.PutNotificationPrefs(ctx, staffP, []NotificationPref{{Kind: "trust_flag", InApp: true, Email: false}}); code(err) != domain.CodeValidation {
 		t.Fatalf("turned off the trust flag email: %v", err)
+	}
+	if _, err := svc.PutNotificationPrefs(ctx, staffP, []NotificationPref{{Kind: domain.PasuTaskNoticeKind, InApp: true, Email: true}}); code(err) != domain.CodeValidation {
+		t.Fatalf("Pasu accepted an email preference: %v", err)
 	}
 	if _, err := svc.PutNotificationPrefs(ctx, staffP, []NotificationPref{{Kind: "deadline_reminder", InApp: false, Email: false}}); err != nil {
 		t.Fatal(err)

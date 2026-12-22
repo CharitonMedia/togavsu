@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,7 +52,7 @@ func TestWriteOnlyModuleLayoutAnswerHidesTheArrangement(t *testing.T) {
 	// so the answer is the acknowledgement and the stored write is not run again.
 	ran := 0
 	h.Idem = func(context.Context, domain.Principal, string, string, []byte, func(context.Context) (int, any, error)) (int, any, bool, error) {
-		return http.StatusCreated, Layout{Name: "Secret setup", Widgets: []LayoutWidget{{WidgetID: "intro"}}}, true, nil
+		return http.StatusCreated, json.RawMessage(`{"page":"` + page + `","name":"Secret setup","widgets":[{"widget_id":"intro"}]}`), true, nil
 	}
 	replay := httptest.NewRecorder()
 	h.finishJSON(replay, quiet, writeOnly, "createLayout", []byte(`{}`), func(context.Context) (int, any, error) {
@@ -60,5 +61,13 @@ func TestWriteOnlyModuleLayoutAnswerHidesTheArrangement(t *testing.T) {
 	})
 	if ran != 0 || strings.Contains(replay.Body.String(), "Secret setup") || !strings.Contains(replay.Body.String(), `"acknowledged":true`) {
 		t.Fatalf("replay disclosed the arrangement: ran %d %s", ran, replay.Body.String())
+	}
+	readReplay := httptest.NewRecorder()
+	h.finishJSON(readReplay, quiet, both, "createLayout", []byte(`{}`), func(context.Context) (int, any, error) {
+		ran++
+		return http.StatusCreated, Layout{Name: "ran again"}, nil
+	})
+	if ran != 0 || readReplay.Code != http.StatusCreated || !strings.Contains(readReplay.Body.String(), "Secret setup") {
+		t.Fatalf("authorized module replay lost its arrangement: ran %d, %d %s", ran, readReplay.Code, readReplay.Body.String())
 	}
 }

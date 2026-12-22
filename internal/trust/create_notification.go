@@ -40,6 +40,9 @@ func (s *Service) CreateNotification(ctx context.Context, who domain.Principal, 
 		return CreateNotificationResult{}, domain.Forbidden("only a module or an admin sends notifications")
 	}
 	kind := strings.TrimSpace(in.Kind)
+	if kind == domain.PasuTaskNoticeKind {
+		return CreateNotificationResult{}, domain.Invalid("kind", "This kind is reserved for native Pasu notices.")
+	}
 	title := strings.TrimSpace(in.Title)
 	link := strings.TrimSpace(in.Link)
 	switch {

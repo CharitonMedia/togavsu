@@ -42,15 +42,16 @@ type tool struct {
 			MediaTypes map[string]string `json:"media_types"`
 		} `json:"result"`
 	} `json:"transfer"`
-	Name        string              `json:"name"`
-	Description string              `json:"description,omitempty"`
-	Method      string              `json:"method"`
-	Path        string              `json:"path"`
-	Scopes      []string            `json:"scopes"`
-	ViewScopes  map[string][]string `json:"view_scopes,omitempty"`
-	Roles       []string            `json:"roles"`
-	Delegation  string              `json:"module_delegation,omitempty"`
-	segs        []string
+	Name             string              `json:"name"`
+	Description      string              `json:"description,omitempty"`
+	Method           string              `json:"method"`
+	Path             string              `json:"path"`
+	Scopes           []string            `json:"scopes"`
+	ViewScopes       map[string][]string `json:"view_scopes,omitempty"`
+	RecordTypeScopes map[string][]string `json:"record_type_scopes,omitempty"`
+	Roles            []string            `json:"roles"`
+	Delegation       string              `json:"module_delegation,omitempty"`
+	segs             []string
 }
 
 // requiredScopes uses the trusted contract's scope for a specialized list view.
@@ -259,7 +260,7 @@ func (a *App) mcp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
-		tools := a.listTools()
+		tools := a.listTools(caller)
 		if seesModuleTools(caller) {
 			tools = a.listModuleTools(r.Context(), req.ID, tools)
 		}
@@ -328,10 +329,37 @@ func (a *App) mcpCaller(r *http.Request) (domain.Principal, error) {
 	return a.principal(r)
 }
 
-func (a *App) listTools() []map[string]any {
+// toolVisible keeps explicitly nondelegable operations out of module
+// discovery and omits scoped per-record tools from unqualified discovery.
+func toolVisible(t tool, p domain.Principal) bool {
+	if t.Delegation != "none" {
+		return true
+	}
+	if p.UserID.IsZero() || (p.Source != domain.SourceUI && p.Source != domain.SourceAPIToken) ||
+		!slices.ContainsFunc(t.Roles, func(role string) bool { return p.HasRole(domain.Role(role)) }) {
+		return false
+	}
+	if p.Source == domain.SourceUI {
+		return true
+	}
+	for _, scope := range t.Scopes {
+		if !slices.Contains(p.Scopes, scope) {
+			return false
+		}
+	}
+	for _, scopes := range t.RecordTypeScopes {
+		missing := slices.ContainsFunc(scopes, func(scope string) bool { return !slices.Contains(p.Scopes, scope) })
+		if !missing {
+			return true
+		}
+	}
+	return len(t.RecordTypeScopes) == 0
+}
+
+func (a *App) listTools(p domain.Principal) []map[string]any {
 	var out []map[string]any
 	for _, t := range a.tools {
-		if !a.mounted(t) {
+		if !toolVisible(t, p) || !a.mounted(t) {
 			continue
 		}
 		var params []string
@@ -348,7 +376,9 @@ func (a *App) listTools() []map[string]any {
 		properties := map[string]any{
 			"path":  map[string]any{"type": "object", "properties": pathProps, "required": params},
 			"query": map[string]any{"type": "object"}, "body": map[string]any{},
-			"context_token": map[string]any{"type": "string"},
+		}
+		if t.Delegation != "none" {
+			properties["context_token"] = map[string]any{"type": "string"}
 		}
 		if slices.Contains(t.Transfer.Arguments, "idempotency_key") {
 			properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars}

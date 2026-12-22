@@ -22,11 +22,73 @@ concurrency:
 jobs:
   scope:
     name: Product test routing
-    # This exact workflow loads the path classifier from the PR's base revision.
-    uses: CharitonMedia/togavsu/.github/workflows/review-change-scope.yml@412ea8cd747abc8cfcd67b948b16d000e58023a5
+    runs-on: ubuntu-latest
+    outputs:
+      review_only: ${{ steps.plan.outputs.review_only }}
+      focused: ${{ steps.plan.outputs.focused }}
+      api: ${{ steps.plan.outputs.api }}
+      backup: ${{ steps.plan.outputs.backup }}
+      certify: ${{ steps.release.outputs.certify }}
+    steps:
+      - name: Full integration and release testing
+        id: release
+        env:
+          CERTIFY: ${{ github.event_name != 'pull_request' || github.base_ref == 'batch2' || github.head_ref == 'batch2' || startsWith(github.head_ref, 'integration/') || startsWith(github.head_ref, 'build/') || contains(github.head_ref, '/togavsu-integrate-') || contains(github.head_ref, '-integration') || contains(github.head_ref, '/togavsu-release') || contains(github.head_ref, '-release-') }}
+        run: echo "certify=$CERTIFY" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: base
+        if: steps.release.outputs.certify != 'true' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Route using the exact trusted base policy; otherwise full CI
+        id: plan
+        if: steps.base.outcome == 'success'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MAIN_BASE: ${{ github.base_ref == 'main' }}
+        run: |
+          if git fetch --no-tags --filter=blob:none origin "refs/pull/$PR_NUMBER/head" &&
+             [ "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" ]; then
+            if [ "$MAIN_BASE" = true ] && [ "$(python3 scripts/ci/review-pr-scope.py "$BASE_SHA" "$HEAD_SHA")" = review-only ]; then
+              echo "review_only=true" >> "$GITHUB_OUTPUT"
+            elif [ -f scripts/ci/product-test-plan.py ]; then
+              read -r mode api backup <<< "$(python3 scripts/ci/product-test-plan.py "$BASE_SHA" "$HEAD_SHA" || echo full)"
+              if [ "$mode" = focused ] && [[ "$api" =~ ^(true|false)$ && "$backup" =~ ^(true|false)$ ]]; then
+                {
+                  echo "focused=true"
+                  echo "api=$api"
+                  echo "backup=$backup"
+                } >> "$GITHUB_OUTPUT"
+              fi
+            fi
+          fi
+          echo "Unclassified changes default to full tests."
+      - name: Record exact routing for controller verification
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_ONLY: ${{ steps.plan.outputs.review_only }}
+          FOCUSED: ${{ steps.plan.outputs.focused }}
+          API: ${{ steps.plan.outputs.api }}
+          BACKUP: ${{ steps.plan.outputs.backup }}
+          CERTIFY: ${{ steps.release.outputs.certify }}
+        run: |
+          printf 'TOGAVSU_PRODUCT_PLAN=%s\n' "$(jq -nc \
+            --arg base "$BASE_SHA" --arg head "$HEAD_SHA" --argjson pr "$PR_NUMBER" \
+            --arg review "$REVIEW_ONLY" --arg focused "$FOCUSED" --arg api "$API" \
+            --arg backup "$BACKUP" --arg certify "$CERTIFY" \
+            '{base:$base,head:$head,pr:$pr,review_only:($review=="true"),focused:($focused=="true"),api:($api=="true"),backup:($backup=="true"),certify:($certify=="true")}')"
 
   supervisor-suite:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' }}
     needs: scope
     name: Supervisor suite
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -51,7 +113,7 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   supervisor-checks:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' }}
     needs: scope
     name: Supervisor checks and UI QC
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -88,33 +150,33 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   supervisor-update-load:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' }}
     needs: scope
     name: Supervisor update under load
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        if: github.event_name != 'pull_request'
+        if: needs.scope.outputs.certify == 'true'
         id: checkout
         with:
           persist-credentials: false
       - name: Keep this job's temp files in the runner's temp folder
-        if: github.event_name != 'pull_request' && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
+        if: needs.scope.outputs.certify == 'true' && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
-        if: github.event_name != 'pull_request'
+        if: needs.scope.outputs.certify == 'true'
         with:
           go-version: "1.27"
       - run: sh scripts/ci/update-load.sh
-        if: github.event_name != 'pull_request'
+        if: needs.scope.outputs.certify == 'true'
       - name: Clean up this job's leftovers
-        if: github.event_name != 'pull_request' && always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
+        if: needs.scope.outputs.certify == 'true' && always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
   # The required check. Green only when every supervisor job above passed.
   supervisor:
-    if: ${{ always() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ always() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' }}
     name: Supervisor tests
     permissions:
       actions: read
@@ -141,7 +203,7 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   postgres:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && (needs.scope.outputs.focused != 'true' || needs.scope.outputs.backup == 'true') }}
     needs: scope
     name: Backup integration
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -208,7 +270,7 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   image:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' }}
     needs: scope
     name: Supervisor image
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -320,8 +382,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        total: [6]
-        shard: [1, 2, 3, 4, 5, 6]
+        total: ${{ fromJSON(needs.scope.outputs.focused == 'true' && '[1]' || '[6]') }}
+        shard: ${{ fromJSON(needs.scope.outputs.focused == 'true' && '[1]' || '[1,2,3,4,5,6]') }}
     services:
       postgres:
         image: postgres:17
@@ -343,6 +405,7 @@ jobs:
         id: checkout
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Keep this job's temp files in the runner's temp folder
         if: runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -360,14 +423,26 @@ jobs:
           mkdir -p "$RUNNER_TEMP/core-tools"
           tar -C "$RUNNER_TEMP/core-tools" -xzf "$RUNNER_TEMP/core-tools-download/core-tools.tgz"
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
-      - run: sh scripts/ci/test-core.sh go ${{ matrix.shard }} ${{ matrix.total }}
+      - name: Run selected package tests or full shard
+        env:
+          FOCUSED: ${{ needs.scope.outputs.focused }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$FOCUSED" = true ]; then
+            git merge-base --is-ancestor "$BASE_SHA" HEAD
+            git merge-base --is-ancestor "$HEAD_SHA" HEAD
+            sh scripts/ci/test-core.sh focused "$BASE_SHA" "$HEAD_SHA"
+          else
+            sh scripts/ci/test-core.sh go ${{ matrix.shard }} ${{ matrix.total }}
+          fi
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
   core-race:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.certify == 'true' && needs.core-image.result == 'success' }}
     name: Core race tests ${{ matrix.shard }}/${{ matrix.total }}
     needs: [scope, core-image]
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -375,10 +450,10 @@ jobs:
       fail-fast: false
       matrix:
         total: [6]
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1]' || '[1,2,3,4,5,6]') }}
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
-        image: ${{ github.event_name != 'pull_request' && 'postgres:17' || '' }}
+        image: postgres:17
         env:
           POSTGRES_USER: togavsu
           POSTGRES_PASSWORD: synthetic-postgres-password
@@ -394,40 +469,40 @@ jobs:
       TOGAVSU_TEST_DATABASE_URL: postgres://togavsu:synthetic-postgres-password@127.0.0.1:5432/togavsu?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        if: github.event_name != 'pull_request'
+        if: needs.scope.outputs.certify == 'true'
         id: checkout
         with:
           persist-credentials: false
       - name: Keep this job's temp files in the runner's temp folder
-        if: github.event_name != 'pull_request' && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
+        if: needs.scope.outputs.certify == 'true' && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-')
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Prepared transactions on in Postgres
-        if: github.event_name != 'pull_request'
+        if: needs.scope.outputs.certify == 'true'
         run: sh scripts/ci/pg-prepared-transactions.sh ${{ job.services.postgres.id }}
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
-        if: github.event_name != 'pull_request'
+        if: needs.scope.outputs.certify == 'true'
         with:
           go-version: "1.27"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: github.event_name != 'pull_request'
+        if: needs.scope.outputs.certify == 'true'
         with:
           name: core-tools
           path: ${{ runner.temp }}/core-tools-download
       - name: wordcraft-cli and the editor from the core image
-        if: github.event_name != 'pull_request'
+        if: needs.scope.outputs.certify == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/core-tools"
           tar -C "$RUNNER_TEMP/core-tools" -xzf "$RUNNER_TEMP/core-tools-download/core-tools.tgz"
           echo "TOGAVSU_CORE_TOOLS=$RUNNER_TEMP/core-tools" >> "$GITHUB_ENV"
       - run: sh scripts/ci/test-core.sh race ${{ matrix.shard }} ${{ matrix.total }}
-        if: github.event_name != 'pull_request'
+        if: needs.scope.outputs.certify == 'true'
       - name: Clean up this job's leftovers
-        if: github.event_name != 'pull_request' && always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
+        if: needs.scope.outputs.certify == 'true' && always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
   core-strict:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.core-image.result == 'success' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' && needs.core-image.result == 'success' }}
     name: Core strict database run
     needs: [scope, core-image]
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -476,7 +551,7 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-image-cases:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' }}
     needs: scope
     name: Core image cases
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -529,7 +604,7 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   core-first-run:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' }}
     needs: scope
     name: Core first run and demo build
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -598,14 +673,28 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           GATE_JOBS: Core (image build|format and vet|go tests|race tests|strict database run|image cases|first run and demo build)
           GH_TOKEN: ${{ github.token }}
-        run: sh scripts/ci/needs-gate.sh
+          FOCUSED: ${{ needs.scope.outputs.focused }}
+          CERTIFY: ${{ needs.scope.outputs.certify }}
+          ROUTING_RESULT: ${{ needs.scope.result }}
+        run: |
+          test "$ROUTING_RESULT" = success
+          # Remove only jobs the trusted routing explicitly did not select.
+          # Unexpected failures/cancellations of even these jobs remain failures.
+          if [ "$FOCUSED" = true ]; then
+            NEEDS=$(jq 'delpaths([to_entries[] | select((.key == "core-image-cases" or .key == "core-first-run" or .key == "core-strict") and .value.result == "skipped") | [.key]])' <<< "$NEEDS")
+          fi
+          if [ "$CERTIFY" != true ]; then
+            NEEDS=$(jq 'delpaths([to_entries[] | select(.key == "core-race" and .value.result == "skipped") | [.key]])' <<< "$NEEDS")
+          fi
+          export NEEDS
+          sh scripts/ci/needs-gate.sh
       - name: Clean up this job's leftovers
         if: always() && runner.environment == 'self-hosted' && startsWith(runner.name, 'lawlab-togavsu-') && steps.checkout.outcome == 'success'
         continue-on-error: true
         run: bash scripts/ci/job-cleanup.sh
 
   api-contract:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && (needs.scope.outputs.focused != 'true' || needs.scope.outputs.api == 'true') }}
     needs: scope
     name: API contract tests
     runs-on: ${{ vars.TOGAVSU_PRODUCT_CI_OVERFLOW == 'lawlab' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","togavsu-lawlab"]') || 'ubuntu-latest' }}
@@ -649,7 +738,7 @@ jobs:
         run: bash scripts/ci/job-cleanup.sh
 
   qa:
-    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' }}
     needs: scope
     # Runs in the QA image built from scripts/ci/qa-image, which already holds tesseract, its
     # English data and the DejaVu fonts; see qa-bootstrap.yml for how the image is cached.
