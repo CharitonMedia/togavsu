@@ -10,9 +10,18 @@ URL is admitted only against an active durable run from one of these queues, usi
 the existing model rules, same budget ledger and existing worker result verification.
 T3 cannot dispatch Pasu, supply a prompt, run a shell, edit contracts or merge.
 Dot handles the separate reviewed Pasu base-rule sync before its first task.
-No automatic correction for an infrastructure failure, a new regression or an
-integration conflict; only an independently validated locked-criterion or scope
-failure (or approved worker limit rollover), and at most four total lane runs per PR.
+No automatic correction for unknown infrastructure failures, new regressions or
+integration conflicts. Each independently validated locked-criterion or scope
+defect has at most three correction attempts, tracked independently with
+existing backoff and exact dispatch intent. Verified terminal no-commit worker
+failures may recover the same admitted attempt, at most three recoveries per
+failure cause; they do not consume additional correction passes.
+Drafts with exact independent findings can be corrected; evidence-only findings
+use verified native check receipts rather than a coding pass. A verified
+independent pass and green native CI can establish readiness. Dot uses only
+the two LawLab local Qwens; T3 uses OpenRouter or CheaperInference only, never
+Zen or local. Unknown or ambiguous observations remain held. All existing
+protected review, dependency, budget and privacy gates remain in force.
 
 
 Scoped admission uses a dedicated pre-checkout job HMAC, verified GitHub run metadata and the exact durable dispatch

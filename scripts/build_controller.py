@@ -489,6 +489,9 @@ class Remote:
         return {"status": status, "run_id": run_id, "git": run.get("git", {}),
             "updated_at": run.get("updatedAt"), "created_at": run.get("createdAt")}
 
+    def checkpoint_runner_allowed(self, job):
+        return job.get("runner_name") == CODEX_RUNNER
+
     def review(self, check):
         if not self.authentic_checkpoint(check):
             raise ValueError("Checkpoint is not the protected workflow's actual check run")
@@ -516,7 +519,7 @@ class Remote:
         if not job_id:
             raise ValueError("Codex review has no job link")
         job = self.gh("actions/jobs/" + job_id.group(1))
-        if job.get("runner_name") != CODEX_RUNNER:
+        if not self.checkpoint_runner_allowed(job):
             raise ValueError("Codex review did not run on the guarded Render-1 runner")
         failed = check.get("conclusion") != "success"
         try:
@@ -2549,6 +2552,9 @@ class Controller:
                     return prs[0]
         return None
 
+    def published_result_ready(self, record, snapshot):
+        return snapshot["status"] == "FINISHED"
+
     def process(self, spec, record, snapshot, main):
         validate_snapshot(snapshot)  # Direct callers cannot bypass the observation boundary.
         observe_dispatch(record, snapshot)
@@ -2619,12 +2625,12 @@ class Controller:
         record.pop("active_watch", None)
         if record.get("stalled", {}).get("kind") == "active_run":
             record.pop("stalled")
-        if snapshot["status"] == "FINISHED":
+        if self.published_result_ready(record, snapshot):
             self.reset_fixed_problems(task, record, ["interrupted"], "run finished")
-        if snapshot["status"] != "FINISHED" and snapshot.get("limit"):
+        if not self.published_result_ready(record, snapshot) and snapshot.get("limit"):
             self.roll_over(task, record, snapshot)
             return False
-        if snapshot["status"] != "FINISHED":
+        if not self.published_result_ready(record, snapshot):
             self.followup(task, record, snapshot, "interrupted:" + str(snapshot.get("run_id")),
                 "Your previous run ended with status " + str(snapshot["status"]) + ". Resume the same assignment and branch, "
                 "diagnose the interruption, finish tests and PR evidence, and push. Do not merge or bypass gates.")

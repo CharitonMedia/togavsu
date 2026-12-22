@@ -16,6 +16,8 @@ gateway = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(gateway)
 
 
+CHECK={"id":123,"details_url":"https://github.com/CharitonMedia/togavsu/actions/runs/1/job/2","status":"completed","conclusion":"failure"}
+
 class ScopedIntakeTests(unittest.TestCase):
     def setUp(self):
         self.locks = {"pr:" + str(n): {"repo": intake.REPO, "approved_by": "Patrick Nolan",
@@ -26,7 +28,7 @@ class ScopedIntakeTests(unittest.TestCase):
             for n, branch in lane:
                 self.prs[n] = {"number": n, "state": "open", "merged": False,
                     "head": {"sha": intake.HISTORY[n][0], "ref": branch, "repo": {"full_name": intake.REPO}},
-                    "base": {"ref": intake.BASE[scope], "repo": {"full_name": intake.REPO}}}
+                    "base": {"ref": intake.BASE[scope], "repo": {"full_name": intake.REPO},"sha":"a"*40}, "mergeable":True}
         self.remote = Mock()
         def gh(path):
             if path.startswith("contents/"):
@@ -109,7 +111,7 @@ class ScopedIntakeTests(unittest.TestCase):
             remote.gh = self.remote.gh
             remote.specs={spec["id"]:spec}
             remote.released={"318":spec["contract_digest"]}
-            agent={"task":"pr-318","prior_corrections":0,"contract_digest":spec["contract_digest"],"pr":318,"branch":spec["branch"],"runs":[{}]*4}
+            agent={"task":"pr-318","worker":"openrouter","prior_corrections":0,"contract_digest":spec["contract_digest"],"pr":318,"branch":spec["branch"],"runs":[{}]*4}
             with self.assertRaises(bc.DispatchRefused):
                 remote.dispatch_on({"id":agent},"id","fixed")
             agent["runs"]=[]
@@ -123,6 +125,423 @@ class ScopedIntakeTests(unittest.TestCase):
             (state/"STOP").touch()
             with self.assertRaises(bc.LaneRejected):
                 remote.bound(agent)
+
+    def test_distinct_defect_after_lifetime_count_requires_exact_intent(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d)
+            spec = intake.spec_for(self.locks,318,"claude/release-add-pdf-module")
+            remote = intake.ScopedRemote(state,state,worker="openrouter",shares={"openrouter":1},
+                models={"openrouter":["synthetic-model"]},free_first=True)
+            remote.gh = self.remote.gh
+            remote.specs = {spec["id"]:spec}
+            remote.released = {"318":spec["contract_digest"]}
+            head = self.prs[318]["head"]["sha"]
+            run = {"id":"run-latest","published":{"head":head}}
+            agent = {"task":"pr-318","worker":"openrouter","prior_corrections":0,
+                "contract_digest":spec["contract_digest"],"pr":318,"branch":spec["branch"],
+                "expected_head":head,"runs":[run]*5}
+            record = {"agent_id":"id","repair_problems":{"old":{"attempts":3},"new":{"attempts":0}},
+                "intent":{"key":"review:"+head+":recovery:synthetic","previous_run":"run-latest",
+                    "repair":True,"problems":["new"]}}
+            def save():
+                (state/"controller.json").write_text(json.dumps({"tasks":{"pr-318":record}}))
+            save()
+            proof = {"task":"pr-318","head":head,"mode":"review","problems":["new"],"reviewed_base":"a"*40,"review_signature":intake.reviewed_pr_signature(self.prs[318]),"checkpoint":intake.checkpoint_identity(CHECK)}
+            remote._locked_reliability_proof = proof
+            record["pending_scoped_proof"] = proof
+            save()
+            with patch.object(bc.ActionsRemote,"dispatch_on",return_value="new-run") as dispatch, patch.object(intake,"latest_review_check",return_value=CHECK) as latest:
+                self.assertEqual(remote.dispatch_on({"id":agent},"id","fixed"),"new-run")
+                dispatch.assert_called_once()
+                self.prs[318]["body"]="changed at same SHA"
+                with self.assertRaises(bc.DispatchRefused):
+                    remote.dispatch_on({"id":agent},"id","fixed")
+                self.prs[318].pop("body")
+                latest.return_value=dict(CHECK,id=124,status="in_progress")
+                with self.assertRaises(bc.DispatchRefused):
+                    remote.dispatch_on({"id":agent},"id","fixed")
+                latest.return_value=CHECK
+                for update in ({"attempts":3},):
+                    record["repair_problems"]["new"].update(update)
+                    save()
+                    with self.assertRaises(bc.DispatchRefused):
+                        remote.dispatch_on({"id":agent},"id","fixed")
+                record["repair_problems"]["new"]["attempts"]=0
+                record["intent"]["previous_run"]="stale-run"
+                save()
+                with self.assertRaises(bc.DispatchRefused):
+                    remote.dispatch_on({"id":agent},"id","fixed")
+                record["intent"]["previous_run"]="run-latest"
+                save()
+                agent["worker"]="local"
+                with self.assertRaises(bc.DispatchRefused):
+                    remote.dispatch_on({"id":agent},"id","fixed")
+                self.assertEqual(dispatch.call_count,1)
+
+    def test_verified_interruption_recovery_is_bound_and_bounded(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            remote=Mock(work_dir=state)
+            head="a"*40
+            remote.bound.return_value={"number":318,"head":{"sha":head},"base":{"ref":"main"},"mergeable":True}
+            agent={"task":"pr-318","worker":"openrouter","prior_corrections":0,
+                "expected_head":head,"runs":[{"id":"run-last","published":{"head":head}}]}
+            receipt={"run":"run-last","head":head,"cause":"OpenCode compaction output limit","problems":["only-this-defect"],"dispatched_problems":["only-this-defect"]}
+            record={"agent_id":"id","intent":{"key":"rollover:run-last","previous_run":"run-last",
+                "repair":False},"worker_recovery_receipts":[receipt]}
+            proof=dict(receipt,task="pr-318",mode="interruption",review_signature=intake.reviewed_pr_signature(remote.bound.return_value),checkpoint=intake.checkpoint_identity(CHECK))
+            record["pending_scoped_proof"]=proof
+            record["scoped_attempts"]={"run-last":["only-this-defect"]}
+            def save():
+                (state/"controller.json").write_text(json.dumps({"tasks":{"pr-318":record}}))
+            save()
+            with patch.object(bc.ActionsRemote,"dispatch_on",return_value="recovered") as dispatch, patch.object(intake,"latest_review_check",return_value=CHECK):
+                self.assertEqual(intake.verified_recovery_dispatch(remote,{"id":agent},"id","fixed",head,proof),"recovered")
+                record["worker_recovery_receipts"]=[receipt,dict(receipt,run="run-a"),dict(receipt,run="run-b"),dict(receipt,run="run-c")]
+                save()
+                with self.assertRaises(bc.DispatchRefused):
+                    intake.verified_recovery_dispatch(remote,{"id":agent},"id","fixed",head,proof)
+                record["worker_recovery_receipts"]=[]
+                save()
+                with self.assertRaises(bc.DispatchRefused):
+                    intake.verified_recovery_dispatch(remote,{"id":agent},"id","fixed",head,proof)
+                self.assertEqual(dispatch.call_count,1)
+
+    def test_rewording_does_not_reopen_exhausted_issue(self):
+        a={"kind":"acceptance","criterion":"A","file":"a.py:10","detail":"Missing validation"}
+        same=dict(a,file="a.py:42",detail="Missing validation")
+        restated=dict(a,detail="Validation is absent")
+        distinct=dict(a,file="b.py",detail="Missing different validation")
+        record={"repair_problems":{}}
+        self.assertTrue(intake.identify_findings(record,[a]))
+        key=intake.finding_fingerprint(a)
+        record["repair_problems"][key]={"attempts":3}
+        self.assertTrue(intake.identify_findings(record,[same]))
+        self.assertFalse(intake.identify_findings(record,[restated]))
+        record["repair_problems"][intake.finding_fingerprint(restated)]={"attempts":0}
+        self.assertFalse(intake.identify_findings(record,[restated]))
+        self.assertFalse(intake.identify_findings(record,[a,restated]))
+        distinct_same_file=dict(a,file="a.py:44",detail="Different validation elsewhere")
+        self.assertTrue(intake.identify_findings(record,[a,distinct_same_file]))
+        self.assertTrue(intake.identify_findings(record,[distinct]))
+        self.assertEqual(record["repair_problems"][key]["attempts"],3)
+
+    def test_recovery_preserves_attempt_defects_and_limit_count(self):
+        agent={"runs":[{"id":"current"},{"id":"old"}]}
+        record={"scoped_attempts":{"current":["only-B"]}}
+        self.assertEqual(intake.bound_attempt(record,agent,{"id":"current"},[]),["only-B"])
+        self.assertIsNone(intake.bound_attempt(record,agent,{"id":"unbound"},[]))
+        for n in range(3):
+            self.assertTrue(intake.bounded_recovery(record,{"run":str(n),"cause":"provider usage limit"}))
+        self.assertFalse(intake.bounded_recovery(record,{"run":"fourth","cause":"provider usage limit"}))
+        record["delivered"]=["rollover:2"]
+        self.assertFalse(intake.bounded_recovery(record,{"run":"2","cause":"provider usage limit"}))
+
+    def test_terminal_failure_requires_actual_last_worker_error(self):
+        job={"steps":[{"name":"Run assignment","started_at":"2026-12-22T01:00:00Z",
+            "completed_at":"2026-12-22T01:00:10Z"}]}
+        known=b"2026-12-22T01:00:05Z Error: Compaction summary reached the output token limit\n"
+        exit_line=b"2026-12-22T01:00:06Z ##[error]Process completed with exit code 1.\n"
+        self.assertEqual(intake.terminal_worker_cause(known+exit_line,job),"OpenCode compaction output limit")
+        wrong=b"2026-12-22T01:00:05.5Z Error: unrelated failure\n"
+        self.assertIsNone(intake.terminal_worker_cause(known+wrong+exit_line,job))
+        self.assertIsNone(intake.terminal_worker_cause(known+exit_line+b"2026-12-22T01:00:07Z Error: unrelated failure\n",job))
+        self.assertIsNone(intake.terminal_worker_cause(known,job))
+
+    def test_consecutive_clean_target_updates_preserve_published_chain(self):
+        record={"updated_for":["h","main1"]}
+        remote=Mock()
+        with patch.object(intake,"integrated_head",side_effect=lambda remote,actual,expected,pair: actual==expected or (pair and pair[0]==expected)) as verify:
+            self.assertTrue(intake.verify_integrated_result(remote,record,"h","h1"))
+            record["updated_for"]=["h1","main2"]
+            self.assertTrue(intake.verify_integrated_result(remote,record,"h","h2"))
+            self.assertTrue(intake.verify_integrated_result(remote,record,"h","h2"))
+            self.assertEqual(len(record["scoped_integrations"]),2)
+            self.assertEqual(verify.call_count,2)
+            self.assertFalse(intake.verify_integrated_result(remote,record,"h","unapproved"))
+
+    def test_legacy_history_recovers_authenticated_prior_defect_identity(self):
+        old={"kind":"acceptance","criterion":"A","file":"old.py:2","detail":"Old defect"}
+        new=dict(old,file="new.py:3",detail="Different defect")
+        key=intake.finding_fingerprint(old)
+        head="a"*40
+        base="b"*40
+        spec=intake.spec_for(self.locks,318,"claude/release-add-pdf-module")
+        pr=self.prs[318]
+        report={"task_id":"unassigned","reviewed_head":head,"reviewed_base":base,
+                "verdict":"fail","findings":[old],"summary":"locked failure","contract_digest":spec["contract_digest"]}
+        context={"task_id":"unassigned","head":head,"base":base,"pr":318,"body":"prior body",
+                 "title":"prior title","base_ref":"main","contract_digest":spec["contract_digest"]}
+        remote=Mock()
+        check={"id":123,"name":"Codex checkpoint","status":"completed","conclusion":"failure"}
+        remote.gh.side_effect=lambda path: {"check_runs":[check]} if "/check-runs?" in path else {"behind_by":0}
+        remote.native_check.return_value=check
+        remote.review.return_value=(report,context)
+        record={"repair_problems":{key:{"attempts":3}},"delivered":["review:"+head+":recovery:old"]}
+        self.assertFalse(intake.identify_findings(record,[new]))
+        intake.reconcile_legacy_findings(remote,record,spec,pr,base)
+        self.assertTrue(intake.identify_findings(record,[new]))
+        self.assertEqual(record["repair_problems"][key]["attempts"],3)
+        self.assertEqual(record["scoped_history_receipts"]["123"]["head"],head)
+
+    def reliability_fixture(self, status):
+        spec=intake.spec_for(self.locks,318,"claude/release-add-pdf-module")
+        head="a"*40
+        pr=dict(self.prs[318],head=dict(self.prs[318]["head"],sha=head),
+                mergeable=True,draft=True)
+        record={"agent_id":"id"}
+        snapshot={"status":status,"run_id":"current"}
+        controller=Mock(base="main")
+        controller.approved_assignment.return_value=True
+        controller.remote.load.return_value={"id":{"expected_head":head,"runs":[
+            {"id":"current","base":head,"published":{"head":head},"limit_marked":True}]}}
+        controller.remote.bound.return_value=pr
+        controller.remote.changed_files.return_value=[]
+        controller.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":1}
+        return controller,spec,record,snapshot,pr
+
+    def test_draft_refresh_before_waiting_on_stale_review(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
+        with patch.object(bc,"validate_snapshot"), patch.object(intake,"protection_enforces_checkpoints",return_value=True), patch.object(intake,"current_review",return_value=(None,None,None)) as review:
+            intake.process_reliability(c,spec,record,snapshot,"b"*40)
+        self.assertEqual(record["updated_for"],["a"*40,"b"*40])
+        c.remote.gh.assert_any_call("pulls/318/update-branch","PUT",{"expected_head_sha":"a"*40})
+        review.assert_called_once()
+        c.followup.assert_not_called()
+
+    def test_pending_draft_review_never_refreshes_unsafe_branch(self):
+        for labels,files in [([{"name":"togavsu-task:other"}],[]),
+                             ([],[{"filename":next(iter(bc.PROTECTED))}]),
+                             ([],[{"filename":"public.py","previous_filename":".github/other.yml"}])]:
+            with self.subTest(labels=labels,files=files):
+                c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
+                pr["labels"]=labels
+                c.remote.changed_files.return_value=files
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(None,None,None)) as review:
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                c.halt.assert_called_once()
+                c.followup.assert_not_called()
+                review.assert_not_called()
+                self.assertNotIn("updated_for",record)
+
+    def test_clean_updated_interruption_routes_fresh_locked_review(self):
+        for retained in (True,False):
+            with self.subTest(retained=retained):
+                c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+                c.plan={"max_corrections_per_assignment":3}
+                record["halted"]=intake.INTERRUPTED
+                entry=c.remote.load.return_value["id"]["runs"][0]
+                entry.update(base="c"*40,published={"head":"c"*40},github_run_id=123)
+                record["scoped_integrations"]=[["c"*40,"b"*40,"a"*40]]
+                if retained:
+                    record["verified_interrupted_results"]={"current":{"run":"current","head":"c"*40,
+                        "job":123,"artifact":456,"cause":"OpenCode compaction output limit","discarded_uncommitted":True}}
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+                f={"kind":"acceptance","criterion":"A","file":"x.py:4","detail":"Fresh locked defect"}
+                report={"verdict":"fail","findings":[f]}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=None) as verify:
+                    intake.process_reliability(c,spec,record,snapshot,"a"*40)
+                if retained:
+                    verify.assert_not_called()
+                    c.followup.assert_called_once()
+                    self.assertTrue(c.followup.call_args.kwargs["repair"])
+                    self.assertNotIn("halted",record)
+                else:
+                    c.followup.assert_not_called()
+                    c._process_existing.assert_called_once()
+
+    def test_unchanged_interruption_remains_recoverable_behind_clean_target(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        pr["draft"]=False
+        f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
+        report={"verdict":"fail","findings":[f]}
+        c.remote.changed_files.return_value=[]
+        receipt={"run":"current","head":"a"*40,"cause":"OpenCode compaction output limit"}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=receipt) as verify:
+            intake.process_reliability(c,spec,record,snapshot,"b"*40)
+        verify.assert_called_once()
+        c.followup.assert_called_once()
+        self.assertFalse(c.followup.call_args.kwargs["repair"])
+        self.assertEqual(record["scoped_attempts"]["current"],[intake.finding_fingerprint(f)])
+
+    def test_limit_never_rolls_over_regression_even_if_behind(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        snapshot["limit"]={"worker":"openrouter"}
+        report={"verdict":"fail","findings":[{"kind":"regression","file":"x.py"}]}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)) as review:
+            intake.process_reliability(c,spec,record,snapshot,"b"*40)
+        review.assert_called_once()
+        c.hold_review.assert_called_once()
+        c.followup.assert_not_called()
+        c.roll_over.assert_not_called()
+
+    def test_legacy_lifetime_halt_reassessed_only_after_locked_review(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
+        record["halted"]=intake.OBSOLETE_RUN_CAP
+        c.remote.changed_files.return_value=[]
+        report={"verdict":"pass","findings":[]}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"refresh_scoped_target",return_value=False):
+            intake.process_reliability(c,spec,record,snapshot,"b"*40)
+        self.assertNotIn("halted",record)
+        self.assertEqual(record["recovered_halts"][0]["reason"],intake.OBSOLETE_RUN_CAP)
+
+    def test_provider_limit_evidence_only_no_worker_dispatch(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        snapshot["limit"]={"worker":"openrouter"}
+        c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+        c.remote.changed_files.return_value=[]
+        f={"kind":"acceptance","criterion":"A","file":"review-context.json","detail":"No source change is required"}
+        report={"verdict":"fail","findings":[f]}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"reconcile_evidence",return_value=False) as reconcile:
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        reconcile.assert_called_once()
+        c.followup.assert_not_called()
+        self.assertEqual(snapshot["status"],"ERROR")
+
+    def test_definite_refused_merge_allows_fresh_locked_correction(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
+        c.plan={"max_corrections_per_assignment":3}
+        c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+        c.remote.changed_files.return_value=[]
+        intent={"head":"a"*40,"base":"b"*40,"time":"2026-12-22T01:00:00Z"}
+        record["merge_intent"]=intent
+        record["merge_blocked"]={"head":"a"*40,"last":"2026-12-22T01:00:01Z","attempts":1}
+        f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
+        report={"verdict":"fail","findings":[f]}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)):
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        c.followup.assert_called_once()
+        self.assertTrue(c.followup.call_args.kwargs["repair"])
+        self.assertNotIn("merge_intent",record)
+        self.assertEqual(record["refused_merge_intents"],[intent])
+        self.assertFalse(intake.known_refused_merge({"merge_intent":dict(intent,result_sha="c"*40),"merge_blocked":record["merge_blocked"]}))
+
+    def test_limit_after_verified_target_update_routes_fresh_defect(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        c.plan={"max_corrections_per_assignment":3}
+        snapshot["limit"]={"worker":"openrouter"}
+        agent=c.remote.load.return_value["id"]
+        agent["runs"][0]["base"]="c"*40
+        agent["runs"][0]["published"]["head"]="c"*40
+        record["scoped_integrations"]=[["c"*40,"b"*40,"a"*40]]
+        c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+        c.remote.changed_files.return_value=[]
+        f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Fresh locked defect"}
+        report={"verdict":"fail","findings":[f]}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption") as verify:
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        verify.assert_not_called()
+        c.followup.assert_called_once()
+        self.assertTrue(c.followup.call_args.kwargs["repair"])
+        self.assertEqual(record["agent_status"],"ERROR")
+
+    def test_provider_limit_partial_result_refreshes_stale_target_before_counted_pass(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        c.plan={"max_corrections_per_assignment":3}
+        snapshot["limit"]={"worker":"openrouter"}
+        c.remote.load.return_value["id"]["runs"][0]["base"]="c"*40
+        c.remote.changed_files.return_value=[]
+        f={"kind":"acceptance","criterion":"A","file":"x.py:13","detail":"Defect on old base"}
+        report={"verdict":"fail","findings":[f]}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"refresh_scoped_target",return_value=False) as refresh:
+            intake.process_reliability(c,spec,record,snapshot,"b"*40)
+        refresh.assert_called_once()
+        c.followup.assert_not_called()
+
+    def test_evidence_reconciliation_refuses_superseding_checkpoint(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
+        protection={"required_status_checks":{"contexts":list(bc.REQUIRED)}}
+        checks={k:{"status":"completed","conclusion":"success"} for k in bc.REQUIRED}
+        checks["Codex checkpoint"]=dict(CHECK,id=456)
+        c.remote.checks.return_value=checks
+        intake.reconcile_evidence(c,spec,record,pr,"a"*40,{}, {}, CHECK,protection,True)
+        self.assertIn("Await exact-head",record["waiting"])
+        c.remote.gh.assert_not_called()
+        c.remote.graphql.assert_not_called()
+
+    def test_terminal_dirty_worktree_without_published_commit_is_recoverable(self):
+        import io, zipfile
+        head="a"*40
+        entry={"id":"run-current","base":head,"published":{"head":head},"github_run_id":123}
+        agent={"task":"pr-363","branch":"pasu/06-chat"}
+        record={"agent_id":"id"}
+        result=dict(agent,agent_id="id",run_id="run-current",head=head,base=head,
+                    claude_outcome="failure",uncommitted=True)
+        run={"id":123,"path":".github/workflows/lane-agent.yml","event":"workflow_dispatch",
+             "head_branch":"main","run_attempt":1,"display_title":"Lane run-current","status":"completed","conclusion":"failure"}
+        job={"id":456,"run_id":123,"name":"Lane agent","runner_name":"lawlab-togavsu-4","conclusion":"failure",
+             "steps":[{"name":"Run assignment","started_at":"2026-12-22T01:00:00Z","completed_at":"2026-12-22T01:00:10Z"}]}
+        log=b"2026-12-22T01:00:05Z Error: Compaction summary reached the output token limit\n2026-12-22T01:00:06Z ##[error]Process completed with exit code 1.\n"
+        def artifact(bundle):
+            out=io.BytesIO()
+            with zipfile.ZipFile(out,"w") as z:
+                z.writestr("lane-result.json",json.dumps(result))
+                if bundle:z.writestr("lane.bundle","unexpected")
+            return out.getvalue()
+        remote=Mock()
+        replies={"actions/runs/123":run,"actions/runs/123/artifacts":{"artifacts":[{"name":"lane-run-current","id":789,"expired":False,"size_in_bytes":100}]},
+            "actions/artifacts/789/zip":artifact(False),"actions/runs/123/jobs":{"jobs":[job]},"actions/jobs/456/logs":log}
+        remote.gh.side_effect=lambda path,**kwargs: replies[path]
+        c=Mock(remote=remote)
+        with patch.object(intake.sqlite3,"connect") as connect:
+            connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value=("123",)
+            receipt=intake.verify_interruption(c,record,agent,entry,head)
+            self.assertTrue(receipt["discarded_uncommitted"])
+            replies["actions/artifacts/789/zip"]=artifact(True)
+            self.assertIsNone(intake.verify_interruption(c,record,agent,entry,head))
+
+    def test_full_line_column_span_does_not_misidentify_overlap(self):
+        original={"kind":"acceptance","criterion":"A","file":"internal/api.go:21:5-23:8","detail":"Missing validation"}
+        duplicate=dict(original,file="internal/api.go:22",detail="Validation absent")
+        other=dict(original,file="internal/api.go:50:3-51:8",detail="Different finding")
+        self.assertEqual(intake.finding_span(original),(21,23))
+        self.assertEqual(intake.finding_span(other),(50,51))
+        record={"repair_problems":{intake.finding_fingerprint(original):{"attempts":3}}}
+        result=intake.identified_findings(record,[original,duplicate,other])
+        self.assertEqual(result,[original,other])
+
+    def test_acknowledged_recovery_binds_only_actual_dispatched_subset(self):
+        c=object.__new__(intake.ScopedController)
+        record={"pending_scoped_proof":{"mode":"interruption","problems":["A","B"],"dispatched_problems":["A"]}}
+        with patch.object(bc.Controller,"acknowledge") as ack:
+            c.acknowledge(record,"new-run")
+        self.assertEqual(record["scoped_attempts"]["new-run"],["A"])
+        ack.assert_called_once()
+
+    def test_verified_no_commit_interruption_can_reconcile_evidence_without_worker(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        record["halted"]=intake.INTERRUPTED
+        c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+        c.remote.changed_files.return_value=[]
+        f={"kind":"acceptance","criterion":"A","file":"review-context.json","detail":"No source change is required"}
+        report={"verdict":"fail","findings":[f]}
+        receipt={"run":"current","head":"a"*40,"cause":"OpenCode compaction output limit"}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=receipt),patch.object(intake,"reconcile_evidence",return_value=False) as reconcile:
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        reconcile.assert_called_once()
+        c.followup.assert_not_called()
+        self.assertEqual(snapshot["status"],"ERROR")
+        self.assertNotIn("halted",record)
+
+    def test_scoped_render1_runner_requires_exact_id_without_global_expansion(self):
+        job={"runner_name":"render-1-codex-6","runner_id":46}
+        self.assertFalse(bc.Remote().checkpoint_runner_allowed(job))
+        with tempfile.TemporaryDirectory() as d:
+            remote=intake.ScopedRemote(Path(d),Path(d),worker="openrouter",shares={"openrouter":1},
+                models={"openrouter":["synthetic-model"]},free_first=True)
+            self.assertTrue(remote.checkpoint_runner_allowed(job))
+            self.assertFalse(remote.checkpoint_runner_allowed(dict(job,runner_id=21)))
+            self.assertFalse(remote.checkpoint_runner_allowed(dict(job,runner_name="untrusted")))
+
+    def test_scoped_routes_are_separate(self):
+        remote=Mock(free_first=True,models={})
+        intake.configure_scoped_routing(remote,"pasu")
+        self.assertEqual(remote.shares,{"local":1})
+        self.assertEqual(remote.rollover,["local"])
+        intake.configure_scoped_routing(remote,"t3")
+        self.assertEqual(remote.rollover,["openrouter","cheaper-free","cheaper-paid"])
+        self.assertNotIn("local",remote.shares)
+        self.assertNotIn("zen",remote.rollover)
 
     def test_scoped_gateway_preserves_both_stops_and_rejects_other_runs(self):
         with tempfile.TemporaryDirectory() as d:
