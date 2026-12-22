@@ -10,6 +10,9 @@ import build_controller as b
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
+import tempfile
+from types import SimpleNamespace
 import sys
 import uuid
 
@@ -24,6 +27,10 @@ ASSIGNMENTS = {
              (366, "pasu/09-acceptance")],
 }
 BASE = {"t3": "main", "pasu": "build/pasu"}
+PARALLEL_PASU = {363, 364, 365}
+LOCAL_MODELS = ("qwen4-xenithium-b70-2", "qwen4-xenithium-b70-1")
+RECOVERY_EXHAUSTED = "Three verified recoveries of identical worker failure exhausted"
+RUN_TERMINAL_KEYS = ("published", "rejected", "refused", "lost", "stopped")
 # Reviewed admission snapshots: #313 explicitly reached review round seven;
 # #362 has extensive corrective history without durable pass accounting, so
 # conservatively exhaust its automated allowance rather than invent a reset.
@@ -162,7 +169,8 @@ def configure_scoped_routing(remote, scope):
     if scope == "pasu":
         remote.shares = {"local": 1}
         remote.rollover = ["local"]
-        remote.models["local"] = ["qwen4-xenithium-b70-2", "qwen4-xenithium-b70-1"]
+        remote.models["local"] = list(LOCAL_MODELS)
+        remote.lane_limits["local"] = 2
     elif scope == "t3":
         remote.shares = {"openrouter": 1, "cheaper-free": 1}
         remote.rollover = ["openrouter", "cheaper-free", "cheaper-paid"]
@@ -385,6 +393,10 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
     if not agent['runs'][-1].get('published'):
         raise b.DispatchRefused('Earlier scoped run unresolved',halt=True)
     if proof['mode']=='review':
+        decision=proof.get("agent_disposition")
+        if decision and (record.get("agent_disposition")!=decision or not valid_disposition(record,agent["runs"][-1])
+                         or not set(proof["problems"])<=set(decision["problems"])):
+            raise DispatchRefused("Agent direction does not match exact persisted current defect authority",halt=True)
         if proof.get('reviewed_base')!=pr['base'].get('sha'):
             raise DispatchRefused('Counted correction lacks current reviewed target',halt=False)
         windows=record.get('repair_problems',{})
@@ -421,7 +433,44 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
     # Existing ActionsRemote dispatch preserves GitHub workflow admission,
     # persisted registry, gateway budget, and exact base. Only the raw
     # lifetime-launch cap is replaced by the verified per-defect intent.
-    return b.ActionsRemote.dispatch_on(self,registry,agent_id,prompt,head)
+    return dispatch_scoped_on(self,registry,agent_id,prompt,head)
+
+
+def available_local_model(remote, registry, agent_id):
+    busy=set()
+    lanes=dict(registry)
+    for path in sorted(remote.shared_dir.glob(".build-state*/lane-agents.json")):
+        if path.resolve()==remote.registry_path.resolve():
+            continue
+        try:
+            lanes.update({str(path)+":"+k:v for k,v in json.loads(path.read_text()).items()})
+        except (OSError,ValueError):
+            return None
+    for key,agent in lanes.items():
+        if key==agent_id or agent.get("retired") or agent.get("worker")!="local" or not agent.get("runs"):
+            continue
+        if not any(agent["runs"][-1].get(k) for k in RUN_TERMINAL_KEYS):
+            models=set(agent.get("model","").split(",")) & set(LOCAL_MODELS)
+            if not models:
+                return None
+            busy.update(models)
+    return next((model for model in LOCAL_MODELS if model not in busy),None)
+
+
+def dispatch_scoped_on(remote,registry,agent_id,prompt,head):
+    agent=registry[agent_id]
+    if agent.get("pr") in PARALLEL_PASU | {362,366}:
+        if agent.get("worker")!="local":
+            raise DispatchRefused("Pasu must use a local worker",halt=True)
+        model=available_local_model(remote,registry,agent_id)
+        if not model:
+            raise b.WorkersLimited(remote.soonest_reset())
+        # This single identity is persisted by the admitted dispatch. There is no
+        # fallback that could send both jobs to the same physical model.
+        agent["model"]=model
+        remote.store(registry)
+    return b.ActionsRemote.dispatch_on(remote,registry,agent_id,prompt,head)
+
 
 def latest_review_check(remote, head):
     raw=list(b.github_rows(lambda page:remote.gh(f'commits/{head}/check-runs?per_page=100&page={page}')['check_runs']))
@@ -485,9 +534,11 @@ def terminal_worker_cause(log, job):
     return known.get(terminal)
 
 
-def verify_interruption(self,record,agent,entry,head):
+def verify_interruption(self,record,agent,entry,head,committed=False):
     jid=entry.get('github_run_id')
-    if not jid or entry.get('base')!=head or entry.get('published',{}).get('head')!=head:
+    base=entry.get('base')
+    if (not jid or entry.get('published',{}).get('head')!=head
+            or (head!=base)!=committed):
         return None
     run=self.remote.gh('actions/runs/'+str(jid))
     if (run.get('id')!=jid or run.get('path')!='.github/workflows/lane-agent.yml' or run.get('event')!='workflow_dispatch' or run.get('head_branch')!='main'
@@ -499,16 +550,29 @@ def verify_interruption(self,record,agent,entry,head):
         lease=db.execute('select job from scoped_leases where run=?',(entry['id'],)).fetchone()
     if not lease or lease[0]!=str(jid):return None
     arts=self.remote.gh('actions/runs/'+str(jid)+'/artifacts')['artifacts']
-    found=[a for a in arts if a['name']=='lane-'+entry['id'] and not a['expired'] and a['size_in_bytes']<1000000]
+    found=[a for a in arts if a['name']=='lane-'+entry['id'] and not a['expired']
+           and a['size_in_bytes']<(b.LANE_ARTIFACT_LIMIT if committed else 1000000)]
     if len(found)!=1:return None
     with zipfile.ZipFile(io.BytesIO(self.remote.gh('actions/artifacts/'+str(found[0]['id'])+'/zip',binary=True))) as z:
         # A failed lane's dirty worktree is not a published commit. The
         # trusted packager creates a bundle only for a changed committed head.
         # Require the exact unchanged result and absence of any commit bundle.
         result=[i for i in z.infolist() if i.filename=='lane-result.json' and i.file_size<1000000]
-        if len(result)!=1 or any(Path(i.filename).name=='lane.bundle' for i in z.infolist()):return None
+        bundles=[i for i in z.infolist() if Path(i.filename).name=='lane.bundle']
+        if len(result)!=1 or len(bundles)!=int(committed):return None
         d=json.loads(z.read(result[0]))
-    if not (d.get('agent_id')==record['agent_id'] and d.get('run_id')==entry['id'] and d.get('task')==agent['task'] and d.get('branch')==agent['branch'] and d.get('head')==d.get('base')==head
+        if committed:
+            if bundles[0].filename!='lane.bundle' or bundles[0].file_size>b.LANE_ARTIFACT_LIMIT:
+                return None
+            with tempfile.TemporaryDirectory() as directory:
+                bundle=Path(directory)/'lane.bundle'
+                bundle.write_bytes(z.read(bundles[0]))
+                listing=subprocess.run(['git','bundle','list-heads',str(bundle)],check=False,capture_output=True,text=True,timeout=30)
+                if listing.returncode or listing.stdout.strip()!=head+' refs/heads/lane':
+                    return None
+            if self.remote.gh('compare/'+base+'...'+head).get('behind_by')!=0:
+                return None
+    if not (d.get('agent_id')==record['agent_id'] and d.get('run_id')==entry['id'] and d.get('task')==agent['task'] and d.get('branch')==agent['branch'] and d.get('head')==head and d.get('base')==base
         and d.get('claude_outcome')=='failure' and type(d.get('uncommitted')) is bool):
         return None
     jobs=self.remote.gh('actions/runs/'+str(jid)+'/jobs')['jobs'];jobs=[j for j in jobs if j['name']=='Lane agent' and j.get('run_id')==jid and j['conclusion']=='failure' and j.get('runner_name','').startswith('lawlab-togavsu-')]
@@ -517,7 +581,11 @@ def verify_interruption(self,record,agent,entry,head):
     if len(log)>30000000:return None
     cause=terminal_worker_cause(log,jobs[0])
     if not cause:return None
-    return {'run':entry['id'],'job':jid,'artifact':found[0]['id'],'head':head,'cause':cause,'discarded_uncommitted':d['uncommitted'],'time':b.now()}
+    receipt={'run':entry['id'],'job':jid,'artifact':found[0]['id'],'head':head,'cause':cause,'discarded_uncommitted':d['uncommitted'],'time':b.now()}
+    if committed:
+        receipt['committed_partial']=True
+        receipt['base']=base
+    return receipt
 
 def refresh_scoped_target(self, spec, record, pr, head, main):
     key = [head, main]
@@ -574,14 +642,113 @@ def preserve_refused_merge(record):
         record.setdefault("refused_merge_intents",[]).append(record.pop("merge_intent"))
 
 
+def valid_disposition(record,entry):
+    decision=record.get("agent_disposition")
+    return bool(decision and decision.get("mode") in ("repair","rebuild")
+                and decision.get("run")==entry["id"]
+                and decision.get("published")==entry.get("published",{}).get("head")
+                and decision.get("job")==entry.get("github_run_id")
+                and not any(x.get("run")==entry["id"] for x in record.get("agent_dispositions",[])))
+
+
+def terminal_admitted(remote,entry):
+    jid=entry.get("github_run_id")
+    if not jid or not entry.get("published",{}).get("head"):
+        return False
+    run=remote.gh("actions/runs/"+str(jid))
+    if not (run.get("id")==jid and run.get("path")==".github/workflows/lane-agent.yml"
+            and run.get("event")=="workflow_dispatch" and run.get("head_branch")=="main"
+            and run.get("display_title")=="Lane "+entry["id"] and run.get("run_attempt")==1
+            and run.get("status")=="completed" and run.get("conclusion") in ("success","failure")):
+        return False
+    jobs=remote.gh("actions/runs/"+str(jid)+"/jobs")["jobs"]
+    admitted=[j for j in jobs if j.get("name")=="Lane agent" and j.get("run_id")==jid
+              and j.get("runner_name","").startswith("lawlab-togavsu-")
+              and j.get("status")=="completed" and j.get("conclusion")==run["conclusion"]]
+    if len(admitted)!=1:
+        return False
+    ledger=Path.home()/".config/togavsu-controller/build-budget.sqlite3"
+    with sqlite3.connect("file:"+str(ledger)+"?mode=ro",uri=True) as db:
+        lease=db.execute("SELECT job FROM scoped_leases WHERE run=?",(entry["id"],)).fetchone()
+    return bool(lease and lease[0]==str(jid))
+
+
+def request_disposition(state,scope,number,mode,head,remote):
+    choices=dict(ASSIGNMENTS[scope])
+    if number not in choices or mode not in ("repair","rebuild") or not re.fullmatch(r"[0-9a-f]{40}",head):
+        raise ValueError("Disposition outside assigned PR scope")
+    sequence=list(choices)
+    pos=sequence.index(number)
+    spec=spec_for(contracts(remote),number,choices[number],sequence[pos-1] if pos else None)
+    released=json.loads((state/"requests.json").read_text())
+    if released.get(str(number))!=spec["contract_digest"]:
+        raise ValueError("Missing exact approved assignment")
+    path=state/"controller.json"
+    data=json.loads(path.read_text());record=data["tasks"].get(spec["id"],{})
+    if record.get("completed") or record.get("intent") or record.get("merge_intent") or record.get("pr")!=number:
+        raise ValueError("No safely disposable existing assignment")
+    remote.specs={spec["id"]:spec}
+    remote.released=released
+    registry=remote.load();agent=registry.get(record["agent_id"],{})
+    entry=agent["runs"][-1]
+    pr=remote.bound(agent)
+    if not exact_pr(pr,spec,BASE[scope]) or pr["head"]["sha"]!=head or agent.get("expected_head")!=head:
+        raise ValueError("Disposition head moved")
+    if any(l["name"].startswith("togavsu-task:") for l in pr.get("labels",[])):
+        raise ValueError("Pinned assignment label changed")
+    for f in remote.changed_files(number):
+        paths={f["filename"],f.get("previous_filename","")}
+        if paths & b.PROTECTED or any(p.startswith(("deploy/controller/",".cursor/",".github/")) for p in paths):
+            raise ValueError("Protected control files cannot be disposed")
+    if not verify_integrated_result(remote,record,entry.get("published",{}).get("head"),head) or not terminal_admitted(remote,entry):
+        raise ValueError("Latest worker not independently verified terminal")
+    if record.get("halted") not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT,RECOVERY_EXHAUSTED):
+        raise ValueError("Unsafe or unresolved non-worker halt")
+    if record.get("halted")==RECOVERY_EXHAUSTED and mode!="rebuild":
+        raise ValueError("Identical recovery exhausted; only a distinct rebuild strategy may be considered")
+    main=remote.gh("git/ref/heads/"+BASE[scope])["object"]["sha"]
+    report,context,check=current_review(SimpleNamespace(remote=remote),pr,spec,main)
+    if not report or report["verdict"]!="fail" or not report["findings"] or any(
+            f.get("kind") not in ("acceptance","scope") or (f["kind"]=="acceptance" and f.get("criterion") not in spec["criteria"])
+            for f in report["findings"]):
+        raise ValueError("No current authorized defect for disposition")
+    findings=identified_findings(record,report["findings"])
+    if not findings:
+        reconcile_legacy_findings(remote,record,spec,pr,main)
+        findings=identified_findings(record,report["findings"])
+    problems=sorted({finding_fingerprint(f) for f in findings
+                    if record.get("repair_problems",{}).get(finding_fingerprint(f),{}).get("attempts",0)<3})
+    if not problems:
+        raise ValueError("No remaining per-defect allowance")
+    if mode=="rebuild" and set(problems)!={finding_fingerprint(f) for f in report["findings"]}:
+        raise ValueError("Rebuild cannot bypass exhausted or ambiguous current findings")
+    if mode=="rebuild" and any(x.get("mode")=="rebuild" and set(x.get("problems",[]))&set(problems)
+                                for x in record.get("agent_dispositions",[])):
+        raise ValueError("Rebuild already attempted for this defect; no repeat")
+    old=record.get("agent_disposition")
+    if old:
+        if valid_disposition(record,entry) and old.get("mode")==mode and old.get("head")==head:
+            return {"queued":number,"mode":mode,"head":head,"duplicate":True,"status":"already queued"}
+        raise ValueError("Existing unresolved agent disposition")
+    decision={"agent":scope,"mode":mode,"head":head,"run":entry["id"],"job":entry["github_run_id"],
+              "published":entry["published"]["head"],"contract":spec["contract_digest"],
+              "problems":problems,"checkpoint":checkpoint_identity(check),"time":b.now()}
+    record["agent_disposition"]=decision
+    atomic(path,data)
+    return {"queued":number,"mode":mode,"head":head,"status":"verified disposition queued; controller dispatch only"}
+
+
 def process_reliability(self,spec,record,snapshot,main):
     task=spec.get('id');number=spec.get('existing_pr')
     if (task not in ALLOWED or snapshot.get('status') not in ('FINISHED','ERROR')
-        or any(record.get(k) for k in ('intent','completed')) or (record.get('merge_intent') and not known_refused_merge(record)) or record.get('halted') not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT)):
+        or any(record.get(k) for k in ('intent','completed')) or (record.get('merge_intent') and not known_refused_merge(record)) or record.get('halted') not in (None,INTERRUPTED,OBSOLETE_RUN_CAP,LIMIT_HALT,RECOVERY_EXHAUSTED)):
         return self._process_existing(spec,record,snapshot,main)
     b.validate_snapshot(snapshot)
     if not self.approved_assignment(spec,record):return self._process_existing(spec,record,snapshot,main)
     registry=self.remote.load();agent=registry[record['agent_id']];entry=agent['runs'][-1]
+    decision=record.get("agent_disposition") if valid_disposition(record,entry) else None
+    if record.get("halted")==RECOVERY_EXHAUSTED and (not decision or decision["mode"]!="rebuild"):
+        return self._process_existing(spec,record,snapshot,main)
     if b.unobserved_run(record,snapshot) or snapshot.get('run_id')!=entry['id']:
         record['waiting']='Await verified latest dispatch; no replay'
         self.save()
@@ -674,11 +841,34 @@ def process_reliability(self,spec,record,snapshot,main):
         if interruption_result:
             record.setdefault('verified_interrupted_results',{})[entry['id']]=interruption_result
             self.save()
-    terminal_result=limit_result or bool(interruption_result)
+    partial_result=None
+    if snapshot["status"]=="ERROR" and not limit_result and published!=entry.get("base") and (agent.get("worker")=="local" or decision):
+        try:
+            partial_result=verify_interruption(self,record,agent,entry,published,committed=True)
+        except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile,OSError,subprocess.TimeoutExpired):
+            partial_result=None
+        if partial_result and partial_result.get("cause")!="OpenCode compaction output limit":
+            partial_result=None
+        if partial_result:
+            record.setdefault("verified_partial_results",{})[entry["id"]]=partial_result
+            self.save()
+    # An explicit agent instruction is bound to a real terminal run and
+    # same contract. It does not erase earlier attempts or a worker safety cap.
+    directed=False
+    if decision and decision.get("contract")==spec["contract_digest"]:
+        if decision["published"]==published and terminal_admitted(self.remote,entry):
+            if snapshot["status"]=="FINISHED" or partial_result or limit_result or interruption_result:
+                directed=True
+            elif snapshot["status"]=="ERROR":
+                try:
+                    directed=bool(verify_interruption(self,record,agent,entry,published))
+                except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
+                    directed=False
+    terminal_result=limit_result or bool(interruption_result) or bool(partial_result)
     completed_result=snapshot['status']=='FINISHED' or (terminal_result and (evidence_only or report['verdict']=='pass'))
-    if behind and completed_result:
+    if behind and (completed_result or directed or partial_result):
         return refresh_scoped_target(self,spec,record,pr,head,main)
-    if completed_result and context.get('base')!=main:
+    if (completed_result or directed or partial_result) and context.get('base')!=main:
         return refresh_review_context(self,record,pr,head,main,check)
     if terminal_result and completed_result and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),
@@ -707,7 +897,7 @@ def process_reliability(self,spec,record,snapshot,main):
     # Required locked review and protected-file checks precede any rollover;
     # never continue an earlier prompt on a regression or unknown head.
     limit = limit_result and published == head
-    if limit and snapshot['status']=='ERROR' and entry.get('base')==head:
+    if limit and not directed and snapshot['status']=='ERROR' and entry.get('base')==head:
         problems=bound_attempt(record,agent,entry,findings)
         if problems is None:
             return self.halt(task,record,'Worker limit attempt identity unavailable')
@@ -731,7 +921,7 @@ def process_reliability(self,spec,record,snapshot,main):
             self.remote._locked_reliability_proof=None
         return False
     prompt=compact_prompt(findings,number)
-    if snapshot['status']=='ERROR' and not (integrated_interruption or (limit_result and (entry.get('base')!=head or published!=head))):
+    if snapshot['status']=='ERROR' and not (directed or partial_result or integrated_interruption or (limit_result and (entry.get('base')!=head or published!=head))):
         try:receipt=verify_interruption(self,record,agent,entry,head)
         except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):receipt=None
         if not receipt:return self._process_existing(spec,record,snapshot,main)
@@ -761,10 +951,27 @@ def process_reliability(self,spec,record,snapshot,main):
         return refresh_scoped_target(self,spec,record,pr,head,main)
     if context.get('base')!=main:
         return refresh_review_context(self,record,pr,head,main,check)
+    if directed:
+        if decision["mode"]=="rebuild" and {finding_fingerprint(f) for f in report["findings"]}!=set(decision["problems"]):
+            record["waiting"]="Rebuild disposition superseded by fresh locked findings; request on current head"
+            record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
+            self.save()
+            return False
+        findings=[f for f in findings if finding_fingerprint(f) in decision["problems"]]
+        if not findings:
+            record["waiting"]="Agent disposition superseded by fresh locked findings; request on current head"
+            record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
+            self.save()
+            return False
+        prompt=compact_prompt(findings,number)
     problem=b.review_problem(findings);fingerprints=b.problem_fingerprints(problem)
     windows=record.get('repair_problems',{})
     exhausted={k for k in fingerprints if windows.get(k,{}).get('attempts',0)>=3}
     if exhausted:
+        if directed and decision["mode"]=="rebuild":
+            record["waiting"]="Rebuild refused: current defect correction limit exhausted"
+            self.save()
+            return False
         findings=[f for f in findings if not exhausted.intersection(b.problem_fingerprints(b.review_problem([f])))]
         if not findings:
             record['stalled']={'kind':'no_progress','reason':'Three tries on the same exact locked defect exhausted; no additional repeat','fingerprints':sorted(exhausted)}
@@ -776,10 +983,19 @@ def process_reliability(self,spec,record,snapshot,main):
     if record.get('stalled',{}).get('kind')=='correction_ceiling':
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('stalled'),'time':b.now(),'disposition':'Owner rule: distinct exact defect has its own three-try window; prior history retained','head':head,'fingerprints':fingerprints})
     record['agent_status']=snapshot['status']
-    if (limit_result or integrated_interruption) and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
-        record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified terminal published result, fresh locked review'})
+    if directed or partial_result or limit_result or integrated_interruption:
+        if record.get('halted') in (INTERRUPTED,LIMIT_HALT,RECOVERY_EXHAUSTED):
+            record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified terminal published result, fresh locked review; prior history retained'})
+    if directed and decision["mode"]=="rebuild":
+        prompt=("The assigned agent requested replacement of the broken implementation. Rebuild this SAME PR from trusted target "+main+
+                " in the isolated lane using a normal forward commit preserving all existing history. Restore the tracked tree to that exact target, then implement ONLY the existing approved contract. Do not reset, force-push, change PR/branch identity, copy unapproved code from the broken version, change protected files or introduce new requirements. Work in small commits and keep model/tool output compact.\n"+prompt)
+    elif directed:
+        prompt="The assigned agent requested a targeted correction of these current locked defects. "+prompt
     b.observe_dispatch(record,snapshot);self.save()
-    save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints,'reviewed_base':context['base'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)})
+    proof={'task':task,'head':head,'mode':'review','problems':fingerprints,'reviewed_base':context['base'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)}
+    if directed:
+        proof["agent_disposition"]=decision
+    save_recovery_proof(self,record,proof)
     old=self.plan.get('max_corrections_per_assignment',3)
     # Only for this exact authenticated review; three-per-problem logic and
     # all fingerprints stay in the original followup implementation.
@@ -899,7 +1115,7 @@ class ScopedRemote(ActionsRemote):
         expected = agent.get("expected_head")
         if pr["head"]["sha"] != expected or (checked_head is not None and checked_head != expected):
             raise DispatchRefused("Scoped revision changed outside controller", halt=True)
-        return super().dispatch_on(registry, agent_id, prompt, expected)
+        return dispatch_scoped_on(self,registry,agent_id,prompt,expected)
 
     def publish(self, agent_id, agent, entry, github):
         pr = self.bound(agent)
@@ -917,6 +1133,22 @@ class ScopedRemote(ActionsRemote):
 
 
 class ScopedController(Controller):
+    def launch_dependencies_ready(self,spec):
+        if super().launch_dependencies_ready(spec):
+            return True
+        if self.base!="build/pasu" or spec.get("existing_pr") not in PARALLEL_PASU:
+            return False
+        # Only already released and admitted predecessor PRs can be developed
+        # ahead of merge. The initial provider-catalog predecessor must be merged.
+        return bool(self.tasks.get("pr-362",{}).get("completed")) and all(
+            self.tasks.get(dep,{}).get("submitted") or self.tasks.get(dep,{}).get("completed")
+            for dep in spec["depends_on"])
+
+    def existing_pr_prompt(self,spec,prompt):
+        if self.base=="build/pasu" and not super().launch_dependencies_ready(spec):
+            return prompt+"\n\nParallel development: work only on independent portions of your locked criteria in this PR. Do not implement, invent, duplicate or import unmerged predecessor interfaces. Record genuinely dependency-blocked work honestly; the controller holds corrections/readiness/merge until the predecessor is verified merged, refreshes the target and reviews the exact integrated head."
+        return prompt
+
     def approved_assignment(self, spec, record):
         try:
             number = spec["existing_pr"]
@@ -993,6 +1225,23 @@ class ScopedController(Controller):
         super().launch(spec, main)
 
     def process(self, spec, record, snapshot, main):
+        if self.base=="build/pasu" and not super().launch_dependencies_ready(spec):
+            # Active work remains observed by the normal tick. A terminal later
+            # PR cannot request a correction, mark ready or merge out of order.
+            record["agent_status"]=snapshot["status"]
+            record["waiting"]="Parallel development: await verified predecessor merge before integration"
+            self.save()
+            return False
+        if self.base=="build/pasu":
+            for dep in spec["depends_on"]:
+                prev=next(s for s in self.plan["tasks"] if s["id"]==dep)
+                receipt=self.tasks.get(dep,{}).get("completed",{})
+                prior=self.remote.gh("pulls/"+str(prev["existing_pr"]))
+                if (not prior.get("merged") or not exact_pr(prior,prev,self.base,open_only=False)
+                        or receipt.get("head")!=prior["head"]["sha"] or receipt.get("merge_sha")!=prior.get("merge_commit_sha")):
+                    record["waiting"]="Predecessor merge receipt does not match GitHub"
+                    self.save()
+                    return False
         # A lost merge response is reconciled under the existing exact merge
         # intent, not by dispatching a worker or inventing a success snapshot.
         receipt=record.get("verified_terminal_result", {})
@@ -1047,6 +1296,9 @@ class ScopedController(Controller):
         proof = record.get("pending_scoped_proof")
         if proof:
             record.setdefault("scoped_attempts", {})[run_id] = proof.get("dispatched_problems",proof["problems"])
+            if proof.get("agent_disposition") and record.get("agent_disposition")==proof["agent_disposition"]:
+                decision=record.pop("agent_disposition")
+                record.setdefault("agent_dispositions",[]).append(dict(decision,dispatched_run=run_id))
             record.pop("pending_scoped_proof")
         super().acknowledge(record, run_id)
 
@@ -1076,12 +1328,20 @@ def request_number(state, scope, number, remote):
     locks = contracts(remote)
     specs = [spec_for(locks, n, b, numbers[i-1] if i else None)
              for i, (n, b) in enumerate(ASSIGNMENTS[scope])]
+    path = state / "requests.json"
+    released = json.loads(path.read_text()) if path.exists() else {}
     state_path = state / "controller.json"
     controller_state = json.loads(state_path.read_text()) if state_path.exists() else {"tasks": {}, "events": [], "tick": 0}
     for spec in specs[:numbers.index(number)]:
         p = remote.gh("pulls/" + str(spec["existing_pr"]))
-        if not p.get("merged") or not exact_pr(p, spec, BASE[scope], open_only=False):
+        if not p.get("merged"):
+            if (scope=="pasu" and number in PARALLEL_PASU and spec["existing_pr"] in PARALLEL_PASU
+                    and exact_pr(p,spec,BASE[scope])
+                    and released.get(str(spec["existing_pr"]))==spec["contract_digest"]):
+                continue
             raise ValueError("Predecessor has not merged into assigned branch")
+        if not exact_pr(p, spec, BASE[scope], open_only=False):
+            raise ValueError("Predecessor identity invalid")
         rec = controller_state["tasks"].setdefault(spec["id"], {})
         completed = rec.get("completed")
         if not completed or completed.get("head") != p["head"]["sha"] or completed.get("merge_sha") != p.get("merge_commit_sha"):
@@ -1093,8 +1353,6 @@ def request_number(state, scope, number, remote):
     pr = remote.gh("pulls/" + str(number))
     if not exact_pr(pr, spec, BASE[scope]):
         raise ValueError("Existing PR identity invalid")
-    path = state / "requests.json"
-    released = json.loads(path.read_text()) if path.exists() else {}
     key = str(number)
     if key in released and released[key] != spec["contract_digest"]:
         raise ValueError("Previously requested contract changed")
@@ -1108,8 +1366,10 @@ def request_number(state, scope, number, remote):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("scope", choices=ASSIGNMENTS)
-    parser.add_argument("command", choices=("request", "tick", "status"))
+    parser.add_argument("command", choices=("request", "tick", "status","disposition"))
     parser.add_argument("number", type=int, nargs="?")
+    parser.add_argument("mode", choices=("repair","rebuild"), nargs="?")
+    parser.add_argument("head", nargs="?")
     args = parser.parse_args()
     state = ROOT / (".build-state-scoped-" + args.scope)
     state.mkdir(mode=0o700, exist_ok=True)
@@ -1125,7 +1385,7 @@ def main():
         if (state / "STOP").exists():
             raise SystemExit("Scoped lane on hold")
         plan = json.loads(PLAN.read_text())
-        plan.update(base_branch=BASE[args.scope], max_implementation_agents=1,
+        plan.update(base_branch=BASE[args.scope], max_implementation_agents=2 if args.scope=="pasu" else 1,
             max_corrections_per_assignment=3, max_repairs=3, tasks=[], held_tasks=[])
         remote = select_remote(plan, state)
         remote.__class__ = ScopedRemote
@@ -1133,8 +1393,27 @@ def main():
         if args.command == "request":
             print(json.dumps(request_number(state, args.scope, args.number, remote)))
             return
+        if args.command == "disposition":
+            print(json.dumps(request_disposition(state,args.scope,args.number,args.mode,args.head or "",remote)))
+            return
         released = json.loads(path.read_text()) if path.exists() else {}
         locks = contracts(remote)
+        if args.scope=="pasu":
+            # The owner already authorized these exact PRs. Queue a next
+            # independent development PR once its predecessor has been admitted;
+            # the controller still limits active work to two model slots.
+            records=json.loads((state/"controller.json").read_text())["tasks"] if (state/"controller.json").exists() else {}
+            for number in (364,365):
+                prev=number-1
+                if (str(number) not in released and released.get(str(prev))==digest(locks["pr:"+str(prev)])
+                        and (records.get("pr-"+str(prev),{}).get("submitted") or records.get("pr-"+str(prev),{}).get("completed"))):
+                    try:
+                        request_number(state,args.scope,number,remote)
+                    except ValueError as error:
+                        # Refuse this unverified request without starving the
+                        # preceding admitted PR's observation/correction.
+                        print("Hold parallel request #"+str(number)+": "+str(error),file=sys.stderr,flush=True)
+                    released=json.loads(path.read_text())
         previous = None
         for number, branch in ASSIGNMENTS[args.scope]:
             spec = spec_for(locks, number, branch, previous)

@@ -533,8 +533,136 @@ class ScopedIntakeTests(unittest.TestCase):
             self.assertFalse(remote.checkpoint_runner_allowed(dict(job,runner_id=21)))
             self.assertFalse(remote.checkpoint_runner_allowed(dict(job,runner_name="untrusted")))
 
+    def test_parallel_request_requires_exact_preceding_release_and_integration_waits(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            p=self.prs[362]
+            p.update(merged=True,state="closed",merge_commit_sha="f"*40)
+            rec={"head":p["head"]["sha"],"merge_sha":p["merge_commit_sha"]}
+            (state/"controller.json").write_text(json.dumps({"tasks":{"pr-362":{"completed":rec}}}))
+            with self.assertRaises(ValueError):
+                intake.request_number(state,"pasu",364,self.remote)
+            intake.request_number(state,"pasu",363,self.remote)
+            intake.request_number(state,"pasu",364,self.remote)
+            intake.request_number(state,"pasu",365,self.remote)
+            with self.assertRaises(ValueError):
+                intake.request_number(state,"pasu",366,self.remote)
+            self.assertEqual(set(json.loads((state/"requests.json").read_text())),{"363","364","365"})
+            c=object.__new__(intake.ScopedController)
+            c.base="build/pasu"
+            c.tasks={"pr-362":{"completed":rec},"pr-363":{"submitted":True}}
+            c.save=Mock()
+            spec=intake.spec_for(self.locks,364,"pasu/07-bot-runtime",363)
+            self.assertTrue(c.launch_dependencies_ready(spec))
+            self.assertIn("independent portions",c.existing_pr_prompt(spec,"assignment"))
+            with patch.object(intake,"process_reliability") as process:
+                row={}
+                self.assertFalse(c.process(spec,row,{"status":"FINISHED"},"a"*40))
+                process.assert_not_called()
+                self.assertIn("predecessor merge",row["waiting"])
+
+    def test_two_local_runs_pin_distinct_models_and_wait_for_slot(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);state=root/".build-state-scoped-pasu";state.mkdir()
+            remote=Mock(shared_dir=root,registry_path=state/"lane-agents.json")
+            first={"pr":363,"worker":"local","model":intake.LOCAL_MODELS[0],"runs":[{"id":"run-a"}]}
+            second={"pr":364,"worker":"local","model":",".join(intake.LOCAL_MODELS),"runs":[]}
+            registry={"first":first,"second":second}
+            with patch.object(bc.ActionsRemote,"dispatch_on",return_value="run-b"):
+                self.assertEqual(intake.dispatch_scoped_on(remote,registry,"second","work","a"*40),"run-b")
+            self.assertEqual(second["model"],intake.LOCAL_MODELS[1])
+            second["runs"]=[{"id":"run-b"}]
+            self.assertIsNone(intake.available_local_model(remote,registry,"third"))
+            first["runs"][0]["published"]={"head":"a"*40}
+            self.assertEqual(intake.available_local_model(remote,registry,"third"),intake.LOCAL_MODELS[0])
+            first["runs"][0].pop("published")
+            first["model"]=",".join(intake.LOCAL_MODELS)
+            self.assertIsNone(intake.available_local_model(remote,registry,"third"))
+
+    def test_agent_disposition_exact_head_scope_and_budget(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d);remote=Mock()
+            spec=intake.spec_for(self.locks,313,"claude/staff-full-access",318)
+            head=self.prs[313]["head"]["sha"]
+            pr=self.prs[313]
+            entry={"id":"run-x","base":head,"published":{"head":head},"github_run_id":123}
+            agent={"expected_head":head,"runs":[entry],"pr":313}
+            remote.load.return_value={"id":agent}
+            remote.bound.return_value=pr
+            remote.changed_files.return_value=[]
+            remote.gh.return_value={"object":{"sha":"a"*40}}
+            f={"kind":"scope","file":"public.go:4","detail":"Remove extra logic"}
+            report={"verdict":"fail","findings":[f]}
+            record={"agent_id":"id","pr":313,"halted":intake.RECOVERY_EXHAUSTED}
+            path=state/"controller.json"
+            def save():path.write_text(json.dumps({"tasks":{"pr-313":record}}))
+            save()
+            (state/"requests.json").write_text(json.dumps({"313":spec["contract_digest"]}))
+            with patch.object(intake,"contracts",return_value=self.locks),patch.object(intake,"terminal_admitted",return_value=True) as terminal,patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)):
+                for number,mode,h in [(364,"rebuild",head),(313,"rebuild","b"*40),(313,"repair",head)]:
+                    with self.assertRaises(ValueError):intake.request_disposition(state,"t3",number,mode,h,remote)
+                terminal.return_value=False
+                with self.assertRaises(ValueError):intake.request_disposition(state,"t3",313,"rebuild",head,remote)
+                terminal.return_value=True
+                result=intake.request_disposition(state,"t3",313,"rebuild",head,remote)
+                self.assertEqual(result["mode"],"rebuild")
+                queued=json.loads(path.read_text())["tasks"]["pr-313"]
+                self.assertEqual(queued["halted"],intake.RECOVERY_EXHAUSTED)
+                self.assertEqual(queued["agent_disposition"]["run"],entry["id"])
+                self.assertTrue(intake.request_disposition(state,"t3",313,"rebuild",head,remote)["duplicate"])
+                record["repair_problems"]={intake.finding_fingerprint(f):{"attempts":3}}
+                save()
+                with self.assertRaises(ValueError):intake.request_disposition(state,"t3",313,"rebuild",head,remote)
+
+    def test_verified_committed_partial_routes_counted_not_rollover(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        c.plan={"max_corrections_per_assignment":3}
+        record["halted"]=intake.INTERRUPTED
+        agent=c.remote.load.return_value["id"]
+        agent["worker"]="local"
+        entry=agent["runs"][0]
+        entry["base"]="c"*40
+        c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+        f={"kind":"scope","file":"x.py:9","detail":"Remove unauthorized change"}
+        report={"verdict":"fail","findings":[f]}
+        receipt={"run":"current","head":"a"*40,"base":"c"*40,"cause":"OpenCode compaction output limit","committed_partial":True}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=receipt) as verify:
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        self.assertTrue(verify.call_args.kwargs["committed"])
+        self.assertTrue(c.followup.call_args.kwargs["repair"])
+        self.assertNotIn("halted",record)
+        self.assertEqual(record["verified_partial_results"]["current"],receipt)
+
+    def test_directed_rebuild_retains_worker_recovery_and_counts_current_defect(self):
+        c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+        c.plan={"max_corrections_per_assignment":3}
+        record["halted"]=intake.RECOVERY_EXHAUSTED
+        record["worker_recovery_receipts"]=[{"run":"prior-"+str(i),"cause":"credential-shaped content refused"} for i in range(3)]
+        agent=c.remote.load.return_value["id"]
+        agent["runs"][0]["github_run_id"]=123
+        c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+        f={"kind":"scope","file":"x.py:9","detail":"Remove unauthorized change"}
+        report={"verdict":"fail","findings":[f]}
+        decision={"mode":"rebuild","run":"current","job":123,"published":"a"*40,"head":"a"*40,"contract":spec["contract_digest"],"problems":[intake.finding_fingerprint(f)]}
+        record["agent_disposition"]=decision
+        receipt={"run":"current","head":"a"*40,"cause":"credential-shaped content refused"}
+        with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"terminal_admitted",return_value=True),patch.object(intake,"verify_interruption",return_value=receipt):
+            intake.process_reliability(c,spec,record,snapshot,"a"*40)
+        self.assertTrue(c.followup.call_args.kwargs["repair"])
+        self.assertIn("Rebuild this SAME PR",c.followup.call_args.args[4])
+        self.assertEqual(len(record["worker_recovery_receipts"]),3)
+        self.assertEqual(record["pending_scoped_proof"]["agent_disposition"],decision)
+
+    def test_t3_mcp_disposition_does_not_expand_authority(self):
+        import scoped_controller_mcp as mcp
+        head="a"*40
+        self.assertEqual(mcp.command_for("request_disposition",{"pr":313,"head":head,"mode":"rebuild"}),"disposition 313 rebuild "+head)
+        for a in ({"pr":363,"head":head,"mode":"rebuild"},{"pr":313,"head":head+";whoami","mode":"repair"},
+                  {"pr":313,"head":head,"mode":"repair","prompt":"shell"}):
+            with self.assertRaises(ValueError):mcp.command_for("request_disposition",a)
+
     def test_scoped_routes_are_separate(self):
-        remote=Mock(free_first=True,models={})
+        remote=Mock(free_first=True,models={},lane_limits={})
         intake.configure_scoped_routing(remote,"pasu")
         self.assertEqual(remote.shares,{"local":1})
         self.assertEqual(remote.rollover,["local"])
