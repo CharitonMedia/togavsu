@@ -137,4 +137,4 @@ done < "$work/ids"
 env -u WORKDIR bash "$release_root/scripts/release/sign-release.sh" "$tag" "$work/module-tags"
 # A second pass exercises skip-if-verified and immutable, byte-identical assets.
 env -u WORKDIR bash "$release_root/scripts/release/sign-release.sh" "$tag" "$work/module-tags"
-echo "PASS local release dry run: 18 images, 15 signed packages, verification and rerun"
+n_modules=$(wc -l < "$work/ids") && n_core=$(jq 'length' "$work/core-images.json") && echo "PASS local release dry run: $((n_core + n_modules)) images, $n_modules signed packages, verification and rerun"
