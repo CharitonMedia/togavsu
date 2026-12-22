@@ -240,4 +240,4 @@ if [[ ${TOGAVSU_RELEASE_ACCEPTANCE:-0} == 1 && -n ${TOGAVSU_RELEASE_VERIFICATION
       published_release: $release[0], verified_image_digests: ($digests[0].images | map({key: .name, value: .digest}) | from_entries)}' \
     > "$TOGAVSU_RELEASE_VERIFICATION_RESULT"
 fi
-echo "release $tag: all 18 images and 15 packages verify on the core and module releases; the supervisor ships the release key; the install zip is complete"
+echo "release $tag: all 19 images and 16 packages verify on the core and module releases; the supervisor ships the release key; the install zip is complete"

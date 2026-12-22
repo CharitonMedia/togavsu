@@ -111,7 +111,7 @@ The full release-verification run evaluates every gate. The signed-release gate 
 
 | Gate | Check | Passes when |
 | --- | --- | --- |
-| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 18 release images (core, supervisor, the optional Laya runtime `togavsu-laya` and the 15 modules) and 15 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`, and its `togavsu-install-<tag>.zip` holds `togavsu/compose.yaml`, every `./deploy` file that compose.yaml mounts and both release public keys. |
+| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 19 release images (core, supervisor, the optional Laya runtime `togavsu-laya` and the 16 modules) and 16 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`, and its `togavsu-install-<tag>.zip` holds `togavsu/compose.yaml`, every `./deploy` file that compose.yaml mounts and both release public keys. |
 | docker-desktop | AC-001 subset and `scripts/release/record_desktop_install.py` | The source acceptance check passes. Certification additionally requires the same signed, published install ZIP to reach first-run setup on both Windows and macOS Docker Desktop. Until both platform records and the full Desktop run verify, AC-001 and the desktop-install phase stay pending. |
 | product-suites | the Core, API contract, QA harness, Supervisor, Backup integration, UI QC and Compose first-run scripts | Every product CI suite passes at the tested revision, not only the checks a criterion names. |
 
@@ -160,7 +160,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    bash scripts/release/sign-release.sh "$core_tag" /path/to/module-tags.txt
    ```
 
-   It signs all 18 image digests (the three core release images and the 15 modules)
+   It signs all 19 image digests (the three core release images and the 16 modules)
    and watches every attach-signature run. Reruns skip verified images and
    byte-identical assets; different existing package or index bytes are refused.
    Each module release receives `<id>.signed.json` (for example,
@@ -178,7 +178,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    For public alpha, repeat tag/publish/sign with its final core tag and use
    `channel=public`. An older index version is refused unless its digest is unchanged.
 5. Run `TOGAVSU_RELEASE_TAG="$core_tag" bash scripts/release/verify-release.sh`:
-   all 18 images, 15 package signatures/hashes (each package attached to the core release and its module release) and packaged image digests must verify,
+   all 19 images, 16 package signatures/hashes (each package attached to the core release and its module release) and packaged image digests must verify,
    the supervisor must ship the committed cosign key, and the core release must hold
    `togavsu-setup-skill.zip` with `togavsu-setup/SKILL.md` and `togavsu-install-<tag>.zip`
    with `togavsu/compose.yaml`, every `./deploy` file it mounts and both release keys
@@ -215,7 +215,7 @@ Git repository with a synthetic skill tree). Bash release entry points and relea
 tests re-exec Bash when invoked through `sh`. On a Docker machine:
 `MODULES_DIR=/path/to/module-repositories bash scripts/release/local-dry-run.sh`
 (or pass the module directory as its sole argument). The Laya image is built without model files, like the release workflow.
-It builds all 18 images, signs/verifies and reruns
+It builds all 19 images, signs/verifies and reruns
 using a temporary loopback registry, throwaway keys and local release directories;
 GitHub release calls are replaced with local file operations. Containers use the
 `zz-alpha-dry` prefix; the registry and temporary directory are removed on exit. Without
