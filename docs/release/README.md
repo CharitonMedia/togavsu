@@ -139,7 +139,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    Tag and push core as `v<semver>` (candidate: `v1.0.0-alpha.1.rc.1`). Tag each module
    as `v<manifest version>` or `v<manifest version>-rc.N`. Write a tags file containing
    one `<id> <tag>` line per ID in `deploy/release/modules.txt`, using the tagged versions.
-2. Wait for all 16 repositories' `release.yml` publish runs. Each draft release must
+2. Wait for all 17 repositories' `release.yml` publish runs. Each draft release must
    have `digests.json` (core's records `togavsu-core`, `togavsu-supervisor` and
    `togavsu-laya`); core also has pinned `compose.yaml`, `togavsu-setup-skill.zip`
    and `togavsu-install-<tag>.zip`.

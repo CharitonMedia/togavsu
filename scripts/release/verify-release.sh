@@ -16,6 +16,15 @@
 # an image is missing or unsigned, the supervisor image ships a different key, or the
 # install zip lacks compose.yaml, a file that compose.yaml mounts, or a release key.
 # Nothing here can sign.
+#
+# Access split: signing (sign-release.sh) authenticates to GitHub with `gh` and reads
+# private key files from $HOME/.local/share/togavsu-release/ on the signing machine.
+# Public verification here fetches each module package URL with unauthenticated curl,
+# so it can only download assets from public module repositories. If a module
+# repository stays private (the module key and repo visibility decision rests with
+# Patrick), its package URL cannot be reached by this unauthenticated public fetch and
+# public package verification stays pending until Patrick's decision changes access.
+# No visibility change, credential upload or publication is made here.
 # The acceptance map historically invokes this through sh.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
