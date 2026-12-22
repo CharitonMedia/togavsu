@@ -330,7 +330,11 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userSeq := lastSeq + 1
-	history := pasuChatHistory(*saved, lastSeq)
+	// The exclusive boundary is lastSeq+1: history must include every complete
+	// message up to and including the immediately preceding one. The current
+	// user text travels separately into startPasuChatRun, so only the pending
+	// assistant placeholder is omitted (by its state).
+	history := pasuChatHistory(*saved, lastSeq+1)
 	a.startPasuChatRun(r.Context(), p, id, selected, class, assistantID, in.Text, history, in.Attachments)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"user": pasuChatMessageView{
