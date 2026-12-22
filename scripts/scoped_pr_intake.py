@@ -616,6 +616,18 @@ def process_reliability(self,spec,record,snapshot,main):
         record['waiting']='Await verified target comparison'
         self.save()
         return False
+    # Preserve the original identity/protected-file gates before any
+    # clean branch integration, even while review evidence is pending.
+    if any(label["name"].startswith("togavsu-task:") for label in pr.get("labels", [])):
+        return self.halt(task,record,"PR assignment label contradicts pinned task identity")
+    try:
+        changed_files=self.remote.changed_files(number)
+    except ValueError as error:
+        return self.halt(task,record,str(error))
+    for f in changed_files:
+        paths={f['filename'],f.get('previous_filename','')}
+        if paths & b.PROTECTED or any(p.startswith(('deploy/controller/','.cursor/','.github/')) for p in paths):
+            return self.halt(task,record,'Worker changed protected control files')
     # A completed draft needs the same safe clean update as a ready PR.
     # An interrupted unchanged run must first recover its exact admitted head.
     try:
@@ -631,10 +643,6 @@ def process_reliability(self,spec,record,snapshot,main):
     findings=report['findings']
     if report['verdict']=='fail' and (not findings or any(f.get('kind') not in ('acceptance','scope') or (f['kind']=='acceptance' and f.get('criterion') not in spec['criteria']) for f in findings)):
         return self.hold_review(record,head,'Unapproved or regression finding; no automatic correction')
-    for f in self.remote.changed_files(number):
-        paths={f['filename'],f.get('previous_filename','')}
-        if paths & b.PROTECTED or any(p.startswith(('deploy/controller/','.cursor/','.github/')) for p in paths):
-            return self.halt(task,record,'Worker changed protected control files')
     limit_result=bool(snapshot.get('limit') and entry.get('limit_marked') and published)
     if record.get('halted')==LIMIT_HALT and not limit_result:
         return False
@@ -644,7 +652,21 @@ def process_reliability(self,spec,record,snapshot,main):
         self.save()
     evidence_only=bool(findings) and all(f.get('kind')=='acceptance' and f.get('file')=='review-context.json' and 'no source change is required' in f.get('detail','').lower() for f in findings)
     interruption_result=None
-    if snapshot['status']=='ERROR' and not limit_result and (evidence_only or report['verdict']=='pass'):
+    # An exact no-commit terminal receipt was saved before requesting a
+    # clean target update. The verified integration chain above connects that
+    # original published head to this fresh head; never verify the old job
+    # as if it had run on the new head.
+    integrated_interruption=False
+    if snapshot['status']=='ERROR' and not limit_result and published!=head:
+        prior=record.get('verified_interrupted_results',{}).get(entry['id'],{})
+        if (prior.get('run')==entry['id'] and prior.get('head')==published==entry.get('base')
+                and prior.get('job')==entry.get('github_run_id') and type(prior.get('job')) is int
+                and type(prior.get('artifact')) is int
+                and prior.get('cause') in ('OpenCode compaction output limit','credential-shaped content refused')
+                and type(prior.get('discarded_uncommitted')) is bool):
+            interruption_result=prior
+            integrated_interruption=True
+    if snapshot['status']=='ERROR' and not limit_result and not interruption_result and (evidence_only or report['verdict']=='pass'):
         try:
             interruption_result=verify_interruption(self,record,agent,entry,published)
         except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
@@ -709,7 +731,7 @@ def process_reliability(self,spec,record,snapshot,main):
             self.remote._locked_reliability_proof=None
         return False
     prompt=compact_prompt(findings,number)
-    if snapshot['status']=='ERROR' and not (limit_result and (entry.get('base')!=head or published!=head)):
+    if snapshot['status']=='ERROR' and not (integrated_interruption or (limit_result and (entry.get('base')!=head or published!=head))):
         try:receipt=verify_interruption(self,record,agent,entry,head)
         except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):receipt=None
         if not receipt:return self._process_existing(spec,record,snapshot,main)
@@ -754,8 +776,8 @@ def process_reliability(self,spec,record,snapshot,main):
     if record.get('stalled',{}).get('kind')=='correction_ceiling':
         record.setdefault('recovered_halts',[]).append({'reason':record.pop('stalled'),'time':b.now(),'disposition':'Owner rule: distinct exact defect has its own three-try window; prior history retained','head':head,'fingerprints':fingerprints})
     record['agent_status']=snapshot['status']
-    if limit_result and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
-        record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified published partial result, fresh locked review'})
+    if (limit_result or integrated_interruption) and record.get('halted') in (INTERRUPTED,LIMIT_HALT):
+        record.setdefault('recovered_halts',[]).append({'reason':record.pop('halted'),'time':b.now(),'disposition':'Verified terminal published result, fresh locked review'})
     b.observe_dispatch(record,snapshot);self.save()
     save_recovery_proof(self,record,{'task':task,'head':head,'mode':'review','problems':fingerprints,'reviewed_base':context['base'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)})
     old=self.plan.get('max_corrections_per_assignment',3)

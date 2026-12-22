@@ -296,6 +296,7 @@ class ScopedIntakeTests(unittest.TestCase):
         controller.remote.load.return_value={"id":{"expected_head":head,"runs":[
             {"id":"current","base":head,"published":{"head":head},"limit_marked":True}]}}
         controller.remote.bound.return_value=pr
+        controller.remote.changed_files.return_value=[]
         controller.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":1}
         return controller,spec,record,snapshot,pr
 
@@ -307,6 +308,47 @@ class ScopedIntakeTests(unittest.TestCase):
         c.remote.gh.assert_any_call("pulls/318/update-branch","PUT",{"expected_head_sha":"a"*40})
         review.assert_called_once()
         c.followup.assert_not_called()
+
+    def test_pending_draft_review_never_refreshes_unsafe_branch(self):
+        for labels,files in [([{"name":"togavsu-task:other"}],[]),
+                             ([],[{"filename":next(iter(bc.PROTECTED))}]),
+                             ([],[{"filename":"public.py","previous_filename":".github/other.yml"}])]:
+            with self.subTest(labels=labels,files=files):
+                c,spec,record,snapshot,pr=self.reliability_fixture("FINISHED")
+                pr["labels"]=labels
+                c.remote.changed_files.return_value=files
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(None,None,None)) as review:
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                c.halt.assert_called_once()
+                c.followup.assert_not_called()
+                review.assert_not_called()
+                self.assertNotIn("updated_for",record)
+
+    def test_clean_updated_interruption_routes_fresh_locked_review(self):
+        for retained in (True,False):
+            with self.subTest(retained=retained):
+                c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
+                c.plan={"max_corrections_per_assignment":3}
+                record["halted"]=intake.INTERRUPTED
+                entry=c.remote.load.return_value["id"]["runs"][0]
+                entry.update(base="c"*40,published={"head":"c"*40},github_run_id=123)
+                record["scoped_integrations"]=[["c"*40,"b"*40,"a"*40]]
+                if retained:
+                    record["verified_interrupted_results"]={"current":{"run":"current","head":"c"*40,
+                        "job":123,"artifact":456,"cause":"OpenCode compaction output limit","discarded_uncommitted":True}}
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/318" else {"behind_by":0}
+                f={"kind":"acceptance","criterion":"A","file":"x.py:4","detail":"Fresh locked defect"}
+                report={"verdict":"fail","findings":[f]}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=None) as verify:
+                    intake.process_reliability(c,spec,record,snapshot,"a"*40)
+                if retained:
+                    verify.assert_not_called()
+                    c.followup.assert_called_once()
+                    self.assertTrue(c.followup.call_args.kwargs["repair"])
+                    self.assertNotIn("halted",record)
+                else:
+                    c.followup.assert_not_called()
+                    c._process_existing.assert_called_once()
 
     def test_unchanged_interruption_remains_recoverable_behind_clean_target(self):
         c,spec,record,snapshot,pr=self.reliability_fixture("ERROR")
