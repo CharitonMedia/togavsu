@@ -390,6 +390,10 @@ type SaveOptions struct {
 	// Extension, when set, changes the file's extension (the editor saves other
 	// formats as DOCX).
 	Extension string
+	// CheckLocked, when set, runs inside the transaction while the file row lock
+	// is held, before the new version is appended. Returning an error aborts the
+	// save and drops the staged bytes.
+	CheckLocked func(FileView) error
 }
 
 // SaveVersion adds the next version of a file from r. Nothing is overwritten.
@@ -433,8 +437,19 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 		if err != nil {
 			return err
 		}
+		if err := s.writable(ctx, p, f); err != nil {
+			return err
+		}
+		if err := keptAsRecord(f); err != nil {
+			return err
+		}
 		if f.TrashedAt != zero || f.PurgedAt != zero {
 			return domain.Conflict("restore the file from the trash before saving to it")
+		}
+		if opt.CheckLocked != nil {
+			if err := opt.CheckLocked(view(f, nil)); err != nil {
+				return err
+			}
 		}
 		prior, err := s.st.listVersions(ctx, fileID)
 		if err != nil {
@@ -493,6 +508,19 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 // Get reads one file the caller may see.
 func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (FileView, error) {
 	f, err := s.loadFile(ctx, id)
+	if err != nil {
+		return FileView{}, err
+	}
+	if err := s.visible(ctx, p, f); err != nil {
+		return FileView{}, err
+	}
+	return view(f, nil), nil
+}
+
+// LockFile reads one file under FOR UPDATE inside the caller's transaction,
+// verifying read access while the row lock is held.
+func (s *Service) LockFile(ctx context.Context, p domain.Principal, id domain.ID) (FileView, error) {
+	f, err := s.lockedFile(ctx, id)
 	if err != nil {
 		return FileView{}, err
 	}

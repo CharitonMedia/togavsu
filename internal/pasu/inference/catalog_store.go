@@ -13,9 +13,75 @@ import (
 
 const catalogPrefix = "pasu.private.inference.catalog."
 
+// CatalogModelMeta holds the stored availability and provider-advertised
+// effort options for one exact approved (connection, revision, model) key.
+type CatalogModelMeta struct {
+	Availability ModelAvailability
+	Efforts      []string
+}
+
+// ValidEffort reports whether v is a safe provider-advertised reasoning effort
+// token. "auto" is valid only when the provider itself advertises it.
+func ValidEffort(v string) bool {
+	switch v {
+	case "auto", "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	default:
+		return false
+	}
+}
+
+func cleanEfforts(raw []string) ([]string, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if len(raw) > domain.PasuInferenceMaxEfforts {
+		return nil, false
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		e := strings.ToLower(strings.TrimSpace(item))
+		if !ValidEffort(e) {
+			return nil, false
+		}
+		if !seen[e] {
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
+	return out, true
+}
+
+func equalEfforts(a, b map[string][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		if !slices.Equal(va, b[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+func cloneEfforts(src map[string][]string) map[string][]string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(src))
+	for k, v := range src {
+		if len(v) > 0 {
+			out[k] = slices.Clone(v)
+		}
+	}
+	return out
+}
+
 type savedCatalog struct {
 	Revision uint64
 	Models   map[string]bool
+	Efforts  map[string][]string `json:"Efforts,omitempty"`
 	Complete bool
 }
 
@@ -34,6 +100,12 @@ func readCatalog(ctx context.Context, rows settings.Store, id string) (savedCata
 // RememberCatalog records successful metadata independently of route approvals.
 // The caller is responsible for live authorization in the existing transaction.
 func (s *Store) RememberCatalog(ctx context.Context, actor domain.Principal, c Connection, ids []string, complete bool) (bool, error) {
+	return s.RememberCatalogMetadata(ctx, actor, c, ids, nil, complete)
+}
+
+// RememberCatalogMetadata records successful model IDs and provider-advertised
+// effort options for c's exact revision independently of route approvals.
+func (s *Store) RememberCatalogMetadata(ctx context.Context, actor domain.Principal, c Connection, ids []string, efforts map[string][]string, complete bool) (bool, error) {
 	if len(ids) > domain.PasuInferenceCatalogMaxModels {
 		return false, ErrProvider
 	}
@@ -48,6 +120,7 @@ func (s *Store) RememberCatalog(ctx context.Context, actor domain.Principal, c C
 			past = savedCatalog{Revision: c.Revision, Complete: complete}
 		} else {
 			past.Models = maps.Clone(past.Models)
+			past.Efforts = cloneEfforts(past.Efforts)
 		}
 		if past.Models == nil {
 			past.Models = make(map[string]bool, len(ids))
@@ -57,11 +130,26 @@ func (s *Store) RememberCatalog(ctx context.Context, actor domain.Principal, c C
 				return ErrProvider
 			}
 			past.Models[model] = true
+			if rawEfforts, has := efforts[model]; has {
+				cleaned, ok := cleanEfforts(rawEfforts)
+				if !ok {
+					return ErrProvider
+				}
+				if len(cleaned) > 0 {
+					if past.Efforts == nil {
+						past.Efforts = make(map[string][]string)
+					}
+					past.Efforts[model] = cleaned
+				} else if past.Efforts != nil {
+					delete(past.Efforts, model)
+				}
+			}
 		}
 		if len(past.Models) > domain.PasuInferenceCatalogMaxModels {
 			return ErrProvider
 		}
-		if original.Revision == past.Revision && original.Complete == past.Complete && maps.Equal(original.Models, past.Models) {
+		if original.Revision == past.Revision && original.Complete == past.Complete &&
+			maps.Equal(original.Models, past.Models) && equalEfforts(original.Efforts, past.Efforts) {
 			return nil
 		}
 		raw, err := json.Marshal(past)
@@ -106,7 +194,21 @@ func (s *Store) CatalogAvailability(ctx context.Context, key Key) (ModelAvailabi
 
 // CatalogAvailabilities reads one coherent inventory per connection per view.
 func (s *Store) CatalogAvailabilities(ctx context.Context, keys []Key) (map[Key]ModelAvailability, error) {
-	out := make(map[Key]ModelAvailability, len(keys))
+	meta, err := s.CatalogMetadata(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[Key]ModelAvailability, len(meta))
+	for k, v := range meta {
+		out[k] = v.Availability
+	}
+	return out, nil
+}
+
+// CatalogMetadata reads coherent availability and advertised efforts per
+// exact (connection, revision, model) key.
+func (s *Store) CatalogMetadata(ctx context.Context, keys []Key) (map[Key]CatalogModelMeta, error) {
+	out := make(map[Key]CatalogModelMeta, len(keys))
 	if len(keys) == 0 {
 		return out, nil
 	}
@@ -125,14 +227,16 @@ func (s *Store) CatalogAvailabilities(ctx context.Context, keys []Key) (map[Key]
 				cache[key.ConnectionID] = c
 			}
 			status := ModelUnknown
+			var efforts []string
 			if c.Revision == key.ConnectionRevision {
 				if c.Models[key.Model] {
 					status = ModelAvailable
+					efforts = slices.Clone(c.Efforts[key.Model])
 				} else if c.Complete {
 					status = ModelUnavailable
 				}
 			}
-			out[key] = status
+			out[key] = CatalogModelMeta{Availability: status, Efforts: efforts}
 		}
 		return nil
 	})

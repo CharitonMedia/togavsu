@@ -539,7 +539,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// the ui, so until then every module principal is refused.
 	docs.Files.SetModuleCheck(app.moduleEnabled)
 	docs.Files.SetFeeSignatureFile(app.Billing.IsSignatureFile)
+	docs.Files.SetPasuFileAccess(app.pasuChatFileAccess)
 	app.Practice.SetModuleCheck(app.moduleEnabled)
+	app.Practice.SetFileEventCheck(app.pasuChatEventAllows)
 	if app.tools, err = loadTools(api.MCPTools); err != nil {
 		return fail(err)
 	}

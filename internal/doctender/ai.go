@@ -119,6 +119,9 @@ type Request struct {
 	Check  bool
 	System string
 	Parts  []Part
+	// Effort carries an approved named reasoning/thinking effort when set
+	// (empty or "auto" omits an explicit provider override).
+	Effort string
 	// JSON asks for a JSON object answer.
 	JSON bool
 	// Compared marks a call whose answer is compared with the task's other model (the
@@ -562,6 +565,9 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 	if req.JSON {
 		body["response_format"] = map[string]any{"type": "json_object"}
 	}
+	if req.Effort != "" && req.Effort != "auto" {
+		body["reasoning_effort"] = req.Effort
+	}
 	var out struct {
 		Choices []struct {
 			Message struct {
@@ -603,6 +609,9 @@ func (r *Router) anthropic(ctx context.Context, base, key string, rt Route, req 
 	body := map[string]any{
 		"model": rt.Model, "max_tokens": wire().AnthropicMaxTokens, "system": system,
 		"messages": []map[string]any{{"role": "user", "content": content}},
+	}
+	if req.Effort != "" && req.Effort != "auto" {
+		body["output_config"] = map[string]any{"effort": req.Effort}
 	}
 	var out struct {
 		Content []struct {

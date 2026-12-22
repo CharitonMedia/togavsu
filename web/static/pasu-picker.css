@@ -1,0 +1,45 @@
+/* PasuPicker: compact Model·Effort picker (PASU-06). Reusable: any Pasu
+   surface that loads pasu-picker.js should also load this stylesheet. */
+.pasu-picker { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; max-inline-size: 100%; }
+.pasu-picker-effort { display: inline-flex; align-items: center; gap: .35rem; font-size: .9em; }
+.pasu-picker-effort-select { min-block-size: 2.75rem; max-inline-size: 100%; }
+.pasu-picker-trigger {
+  display: inline-flex; align-items: center; gap: .4rem; min-block-size: 2.75rem;
+  max-inline-size: 100%; padding-inline: .8rem; border: 1px solid currentColor;
+  border-radius: .5rem; background: transparent; color: inherit; cursor: pointer;
+  overflow-wrap: anywhere; text-align: start;
+}
+.pasu-picker-trigger-text { overflow-wrap: anywhere; }
+.pasu-picker-popup {
+  position: absolute; z-index: 30; inset-inline-start: 0; margin-block-start: .25rem;
+  inline-size: min(24rem, 80vw); max-inline-size: 80vw; padding: .5rem;
+  border: 1px solid currentColor; border-radius: .5rem; background: canvas;
+  display: grid; gap: .4rem; box-shadow: 0 .35rem 1rem rgb(0 0 0 / .25);
+}
+/* An author display rule overrides the browser's default [hidden] style, so
+   the closed popup and the empty provider rail must be hidden explicitly —
+   otherwise the popup shows on load and the rail leaks into the tab order. */
+.pasu-picker-popup[hidden],
+.pasu-picker-rail[hidden],
+.pasu-picker-effort[hidden] { display: none; }
+.pasu-picker-filter-label { display: grid; gap: .2rem; font-size: .9em; }
+.pasu-picker-filter { max-inline-size: 100%; min-width: 0; }
+.pasu-picker-rail { display: flex; flex-wrap: wrap; gap: .3rem; }
+.pasu-picker-chip {
+  min-block-size: 2.5rem; padding-inline: .7rem; border: 1px solid currentColor;
+  border-radius: 1.25rem; background: transparent; color: inherit; cursor: pointer;
+}
+.pasu-picker-chip[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: -2px; font-weight: 700; }
+.pasu-picker-status { margin: 0; font-size: .9em; overflow-wrap: anywhere; }
+.pasu-picker-retry { min-block-size: 2.75rem; border: 1px solid currentColor; border-radius: .5rem; background: transparent; color: inherit; cursor: pointer; }
+.pasu-picker-list {
+  list-style: none; margin: 0; padding: 0; max-block-size: 15rem; overflow-y: auto;
+  display: grid; gap: .15rem;
+}
+.pasu-picker-list [role="option"] {
+  min-block-size: 2.75rem; display: flex; align-items: center; padding-inline: .5rem;
+  border-radius: .35rem; cursor: pointer; overflow-wrap: anywhere;
+}
+.pasu-picker-list [role="option"]:hover,
+.pasu-picker-list [role="option"].is-active { outline: 2px solid currentColor; outline-offset: -2px; }
+.pasu-picker-list [role="option"][aria-selected="true"] { font-weight: 700; }

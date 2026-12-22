@@ -65,7 +65,78 @@
   {{else if eq $p.ID "bot-activity"}}
     <p>Worker activity will appear here when worker runs are available. Opening this tab does not start a worker.</p>
   {{else if eq $p.ID "chat"}}
-    <p>Chat conversations are not available yet. Opening this tab does not contact a provider.</p>
+    <link rel="stylesheet" href="/ui/static/pasu-picker.css">
+    <link rel="stylesheet" href="/ui/static/pasu-chat.css">
+    <div class="pasu-chat" data-pasu-chat>
+      <p class="pasu-chat-notice" data-chat-notice role="status" aria-live="polite" hidden></p>
+      <div class="pasu-chat-columns">
+        <section class="pasu-chat-pane" aria-label="Conversations">
+          <div class="pasu-chat-toolbar">
+            <label>Conversation workspace
+              <select data-chat-new-matter><option value="">Office</option></select>
+            </label>
+            <button type="button" data-chat-new>New conversation</button>
+            <button type="button" data-chat-refresh>Refresh list</button>
+          </div>
+          <ul class="pasu-chat-list" data-chat-list role="list" aria-label="Your conversations"></ul>
+          <button type="button" data-chat-load-more hidden>Load older conversations</button>
+          <p class="muted" data-chat-list-empty hidden>No conversations yet. Start one with New conversation.</p>
+        </section>
+        <section class="pasu-chat-pane pasu-chat-thread" aria-label="Conversation thread" data-chat-thread hidden>
+          <h3 data-chat-thread-title>Conversation</h3>
+          <p class="muted" data-chat-thread-meta></p>
+          <ol class="pasu-chat-messages" data-chat-messages role="log" aria-live="polite" aria-label="Messages"></ol>
+          <p class="muted" data-chat-thread-empty hidden>No messages yet. Write the first one below.</p>
+          <form class="pasu-chat-composer" data-chat-composer hidden>
+            <p class="pasu-chat-blocked" data-chat-blocked role="alert" hidden></p>
+            <div class="pasu-chat-conflict" data-chat-conflict role="alert" hidden>
+              <p data-chat-conflict-message></p>
+              <p class="muted" data-chat-conflict-preview></p>
+              <div class="pasu-chat-conflict-actions">
+                <button type="button" data-chat-conflict-keep>Keep my draft</button>
+                <button type="button" data-chat-conflict-load>Load newer draft</button>
+              </div>
+            </div>
+            <label>Message
+              <textarea data-chat-text name="text" rows="3" maxlength="16000" placeholder="Write to the firm's Pasu assistant…"></textarea>
+            </label>
+            <div class="pasu-chat-picker-row">
+              <span data-chat-picker></span>
+              <button type="submit" data-chat-send>Send</button>
+            </div>
+          </form>
+          <form class="pasu-filter pasu-chat-share" data-chat-share hidden>
+            <label><input type="checkbox" data-chat-shared> Shared with named colleagues</label>
+            <label>Share with <select data-chat-share-user name="user_id"><option value="">Choose a colleague</option></select></label>
+            <button type="button" data-chat-share-add>Share conversation</button>
+            <ul class="pasu-chat-shares" data-chat-shares role="list" aria-label="People with access"></ul>
+          </form>
+          <form class="pasu-filter pasu-chat-filing" data-chat-filing hidden>
+            <label>File the transcript to
+              <select data-chat-filing-destination name="destination">
+                <option value="office">Office library</option>
+                <option value="matter" data-chat-filing-matter hidden>This conversation's matter</option>
+              </select>
+            </label>
+            <label data-chat-folder-field hidden>Matter folder
+              <select data-chat-filing-folder></select>
+            </label>
+            <button type="submit">File transcript</button>
+            <span class="muted" data-chat-filing-state role="status"></span>
+          </form>
+          <details class="pasu-chat-tasklink" data-chat-tasklink hidden>
+            <summary>Link a board task</summary>
+            <form class="pasu-filter" data-chat-tasklink-form>
+              <label>Task ID <input name="task_id" required></label>
+              <button type="submit">Link task</button>
+            </form>
+            <ul class="pasu-chat-tasklinks" data-chat-tasklinks role="list" aria-label="Linked tasks"></ul>
+          </details>
+        </section>
+      </div>
+    </div>
+    <script defer src="/ui/static/pasu-picker.js"></script>
+    <script defer src="/ui/static/pasu-chat.js"></script>
   {{end}}
 </section>
 {{end}}

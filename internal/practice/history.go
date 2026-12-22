@@ -280,7 +280,16 @@ func (s *Service) fileEventAllows(ctx context.Context, p domain.Principal, row d
 	if row.RecordType == "file_upload" {
 		return row.UploadOwner(p)
 	}
-	if row.RecordType != "file" || p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) {
+	if row.RecordType != "file" {
+		return true
+	}
+	if s.fileEventCheck != nil {
+		ok, err := s.fileEventCheck(ctx, p, row.RecordID)
+		if err != nil || !ok {
+			return false
+		}
+	}
+	if p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) {
 		return true
 	}
 	reader, ok := s.db.(interface {
