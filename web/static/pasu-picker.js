@@ -30,7 +30,9 @@ window.PasuPicker = (function () {
     var parts = [];
     if (option.provider) parts.push(option.provider);
     parts.push(option.model);
-    if (option.availability === "ModelUnavailable") parts.push("unavailable");
+    // The wire carries the lowercase availability value ("available",
+    // "unavailable", "unknown"); only "unavailable" earns the label.
+    if (option.availability === "unavailable") parts.push("unavailable");
     return parts.join(" · ");
   }
 
@@ -182,7 +184,10 @@ window.PasuPicker = (function () {
       list.replaceChildren();
       var shown = visibleOptions();
       if (!shown.length) {
-        status.textContent = options.length ? "No model matches that filter." : "";
+        // Only a filter can empty a non-empty catalog. An empty catalog
+        // keeps render()'s announcement: the empty state must survive
+        // until the list is loaded again.
+        if (options.length) status.textContent = "No model matches that filter.";
         return;
       }
       shown.forEach(function (o, i) {
