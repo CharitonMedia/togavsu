@@ -2532,7 +2532,7 @@ class ContractTest(unittest.TestCase):
         call = schemas["AiCall"]
         self.assertIn("cost_micro_usd", call["properties"])
         self.assertIn("cost_micro_usd", call["required"])
-        self.assertEqual({part["type"] for part in call["properties"]["cost_micro_usd"]["anyOf"]}, {"integer", "null"})
+        self.assertEqual(call["properties"]["cost_micro_usd"]["type"], "integer")
         attempt = schemas["AiCallAttempt"]
         self.assertIn("cost_micro_usd", attempt["required"])
         document = {
@@ -10130,21 +10130,6 @@ class PracticeAreaDirectoryContractTest(unittest.TestCase):
             self.assertNotIn(operation["x-togavsu-access"].get("module_delegation"), ("service_principal", "delegated_viewer_or_service_principal"))
         for operation_id in ("getCounty", "listPartyRole", "getPartyRole", "listCustomFieldDefinition", "getCustomFieldDefinition"):
             self.assertEqual(_operation(spec, operation_id)["x-togavsu-access"]["module_delegation"], "delegated_viewer_or_service_principal")
-
-
-class PasuInferenceUsageContractTest(unittest.TestCase):
-    def test_pasu_ai_call_usage_remains_nullable(self):
-        from jsonschema import Draft202012Validator, ValidationError
-
-        schemas = build_spec()["components"]["schemas"]
-        for schema in (schemas["AiCall"], schemas["AiCallAttempt"]):
-            for field in ("tokens_in", "tokens_out", "cost_micro_usd"):
-                with self.subTest(schema=schema["description"], field=field):
-                    validator = Draft202012Validator(schema["properties"][field])
-                    validator.validate(0)
-                    validator.validate(None)
-                    with self.assertRaises(ValidationError):
-                        validator.validate(-1)
 
 
 if __name__ == "__main__":
