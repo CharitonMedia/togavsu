@@ -261,6 +261,16 @@
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "Dec 22, 2026: owner explicitly directed Give dot more than one pr to work - she is capable; T3 has to be able to direct its work better; T3 must have authority to fix or replace the PR, not only here (both assigned agents). Prior standing directives require reviewed permanent changes, the three-try same issue rule, local-only Dot and autonomous safe recovery."
+    },
+    "pr:389": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Control only: honor existing Dot and T3 scoped repair authority for verified regressions introduced by their assigned existing PRs. No product acceptance changes, other task releases, migration, deployment, publication, routing or branch-protection changes.",
+      "criteria": {
+        "REG-01": "An explicit exact-head repair direction by the assigned agent may include a regression introduced by that PR on a changed file, with distinct concrete base and head evidence in the current independently validated checkpoint, the existing contract, authenticated terminal run and remaining three-per-exact-defect allowance. Only restore behavior broken by the PR; no new requirements.",
+        "REG-02": "Refuse automatic, stale, unrelated or unproven regression repair; retain prior attempts, exact direction and checkpoint binding, terminal verification, dependency order, existing protected merge, routing, privacy, shared $39/day budget, migration hold and both legacy STOP files. Install only the reviewed protected merge without state resets."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Dec 22, 2026: existing owner direction recorded in PAR-05 (#387/#388) to give both agents authority to fix their assigned PRs, including the standing three-tries-per-exact-issue and no unnecessary stoppages directives. Follow-through to correct the current refusal on #363; no change to product contracts."
     }
   },
   "task_contracts": {
