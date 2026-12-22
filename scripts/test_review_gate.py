@@ -11,36 +11,40 @@ import threading
 import unittest
 from pathlib import Path
 
-from check_review import validate
+from check_review import append_only, digest, locked_contract, validate
 
 
 class ReviewGateTests(unittest.TestCase):
     def setUp(self):
         self.base, self.head = "a"*40, "b"*40
-        self.report = dict(reviewed_base=self.base, reviewed_head=self.head, task_id="control",
-                           review_complete=True, summary="Reviewed bounded scope", findings=[], advisories=[])
-        self.blocker = dict(priority="P1", file="internal/files/handler.go",
-                            detail="The download handler omits its access check.",
-                            impact="A staff member could read a private file.")
+        self.contract = locked_contract({"task_id": "contracts"})
+        self.report = dict(reviewed_base=self.base, reviewed_head=self.head, task_id="contracts",
+                           contract_digest=digest(self.contract), review_complete=True, summary="Reviewed bounded scope",
+                           findings=[], advisories=[])
+        self.blocker = dict(priority="P1", file="internal/settings/registry.go",
+                            detail="The setup setting is not persisted.",
+                            impact="First-run setup cannot finish.", kind="acceptance",
+                            criterion="AC-001", criterion_text=self.contract["criteria"]["AC-001"],
+                            base_evidence="", head_evidence="The first-run setup write returns without persisting the value.")
 
     def test_accepts_current_clean_review(self):
-        self.assertEqual(validate(self.report, self.base, self.head), "pass")
+        self.assertEqual(validate(self.report, self.base, self.head, contract=self.contract), "pass")
 
     def test_rejects_stale_head_or_base(self):
         for field in ["reviewed_head", "reviewed_base"]:
             report = dict(self.report, **{field:"c"*40})
             with self.assertRaises(ValueError):
-                validate(report,self.base,self.head)
+                validate(report,self.base,self.head,contract=self.contract)
 
     def test_rejects_incomplete_or_malformed_output(self):
         for change in (dict(review_complete=False), dict(findings=[{"detail": "defect"}]),
                        dict(summary=""), dict(advisories="Missing memo"), dict(findings=None)):
             with self.assertRaises(ValueError):
-                validate(dict(self.report, **change), self.base, self.head)
+                validate(dict(self.report, **change), self.base, self.head, contract=self.contract)
 
     def test_rejects_missing_report(self):
         with self.assertRaises(ValueError):
-            validate({},self.base,self.head)
+            validate({},self.base,self.head,contract=self.contract)
 
     def test_cli_publishes_the_derived_verdict_for_the_controller(self):
         for findings, verdict, exit_code in (([], "pass", 0), ([self.blocker], "fail", 1)):
@@ -50,7 +54,7 @@ class ReviewGateTests(unittest.TestCase):
                 summary = Path(directory, "summary.md")
                 advisory = "The passing test could also be listed in the handoff memo."
                 path.write_text(json.dumps(dict(self.report, findings=findings, advisories=[advisory])))
-                context.write_text(json.dumps({"task_id": "control"}))
+                context.write_text(json.dumps({"task_id": "contracts"}))
                 result = subprocess.run(
                     [sys.executable, str(ROOT / "scripts/check_review.py"), str(path), self.base, self.head, str(context)],
                     env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), capture_output=True, text=True,
@@ -69,7 +73,7 @@ class ReviewGateTests(unittest.TestCase):
                 path = Path(directory, "review-result.json")
                 context = Path(directory, "review-context.json")
                 path.write_text(json.dumps(dict(self.report, **extra)))
-                context.write_text(json.dumps({"task_id": "control"}))
+                context.write_text(json.dumps({"task_id": "contracts"}))
                 result = subprocess.run(
                     [sys.executable, str(ROOT / "scripts/check_review.py"), str(path), self.base, self.head, str(context)],
                     capture_output=True, text=True,
@@ -79,10 +83,63 @@ class ReviewGateTests(unittest.TestCase):
                 self.assertTrue(path.with_name("unvalidated-review.json").exists())
                 self.assertNotIn("validated_verdict", json.loads(context.read_text()))
 
+    def test_invented_criteria_and_changed_wording_are_advisory(self):
+        for finding in (dict(self.blocker, criterion="NOT-APPROVED"),
+                        dict(self.blocker, criterion_text="Changed acceptance requirement"),
+                        dict(self.blocker, head_evidence="")):
+            report = dict(self.report, findings=[finding], advisories=[])
+            self.assertEqual(validate(report, self.base, self.head, contract=self.contract), "pass")
+            self.assertEqual(report["findings"], [])
+            self.assertIn("Not an authorized blocker", report["advisories"][0])
+
+    def test_valid_finding_still_blocks_when_invented_one_is_removed(self):
+        report = dict(self.report, findings=[self.blocker, dict(self.blocker, criterion="NEW")], advisories=[])
+        self.assertEqual(validate(report, self.base, self.head, contract=self.contract), "fail")
+        self.assertEqual(report["findings"], [self.blocker])
+
+    def test_regression_needs_both_base_and_head_evidence(self):
+        finding = dict(self.blocker, kind="regression", criterion="", criterion_text="",
+                       base_evidence="Base checks the authorization scope.", head_evidence="Head removes that check.")
+        report = dict(self.report, findings=[finding], advisories=[])
+        self.assertEqual(validate(report, self.base, self.head, contract=self.contract), "fail")
+        report = dict(self.report, findings=[dict(finding, base_evidence="")], advisories=[])
+        self.assertEqual(validate(report, self.base, self.head, contract=self.contract), "pass")
+
+    def test_scope_rejection_is_not_a_new_acceptance_requirement(self):
+        finding = dict(self.blocker, kind="scope", criterion="", criterion_text="",
+                       head_evidence="A new billing feature has no place in the setup assignment.")
+        report = dict(self.report, findings=[finding, self.blocker], advisories=[])
+        self.assertEqual(validate(report, self.base, self.head, contract=self.contract), "fail")
+        self.assertEqual(report["findings"], [finding])
+        self.assertIn("Deferred until scope is corrected", report["advisories"][0])
+
+    def test_contract_digest_and_unapproved_pr_hold(self):
+        with self.assertRaisesRegex(ValueError, "exact approved acceptance contract"):
+            validate(dict(self.report, contract_digest="wrong"), self.base, self.head, contract=self.contract)
+        with self.assertRaisesRegex(ValueError, "HOLD"):
+            locked_contract({"task_id": "unassigned", "pr": 362})
+        with self.assertRaisesRegex(ValueError, "HOLD"):
+            locked_contract({"task_id": "unknown", "pr": 7})
+
+    def test_registry_append_only_and_disallow_shadowing_old_tasks(self):
+        registry = json.loads((ROOT / "docs/build/acceptance-locks.json").read_text())
+        proposal = json.loads(json.dumps(registry))
+        proposal["contracts"]["pr:99999"] = {"scope": "One change", "criteria": {"X-01": "One test"},
+                                                     "approved_by": "Patrick Nolan", "approval_ref": "owner approval record",
+                                                     "repo": "CharitonMedia/togavsu"}
+        self.assertTrue(append_only(registry, proposal))
+        modified = json.loads(json.dumps(proposal))
+        modified["contracts"]["pr:99999"]["criteria"]["X-02"] = "New obligation"
+        self.assertFalse(append_only(proposal, modified))
+        modified = json.loads(json.dumps(registry))
+        modified["contracts"]["task:contracts"] = {"scope": "Replacement", "criteria": {"X-01": "New"},
+                                                        "assignment_digest": "a" * 64}
+        self.assertFalse(append_only(registry, modified))
+
     def test_wrong_assignment_is_rejected_even_with_advisories_only(self):
         with self.assertRaisesRegex(ValueError, "different assignment"):
             validate(dict(self.report, advisories=["Copy the passing test into the memo."]),
-                     self.base, self.head, "unassigned")
+                     self.base, self.head, "unassigned", self.contract)
 
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -140,6 +140,33 @@ class ControllerTests(unittest.TestCase):
         self.remote.report.update(verdict="fail", findings=[{"detail": "concrete defect"}])
         self.remote.check_rows["Codex checkpoint"]["conclusion"] = "failure"
 
+    def test_missing_acceptance_lock_prevents_paid_dispatch(self):
+        self.controller.enforce_acceptance_locks = True
+        registry = {"version": 1, "contracts": {}, "task_digests": {}}
+        with patch.object(self.remote, "gh", return_value={
+                "content": base64.b64encode(json.dumps(registry).encode()).decode()}):
+            self.controller.launch({"id": "unapproved"}, BASE)
+        self.assertEqual(self.posts(), [])
+        self.assertTrue(self.controller.tasks["unapproved"]["launch_unsent"])
+        self.assertIn("HOLD", self.controller.tasks["unapproved"]["waiting"])
+
+    def test_unlocked_review_never_dispatches_or_merges(self):
+        self.controller.enforce_acceptance_locks = True
+        self.process()
+        self.assertIn("approved acceptance lock", self.record["review_hold"]["reason"])
+        self.assertFalse(self.record.get("completed"))
+        self.assertEqual(self.posts(), [])
+
+    def test_new_regression_requires_operator_before_correction(self):
+        self.controller.enforce_acceptance_locks = True
+        self.failed_review()
+        self.remote.report["contract_digest"] = "e" * 64
+        self.remote.report["findings"] = [{"kind": "regression", "detail": "New regression"}]
+        self.remote.context["contract_digest"] = "e" * 64
+        self.process()
+        self.assertIn("owner disposition", self.record["review_hold"]["reason"])
+        self.assertEqual(self.posts(), [])
+
     def test_advisory_notes_do_not_start_corrections_or_hold_merge(self):
         self.remote.report.update(review_complete=True, advisories=["Add a duplicate handoff note."])
         self.process()
