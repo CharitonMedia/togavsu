@@ -984,15 +984,20 @@ def process_reliability(self,spec,record,snapshot,main):
                 except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
                     directed=False
     # Resume the same no-commit attempt only for its bound defects. A
-    # clean integration can replace them with a genuinely distinct locked
-    # finding. Honor a fresh exact direction for that finding as a counted
+    # fresh independent checkpoint can replace them with a genuinely distinct
+    # locked finding, with or without integration. Honor a fresh exact direction as a counted
     # correction, retaining the original attempt and all recovery receipts.
     directed_recovery=bool(directed and decision["mode"]=="repair" and
         snapshot["status"]=="ERROR" and published==entry.get("base"))
     if directed_recovery:
-        prior=record.get("scoped_attempts",{}).get(entry["id"])
+        prior=bound_attempt(record,agent,entry,findings)
         requested=set(decision["problems"]) & {finding_fingerprint(f) for f in findings}
-        if prior and requested and not (set(prior) & requested) and published!=head:
+        if not requested and report["verdict"]=="fail":
+            record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
+            record["waiting"]="Repair direction superseded by fresh locked findings; request on current head"
+            self.save()
+            return False
+        if prior and requested and not (set(prior) & requested):
             directed_recovery=False
         else:
             directed=False
