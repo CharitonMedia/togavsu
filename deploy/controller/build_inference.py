@@ -4,10 +4,13 @@ An ambiguous call remains reserved across midnight until an operator reconciles 
 """
 import datetime as dt
 import hmac
+import hashlib
+import secrets
 import json
 import os
 import re
 import sqlite3
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -127,12 +130,97 @@ class Gateway:
         self.root, self.state = root, state
         self.budget = Budget(root / "build-budget.sqlite3")
         self.token = (root / "build-gateway.token").read_text().strip()
+        self.lease_db = root / "build-budget.sqlite3"
+        with sqlite3.connect(self.lease_db) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS scoped_leases (run TEXT PRIMARY KEY, job TEXT UNIQUE NOT NULL, token_hash TEXT NOT NULL)")
 
-    def call(self, worker, body):
-        if all((self.state / d / "STOP").exists() for d in (".build-state", ".build-state-batch2")):
+    def scoped_record(self, run_id, worker, model):
+        # A scoped URL is valid only while the controller's exact durable run is admitted;
+        # it does not release the legacy gateway or either global STOP.
+        for scope, allowed in (("t3", {318, 313}), ("pasu", set(range(362, 367)))):
+            state = self.state / (".build-state-scoped-" + scope)
+            if (state / "STOP").exists():
+                continue
+            try:
+                released = json.loads((state / "requests.json").read_text())
+                records = json.loads((state / "lane-agents.json").read_text())
+            except (OSError, ValueError):
+                continue
+            for agent_id, agent in records.items():
+                runs = agent.get("runs", [])
+                if not runs or agent.get("retired") or agent.get("pr") not in allowed or released.get(str(agent["pr"])) != agent.get("contract_digest") or not agent.get("contract_digest"):
+                    continue
+                run = runs[-1]
+                if (agent["task"] != "pr-" + str(agent["pr"]) or run["id"] != run_id or
+                        run["worker"] != worker or model not in agent.get("model", "").split(",") or
+                        any(run.get(k) for k in ("published", "rejected", "refused", "lost", "stopped"))):
+                    continue
+                try:
+                    elapsed = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(run["dispatched_at"])
+                    if dt.timedelta(0) <= elapsed <= dt.timedelta(hours=5):
+                        return agent_id, agent, run
+                except (ValueError, TypeError):
+                    pass
+        return None
+
+    def scoped_run(self, run_id, worker, model, token=""):
+        if not token or not self.scoped_record(run_id, worker, model):
+            return False
+        with sqlite3.connect(self.lease_db) as db:
+            lease = db.execute("SELECT token_hash FROM scoped_leases WHERE run=?", (run_id,)).fetchone()
+        return bool(lease and hmac.compare_digest(lease[0], hashlib.sha256(token.encode()).hexdigest()))
+
+    def verify_job(self, credential, run_id, body):
+        # Dedicated admission key is present only in the trusted pre-checkout
+        # step. Workers receive a random, single-run lease, never this key.
+        job, sep, signature = credential.partition(":")
+        if not sep or not re.fullmatch(r"[0-9]+", job):
+            raise Rejected(403, "Invalid admission identity")
+        key = (self.root / "scoped-admission.key").read_text().strip()
+        raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        expected = hmac.new(key.encode(), job.encode() + b"\n" + raw, hashlib.sha256).hexdigest()
+        if not key or not hmac.compare_digest(expected, signature):
+            raise Rejected(403, "Invalid admission signature")
+        result = subprocess.run(["/usr/bin/gh", "api",
+            "repos/CharitonMedia/togavsu/actions/runs/" + job], capture_output=True, check=True, timeout=20)
+        metadata = json.loads(result.stdout)
+        if (str(metadata.get("id")) != job or metadata.get("display_title") != "Lane " + run_id or
+                metadata.get("path") != ".github/workflows/lane-agent.yml" or metadata.get("head_branch") != "main" or
+                metadata.get("event") != "workflow_dispatch" or metadata.get("run_attempt") != 1
+                or (metadata.get("actor") or {}).get("login") != "pattalkslaw-del"):
+            raise Rejected(403, "Workflow run is not the durable assignment")
+        return job
+
+    def admit(self, body, credential):
+        run_id, worker, models = body["run"], body["worker"], body["model"]
+        found = self.scoped_record(run_id, worker, models.split(",")[0])
+        if not found:
+            raise Rejected(403, "No durable scoped dispatch")
+        agent_id, agent, run = found
+        expected = {"run": run["id"], "worker": run["worker"], "model": agent["model"],
+                    "task": agent["task"], "branch": agent["branch"], "base": run["base"],
+                    "agent": agent_id,
+                    "prompt_z": run["prompt_z"]}
+        if body != expected:
+            raise Rejected(403, "Dispatch inputs differ from durable assignment")
+        job = self.verify_job(credential, run_id, body)
+        token = secrets.token_urlsafe(32)
+        try:
+            with sqlite3.connect(self.lease_db, timeout=30) as db:
+                db.execute("INSERT INTO scoped_leases(run, job, token_hash) VALUES(?,?,?)",
+                           (run_id, job, hashlib.sha256(token.encode()).hexdigest()))
+        except sqlite3.IntegrityError:
+            raise Rejected(403, "Duplicate scoped job admission") from None
+        return token
+
+    def call(self, worker, body, run_id=None, token=""):
+        if run_id:
+            if not self.scoped_run(run_id, worker, body.get("model"), token):
+                raise Rejected(429, "Scoped run is not admitted")
+        elif all((self.state / d / "STOP").exists() for d in (".build-state", ".build-state-batch2")):
             raise Rejected(429, "Controllers are on hold")
         policy = json.loads((self.root / "build-model-policy.json").read_text())
-        if worker != "local" and self.token in json.dumps(body):
+        if worker != "local" and (self.token in json.dumps(body) or (token and token in json.dumps(body))):
             raise Rejected(403, "Gateway credential refused")
         body = prepare(worker, body, policy)
         model = body["model"]
@@ -166,7 +254,7 @@ class Gateway:
             raise Rejected(429 if e.code in (402, 404, 429, 503) else 502, "Provider refused request") from None
         if reservation is not None:
             self.budget.finish(reservation, today())
-        if (key and key.encode() in data) or self.token.encode() in data:
+        if (key and key.encode() in data) or self.token.encode() in data or (token and token.encode() in data):
             raise Rejected(502, "Credential-shaped provider response withheld")
         if len(data) > 32 * 1024 * 1024:
             raise Rejected(502, "Provider response too large")
@@ -193,16 +281,27 @@ def serve():
 
         def do_POST(self):
             try:
-                if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + gateway.token):
+                auth = self.headers.get("Authorization", "")
+                if not auth.startswith("Bearer "):
                     raise Rejected(403, "Unauthorized gateway call")
-                match = re.fullmatch(r"/([a-z-]+)/v1/chat/completions", self.path)
-                if not match or match[1] not in MODELS:
+                token = auth[7:]
+                if self.path == "/scoped/admit":
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 4 * 1024 * 1024:
+                        raise Rejected(400, "Invalid request size")
+                    body = json.loads(self.rfile.read(length))
+                    self.reply(200, json.dumps({"token": gateway.admit(body, token)}).encode())
+                    return
+                match = re.fullmatch(r"(?:/scoped/(run-[0-9a-f-]{36}))?/([a-z-]+)/v1/chat/completions", self.path)
+                if not match or match[2] not in MODELS:
                     raise Rejected(404, "Unsupported endpoint")
+                if not match[1] and not hmac.compare_digest(token, gateway.token):
+                    raise Rejected(403, "Unauthorized gateway call")
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 4 * 1024 * 1024:
                     raise Rejected(400, "Invalid request size")
                 body = json.loads(self.rfile.read(length))
-                data, content = gateway.call(match[1], body)
+                data, content = gateway.call(match[2], body, match[1], token if match[1] else "")
                 self.reply(200, data, content)
             except Rejected as e:
                 self.reply(e.status, json.dumps({"error": {"message": e.message}}).encode())

@@ -28,7 +28,7 @@ import zlib
 REPO = "CharitonMedia/togavsu"
 # A plan may name another base_branch, such as an integration branch built beside main. Lane workflows are
 # always dispatched from main, where the protected Lane agent workflow lives.
-BASE_BRANCH_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}"
+BASE_BRANCH_PATTERN = r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,40}|build/pasu)"
 
 
 def base_branch(plan):
@@ -100,7 +100,7 @@ def check_satisfied(check):
 PROTECTED = {
     "AGENTS.md", "docs/build/AGENTS.md", "togavsu-core-prd.md",
     ".github/workflows/codex-checkpoint.yml", ".github/workflows/setup-checks.yml", ".github/workflows/lane-agent.yml",
-    "scripts/build_controller.py", "scripts/test_build_controller.py", "scripts/test_build_inference.py", "scripts/cursor_agents.py",
+    "scripts/build_controller.py", "scripts/scoped_pr_intake.py", "scripts/test_scoped_pr_intake.py", "scripts/test_build_controller.py", "scripts/test_build_inference.py", "scripts/cursor_agents.py",
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
     "docs/build/controller-plan.json", "docs/build/tasks.json", "docs/build/review.schema.json",
     "docs/build/acceptance-locks.json", "scripts/ci/review-pr-scope.py", "scripts/test_review_pr_scope.py",
@@ -368,7 +368,7 @@ def validate_review(report, context, pr, main, expected_task=None):
     if context.get("body") != pr.get("body") or (context.get("title") or "") != (pr.get("title") or ""):
         raise ReviewSuperseded("PR evidence changed after the reviewed event")
     if expected_task is not None and [label["name"] for label in pr.get("labels", [])
-            if label["name"].startswith("togavsu-task:")] != ["togavsu-task:" + expected_task]:
+            if label["name"].startswith("togavsu-task:")] != ([] if expected_task == "unassigned" else ["togavsu-task:" + expected_task]):
         raise ReviewSuperseded("PR task identity changed after review")
     if context.get("head") != pr["head"]["sha"] or context.get("base") != main:
         raise ValueError("Stale review context")
@@ -2256,7 +2256,7 @@ class Controller:
             + "Use synthetic data in the isolated lane. Do not merge, push " + self.base
             + ", force-push or change the controller, gates or acceptance criteria. "
             "Keep the original PR body current with actual tests and revisions.\n\n## Current assignment\n\n"
-            + json.dumps(spec) + "\n\n## Correction\n\n" + prompt
+            + json.dumps(spec) + ("\n\nPreserve the exact PR, locked criterion IDs and actual tested SHA." if spec.get("existing_pr") else "") + "\n\n## Correction\n\n" + prompt
         )
         prompt = with_operator_notes(record, prompt, public_only=self.tag_lane(record))
         if self.dry:
@@ -2672,10 +2672,11 @@ class Controller:
             return False
         expected_label = "togavsu-task:" + task
         task_labels = [label["name"] for label in pr.get("labels", []) if label["name"].startswith("togavsu-task:")]
-        if task_labels and task_labels != [expected_label]:
+        review_task = "unassigned" if spec.get("existing_pr") else task
+        if task_labels and (review_task == "unassigned" or task_labels != [expected_label]):
             self.halt(task, record, "PR assignment label contradicts pinned task identity")
             return False
-        if not task_labels:
+        if not task_labels and review_task != "unassigned":
             def bind_label():
                 try:
                     self.remote.gh("labels/" + urllib.parse.quote(expected_label, safe=""))
@@ -2768,7 +2769,7 @@ class Controller:
         codex = checks["Codex checkpoint"]
         try:
             report, context = self.remote.review(codex)
-            validate_review(report, context, pr, main, task)
+            validate_review(report, context, pr, main, review_task)
         except ReviewPending:
             record["waiting"] = "Codex workflow attempt queued or running"
             return False
@@ -2782,7 +2783,8 @@ class Controller:
         record.pop("evidence_wait", None)
         locked = getattr(self, "enforce_acceptance_locks", False)
         if locked and (not re.fullmatch(r"[0-9a-f]{64}", report.get("contract_digest", ""))
-                       or report["contract_digest"] != context.get("contract_digest")):
+                       or report["contract_digest"] != context.get("contract_digest")
+                       or (spec.get("existing_pr") and report["contract_digest"] != spec.get("contract_digest"))):
             self.hold_review(record, head, "HOLD: review does not attest to an approved acceptance lock")
             return False
         if report["verdict"] == "fail":
@@ -2882,7 +2884,7 @@ class Controller:
         if fresh["head"]["sha"] != head or current_main != main:
             return False
         try:
-            validate_review(report, context, fresh, main, task)
+            validate_review(report, context, fresh, main, review_task)
         except ReviewSuperseded as error:
             self.wait_for_review(record, fresh, str(error))
             return False
@@ -3105,6 +3107,15 @@ class Controller:
             "Commit/push explicit paths and open a ready PR when your bounded assignment is complete. "
             "Keep original PR body current with tested code revision and results.\n\n" + json.dumps(spec)
             + "\n\n" + CI_OWNERSHIP)
+        if spec.get("existing_pr"):
+            prompt = ("Existing approved Togavsu PR #" + str(spec["existing_pr"]) + " only. Read the trusted build rules "
+                      "and apply the exact frozen numbered contract below. Evaluate the existing implementation first; "
+                      "reuse exact-revision evidence and run only the smallest relevant tests. No new requirements, "
+                      "private source, real client data, deployment, publication, direct push, new PR or control-file changes. "
+                      "Report each locked ID, actual test commands/results and exact final commit SHA in the existing PR body. "
+                      "Add READY FOR INDEPENDENT REVIEW only if all locked criteria are satisfied; otherwise report the blocker. "
+                      "Commit bounded changes on local lane; the controller handles GitHub. Synthetic data only.\n\n"
+                      + json.dumps(spec) + "\n\n" + CI_OWNERSHIP)
         try:
             result = self.effect("launch " + task, lambda: self.remote.cursor("POST", "/agents", {
                 "agentId": record["agent_id"], "name": "Togavsu " + task, "prompt": {"text": prompt},
