@@ -571,7 +571,6 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 		return doctender.Response{}, nil, err
 	}
 	var answer doctender.Response
-	var ledger []doctender.PasuLoggedAttempt
 	gateway := inference.Gateway{
 		Current: store.Current, CheckGrant: grant, Now: a.now,
 		Send: func(ctx context.Context, d inference.Dispatch) ([]byte, error) {
@@ -638,16 +637,6 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 			}
 			auditCtx, finishAudit := context.WithTimeout(context.WithoutCancel(audit.Detach(ctx)), domain.PasuInferenceAuditGrace)
 			defer finishAudit()
-			p := string(d.Connection.Provider)
-			if d.Connection.Provider == inference.Compatible {
-				p = doctender.ProviderCompatible
-			}
-			if !errors.Is(err, inference.ErrDenied) && !errors.Is(err, inference.ErrConfig) {
-				ledger = append(ledger, doctender.PasuLoggedAttempt{
-					Route: doctender.Route{Provider: p, Model: d.Model}, Outcome: outcomeID, Facts: facts, Succeeded: err == nil,
-				})
-			}
-			// Preserve the outcome regardless of what later accounting does.
 			if logErr := a.recordPasuAttempt(auditCtx, actor, outcomeID, d.Receipt, facts, err == nil); logErr != nil {
 				return nil, logErr
 			}
@@ -659,18 +648,6 @@ func (a *App) callPasuInference(ctx context.Context, actor domain.Principal, req
 		},
 	}
 	res, err := gateway.Call(ctx, req)
-	if len(ledger) != 0 {
-		auditCtx, finish := context.WithTimeout(context.WithoutCancel(audit.Detach(ctx)), domain.PasuInferenceAuditGrace)
-		defer finish()
-		last := ledger[len(ledger)-1]
-		var earlier *doctender.PasuLoggedAttempt
-		if prior := ledger[:len(ledger)-1]; len(prior) != 0 {
-			earlier = &prior[0]
-		}
-		if logErr := a.DocTender.RecordPasuAICall(auditCtx, actor, "pasu."+string(req.Primary.Operation), last, earlier, prompt.FileID, prompt.MatterID); logErr != nil && err == nil {
-			err = inference.ErrProvider
-		}
-	}
 	if err != nil {
 		return doctender.Response{}, res.Attempts, err
 	}
@@ -697,8 +674,7 @@ func pasuAuditRouteFor(r inference.Receipt) pasuAuditRoute {
 }
 
 // startPasuAttempt writes the intended named route before any HTTP request
-// bytes may leave. An incomplete intent never claims delivery. Attempt IDs
-// also identify the append-only AI call row on a successful response.
+// bytes may leave. An incomplete intent never claims delivery.
 func (a *App) startPasuAttempt(ctx context.Context, actor domain.Principal, receipt inference.Receipt) (domain.ID, error) {
 	payload, err := json.Marshal(pasuAuditRouteFor(receipt))
 	if err != nil {
@@ -714,8 +690,7 @@ func (a *App) startPasuAttempt(ctx context.Context, actor domain.Principal, rece
 	return id, nil
 }
 
-// recordPasuAttempt stores only secret-free route/attestation metadata. The
-// native AI call history is the sole source of estimated cost figures.
+// recordPasuAttempt stores only secret-free route/attestation metadata.
 func (a *App) recordPasuAttempt(ctx context.Context, actor domain.Principal, id domain.ID, receipt inference.Receipt, facts doctender.PasuAttemptFacts, ok bool) error {
 	value, err := json.Marshal(struct {
 		Route   pasuAuditRoute             `json:"route"`

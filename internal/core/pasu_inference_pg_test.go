@@ -284,7 +284,7 @@ func TestPGPasuRegistryDoesNotChangeLegacyRouting(t *testing.T) {
 func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 	var primaryCalls, secondaryCalls, catalogCalls atomic.Int32
 	var secondModelMissing atomic.Bool
-	var omitUsage, pricedPrimary, stallPrimary atomic.Bool
+	var omitUsage, stallPrimary atomic.Bool
 	var revoked atomic.Bool
 	stalled := make(chan struct{})
 	first := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, incoming *http.Request) {
@@ -292,10 +292,6 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		if stallPrimary.Load() {
 			_, _ = io.Copy(io.Discard, incoming.Body)
 			<-stalled
-			return
-		}
-		if pricedPrimary.Load() {
-			_, _ = w.Write([]byte("{\"choices\":[{\"message\":{\"content\":\"\"}}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}"))
 			return
 		}
 		http.Error(w, "synthetic provider-only diagnostic", http.StatusTooManyRequests)
@@ -392,47 +388,6 @@ func TestPGPasuGatewayConsumesActualPolicyAndReceipt(t *testing.T) {
 		t.Fatalf("a response with unreported usage should still succeed: %v", err)
 	}
 	omitUsage.Store(false)
-	pricedPrimary.Store(true)
-	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.model_prices", map[string]any{"value": map[string]any{
-		a.Model: map[string]any{"input": 1e6, "output": 1e6}, b.Model: map[string]any{"input": 1e6, "output": 1e6},
-	}})
-	secondaryBeforeRefusal := secondaryCalls.Load()
-	_, refusedAttempts, err := f.app.callPasuInference(context.Background(), actor, req, prompt, grant)
-	if !errors.Is(err, inference.ErrProvider) || len(refusedAttempts) != 1 || secondaryCalls.Load() != secondaryBeforeRefusal {
-		t.Fatalf("metered empty answer should be terminal: %v, attempts %d", err, len(refusedAttempts))
-	}
-	all := items(t, f.admin.must(http.StatusOK, "GET", "/api/v1/ai/calls?task=pasu.bot_stage", nil))
-	var known, unknown bool
-	var meteredFailure int
-	for _, row := range all {
-		switch row["usage_reported"] {
-		case true:
-			known = known || row["tokens_in"] == float64(3)
-			if row["model"] != a.Model || row["fell_back"] != false || row["tokens_in"] != float64(2) ||
-				row["tokens_out"] != float64(1) || row["cost_micro_usd"] != float64(30000) {
-				continue
-			}
-			meteredFailure++
-			logged, ok := row["attempts"].([]any)
-			if !ok || len(logged) != 1 {
-				t.Fatal("metered refusal should have exactly one attempt")
-			}
-			one, ok := logged[0].(map[string]any)
-			if !ok || one["status"] != "failed" || one["tokens_in"] != float64(2) || one["tokens_out"] != float64(1) {
-				t.Fatal("history did not preserve the terminal metered failure")
-			}
-		case false:
-			for _, field := range []string{"tokens_in", "tokens_out", "cost_micro_usd"} {
-				if value, present := row[field]; !present || value != nil {
-					t.Fatalf("unknown usage exposed misleading %s: %v (%v)", field, value, present)
-				}
-			}
-			unknown = true
-		}
-	}
-	if !known || !unknown || meteredFailure != 1 {
-		t.Fatal("mounted AI history lost measured failure or unknown usage")
-	}
 
 	assertPicker := func(expect inference.ModelAvailability) {
 		t.Helper()
