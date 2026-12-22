@@ -1,4 +1,6 @@
 import datetime as dt
+import hashlib
+import hmac
 import importlib.util
 import json
 from pathlib import Path
@@ -54,8 +56,13 @@ class ScopedIntakeTests(unittest.TestCase):
         self.assertEqual(intake.HISTORY[313][1], 7)
         self.assertEqual(intake.HISTORY[362][1], 3)
         self.assertEqual(set(intake.OWNER_RESET), {313, 362})
-        self.assertEqual(intake.prior_budget(313), 0)
-        self.assertEqual(intake.prior_budget(362), 0)
+        for n in (313, 362):
+            authority = Mock()
+            authority.gh.side_effect = [{"id": intake.OWNER_RESET[n], "issue_url": "https://api.github.com/repos/CharitonMedia/togavsu/issues/" + str(n),
+                "user": {"login": "pattalkslaw-del"}, "body": intake.RESET_BODY}, {"permission": "admin"}]
+            self.assertEqual(intake.prior_budget(authority, n), 0)
+            authority.gh.side_effect = RuntimeError("unavailable")
+            self.assertEqual(intake.prior_budget(authority, n), intake.HISTORY[n][1])
         remote = Mock()
         old, target, updated = "a"*40, "b"*40, "c"*40
         self.assertTrue(intake.integrated_head(remote, old, old, None))
@@ -117,6 +124,19 @@ class ScopedIntakeTests(unittest.TestCase):
             (s/"lane-agents.json").write_text(json.dumps(records))
             g=gateway.Gateway(root,root)
             self.assertFalse(g.scoped_run(run_id,"local","qwen4-xenithium-b70-1",g.token))
+            # Verify a dedicated admission signature, including exact body and
+            # GitHub run identity; the legacy bearer cannot mint a lease.
+            (root/"scoped-admission.key").write_text("dedicated-test-key")
+            with self.assertRaises(gateway.Rejected):
+                g.verify_job(g.token, run_id, {})
+            raw = json.dumps({}, sort_keys=True, separators=(",", ":")).encode()
+            signature = hmac.new(b"dedicated-test-key", b"123\n"+raw, hashlib.sha256).hexdigest()
+            metadata = {"id":123,"display_title":"Lane "+run_id,"path":".github/workflows/lane-agent.yml",
+                "head_branch":"main","event":"workflow_dispatch","run_attempt":1,"actor":{"login":"pattalkslaw-del"}}
+            with patch.object(gateway.subprocess,"run",return_value=Mock(stdout=json.dumps(metadata))):
+                self.assertEqual(g.verify_job("123:"+signature,run_id,{}),"123")
+                with self.assertRaises(gateway.Rejected):
+                    g.verify_job("123:"+signature,run_id,{"changed":True})
             g.verify_job=Mock(return_value="123")
             r=records["id"]
             r.update(branch="claude/release-add-pdf-module")

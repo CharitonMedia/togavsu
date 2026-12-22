@@ -38,16 +38,29 @@ ROOT = Path.home() / "togavsu-control"
 PLAN = Path.home() / ".local/share/togavsu-controller/controller-plan.json"
 
 
-# The owner expressly authorized three new-contract correction passes for
-# these two exact heads on Dec 21, 2026; historical accounting is preserved.
-OWNER_RESET = {
-    313: "Patrick Nolan, 2026-12-21: give 313 three correction passes under the new locked acceptance criteria; previous rounds were under the old rules.",
-    362: "Patrick Nolan, 2026-12-21: give 362 three correction passes under the new locked acceptance criteria; previous rounds were under the old rules.",
-}
+# These are external owner dispositions, not candidate-authored approval strings.
+OWNER_RESET = {313: 7933993265, 362: 7933993632}
+RESET_BODY = ("Owner disposition (Patrick Nolan, December 21, 2026): the previous review rounds "
+              "operated under the old rules. Authorize three correction passes under the new, "
+              "already locked acceptance contract on the current pinned head. Preserve prior history, "
+              "do not expand requirements, and use the scoped LawLab intake only after #381 is merged. "
+              "No migration, deployment, or unrelated releases.")
 
 
-def prior_budget(number):
-    return 0 if number in OWNER_RESET else HISTORY[number][1]
+def prior_budget(remote, number):
+    if number not in OWNER_RESET:
+        return HISTORY[number][1]
+    try:
+        comment = remote.gh("issues/comments/" + str(OWNER_RESET[number]))
+        if (comment["id"] == OWNER_RESET[number]
+                and comment["issue_url"].endswith("/repos/CharitonMedia/togavsu/issues/" + str(number))
+                and comment["user"]["login"] == "pattalkslaw-del"
+                and comment["body"].strip() == RESET_BODY
+                and remote.gh("collaborators/pattalkslaw-del/permission")["permission"] == "admin"):
+            return 0
+    except (RuntimeError, KeyError, TypeError, AttributeError):
+        pass
+    return HISTORY[number][1]
 
 
 def integrated_head(remote, actual, expected, pending):
@@ -67,7 +80,7 @@ def integrated_head(remote, actual, expected, pending):
         return False
 
 
-def verify_predecessor(remote, spec, pr, base):
+def verify_predecessor(remote, spec, pr, base, state):
     """No dependency credit for a bare merged flag or an administrator bypass."""
     head, merged = pr["head"]["sha"], pr.get("merge_commit_sha")
     if not isinstance(merged, str) or not re.fullmatch(r"[0-9a-f]{40}", merged):
@@ -75,6 +88,9 @@ def verify_predecessor(remote, spec, pr, base):
     protection = remote.gh("branches/" + base + "/protection")
     if not protection_enforces_checkpoints(protection):
         raise ValueError("Predecessor target protection missing")
+    guard = Controller(remote, {"base_branch": base}, state)
+    if not guard.admins_accepted(protection) or guard.bypass_gaps(protection, pr["number"], head):
+        raise ValueError("Predecessor administrator/review safeguards not verified")
     checks = remote.checks(head)
     required = REQUIRED | set(protection["required_status_checks"]["contexts"])
     if not required <= checks.keys() or any(not check_satisfied(checks[n]) for n in required):
@@ -187,9 +203,9 @@ class ScopedController(Controller):
             "pr": number, "expected_branch": spec["branch"], "repair_count": 0})
         if not self.approved_assignment(spec, record):
             return self.halt(task, record, "Scoped acceptance lock missing or changed")
-        prior = prior_budget(number)
+        prior = prior_budget(self.remote, number)
         record["historical_corrections"] = HISTORY[number][1]
-        if number in OWNER_RESET:
+        if number in OWNER_RESET and prior == 0:
             record["correction_reset_approval"] = OWNER_RESET[number]
         record["correction_volume"] = max(record.get("correction_volume", 0), prior)
         record["repair_count"] = max(record.get("repair_count", 0), prior)
@@ -313,7 +329,7 @@ def request_number(state, scope, number, remote):
         rec = controller_state["tasks"].setdefault(spec["id"], {})
         completed = rec.get("completed")
         if not completed or completed.get("head") != p["head"]["sha"] or completed.get("merge_sha") != p.get("merge_commit_sha"):
-            rec["completed"] = verify_predecessor(remote, spec, p, BASE[scope])
+            rec["completed"] = verify_predecessor(remote, spec, p, BASE[scope], state)
             rec["pr"] = p["number"]
             rec["expected_branch"] = spec["branch"]
             atomic(state_path, controller_state)

@@ -15,7 +15,7 @@ integration conflict; only an independently validated locked-criterion or scope
 failure (or approved worker limit rollover), and at most four total lane runs per PR.
 
 
-Scoped admission uses a GitHub-signed job identity and the exact durable dispatch
+Scoped admission uses a dedicated pre-checkout job HMAC, verified GitHub run metadata and the exact durable dispatch
 inputs, including the compressed assignment. A one-use job lease in the shared
 ledger issues a random scoped bearer credential; the legacy shared credential
 cannot authorize scoped inference. Only that admitted workflow may publish.
@@ -24,8 +24,8 @@ Pasu. The original history is retained: #313 had at least seven rounds and #362
 had extensive earlier corrections with unknown exact accounting. Patrick
 explicitly authorized three correction passes apiece under the new locked
 contracts on December 21, 2026, starting at the pinned heads. No other reset
-is permitted. The five planning-only heads have zero prior corrections.
+is permitted; the controller verifies the two owner comments and administrator identity directly through GitHub, failing closed if unavailable. The five planning-only heads have zero prior corrections.
 Any intervening manual head change is held; exact controller-published heads
 and clean controller-requested target merges are the only automatic advances.
 Independently merged predecessors require verified same-head locked checkpoint,
-required CI, and target ancestry before durable dependency completion.
+required CI, administrator/review safeguards and target ancestry before durable dependency completion.

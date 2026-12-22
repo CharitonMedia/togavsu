@@ -170,31 +170,28 @@ class Gateway:
             lease = db.execute("SELECT token_hash FROM scoped_leases WHERE run=?", (run_id,)).fetchone()
         return bool(lease and hmac.compare_digest(lease[0], hashlib.sha256(token.encode()).hexdigest()))
 
-    def verify_job(self, oidc, run_id):
-        # GitHub-signed job identity, not caller-provided run labels.
-        import jwt
-        issuer = "https://token.actions.githubusercontent.com"
-        key = jwt.PyJWKClient(issuer + "/.well-known/jwks", timeout=10).get_signing_key_from_jwt(oidc)
-        claims = jwt.decode(oidc, key.key, algorithms=["RS256"], issuer=issuer,
-            audience="togavsu-lawlab-scoped", options={"require": ["exp", "iat", "iss", "aud"]})
-        expected = {"repository": "CharitonMedia/togavsu", "ref": "refs/heads/main",
-                    "workflow_ref": "CharitonMedia/togavsu/.github/workflows/lane-agent.yml@refs/heads/main",
-                    "actor": "pattalkslaw-del", "event_name": "workflow_dispatch", "run_attempt": "1"}
-        if any(str(claims.get(k)) != v for k, v in expected.items()) or not re.fullmatch(r"[0-9]+", str(claims.get("run_id"))):
-            raise Rejected(403, "Unexpected workflow identity")
-        job = str(claims["run_id"])
-        # Verify the signed job's actual run metadata, not a label supplied by
-        # another worker that also has an OIDC token for this workflow.
+    def verify_job(self, credential, run_id, body):
+        # Dedicated admission key is present only in the trusted pre-checkout
+        # step. Workers receive a random, single-run lease, never this key.
+        job, sep, signature = credential.partition(":")
+        if not sep or not re.fullmatch(r"[0-9]+", job):
+            raise Rejected(403, "Invalid admission identity")
+        key = (self.root / "scoped-admission.key").read_text().strip()
+        raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        expected = hmac.new(key.encode(), job.encode() + b"\n" + raw, hashlib.sha256).hexdigest()
+        if not key or not hmac.compare_digest(expected, signature):
+            raise Rejected(403, "Invalid admission signature")
         result = subprocess.run(["/usr/bin/gh", "api",
             "repos/CharitonMedia/togavsu/actions/runs/" + job], capture_output=True, check=True, timeout=20)
         metadata = json.loads(result.stdout)
         if (str(metadata.get("id")) != job or metadata.get("display_title") != "Lane " + run_id or
                 metadata.get("path") != ".github/workflows/lane-agent.yml" or metadata.get("head_branch") != "main" or
-                metadata.get("event") != "workflow_dispatch" or metadata.get("run_attempt") != 1):
+                metadata.get("event") != "workflow_dispatch" or metadata.get("run_attempt") != 1
+                or (metadata.get("actor") or {}).get("login") != "pattalkslaw-del"):
             raise Rejected(403, "Workflow run is not the durable assignment")
         return job
 
-    def admit(self, body, oidc):
+    def admit(self, body, credential):
         run_id, worker, models = body["run"], body["worker"], body["model"]
         found = self.scoped_record(run_id, worker, models.split(",")[0])
         if not found:
@@ -206,7 +203,7 @@ class Gateway:
                     "prompt_z": run["prompt_z"]}
         if body != expected:
             raise Rejected(403, "Dispatch inputs differ from durable assignment")
-        job = self.verify_job(oidc, run_id)
+        job = self.verify_job(credential, run_id, body)
         token = secrets.token_urlsafe(32)
         try:
             with sqlite3.connect(self.lease_db, timeout=30) as db:
