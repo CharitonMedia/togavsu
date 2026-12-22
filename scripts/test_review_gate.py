@@ -11,7 +11,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from check_review import append_only, digest, locked_contract, validate
+from check_review import approved_pasu_sync, append_only, digest, locked_contract, validate
 
 
 class ReviewGateTests(unittest.TestCase):
@@ -139,6 +139,21 @@ class ReviewGateTests(unittest.TestCase):
         modified["contracts"]["task:contracts"] = {"scope": "Replacement", "criteria": {"X-01": "New"},
                                                         "assignment_digest": "a" * 64}
         self.assertFalse(append_only(registry, modified))
+
+    def test_exact_pasu_registry_sync_only(self):
+        registry = json.loads((ROOT / "docs/build/acceptance-locks.json").read_text())
+        context = {"repo": "CharitonMedia/togavsu", "pr": 384,
+                   "task_id": "control", "base_ref": "build/pasu"}
+        self.assertTrue(approved_pasu_sync(context, registry, registry))
+        modified = json.loads(json.dumps(registry))
+        modified["contracts"]["pr:362"]["criteria"]["P05-01"] = "changed"
+        self.assertFalse(approved_pasu_sync(context, registry, modified))
+        for key, value in [("pr", 385), ("task_id", "unassigned"),
+                           ("base_ref", "main"), ("repo", "other/repo")]:
+            self.assertFalse(approved_pasu_sync(dict(context, **{key: value}), registry, registry))
+        missing = json.loads(json.dumps(registry))
+        del missing["contracts"]["pr:384"]
+        self.assertFalse(approved_pasu_sync(context, missing, missing))
 
     def test_wrong_assignment_is_rejected_even_with_advisories_only(self):
         with self.assertRaisesRegex(ValueError, "different assignment"):
