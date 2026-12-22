@@ -151,6 +151,12 @@ class Gateway:
                 if not runs or agent.get("retired") or agent.get("pr") not in allowed or released.get(str(agent["pr"])) != agent.get("contract_digest") or not agent.get("contract_digest"):
                     continue
                 run = runs[-1]
+                if agent.get("pr")==364 and agent.get("owner_transfer",{}).get("to")=="t3":
+                    if (worker not in ("openrouter","cheaper-free","cheaper-paid")
+                            or agent["owner_transfer"].get("contract")!=agent.get("contract_digest")):
+                        continue
+                elif agent.get("pr")==364 and worker!="local":
+                    continue
                 if (agent["task"] != "pr-" + str(agent["pr"]) or run["id"] != run_id or
                         run["worker"] != worker or model not in agent.get("model", "").split(",") or
                         any(run.get(k) for k in ("published", "rejected", "refused", "lost", "stopped"))):

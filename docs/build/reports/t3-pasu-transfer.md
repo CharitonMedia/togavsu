@@ -10,3 +10,10 @@ Proposed frozen control acceptance (no implementation in this planning revision)
 - TRANSFER-04: Verify the reviewed controller and Desk adapter are installed, T3's exact #364 direction is accepted when the existing dependency and review gates allow it, and any launched job has a matching gateway lease. Focused tests cover the authorized handoff and rejected wrong-owner/active/stale cases. Do not synthesize a receipt or bypass a failed check.
 
 Implementation begins only after this approved contract is recorded on trusted main.
+
+## Implementation evidence
+
+- 54 existing and targeted scoped-controller tests passed; new handoff coverage verifies terminal result, stale head rejection, duplicate agent rejection, retained history, route isolation and gateway owner rejection.
+- Verified the actual #364 terminal GitHub workflow 51125652955 and matching existing gateway lease using the isolated copy of live state. Same PR head f92aa721afea9f9a6dd99a4361b89bdf923757ed, same agent and original run history; selected approved OpenRouter external route in the copy only.
+- No live ownership or gateway changes before protected merge. Dot's #363 current corrective run remains undisturbed. Install the reviewed gateway and adapter only when safe for in-flight jobs.
+- Existing dependency gates still hold #364 corrections until #363 is verified merged. No other releases, tests, budgets or product contracts changed.

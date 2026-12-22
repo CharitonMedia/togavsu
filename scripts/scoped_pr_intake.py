@@ -1,6 +1,7 @@
 """Isolated intake for the seven already-approved existing PRs. No general dispatch API."""
 import argparse
 import base64
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -28,6 +29,14 @@ ASSIGNMENTS = {
 }
 BASE = {"t3": "main", "pasu": "build/pasu"}
 PARALLEL_PASU = {363, 364, 365}
+T3_PASU_PR = 364
+EXTERNAL_T3 = {"openrouter", "cheaper-free", "cheaper-paid"}
+
+def assignment_owner(number):
+    return "t3" if number == T3_PASU_PR or number in dict(ASSIGNMENTS["t3"]) else "pasu"
+
+def state_scope(number):
+    return "t3" if number in dict(ASSIGNMENTS["t3"]) else "pasu"
 LOCAL_MODELS = ("qwen4-xenithium-b70-2", "qwen4-xenithium-b70-1")
 RECOVERY_EXHAUSTED = "Three verified recoveries of identical worker failure exhausted"
 # Older installed controllers classified an unmatched attempt as a hard halt.
@@ -163,10 +172,8 @@ def exact_pr(pr, spec, base, open_only=True):
 
 
 def scoped_workers(number):
-    if number in {n for n, _ in ASSIGNMENTS["pasu"]}:
-        return {"local"}
-    if number in {n for n, _ in ASSIGNMENTS["t3"]}:
-        return {"openrouter", "cheaper-free", "cheaper-paid"}
+    if number in dict(ASSIGNMENTS["pasu"]) or number in dict(ASSIGNMENTS["t3"]):
+        return EXTERNAL_T3 if assignment_owner(number) == "t3" else {"local"}
     return set()
 
 
@@ -183,6 +190,18 @@ def configure_scoped_routing(remote, scope):
         remote.rollover = ["openrouter", "cheaper-free", "cheaper-paid"]
     else:
         raise ValueError("Unknown scoped lane")
+
+
+@contextmanager
+def assignment_routing(remote, number):
+    # The Pasu state and dependency chain are unchanged; only #364's calls
+    # to pick/reroute use the separately approved T3 external routes.
+    old = remote.shares, remote.rollover, dict(remote.lane_limits)
+    try:
+        configure_scoped_routing(remote, assignment_owner(number))
+        yield
+    finally:
+        remote.shares, remote.rollover, remote.lane_limits = old
 
 
 ALLOWED={'pr-'+str(n) for scope in ASSIGNMENTS.values() for n,_ in scope}
@@ -439,7 +458,9 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
     if not agent['runs'][-1].get('published'):
         raise b.DispatchRefused('Earlier scoped run unresolved',halt=True)
     decision=proof.get("agent_disposition")
-    if decision and (record.get("agent_disposition")!=decision or not valid_disposition(record,agent["runs"][-1],head)
+    if decision and (record.get("agent_disposition")!=decision
+                     or (number == T3_PASU_PR and decision.get("agent") != "t3")
+                     or not valid_disposition(record,agent["runs"][-1],head)
                      or not set(proof.get("dispatched_problems",proof["problems"]))<=set(decision["problems"])):
         raise DispatchRefused("Agent direction does not match exact persisted current defect authority",halt=True)
     if proof['mode']=='review':
@@ -543,9 +564,10 @@ def available_local_model(remote, registry, agent_id):
 
 def dispatch_scoped_on(remote,registry,agent_id,prompt,head):
     agent=registry[agent_id]
-    if agent.get("pr") in PARALLEL_PASU | {362,366}:
-        if agent.get("worker")!="local":
-            raise DispatchRefused("Pasu must use a local worker",halt=True)
+    if agent.get("worker") not in scoped_workers(agent.get("pr")) or (
+            agent.get("pr")==T3_PASU_PR and not transferred_runtime(agent)):
+        raise DispatchRefused("Worker routing violates assigned scope",halt=True)
+    if agent.get("worker")=="local":
         model=available_local_model(remote,registry,agent_id)
         if not model:
             raise b.WorkersLimited(remote.soonest_reset())
@@ -776,9 +798,10 @@ def ordinary_repair_exhausted(remote,record,agent,entry):
     return bool(result and result["cause"] in exhausted)
 
 
-def request_disposition(state,scope,number,mode,head,remote):
+def request_disposition(state,scope,number,mode,head,remote,*,actor=None):
+    actor = actor or scope
     choices=dict(ASSIGNMENTS[scope])
-    if number not in choices or mode not in ("repair","rebuild") or not re.fullmatch(r"[0-9a-f]{40}",head):
+    if number not in choices or actor != assignment_owner(number) or mode not in ("repair","rebuild") or not re.fullmatch(r"[0-9a-f]{40}",head):
         raise ValueError("Disposition outside assigned PR scope")
     sequence=list(choices)
     pos=sequence.index(number)
@@ -793,6 +816,8 @@ def request_disposition(state,scope,number,mode,head,remote):
     remote.specs={spec["id"]:spec}
     remote.released=released
     registry=remote.load();agent=registry.get(record["agent_id"],{})
+    if number == T3_PASU_PR and not transferred_runtime(agent):
+        raise ValueError("Pasu runtime handoff not verified")
     entry=agent["runs"][-1]
     pr=remote.bound(agent)
     if not exact_pr(pr,spec,BASE[scope]) or pr["head"]["sha"]!=head or agent.get("expected_head")!=head:
@@ -842,7 +867,7 @@ def request_disposition(state,scope,number,mode,head,remote):
             record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
         else:
             raise ValueError("Existing unresolved agent disposition")
-    decision={"agent":scope,"mode":mode,"head":head,"run":entry["id"],"job":entry["github_run_id"],
+    decision={"agent":actor,"mode":mode,"head":head,"run":entry["id"],"job":entry["github_run_id"],
               "published":entry["published"]["head"],"contract":spec["contract_digest"],
               "problems":problems,"checkpoint":checkpoint_identity(check),"time":b.now()}
     record["agent_disposition"]=decision
@@ -905,7 +930,8 @@ def process_reliability(self,spec,record,snapshot,main):
         self.save()
         return False
     queued=record.get("agent_disposition")
-    if queued and queued.get("head")!=head and valid_disposition(record,entry,queued.get("head")):
+    if queued and (queued.get("head")!=head or
+                   (number == T3_PASU_PR and queued.get("agent")!="t3")) and valid_disposition(record,entry,queued.get("head")):
         record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
         record["waiting"]="Agent disposition head changed; request fresh direction on exact current head"
         self.save()
@@ -955,7 +981,7 @@ def process_reliability(self,spec,record,snapshot,main):
     findings=report['findings']
     has_regression=any(f.get('kind')=='regression' for f in findings)
     regression_direction=bool(decision and decision.get('mode')=='repair'
-        and decision.get('agent')==('pasu' if self.base=='build/pasu' else 't3')
+        and decision.get('agent')==assignment_owner(number)
         and decision.get('contract')==spec['contract_digest']
         and decision.get('checkpoint')==checkpoint_identity(check))
     if report['verdict']=='fail' and (not findings or any(
@@ -1322,7 +1348,59 @@ SCOPED_CODEX_RUNNERS = {"render-1-codex": 21, "render-1-codex-2": 30, "render-1-
                        "render-1-codex-4": 44, "render-1-codex-5": 45, "render-1-codex-6": 46}
 
 
+def transferred_runtime(agent):
+    transfer=agent.get("owner_transfer",{})
+    return (agent.get("pr")==T3_PASU_PR and transfer.get("to")=="t3"
+            and transfer.get("contract")==agent.get("contract_digest")
+            and agent.get("worker") in EXTERNAL_T3)
+
+def transfer_runtime(remote, state):
+    """One existing record, one verified terminal predecessor run; historical
+    local lease remains an audit receipt but cannot be used after publication."""
+    data=json.loads((state/"controller.json").read_text())
+    record=data["tasks"].get("pr-364",{})
+    registry=remote.load()
+    agent=registry.get(record.get("agent_id"),{})
+    if (record.get("pr")!=364 or agent.get("pr")!=364 or agent.get("retired")
+            or any(a is not agent and not a.get("retired") and a.get("pr")==364 for a in registry.values())):
+        return False
+    if transferred_runtime(agent):
+        return True
+    if (record.get("completed") or record.get("intent")
+            or record.get("merge_intent") or agent.get("worker")!="local"
+            or agent.get("owner_transfer") or not agent.get("runs")):
+        return False
+    entry=agent["runs"][-1]
+    pr=remote.bound(agent)
+    head=pr["head"]["sha"]
+    if (head!=agent.get("expected_head") or not terminal_admitted(remote,entry)
+            or not verify_integrated_result(remote,record,entry["published"]["head"],head)):
+        return False
+    # The pre-transfer record is retained on the same agent. No historical
+    # corrections, receipts or lease rows are removed or rewritten.
+    with assignment_routing(remote,364):
+        worker=remote.pick(registry)
+        model=remote.worker_model(worker)
+    if worker not in EXTERNAL_T3 or not model:
+        return False
+    agent["owner_transfer"]={"from":"pasu","to":"t3","worker":agent["worker"],
+        "model":agent["model"],"run":entry["id"],"job":entry["github_run_id"],
+        "head":head,"contract":agent["contract_digest"],"time":now()}
+    agent["worker"],agent["model"]=worker,model
+    remote.store(registry)
+    return True
+
+
 class ScopedRemote(ActionsRemote):
+    def reroute(self,registry,agent_id):
+        agent=registry[agent_id]
+        if agent.get("pr")==T3_PASU_PR:
+            if not transferred_runtime(agent):
+                raise DispatchRefused("Await verified terminal scoped handoff",halt=False)
+            with assignment_routing(self,T3_PASU_PR):
+                return super().reroute(registry,agent_id)
+        return super().reroute(registry,agent_id)
+
     def checkpoint_runner_allowed(self, job):
         name = job.get("runner_name")
         return name in SCOPED_CODEX_RUNNERS and job.get("runner_id") == SCOPED_CODEX_RUNNERS[name]
@@ -1342,7 +1420,8 @@ class ScopedRemote(ActionsRemote):
     def dispatch_on(self, registry, agent_id, prompt, checked_head=None):
         agent = registry[agent_id]
         pr = self.bound(agent)
-        if agent.get("worker") not in scoped_workers(agent["pr"]):
+        if agent.get("worker") not in scoped_workers(agent["pr"]) or (
+                agent.get("pr")==T3_PASU_PR and not transferred_runtime(agent)):
             raise DispatchRefused("Worker routing violates assigned scope", halt=True)
         proof = getattr(self, "_locked_reliability_proof", None)
         if proof is not None:
@@ -1451,6 +1530,10 @@ class ScopedController(Controller):
         registry = self.remote.load()
         agent = registry.get(record["agent_id"])
         if agent is None:
+            if number==T3_PASU_PR:
+                record["waiting"]="Await existing runtime handoff; no replacement agent"
+                self.save()
+                return
             worker = self.remote.pick(registry)
             record["starting_sha"] = head
             registry[record["agent_id"]] = {"task": task, "branch": spec["branch"],
@@ -1465,6 +1548,10 @@ class ScopedController(Controller):
 
     def process(self, spec, record, snapshot, main):
         if self.base=="build/pasu":
+            if spec["existing_pr"]==T3_PASU_PR and not transferred_runtime(self.remote.load().get(record.get("agent_id"),{})):
+                record["waiting"]="Await verified terminal handoff to T3"
+                self.save()
+                return False
             predecessors=[s for s in self.plan["tasks"] if s["existing_pr"]<spec["existing_pr"]]
             if not all(self.tasks.get(prev["id"],{}).get("completed") for prev in predecessors):
                 # Active work remains observed by the normal tick. A terminal
@@ -1616,8 +1703,11 @@ def request_number(state, scope, number, remote):
     return {"requested": number, "scope": scope, "dispatch": "queued; controller preflight required"}
 
 
-def agent_disposition_command(scope,number,mode,head):
-    """Only fixed-scope agent entry points call this internal routine."""
+def agent_disposition_command(actor,number,mode,head):
+    """Only fixed-owner agent entry points call this internal routine."""
+    if number not in dict(ASSIGNMENTS["t3"]+ASSIGNMENTS["pasu"]) or actor!=assignment_owner(number):
+        raise ValueError("Direction outside assigned owner scope")
+    scope=state_scope(number)
     state=ROOT/(".build-state-scoped-"+scope)
     with (state/"controller.lock").open("w") as own, (ROOT/"worker-rollover.lock").open("w") as shared:
         fcntl.flock(own,fcntl.LOCK_EX)
@@ -1625,12 +1715,34 @@ def agent_disposition_command(scope,number,mode,head):
         if (state/"STOP").exists():
             raise ValueError("Scoped lane on hold")
         plan=json.loads(PLAN.read_text())
-        plan.update(base_branch=BASE[scope],max_implementation_agents=2 if scope=="pasu" else 1,
+        plan.update(base_branch=BASE[scope],max_implementation_agents=3 if scope=="pasu" else 1,
             max_corrections_per_assignment=3,max_repairs=3,tasks=[],held_tasks=[])
         remote=select_remote(plan,state)
         remote.__class__=ScopedRemote
         configure_scoped_routing(remote,scope)
-        return request_disposition(state,scope,number,mode,head,remote)
+        return request_disposition(state,scope,number,mode,head,remote,actor=actor)
+
+
+def t3_runtime_request():
+    state=ROOT/".build-state-scoped-pasu"
+    with (state/"controller.lock").open("w") as own, (ROOT/"worker-rollover.lock").open("w") as shared:
+        fcntl.flock(own,fcntl.LOCK_EX)
+        fcntl.flock(shared,fcntl.LOCK_EX)
+        if (state/"STOP").exists():
+            raise ValueError("Scoped lane on hold")
+        plan=json.loads(PLAN.read_text())
+        plan.update(base_branch=BASE["pasu"],max_implementation_agents=3,tasks=[],held_tasks=[])
+        remote=select_remote(plan,state)
+        remote.__class__=ScopedRemote
+        configure_scoped_routing(remote,"pasu")
+        result=request_number(state,"pasu",364,remote)
+        remote.specs={"pr-364":spec_for(contracts(remote),364,dict(ASSIGNMENTS["pasu"])[364],363)}
+        remote.released=json.loads((state/"requests.json").read_text())
+        result["owner"]="t3"
+        result["transferred"]=transfer_runtime(remote,state)
+        if not result["transferred"]:
+            result["dispatch"]="await verified terminal handoff; no dispatch"
+        return result
 
 
 def dot_disposition(number,mode,head):
@@ -1666,12 +1778,14 @@ def main():
         if (state / "STOP").exists():
             raise SystemExit("Scoped lane on hold")
         plan = json.loads(PLAN.read_text())
-        plan.update(base_branch=BASE[args.scope], max_implementation_agents=2 if args.scope=="pasu" else 1,
+        plan.update(base_branch=BASE[args.scope], max_implementation_agents=3 if args.scope=="pasu" else 1,
             max_corrections_per_assignment=3, max_repairs=3, tasks=[], held_tasks=[])
         remote = select_remote(plan, state)
         remote.__class__ = ScopedRemote
         configure_scoped_routing(remote, args.scope)
         if args.command == "request":
+            if args.number==T3_PASU_PR:
+                raise ValueError("Runtime is assigned to authenticated T3 only")
             print(json.dumps(request_number(state, args.scope, args.number, remote)))
             return
         released = json.loads(path.read_text()) if path.exists() else {}
@@ -1702,6 +1816,12 @@ def main():
         remote.specs = {s["id"]: s for s in plan["tasks"]}
         remote.released = released
         controller = ScopedController(remote, plan, state)
+        if args.scope=="pasu" and "364" in released:
+            try:
+                transfer_runtime(remote,state)
+            except (ValueError,KeyError,RuntimeError,LaneRejected,b.WorkersLimited) as error:
+                # A failed handoff must not prevent observation of Dot's jobs.
+                print("Hold runtime handoff: "+str(error)[:240],file=sys.stderr,flush=True)
         controller.enforce_acceptance_locks = True
         # Reuse the original audited main-only decision, if present; never
         # substitute an implicit adoption or apply it to Pasu's protection.

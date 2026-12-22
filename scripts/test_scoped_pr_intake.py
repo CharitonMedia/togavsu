@@ -184,7 +184,7 @@ class ScopedIntakeTests(unittest.TestCase):
             remote=Mock(work_dir=state)
             head="a"*40
             remote.bound.return_value={"number":318,"head":{"sha":head},"base":{"ref":"main"},"mergeable":True}
-            agent={"task":"pr-318","worker":"openrouter","prior_corrections":0,
+            agent={"task":"pr-318","pr":318,"worker":"openrouter","prior_corrections":0,
                 "expected_head":head,"runs":[{"id":"run-last","published":{"head":head}}]}
             receipt={"run":"run-last","head":head,"cause":"OpenCode compaction output limit","problems":["only-this-defect"],"dispatched_problems":["only-this-defect"]}
             record={"agent_id":"id","intent":{"key":"rollover:run-last","previous_run":"run-last",
@@ -217,7 +217,7 @@ class ScopedIntakeTests(unittest.TestCase):
             remote.bound.return_value=pr
             remote.gh.return_value={"behind_by":0}
             entry={"id":"run-last","published":{"head":head},"base":head,"github_run_id":123}
-            agent={"task":"pr-318","worker":"openrouter","prior_corrections":0,"expected_head":head,"runs":[entry]}
+            agent={"task":"pr-318","pr":318,"worker":"openrouter","prior_corrections":0,"expected_head":head,"runs":[entry]}
             receipt={"run":"run-last","head":head,"cause":"credential-shaped content refused","problems":["A"],"dispatched_problems":["A"]}
             decision={"mode":"repair","run":"run-last","head":head,"published":head,"job":123,"problems":["A"]}
             record={"agent_id":"id","intent":{"key":"rollover:run-last","previous_run":"run-last","repair":False},
@@ -689,7 +689,10 @@ class ScopedIntakeTests(unittest.TestCase):
             self.assertTrue(c.launch_dependencies_ready(spec))
             self.assertIn("independent portions",c.existing_pr_prompt(spec,"assignment"))
             with patch.object(intake,"process_reliability") as process:
-                row={}
+                row={"agent_id":"transferred"}
+                c.remote=Mock()
+                c.remote.load.return_value={"transferred":{"pr":364,"worker":"openrouter",
+                    "contract_digest":spec["contract_digest"],"owner_transfer":{"to":"t3","contract":spec["contract_digest"]}}}
                 self.assertFalse(c.process(spec,row,{"status":"FINISHED"},"a"*40))
                 process.assert_not_called()
                 self.assertIn("predecessor merge",row["waiting"])
@@ -707,7 +710,7 @@ class ScopedIntakeTests(unittest.TestCase):
             root=Path(d);state=root/".build-state-scoped-pasu";state.mkdir()
             remote=Mock(shared_dir=root,registry_path=state/"lane-agents.json")
             first={"pr":363,"worker":"local","model":intake.LOCAL_MODELS[0],"runs":[{"id":"run-a"}]}
-            second={"pr":364,"worker":"local","model":",".join(intake.LOCAL_MODELS),"runs":[]}
+            second={"pr":365,"worker":"local","model":",".join(intake.LOCAL_MODELS),"runs":[]}
             registry={"first":first,"second":second}
             with patch.object(bc.ActionsRemote,"dispatch_on",return_value="run-b"):
                 self.assertEqual(intake.dispatch_scoped_on(remote,registry,"second","work","a"*40),"run-b")
@@ -1175,9 +1178,75 @@ class ScopedIntakeTests(unittest.TestCase):
         import scoped_controller_mcp as mcp
         head="a"*40
         self.assertEqual(mcp.command_for("request_disposition",{"pr":313,"head":head,"mode":"rebuild"}),"disposition 313 rebuild "+head)
+        self.assertEqual(mcp.command_for("request_dispatch",{"pr":364}),"request 364")
+        self.assertEqual(mcp.command_for("request_disposition",{"pr":364,"head":head,"mode":"repair"}),"disposition 364 repair "+head)
+        with self.assertRaises(ValueError):mcp.command_for("request_dispatch",{"pr":365})
+        with self.assertRaises(ValueError):intake.agent_disposition_command("pasu",364,"repair",head)
+        with self.assertRaises(ValueError):intake.agent_disposition_command("t3",365,"repair",head)
         for a in ({"pr":363,"head":head,"mode":"rebuild"},{"pr":313,"head":head+";whoami","mode":"repair"},
                   {"pr":313,"head":head,"mode":"repair","prompt":"shell"}):
             with self.assertRaises(ValueError):mcp.command_for("request_disposition",a)
+
+    def test_exact_terminal_runtime_transfer_keeps_same_agent_and_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            spec=intake.spec_for(self.locks,364,"pasu/07-bot-runtime",363)
+            pr=self.prs[364]
+            head=pr["head"]["sha"]
+            run={"id":"run-prior","worker":"local","github_run_id":123,"published":{"head":head}}
+            agent={"pr":364,"task":"pr-364","branch":spec["branch"],"contract_digest":spec["contract_digest"],
+                   "worker":"local","model":intake.LOCAL_MODELS[0],"expected_head":head,"runs":[run.copy()]}
+            record={"pr":364,"agent_id":"same","repair_problems":{"a":{"attempts":2}},"correction_volume":2}
+            raw=json.dumps({"tasks":{"pr-364":record}})
+            (state/"controller.json").write_text(raw)
+            remote=Mock(free_first=True,models={},lane_limits={"local":2},shares={"local":1},rollover=["local"])
+            remote.load.return_value={"same":agent}
+            remote.bound.return_value=pr
+            remote.pick.return_value="cheaper-free";remote.worker_model.return_value="beam-contributor"
+            with patch.object(intake,"terminal_admitted",return_value=False):
+                self.assertFalse(intake.transfer_runtime(remote,state))
+                remote.store.assert_not_called()
+            with patch.object(intake,"terminal_admitted",return_value=True),patch.object(intake,"verify_integrated_result",return_value=True):
+                agent["expected_head"]="f"*40
+                self.assertFalse(intake.transfer_runtime(remote,state))
+                agent["expected_head"]=head
+                remote.load.return_value["duplicate"]={"pr":364}
+                self.assertFalse(intake.transfer_runtime(remote,state))
+                del remote.load.return_value["duplicate"]
+                self.assertTrue(intake.transfer_runtime(remote,state))
+                self.assertTrue(intake.transfer_runtime(remote,state))
+            self.assertEqual(agent["worker"],"cheaper-free")
+            self.assertEqual(agent["owner_transfer"]["run"],run["id"])
+            self.assertEqual(agent["runs"],[run])
+            self.assertEqual((state/"controller.json").read_text(),raw)
+            self.assertEqual(remote.shares,{"local":1})
+            self.assertEqual(remote.rollover,["local"])
+            self.assertEqual(intake.scoped_workers(364),intake.EXTERNAL_T3)
+            self.assertEqual(intake.scoped_workers(363),{"local"})
+            self.assertTrue(intake.transferred_runtime(agent))
+            self.assertEqual(remote.store.call_count,1)
+
+    def test_transferred_gateway_refuses_wrong_worker(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); (root/"build-gateway.token").write_text("test")
+            state=root/".build-state-scoped-pasu";state.mkdir()
+            (state/"requests.json").write_text(json.dumps({"364":"digest"}))
+            run={"id":"runtime","worker":"local","dispatched_at":dt.datetime.now(dt.timezone.utc).isoformat()}
+            agent={"pr":364,"task":"pr-364","contract_digest":"digest","model":"qwen4-xenithium-b70-1","runs":[run]}
+            g=gateway.Gateway(root,root)
+            def write():
+                (state/"lane-agents.json").write_text(json.dumps({"same":agent}))
+            write()
+            self.assertIsNotNone(g.scoped_record("runtime","local",agent["model"]))
+            agent["owner_transfer"]={"to":"t3","contract":"digest"}
+            write()
+            self.assertIsNone(g.scoped_record("runtime","local",agent["model"]))
+            run["worker"]="cheaper-free";agent["model"]="beam-contributor"
+            write()
+            self.assertIsNotNone(g.scoped_record("runtime","cheaper-free",agent["model"]))
+            agent["owner_transfer"]["contract"]="other"
+            write()
+            self.assertIsNone(g.scoped_record("runtime","cheaper-free",agent["model"]))
 
     def test_scoped_routes_are_separate(self):
         remote=Mock(free_first=True,models={},lane_limits={})
