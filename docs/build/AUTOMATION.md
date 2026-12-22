@@ -1,5 +1,10 @@
 # Unattended build controller
 
+## Current owner decision (December 21, 2026)
+
+The LawLab controller uses `free-first`: isolated LawLab lane runners and their local Qwen models are the primary build path. OpenCode Zen, OpenRouter free, and CheaperInference free are the free rollover pool; non-ZDR public-source routes stay disabled until Patrick explicitly permits retention. CheaperInference DeepSeek V4.1 Flash 1214 is the only paid fallback, through the LawLab-only gateway with ZDR, a conservative pre-request reservation and a shared $39/day America/Chicago spend ceiling. Unknown prices, exhausted budget, unavailable credentials and ambiguous charges fail closed. Provider credentials stay on LawLab, not in candidate environments. No client data, production access, private source or credentials may enter a build lane. Use synthetic data only. Cursor, Claude, OpenCode Go and Codex are not implementation workers under this decision; existing legacy lanes remain held, not automatically reassigned. Codex checkpoints remain independent on Render-1. Historical routing instructions below are superseded by this decision. The main and batch2 STOP files and all individual acceptance holds remain in force; no task is resumed by this change.
+
+
 The controller runs on the build server as Patrick's systemd user timer, togavsu-build-controller.timer; the batch2 instance runs as togavsu-build-controller-batch2.timer (see Batch 2 on its own branch). It starts after boot and runs again two minutes after each completed tick. Linger is enabled, so neither an open chat nor a logged-in desktop is required. Builds, tests and application installs remain in Cursor cloud VMs and GitHub-hosted CI; the build server runs only control operations.
 
 ## Automatic cycle
@@ -133,9 +138,11 @@ A second controller instance drives `batch2`. Its plan sets `"base_branch": "bat
 
 The nine batch 2 module repositories (CharitonMedia/togavsu-{id}) are not driven by either instance. Each has its own lane workflow; the integration lead dispatches it, reviews each PR as the Claude Code check and merges it.
 
-## Product CI cadence (2026-12-13)
+## Product CI cadence (2026-12-21)
 
-Product PRs run the full product suite. An in-repo PR to main can skip the Product CI jobs when it includes the current base revision, changes a protected review file and the base branch's policy verifies that every change belongs to review and merge automation. Product CI calls the routing workflow at an immutable commit, and that workflow loads the classifier from the PR's base revision. Changes to the routing workflow, the classifier, or the Product CI caller go through full product tests and independent workflow review. Setup checks still test the review and merge automation. Release checks run on all PRs to main and batch2 as required by REL-12. Release-final branches, branches behind main, files outside the list and unavailable file comparisons run the full product suite.
+Ordinary in-repository PRs with isolated Go changes run the existing tests for the changed packages and their direct importers (including test imports), once against real Postgres, with format and vet. API contract and backup integration checks run when the trusted path plan selects them; unrelated Supervisor, image-case and QA suites do not run. A narrowly scoped PR normally uses five Product CI jobs (routing, core tools, lint, one test job and the required core gate); specialized checks may add jobs. Setup, review and independent release checks remain separate. No extra test or coverage quota may be imposed: reuse existing evidence, add only tests necessary to demonstrate the locked acceptance criteria or directly affected regression, and do not add requirements during review.
+
+Product CI reads its classifiers from the exact PR base revision, verifies the candidate SHA, and defaults to the full ordinary suite for unknown changes, stale branches, forks, routing code, shared infrastructure, database schema, dependencies, assets, deletions or renames. Only eligible existing review-automation changes to main retain review-only routing. Required check names are unchanged; not-selected jobs are skipped, and a selected failure or cancellation does not pass the required aggregate. PRs promoting build/integration branches, release-final PRs, batch2, tags, nightly and manual runs retain full certification, including the race matrix and update-load tests. New test scope requires owner approval before development; an unrelated defect is a separate proposal, not a reason to extend a PR.
 
 The controller adds missing assignment-required check contexts to the target branch's strict GitHub protection before merging. For `release-final`, the Release checks job context is `release-checks`. If it is missing from main's protection, adding it makes it required for every PR targeting main. The Release checks workflow already runs on all those PRs.
 
