@@ -937,7 +937,7 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 		switch inv.Status {
 		case StatusDraft:
 			if !inv.Approved() {
-				return domain.Conflict("An attorney or admin has to approve the draft before it's sent.")
+				return domain.Conflict("Approve the draft before it's sent.")
 			}
 		case StatusSent, StatusViewed:
 			if deliver != "email" && !inv.AutopayDeliveryPending {

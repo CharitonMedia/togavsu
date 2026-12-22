@@ -86,13 +86,10 @@ func TestDocumentsDocTenderTokensAndMCP(t *testing.T) {
 	if r := attyRead.do("POST", "/api/v1/files/"+openFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusForbidden {
 		t.Fatalf("a token without doc_tender:write reprocessed: %d %s", r.code, r.body)
 	}
-	// Staff do not reprocess (admins and attorneys do): no staff token carries the scope,
-	// and a staff session is refused.
-	if r := d.admin.do("POST", "/api/v1/api-tokens", map[string]any{"name": "staff writer", "owner_user_id": d.staffID, "scopes": []string{"doc_tender:write"}}); r.code != http.StatusForbidden {
-		t.Fatalf("a staff token with doc_tender:write was issued: %d %s", r.code, r.body)
-	}
-	if r := d.staff.do("POST", "/api/v1/files/"+openFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusForbidden {
-		t.Fatalf("staff reprocessed: %d %s", r.code, r.body)
+	// A staff token carries the same Doc Tender scope as an attorney token.
+	staffWrite := tok(d.staffID, "doc_tender:write", "doc_tender:read")
+	if r := staffWrite.do("POST", "/api/v1/files/"+missingFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusNotFound {
+		t.Fatalf("staff token reprocess of a missing file: %d %s", r.code, r.body)
 	}
 	if r := attyWrite.do("POST", "/api/v1/files/"+missingFile+"/doc-tender-reprocess", map[string]any{}); r.code != http.StatusNotFound {
 		t.Fatalf("attorney token reprocess of a missing file: %d %s", r.code, r.body)
@@ -123,6 +120,14 @@ func TestDocumentsDocTenderTokensAndMCP(t *testing.T) {
 		t.Fatalf("two reprocess requests emitted %d doc_tender.retry_scheduled events", n-before)
 	}
 	waitFor(t, 2*time.Minute, "the run reprocessed over /mcp", published(d.atty, openFile))
+	// A staff session reprocesses the open file too.
+	if r := d.staff.must(http.StatusAccepted, "POST", "/api/v1/files/"+openFile+"/doc-tender-reprocess", map[string]any{}); r.json["file_version_id"] == nil {
+		t.Fatalf("reprocess by staff: %s", r.body)
+	}
+	if n := events(); n != before+3 {
+		t.Fatalf("three reprocess requests emitted %d doc_tender.retry_scheduled events", n-before)
+	}
+	waitFor(t, 2*time.Minute, "the run staff reprocessed", published(d.atty, openFile))
 	// The reprocessed run's calls are priced from ai.model_prices.
 	if n := d.count(`SELECT COUNT(*) FROM ai_call_log WHERE model = 'gpt-6.1-sol' AND cost_cents > 0 AND cost_cents = prompt_tokens * 100`); n == 0 {
 		t.Fatal("no gpt-6.1-sol call after the price was set logged its cost")

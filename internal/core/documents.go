@@ -186,7 +186,7 @@ type reviewNotices struct {
 }
 
 func (n reviewNotices) NotifyReviewers(ctx context.Context, kind, title, link string, matter domain.ID) error {
-	people, err := usersWithRole(ctx, n.pool, domain.RoleAdmin, domain.RoleAttorney)
+	people, err := usersWithRole(ctx, n.pool, domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff)
 	if err != nil {
 		return err
 	}

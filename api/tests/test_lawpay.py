@@ -26,7 +26,7 @@ class LawPayContractTest(unittest.TestCase):
         self.assertEqual(diagnostics_tool['roles'], diagnostic['x-togavsu-access']['roles'])
         self.assertIn('204', diagnostic['responses'])
         self.assertEqual(spec['paths']['/api/v1/payments/processor-initializations']['post']['x-togavsu-access']['client'], 'own_matter')
-        self.assertEqual(spec['paths']['/api/v1/conflict-checks/{conflict_check_id}/decisions']['post']['x-togavsu-access']['roles'], ['attorney'])
+        self.assertEqual(spec['paths']['/api/v1/conflict-checks/{conflict_check_id}/decisions']['post']['x-togavsu-access']['roles'], ['admin', 'attorney', 'staff'])
 
         for path,method,scopes in [
             ('/api/v1/portal/pay/init','post',['payments:write','trust:write']),

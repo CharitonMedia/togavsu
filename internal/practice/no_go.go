@@ -263,7 +263,7 @@ func (s *Service) NoGoAudits(ctx context.Context, p domain.Principal, matter dom
 		return nil, err
 	}
 	for i := range rows {
-		if !p.HasRole(domain.RoleAttorney) {
+		if !domain.FirmPerson(p) {
 			rows[i].ConflictReason = "[redacted]"
 		}
 	}

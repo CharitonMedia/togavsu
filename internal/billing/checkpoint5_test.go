@@ -577,13 +577,10 @@ func TestLateInterestButton(t *testing.T) {
 		t.Fatal("attorney sees the late interest button when it is on")
 	}
 	_, body = a.page(f.staff, path)
-	if strings.Contains(body, "Apply late interest") {
-		t.Fatal("staff must not see the late interest button")
+	if !strings.Contains(body, "Apply late interest") {
+		t.Fatal("staff see the late interest button the same as attorneys")
 	}
-	if _, loc := a.form(f.staff, path+"/interest", url.Values{}, true); errOf(loc) == "" || f.snapshot() != snap {
-		t.Fatalf("staff interest must be refused: %s", loc)
-	}
-	if _, loc := a.form(f.attorney, path+"/interest", url.Values{}, true); errOf(loc) != "" {
+	if _, loc := a.form(f.staff, path+"/interest", url.Values{}, true); errOf(loc) != "" {
 		t.Fatalf("interest %s", loc)
 	}
 	got, _ := f.svc.Invoice(f.ctx, f.attorney, inv.ID)

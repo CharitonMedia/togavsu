@@ -22,7 +22,7 @@ func TestPaymentRefunds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, mustErr(f.svc.CreatePaymentRefund(f.ctx, f.staff, pay.ID, RefundInput{
+	wantCode(t, mustErr(f.svc.CreatePaymentRefund(f.ctx, f.accountant, pay.ID, RefundInput{
 		AmountCents: 50_00, Reason: "partial",
 	})), domain.CodeForbidden)
 

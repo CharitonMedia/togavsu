@@ -398,7 +398,7 @@ func (s *Service) contactAccess(ctx context.Context, p domain.Principal, out map
 }
 
 func seesAttorneyOnly(p domain.Principal, dec domain.Decision) bool {
-	return !dec.Redact && (p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney))
+	return !dec.Redact && domain.FirmPerson(p)
 }
 
 // Row is one module row keyed to a core record.

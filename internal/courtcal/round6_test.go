@@ -87,7 +87,7 @@ func TestConfirmDoesNotCopyAttorneyOnlyText(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := l.cal.events[0]
-	if ev.Title != "Court date" || ev.Location != "" || !ev.AllDay {
+	if ev.Title != "Court date" || ev.Location != "Courtroom 2" || ev.AllDay {
 		t.Fatalf("restricted source text reached the calendar: %+v", ev)
 	}
 }
@@ -272,5 +272,51 @@ func TestRunUsesTheDefaultIntervalWhenUnset(t *testing.T) {
 	cancel()
 	if err := l.svc.Run(ctx); err != context.Canceled {
 		t.Fatal(err)
+	}
+}
+
+// The review form sends the extracted title back unchanged. That isn't a title the
+// reviewer typed, so a firm-only notice still lands as "Court date".
+func TestUnchangedFormTitleStaysOffTheCalendar(t *testing.T) {
+	l := newLab(t)
+	file := tid(177)
+	l.permit(l.attorney, file)
+	l.svc.d.Restricted = func(context.Context, domain.ID) (bool, error) { return true, nil }
+	rows, err := l.svc.Ingest(l.ctx, l.src(file, "The hearing is set for March 3, 2026 at 9:00 AM in Courtroom 2."))
+	if err != nil || len(rows) != 1 {
+		t.Fatal(err, rows)
+	}
+	extracted := rows[0].Title
+	if _, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, seen(rows[0], Edits{Title: &extracted})); err != nil {
+		t.Fatal(err)
+	}
+	if ev := l.cal.events[0]; ev.Title != "Court date" || ev.Location != "Courtroom 2" {
+		t.Fatalf("the extracted title reached the calendar: %+v", ev)
+	}
+}
+
+// A clock found only in a firm-only attachment fills in the setting's time, also when
+// the production file check marks the attachment restricted.
+func TestFirmOnlyAttachmentClockWithFileCheck(t *testing.T) {
+	l := newLab(t)
+	notice, attach := tid(178), tid(179)
+	l.permit(l.attorney, notice)
+	l.permit(l.attorney, attach)
+	l.svc.d.Restricted = func(_ context.Context, id domain.ID) (bool, error) { return id == attach, nil }
+	if _, err := l.svc.Ingest(l.ctx, l.src(notice, "Status conference is set for March 3, 2026.")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.svc.Ingest(l.ctx, l.src(attach, "Status conference is set for March 3, 2026 at 9:00 AM.")); err != nil {
+		t.Fatal(err)
+	}
+	rows := mustQueue(t, l)
+	if len(rows) != 1 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if _, err := l.svc.Accept(l.ctx, l.attorney, rows[0].ID, seen(rows[0], Edits{})); err != nil {
+		t.Fatal(err)
+	}
+	if ev := l.cal.events[0]; ev.AllDay {
+		t.Fatalf("the firm-only clock was dropped: %+v", ev)
 	}
 }

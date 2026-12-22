@@ -40,10 +40,10 @@ The nightly update replaces only the core, so an older install can show this top
 2. Home starts with your time today and this week, the running timer, unbilled time, your open matters, upcoming deadlines, today's calendar, trust alerts, and pending conflict checks. To change that, click **Edit layout**; the [Home screen](/help/topics/home) topic covers each control. **Save as** keeps a layout under a name.
 3. Find a matter with the header search box (Ctrl-K) or sidebar > Matters. The matter screen opens on its Overview tab; the other tabs hold the people, notes, documents, time and billing, trust, calendar, conflict checks, and timeline. **New document** at the top opens the matter's files.
 4. Click **Timers** in the header to start a timer. When you finish, click **Stop and save** on it, then **Save time entry**. For time you didn't clock, use **New** > Log time.
-5. On a new matter, open the Conflicts tab and click **Run conflict check**. For each hit, pick clear, escalate, or no-go and click **Record decision**. Only an attorney can record a decision or read the reasons.
+5. On a new matter, open the Conflicts tab and click **Run conflict check**. For each hit, pick clear, escalate, or no-go and click **Record decision**.
 6. No-go can't be undone. Togavsu emails the client a conflict notice and locks the client's portal account. If the client paid a consultation fee by card through LawPay, it's refunded. The intake details get wiped.
 7. Money > Billing / Generate drafts invoices from unbilled time. Open a draft under Money > Invoices and click **Approve**. Then click **Send by email**, or **Mark sent (download)** to deliver it yourself.
-8. Trust work is under Money > Trust. Staff can post deposits. Every other ledger entry, reversals included, takes an attorney or admin. To clear a trust flag, type a note on the flag's page and click **Resolve flag**.
+8. Trust work is under Money > Trust. Attorneys, staff and admins post every kind of ledger entry, reversals included. To clear a trust flag, type a note on the flag's page and click **Resolve flag**.
 
 ## Getting started as staff {#tutorial-staff}
 <!-- tutorial: staff | where: Help & Training > Getting started > Staff | path: /help/topics/tutorial-staff | keywords: first day, contacts, deadlines, time entry -->
@@ -51,7 +51,7 @@ The nightly update replaces only the core, so an older install can show this top
 2. Home starts with your time, the running timer, unbilled time, your open matters, upcoming deadlines, today's calendar, pending conflict checks, and recent activity.
 3. **New** in the header opens New person and New matter. Search finds people by name, email, or phone, and matters by name, number, or case number.
 4. Sidebar > Calendar has day, week, and month views. Deadline reminders reach you by email and in the bell in the header.
-5. Record time and expenses on Money > Time Entries. You can draft invoices and record payments. Approving an invoice, or posting any trust entry other than a deposit, takes an attorney or admin. Only an attorney can record a conflict decision.
+5. Record time and expenses on Money > Time Entries. You can draft, approve and send invoices, record payments, post trust entries and record conflict decisions.
 
 ## Getting started as an accountant {#tutorial-accountant}
 <!-- tutorial: accountant | where: Help & Training > Getting started > Accountant | path: /help/topics/tutorial-accountant | keywords: read only, reports, reconciliation -->

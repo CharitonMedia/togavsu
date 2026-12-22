@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // postPage posts a form and returns the status, the redirect target and the body.
@@ -134,8 +135,8 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 			t.Fatalf("new person form still has core field %q", gone)
 		}
 	}
-	if staffForm := getHTML(t, f.svc, f.staff, "/practice/contacts/new"); strings.Contains(staffForm, `name="ssn_ein"`) {
-		t.Fatal("staff form offers the SSN")
+	if staffForm := getHTML(t, f.svc, f.staff, "/practice/contacts/new"); !strings.Contains(staffForm, `name="ssn_ein"`) {
+		t.Fatal("staff form doesn't offer the SSN")
 	}
 	code, location, body := postPage(t, f.svc, f.attorney, "/practice/contacts", url.Values{
 		"kind": {"person"}, "prefix": {"Ms."}, "given_name": {"Ida"}, "middle_name": {"June"}, "family_name": {"Vale"},
@@ -183,7 +184,7 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	page := getHTML(t, f.svc, f.attorney, "/practice/contacts/"+string(id))
 	for _, want := range []string{`data-panel="contact.identity"`, `data-panel="contact.info"`, `data-panel="contact.matters"`,
 		`data-panel="contact.custom_fields"`, `data-panel="contact.history"`, "Goes by Junie",
-		"On file", "Estate of Vale", "(660) 555-0102", "(660) 555-0101", "tel:&#43;16605550102", "ida@example.com", "Save contact", "Archive contact", "Edit history"} {
+		"***-**-6789", "Estate of Vale", "(660) 555-0102", "(660) 555-0101", "tel:&#43;16605550102", "ida@example.com", "Save contact", "Archive contact", "Edit history"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("contact page lacks %q", want)
 		}
@@ -197,16 +198,33 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	if strings.Contains(page, `name="county_id"`) || strings.Contains(page, " County") {
 		t.Fatal("contact page still offers an address county")
 	}
-	if strings.Contains(page, secret) || lastFour.MatchString(page) {
-		t.Fatal("attorney page shows the SSN")
+	// Attorneys, staff and admins see the SSN masked to its last four, with Show.
+	for _, who := range []domain.Principal{f.attorney, f.staff, f.admin} {
+		shown := getHTML(t, f.svc, who, "/practice/contacts/"+string(id))
+		if strings.Contains(shown, secret) || !strings.Contains(shown, "***-**-6789") || !strings.Contains(shown, `/identifier/show"`) {
+			t.Fatalf("%v page: SSN not masked with Show", who.Roles)
+		}
 	}
-	staffPage := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(id))
-	if strings.Contains(staffPage, secret) || lastFour.MatchString(staffPage) || !strings.Contains(staffPage, "Only attorneys and admins can see or set this.") || strings.Contains(staffPage, "On file") {
-		t.Fatal("staff page shows the SSN or its status")
+	// Show draws the full number for staff and logs the view in the contact's history.
+	code, _, shownPage := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(id)+"/identifier/show", url.Values{})
+	if code != http.StatusOK || !strings.Contains(shownPage, secret) {
+		t.Fatalf("staff Show %d: full SSN not shown", code)
 	}
-	// The label is true: an admin sees whether the SSN is on file.
-	if adminPage := getHTML(t, f.svc, f.admin, "/practice/contacts/"+string(id)); !strings.Contains(adminPage, "On file") || lastFour.MatchString(adminPage) {
-		t.Fatal("admin page does not show the SSN status")
+	history, err := f.svc.History(ctx, f.attorney, "contact", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewed := false
+	for _, h := range history {
+		if h.Field == "ssn_ein_viewed" && h.New == "SSN viewed" {
+			viewed = true
+		}
+	}
+	if !viewed {
+		t.Fatalf("Show left no history row: %+v", history)
+	}
+	if after := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(id)); strings.Contains(after, secret) {
+		t.Fatal("the full SSN stayed on the page after Show")
 	}
 	status, api := getAPI(t, f.svc, f.attorney, "/api/v1/contacts/"+string(id))
 	if status != 200 || !strings.Contains(api, `"value":"Widowed"`) || !strings.Contains(api, `"value":"Kirksville Schools"`) || !strings.Contains(api, `"prefix":"Ms."`) ||
@@ -246,7 +264,7 @@ func TestNewContactFormCreatesOrganization(t *testing.T) {
 		t.Fatalf("%+v", phones)
 	}
 	page, token := getHTMLWithCSRF(t, f.svc, f.attorney, "/practice/contacts/"+string(id))
-	for _, want := range []string{"Organization · LLC", "DBA Vale Farms", "Formed MO 2015-04-01", "EIN", "On file", "office@valefarms.example"} {
+	for _, want := range []string{"Organization · LLC", "DBA Vale Farms", "Formed MO 2015-04-01", "EIN", "**-***6789", "office@valefarms.example"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("organization page lacks %q", want)
 		}
@@ -290,8 +308,8 @@ func TestNewContactFormRefusalKeepsValuesButNeverTheSSN(t *testing.T) {
 	code, _, body = postPage(t, f.svc, f.staff, "/practice/contacts", url.Values{
 		"kind": {"person"}, "given_name": {"Rhoda"}, "family_name": {"Quill"}, "ssn_ein": {secret},
 	})
-	if code == http.StatusSeeOther || strings.Contains(body, secret) {
-		t.Fatalf("staff set an SSN: %d %s", code, body)
+	if code != http.StatusSeeOther || strings.Contains(body, secret) {
+		t.Fatalf("staff couldn't set an SSN: %d %s", code, body)
 	}
 }
 
@@ -594,8 +612,8 @@ func TestContactPageOpensEveryMatterAndKeepsIdentifierRights(t *testing.T) {
 		t.Fatal(err)
 	}
 	openPath := "/practice/contacts/" + string(open.ID)
-	if code, _, _ := postPage(t, f.svc, f.staff, openPath+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}}); code != http.StatusForbidden {
-		t.Fatalf("staff set an SSN: %d", code)
+	if code, location, _ := postPage(t, f.svc, f.staff, openPath+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}}); code != http.StatusSeeOther || strings.Contains(location, "error=") {
+		t.Fatalf("staff couldn't set an SSN: %d %s", code, location)
 	}
 	code, location, _ = postPage(t, f.svc, f.attorney, openPath+"/identifier", url.Values{"ssn_ein": {"111-22-3333"}})
 	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
@@ -603,11 +621,11 @@ func TestContactPageOpensEveryMatterAndKeepsIdentifierRights(t *testing.T) {
 	}
 	for _, p := range []domain.Principal{f.attorney, f.admin, f.staff} {
 		page, token := getHTMLWithCSRF(t, f.svc, p, openPath)
-		if hasFixtureSSN(page, token) {
-			t.Fatalf("%v sees the SSN", p.Roles)
+		if pageShows(page, token, "111223333") || strings.Contains(page, "111-22-3333") {
+			t.Fatalf("%v page shows the full SSN before Show", p.Roles)
 		}
 	}
-	if page := getHTML(t, f.svc, f.attorney, openPath); !strings.Contains(page, "On file") || !strings.Contains(page, "Replace") {
+	if page := getHTML(t, f.svc, f.attorney, openPath); !strings.Contains(page, "***-**-3333") || !strings.Contains(page, "Replace") {
 		t.Fatal("attorney page lacks the SSN status")
 	}
 	client := person(tid(9), domain.RoleClient)
@@ -1149,3 +1167,175 @@ func TestContactRefusalsUsePlainWording(t *testing.T) {
 // lastFour finds the test SSN's last four digits standing on their own, not inside a
 // generated id that happens to contain them.
 var lastFour = regexp.MustCompile(`(^|[^0-9A-Za-z])6789([^0-9A-Za-z]|$)`)
+
+// The API lists a contact's SSN masked to its last four digits. Reading the one contact
+// returns the full number to a person at the firm and logs that view.
+func TestContactAPIMasksListsAndLogsFullReads(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	c, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ada", FamilyName: "Reed", SSNEIN: "123-45-6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, list := getAPI(t, f.svc, f.staff, "/api/v1/contacts")
+	if status != 200 || strings.Contains(list, "123-45-6789") || !strings.Contains(list, "***-**-6789") {
+		t.Fatalf("list %d %s", status, list)
+	}
+	views := func() int {
+		rows, err := f.svc.History(ctx, f.attorney, "contact", c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, h := range rows {
+			if h.Field == "ssn_ein_viewed" {
+				n++
+			}
+		}
+		return n
+	}
+	if views() != 0 {
+		t.Fatal("a list read was logged as a view")
+	}
+	status, one := getAPI(t, f.svc, f.staff, "/api/v1/contacts/"+string(c.ID))
+	if status != 200 || !strings.Contains(one, `"identifier":"123-45-6789"`) {
+		t.Fatalf("get %d %s", status, one)
+	}
+	if got := views(); got != 1 {
+		t.Fatalf("views after one read: %d", got)
+	}
+	h := testHandler(t, f.svc)
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, authReq(http.MethodGet, "/api/v1/contacts/"+string(c.ID), nil, f.staff))
+	if cc := res.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("full read Cache-Control %q", cc)
+	}
+	res = httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, authReq(http.MethodHead, "/api/v1/contacts/"+string(c.ID), nil, f.staff))
+	if got := views(); got != 2 {
+		t.Fatalf("HEAD logged a view: %d views", got)
+	}
+	// Sending the mask back keeps the number; another mask is refused.
+	if status, body := patchJSON(t, f.svc, f.staff, "/api/v1/contacts/"+string(c.ID), map[string]any{"identifier": "***-**-6789"}); status != 200 {
+		t.Fatalf("same mask %d %s", status, body)
+	}
+	if got, err := f.svc.RevealIdentifier(ctx, f.staff, c.ID); err != nil || got != "123-45-6789" {
+		t.Fatalf("after mask round trip: %q %v", got, err)
+	}
+	if status, body := patchJSON(t, f.svc, f.staff, "/api/v1/contacts/"+string(c.ID), map[string]any{"identifier": "***-**-1111"}); status != 422 && status != 400 {
+		t.Fatalf("other mask %d %s", status, body)
+	}
+	if got, _ := f.svc.RevealIdentifier(ctx, f.staff, c.ID); got != "123-45-6789" {
+		t.Fatalf("a mask replaced the number: %q", got)
+	}
+}
+
+func TestAfterResponseHoldsTheIdentifierView(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	c, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ada", FamilyName: "Reed", SSNEIN: "123-45-6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := testHandler(t, f.svc)
+	wctx, after := domain.WithAfterResponse(ctx)
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, authReq(http.MethodGet, "/api/v1/contacts/"+string(c.ID), nil, f.staff).WithContext(wctx))
+	count := func() int {
+		rows, err := f.svc.History(ctx, f.attorney, "contact", c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, h := range rows {
+			if h.Field == "ssn_ein_viewed" {
+				n++
+			}
+		}
+		return n
+	}
+	if res.Code != 200 || count() != 0 {
+		t.Fatalf("view logged before the wrapper answered: %d, %d", res.Code, count())
+	}
+	if err := after.Run(ctx); err != nil || count() != 1 {
+		t.Fatalf("queued view: %v, %d", err, count())
+	}
+}
+
+// A Show whose page fails to load records no view.
+func TestShowWithAFailedPageLogsNoView(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	c, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ada", FamilyName: "Reed", SSNEIN: "123-45-6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := csrf(t, f.svc, f.staff, "/practice/contacts")
+	form := url.Values{"csrf": {token}}
+	h := testHandler(t, f.svc)
+	h.PhoneItems = func(*http.Request, domain.Principal, domain.ID) ([]PhoneRow, error) {
+		return nil, errors.New("synthetic phone module failure")
+	}
+	req := authReq(http.MethodPost, "/practice/contacts/"+string(c.ID)+"/identifier/show", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code == http.StatusOK || strings.Contains(res.Body.String(), "123-45-6789") {
+		t.Fatalf("failed page %d showed the number", res.Code)
+	}
+	rows, err := f.svc.History(ctx, f.attorney, "contact", c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Field == "ssn_ein_viewed" {
+			t.Fatal("a page that never loaded logged a view")
+		}
+	}
+}
+
+// hideIdentity arranges every page as declared, with the contact identity panel hidden.
+type hideIdentity struct{}
+
+func (hideIdentity) Arrange(_ *http.Request, _ domain.Principal, pg pagelayout.Page, back string) (pagelayout.Arrangement, error) {
+	a := pagelayout.Default(pg, back)
+	for i := range a.Panels {
+		if a.Panels[i].ID == ContactPanelIdentity {
+			a.Panels[i].Hidden = true
+		}
+	}
+	return a, nil
+}
+
+// A Show sent from an older tab after the viewer hid the identity panel draws the
+// page without the number and logs no view.
+func TestShowWithTheIdentityPanelHiddenLogsNoView(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	c, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ada", FamilyName: "Reed", SSNEIN: "123-45-6789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := csrf(t, f.svc, f.staff, "/practice/contacts")
+	form := url.Values{"csrf": {token}}
+	h := testHandler(t, f.svc)
+	h.Layouts = hideIdentity{}
+	req := authReq(http.MethodPost, "/practice/contacts/"+string(c.ID)+"/identifier/show", strings.NewReader(form.Encode()), f.staff)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.AddCookie(&http.Cookie{Name: csrfCookie, Value: token})
+	res := httptest.NewRecorder()
+	h.Routes().ServeHTTP(res, req)
+	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), "123-45-6789") {
+		t.Fatalf("hidden panel page %d showed the number", res.Code)
+	}
+	rows, err := f.svc.History(ctx, f.attorney, "contact", c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Field == "ssn_ein_viewed" {
+			t.Fatal("a page that drew no number logged a view")
+		}
+	}
+}

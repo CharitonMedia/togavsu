@@ -86,7 +86,7 @@ func TestCoreUpdate2DFileEventVisibility(t *testing.T) {
 		name string
 		c    *client
 		only bool
-	}{{"staff", x.staff, false}, {"attorney", x.atty, true}, {"admin", x.admin, true}, {"service", bot, false}} {
+	}{{"staff", x.staff, true}, {"attorney", x.atty, true}, {"admin", x.admin, true}, {"service", bot, false}} {
 		t.Run(who.name, func(t *testing.T) {
 			var p domain.Principal
 			if who.name == "service" {
@@ -192,8 +192,10 @@ func TestCoreUpdate2DFileEventVisibility(t *testing.T) {
 						if strings.Contains(body, hiddenName) || strings.Contains(body, hidden) {
 							t.Fatal("refused service feed leaked a file")
 						}
+						// With a staff viewer the module reads for a person at the firm, who
+						// sees firm-only file events.
 						viewer := str(t, x.staff.must(http.StatusCreated, "POST", "/api/v1/modules/matter-clock/context-tokens", map[string]any{}).json, "token")
-						assertVisibility(t, read(t, bot, tool, "/api/v1/events?matter_id="+matter+"&limit=200", viewer, http.StatusOK), false)
+						assertVisibility(t, read(t, bot, tool, "/api/v1/events?matter_id="+matter+"&limit=200", viewer, http.StatusOK), true)
 					}
 				})
 			}
@@ -212,13 +214,11 @@ func TestCoreUpdate2DFileEventVisibility(t *testing.T) {
 			}
 		})
 	}
-	// Paging must walk past hidden rows without leaking or losing visible events.
+	// Paging walks every event one page at a time without losing any. Only people at the
+	// firm read this feed, and each of them sees firm-only file events.
 	var visible strings.Builder
 	for cursor := ""; ; {
 		page := x.staff.must(http.StatusOK, "GET", "/api/v1/events?matter_id="+matter+"&limit=1&cursor="+cursor, nil)
-		if strings.Contains(page.body, hiddenName) || strings.Contains(page.body, hidden) {
-			t.Fatal("paged feed leaked an attorney-only file event")
-		}
 		visible.WriteString(page.body)
 		cursor, _ = page.json["page"].(map[string]any)["next_cursor"].(string)
 		if cursor == "" {
@@ -233,7 +233,7 @@ func TestCoreUpdate2DFileEventVisibility(t *testing.T) {
 			t.Fatalf("cursor names a hidden event: %s, page: %s", decoded.ID, page.body)
 		}
 	}
-	assertVisibility(t, visible.String(), false)
+	assertVisibility(t, visible.String(), true)
 
 	// Visibility follows the current file flag, even for older event summaries.
 	x.atty.must(http.StatusOK, "PATCH", "/api/v1/files/"+hidden, map[string]any{"attorney_only": false})

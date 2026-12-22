@@ -158,12 +158,13 @@ func TestReleaseArchiveAndMergeMatters(t *testing.T) {
 		t.Fatal("the Matters screen hides archived matters when asked for them")
 	}
 
-	// mergeMatter: attorney or admin only, both matters visible, never into itself.
+	// mergeMatter: a person at the firm (attorney, staff or admin), both matters visible,
+	// never into itself.
 	merge := func(c *client, from, into string, hdr ...string) resp {
 		return c.do("POST", "/api/v1/matters/"+from+"/merge", map[string]any{"survivor_id": into}, hdr...)
 	}
-	if r := merge(f.staff, b, c); r.code != http.StatusForbidden {
-		t.Fatalf("staff merged: %d %s", r.code, r.body)
+	if r := merge(f.acct, b, c); r.code != http.StatusForbidden {
+		t.Fatalf("an accountant merged: %d %s", r.code, r.body)
 	}
 	other, _ := enrollUser(t, f.app, f.srv.URL, f.admin, "Otto Other", "otto-merge@firm.example", domain.RoleAttorney)
 	if r := merge(other, w, b); r.code != http.StatusNotFound {
@@ -181,14 +182,15 @@ func TestReleaseArchiveAndMergeMatters(t *testing.T) {
 	if eventCount(f, "matter.merged", b) != 0 || f.count(`SELECT COUNT(*) FROM core.matters WHERE id = $1 AND archived = 1`, b) != 0 {
 		t.Fatal("a refused merge archived or emitted")
 	}
-	res := merge(f.atty, b, c, "Idempotency-Key", "merge-b-into-c")
+	// Staff merge matters as attorneys do.
+	res := merge(f.staff, b, c, "Idempotency-Key", "merge-b-into-c")
 	if res.code != http.StatusOK || res.json["survivor_id"] != c || res.json["archived_id"] != b {
 		t.Fatalf("merge: %d %s", res.code, res.body)
 	}
 	if moved, ok := res.json["modules_relinked"].([]any); !ok || len(moved) != 0 {
 		t.Fatalf("modules_relinked with no modules: %s", res.body)
 	}
-	again := merge(f.atty, b, c, "Idempotency-Key", "merge-b-into-c")
+	again := merge(f.staff, b, c, "Idempotency-Key", "merge-b-into-c")
 	if again.code != http.StatusOK || again.body != res.body || eventCount(f, "matter.merged", b) != 1 {
 		t.Fatalf("replay: %d %s (events %d)", again.code, again.body, eventCount(f, "matter.merged", b))
 	}
@@ -204,14 +206,14 @@ func TestReleaseArchiveAndMergeMatters(t *testing.T) {
 		return str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Pat", "family_name": family}).json, "id")
 	}
 	x, y := contact("Duplicate"), contact("Keeper")
-	if r := f.staff.do("POST", "/api/v1/contacts/"+x+"/merge", map[string]any{"survivor_id": y}); r.code != http.StatusForbidden {
-		t.Fatalf("staff merged contacts: %d %s", r.code, r.body)
+	if r := f.acct.do("POST", "/api/v1/contacts/"+x+"/merge", map[string]any{"survivor_id": y}); r.code != http.StatusForbidden {
+		t.Fatalf("an accountant merged contacts: %d %s", r.code, r.body)
 	}
 	if r := f.admin.do("POST", "/api/v1/contacts/"+x+"/merge", map[string]any{"survivor_id": "01a1c38b-0000-7000-8000-000000000000"}); r.code != http.StatusNotFound {
 		t.Fatalf("contact merge into a missing contact: %d %s", r.code, r.body)
 	}
 	// Over /mcp, the same operation and rules.
-	call := mcpCall(f.atty, "mergeContact", map[string]any{"path": map[string]any{"contact_id": x}, "body": map[string]any{"survivor_id": y}})
+	call := mcpCall(f.staff, "mergeContact", map[string]any{"path": map[string]any{"contact_id": x}, "body": map[string]any{"survivor_id": y}})
 	if call.code != http.StatusOK || strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, `\"archived_id\":\"`+x) {
 		t.Fatalf("mergeContact over MCP: %s", call.body)
 	}

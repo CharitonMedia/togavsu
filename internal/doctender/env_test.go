@@ -253,8 +253,8 @@ type env struct {
 	laya   *fakeLaya
 	router *Router
 
-	admin, attorney, staff, attorney2, system domain.Principal
-	open, second, closed, other               domain.ID
+	admin, attorney, staff, accountant, attorney2, system domain.Principal
+	open, second, closed, other                           domain.ID
 }
 
 func id(t *testing.T) domain.ID {
@@ -312,6 +312,7 @@ VALUES (?,?,?,?,?,?,?,1,0,NULL,'','')`, u, at, at, sys, name, string(u)+"@exampl
 	e.admin = user("Admin", `["admin","attorney"]`, domain.RoleAdmin, domain.RoleAttorney)
 	e.attorney = user("Attorney", `["attorney"]`, domain.RoleAttorney)
 	e.staff = user("Staff", `["staff"]`, domain.RoleStaff)
+	e.accountant = user("Accountant", `["accountant"]`, domain.RoleAccountant)
 	e.attorney2 = user("Second Attorney", `["attorney"]`, domain.RoleAttorney)
 	dt := user("Doc Tender", `["admin"]`, domain.RoleAdmin)
 	e.system = domain.Principal{UserID: dt.UserID, Source: domain.SourceSystem}

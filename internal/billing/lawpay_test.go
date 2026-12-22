@@ -13,6 +13,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/fake"
+	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 type paymentFailStore struct {
@@ -470,5 +472,135 @@ func TestPaymentClientErrorCode(t *testing.T) {
 		if got := paymentClientErrorCode(in); got != want {
 			t.Errorf("paymentClientErrorCode(%q) = %q; want %q", in, got, want)
 		}
+	}
+}
+
+// The matter's assigned staff member gets its payment notices with the lead attorney:
+// only an active person at the firm.
+func TestAssignedStaffGetsPaymentNotices(t *testing.T) {
+	f, _, _, mid, _, _ := pmsFixture(t)
+	m, err := f.svc.d.Practice.Matter(f.ctx, mid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staff := []domain.Role{domain.RoleStaff}
+	if f.svc.assignedStaffGets(m, f.staff.UserID, staff, true) {
+		t.Fatal("no one is assigned, yet staff gets the notice")
+	}
+	m.AssignedStaffID = f.staff.UserID
+	if !f.svc.assignedStaffGets(m, f.staff.UserID, staff, true) {
+		t.Fatal("the assigned staff member doesn't get the notice")
+	}
+	if f.svc.assignedStaffGets(m, f.staff.UserID, staff, false) {
+		t.Fatal("an inactive assignee gets the notice")
+	}
+	if f.svc.assignedStaffGets(m, f.staff.UserID, []domain.Role{domain.RoleAccountant}, true) {
+		t.Fatal("an accountant assignee gets the notice")
+	}
+	if f.svc.assignedStaffGets(m, f.attorney.UserID, []domain.Role{domain.RoleAttorney}, true) {
+		t.Fatal("a person who isn't the assignee is picked")
+	}
+
+}
+
+func TestMissedChargeEmailReachesTheAssignedStaff(t *testing.T) {
+	f, _, _, mid, c, _ := pmsFixture(t)
+	adminRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	staffRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
+	other := f.id()
+	f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
+		return []domain.User{
+			{Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles, Active: true},
+			{Meta: domain.Meta{ID: f.staff.UserID}, Email: "staff@example.test", Roles: staffRoles, Active: true},
+			{Meta: domain.Meta{ID: other}, Email: "other-staff@example.test", Roles: staffRoles, Active: true},
+		}, nil
+	}
+	assigned := f.staff.UserID
+	if _, err := f.ps.PatchMatter(f.ctx, f.admin, mid, practice.MatterPatch{AssignedStaffID: &assigned}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.missedChargeEmail(f.ctx, c, mid, 12345, DestOperating, "synthetic-tx"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.mail.sent) != 1 {
+		t.Fatalf("sent %d", len(f.mail.sent))
+	}
+	got := f.mail.sent[0].To
+	sort.Strings(got)
+	if want := []string{"admin@example.test", "staff@example.test"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("recipients %v", got)
+	}
+}
+
+func TestPlanNoticesReachTheAssignedStaff(t *testing.T) {
+	f, _, _, mid, _, _ := pmsFixture(t)
+	adminRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	staffRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
+	f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
+		return []domain.User{
+			{Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles, Active: true},
+			{Meta: domain.Meta{ID: f.staff.UserID}, Email: "staff@example.test", Roles: staffRoles, Active: true},
+			{Meta: domain.Meta{ID: f.id()}, Email: "other-staff@example.test", Roles: staffRoles, Active: true},
+		}, nil
+	}
+	assigned := f.staff.UserID
+	if _, err := f.ps.PatchMatter(f.ctx, f.admin, mid, practice.MatterPatch{AssignedStaffID: &assigned}); err != nil {
+		t.Fatal(err)
+	}
+	to, _ := f.svc.planStaff(f.ctx, mid, settings.PlanNotifyAttorney)
+	if !reflect.DeepEqual(to, []string{"staff@example.test"}) {
+		t.Fatalf("attorney-side plan notices go to %v", to)
+	}
+}
+
+func TestAutopayFirmNoticesReachAssignedStaff(t *testing.T) {
+	f, _, _, matter, _, _ := pmsFixture(t)
+	attorney, assigned := f.attorney.UserID, f.staff.UserID
+	if _, err := f.ps.PatchMatter(f.ctx, f.admin, matter, practice.MatterPatch{
+		ResponsibleAttorneyID: &attorney, AssignedStaffID: &assigned,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	attorneyRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAttorney})
+	staffRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
+	accountantRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAccountant})
+	for _, tc := range []struct {
+		name   string
+		active bool
+		roles  string
+		want   []string
+	}{
+		{"active assigned staff", true, staffRoles, []string{"lawyer@example.test", "staff@example.test"}},
+		{"inactive assigned staff", false, staffRoles, []string{"lawyer@example.test"}},
+		{"assigned accountant", true, accountantRoles, []string{"lawyer@example.test"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
+				return []domain.User{
+					{Meta: domain.Meta{ID: attorney}, Email: "lawyer@example.test", Roles: attorneyRoles, Active: true},
+					{Meta: domain.Meta{ID: assigned}, Email: "staff@example.test", Roles: tc.roles, Active: tc.active},
+					{Meta: domain.Meta{ID: f.id()}, Email: "other@example.test", Roles: staffRoles, Active: true},
+				}, nil
+			}
+			invoice := Invoice{MatterID: matter, Number: "SYN-1", BalanceDueCents: 500}
+			enrollment := InvoiceAutopay{MatterID: matter, CapCents: 100}
+			for name, send := range map[string]func(){
+				"over limit": func() { f.svc.overLimitEmail(f.ctx, enrollment, invoice) },
+				"failed payment": func() {
+					f.svc.failedEmail(f.ctx, enrollment, invoice, AutopayCharge{AmountCents: 500})
+				},
+			} {
+				f.mail.sent = nil
+				send()
+				var got []string
+				for _, mail := range f.mail.sent {
+					got = append(got, mail.To...)
+				}
+				sort.Strings(got)
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("%s: recipients %v, want %v", name, got, tc.want)
+				}
+			}
+		})
 	}
 }

@@ -67,10 +67,10 @@ func TestReleaseBulkInvoices(t *testing.T) {
 		t.Fatalf("after one item: %d invoices, %d invoice.created", invoices(), created())
 	}
 
-	// Staff cannot import a sent invoice (sendInvoice is attorney or admin); the whole
-	// batch is refused before anything is written.
-	if r := bulk(f.staff, importItem(matter, "OLD-2", "draft", 100_00, 0, 0), importItem(matter, "OLD-3", "sent", 100_00, 0, 0)); r.code != http.StatusForbidden {
-		t.Fatalf("staff importing a sent invoice: %d %s", r.code, r.body)
+	// An accountant cannot import invoices; the whole batch is refused before anything
+	// is written. Staff import sent invoices as attorneys do.
+	if r := bulk(f.acct, importItem(matter, "OLD-2", "draft", 100_00, 0, 0), importItem(matter, "OLD-3", "sent", 100_00, 0, 0)); r.code != http.StatusForbidden {
+		t.Fatalf("an accountant importing invoices: %d %s", r.code, r.body)
 	}
 	// A batch whose second item does not reconcile writes nothing. An item that fails
 	// validation or reconciliation is batch_rejected (422), the bulk contract's code;

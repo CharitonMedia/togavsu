@@ -110,7 +110,7 @@ func TestPGFolderArchiveLeavesOutHiddenFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	letter := e.create(e.staff, NewFile{Name: "letter.pdf", MatterID: e.open, FolderID: folder.ID}, "letter")
+	letter := e.create(e.staff, NewFile{Name: "letter.pdf", MatterID: e.open, FolderID: folder.ID, SharedWithClient: true}, "letter")
 	memo := e.create(e.attorney, NewFile{Name: "memo.pdf", MatterID: e.open, FolderID: folder.ID, AttorneyOnly: true}, "memo")
 	names := func(p domain.Principal) []string {
 		t.Helper()
@@ -129,19 +129,23 @@ func TestPGFolderArchiveLeavesOutHiddenFiles(t *testing.T) {
 		sort.Strings(out)
 		return out
 	}
-	if got := names(e.staff); len(got) != 1 || got[0] != "letter.pdf" {
-		t.Fatalf("staff folder zip = %v", got)
+	// Attorney-only means firm only: the client's zip leaves the memo out, and the
+	// attorney's and staff's zips hold both files.
+	if got := names(e.client); len(got) != 1 || got[0] != "letter.pdf" {
+		t.Fatalf("client folder zip = %v", got)
 	}
-	if got := names(e.attorney); len(got) != 2 || got[0] != "letter.pdf" || got[1] != "memo.pdf" {
-		t.Fatalf("attorney folder zip = %v", got)
+	for _, who := range []domain.Principal{e.attorney, e.staff} {
+		if got := names(who); len(got) != 2 || got[0] != "letter.pdf" || got[1] != "memo.pdf" {
+			t.Fatalf("%v folder zip = %v", who.Roles, got)
+		}
 	}
 	var n int
 	_ = e.pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE record_id = $1 AND action = 'file.downloaded'`, memo.ID).Scan(&n)
-	if n != 1 {
-		t.Fatalf("memo downloads logged = %d, want the attorney's one", n)
+	if n != 2 {
+		t.Fatalf("memo downloads logged = %d, want the attorney's and staff's", n)
 	}
-	if err := e.svc.Archive(ctx, e.staff, ArchiveRequest{FileIDs: []domain.ID{letter.ID, memo.ID}}, &bytes.Buffer{}); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("staff naming the memo = %v", err)
+	if err := e.svc.Archive(ctx, e.client, ArchiveRequest{FileIDs: []domain.ID{letter.ID, memo.ID}}, &bytes.Buffer{}); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("client naming the memo = %v", err)
 	}
 }
 

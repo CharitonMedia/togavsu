@@ -126,13 +126,14 @@ func TestPGBelowZeroPostsFlagsNotifiesAndEmails(t *testing.T) {
 	if n, _ := e.svc.UnreadCount(e.ctx, e.admin); n != 1 {
 		t.Fatalf("mark all read touched another user: %d", n)
 	}
-	// The flag shows until an attorney or admin resolves it with a note.
+	// The flag shows until someone at the firm resolves it with a note. A module's own
+	// token can't resolve it.
 	w, err := e.svc.TrustAlertsWidget(e.ctx, e.accountant, "")
 	if err != nil || len(w.Rows) != 3 || w.Target.Path != "/trust/flags" {
 		t.Fatalf("widget %+v %v", w, err)
 	}
-	if _, err := e.svc.ResolveFlag(e.ctx, e.staff, r.Flags[0].ID, "fixed"); code(err) != domain.CodeForbidden {
-		t.Fatalf("staff resolve: %v", err)
+	if _, err := e.svc.ResolveFlag(e.ctx, e.module, r.Flags[0].ID, "fixed"); code(err) != domain.CodeForbidden {
+		t.Fatalf("module resolve: %v", err)
 	}
 	if _, err := e.svc.ResolveFlag(e.ctx, e.attorney, r.Flags[0].ID, "  "); code(err) != domain.CodeValidation {
 		t.Fatalf("empty note: %v", err)
@@ -146,6 +147,13 @@ func TestPGBelowZeroPostsFlagsNotifiesAndEmails(t *testing.T) {
 	}
 	if w, _ = e.svc.TrustAlertsWidget(e.ctx, e.attorney, ""); len(w.Rows) != 2 {
 		t.Fatalf("resolved flag still on widget: %+v", w.Rows)
+	}
+	// Staff resolve a flag the same as an attorney.
+	if f, err := e.svc.ResolveFlag(e.ctx, e.staff, r.Flags[1].ID, "Checked with the bank"); err != nil || f.Status != "resolved" || f.ResolvedBy == nil || *f.ResolvedBy != e.staff.UserID {
+		t.Fatalf("staff resolve %+v %v", f, err)
+	}
+	if w, _ = e.svc.TrustAlertsWidget(e.ctx, e.attorney, ""); len(w.Rows) != 1 {
+		t.Fatalf("staff-resolved flag still on widget: %+v", w.Rows)
 	}
 	// Delivery: a failing server keeps mail queued with its error; a working one sends it.
 	if n, err := e.svc.DeliverMail(e.ctx, failSender{}); err != nil || n != 0 {
@@ -219,9 +227,9 @@ func TestPGLedgerAppendOnlyAndReversals(t *testing.T) {
 	if err != nil || got.AmountCents != 50000 || got.Description != dep.Description {
 		t.Fatalf("row changed: %+v %v", got, err)
 	}
-	// A reversal is a new row; the original stays.
-	if _, err := e.svc.Reverse(e.ctx, e.staff, wd.ID, ReverseInput{Reason: "keyed twice"}, ""); code(err) != domain.CodeForbidden {
-		t.Fatalf("staff reversal: %v", err)
+	// A reversal is a new row; the original stays. A module's own token can't reverse.
+	if _, err := e.svc.Reverse(e.ctx, e.module, wd.ID, ReverseInput{Reason: "keyed twice"}, ""); code(err) != domain.CodeForbidden {
+		t.Fatalf("module reversal: %v", err)
 	}
 	if _, err := e.svc.Reverse(e.ctx, e.attorney, wd.ID, ReverseInput{}, ""); code(err) != domain.CodeValidation {
 		t.Fatalf("reversal without a reason: %v", err)
@@ -329,14 +337,15 @@ func TestPGRolesAndMatterReach(t *testing.T) {
 	if _, err := e.svc.Accounts(e.ctx, acc, nil, "", 0); err != nil {
 		t.Fatal(err)
 	}
-	// Staff: deposits yes, withdrawals and adjustments no.
+	// A module's own token with the staff role: deposits yes, withdrawals and adjustments
+	// no. Staff people post every entry type, the same as attorneys.
 	for _, typ := range []string{TypeWithdrawal, TypeTransfer, TypeRefund} {
-		if _, err := e.svc.Post(e.ctx, e.staff, e.in(typ, 10), ""); code(err) != domain.CodeForbidden {
-			t.Fatalf("staff %s: %v", typ, err)
+		if _, err := e.svc.Post(e.ctx, e.module, e.in(typ, 10), ""); code(err) != domain.CodeForbidden {
+			t.Fatalf("module %s: %v", typ, err)
 		}
 	}
-	if _, err := e.svc.Post(e.ctx, e.staff, adj, ""); code(err) != domain.CodeForbidden {
-		t.Fatalf("staff adjustment: %v", err)
+	if _, err := e.svc.Post(e.ctx, e.module, adj, ""); code(err) != domain.CodeForbidden {
+		t.Fatalf("module adjustment: %v", err)
 	}
 	if _, err := e.svc.CreateAccount(e.ctx, e.attorney, AccountInput{Bank: "B", Name: "N", LastFour: "1111"}, ""); code(err) != domain.CodeForbidden {
 		t.Fatalf("attorney account: %v", err)
@@ -504,8 +513,8 @@ func TestPGFlatFeeReadyToApplyCollected(t *testing.T) {
 	}
 	amount := int64(150000)
 	in := ApplyFlatFeeInput{MatterID: fee.ID, AmountCents: &amount}
-	if _, err := e.svc.ApplyFlatFee(e.ctx, e.staff, in, ""); code(err) != domain.CodeForbidden {
-		t.Fatalf("staff apply: %v", err)
+	if _, err := e.svc.ApplyFlatFee(e.ctx, e.module, in, ""); code(err) != domain.CodeForbidden {
+		t.Fatalf("module apply: %v", err)
 	}
 	if _, err := e.svc.ApplyFlatFee(e.ctx, e.attorney, ApplyFlatFeeInput{MatterID: fee.ID}, ""); code(err) != domain.CodeValidation {
 		t.Fatalf("apply without amount: %v", err)
@@ -568,8 +577,8 @@ func TestPGIdempotencyAndBulk(t *testing.T) {
 	} else if api := err.(*domain.APIError); api.Field != "items[1].method" {
 		t.Fatalf("field %q", api.Field)
 	}
-	if _, err := e.svc.PostBulk(e.ctx, e.staff, []PostInput{e.in(TypeDeposit, 100), e.in(TypeWithdrawal, 100)}, ""); code(err) != domain.CodeForbidden {
-		t.Fatalf("staff bulk withdrawal: %v", err)
+	if _, err := e.svc.PostBulk(e.ctx, e.module, []PostInput{e.in(TypeDeposit, 100), e.in(TypeWithdrawal, 100)}, ""); code(err) != domain.CodeForbidden {
+		t.Fatalf("module bulk withdrawal: %v", err)
 	}
 	if e.count("trust_ledger") != 1 {
 		t.Fatal("a rejected batch posted")

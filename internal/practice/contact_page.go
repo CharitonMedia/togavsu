@@ -4,6 +4,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"sort"
 	"strconv"
@@ -33,13 +34,17 @@ type ContactScreen struct {
 	OtherMatters    []ContactMatter
 	IdentifierShown bool
 	IdentifierSet   bool
-	CanSetID        bool
-	MatterChoices   []MatterChoice
-	Roles           []string
-	Initials        string
-	Subline         string
-	EntityTypes     []string
-	States          []string
+	// IdentifierMasked is the SSN or EIN with only its last four digits. IdentifierValue
+	// is the full number, set only on the page a Show press draws.
+	IdentifierMasked string
+	IdentifierValue  string
+	CanSetID         bool
+	MatterChoices    []MatterChoice
+	Roles            []string
+	Initials         string
+	Subline          string
+	EntityTypes      []string
+	States           []string
 	// Fields are the custom fields the firm defined for contacts, which the new contact
 	// form draws in its identity section. The contact page draws them from the page's ContactFields.
 	Fields []ShownField
@@ -395,19 +400,65 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	h.drawContact(w, r, p, "")
+}
+
+// contactIdentifierShowPost is the Show button beside a masked SSN or EIN. It draws the
+// contact page with the full number and logs the view in the contact's history.
+func (h *Handler) contactIdentifierShowPost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id := domain.ID(r.PathValue("contact_id"))
+	ctx, after := domain.WithAfterResponse(r.Context())
+	r = r.WithContext(ctx)
+	value, err := h.Svc.RevealIdentifier(ctx, p, id)
+	if forbidden(err) {
+		h.notAllowed(w, r, "Your role can't see an SSN or EIN.", "/practice/contacts/"+string(id), "Back to the contact")
+		return
+	}
+	if err != nil {
+		h.contactBack(w, r, id, "identity", "", err)
+		return
+	}
+	// Draw the page first and log the view only once it is ready, so a page that
+	// fails to load records no view; a view that fails to log shows no number.
+	page := httptest.NewRecorder()
+	shown := h.drawContact(page, r, p, value)
+	// A Show from an older tab, after the viewer hid the identity panel, draws the
+	// page without the number and logs no view.
+	if page.Code == http.StatusOK && shown {
+		if err := after.Run(ctx); err != nil {
+			h.contactBack(w, r, id, "identity", "", err)
+			return
+		}
+	}
+	for k, v := range page.Header() {
+		w.Header()[k] = v
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(page.Code)
+	_, _ = w.Write(page.Body.Bytes())
+}
+
+// drawContact draws the contact page. shownID, when set, is the full SSN or EIN a Show
+// press asked for; drawContact reports whether the page drew it.
+func (h *Handler) drawContact(w http.ResponseWriter, r *http.Request, p domain.Principal, shownID string) bool {
 	ctx := r.Context()
 	id := domain.ID(r.PathValue("contact_id"))
 	row, err := h.Svc.GetContact(ctx, p, id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
-	// The page never draws an SSN or EIN, only whether one is on file.
+	// The page draws the SSN or EIN masked to its last four digits. The full number
+	// shows only after a Show press, which logs the view.
 	row.SSNEINCiphertext = ""
 	history, err := h.Svc.History(ctx, p, "contact", id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	loc := h.firmZone(ctx)
 	for i := range history {
@@ -416,18 +467,19 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 	fields, err := h.Svc.CustomFields(ctx, p, RecordContact, id, domain.ID(""))
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	screen := ContactScreen{Kind: row.Kind, CanSetID: h.Svc.CanSetIdentifier(ctx, p)}
 	choices(&screen)
-	screen.IdentifierShown, screen.IdentifierSet = h.Svc.IdentifierStatus(ctx, p, id)
+	screen.IdentifierShown, screen.IdentifierSet, screen.IdentifierMasked = h.Svc.IdentifierStatus(ctx, p, id)
+	screen.IdentifierValue = shownID
 	items := map[domain.ID][]PhoneAction{}
 	var phoneRows []PhoneRow
 	if h.PhoneItems != nil {
 		phoneRows, err = h.PhoneItems(r, p, id)
 		if err != nil {
 			writeErr(w, err)
-			return
+			return false
 		}
 		for _, pr := range phoneRows {
 			items[pr.Phone.ID] = pr.Items
@@ -436,19 +488,19 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 	phones, err := h.Svc.CurrentPhones(ctx, p, id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	for _, ph := range phones {
 		screen.Phones = append(screen.Phones, PhoneLine{ContactPhone: ph, Items: items[ph.ID]})
 	}
 	if screen.Emails, err = h.Svc.CurrentEmails(ctx, p, id); err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	addresses, err := h.Svc.CurrentAddresses(ctx, p, id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	for _, a := range addresses {
 		screen.Addresses = append(screen.Addresses, AddressLine{ContactAddress: a})
@@ -456,7 +508,7 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 	matters, err := h.Svc.ContactMatters(ctx, p, id)
 	if err != nil {
 		writeErr(w, err)
-		return
+		return false
 	}
 	for _, m := range matters {
 		if m.Role == "client" {
@@ -478,12 +530,16 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 	screen.Subline = contactSubline(row, city, h.Svc.clock())
 	if err := h.arrangeContact(r, p, &screen, ContactPageID, "/practice/contacts/"+string(id), nil); err != nil {
 		writeErr(w, err)
-		return
+		return false
+	}
+	if !screen.Layout.Visible(ContactPanelIdentity) {
+		screen.IdentifierValue = ""
 	}
 	h.render(w, r, "contact.html", page{
 		Title: row.FullName, CSRF: h.csrf(w, r), Contact: row, History: history, ContactFields: fields,
 		PhoneRows: phoneRows, ContactScreen: screen,
 	})
+	return screen.IdentifierValue != ""
 }
 
 func initials(c domain.Contact) string {
@@ -619,10 +675,10 @@ func (h *Handler) contactIdentifierPost(w http.ResponseWriter, r *http.Request) 
 	id := domain.ID(r.PathValue("contact_id"))
 	_, err := h.Svc.SetIdentifier(r.Context(), p, id, r.PostForm.Get("ssn_ein"))
 	if forbidden(err) {
-		h.notAllowed(w, r, "Only an attorney or admin can add or replace an SSN or EIN.", "/practice/contacts/"+string(id), "Back to the contact")
+		h.notAllowed(w, r, "Your role can't add or replace an SSN or EIN.", "/practice/contacts/"+string(id), "Back to the contact")
 		return
 	}
-	h.contactBack(w, r, id, "identity", "Number saved. It now shows as On file.", err)
+	h.contactBack(w, r, id, "identity", "Number saved.", err)
 }
 
 func (h *Handler) contactPhonePost(w http.ResponseWriter, r *http.Request) {

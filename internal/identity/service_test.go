@@ -466,8 +466,17 @@ func TestStaffEnrollmentClientSessionAndTokens(t *testing.T) {
 	if _, err := b.svc.IssueToken(ctx, staffCaller, Issue{Name: "nope", UserID: staff.ID, Scopes: []string{"matters:read"}}); codeOf(err) != domain.CodeForbidden {
 		t.Fatal(err)
 	}
-	issued, err := b.svc.IssueToken(ctx, admin, Issue{Name: "matters", UserID: staff.ID, Scopes: []string{"matters:read", "trust:withdraw"}})
+	// Staff keys carry the same scopes as attorney keys, trust withdrawals included.
+	// Admin-only scopes such as settings:write stay out of reach.
+	issued, err := b.svc.IssueToken(ctx, admin, Issue{Name: "matters", UserID: staff.ID, Scopes: []string{"matters:read", "settings:write"}})
 	if codeOf(err) != "scope_denied" {
+		t.Fatal(err)
+	}
+	withdraw, err := b.svc.IssueToken(ctx, admin, Issue{Name: "withdraw", UserID: staff.ID, Scopes: []string{"matters:read", "trust:withdraw"}})
+	if err != nil || withdraw.Secret == "" {
+		t.Fatal(withdraw, err)
+	}
+	if err := b.svc.RevokeToken(ctx, admin, withdraw.Token.ID); err != nil {
 		t.Fatal(err)
 	}
 	issued, err = b.svc.IssueToken(ctx, admin, Issue{Name: "matters", UserID: staff.ID, Scopes: []string{"matters:read"}})

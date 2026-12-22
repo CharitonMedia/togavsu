@@ -152,9 +152,11 @@ func Decide(p Principal, in AccessInput) Decision {
 		}
 		return Decision{Allow: false, Reason: ReasonRole}
 	}
-	if attorneyOnly(in) && !p.HasRole(RoleAttorney) && (!p.HasRole(RoleAdmin) || in.Resource == ResConflictReason) {
-		// An attorney-only file is hidden. A client-only principal does not get redacted field access,
-		// but another role that already grants the read keeps that redacted access.
+	// Attorneys, staff and admins see the same case and client information, SSN, EIN,
+	// conflict reasons and attorney-only files included. The flag keeps such a record
+	// from clients, accountants and a module's own token; it never walls off the firm's
+	// people. A module token with a staff role keeps the redacted read it always had.
+	if attorneyOnly(in) && !FirmPerson(p) {
 		if in.Resource == ResFile || in.Action != ActionRead || !redactedFieldRead(p) {
 			return Decision{Allow: false, Reason: ReasonAttorneyOnly}
 		}
@@ -167,7 +169,18 @@ func attorneyOnly(in AccessInput) bool {
 	return in.AttorneyOnly || in.Resource == ResConflictReason || in.Resource == ResSensitiveContact
 }
 
-// redactedFieldRead reports whether a non-attorney role grants a redacted read.
+// FirmPerson reports whether p is a person at the firm, an attorney, staff member or
+// admin, signed in or working through an agent or module on that person's behalf. Each
+// sees the same case and client information. A module's own token, with no person
+// behind it, is not one.
+func FirmPerson(p Principal) bool {
+	if p.UserID.IsZero() {
+		return false
+	}
+	return p.HasRole(RoleAttorney) || p.HasRole(RoleStaff) || p.HasRole(RoleAdmin)
+}
+
+// redactedFieldRead reports whether a role other than attorney grants a redacted read.
 // RoleClient does not, and it does not cancel a role that does.
 func redactedFieldRead(p Principal) bool {
 	for _, role := range p.Roles {
@@ -193,6 +206,14 @@ func clientDenied(p Principal, in AccessInput) bool {
 
 func roleAllows(p Principal, in AccessInput) bool {
 	for _, role := range p.Roles {
+		if role == RoleStaff && p.UserID.IsZero() {
+			// A module's service token that core gives the staff role keeps the narrow
+			// reach it always had; no person stands behind it.
+			if moduleStaffAllows(in) {
+				return true
+			}
+			continue
+		}
 		if roleAllowsOne(role, in) {
 			return true
 		}
@@ -200,31 +221,37 @@ func roleAllows(p Principal, in AccessInput) bool {
 	return false
 }
 
+// moduleStaffAllows is what a module's service token with the staff role may do:
+// read and write case records and post trust deposits, never trust withdrawals,
+// conflict decisions, invoice approval, settings or users.
+func moduleStaffAllows(in AccessInput) bool {
+	switch in.Action {
+	case ActionRead, ActionWrite, ActionTrustDeposit:
+	default:
+		return false
+	}
+	if in.Resource == ResTrust && in.Action == ActionWrite {
+		return false
+	}
+	if in.Resource == ResSettings || in.Resource == ResUser || in.Resource == ResBillingReport {
+		return in.Action == ActionRead
+	}
+	return true
+}
+
 func roleAllowsOne(role Role, in AccessInput) bool {
 	switch role {
 	case RoleAdmin:
 		return true
-	case RoleAttorney:
+	case RoleAttorney, RoleStaff:
+		// Staff do everything an attorney does: case work, billing, trust, conflict
+		// decisions and approvals. Changing settings, users, access and roles stays
+		// with admins. A firm narrows staff only through its admin page settings.
 		if in.Resource == ResSettings && in.Action != ActionRead {
 			return false
 		}
 		if in.Resource == ResUser && in.Action != ActionRead {
 			return false
-		}
-		return true
-	case RoleStaff:
-		switch in.Action {
-		case ActionTrustWithdraw, ActionConflictDecide, ActionApproveInvoice:
-			return false
-		case ActionRead, ActionWrite, ActionTrustDeposit:
-		default:
-			return false
-		}
-		if in.Resource == ResTrust && in.Action == ActionWrite {
-			return false
-		}
-		if in.Resource == ResSettings || in.Resource == ResUser || in.Resource == ResBillingReport {
-			return in.Action == ActionRead
 		}
 		return true
 	case RoleAccountant:

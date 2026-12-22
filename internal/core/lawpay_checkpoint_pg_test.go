@@ -80,25 +80,25 @@ func TestCheckpointNoGoLoginAuditAndGenericStatusWrites(t *testing.T) {
 	if before != after || seal != afterSeal {
 		t.Fatal("login append changed sealed content")
 	}
+	// Staff and admins read the reason, as attorneys do; an accountant does not.
 	path := "/api/v1/matters/" + matter + "/conflict-audit-records"
-	for _, c := range []*client{f.staff, f.admin} {
+	for _, c := range []*client{f.staff, f.admin, f.atty} {
 		r := c.must(200, "GET", path, nil)
-		if strings.Contains(r.body, "private checkpoint reason") || !strings.Contains(r.body, "[redacted]") || !strings.Contains(r.body, "inactive account") {
+		if !strings.Contains(r.body, "private checkpoint reason") || !strings.Contains(r.body, "inactive account") {
 			t.Fatal(r.body)
 		}
 		p := testkit.Caller(t, f.app.Identity, c.kit()).Principal
 		rows, err := f.app.Practice.NoGoAudits(ctx, p, domain.ID(matter))
-		if err != nil || len(rows) != 1 || rows[0].ConflictReason != "[redacted]" {
+		if err != nil || len(rows) != 1 || rows[0].ConflictReason != "private checkpoint reason" {
 			t.Fatalf("%+v %v", rows, err)
 		}
 	}
-	rpc := f.admin.must(200, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "listConflictAuditRecords", "arguments": map[string]any{"path": map[string]string{"matter_id": matter}}}})
-	if strings.Contains(rpc.body, "private checkpoint reason") || strings.Contains(rpc.body, `"isError":true`) || !strings.Contains(rpc.body, "[redacted]") {
-		t.Fatal(rpc.body)
+	if r := f.acct.do("GET", path, nil); strings.Contains(r.body, "private checkpoint reason") {
+		t.Fatalf("an accountant read the reason: %d %s", r.code, r.body)
 	}
-	r := f.atty.must(200, "GET", path, nil)
-	if !strings.Contains(r.body, "private checkpoint reason") {
-		t.Fatal(r.body)
+	rpc := f.admin.must(200, "POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "listConflictAuditRecords", "arguments": map[string]any{"path": map[string]string{"matter_id": matter}}}})
+	if !strings.Contains(rpc.body, "private checkpoint reason") || strings.Contains(rpc.body, `"isError":true`) {
+		t.Fatal(rpc.body)
 	}
 	// The old Client session is deactivated; it cannot read the sealed audit.
 	if r := payer.do("GET", path, nil); r.code == 200 {

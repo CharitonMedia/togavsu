@@ -95,7 +95,8 @@ func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) (
 			continue
 		}
 		admin := (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin)
-		attorney := u.ID == m.ResponsibleAttorneyID
+		// The matter's people: its lead attorney and the staff member assigned to it.
+		attorney := u.ID == m.ResponsibleAttorneyID || s.assignedStaffGets(m, u.ID, roles, u.Active)
 		pick := attorney && who != settings.PlanNotifyAdmins || admin && who != settings.PlanNotifyAttorney
 		if !pick {
 			continue
@@ -196,4 +197,10 @@ func (s *Service) sendMethodUnknown(ctx context.Context, plan PaymentPlan) {
 			logPlan("notice: %v", err)
 		}
 	}
+}
+
+// assignedStaffGets reports whether an active firm person is assigned to the matter.
+func (s *Service) assignedStaffGets(m domain.Matter, user domain.ID, roles []domain.Role, active bool) bool {
+	return active && !m.AssignedStaffID.IsZero() && user == m.AssignedStaffID &&
+		domain.FirmPerson(domain.Principal{UserID: user, Roles: roles})
 }

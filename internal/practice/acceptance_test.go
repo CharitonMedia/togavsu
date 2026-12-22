@@ -284,10 +284,8 @@ func TestAC023ReopenAndZeroFee(t *testing.T) {
 	if _, err := svc.ReopenMatter(ctx, person(tid(8), domain.RoleAccountant), matter.ID, "books tried"); !isCode(err, domain.CodeForbidden) {
 		t.Fatal(err)
 	}
-	if _, err := svc.ReopenMatter(ctx, staff, matter.ID, "staff tried"); !isCode(err, domain.CodeForbidden) {
-		t.Fatal(err)
-	}
-	reopened, err := svc.ReopenMatter(ctx, attorney, matter.ID, "client returned")
+	// Staff reopen a matter the same as an attorney.
+	reopened, err := svc.ReopenMatter(ctx, staff, matter.ID, "client returned")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +390,7 @@ func TestAC024HistoryRedactsAttorneyOnly(t *testing.T) {
 			t.Fatal(err, run)
 		}
 	}
-	if _, err := svc.DecideConflict(ctx, staff, run.Hits[0].ID, DecisionClear, secret); !isCode(err, domain.CodeForbidden) {
+	if _, err := svc.DecideConflict(ctx, person(tid(8), domain.RoleAccountant), run.Hits[0].ID, DecisionClear, secret); !isCode(err, domain.CodeForbidden) {
 		t.Fatal(err)
 	}
 	if _, err := svc.DecideConflict(ctx, attorney, run.Hits[0].ID, DecisionEscalate, secret); err != nil {
@@ -405,20 +403,21 @@ func TestAC024HistoryRedactsAttorneyOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !historyRedacted(staffRows, "conflict_reason") {
+	// Staff read conflict reasons and their history the same as attorneys.
+	if historyRedacted(staffRows, "conflict_reason") {
 		t.Fatal(staffRows)
 	}
 	raw, _ := json.Marshal(staffRows)
-	if strings.Contains(string(raw), secret) || strings.Contains(string(raw), other) {
+	if !strings.Contains(string(raw), secret) || !strings.Contains(string(raw), other) {
 		t.Fatal(string(raw))
 	}
 	status, body := getAPI(t, svc, staff, "/api/v1/matters/"+string(matter.ID)+"/history")
-	if status != 200 || strings.Contains(body, secret) || !strings.Contains(body, `"redacted":true`) {
+	if status != 200 || !strings.Contains(body, secret) {
 		t.Fatalf("history api %d %s", status, body)
 	}
 	staffCard := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
-	if strings.Contains(staffCard, secret) || strings.Contains(staffCard, other) || !strings.Contains(staffCard, Redacted) {
-		t.Fatal("staff card showed the secret")
+	if !strings.Contains(staffCard, secret) || !strings.Contains(staffCard, other) {
+		t.Fatal("staff card dropped the reason")
 	}
 	attorneyCard := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
 	if !strings.Contains(attorneyCard, secret) || !strings.Contains(attorneyCard, other) {
@@ -598,8 +597,8 @@ func TestConflictsNotesAndCaseNumber(t *testing.T) {
 	if len(run.Hits) == 0 || run.Hits[0].Score < 60 {
 		t.Fatal(run.Hits)
 	}
-	if run.Hits[0].Reason != Redacted {
-		t.Fatal("staff saw the conflict reason", run.Hits[0].Reason)
+	if run.Hits[0].Reason == Redacted {
+		t.Fatal("staff didn't see the conflict reason")
 	}
 	view, err = svc.GetMatter(ctx, staff, matter.ID)
 	if err != nil || view.Unchecked {

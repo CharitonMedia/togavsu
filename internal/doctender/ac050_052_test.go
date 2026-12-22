@@ -308,7 +308,8 @@ func TestMatterMatching(t *testing.T) {
 }
 
 // The review queue's actions: Accept applies and locks the best answer; Keep leaves the
-// file as is with its flag; Retry requeues failed units only.
+// file as is with its flag; Retry requeues failed units only. Staff take these
+// actions as an attorney does.
 func TestReviewActions(t *testing.T) {
 	e := newEnv(t)
 	e.ai.set(func(f *fakeAI) { f.category["UNCLEAR"] = map[string]string{"*": "nonsense"} })
@@ -327,11 +328,12 @@ func TestReviewActions(t *testing.T) {
 	if err := e.pool.QueryRowContext(e.ctx, `SELECT id FROM doc_categories WHERE name = 'court_filing'`).Scan(&court); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.ResolveException(e.ctx, e.staff, ea.ID, Resolve{Action: "correct", CategoryID: &court}); !isCode(err, domain.CodeForbidden) {
-		t.Fatalf("staff resolved: %v", err)
+	// Staff review like an attorney; an accountant may not.
+	if _, err := e.svc.ResolveException(e.ctx, e.accountant, ea.ID, Resolve{Action: "correct", CategoryID: &court}); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("accountant resolved: %v", err)
 	}
-	if _, err := e.svc.ResolveException(e.ctx, e.attorney, ea.ID, Resolve{Action: "correct", CategoryID: &court}); err != nil {
-		t.Fatal(err)
+	if _, err := e.svc.ResolveException(e.ctx, e.staff, ea.ID, Resolve{Action: "correct", CategoryID: &court}); err != nil {
+		t.Fatalf("staff could not resolve: %v", err)
 	}
 	got := e.get(e.attorney, a.ID)
 	if got.CategoryID == nil || *got.CategoryID != "court_filing" || !contains(got.LockedFields, "category") {
@@ -373,8 +375,14 @@ func TestHTTPRoutesAndPages(t *testing.T) {
 	if res := e.call(h, e.attorney2, "GET", "/doc-tender/review/"+string(page.Data[0].ID), ""); res.Code != http.StatusOK {
 		t.Fatalf("second attorney opened the item page: %d", res.Code)
 	}
-	if res := e.call(h, e.staff, "GET", "/api/v1/doc-tender/exceptions", ""); res.Code != http.StatusForbidden {
-		t.Fatalf("staff queue: %d", res.Code)
+	if res := e.call(h, e.staff, "GET", "/api/v1/doc-tender/exceptions?status=open", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), string(page.Data[0].ID)) {
+		t.Fatalf("staff queue: %d %s", res.Code, res.Body)
+	}
+	if res := e.call(h, e.staff, "GET", "/doc-tender/review/"+string(page.Data[0].ID), ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Keep as is") {
+		t.Fatalf("staff item page: %d", res.Code)
+	}
+	if res := e.call(h, e.accountant, "GET", "/api/v1/doc-tender/exceptions", ""); res.Code != http.StatusForbidden {
+		t.Fatalf("accountant queue: %d", res.Code)
 	}
 	jobs := e.call(h, e.staff, "GET", "/api/v1/doc-tender/jobs?status=exception", "")
 	if jobs.Code != http.StatusOK || !strings.Contains(jobs.Body.String(), `"status":"exception"`) {
@@ -425,6 +433,8 @@ func (e *env) handler(t *testing.T) *Handler {
 			return e.staff, nil
 		case string(e.attorney2.UserID):
 			return e.attorney2, nil
+		case string(e.accountant.UserID):
+			return e.accountant, nil
 		}
 		return domain.Principal{}, domain.Unauthenticated("no session")
 	})

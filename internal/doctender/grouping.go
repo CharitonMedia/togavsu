@@ -643,7 +643,7 @@ WHERE file_id = ? AND kind = 'check_disagreement' AND status = 'open' AND best_a
 
 func (s *Service) PersonGrouping(ctx context.Context, p domain.Principal, spec string) error {
 	if !reviewer(p) {
-		return domain.Forbidden("only admins and attorneys group photos")
+		return domain.Forbidden("your role can't group photos")
 	}
 	for _, part := range strings.Split(spec, ";") {
 		var members []domain.ID

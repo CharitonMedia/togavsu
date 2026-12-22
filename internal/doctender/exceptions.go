@@ -268,7 +268,7 @@ type ExceptionQuery struct {
 // can't see (attorney-only) are left out.
 func (s *Service) Exceptions(ctx context.Context, p domain.Principal, q ExceptionQuery) ([]Exception, domain.ID, error) {
 	if !reviewer(p) {
-		return nil, "", domain.Forbidden("the review queue is for admins and attorneys")
+		return nil, "", domain.Forbidden("your role can't use the review queue")
 	}
 	where, args := `id > ?`, []any{string(q.Cursor)}
 	if q.Status != "" {
@@ -311,7 +311,7 @@ func (s *Service) OpenCount(ctx context.Context, p domain.Principal) (int, error
 // Exception reads one item.
 func (s *Service) Exception(ctx context.Context, p domain.Principal, id domain.ID) (Exception, error) {
 	if !reviewer(p) {
-		return Exception{}, domain.Forbidden("the review queue is for admins and attorneys")
+		return Exception{}, domain.Forbidden("your role can't use the review queue")
 	}
 	items, err := s.exceptionsWhere(ctx, `id = ?`, id)
 	if err != nil {

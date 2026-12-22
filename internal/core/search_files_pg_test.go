@@ -35,10 +35,14 @@ func TestFilesSearchAndMatterLink(t *testing.T) {
 			if !strings.Contains(r.body, str(t, other, "name")) {
 				t.Errorf("%s %s missing the second matter's file", route, scope)
 			}
-			for _, name := range []string{str(t, attorney, "name"), str(t, trashed, "name")} {
-				if strings.Contains(r.body, name) {
-					t.Errorf("%s leaked %s", route, name)
-				}
+			if !strings.Contains(r.body, str(t, attorney, "name")) {
+				t.Errorf("%s omitted the firm-only file for staff", route)
+			}
+			if strings.Contains(r.body, str(t, trashed, "name")) {
+				t.Errorf("%s leaked a trashed file", route)
+			}
+			if a := d.acct.do("GET", route+"?q=searchable&scope="+scope, nil); strings.Contains(a.body, str(t, attorney, "name")) {
+				t.Errorf("%s %s showed a firm-only file to an accountant", route, scope)
 			}
 		}
 	}

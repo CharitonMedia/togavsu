@@ -76,12 +76,13 @@ contact.custom_fields and contact.history. Each block takes the panel's cell
         <button type="submit" class="primary">Save</button></form></details></dd></div>
   {{end}}
     <div class="id-row"><dt>{{if eq $c.Kind "organization"}}EIN{{else}}SSN{{end}}</dt><dd>
-      {{if $s.IdentifierShown}}<span>{{if $s.IdentifierSet}}On file{{else}}<span class="muted">Not on file</span>{{end}}</span>
+      {{if $s.IdentifierShown}}<span>{{if $s.IdentifierValue}}<span class="identifier-value">{{$s.IdentifierValue}}</span>{{else if $s.IdentifierSet}}{{$s.IdentifierMasked}}{{else}}<span class="muted">Not on file</span>{{end}}</span>
+        {{if and $s.IdentifierSet (not $s.IdentifierValue)}}<form method="post" action="{{$act}}/identifier/show" class="inline-show"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Show<span class="sr-only"> {{if eq $c.Kind "organization"}}EIN{{else}}SSN{{end}}</span></button></form>{{end}}
         {{if $s.CanSetID}}<details class="inline-edit"><summary>{{if $s.IdentifierSet}}Replace{{else}}Set{{end}}<span class="sr-only"> {{if eq $c.Kind "organization"}}EIN{{else}}SSN{{end}}</span></summary>
         <form method="post" action="{{$act}}/identifier"><input type="hidden" name="csrf" value="{{$.CSRF}}">
           <label><span class="sr-only">{{if eq $c.Kind "organization"}}EIN{{else}}SSN{{end}}</span><input type="password" name="ssn_ein" autocomplete="off" inputmode="numeric" required></label>
           <button type="submit" class="primary">Save</button></form></details>{{end}}
-      {{else}}<span class="muted">Only attorneys and admins can see or set this.</span>{{end}}</dd></div>
+      {{else}}<span class="muted">Your role can't see this number.</span>{{end}}</dd></div>
   </dl>
   {{if .ContactFields}}
   <h3>Details</h3>

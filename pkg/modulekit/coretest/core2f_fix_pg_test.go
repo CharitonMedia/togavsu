@@ -89,10 +89,12 @@ func TestCoreUpdate2FFixPublicationAuthorPlacement(t *testing.T) {
 	install2d(t, c, module, []string{"files:read", "files:write"}, "")
 	bot := c.ModuleClient(module)
 	viewer := c.ContextFor(coretest.Attorney, module, c.Open)
-	// The attorney viewer can publish, but cannot lend that access to a staff author.
+	// The attorney viewer can publish, but cannot lend that access to a client or an
+	// accountant author. Staff see firm-only files the same as attorneys, so a staff
+	// author is valid.
 	up := stage2f(t, bot, c.Open, "attorney-author.txt", coretest.ContextHeader, viewer)
 	var want string
-	for _, author := range []string{c.Staff.ID, c.Client.ID, c.Accountant.ID, "00000000-0000-0000-0000-000000000000"} {
+	for _, author := range []string{c.Client.ID, c.Accountant.ID, "00000000-0000-0000-0000-000000000000"} {
 		r := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": up, "attorney_only": true, "on_behalf_of_user_id": author}, coretest.ContextHeader, viewer)
 		if r.Code != http.StatusBadRequest {
 			t.Errorf("invalid author: %d %s", r.Code, r.Body)
@@ -104,6 +106,10 @@ func TestCoreUpdate2FFixPublicationAuthorPlacement(t *testing.T) {
 			t.Errorf("author failure differs: %s vs %s", r.Body, want)
 		}
 	}
+	if r := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": up, "attorney_only": true, "on_behalf_of_user_id": c.Staff.ID}, coretest.ContextHeader, viewer); r.Code != http.StatusCreated {
+		t.Fatalf("valid staff: %d %s", r.Code, r.Body)
+	}
+	up = stage2f(t, bot, c.Open, "attorney-author-2.txt", coretest.ContextHeader, viewer)
 	if r := bot.Do("POST", "/api/v1/files", map[string]any{"upload_id": up, "attorney_only": true, "on_behalf_of_user_id": c.Attorney.ID}, coretest.ContextHeader, viewer); r.Code != http.StatusCreated {
 		t.Fatalf("valid attorney: %d %s", r.Code, r.Body)
 	}
@@ -122,13 +128,19 @@ func TestCoreUpdate2FFixPublicationAuthorPlacement(t *testing.T) {
 			t.Fatalf("staff contact author: %d %s", r.Code, r.Body)
 		}
 	}
-	// A library publication still validates its named author and attorney-only flag.
+	// A library publication still validates its named author and attorney-only flag. An
+	// accountant can't author a firm-only library file; staff and attorneys can.
 	up = stage2f(t, bot, c.Open, "library-author.txt", coretest.ContextHeader, viewer)
-	library := map[string]any{"upload_id": up, "matter_id": "", "library": true, "attorney_only": true, "on_behalf_of_user_id": c.Staff.ID}
+	library := map[string]any{"upload_id": up, "matter_id": "", "library": true, "attorney_only": true, "on_behalf_of_user_id": c.Accountant.ID}
 	if r := bot.Do("POST", "/api/v1/files", library, coretest.ContextHeader, viewer); r.Code != http.StatusBadRequest {
-		t.Errorf("staff library author: %d %s", r.Code, r.Body)
+		t.Errorf("accountant library author: %d %s", r.Code, r.Body)
 	}
-	library["on_behalf_of_user_id"] = c.Attorney.ID
+	library["on_behalf_of_user_id"] = c.Staff.ID
+	if r := bot.Do("POST", "/api/v1/files", library, coretest.ContextHeader, viewer); r.Code != http.StatusCreated {
+		t.Fatalf("valid staff library author: %d %s", r.Code, r.Body)
+	}
+	up = stage2f(t, bot, c.Open, "library-author-2.txt", coretest.ContextHeader, viewer)
+	library = map[string]any{"upload_id": up, "matter_id": "", "library": true, "attorney_only": true, "on_behalf_of_user_id": c.Attorney.ID}
 	if r := bot.Do("POST", "/api/v1/files", library, coretest.ContextHeader, viewer); r.Code != http.StatusCreated {
 		t.Fatalf("valid library author: %d %s", r.Code, r.Body)
 	}

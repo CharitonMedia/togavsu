@@ -192,8 +192,8 @@ func TestApplyFlatFeeAccountPicker(t *testing.T) {
 	if !strings.Contains(page, `name="trust_account_id"`) || !strings.Contains(page, `selected>Main trust ****1111</option>`) || !strings.Contains(page, "Second trust ****2222") {
 		t.Fatal("Apply flat fee must offer the firm's trust accounts, starting on the funded one")
 	}
-	if _, page = a.page(f.staff, "/billing"); strings.Contains(page, "Second trust") {
-		t.Fatal("staff can't apply, so they get no picker")
+	if _, page = a.page(f.staff, "/billing"); !strings.Contains(page, "Second trust") {
+		t.Fatal("staff apply flat fees, so they get the picker")
 	}
 	apply := func(account domain.ID) string {
 		_, loc := a.form(f.attorney, "/billing/flat-fees/"+string(m.ID)+"/apply", url.Values{"client_id": {string(client)}, "trust_account_id": {string(account)}, "amount": {"800.00"}}, true)

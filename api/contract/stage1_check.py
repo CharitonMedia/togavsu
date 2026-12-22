@@ -498,6 +498,11 @@ def write_stage1_documents() -> None:
                 "change": "Setting keys outside updates, backups, and logs match internal/settings/definitions.go, and ModuleManifest and its parts use the field names internal/modules/manifest.go reads. Descriptions drop the notes that named the old keys.",
             },
             {
+                "id": "staff-full-access",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "Attorneys, staff and admins read the same case and client information. Contact identifiers (SSN and EIN), conflict reasons and attorney-only files and their rows are shown to all three, signed in or through an agent acting for one of them; clients, accountants and a module reading as itself keep the redacted or hidden view. Admins now read conflict reasons too. mergeContact and mergeMatter take staff. The Doc Tender review queue (retryDocTenderJob, the exception reads, resolveDocTenderException, reprocessDocTenderFile and rerunDocTenderFile) takes staff. The contact.identifier_viewed event joins the event list. Matter walls remain removed; admin-only actions are unchanged.",
+            },
+            {
                 "id": "trust-check-details",
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "Batch 3 PRD 7.3 (TRC-01): TrustEntryWrite gains optional check_number and effective_on (date, default today in the firm's time zone). A withdrawal or refund paid by check needs check_number; a check_number on an entry not paid by check is refused. TrustEntry and its reversal shape gain optional check_number and effective_on, absent on entries made before the details table. PaymentRefundWrite.reference_number describes its use as the refund check's number.",

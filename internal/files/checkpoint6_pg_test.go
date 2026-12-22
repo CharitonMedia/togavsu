@@ -376,10 +376,11 @@ func TestPGResumeWaitsForAMoveOnItsSource(t *testing.T) {
 	}
 }
 
-// TestPGHistoryHidesTheAttorneyOnlyStretch is checkpoint 11: once an attorney-only file
-// is shared, the client and staff history leave out what happened while it was
-// attorney-only, including its old name, and the attorney still sees all of it.
-func TestPGHistoryHidesTheAttorneyOnlyStretch(t *testing.T) {
+// TestPGHistoryHidesTheAttorneyOnlyStretchFromClients is checkpoint 11: once an
+// attorney-only file is shared, the client history leaves out what happened while it
+// was attorney-only, including its old name. Attorney-only means firm only, so the
+// attorney and staff still see all of it.
+func TestPGHistoryHidesTheAttorneyOnlyStretchFromClients(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	f := e.create(e.attorney, NewFile{Name: "Smith - fraud exposure memo.docx", MatterID: e.open, AttorneyOnly: true}, "memo")
@@ -396,32 +397,33 @@ func TestPGHistoryHidesTheAttorneyOnlyStretch(t *testing.T) {
 	if _, err := e.svc.Rename(ctx, e.staff, f.ID, "Letter to client.docx"); err != nil {
 		t.Fatal(err)
 	}
-	for _, who := range []domain.Principal{e.client, e.staff} {
+	h, err := e.svc.History(ctx, e.client, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := false
+	for _, x := range h {
+		if x.Field == "attorney_only" || strings.Contains(x.OldValue+x.NewValue, "Smith") || x.OldValue == "Letter.docx" {
+			t.Fatalf("the client sees the attorney-only stretch: %+v", x)
+		}
+		renamed = renamed || x.NewValue == "Letter to client.docx"
+	}
+	if !renamed {
+		t.Fatalf("client history lost the later rename: %+v", h)
+	}
+	for _, who := range []domain.Principal{e.attorney, e.staff} {
 		h, err := e.svc.History(ctx, who, f.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		renamed := false
+		sawFlag, sawOldName, sawLater := false, false, false
 		for _, x := range h {
-			if x.Field == "attorney_only" || strings.Contains(x.OldValue+x.NewValue, "Smith") || x.OldValue == "Letter.docx" {
-				t.Fatalf("%v sees the attorney-only stretch: %+v", who.Roles, x)
-			}
-			renamed = renamed || x.NewValue == "Letter to client.docx"
+			sawFlag = sawFlag || x.Field == "attorney_only"
+			sawOldName = sawOldName || x.OldValue == "Smith - fraud exposure memo.docx"
+			sawLater = sawLater || x.NewValue == "Letter to client.docx"
 		}
-		if !renamed {
-			t.Fatalf("%v history lost the later rename: %+v", who.Roles, h)
+		if !sawFlag || !sawOldName || !sawLater {
+			t.Fatalf("%v history is redacted: %+v", who.Roles, h)
 		}
-	}
-	h, err := e.svc.History(ctx, e.attorney, f.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sawFlag, sawOldName := false, false
-	for _, x := range h {
-		sawFlag = sawFlag || x.Field == "attorney_only"
-		sawOldName = sawOldName || x.OldValue == "Smith - fraud exposure memo.docx"
-	}
-	if !sawFlag || !sawOldName {
-		t.Fatalf("the attorney's history is redacted: %+v", h)
 	}
 }

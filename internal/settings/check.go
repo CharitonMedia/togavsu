@@ -477,6 +477,9 @@ func fixedSite(path, fn string) bool {
 		case "ParseCents", "combineCents", "String", "Sub", "addCents", "parsePositive":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/practice/contact_hub.go"):
+		// An SSN or EIN masked to its last four digits is a fixed display rule.
+		return fn == "MaskIdentifier"
 	case strings.HasSuffix(slash, "internal/domain/client_access.go"):
 		// Calendar day offsets for the client access window; days comes from the setting.
 		return fn == "ClientAccessActive"

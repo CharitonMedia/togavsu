@@ -114,14 +114,25 @@ func TestPGRolesAttorneyOnlyAccountantAndClient(t *testing.T) {
 	ownContact := e.create(e.staff, NewFile{Name: "id-card.jpg", ContactID: e.clientContact, SharedWithClient: true}, "id")
 	otherContact := e.create(e.staff, NewFile{Name: "other.jpg", ContactID: e.otherContact, SharedWithClient: true}, "other")
 
-	if _, err := e.svc.Get(ctx, e.staff, ao.ID); !isCode(err, domain.CodeNotFound) {
+	// Attorney-only means firm only: attorney and staff both read and file it; an
+	// accountant and a client never see it.
+	if _, err := e.svc.Get(ctx, e.staff, ao.ID); err != nil {
 		t.Fatalf("staff attorney-only = %v", err)
 	}
 	if _, err := e.svc.Get(ctx, e.attorney, ao.ID); err != nil {
 		t.Fatalf("attorney attorney-only = %v", err)
 	}
-	if _, err := e.svc.Create(ctx, e.staff, NewFile{Name: "x.txt", MatterID: e.open, AttorneyOnly: true}, strings.NewReader("x"), 1); err == nil {
-		t.Fatal("staff created an attorney-only file")
+	if _, err := e.svc.Get(ctx, e.accountant, ao.ID); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("accountant attorney-only = %v", err)
+	}
+	if _, err := e.svc.Get(ctx, e.client, ao.ID); !isCode(err, domain.CodeNotFound) {
+		t.Fatalf("client attorney-only = %v", err)
+	}
+	if _, err := e.svc.Create(ctx, e.staff, NewFile{Name: "x.txt", MatterID: e.open, AttorneyOnly: true}, strings.NewReader("x"), 1); err != nil {
+		t.Fatalf("staff could not create an attorney-only file: %v", err)
+	}
+	if _, err := e.svc.Create(ctx, e.accountant, NewFile{Name: "y.txt", MatterID: e.open, AttorneyOnly: true}, strings.NewReader("y"), 1); err == nil {
+		t.Fatal("accountant created an attorney-only file")
 	}
 
 	acct, _, err := e.svc.List(ctx, e.accountant, ListQuery{MatterID: e.open})

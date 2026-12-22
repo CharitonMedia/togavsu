@@ -159,7 +159,7 @@ func TestJSONEditsUseSnakeCase(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		t.Fatalf("accept: %d %s", res.StatusCode, b)
 	}
-	if len(l.cal.events) != 1 || l.cal.events[0].Title != "Status conference" || l.cal.events[0].Location != "" {
+	if len(l.cal.events) != 1 || l.cal.events[0].Title != "Status conference" || l.cal.events[0].Location != "Courtroom 2" {
 		t.Fatalf("json edits ignored: %+v", l.cal.events)
 	}
 }

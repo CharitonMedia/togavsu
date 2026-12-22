@@ -25,13 +25,14 @@ func TestPaymentRefundsAPI(t *testing.T) {
 	}).json
 	payID := str(t, pay, "id")
 
-	if r := x.staff.do("POST", "/api/v1/payments/"+payID+"/refunds", map[string]any{
+	if r := x.acct.do("POST", "/api/v1/payments/"+payID+"/refunds", map[string]any{
 		"amount_cents": 50_00, "reason": "partial", "status": "completed",
 	}); r.code != http.StatusForbidden {
-		t.Fatalf("staff refund: %d %v", r.code, r.json)
+		t.Fatalf("accountant refund: %d %v", r.code, r.json)
 	}
 
-	ref := x.atty.must(http.StatusCreated, "POST", "/api/v1/payments/"+payID+"/refunds", map[string]any{
+	// Staff record refunds as attorneys do.
+	ref := x.staff.must(http.StatusCreated, "POST", "/api/v1/payments/"+payID+"/refunds", map[string]any{
 		"amount_cents": 50_00, "reason": "client dispute", "status": "completed",
 	}).json
 	if ref["status"] != "completed" || int64(ref["amount_cents"].(float64)) != 50_00 {

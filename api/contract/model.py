@@ -719,7 +719,7 @@ class Contract:
                 f"{item}/history",
                 operation_id=f"history{schema}",
                 summary=f"Edit history for a {singular}",
-                description="Audit rows for this record, newest first. Attorney-only values are redacted for a caller without that access.",
+                description="Audit rows for this record, newest first. Attorney-only values are redacted for a client, an accountant or a module reading as itself.",
                 **common,
                 features=[*features, "edit-history"],
                 roles=read_roles,

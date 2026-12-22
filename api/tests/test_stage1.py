@@ -348,6 +348,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "trust-check-details",
                 "core-update-3-events-and-portal-links",
                 "portal-link-signature-kind",
+                "staff-full-access",
             },
         )
 

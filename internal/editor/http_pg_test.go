@@ -133,8 +133,11 @@ func TestPGEditorAPIOverHTTP(t *testing.T) {
 	if err := json.Unmarshal(b, &cp); err != nil || res.StatusCode != 201 || cp.Verified {
 		t.Fatalf("create profile = %d %s", res.StatusCode, b)
 	}
-	if res, _ := call(t, srv, "staff", "POST", "/api/v1/court-profiles/"+string(cp.ID)+"/verify", nil); res.StatusCode != 403 {
-		t.Fatalf("staff verify = %d", res.StatusCode)
+	if res, _ := call(t, srv, "accountant", "POST", "/api/v1/court-profiles/"+string(cp.ID)+"/verify", nil); res.StatusCode != 403 {
+		t.Fatalf("accountant verify = %d", res.StatusCode)
+	}
+	if res, b := call(t, srv, "staff", "POST", "/api/v1/court-profiles/"+string(cp.ID)+"/verify", nil); res.StatusCode != 200 || !strings.Contains(string(b), `"verified":true`) {
+		t.Fatalf("staff verify = %d %s", res.StatusCode, b)
 	}
 	if res, b := call(t, srv, "attorney", "POST", "/api/v1/court-profiles/"+string(cp.ID)+"/verify", nil); res.StatusCode != 200 || !strings.Contains(string(b), `"verified":true`) {
 		t.Fatalf("attorney verify = %d %s", res.StatusCode, b)

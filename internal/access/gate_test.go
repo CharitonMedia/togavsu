@@ -214,26 +214,25 @@ func TestAccountantReadsBillingAndCannotWrite(t *testing.T) {
 func TestAttorneyOnlyRedactionAndHistory(t *testing.T) {
 	ctx := context.Background()
 	g, _ := newGate(t)
-	d, err := g.Decide(ctx, staff(), domain.ResourceRef{Resource: domain.ResSensitiveContact, Action: domain.ActionRead})
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown, err := Project(d, "123-45-6789")
-	if err != nil || !shown.Redacted || shown.Value != "" {
-		t.Fatal(shown, err)
-	}
-	d, err = g.Decide(ctx, admin(), domain.ResourceRef{Resource: domain.ResSensitiveContact, Action: domain.ActionRead})
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown, err = Project(d, "123-45-6789")
-	if err != nil || shown.Redacted || shown.Value != "123-45-6789" {
-		t.Fatal(shown, err)
+	// Staff see the SSN, attorney-only files and conflict reasons the same as attorneys.
+	for _, who := range []domain.Principal{staff(), admin()} {
+		d, err := g.Decide(ctx, who, domain.ResourceRef{Resource: domain.ResSensitiveContact, Action: domain.ActionRead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown, err := Project(d, "123-45-6789")
+		if err != nil || shown.Redacted || shown.Value != "123-45-6789" {
+			t.Fatal(who.Roles, shown, err)
+		}
 	}
 	if err := g.Allow(ctx, staff(), domain.ResourceRef{
 		Resource: domain.ResFile, Action: domain.ActionRead, MatterID: openMatter, AttorneyOnly: true,
-	}); !IsNotFound(err) {
+	}); err != nil {
 		t.Fatal(err)
+	}
+	accountant := domain.Principal{UserID: "user-accountant", Roles: []domain.Role{domain.RoleAccountant}, Source: domain.SourceUI}
+	if d, err := g.Decide(ctx, accountant, domain.ResourceRef{Resource: domain.ResSensitiveContact, Action: domain.ActionRead}); err == nil && d.Allow && !d.Redact {
+		t.Fatal("accountant read the SSN", d)
 	}
 	rows := []domain.AuditEntry{{
 		Meta: domain.Meta{ID: "audit-1"}, Entity: "matter", EntityID: openMatter,
@@ -246,7 +245,7 @@ func TestAttorneyOnlyRedactionAndHistory(t *testing.T) {
 	if err != nil || len(staffView) != 2 {
 		t.Fatal(staffView, err)
 	}
-	if !staffView[0].Old.Redacted || staffView[0].OldValue != audit.Redacted || staffView[1].New.Value != "B" {
+	if staffView[0].Old.Redacted || staffView[0].New.Value != "opposing party" || staffView[1].New.Value != "B" {
 		t.Fatalf("staff history %+v %+v", staffView[0], staffView[1])
 	}
 	attorney := domain.Principal{UserID: "user-attorney", Roles: []domain.Role{domain.RoleAttorney}, Source: domain.SourceUI}
@@ -288,7 +287,7 @@ func TestDeniedWriteDoesNotMutate(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := "draft"
-	err = g.Apply(ctx, staff(), domain.ResourceRef{
+	err = g.Apply(ctx, domain.Principal{UserID: "user-accountant", Roles: []domain.Role{domain.RoleAccountant}, Source: domain.SourceUI}, domain.ResourceRef{
 		Resource: domain.ResInvoice, Action: domain.ActionApproveInvoice, MatterID: openMatter,
 	}, audit.Change{Entity: "invoice", EntityID: openMatter, Field: "status", Old: "draft", New: "approved"}, log, func(context.Context) error {
 		status = "approved"

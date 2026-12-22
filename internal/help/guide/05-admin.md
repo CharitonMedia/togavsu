@@ -270,7 +270,7 @@ Use [Take consultation payment](/billing/take-payment); the fee goes into the op
 ### A conflict No-Go refunds a card-paid consultation
 Staff handle refunds in the LawPay console. The one refund Togavsu starts on its own comes with a conflict No-Go.
 
-Only an attorney can record a No-Go. Every other role sees conflict reasons redacted. Before it starts, the client needs an email address on the matter and system mail has to be set up. Then Togavsu:
+Attorneys, staff and admins record a No-Go and read the conflict reasons. Clients and accountants never see them. Before it starts, the client needs an email address on the matter and system mail has to be set up. Then Togavsu:
 1. Looks at the matter's most recent completed payment. If it's a standard or emergency consultation paid by card through LawPay into operating, Togavsu marks that a refund has started and refunds it in full. The payment is recorded as reversed right away, with the reason "Conflict No-Go refund" and the LawPay refund id. Any other payment isn't refunded, and the audit record says why.
 2. Emails the client the conflict notice.
 3. In one step, clears the matter's intake answers (date of birth, opposing party, situation summary, and intake flags) and locks the client's portal account. The same step sets the matter to the Conflict No-Go status and writes a sealed conflict audit record.

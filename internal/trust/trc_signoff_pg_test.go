@@ -147,12 +147,15 @@ func TestPGTRC07UnbalancedSignoff(t *testing.T) {
 		t.Fatalf("events %v", e.events.names())
 	}
 
-	// Roles: staff and the accountant can't sign until the firm adds them.
+	// Roles: by default staff sign like attorneys; the accountant can't sign until the
+	// firm adds the role, and a role the firm takes out of the list can't sign.
+	byStaff := e.reconcile(e.attorney, "2026-09-30", 0)
+	if so, err := e.sign(e.staff, byStaff.ID, ""); err != nil || so.SignerName != "Sam Staff" {
+		t.Fatalf("staff signs by default: %+v %v", so, err)
+	}
 	earlier := e.reconcile(e.attorney, "2026-10-31", 0)
-	for _, who := range []domain.Principal{e.staff, e.accountant} {
-		if _, err := e.sign(who, earlier.ID, ""); apiCode(err) != "forbidden" {
-			t.Fatalf("%v signs: %v", who.Roles, err)
-		}
+	if _, err := e.sign(e.accountant, earlier.ID, ""); apiCode(err) != "forbidden" {
+		t.Fatalf("accountant signs: %v", err)
 	}
 	if _, err := e.sign(e.client, earlier.ID, ""); apiCode(err) != "forbidden" {
 		t.Fatalf("client signs: %v", err)
@@ -162,6 +165,9 @@ func TestPGTRC07UnbalancedSignoff(t *testing.T) {
 	}
 	if _, err := e.reg.Set(e.ctx, "trust.recon_signoff_roles", "attorney,admin,accountant", e.admin); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := e.sign(e.staff, earlier.ID, ""); apiCode(err) != "forbidden" {
+		t.Fatalf("staff signs once taken out of the list: %v", err)
 	}
 	if so, err := e.sign(e.accountant, earlier.ID, ""); err != nil || !so.Balanced || so.SignerName != "Cal Accountant" {
 		t.Fatalf("accountant signs once added: %+v %v", so, err)
@@ -334,11 +340,14 @@ func TestPGTRCSignoffPages(t *testing.T) {
 	e, _ := worksheetFixture(t, "")
 	e.withReports()
 	srv := e.server(t)
-	attorney, admin, staff := e.as(t, srv, "attorney"), e.as(t, srv, "admin"), e.as(t, srv, "staff")
+	attorney, admin, staff, accountant := e.as(t, srv, "attorney"), e.as(t, srv, "admin"), e.as(t, srv, "staff"), e.as(t, srv, "accountant")
 	ws := "/trust/bank/" + string(e.account) + "/worksheet?end=2026-11-30"
 	action := "/trust/bank/" + string(e.account) + "/signoff"
-	// Staff see the worksheet but no Sign off form.
-	if _, page, _ := staff.do("GET", ws, nil); len(pageForms(t, page)[action]) != 0 || !strings.Contains(string(page), "Your role can't sign") {
+	// The accountant sees the worksheet but no Sign off form; staff get the form by default.
+	if _, page, _ := accountant.do("GET", ws, nil); len(pageForms(t, page)[action]) != 0 || !strings.Contains(string(page), "Your role can't sign") {
+		t.Fatalf("accountant worksheet %s", page)
+	}
+	if _, page, _ := staff.do("GET", ws, nil); len(pageForms(t, page)[action]) != 1 {
 		t.Fatalf("staff worksheet %s", page)
 	}
 	code, page, _ := attorney.do("GET", ws, nil)

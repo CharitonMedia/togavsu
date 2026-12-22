@@ -387,6 +387,9 @@ type change struct {
 	Summary       string
 	ClientVisible bool
 	SkipEvent     bool
+	// Always records the row even when Old and New match, for an act (a
+	// conflict decision) that happened whether or not a value changed.
+	Always bool
 }
 
 func (s *Service) record(ctx context.Context, p domain.Principal, rows []change) error {
@@ -398,7 +401,7 @@ func (s *Service) record(ctx context.Context, p domain.Principal, rows []change)
 		auditActor = p.EventActor()
 	}
 	for _, row := range rows {
-		if row.Old == row.New && row.Kind != "create" {
+		if row.Old == row.New && row.Kind != "create" && !row.Always {
 			continue
 		}
 		// Intake values must remain purgeable. The append-only ledger records the

@@ -48,12 +48,12 @@ type txStore interface {
 	InTx(ctx context.Context, fn func(context.Context) error) error
 }
 
-// mergeRoles are the roles the contract allows to merge contacts and matters.
+// mergeRole lets anyone at the firm merge contacts and matters.
 func mergeRole(p domain.Principal) error {
-	if p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) {
+	if domain.FirmPerson(p) {
 		return nil
 	}
-	return domain.Forbidden("only an attorney or admin can merge records")
+	return domain.Forbidden("your role can't merge records")
 }
 
 // relinkIn runs relink in the unit's transaction and reports what it moved once that
@@ -111,8 +111,8 @@ func (s *Service) archiveMatter(ctx context.Context, p domain.Principal, id doma
 }
 
 // MergeMatter merges matter id into survivor: module rows that point at id move to the
-// survivor and id is archived, in one transaction. The caller must be an attorney or admin
-// who can write both matters; a matter the caller can't see is not_found for both, and
+// survivor and id is archived, in one transaction. The caller must be an attorney, staff
+// member or admin who can write both matters; a matter the caller can't see is not_found for both, and
 // nothing is relinked, archived or emitted unless both are allowed. Nothing is deleted.
 func (s *Service) MergeMatter(ctx context.Context, p domain.Principal, id, survivor domain.ID, relink Relinker) (MergeResult, error) {
 	var moved []Relinked
@@ -161,7 +161,7 @@ func (s *Service) MergeMatter(ctx context.Context, p domain.Principal, id, survi
 }
 
 // MergeContact merges contact id into survivor: module rows that point at id move to the
-// survivor and id is archived, in one transaction. Attorney or admin with contact write.
+// survivor and id is archived, in one transaction. Attorney, staff or admin with contact write.
 func (s *Service) MergeContact(ctx context.Context, p domain.Principal, id, survivor domain.ID, relink Relinker) (MergeResult, error) {
 	var moved []Relinked
 	err := func() (err error) {

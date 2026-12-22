@@ -50,14 +50,14 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 		t.Fatalf("second draft should find nothing unbilled: %v", err)
 	}
 
-	// Staff drafts but cannot approve or send.
-	wantCode(t, mustErr(f.svc.ApproveInvoice(f.ctx, f.staff, inv.ID)), domain.CodeForbidden)
+	// Staff draft, approve and send the same as attorneys; an accountant can't approve.
+	wantCode(t, mustErr(f.svc.ApproveInvoice(f.ctx, f.accountant, inv.ID)), domain.CodeForbidden)
 	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.attorney, inv.ID, "email")), domain.CodeConflict)
 	if _, err := f.svc.ApproveInvoice(f.ctx, f.attorney, inv.ID); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.staff, inv.ID, "email")), domain.CodeForbidden)
-	sent, err := f.svc.SendInvoice(f.ctx, f.attorney, inv.ID, "email")
+	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.accountant, inv.ID, "email")), domain.CodeForbidden)
+	sent, err := f.svc.SendInvoice(f.ctx, f.staff, inv.ID, "email")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,8 +97,8 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 	wantCode(t, mustErr(f.svc.VoidInvoice(f.ctx, f.attorney, inv.ID, "billed the wrong client")), domain.CodeConflict)
 	pays, _ := f.svc.Payments(f.ctx, f.attorney, PaymentFilter{InvoiceID: inv.ID})
 	for _, p := range pays {
-		wantCode(t, mustErr(f.svc.ReversePayment(f.ctx, f.staff, p.ID, "bounced")), domain.CodeForbidden)
-		if _, err := f.svc.ReversePayment(f.ctx, f.attorney, p.ID, "bounced"); err != nil {
+		wantCode(t, mustErr(f.svc.ReversePayment(f.ctx, f.accountant, p.ID, "bounced")), domain.CodeForbidden)
+		if _, err := f.svc.ReversePayment(f.ctx, f.staff, p.ID, "bounced"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -109,7 +109,7 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 	if again, _ := f.svc.payment(f.ctx, pay1.ID); again.AmountCents != 100_00 || again.Status != PayReversed {
 		t.Fatal("reversal edited the payment amount or kept it completed")
 	}
-	wantCode(t, mustErr(f.svc.VoidInvoice(f.ctx, f.staff, inv.ID, "wrong client")), domain.CodeForbidden)
+	wantCode(t, mustErr(f.svc.VoidInvoice(f.ctx, f.accountant, inv.ID, "wrong client")), domain.CodeForbidden)
 	wantCode(t, mustErr(f.svc.VoidInvoice(f.ctx, f.attorney, inv.ID, " ")), domain.CodeValidation)
 	void, err := f.svc.VoidInvoice(f.ctx, f.attorney, inv.ID, "billed the wrong client")
 	if err != nil {
@@ -401,7 +401,7 @@ func TestAC026FlatFeeReadyToApply(t *testing.T) {
 		t.Fatalf("ready row: %+v", row)
 	}
 	before := f.snapshot()
-	wantCode(t, mustErr2(f.svc.ApplyFlatFee(f.ctx, f.staff, m.ID, client, f.account, 1500_00)), domain.CodeForbidden)
+	wantCode(t, mustErr2(f.svc.ApplyFlatFee(f.ctx, f.accountant, m.ID, client, f.account, 1500_00)), domain.CodeForbidden)
 	wantCode(t, mustErr2(f.svc.ApplyFlatFee(f.ctx, f.attorney, m.ID, client, f.account, 1400_00)), domain.CodeValidation)
 	wantCode(t, mustErr2(f.svc.ApplyFlatFee(f.ctx, f.attorney, m.ID, client, f.account, 0)), domain.CodeValidation)
 	if f.snapshot() != before {
@@ -568,7 +568,7 @@ func TestApplyTrustAndReverse(t *testing.T) {
 	if err != nil || !col.Show || col.DefaultClient != client || col.Balance != 500_00 || col.Suggested != 200_00 {
 		t.Fatalf("collections: %v %+v", err, col)
 	}
-	wantCode(t, mustErr2(f.svc.ApplyTrust(f.ctx, f.staff, inv.ID, client, f.account, 100_00)), domain.CodeForbidden)
+	wantCode(t, mustErr2(f.svc.ApplyTrust(f.ctx, f.accountant, inv.ID, client, f.account, 100_00)), domain.CodeForbidden)
 	wantCode(t, mustErr2(f.svc.ApplyTrust(f.ctx, f.attorney, inv.ID, client, f.account, 600_00)), domain.CodeValidation)
 	// Below zero is never blocked: the trust service posts and flags.
 	pay, _, err := f.svc.ApplyTrust(f.ctx, f.attorney, inv.ID, client, f.account, 300_00)
@@ -768,7 +768,7 @@ func TestWriteOffAndLateInterest(t *testing.T) {
 	inv := f.sent(m.ID)
 	wantCode(t, mustErr(f.svc.ApplyLateInterest(f.ctx, f.attorney, inv.ID)), domain.CodeConflict) // off by default
 	wantCode(t, mustErr(f.svc.WriteOff(f.ctx, f.attorney, inv.ID, 1001_00, "too much")), domain.CodeValidation)
-	wantCode(t, mustErr(f.svc.WriteOff(f.ctx, f.staff, inv.ID, 1_00, "staff")), domain.CodeForbidden)
+	wantCode(t, mustErr(f.svc.WriteOff(f.ctx, f.accountant, inv.ID, 1_00, "accountant")), domain.CodeForbidden)
 	wo, err := f.svc.WriteOff(f.ctx, f.attorney, inv.ID, 100_00, "Goodwill")
 	if err != nil || wo.BalanceDueCents != 900_00 || len(wo.WriteOffs) != 1 || wo.WriteOffs[0].On != "2026-01-10" {
 		t.Fatalf("write-off: %v %+v", err, wo.Invoice)

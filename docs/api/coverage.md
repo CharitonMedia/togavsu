@@ -91,7 +91,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | contact-channels, bulk | `POST` | `/api/v1/contact-tags:bulk` | `bulkContactTag` | required:bulkContactTag | admin, attorney, staff | contacts:write |
 | contacts | `POST` | `/api/v1/contacts/capture` | `captureContact` | required:captureContact | admin, attorney, staff | contacts:read, contacts:write |
 | contacts, contact-channels | `GET` | `/api/v1/contacts/lookup-phone` | `lookupContactPhone` | required:lookupContactPhone | admin, attorney, staff | contacts:read |
-| contacts, merge | `POST` | `/api/v1/contacts/{contact_id}/merge` | `mergeContact` | required:mergeContact | admin, attorney | contacts:write |
+| contacts, merge | `POST` | `/api/v1/contacts/{contact_id}/merge` | `mergeContact` | required:mergeContact | admin, attorney, staff | contacts:write |
 | matters, matter-glance, include-extensions | `GET` | `/api/v1/matters` | `listMatter` | required:listMatter | admin, attorney, staff, client | matters:read |
 | matters, matter-glance, include-extensions | `POST` | `/api/v1/matters` | `createMatter` | required:createMatter | admin, attorney, staff | matters:write |
 | matters, matter-glance, include-extensions | `GET` | `/api/v1/matters/{matter_id}` | `getMatter` | required:getMatter | admin, attorney, staff, client | matters:read |
@@ -102,8 +102,8 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | matters | `GET` | `/api/v1/matters/lookup` | `lookupMatters` | required:lookupMatters | admin, attorney, staff | matters:read |
 | matter-close | `GET` | `/api/v1/matters/{matter_id}/close-preview` | `previewMatterClose` | required:previewMatterClose | admin, attorney, staff | matters:read |
 | matter-close | `POST` | `/api/v1/matters/{matter_id}/close` | `closeMatter` | required:closeMatter | admin, attorney, staff | matters:write |
-| matter-reopen | `POST` | `/api/v1/matters/{matter_id}/reopen` | `reopenMatter` | required:reopenMatter | admin, attorney | matters:write |
-| matters, merge | `POST` | `/api/v1/matters/{matter_id}/merge` | `mergeMatter` | required:mergeMatter | admin, attorney | matters:write |
+| matter-reopen | `POST` | `/api/v1/matters/{matter_id}/reopen` | `reopenMatter` | required:reopenMatter | admin, attorney, staff | matters:write |
+| matters, merge | `POST` | `/api/v1/matters/{matter_id}/merge` | `mergeMatter` | required:mergeMatter | admin, attorney, staff | matters:write |
 | missing-case-number | `GET` | `/api/v1/worklists/matters-missing-case-number` | `listMattersMissingCaseNumber` | required:listMattersMissingCaseNumber | admin, attorney, staff | matters:read |
 | activity | `GET` | `/api/v1/matters/{matter_id}/timeline` | `listMatterTimeline` | required:listMatterTimeline | admin, attorney, staff | events:read |
 | matter-parties | `GET` | `/api/v1/matter-parties` | `listMatterParty` | required:listMatterParty | admin, attorney, staff | matters:read |
@@ -144,7 +144,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | conflicts | `POST` | `/api/v1/matters/{matter_id}/conflict-checks` | `runConflictCheck` | required:runConflictCheck | admin, attorney, staff | conflicts:read |
 | conflicts | `GET` | `/api/v1/conflict-checks` | `listConflictChecks` | required:listConflictChecks | admin, attorney, staff | conflicts:read |
 | conflicts | `GET` | `/api/v1/conflict-checks/{conflict_check_id}` | `getConflictCheck` | required:getConflictCheck | admin, attorney, staff | conflicts:read |
-| conflicts | `POST` | `/api/v1/conflict-checks/{conflict_check_id}/decisions` | `decideConflictHit` | required:decideConflictHit | attorney | conflicts:decide |
+| conflicts | `POST` | `/api/v1/conflict-checks/{conflict_check_id}/decisions` | `decideConflictHit` | required:decideConflictHit | admin, attorney, staff | conflicts:decide |
 | practice-areas | `GET` | `/api/v1/practice-areas` | `listPracticeArea` | required:listPracticeArea | admin, attorney, staff | settings:read |
 | practice-areas | `POST` | `/api/v1/practice-areas` | `createPracticeArea` | required:createPracticeArea | admin | settings:write |
 | practice-areas | `GET` | `/api/v1/practice-areas/{practice_area_id}` | `getPracticeArea` | required:getPracticeArea | admin, attorney, staff | settings:read |
@@ -215,12 +215,12 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | invoices, billing-worklist | `POST` | `/api/v1/invoice-drafts` | `createInvoiceDrafts` | required:createInvoiceDrafts | admin, attorney, staff | invoices:write |
 | invoices, bulk | `POST` | `/api/v1/invoices:bulk` | `bulkInvoice` | required:bulkInvoice | admin, attorney, staff | invoices:write |
 | invoices | `PUT` | `/api/v1/invoices/{invoice_id}/draft` | `updateInvoiceDraft` | required:updateInvoiceDraft | admin, attorney, staff | invoices:write |
-| invoices | `POST` | `/api/v1/invoices/{invoice_id}/approve` | `approveInvoice` | required:approveInvoice | admin, attorney | invoices:approve |
-| invoices | `POST` | `/api/v1/invoices/{invoice_id}/send` | `sendInvoice` | required:sendInvoice | admin, attorney | invoices:send |
+| invoices | `POST` | `/api/v1/invoices/{invoice_id}/approve` | `approveInvoice` | required:approveInvoice | admin, attorney, staff | invoices:approve |
+| invoices | `POST` | `/api/v1/invoices/{invoice_id}/send` | `sendInvoice` | required:sendInvoice | admin, attorney, staff | invoices:send |
 | invoices | `GET` | `/api/v1/invoices/{invoice_id}/pdf` | `getInvoicePdf` | required:getInvoicePdf | admin, attorney, staff, accountant, client | invoices:read |
-| invoices | `POST` | `/api/v1/invoices/{invoice_id}/void` | `voidInvoice` | required:voidInvoice | admin, attorney | invoices:write |
-| collections, trust-ledger | `POST` | `/api/v1/invoices/{invoice_id}/apply-trust` | `applyTrustToInvoice` | required:applyTrustToInvoice | admin, attorney | trust:withdraw |
-| invoices, collections | `POST` | `/api/v1/invoices/{invoice_id}/write-off` | `writeOffInvoice` | required:writeOffInvoice | admin, attorney | invoices:write |
+| invoices | `POST` | `/api/v1/invoices/{invoice_id}/void` | `voidInvoice` | required:voidInvoice | admin, attorney, staff | invoices:write |
+| collections, trust-ledger | `POST` | `/api/v1/invoices/{invoice_id}/apply-trust` | `applyTrustToInvoice` | required:applyTrustToInvoice | admin, attorney, staff | trust:withdraw |
+| invoices, collections | `POST` | `/api/v1/invoices/{invoice_id}/write-off` | `writeOffInvoice` | required:writeOffInvoice | admin, attorney, staff | invoices:write |
 | collections, trust-replenishment | `POST` | `/api/v1/invoices/{invoice_id}/replenishment-requests` | `requestInvoiceReplenishment` | required:requestInvoiceReplenishment | admin, attorney, staff | trust:write |
 | payments, collections | `GET` | `/api/v1/payments` | `listPayment` | required:listPayment | admin, attorney, staff, accountant | payments:read |
 | payments, collections | `POST` | `/api/v1/payments` | `createPayment` | required:createPayment | admin, attorney, staff | payments:write |
@@ -228,12 +228,12 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments, collections, bulk | `POST` | `/api/v1/payments:bulk` | `bulkPayment` | required:bulkPayment | admin, attorney, staff | payments:write |
 | payments | `POST` | `/api/v1/payments/processor-initializations` | `initiateProcessorPayment` | required:initiateProcessorPayment | admin, attorney, staff, client | payments:write |
 | payments | `POST` | `/api/v1/payments/{payment_id}/status` | `updatePaymentStatus` | required:updatePaymentStatus | admin, attorney, staff | payments:write |
-| payments | `POST` | `/api/v1/payments/{payment_id}/reverse` | `reversePayment` | required:reversePayment | admin, attorney | payments:write |
+| payments | `POST` | `/api/v1/payments/{payment_id}/reverse` | `reversePayment` | required:reversePayment | admin, attorney, staff | payments:write |
 | payments | `GET` | `/api/v1/payments/{payment_id}/refunds` | `listPaymentRefunds` | required:listPaymentRefunds | admin, attorney, staff, accountant | payments:read |
-| payments | `POST` | `/api/v1/payments/{payment_id}/refunds` | `createPaymentRefund` | required:createPaymentRefund | admin, attorney | payments:write |
-| payments | `POST` | `/api/v1/payments/{payment_id}/refunds/{refund_id}/status` | `updatePaymentRefundStatus` | required:updatePaymentRefundStatus | admin, attorney | payments:write |
+| payments | `POST` | `/api/v1/payments/{payment_id}/refunds` | `createPaymentRefund` | required:createPaymentRefund | admin, attorney, staff | payments:write |
+| payments | `POST` | `/api/v1/payments/{payment_id}/refunds/{refund_id}/status` | `updatePaymentRefundStatus` | required:updatePaymentRefundStatus | admin, attorney, staff | payments:write |
 | billing-worklist | `GET` | `/api/v1/billing/worklist` | `getBillingWorklist` | required:getBillingWorklist | admin, attorney, staff, accountant | invoices:read |
-| billing-worklist, trust-ledger | `POST` | `/api/v1/billing/flat-fees/{matter_id}/apply` | `applyFlatFee` | required:applyFlatFee | admin, attorney | trust:withdraw |
+| billing-worklist, trust-ledger | `POST` | `/api/v1/billing/flat-fees/{matter_id}/apply` | `applyFlatFee` | required:applyFlatFee | admin, attorney, staff | trust:withdraw |
 | reports, trust-reports | `GET` | `/api/v1/reports/unbilled-time` | `reportUnbilledTime` | required:reportUnbilledTime | admin, attorney, staff, accountant | reports:read |
 | reports, trust-reports | `GET` | `/api/v1/reports/time-by-user` | `reportTimeByUser` | required:reportTimeByUser | admin, attorney, staff, accountant | reports:read |
 | reports, trust-reports | `GET` | `/api/v1/reports/ar-aging` | `reportArAging` | required:reportArAging | admin, attorney, staff, accountant | reports:read |
@@ -252,11 +252,11 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | trust-ledger, trust-below-zero | `POST` | `/api/v1/trust-ledger` | `postTrustEntry` | required:postTrustEntry | admin, attorney, staff | trust:write, trust:withdraw |
 | trust-ledger, trust-below-zero | `GET` | `/api/v1/trust-ledger/{trust_entry_id}` | `getTrustEntry` | required:getTrustEntry | admin, attorney, staff, accountant | trust:read |
 | trust-ledger, trust-below-zero, bulk | `POST` | `/api/v1/trust-ledger:bulk` | `bulkTrustEntry` | required:bulkTrustEntry | admin, attorney, staff | trust:write, trust:withdraw |
-| trust-ledger | `POST` | `/api/v1/trust-ledger/{trust_entry_id}/reversals` | `reverseTrustEntry` | required:reverseTrustEntry | admin, attorney | trust:withdraw |
+| trust-ledger | `POST` | `/api/v1/trust-ledger/{trust_entry_id}/reversals` | `reverseTrustEntry` | required:reverseTrustEntry | admin, attorney, staff | trust:withdraw |
 | trust-ledger | `GET` | `/api/v1/trust/balances` | `getTrustBalances` | required:getTrustBalances | admin, attorney, staff, accountant | trust:read |
 | trust-flags | `GET` | `/api/v1/trust-flags` | `listTrustFlag` | required:listTrustFlag | admin, attorney, staff, accountant | trust:read |
 | trust-flags | `GET` | `/api/v1/trust-flags/{trust_flag_id}` | `getTrustFlag` | required:getTrustFlag | admin, attorney, staff, accountant | trust:read |
-| trust-flags | `POST` | `/api/v1/trust-flags/{trust_flag_id}/resolve` | `resolveTrustFlag` | required:resolveTrustFlag | admin, attorney | trust:write |
+| trust-flags | `POST` | `/api/v1/trust-flags/{trust_flag_id}/resolve` | `resolveTrustFlag` | required:resolveTrustFlag | admin, attorney, staff | trust:write |
 | trust-replenishment | `GET` | `/api/v1/trust-replenishment-requests` | `listTrustReplenishment` | required:listTrustReplenishment | admin, attorney, staff, accountant, client | trust:read |
 | trust-replenishment | `POST` | `/api/v1/trust-replenishment-requests` | `createTrustReplenishment` | required:createTrustReplenishment | admin, attorney, staff | trust:write |
 | trust-replenishment | `GET` | `/api/v1/trust-replenishment-requests/{replenishment_id}` | `getTrustReplenishment` | required:getTrustReplenishment | admin, attorney, staff, accountant, client | trust:read |
@@ -361,7 +361,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | court-profiles | `POST` | `/api/v1/court-profiles` | `createCourtProfile` | required:createCourtProfile | admin, attorney, staff | files:write |
 | court-profiles | `GET` | `/api/v1/court-profiles/{court_profile_id}` | `getCourtProfile` | required:getCourtProfile | admin, attorney, staff | files:read |
 | court-profiles | `PATCH` | `/api/v1/court-profiles/{court_profile_id}` | `updateCourtProfile` | required:updateCourtProfile | admin, attorney, staff | files:write |
-| court-profiles | `POST` | `/api/v1/court-profiles/{court_profile_id}/verify` | `verifyCourtProfile` | required:verifyCourtProfile | admin, attorney | files:write |
+| court-profiles | `POST` | `/api/v1/court-profiles/{court_profile_id}/verify` | `verifyCourtProfile` | required:verifyCourtProfile | admin, attorney, staff | files:write |
 | storage-backends | `GET` | `/api/v1/storage-backends` | `listStorageBackend` | required:listStorageBackend | admin | files:write |
 | storage-backends | `POST` | `/api/v1/storage-backends` | `createStorageBackend` | required:createStorageBackend | admin | files:write |
 | storage-backends | `GET` | `/api/v1/storage-backends/{storage_backend_id}` | `getStorageBackend` | required:getStorageBackend | admin | files:write |
@@ -373,15 +373,15 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | storage-moves | `POST` | `/api/v1/storage-moves/{storage_move_id}/confirm` | `confirmStorageMove` | required:confirmStorageMove | admin | files:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/jobs` | `listDocTenderJobs` | required:listDocTenderJobs | admin, attorney, staff | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/jobs/{job_id}` | `getDocTenderJob` | required:getDocTenderJob | admin, attorney, staff | doc_tender:read |
-| doc-tender | `POST` | `/api/v1/doc-tender/jobs/{job_id}/retry` | `retryDocTenderJob` | required:retryDocTenderJob | admin, attorney | doc_tender:write |
-| doc-tender | `GET` | `/api/v1/doc-tender/exceptions` | `listDocTenderException` | required:listDocTenderException | admin, attorney | doc_tender:read |
-| doc-tender | `GET` | `/api/v1/doc-tender/exceptions/{exception_id}` | `getDocTenderException` | required:getDocTenderException | admin, attorney | doc_tender:read |
-| doc-tender | `POST` | `/api/v1/doc-tender/exceptions/{exception_id}/resolve` | `resolveDocTenderException` | required:resolveDocTenderException | admin, attorney | doc_tender:write |
+| doc-tender | `POST` | `/api/v1/doc-tender/jobs/{job_id}/retry` | `retryDocTenderJob` | required:retryDocTenderJob | admin, attorney, staff | doc_tender:write |
+| doc-tender | `GET` | `/api/v1/doc-tender/exceptions` | `listDocTenderException` | required:listDocTenderException | admin, attorney, staff | doc_tender:read |
+| doc-tender | `GET` | `/api/v1/doc-tender/exceptions/{exception_id}` | `getDocTenderException` | required:getDocTenderException | admin, attorney, staff | doc_tender:read |
+| doc-tender | `POST` | `/api/v1/doc-tender/exceptions/{exception_id}/resolve` | `resolveDocTenderException` | required:resolveDocTenderException | admin, attorney, staff | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/files/{file_id}/doc-tender-result` | `getDocTenderResult` | required:getDocTenderResult | admin, attorney, staff | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/files/{file_id}/doc-tender-status` | `getDocTenderStatus` | required:getDocTenderStatus | admin, attorney, staff | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/summaries` | `getDocTenderSummaries` | required:getDocTenderSummaries | admin, attorney, staff | doc_tender:read |
-| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-reprocess` | `reprocessDocTenderFile` | required:reprocessDocTenderFile | admin, attorney | doc_tender:write |
-| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-rerun` | `rerunDocTenderFile` | required:rerunDocTenderFile | admin, attorney | doc_tender:write |
+| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-reprocess` | `reprocessDocTenderFile` | required:reprocessDocTenderFile | admin, attorney, staff | doc_tender:write |
+| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-rerun` | `rerunDocTenderFile` | required:rerunDocTenderFile | admin, attorney, staff | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/model-choices` | `getDocTenderModelChoices` | required:getDocTenderModelChoices | admin | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/categories` | `listDocCategory` | required:listDocCategory | admin, attorney, staff | doc_tender:read |
 | doc-tender | `POST` | `/api/v1/doc-tender/categories` | `createDocCategory` | required:createDocCategory | admin | doc_tender:write |

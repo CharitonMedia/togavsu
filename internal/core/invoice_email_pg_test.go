@@ -44,10 +44,11 @@ func TestInvoiceEmailWithoutMailConfiguration(t *testing.T) {
 	if len(f.smtp.to("mail-client@example.test")) != 0 {
 		t.Error("unconfigured mail sent a message")
 	}
-	// Setting up mail restores both delivery paths. Staff still cannot approve/send.
+	// Setting up mail restores both delivery paths. An accountant cannot send; staff
+	// send as attorneys do.
 	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_host", map[string]any{"value": "127.0.0.1"})
-	f.staff.must(http.StatusForbidden, "POST", apiPath+"/send", map[string]any{"deliver": "email"})
-	f.atty.must(http.StatusOK, "POST", apiPath+"/send", map[string]any{"deliver": "email"})
+	f.acct.must(http.StatusForbidden, "POST", apiPath+"/send", map[string]any{"deliver": "email"})
+	f.staff.must(http.StatusOK, "POST", apiPath+"/send", map[string]any{"deliver": "email"})
 	r = f.atty.raw("POST", pagePath+"/send", []byte(form.Encode()), "Content-Type", "application/x-www-form-urlencoded")
 	if r.code != http.StatusSeeOther {
 		t.Fatalf("configured form send: %d %s", r.code, r.body)

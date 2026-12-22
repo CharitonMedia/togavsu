@@ -53,16 +53,16 @@ A bulk write checks every record it names first. One inaccessible matter fails t
 
 ### Attorney-only data
 
-An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays on the record, and the caller's access decides what it shows:
+An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays on the record, and the caller's access decides what it shows. Attorneys, staff and admins read it in the clear, signed in or through an agent or module acting for them. Clients, accountants and a module reading as itself get it redacted:
 
-| Caller | Field value |
-|---|---|
-| Can read the field | `{ "redacted": false, "value": "..." }` |
-| Can't | `{ "redacted": true }` |
+| Field | Can read it | Can't |
+|---|---|---|
+| Contact `identifier` (SSN or EIN) | the number as a string: full on `getContact`, masked to its last four digits in lists and write responses | `null` |
+| Conflict `reason` | the text, or `null` when none was given | the string `[redacted]` |
 
 Search doesn't match a field the caller would see redacted. Attorney-only audit values and summaries are redacted the same way. History rows and file summaries show withheld text as `{ "redacted": true }`, the OpenAPI `RedactedText` object.
 
-An attorney-only file is different: the whole record is hidden. Staff and clients get `not_found` on read, metadata, history, version list, download, archive, and link. Search, activity, widgets, history, and exports leave out its id, title, link, count, and cursor.
+An attorney-only file is different: the whole record is hidden from anyone who can't read it. Attorneys, staff and admins read it. Clients, accountants and a module reading as itself get `not_found` on read, metadata, history, version list, download, archive, and link. Search, activity, widgets, history, and exports leave out its id, title, link, count, and cursor.
 
 The stored file row decides `attorney_only`, `shared_with_client`, and the file's matter. A flag in the request can't change or skip it.
 
@@ -190,10 +190,10 @@ Contact, matter, time entry, and expense creates take `custom_fields` on the rec
 
 - A draft needs the same role and `invoices:write` as drafting.
 - Sent and viewed need `sendInvoice`.
-- Void and write-off need the attorney invoice write.
+- Void and write-off need `invoices:write`, the same as `voidInvoice` and `writeOffInvoice`.
 - An amount paid needs `payments:write`, and paid also needs `sendInvoice`.
 
-Staff can't import a sent, paid, or void invoice or a write-off; one such item rejects the request. Line sum, adjustment, interest, total, payments, write-off, and balance must add up or the request is rejected. A replay with the same key and body returns the original invoices and emits nothing. A committed request emits one `invoice.created` per item, over HTTP and MCP. Opening-balance imports are in [the module API](modules.md#opening-invoice-import).
+Accountants and clients can't import invoices, and a token without the scope an item needs can't import that item; one such item rejects the request. Line sum, adjustment, interest, total, payments, write-off, and balance must add up or the request is rejected. A replay with the same key and body returns the original invoices and emits nothing. A committed request emits one `invoice.created` per item, over HTTP and MCP. Opening-balance imports are in [the module API](modules.md#opening-invoice-import).
 
 ## Records that never change
 

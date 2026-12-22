@@ -69,7 +69,7 @@ func TestPRDDefaults(t *testing.T) {
 		"trust.evergreen_minimum_cents":                        "",
 		"trust.reconciliation_reminder_day":                    "5",
 		"trust.recon_match_days":                               "5",
-		"trust.recon_signoff_roles":                            "attorney,admin",
+		"trust.recon_signoff_roles":                            "attorney,staff,admin",
 		"trust.recon_allow_unbalanced_signoff":                 "true",
 		"calendar.deadline_reminder_days":                      "7,1",
 		"calendar.event_reminder_days":                         "1",

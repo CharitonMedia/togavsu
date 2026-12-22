@@ -359,7 +359,7 @@ SCHEMAS = _register(
         "RedactedText": _obj(
             {"redacted": {"const": True}},
             ["redacted"],
-            "Attorney-only text withheld from this caller. File summaries, history rows, and audit values use this same object.",
+            "Attorney-only text withheld from a client, an accountant or a module reading as itself. File summaries, history rows, and audit values use this same object.",
         ),
         "Uuid": _uuid(),
         "Role": _ROLE,
@@ -410,7 +410,7 @@ SCHEMAS = _register(
                 "also_known_as": _arr({"type": "string"}),
                 "date_of_birth": _null(_date()),
                 "date_of_death": _null(_date()),
-                "identifier": _redacted({"type": "string"}, "SSN or EIN. Redacted without attorney-only access, including for an accountant."),
+                "identifier": _null({"type": "string", "description": "SSN or EIN. For attorneys, staff and admins, getContact returns the full number and writes a view to the contact's history; lists and write responses show it masked to its last four digits. Null when none is on file, and for clients, accountants and a module reading as itself."}),
                 "identifier_kind": _null(_enum(["ssn", "ein"])),
                 "entity_type": {"type": "string"},
                 "formation_state": {"type": "string"},
@@ -437,7 +437,7 @@ SCHEMAS = _register(
                 "also_known_as": _arr({"type": "string"}),
                 "date_of_birth": _null(_date()),
                 "date_of_death": _null(_date()),
-                "identifier": {"type": "string", "description": "SSN or EIN. Stored encrypted. A caller without attorney-only access never gets it in the clear."},
+                "identifier": {"type": "string", "description": "SSN or EIN. Stored encrypted. Attorneys, staff and admins read it in the clear; clients, accountants and a module reading as itself never do."},
                 "identifier_kind": _null(_enum(["ssn", "ein"])),
                 "entity_type": {"type": "string"},
                 "formation_state": {"type": "string"},
@@ -1549,7 +1549,7 @@ SCHEMAS = _register(
                 _trust_flag_schema("account", ["trust_account_id"]),
             ],
         },
-        "TrustFlagResolve": _obj({"note": {"type": "string", "minLength": 1}}, ["note"], "An attorney or admin resolves the flag with a note."),
+        "TrustFlagResolve": _obj({"note": {"type": "string", "minLength": 1}}, ["note"], "An attorney, staff member, or admin resolves the flag with a note."),
         # Invoice autopay (batch 3 PRD 5.7 and 5.9). No field holds a card number, bank account number, token or LawPay key.
         "AutopayCharge": _obj(
             {
@@ -4312,7 +4312,7 @@ SCHEMAS = _register(
         "ManifestColumn": _obj(
             {
                 "name": {"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"},
-                "attorney_only": {"type": "boolean", "description": "Redacted for roles other than attorney."},
+                "attorney_only": {"type": "boolean", "description": "Shown to attorneys, staff and admins. Redacted for clients, accountants and a module reading as itself."},
             },
             ["name"],
         ),
@@ -4551,7 +4551,7 @@ SCHEMAS = _register(
                 "date_of_birth": _null(_date()),
                 "relationship": _enum(["prior_client", "opposing_party", "other"]),
                 "scope": _enum(["client", "matter"]),
-                "reason": _redacted({"type": "string"}, "Attorney-only reason."),
+                "reason": _null({"type": "string", "description": "Attorney-only reason. Shown to attorneys, staff and admins. Null when none was given. Clients, accountants and a module reading as itself get the text [redacted]."}),
                 "matter_id": _null(_uuid()),
                 "from_date": _null(_date()),
                 "to_date": _null(_date()),
@@ -4584,7 +4584,7 @@ SCHEMAS = _register(
                 "score": {"type": "integer", "minimum": 0, "maximum": 100},
                 "name": {"type": "string"},
                 "decision": _null(_enum(["clear", "escalate", "no_go"])),
-                "reason": _redacted({"type": "string"}, "Attorney-only decision reason."),
+                "reason": _null({"type": "string", "description": "Attorney-only decision reason. Shown to attorneys, staff and admins. Null when none was given. Clients, accountants and a module reading as itself get the text [redacted]."}),
             },
             ["id", "matched_record_type", "matched_id", "score", "name"],
         ),
@@ -4597,7 +4597,7 @@ SCHEMAS = _register(
         "ConflictDecision": _obj(
             {"hit_id": _uuid(), "decision": _enum(["clear", "escalate", "no_go"]), "reason": {"type": "string"}},
             ["hit_id", "decision"],
-            "An attorney records one decision. Only an attorney can record No-Go; every other role sees conflict reasons redacted. No-Go won't start without a client email and configured system mail. Before it calls LawPay, the core commits a refund-started mark. No-Go then tries to refund the latest completed LawPay operating card payment for the consultation, reverses that payment right away with the reason and refund id, and emails the client. One core transaction then clears the four intake fields, locks the client's portal user (or records that none was locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and checks the conflict audit seal. If the email or that transaction fails, the core changes roll back; the refund, its reversal, and any email already sent stand. A repeated decision reuses the refund id, amount, and timestamp of the first one. If writing the reversal fails, the core logs and shows the No-Go refund id and sends the missed-charge email. A refund-started mark with no reversal records the refund outcome as unknown: check the LawPay console. The core issues no second refund and never retries or queues one.",
+            "An attorney, staff member, or admin records one decision, No-Go included. Attorneys, staff and admins read conflict reasons; any other caller gets them redacted. No-Go won't start without a client email and configured system mail. Before it calls LawPay, the core commits a refund-started mark. No-Go then tries to refund the latest completed LawPay operating card payment for the consultation, reverses that payment right away with the reason and refund id, and emails the client. One core transaction then clears the four intake fields, locks the client's portal user (or records that none was locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and checks the conflict audit seal. If the email or that transaction fails, the core changes roll back; the refund, its reversal, and any email already sent stand. A repeated decision reuses the refund id, amount, and timestamp of the first one. If writing the reversal fails, the core logs and shows the No-Go refund id and sends the missed-charge email. A refund-started mark with no reversal records the refund outcome as unknown: check the LawPay console. The core issues no second refund and never retries or queues one.",
         ),
         "PracticeArea": _meta(
             {

@@ -100,6 +100,14 @@ func TestCORE37PreviewCommitResultsAndRollback(t *testing.T) {
 		if prev[i].Row != i+1 || prev[i].Index != i {
 			t.Fatalf("row number %+v", prev[i])
 		}
+		// Row 4 is a sent invoice; staff import sent invoices as attorneys do, so it
+		// previews clean.
+		if i == 3 {
+			if !prev[i].PreviewOK || prev[i].PreviewError != "" {
+				t.Fatalf("row 4, a sent invoice staff may import: %+v", prev[i])
+			}
+			continue
+		}
 		if i >= 2 && (prev[i].PreviewOK || !strings.Contains(prev[i].PreviewError, fmt.Sprintf("row %d:", i+1)) || !strings.Contains(strings.ToLower(prev[i].PreviewError), want)) {
 			t.Fatalf("row %d want %q: %+v", i+1, want, prev[i])
 		}

@@ -209,11 +209,12 @@ func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal,
 	return s.DecideConflict(ctx, p, hitID, decision, reason)
 }
 
-// DecideConflict records an attorney decision. The reason is attorney-only.
+// DecideConflict records a conflict decision by an attorney, staff member or admin.
+// Clients and accountants never see the reason.
 func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (Hit, error) {
 	if decision == DecisionNoGo {
-		if !p.HasRole(domain.RoleAttorney) {
-			return Hit{}, domain.Forbidden("only an attorney may record No-Go")
+		if !domain.FirmPerson(p) {
+			return Hit{}, domain.Forbidden("your role can't record a No-Go")
 		}
 		run, _, ok := s.db.FindHit(hitID)
 		if !ok {
@@ -348,7 +349,7 @@ func (s *Service) visibleHit(ctx context.Context, p domain.Principal, hit Hit) b
 
 func (s *Service) redactHit(ctx context.Context, p domain.Principal, hit Hit) Hit {
 	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead})
-	if err != nil || d.Redact || !d.Allow || !p.HasRole(domain.RoleAttorney) {
+	if err != nil || d.Redact || !d.Allow || !domain.FirmPerson(p) {
 		if hit.Reason != "" {
 			hit.Reason = Redacted
 		}
@@ -358,7 +359,7 @@ func (s *Service) redactHit(ctx context.Context, p domain.Principal, hit Hit) Hi
 
 func (s *Service) redactConflict(ctx context.Context, p domain.Principal, row domain.ConflictRecord) domain.ConflictRecord {
 	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead, MatterID: row.MatterID})
-	if err != nil || d.Redact || !d.Allow || !p.HasRole(domain.RoleAttorney) {
+	if err != nil || d.Redact || !d.Allow || !domain.FirmPerson(p) {
 		if row.Reason != "" {
 			row.Reason = Redacted
 		}
