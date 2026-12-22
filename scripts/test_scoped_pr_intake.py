@@ -1250,6 +1250,49 @@ class ScopedIntakeTests(unittest.TestCase):
             write()
             self.assertIsNone(g.scoped_record("runtime","cheaper-free",agent["model"]))
 
+    def test_first_t3_direction_supersedes_dot_direction_before_tick(self):
+        with tempfile.TemporaryDirectory() as d:
+            state=Path(d)
+            spec=intake.spec_for(self.locks,364,"pasu/07-bot-runtime",363)
+            pr=self.prs[364]
+            head=pr["head"]["sha"]
+            entry={"id":"run-prior","base":head,"published":{"head":head},"github_run_id":123}
+            agent={"expected_head":head,"runs":[entry],"pr":364,"worker":"openrouter",
+                   "contract_digest":spec["contract_digest"],
+                   "owner_transfer":{"to":"t3","contract":spec["contract_digest"]}}
+            remote=Mock()
+            remote.load.return_value={"id":agent}
+            remote.bound.return_value=pr
+            remote.changed_files.return_value=[]
+            remote.gh.return_value={"object":{"sha":"a"*40}}
+            finding={"kind":"scope","file":"public.go:4","detail":"Remove extra logic"}
+            problem=intake.finding_fingerprint(finding)
+            dot={"agent":"pasu","mode":"repair","head":head,"run":entry["id"],"job":123,
+                 "published":head,"contract":spec["contract_digest"],"problems":[problem]}
+            repairs={problem:{"attempts":1}}
+            record={"agent_id":"id","pr":364,"agent_disposition":dot,"repair_problems":repairs}
+            path=state/"controller.json"
+            path.write_text(json.dumps({"tasks":{"pr-364":record}}))
+            (state/"requests.json").write_text(json.dumps({"364":spec["contract_digest"]}))
+            report={"verdict":"fail","findings":[finding]}
+            with patch.object(intake,"contracts",return_value=self.locks), patch.object(
+                    intake,"terminal_admitted",return_value=True), patch.object(
+                    intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)):
+                with self.assertRaises(ValueError):
+                    intake.request_disposition(state,"pasu",364,"repair",head,remote)
+                first=intake.request_disposition(state,"pasu",364,"repair",head,remote,actor="t3")
+                self.assertFalse(first.get("duplicate",False))
+                exact=path.read_bytes()
+                saved=json.loads(exact)["tasks"]["pr-364"]
+                self.assertEqual(saved["superseded_agent_dispositions"],[dot])
+                self.assertEqual(saved["agent_disposition"]["agent"],"t3")
+                self.assertEqual(saved["repair_problems"],repairs)
+                self.assertEqual(agent["runs"],[entry])
+                again=intake.request_disposition(state,"pasu",364,"repair",head,remote,actor="t3")
+                self.assertTrue(again["duplicate"])
+                self.assertEqual(path.read_bytes(),exact)
+                remote.store.assert_not_called()
+
     def test_runtime_dispatch_refuses_duplicate_agent(self):
         agent={"pr":364,"worker":"cheaper-free"}
         with self.assertRaisesRegex(intake.DispatchRefused,"Duplicate scoped assignment"):

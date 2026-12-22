@@ -862,11 +862,13 @@ def request_disposition(state,scope,number,mode,head,remote,*,actor=None):
     if old:
         stale_regression = (any(f.get("kind")=="regression" for f in report["findings"])
                             and old.get("checkpoint")!=checkpoint_identity(check))
-        if valid_disposition(record,entry,head) and old.get("mode")==mode and not stale_regression:
+        pre_transfer = number == T3_PASU_PR and actor == "t3" and old.get("agent") == "pasu"
+        if (old.get("agent")==actor and valid_disposition(record,entry,head)
+                and old.get("mode")==mode and not stale_regression):
             return {"queued":number,"mode":mode,"head":head,"duplicate":True,"status":"already queued"}
-        if (old.get("head")!=head or stale_regression) and valid_disposition(record,entry,old.get("head")):
-            # A new head or superseded regression checkpoint requires fresh
-            # explicit authority. Retain the old direction in history.
+        if (old.get("head")!=head or stale_regression or pre_transfer) and valid_disposition(record,entry,old.get("head")):
+            # A changed head, checkpoint, or owner requires fresh authority.
+            # Retain the old direction in history.
             record.setdefault("superseded_agent_dispositions",[]).append(record.pop("agent_disposition"))
         else:
             raise ValueError("Existing unresolved agent disposition")
