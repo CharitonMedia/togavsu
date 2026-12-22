@@ -215,7 +215,14 @@ func (a *App) pasuChatValidateAttachments(ctx context.Context, p domain.Principa
 		if f.TrashedAt != nil {
 			return domain.NotFound("version")
 		}
-		if conv.MatterID != "" && (f.MatterID == nil || string(*f.MatterID) != conv.MatterID) {
+		// The match is bidirectional: a matter-bound file must never enter a
+		// personal conversation, and a personal file must never enter a
+		// matter-bound one. Only an exact matter relationship is accepted.
+		fileMatter := ""
+		if f.MatterID != nil {
+			fileMatter = string(*f.MatterID)
+		}
+		if fileMatter != conv.MatterID {
 			return domain.NotFound("version")
 		}
 		v, err := a.Files.Version(ctx, p, ref.FileID, ref.VersionID)
