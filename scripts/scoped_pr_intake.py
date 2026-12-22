@@ -1,0 +1,263 @@
+"""Isolated intake for the seven already-approved existing PRs. No general dispatch API."""
+import argparse
+import base64
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import uuid
+
+from build_controller import (ActionsRemote, Controller, LaneRejected, DispatchRefused,
+                              atomic, now, select_remote, protection_enforces_checkpoints)
+
+REPO = "CharitonMedia/togavsu"
+ASSIGNMENTS = {
+    "t3": [(318, "claude/release-add-pdf-module"), (313, "claude/staff-full-access")],
+    "pasu": [(362, "pasu/05-inference"), (363, "pasu/06-chat"),
+             (364, "pasu/07-bot-runtime"), (365, "pasu/08-assistant-ui"),
+             (366, "pasu/09-acceptance")],
+}
+BASE = {"t3": "main", "pasu": "build/pasu"}
+ROOT = Path.home() / "togavsu-control"
+PLAN = Path.home() / ".local/share/togavsu-controller/controller-plan.json"
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                     ensure_ascii=False).encode()).hexdigest()
+
+
+def contracts(remote):
+    obj = remote.gh("contents/docs/build/acceptance-locks.json?ref=main")
+    registry = json.loads(base64.b64decode(obj["content"]))
+    if registry.get("version") != 1:
+        raise ValueError("Unknown trusted registry")
+    return registry["contracts"]
+
+
+def spec_for(locks, number, branch, previous=None):
+    lock = locks["pr:" + str(number)]
+    if (lock.get("repo") != REPO or lock.get("approved_by") != "Patrick Nolan"
+            or not lock.get("approval_ref") or not lock.get("scope") or not lock.get("criteria")):
+        raise ValueError("Missing owner contract")
+    return {"id": "pr-" + str(number), "existing_pr": number, "branch": branch,
+            "depends_on": [] if previous is None else ["pr-" + str(previous)],
+            "contract_digest": digest(lock), "scope": lock["scope"], "criteria": lock["criteria"]}
+
+
+def exact_pr(pr, spec, base, open_only=True):
+    return (pr.get("number") == spec["existing_pr"] and
+            pr.get("head", {}).get("ref") == spec["branch"] and
+            pr.get("base", {}).get("ref") == base and
+            (pr.get("head", {}).get("repo") or {}).get("full_name") == REPO and
+            (pr.get("base", {}).get("repo") or {}).get("full_name") == REPO and
+            bool(re.fullmatch(r"[0-9a-f]{40}", pr.get("head", {}).get("sha", ""))) and
+            (not open_only or (pr.get("state") == "open" and not pr.get("merged"))))
+
+
+class ScopedRemote(ActionsRemote):
+    def bound(self, agent):
+        spec = self.specs[agent["task"]]
+        if ((self.work_dir / "STOP").exists() or self.released.get(str(spec["existing_pr"])) != spec["contract_digest"]
+                or agent.get("contract_digest") != spec["contract_digest"] or agent.get("pr") != spec["existing_pr"] or agent.get("branch") != spec["branch"]):
+            raise LaneRejected("Scoped lane not admitted")
+        if digest(contracts(self)["pr:" + str(agent["pr"])]) != spec["contract_digest"]:
+            raise LaneRejected("Trusted acceptance contract changed")
+        pr = self.gh("pulls/" + str(agent["pr"]))
+        if not exact_pr(pr, spec, self.base):
+            raise LaneRejected("Existing PR identity changed")
+        return pr
+
+    def dispatch_on(self, registry, agent_id, prompt, checked_head=None):
+        agent = registry[agent_id]
+        pr = self.bound(agent)
+        if len(agent["runs"]) >= 4:
+            raise DispatchRefused("Initial run plus three corrections exhausted", halt=True)
+        if agent["runs"] and not any(agent["runs"][-1].get(k) for k in ("published", "rejected", "refused", "lost", "stopped")):
+            raise DispatchRefused("Earlier scoped run is unresolved", halt=True)
+        return super().dispatch_on(registry, agent_id, prompt, pr["head"]["sha"])
+
+    def publish(self, agent_id, agent, entry, github):
+        self.bound(agent)
+        return super().publish(agent_id, agent, entry, github)
+
+
+class ScopedController(Controller):
+    def approved_assignment(self, spec, record):
+        try:
+            number = spec["existing_pr"]
+            expected = spec_for(contracts(self.remote), number, spec["branch"],
+                                int(spec["depends_on"][0][3:]) if spec["depends_on"] else None)
+            return (expected == spec and record.get("pr") == number
+                    and record.get("expected_branch") == spec["branch"]
+                    and self.remote.released.get(str(number)) == spec["contract_digest"])
+        except (KeyError, ValueError, RuntimeError, TypeError):
+            return False
+
+    def admins_accepted(self, protection):
+        # Main intentionally permits administrator access; inherited bypass_gaps checks
+        # all applicable review rules and exact required checks before any merge.
+        return protection_enforces_checkpoints(protection)
+
+    def launch(self, spec, main):
+        task, number = spec["id"], spec["existing_pr"]
+        record = self.tasks.setdefault(task, {"agent_id": "bc-" + str(uuid.uuid4()),
+            "pr": number, "expected_branch": spec["branch"], "repair_count": 0})
+        if not self.approved_assignment(spec, record):
+            return self.halt(task, record, "Scoped acceptance lock missing or changed")
+        pr = self.remote.gh("pulls/" + str(number))
+        if not exact_pr(pr, spec, self.base):
+            return self.halt(task, record, "Existing PR identity changed")
+        if any(l["name"].startswith("togavsu-task:") for l in pr.get("labels", [])):
+            return self.halt(task, record, "Unexpected task label; do not substitute another assignment")
+        protection = self.remote.gh("branches/" + self.base + "/protection")
+        if not protection_enforces_checkpoints(protection):
+            return self.halt(task, record, "Branch protection missing")
+        # Pasu must have the actual approved registry/rules sync first, not merely a
+        # local worktree. Dot owns the control-only sync and any read-only protection.
+        if self.base == "build/pasu":
+            data = self.remote.gh("contents/docs/build/acceptance-locks.json?ref=build%2Fpasu")
+            pasu = json.loads(base64.b64decode(data["content"]))["contracts"]
+            if digest(pasu.get("pr:" + str(number))) != spec["contract_digest"]:
+                record["waiting"] = "Pasu trusted rule sync not merged"
+                self.save()
+                return
+        head = pr["head"]["sha"]
+        compare = self.remote.gh("compare/" + main + "..." + head)
+        if compare.get("behind_by") != 0:
+            key = [head, main]
+            if pr.get("mergeable") is False:
+                return self.halt(task, record, "Integration conflict; bounded lead disposition required")
+            if pr.get("mergeable") is True and record.get("update_requested") != key:
+                record["update_requested"] = key
+                self.save()
+                self.remote.gh("pulls/" + str(number) + "/update-branch", "PUT", {"expected_head_sha": head})
+            record["waiting"] = "Await current target integration and exact-head checks"
+            self.save()
+            return
+        registry = self.remote.load()
+        agent = registry.get(record["agent_id"])
+        if agent is None:
+            worker = self.remote.pick(registry)
+            record["starting_sha"] = head
+            registry[record["agent_id"]] = {"task": task, "branch": spec["branch"],
+                "pr": number, "pr_url": pr["html_url"], "starting_sha": head,
+                "assignment": "", "contract_digest": spec["contract_digest"], "worker": worker, "model": self.remote.worker_model(worker),
+                "created_at": now(), "runs": []}
+            self.remote.store(registry)
+            self.save()
+        super().launch(spec, main)
+
+    def process(self, spec, record, snapshot, main):
+        if not self.approved_assignment(spec, record):
+            return self.halt(spec["id"], record, "Trusted contract changed")
+        if snapshot["status"] == "FINISHED" and not record.get("halted") and not record.get("completed"):
+            pr = self.remote.gh("pulls/" + str(spec["existing_pr"]))
+            if not exact_pr(pr, spec, self.base, open_only=not bool(record.get("merge_intent"))):
+                return self.halt(spec["id"], record, "Existing PR identity changed")
+            if pr.get("draft"):
+                # A worker cannot directly mark ready. Require an explicit exact-head
+                # evidence handoff before the independent checkpoint is asked to accept it.
+                body = pr.get("body") or ""
+                if ("READY FOR INDEPENDENT REVIEW" not in body or pr["head"]["sha"] not in body
+                        or not all(i in body for i in spec["criteria"])):
+                    record["waiting"] = "Draft evidence incomplete; integration lead disposition, no extra coding cycle"
+                    self.save()
+                    return False
+                self.remote.graphql("mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{id}}}",
+                                    {"id": pr["node_id"]})
+                record["waiting"] = "Await fresh independent checkpoint"
+                self.save()
+                return False
+        return super().process(spec, record, snapshot, main)
+
+    def followup(self, task, record, snapshot, key, prompt, repair=True, problem=None):
+        # Only a validated checkpoint's locked-criterion/scope failures get an
+        # automatic correction. Infrastructure, interruption and integration
+        # conflicts are disposition events, not an excuse for another build.
+        if not key.startswith(("review:", "rollover:")):
+            self.halt(task, record, "Non-contract blocker; no automatic correction: " + key.split(":")[0])
+            return
+        return super().followup(task, record, snapshot, key, prompt, repair, problem)
+
+    def publish(self):
+        self.write_status()  # No shared legacy status comments.
+    def alert(self):
+        pass
+    def send_rollover_notices(self):
+        pass
+    def stage_reports(self):
+        pass
+
+
+def request_number(state, scope, number, remote):
+    numbers = [n for n, _ in ASSIGNMENTS[scope]]
+    if number not in numbers:
+        raise ValueError("PR not assigned to this lane")
+    locks = contracts(remote)
+    specs = [spec_for(locks, n, b, numbers[i-1] if i else None)
+             for i, (n, b) in enumerate(ASSIGNMENTS[scope])]
+    for spec in specs[:numbers.index(number)]:
+        p = remote.gh("pulls/" + str(spec["existing_pr"]))
+        if not p.get("merged") or not exact_pr(p, spec, BASE[scope], open_only=False):
+            raise ValueError("Predecessor has not merged into assigned branch")
+    spec = specs[numbers.index(number)]
+    if not exact_pr(remote.gh("pulls/" + str(number)), spec, BASE[scope]):
+        raise ValueError("Existing PR identity invalid")
+    path = state / "requests.json"
+    released = json.loads(path.read_text()) if path.exists() else {}
+    key = str(number)
+    if key in released and released[key] != spec["contract_digest"]:
+        raise ValueError("Previously requested contract changed")
+    if key not in released:
+        atomic(path, dict(released, **{key: spec["contract_digest"]}))
+    return {"requested": number, "scope": scope, "dispatch": "queued; controller preflight required"}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("scope", choices=ASSIGNMENTS)
+    parser.add_argument("command", choices=("request", "tick", "status"))
+    parser.add_argument("number", type=int, nargs="?")
+    args = parser.parse_args()
+    state = ROOT / (".build-state-scoped-" + args.scope)
+    state.mkdir(mode=0o700, exist_ok=True)
+    path = state / "requests.json"
+    if args.command == "status":
+        print(json.dumps({"STOP": (state / "STOP").exists(),
+            "requested": json.loads(path.read_text()) if path.exists() else {},
+            "status": json.loads((state / "status.json").read_text()) if (state / "status.json").exists() else {}}, indent=2))
+        return
+    with (state / "controller.lock").open("w") as own, (ROOT / "worker-rollover.lock").open("w") as shared:
+        fcntl.flock(own, fcntl.LOCK_EX)
+        fcntl.flock(shared, fcntl.LOCK_EX)
+        if (state / "STOP").exists():
+            raise SystemExit("Scoped lane on hold")
+        plan = json.loads(PLAN.read_text())
+        plan.update(base_branch=BASE[args.scope], max_implementation_agents=1,
+            max_corrections_per_assignment=3, max_repairs=3, tasks=[], held_tasks=[])
+        remote = select_remote(plan, state)
+        remote.__class__ = ScopedRemote
+        if args.command == "request":
+            print(json.dumps(request_number(state, args.scope, args.number, remote)))
+            return
+        released = json.loads(path.read_text()) if path.exists() else {}
+        locks = contracts(remote)
+        previous = None
+        for number, branch in ASSIGNMENTS[args.scope]:
+            spec = spec_for(locks, number, branch, previous)
+            plan["tasks"].append(spec)
+            if released.get(str(number)) != spec["contract_digest"]:
+                plan["held_tasks"].append(spec["id"])
+            previous = number
+        remote.specs = {s["id"]: s for s in plan["tasks"]}
+        remote.released = released
+        controller = ScopedController(remote, plan, state)
+        controller.enforce_acceptance_locks = True
+        controller.tick()
+
+
+if __name__ == "__main__":
+    main()

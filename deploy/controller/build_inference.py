@@ -128,8 +128,40 @@ class Gateway:
         self.budget = Budget(root / "build-budget.sqlite3")
         self.token = (root / "build-gateway.token").read_text().strip()
 
-    def call(self, worker, body):
-        if all((self.state / d / "STOP").exists() for d in (".build-state", ".build-state-batch2")):
+    def scoped_run(self, run_id, worker, model):
+        # A scoped URL is valid only while the controller's exact durable run is admitted;
+        # it does not release the legacy gateway or either global STOP.
+        for scope, allowed in (("t3", {318, 313}), ("pasu", set(range(362, 367)))):
+            state = self.state / (".build-state-scoped-" + scope)
+            if (state / "STOP").exists():
+                continue
+            try:
+                released = json.loads((state / "requests.json").read_text())
+                records = json.loads((state / "lane-agents.json").read_text())
+            except (OSError, ValueError):
+                continue
+            for agent in records.values():
+                runs = agent.get("runs", [])
+                if not runs or agent.get("retired") or agent.get("pr") not in allowed or released.get(str(agent["pr"])) != agent.get("contract_digest") or not agent.get("contract_digest"):
+                    continue
+                run = runs[-1]
+                if (agent["task"] != "pr-" + str(agent["pr"]) or run["id"] != run_id or
+                        run["worker"] != worker or model not in agent.get("model", "").split(",") or
+                        any(run.get(k) for k in ("published", "rejected", "refused", "lost", "stopped"))):
+                    continue
+                try:
+                    elapsed = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(run["dispatched_at"])
+                    if dt.timedelta(0) <= elapsed <= dt.timedelta(hours=5):
+                        return True
+                except (ValueError, TypeError):
+                    pass
+        return False
+
+    def call(self, worker, body, run_id=None):
+        if run_id:
+            if not self.scoped_run(run_id, worker, body.get("model")):
+                raise Rejected(429, "Scoped run is not admitted")
+        elif all((self.state / d / "STOP").exists() for d in (".build-state", ".build-state-batch2")):
             raise Rejected(429, "Controllers are on hold")
         policy = json.loads((self.root / "build-model-policy.json").read_text())
         if worker != "local" and self.token in json.dumps(body):
@@ -195,14 +227,14 @@ def serve():
             try:
                 if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + gateway.token):
                     raise Rejected(403, "Unauthorized gateway call")
-                match = re.fullmatch(r"/([a-z-]+)/v1/chat/completions", self.path)
-                if not match or match[1] not in MODELS:
+                match = re.fullmatch(r"(?:/scoped/(run-[0-9a-f-]{36}))?/([a-z-]+)/v1/chat/completions", self.path)
+                if not match or match[2] not in MODELS:
                     raise Rejected(404, "Unsupported endpoint")
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 4 * 1024 * 1024:
                     raise Rejected(400, "Invalid request size")
                 body = json.loads(self.rfile.read(length))
-                data, content = gateway.call(match[1], body)
+                data, content = gateway.call(match[2], body, match[1])
                 self.reply(200, data, content)
             except Rejected as e:
                 self.reply(e.status, json.dumps({"error": {"message": e.message}}).encode())

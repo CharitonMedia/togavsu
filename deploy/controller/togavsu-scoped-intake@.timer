@@ -1,0 +1,8 @@
+[Unit]
+Description=Observe only authorized existing Togavsu PRs (%i)
+[Timer]
+OnBootSec=30sec
+OnUnitInactiveSec=60sec
+Unit=togavsu-scoped-intake@%i.service
+[Install]
+WantedBy=timers.target
