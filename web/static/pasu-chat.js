@@ -60,9 +60,13 @@
 
   async function api(method, path, body) {
     var options = {method: method, credentials: "same-origin", headers: {Accept: "application/json"}};
+    // The session gate requires the CSRF token on every unsafe method, with or
+    // without a body (cancel, retry and share revocation send none).
+    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+      options.headers["X-CSRF-Token"] = csrf;
+    }
     if (body !== undefined) {
       options.headers["Content-Type"] = "application/json";
-      options.headers["X-CSRF-Token"] = csrf;
       options.body = JSON.stringify(body);
     }
     var res = await fetch(base + path, options);
