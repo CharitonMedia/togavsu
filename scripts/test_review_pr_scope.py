@@ -82,15 +82,36 @@ class ReviewScopeTests(unittest.TestCase):
         self.assertIn("!startsWith(github.head_ref, 'claude/togavsu-release-final-')", steps)
         self.assertNotIn("labels", workflow)
 
-    def test_product_jobs_use_a_pinned_routing_workflow(self):
+    def test_product_jobs_use_trusted_base_routing(self):
         workflow = (ROOT / ".github/workflows/product-ci.yml").read_text()
         jobs = re.split(r"(?m)(?=^  [a-z][a-z0-9-]+:\n)", workflow.split("jobs:\n", 1)[1])
         scope_job, *test_jobs = filter(None, jobs)
-        self.assertRegex(scope_job, r"(?m)^    uses: CharitonMedia/togavsu/\.github/workflows/review-change-scope\.yml@[a-f0-9]{40}$")
+        self.assertIn("ref: ${{ github.event.pull_request.base.sha }}", scope_job)
+        self.assertIn('git rev-parse FETCH_HEAD', scope_job)
+        self.assertIn('scripts/ci/product-test-plan.py', scope_job)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", scope_job)
         self.assertTrue(test_jobs)
         for job in test_jobs:
             self.assertIn("needs.scope.outputs.review_only != 'true'", job)
             self.assertRegex(job, r"(?m)^    needs: (scope|\[scope, )")
+
+    def test_focused_product_routing_and_safe_fallback(self):
+        spec = importlib.util.spec_from_file_location("product_plan", ROOT / "scripts/ci/product-test-plan.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for path, expected in (
+            (b"internal/calendar/events.go", "focused false false"),
+            (b"internal/core/calendarpages.go", "focused true false"),
+            (b"internal/storage/files.go", "focused false true"),
+            (b"internal/db/schema.go", "full"),
+            (b"internal/core/documents.go", "full"),
+            (b"internal/supervisor/service.go", "full"),
+            (b"go.mod", "full"),
+            (b".github/workflows/product-ci.yml", "full"),
+        ):
+            self.assertEqual(module.plan(change(path)), expected)
+        self.assertEqual(module.plan(change(b"internal/calendar/events.go", status=b"D", new_mode=b"000000")), "full")
+        self.assertEqual(module.plan(change(b"internal/calendar/events.go") + change(b"go.mod")), "full")
 
     def test_release_checks_still_run_for_every_pull_request(self):
         workflow = (ROOT / ".github/workflows/release-checks.yml").read_text()
