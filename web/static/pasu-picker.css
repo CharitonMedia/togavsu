@@ -16,6 +16,12 @@
 }
 .pasu-picker-filter-label { display: grid; gap: .2rem; font-size: .9em; }
 .pasu-picker-filter { max-inline-size: 100%; min-width: 0; }
+.pasu-picker-rail { display: flex; flex-wrap: wrap; gap: .3rem; }
+.pasu-picker-chip {
+  min-block-size: 2.5rem; padding-inline: .7rem; border: 1px solid currentColor;
+  border-radius: 1.25rem; background: transparent; color: inherit; cursor: pointer;
+}
+.pasu-picker-chip[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: -2px; font-weight: 700; }
 .pasu-picker-status { margin: 0; font-size: .9em; overflow-wrap: anywhere; }
 .pasu-picker-retry { min-block-size: 2.75rem; border: 1px solid currentColor; border-radius: .5rem; background: transparent; color: inherit; cursor: pointer; }
 .pasu-picker-list {

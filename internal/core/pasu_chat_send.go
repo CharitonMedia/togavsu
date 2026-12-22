@@ -107,6 +107,31 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, pasuInferenceErr(err))
 		return
 	}
+	// Picker-open refresh (#362): one authorized metadata refresh per distinct
+	// approved connection, so the projection below reflects current provider
+	// metadata instead of only the stored inventory. A provider that does not
+	// answer keeps the stored inventory (ErrProvider is tolerated and the
+	// projection still serves); any other failure propagates. The refresh
+	// coalesces in-flight calls per connection, so concurrent opens do not
+	// stampede the provider.
+	refreshed := make(map[string]bool, len(approved))
+	for _, m := range approved {
+		if refreshed[m.ConnectionID] {
+			continue
+		}
+		refreshed[m.ConnectionID] = true
+		if err := a.refreshPasuApprovedModelsForRoute(r.Context(), p, m.Key, class, pasuChatCatalogAllow); err != nil && !errors.Is(err, inference.ErrProvider) {
+			writeErr(w, pasuInferenceErr(err))
+			return
+		}
+	}
+	// Recompute the projection after the refreshes so the picker shows the
+	// metadata they just wrote.
+	approved, err = a.pasuApprovedModels(r.Context(), p, inference.Chat, class, pasuChatCatalogAllow)
+	if err != nil {
+		writeErr(w, pasuInferenceErr(err))
+		return
+	}
 	store, err := a.inferenceStore()
 	if err != nil {
 		writeErr(w, pasuInferenceErr(err))

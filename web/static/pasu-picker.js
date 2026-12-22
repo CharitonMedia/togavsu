@@ -15,6 +15,9 @@
 // Spec rules baked in (PASU-06):
 // - The list is fetched when the picker opens ("refresh on open"); the
 //   component never polls and never calls a provider.
+// - The provider rail offers one toggle chip per provider in the loaded
+//   options; provider browsing combines with the search and never changes
+//   the current selection.
 // - Browsing or filtering the list never changes the current selection.
 // - Escape closes the list and restores focus to the trigger; Enter or Space
 //   selects; ArrowUp/ArrowDown/Home/End move the active option.
@@ -68,6 +71,15 @@ window.PasuPicker = (function () {
     filterLabel.appendChild(filter);
     popup.appendChild(filterLabel);
 
+    // The provider rail (P06-03): one toggle chip per provider offered by the
+    // loaded options. Toggled providers combine with the search text.
+    var rail = document.createElement("div");
+    rail.className = "pasu-picker-rail";
+    rail.setAttribute("role", "group");
+    rail.setAttribute("aria-label", "Filter by provider");
+    rail.hidden = true;
+    popup.appendChild(rail);
+
     var status = document.createElement("p");
     status.className = "pasu-picker-status";
     status.setAttribute("role", "status");
@@ -97,6 +109,40 @@ window.PasuPicker = (function () {
     var open = false;
     var active = -1;
     var loaded = false;
+    var providerChoices = [];
+    var activeProviders = [];
+
+    function rebuildRail() {
+      rail.replaceChildren();
+      var seen = {};
+      providerChoices = [];
+      options.forEach(function (o) {
+        var p = o.provider || "";
+        if (p && !seen[p]) {
+          seen[p] = true;
+          providerChoices.push(p);
+        }
+      });
+      providerChoices.sort();
+      // Toggles for providers the reload no longer offers drop out.
+      activeProviders = activeProviders.filter(function (p) { return seen[p]; });
+      rail.hidden = providerChoices.length === 0;
+      providerChoices.forEach(function (p) {
+        var chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "pasu-picker-chip";
+        chip.textContent = p;
+        chip.setAttribute("aria-pressed", String(activeProviders.indexOf(p) !== -1));
+        chip.addEventListener("click", function () {
+          var i = activeProviders.indexOf(p);
+          if (i === -1) activeProviders.push(p);
+          else activeProviders.splice(i, 1);
+          chip.setAttribute("aria-pressed", String(activeProviders.indexOf(p) !== -1));
+          renderList();
+        });
+        rail.appendChild(chip);
+      });
+    }
 
     function label() {
       triggerText.textContent = value ? optionLabel(value) : "Choose model…";
@@ -122,8 +168,11 @@ window.PasuPicker = (function () {
 
     function visibleOptions() {
       var q = filter.value.trim().toLowerCase();
-      if (!q) return options;
+      // The rail and the search combine: an option shows only when it passes
+      // both. No toggled provider means no rail filter.
       return options.filter(function (o) {
+        if (activeProviders.length && activeProviders.indexOf(o.provider || "") === -1) return false;
+        if (!q) return true;
         return optionLabel(o).toLowerCase().indexOf(q) !== -1 ||
           String(o.connection_id).toLowerCase().indexOf(q) !== -1;
       });
@@ -158,6 +207,7 @@ window.PasuPicker = (function () {
         .then(function (next) {
           options = next || [];
           loaded = true;
+          rebuildRail();
           status.textContent = options.length ? "" : "No approved models are available for this workspace yet.";
           renderList();
           if (options.length) filter.focus();
@@ -175,6 +225,7 @@ window.PasuPicker = (function () {
       popup.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
       filter.value = "";
+      activeProviders = [];
       render();
     }
 
