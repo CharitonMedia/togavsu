@@ -79,7 +79,7 @@ def locked_contract(context, registry=None, authorize_append=False):
         if LOCK_PATH in diff:
             proposed_raw = subprocess.check_output(["git", "-C", str(candidate), "show",
                                                     head + ":" + LOCK_PATH])
-            proposed = json.loads(proposed_raw)
+            proposed = json.loads(proposed_raw.decode("utf-8"))
             # This one reviewed sync copies the trusted-main registry, never an append,
             # replacement, or candidate-supplied approval.
             sync = (approved_pasu_sync(context, registry, proposed)

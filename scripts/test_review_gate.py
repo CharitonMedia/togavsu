@@ -185,6 +185,9 @@ class ReviewGateTests(unittest.TestCase):
                 self.assertEqual(json.loads(raw + b"\n"), registry)
                 with self.assertRaises(ValueError):
                     locked_contract(dict(context, head=different_bytes), authorize_append=True)
+                bom_head = revision(b"\xef\xbb\xbf" + raw)
+                with self.assertRaisesRegex(ValueError, "BOM"):
+                    locked_contract(dict(context, head=bom_head), authorize_append=True)
                 modified = json.loads(raw)
                 modified["contracts"]["pr:362"]["criteria"]["P05-01"] = "changed"
                 modified_head = revision(json.dumps(modified).encode())
