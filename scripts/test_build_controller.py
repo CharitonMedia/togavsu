@@ -3349,25 +3349,47 @@ class ReviewDataTests(unittest.TestCase):
         self.assertEqual(selected["conclusion"],"failure")
 
     def test_only_authentic_successful_product_routing_can_satisfy_a_skipped_job(self):
-        remote = Remote()
-        for name, workflow, result, expected in (
-            ("Supervisor tests", "product-ci", "success", True),
-            ("Supervisor tests", "product-ci", "failure", False),
-            ("Core tests", "product-ci", "cancelled", False),
-            ("Full acceptance", "product-ci", "success", False),
-            ("Codex checkpoint", "codex-checkpoint", "success", False),
+        route = dict(base=BASE, head=HEAD, pr=7, review_only=False,
+                     focused=True, api=False, backup=False, certify=False)
+        for name, workflow, result, plan, identical, expected in (
+            ("Supervisor tests", "product-ci", "success", route, True, True),
+            ("Core tests", "product-ci", "success", route, True, False),
+            ("Supervisor tests", "product-ci", "success", dict(route, head=NEW), True, False),
+            ("Supervisor tests", "product-ci", "success", route, False, False),
+            ("Supervisor tests", "product-ci", "success", dict(route, focused=False), True, False),
+            ("Supervisor tests", "product-ci", "success", dict(route, certify=True), True, False),
+            ("Supervisor tests", "product-ci", "failure", route, True, False),
+            ("Core tests", "product-ci", "cancelled", route, True, False),
+            ("Full acceptance", "product-ci", "success", route, True, False),
+            ("Codex checkpoint", "codex-checkpoint", "success", route, True, False),
         ):
-            candidate = check(name, "skipped")
-            job = {"id": 456, "run_id": 123, "check_run_url":
-                   "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
-                   "head_sha": HEAD, "name": name, "status": "completed", "conclusion": "skipped"}
-            run = {"path": ".github/workflows/" + workflow + ".yml", "event": "pull_request",
-                   "head_sha": HEAD, "status": "completed", "conclusion": result}
-            remote.gh = lambda path: job if path == "actions/jobs/456" else run
-            native = remote.native_check(candidate)
-            self.assertEqual(native["conclusion"], "skipped")
-            self.assertEqual(build_controller.check_satisfied(native), expected)
-            self.assertEqual(not remote.test_failures({name: native}), expected)
+            with self.subTest(name=name, result=result, plan=plan, identical=identical):
+                remote = Remote()
+                candidate = check(name, "skipped")
+                job = {"id": 456, "run_id": 123, "run_attempt": 1, "check_run_url":
+                       "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
+                       "head_sha": HEAD, "name": name, "status": "completed", "conclusion": "skipped"}
+                run = {"path": ".github/workflows/" + workflow + ".yml", "event": "pull_request",
+                       "head_sha": HEAD, "head_branch": "feature", "run_attempt": 1,
+                       "status": "completed", "conclusion": result}
+                scope_job = dict(job, id=789, name="Product test routing", conclusion="success")
+                repo = {"full_name": build_controller.REPO}
+                pr = {"state": "open", "base": {"sha": BASE, "repo": repo},
+                      "head": {"sha": HEAD, "ref": "feature", "repo": repo}}
+                replies = {
+                    "actions/jobs/456": job,
+                    "actions/runs/123": run,
+                    "actions/runs/123/attempts/1/jobs?per_page=100": {"total_count": 1, "jobs": [scope_job]},
+                    "actions/jobs/789/logs": ("2026-12-21T12:00:00Z TOGAVSU_PRODUCT_PLAN=" + json.dumps(plan) + "\n").encode(),
+                    "pulls/7": pr,
+                    "contents/.github/workflows/product-ci.yml?ref=" + BASE: {"type": "file", "sha": "1" * 40},
+                    "contents/.github/workflows/product-ci.yml?ref=" + HEAD: {"type": "file", "sha": ("1" if identical else "2") * 40},
+                }
+                remote.gh = lambda path, **kwargs: replies[path]
+                native = remote.native_check(candidate)
+                self.assertEqual(native["conclusion"], "skipped")
+                self.assertEqual(build_controller.check_satisfied(native), expected)
+                self.assertEqual(not remote.test_failures({name: native}), expected)
 
     def test_release_check_requires_its_own_workflow_and_native_outcome(self):
         for name in ("Release checks", "release-checks"):

@@ -101,7 +101,21 @@
     "lay-client-portal": "47e77604215ae75f9d9be36f29021a982da3d9a704532a893d68a81ef4f6338a"
   },
   "module_prd_source": "857095fefb85a05f417151c7196e006a53cc6229",
-  "contracts": {},
+  "contracts": {
+    "pr:377": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Only correct the five concrete findings on PR #376; keep all existing product acceptance criteria, test suites, required checks, holds and release certification unchanged.",
+      "criteria": {
+        "ROUTE-01": "Accept a skipped Product CI job only when the authentic successful workflow and exact trusted routing decision establish that this particular job was not selected.",
+        "ROUTE-02": "Route demo-tagged changes to the existing demo verification, falling back to full ordinary CI.",
+        "ROUTE-03": "Route affected browser verification, including calendar sync pages and browser tests, to full ordinary CI.",
+        "ROUTE-04": "Limit focused routing to demonstrably isolated changes; shared request infrastructure and multi-domain changes retain full ordinary CI.",
+        "ROUTE-05": "Run full integration certification on the repository's actual integration and release branch conventions, including batch2 promotion."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "Owner instruction 2026-12-21: Fix those five issues in one PR and get it merged. No new requirements and no endless testing cycles. Keep everything else on hold."
+    }
+  },
   "task_contracts": {
     "contracts": {
       "scope": "Publish shared Go contracts and package layout; implement the Go skeleton, IDs/cents/time types, repository interfaces, Postgres schema/migration skeleton and settings registry with real unit tests. Own go.mod/go.sum initially. Define stable auth principal, access-policy and API error interfaces for the next wave. Coordinate migration number ranges. Do not implement other domains.",

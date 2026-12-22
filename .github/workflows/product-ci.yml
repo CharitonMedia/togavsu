@@ -33,7 +33,7 @@ jobs:
       - name: Full integration and release testing
         id: release
         env:
-          CERTIFY: ${{ github.event_name != 'pull_request' || github.base_ref == 'batch2' || startsWith(github.head_ref, 'integration/') || startsWith(github.head_ref, 'build/') || startsWith(github.head_ref, 'claude/togavsu-release-final-') }}
+          CERTIFY: ${{ github.event_name != 'pull_request' || github.base_ref == 'batch2' || github.head_ref == 'batch2' || startsWith(github.head_ref, 'integration/') || startsWith(github.head_ref, 'build/') || contains(github.head_ref, '/togavsu-integrate-') || contains(github.head_ref, '-integration') || contains(github.head_ref, '/togavsu-release') || contains(github.head_ref, '-release-') }}
         run: echo "certify=$CERTIFY" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         id: base
@@ -69,6 +69,23 @@ jobs:
             fi
           fi
           echo "Unclassified changes default to full tests."
+      - name: Record exact routing for controller verification
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_ONLY: ${{ steps.plan.outputs.review_only }}
+          FOCUSED: ${{ steps.plan.outputs.focused }}
+          API: ${{ steps.plan.outputs.api }}
+          BACKUP: ${{ steps.plan.outputs.backup }}
+          CERTIFY: ${{ steps.release.outputs.certify }}
+        run: |
+          printf 'TOGAVSU_PRODUCT_PLAN=%s\n' "$(jq -nc \
+            --arg base "$BASE_SHA" --arg head "$HEAD_SHA" --argjson pr "$PR_NUMBER" \
+            --arg review "$REVIEW_ONLY" --arg focused "$FOCUSED" --arg api "$API" \
+            --arg backup "$BACKUP" --arg certify "$CERTIFY" \
+            '{base:$base,head:$head,pr:$pr,review_only:($review=="true"),focused:($focused=="true"),api:($api=="true"),backup:($backup=="true"),certify:($certify=="true")}')"
 
   supervisor-suite:
     if: ${{ !cancelled() && needs.scope.outputs.review_only != 'true' && needs.scope.outputs.focused != 'true' }}

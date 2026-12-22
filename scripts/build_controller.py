@@ -60,18 +60,35 @@ CHECK_WORKFLOWS = {"Codex checkpoint": ".github/workflows/codex-checkpoint.yml",
                    "release-checks": ".github/workflows/release-checks.yml"}
 for _name in ("Core tests", "API contract tests", "QA harness tests", "Supervisor tests", "Backup integration", "Supervisor image", "Full acceptance"):
     CHECK_WORKFLOWS[_name] = ".github/workflows/product-ci.yml"
-# Product CI intentionally omits work outside the trusted scope. An omitted job is
-# not a test pass; only the authentic, successful containing workflow can establish
-# that a known optional product job was not selected.
-PRODUCT_ROUTED_JOBS = {
-    "Core tests", "Supervisor tests", "API contract tests", "QA harness tests",
-    "Backup integration", "Supervisor image", "Supervisor suite",
+# Only these exact jobs may be omitted by a verified routing decision.
+FOCUSED_OMISSIONS = {
+    "Supervisor tests", "QA harness tests", "Supervisor image", "Supervisor suite",
     "Supervisor checks and UI QC", "Supervisor update under load",
-    "Core image build", "Core format and vet", "Core strict database run",
-    "Core image cases", "Core first run and demo build",
-    "Core go tests ${{ matrix.shard }}/${{ matrix.total }}",
-    "Core race tests ${{ matrix.shard }}/${{ matrix.total }}",
+    "Core strict database run", "Core image cases", "Core first run and demo build",
 }
+RACE_JOB = "Core race tests ${{ matrix.shard }}/${{ matrix.total }}"
+PRODUCT_ROUTED_JOBS = FOCUSED_OMISSIONS | {
+    "Core tests", "API contract tests", "Backup integration", "Core image build",
+    "Core format and vet", "Core go tests ${{ matrix.shard }}/${{ matrix.total }}", RACE_JOB,
+}
+
+
+def routed_omissions(plan):
+    flags = ("review_only", "focused", "api", "backup", "certify")
+    if any(type(plan.get(key)) is not bool for key in flags):
+        return set()
+    if plan["certify"]:
+        return set()
+    if plan["review_only"]:
+        return PRODUCT_ROUTED_JOBS if not plan["focused"] else set()
+    omitted = {RACE_JOB}
+    if plan["focused"]:
+        omitted |= FOCUSED_OMISSIONS
+        if not plan["api"]:
+            omitted.add("API contract tests")
+        if not plan["backup"]:
+            omitted.add("Backup integration")
+    return omitted
 
 
 def check_satisfied(check):
@@ -516,6 +533,7 @@ class Remote:
             raise
 
     def checks(self, head):
+        self._product_routes = {}  # Revalidate the route on each fresh check inventory.
         checks = list(github_rows(lambda page: self.gh(
             f"commits/{head}/check-runs?per_page=100&page={page}")["check_runs"]))
         native = [self.native_check(c) for c in checks]
@@ -523,6 +541,58 @@ class Remote:
 
     def authentic_checkpoint(self, check):
         return check.get("name") == "Codex checkpoint" and self.native_check(check) is not None
+
+    def product_omissions(self, run, run_id):
+        """Read the exact receipt from the genuine routing job, never candidate prose."""
+        cache = getattr(self, "_product_routes", None)
+        if cache is None:
+            cache = self._product_routes = {}
+        key = (run_id, run.get("run_attempt"), run.get("head_sha"))
+        if key in cache:
+            return cache[key]
+        cache[key] = set()  # Any unverifiable evidence is a hold, not a pass.
+        try:
+            attempt = run["run_attempt"]
+            if type(attempt) is not int or attempt < 1:
+                return set()
+            jobs = self.gh(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+            if jobs["total_count"] != len(jobs["jobs"]):
+                return set()
+            scope = [j for j in jobs["jobs"] if j["name"] == "Product test routing"]
+            if len(scope) != 1:
+                return set()
+            source = scope[0]
+            if (source["run_id"] != run_id or source["run_attempt"] != attempt
+                    or source["head_sha"] != run["head_sha"] or source["conclusion"] != "success"
+                    or source["status"] != "completed"):
+                return set()
+            raw = self.gh(f"actions/jobs/{source['id']}/logs", binary=True).decode("utf-8")
+            receipts = re.findall(r"(?m)^\S+Z TOGAVSU_PRODUCT_PLAN=(\{[^\r\n]+\})\r?$", raw)
+            if len(receipts) != 1:
+                return set()
+            plan = json.loads(receipts[0])
+            base, head, number = plan["base"], plan["head"], plan["pr"]
+            if (type(number) is not int or number <= 0 or head != run["head_sha"]
+                    or not all(re.fullmatch(r"[0-9a-f]{40}", rev) for rev in (base, head))):
+                return set()
+            pr = self.gh(f"pulls/{number}")
+            if (pr["state"] != "open" or pr["base"]["sha"] != base or pr["head"]["sha"] != head
+                    or pr["head"]["ref"] != run["head_branch"]
+                    or any(pr[side]["repo"]["full_name"] != REPO for side in ("base", "head"))):
+                return set()
+            # A candidate workflow can invent a receipt; only unchanged trusted base
+            # workflow code can certify omissions. Its classifiers run at the base SHA.
+            path = "contents/.github/workflows/product-ci.yml?ref="
+            trusted = self.gh(path + base)
+            candidate = self.gh(path + head)
+            if (trusted.get("type") != "file" or candidate.get("type") != "file"
+                    or not re.fullmatch(r"[0-9a-f]{40}", trusted.get("sha", ""))
+                    or trusted["sha"] != candidate.get("sha")):
+                return set()
+            cache[key] = routed_omissions(plan)
+        except (RuntimeError, KeyError, TypeError, ValueError, OSError, subprocess.TimeoutExpired):
+            return set()
+        return cache[key]
 
     def native_check(self, check):
         if check.get("app", {}).get("id") != APP_ID:
@@ -552,7 +622,9 @@ class Remote:
         native.pop("not_selected", None)
         if (native["conclusion"] == "skipped" and run.get("path") == ".github/workflows/product-ci.yml"
                 and run.get("event") == "pull_request" and run.get("status") == "completed"
-                and run.get("conclusion") == "success" and check["name"] in PRODUCT_ROUTED_JOBS):
+                and run.get("conclusion") == "success" and check["name"] in PRODUCT_ROUTED_JOBS
+                and job.get("run_attempt") == run.get("run_attempt")
+                and check["name"] in self.product_omissions(run, run_id)):
             native["not_selected"] = True
         if run.get("status") and run["status"] != "completed" and native["status"] == "completed":
             native.update(status="in_progress", conclusion=None)
