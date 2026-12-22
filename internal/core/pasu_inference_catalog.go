@@ -17,6 +17,7 @@ type pasuCatalogAccess func(context.Context, inference.Key, inference.DataClass)
 type pasuApprovedModel struct {
 	inference.Key
 	Availability inference.ModelAvailability `json:"availability"`
+	Efforts      []string                    `json:"efforts"`
 }
 
 func (a *App) reservePasuCatalogCheck(ctx context.Context, key string) (func(), error) {
@@ -60,7 +61,7 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 		return nil, err
 	}
 	ids, err := a.pasuModelCatalog.Refresh(ctx, c.ID, c.Revision, a.now, func() ([]string, bool, error) {
-		found, complete, discoveryErr := transport.DiscoverCatalog(ctx, c, credential)
+		found, efforts, complete, discoveryErr := transport.DiscoverCatalogMetadata(ctx, c, credential)
 		apply := func(ctx context.Context, locked *inference.Store) error {
 			if err := read(ctx, locked, func(string) error { return nil }); err != nil {
 				return err
@@ -68,7 +69,7 @@ func (a *App) refreshPasuInventory(ctx context.Context, transport doctender.Pasu
 			if discoveryErr != nil {
 				return discoveryErr
 			}
-			changed, err := locked.RememberCatalog(ctx, actor, c, found, complete)
+			changed, err := locked.RememberCatalogMetadata(ctx, actor, c, found, efforts, complete)
 			if err != nil || !changed {
 				return err
 			}
@@ -130,7 +131,7 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 		}
 		keys = append(keys, k)
 	}
-	availability, err := store.CatalogAvailabilities(ctx, keys)
+	meta, err := store.CatalogMetadata(ctx, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +156,8 @@ func (a *App) pasuApprovedModels(ctx context.Context, actor domain.Principal, op
 	valid := make([]pasuApprovedModel, 0, len(allowed))
 	for _, key := range allowed {
 		if _, _, err := current.Evaluate(key, class, a.now()); err == nil {
-			valid = append(valid, pasuApprovedModel{Key: key, Availability: availability[key]})
+			item := meta[key]
+			valid = append(valid, pasuApprovedModel{Key: key, Availability: item.Availability, Efforts: item.Efforts})
 		}
 	}
 	return valid, nil

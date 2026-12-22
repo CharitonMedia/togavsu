@@ -125,6 +125,9 @@ type Service struct {
 	// feeSignedFile reports whether fileID is the signed copy for module's fee agreement
 	// (CORE-25 markFileStatus service call). Nil refuses every signature service mark.
 	feeSignedFile func(ctx context.Context, module string, fileID domain.ID) (bool, error)
+	// pasuFileAccess enforces Pasu conversation participant/oversight access on
+	// Pasu office-library transcripts (P06-02). Nil fails closed for non-system callers.
+	pasuFileAccess func(ctx context.Context, p domain.Principal, fileID domain.ID, action domain.Action) (bool, error)
 
 	mu       sync.Mutex
 	adapters map[domain.ID]cached
@@ -285,6 +288,12 @@ func (s *Service) SetFeeSignatureFile(fn func(ctx context.Context, module string
 	s.feeSignedFile = fn
 }
 
+// SetPasuFileAccess wires Pasu office-filing participant/oversight access checks
+// on library transcripts created by Pasu chat (P06-02).
+func (s *Service) SetPasuFileAccess(fn func(ctx context.Context, p domain.Principal, fileID domain.ID, action domain.Action) (bool, error)) {
+	s.pasuFileAccess = fn
+}
+
 // moduleOnly is a module's own token with no viewer (PRD 9.3): no user and no roles, only
 // the approved scopes the core checked on the route.
 func moduleOnly(p domain.Principal) bool {
@@ -344,6 +353,20 @@ func (s *Service) decide(ctx context.Context, p domain.Principal, f fileRow, act
 	// screens and API never show it; trust serves it with its own roles.
 	if f.FinancialClass == string(domain.FileTrustRecord) && p.Source != domain.SourceSystem {
 		return domain.Decision{Allow: false, Reason: domain.ReasonRole}, nil
+	}
+	// Pasu office-library transcripts keep the conversation's participant and
+	// oversight restrictions rather than opening to the whole firm library.
+	if f.Source == "pasu" && f.Library && p.Source != domain.SourceSystem {
+		if s.pasuFileAccess == nil {
+			return domain.Decision{Allow: false, Reason: domain.ReasonRole}, nil
+		}
+		allow, err := s.pasuFileAccess(ctx, p, f.ID, action)
+		if err != nil {
+			return domain.Decision{}, err
+		}
+		if !allow {
+			return domain.Decision{Allow: false, Reason: domain.ReasonRole}, nil
+		}
 	}
 	switch {
 	case f.MatterID != "":

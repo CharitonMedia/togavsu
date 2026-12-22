@@ -1098,6 +1098,43 @@ EVENT_EXEMPTIONS = {
     "deferCourtCalendarProposal": (
         "Leaves the proposal in the review queue. It writes no calendar row and emits no activity-stream event."
     ),
+
+    "createPasuChatConversation": (
+        "Pasu chat is private by default. The write lands in the audit log only; no activity-stream event "
+        "names a conversation, its owner, or its matter."
+    ),
+    "editPasuChatConversation": (
+        "Pasu chat is private by default. Visibility and draft changes land in the audit log only; no "
+        "activity-stream event carries chat content."
+    ),
+    "sendPasuChatMessage": (
+        "Pasu chat is private by default. The message and the recorded route land in the chat tables and the "
+        "audit log only; no activity-stream event carries message content, a prompt, or a provider endpoint."
+    ),
+    "cancelPasuChatMessage": (
+        "Pasu chat is private by default. Cancelling a pending reply lands in the audit log only; no "
+        "activity-stream event is emitted."
+    ),
+    "retryPasuChatMessage": (
+        "Pasu chat is private by default. A retry re-runs the recorded selection and lands in the audit log "
+        "only; no activity-stream event is emitted."
+    ),
+    "sharePasuChatConversation": (
+        "Pasu chat is private by default. A share row lands in the audit log only; no activity-stream event "
+        "names the conversation or its readers."
+    ),
+    "revokePasuChatShare": (
+        "Pasu chat is private by default. Revoking a share lands in the audit log only; no activity-stream "
+        "event is emitted."
+    ),
+    "filePasuChatTranscript": (
+        "Files a transcript through the file store's own rules; the file's own events cover the file. The "
+        "filing itself lands in the audit log only, and no activity-stream event carries transcript content."
+    ),
+    "linkPasuChatTask": (
+        "Links a board task to a conversation. The link lands in the audit log only; no activity-stream "
+        "event names the conversation."
+    ),
 }
 
 TRUSTED_KEY_DESCRIPTION = (

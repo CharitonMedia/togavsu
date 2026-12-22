@@ -43,6 +43,12 @@ func (s *Service) auditRecordAllows(ctx context.Context, p domain.Principal, row
 		return true
 	case "pasu_task", "pasu_task_comment", domain.PasuInboxEventRecord:
 		return s.pasuAudit != nil && s.pasuAudit(ctx, p, row.Entity, row.EntityID)
+	case "file":
+		if s.fileEventCheck != nil {
+			ok, err := s.fileEventCheck(ctx, p, row.EntityID)
+			return err == nil && ok
+		}
+		return true
 	default:
 		return true
 	}
