@@ -693,7 +693,7 @@ class ScopedIntakeTests(unittest.TestCase):
                     intake.main()
             action.assert_called_once()
 
-    def test_parallel_recovery_preserves_dependency_and_rebuild_prompt(self):
+    def test_parallel_recovery_waits_for_predecessor_then_preserves_rebuild(self):
         for limit in (True,False):
             with self.subTest(limit=limit):
                 c,_,record,snapshot,pr=self.reliability_fixture("ERROR")
@@ -704,21 +704,45 @@ class ScopedIntakeTests(unittest.TestCase):
                 c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/364" else {"behind_by":1}
                 f={"kind":"acceptance","criterion":"A","file":"x.py","detail":"Known defect"}
                 report={"verdict":"fail","findings":[f]}
-                entry=c.remote.load.return_value["id"]["runs"][0]
+                agent=c.remote.load.return_value["id"]
+                entry=agent["runs"][0]
+                entry["github_run_id"]=123
                 if limit:snapshot["limit"]={"worker":"local"}
                 record["scoped_rebuild_targets"]={"current":"c"*40}
-                receipt={"run":"current","head":"a"*40,"cause":"OpenCode compaction output limit"}
+                receipt={"run":"current","head":"a"*40,"job":123,"artifact":456,
+                         "discarded_uncommitted":True,"cause":"OpenCode compaction output limit"}
                 with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=receipt):
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                c.followup.assert_not_called()
+                self.assertEqual(record["updated_for"],["a"*40,"b"*40])
+                # The clean integration has been independently verified and
+                # the branch now contains the merged predecessor. Old review
+                # must not authorize work on the refreshed head.
+                pr["head"]["sha"]="d"*40
+                pr["base"]["sha"]="b"*40
+                agent["expected_head"]="d"*40
+                record["scoped_integrations"]=[["a"*40,"b"*40,"d"*40]]
+                c.remote.gh.side_effect=lambda path,*args: pr if path=="pulls/364" else {"behind_by":0}
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"a"*40},CHECK)),patch.object(intake,"refresh_review_context") as refresh:
+                    intake.process_reliability(c,spec,record,snapshot,"b"*40)
+                c.followup.assert_not_called()
+                refresh.assert_called_once()
+                # Same finding, fresh exact integrated review: preserve
+                # the original correction and rebuild strategy, no new pass.
+                with patch.object(bc,"validate_snapshot"),patch.object(intake,"protection_enforces_checkpoints",return_value=True),patch.object(intake,"current_review",return_value=(report,{"base":"b"*40},CHECK)),patch.object(intake,"verify_interruption",return_value=None):
                     intake.process_reliability(c,spec,record,snapshot,"b"*40)
                 self.assertFalse(c.followup.call_args.kwargs["repair"])
                 self.assertIn(intake.PARALLEL_RESTRICTION,c.followup.call_args.args[4])
-                self.assertIn("Rebuild this SAME PR from trusted target "+"c"*40,c.followup.call_args.args[4])
-                self.assertEqual(record["pending_scoped_proof"]["rebuild_target"],"c"*40)
-                self.assertEqual(record["pending_scoped_proof"]["mode"],"limit" if limit else "interruption")
+                self.assertIn("Rebuild this SAME PR from trusted target "+"b"*40,c.followup.call_args.args[4])
+                proof=record["pending_scoped_proof"]
+                self.assertEqual(proof["rebuild_target"],"b"*40)
+                self.assertEqual(proof["integrated_from"],"a"*40)
+                self.assertEqual(proof["reviewed_base"],"b"*40)
+                self.assertEqual(proof["mode"],"limit" if limit else "interruption")
                 controller=object.__new__(intake.ScopedController)
                 with patch.object(bc.Controller,"acknowledge"):
                     controller.acknowledge(record,"next")
-                self.assertEqual(record["scoped_rebuild_targets"]["next"],"c"*40)
+                self.assertEqual(record["scoped_rebuild_targets"]["next"],"b"*40)
 
     def test_acknowledged_rebuild_keeps_original_target(self):
         c=object.__new__(intake.ScopedController)

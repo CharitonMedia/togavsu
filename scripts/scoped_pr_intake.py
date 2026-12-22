@@ -415,7 +415,21 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             or not proof.get('dispatched_problems')
             or not set(proof['dispatched_problems'])<=set(proof.get('problems',[]))):
             raise b.DispatchRefused('Interruption recovery does not match exact terminal run and assigned defects',halt=True)
-        if proof.get("rebuild_target")!=record.get("scoped_rebuild_targets",{}).get(proof["run"]):
+        rebuild=record.get("scoped_rebuild_targets",{}).get(proof["run"])
+        integrated=proof.get("integrated_from")
+        if number in PARALLEL_PASU:
+            if (proof.get("reviewed_base")!=pr["base"]["sha"] or
+                    self.gh("compare/"+pr["base"]["sha"]+"..."+head).get("behind_by")!=0):
+                raise DispatchRefused("Parallel recovery requires current integrated predecessor and review",halt=False)
+        if integrated:
+            prior=agent["runs"][-1]
+            if (number not in PARALLEL_PASU or integrated!=prior.get("base") or
+                    integrated!=prior.get("published",{}).get("head") or
+                    not verify_integrated_result(self,record,integrated,head)):
+                raise DispatchRefused("Parallel recovery integration chain not verified",halt=True)
+            if proof.get("rebuild_target")!=(proof["reviewed_base"] if rebuild else None):
+                raise DispatchRefused("Integrated recovery changed the admitted rebuild strategy",halt=True)
+        elif proof.get("rebuild_target")!=rebuild:
             raise DispatchRefused("Recovery changed the admitted rebuild strategy",halt=True)
         entries=record.get('worker_recovery_receipts',[])
         if not any(x['run']==proof['run'] and x['head']==head and x['cause']==proof['cause'] and x.get('problems')==proof.get('problems') and x.get('dispatched_problems')==proof.get('dispatched_problems') for x in entries):
@@ -759,9 +773,10 @@ def rebuild_prompt(target,prompt):
             " in the isolated lane using a normal forward commit preserving all existing history. Restore the tracked tree to that exact target, then implement ONLY the existing approved contract. Do not reset, force-push, change PR/branch identity, copy unapproved code from the broken version, change protected files or introduce new requirements. Work in small commits and keep model/tool output compact.\n"+prompt)
 
 
-def recovery_prompt(record,entry,number,prompt):
+def recovery_prompt(record,entry,number,prompt,new_target=None):
     target=record.get("scoped_rebuild_targets",{}).get(entry["id"])
     if target:
+        target=new_target or target
         prompt=rebuild_prompt(target,prompt)
     if number in PARALLEL_PASU:
         prompt=PARALLEL_RESTRICTION+"\n"+prompt
@@ -869,7 +884,9 @@ def process_reliability(self,spec,record,snapshot,main):
                 and type(prior.get('discarded_uncommitted')) is bool):
             interruption_result=prior
             integrated_interruption=True
-    if snapshot['status']=='ERROR' and not limit_result and not interruption_result and (evidence_only or report['verdict']=='pass'):
+    if snapshot['status']=='ERROR' and not limit_result and not interruption_result and (
+            evidence_only or report['verdict']=='pass' or
+            (number in PARALLEL_PASU and published==entry.get("base")==head)):
         try:
             interruption_result=verify_interruption(self,record,agent,entry,published)
         except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
@@ -901,6 +918,21 @@ def process_reliability(self,spec,record,snapshot,main):
                 except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):
                     directed=False
     terminal_result=limit_result or bool(interruption_result) or bool(partial_result)
+    parallel_terminal=(number in PARALLEL_PASU and snapshot["status"]=="ERROR" and
+                       published==entry.get("base") and (limit_result or interruption_result))
+    if parallel_terminal and not directed:
+        # Bind the interrupted attempt before changing the head. Launch
+        # instructions alone cannot make predecessor-dependent code available.
+        bound_attempt(record,agent,entry,findings)
+        if behind:
+            return refresh_scoped_target(self,spec,record,pr,head,main)
+        if context.get("base")!=main:
+            return refresh_review_context(self,record,pr,head,main,check)
+    if (number in PARALLEL_PASU and snapshot["status"]=="ERROR" and not directed
+            and published==entry.get("base") and not parallel_terminal and (behind or context.get("base")!=main)):
+        record["waiting"]="Await verified terminal result before parallel target integration"
+        self.save()
+        return False
     completed_result=snapshot['status']=='FINISHED' or (terminal_result and (evidence_only or report['verdict']=='pass'))
     if behind and (completed_result or directed or partial_result):
         return refresh_scoped_target(self,spec,record,pr,head,main)
@@ -932,8 +964,12 @@ def process_reliability(self,spec,record,snapshot,main):
     findings=identified
     # Required locked review and protected-file checks precede any rollover;
     # never continue an earlier prompt on a regression or unknown head.
-    limit = limit_result and published == head
-    if limit and not directed and snapshot['status']=='ERROR' and entry.get('base')==head:
+    integrated_rollover=bool(parallel_terminal and published!=head and not directed)
+    if integrated_rollover:
+        bindings=record.get("scoped_attempts",{}).get(entry["id"],[])
+        integrated_rollover=bool(set(bindings)&{finding_fingerprint(f) for f in findings})
+    limit = limit_result and (published == head or integrated_rollover)
+    if limit and not directed and snapshot['status']=='ERROR' and entry.get('base')==published:
         problems=bound_attempt(record,agent,entry,findings)
         if problems is None:
             return self.halt(task,record,'Worker limit attempt identity unavailable')
@@ -945,8 +981,12 @@ def process_reliability(self,spec,record,snapshot,main):
                  'dispatched_problems':dispatched,'time':b.now()}
         if not bounded_recovery(record,receipt):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
-        prompt,rebuild_target=recovery_prompt(record,entry,number,compact_prompt(current,number))
+        prompt,rebuild_target=recovery_prompt(record,entry,number,compact_prompt(current,number),main if integrated_rollover else None)
         proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr),checkpoint=checkpoint_identity(check))
+        if number in PARALLEL_PASU:
+            proof["reviewed_base"]=context["base"]
+        if integrated_rollover:
+            proof["integrated_from"]=published
         if rebuild_target:
             proof["rebuild_target"]=rebuild_target
         old=record.pop('halted',None)
@@ -960,9 +1000,14 @@ def process_reliability(self,spec,record,snapshot,main):
             self.remote._locked_reliability_proof=None
         return False
     prompt=compact_prompt(findings,number)
-    if snapshot['status']=='ERROR' and not (directed or partial_result or integrated_interruption or (limit_result and (entry.get('base')!=head or published!=head))):
-        try:receipt=verify_interruption(self,record,agent,entry,head)
-        except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):receipt=None
+    if snapshot['status']=='ERROR' and (integrated_rollover or not (directed or partial_result or integrated_interruption or (limit_result and (entry.get('base')!=head or published!=head)))):
+        if integrated_rollover:
+            receipt=dict(interruption_result,head=head,source_head=published)
+        elif interruption_result and published==head:
+            receipt=dict(interruption_result)
+        else:
+            try:receipt=verify_interruption(self,record,agent,entry,head)
+            except (ValueError,KeyError,RuntimeError,sqlite3.Error,zipfile.BadZipFile):receipt=None
         if not receipt:return self._process_existing(spec,record,snapshot,main)
         problems=bound_attempt(record,agent,entry,findings)
         if problems is None:
@@ -979,7 +1024,11 @@ def process_reliability(self,spec,record,snapshot,main):
         record.setdefault('recovered_halts',[]).append({'reason':old,'time':b.now(),'run':receipt['run'],'disposition':'Verified failed worker produced no commit; same approved assignment, safe bounded recovery','cause':receipt['cause']})
         self.save()
         proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'dispatched_problems':receipt['dispatched_problems'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)}
-        prompt,rebuild_target=recovery_prompt(record,entry,number,prompt)
+        prompt,rebuild_target=recovery_prompt(record,entry,number,prompt,main if integrated_rollover else None)
+        if number in PARALLEL_PASU:
+            proof["reviewed_base"]=context["base"]
+        if integrated_rollover:
+            proof["integrated_from"]=published
         if rebuild_target:
             proof["rebuild_target"]=rebuild_target
         # Explicitly avoid replaying credential-shaped content. A new prompt,
