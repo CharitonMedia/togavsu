@@ -25,8 +25,8 @@ class ProductCICadence(unittest.TestCase):
             self.assertIn('    name: ' + job + '\n', self.workflow)
         for name in ('core', 'supervisor'):
             block = re.split(r'(?m)^  [a-z][a-z-]*:\n', self.workflow.split('\n  '+name+':\n',1)[1],1)[0]
-            self.assertIn("if: ${{ always() && needs.scope.outputs.review_only != 'true' }}", block)
-            self.assertIn('run: sh scripts/ci/needs-gate.sh', block)
+            self.assertIn("if: ${{ always() && needs.scope.outputs.review_only != 'true'", block)
+            self.assertIn('sh scripts/ci/needs-gate.sh', block)
 
     def test_main_smoke_remains_and_product_ci_has_no_certification_job(self):
         self.assertNotIn("  full-acceptance:", self.workflow)

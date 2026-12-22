@@ -60,6 +60,26 @@ CHECK_WORKFLOWS = {"Codex checkpoint": ".github/workflows/codex-checkpoint.yml",
                    "release-checks": ".github/workflows/release-checks.yml"}
 for _name in ("Core tests", "API contract tests", "QA harness tests", "Supervisor tests", "Backup integration", "Supervisor image", "Full acceptance"):
     CHECK_WORKFLOWS[_name] = ".github/workflows/product-ci.yml"
+# Product CI intentionally omits work outside the trusted scope. An omitted job is
+# not a test pass; only the authentic, successful containing workflow can establish
+# that a known optional product job was not selected.
+PRODUCT_ROUTED_JOBS = {
+    "Core tests", "Supervisor tests", "API contract tests", "QA harness tests",
+    "Backup integration", "Supervisor image", "Supervisor suite",
+    "Supervisor checks and UI QC", "Supervisor update under load",
+    "Core image build", "Core format and vet", "Core strict database run",
+    "Core image cases", "Core first run and demo build",
+    "Core go tests ${{ matrix.shard }}/${{ matrix.total }}",
+    "Core race tests ${{ matrix.shard }}/${{ matrix.total }}",
+}
+
+
+def check_satisfied(check):
+    return (check.get("status") == "completed"
+            and (check.get("conclusion") == "success"
+                 or (check.get("conclusion") == "skipped" and check.get("not_selected") is True)))
+
+
 PROTECTED = {
     "AGENTS.md", "docs/build/AGENTS.md", "togavsu-core-prd.md",
     ".github/workflows/codex-checkpoint.yml", ".github/workflows/setup-checks.yml", ".github/workflows/lane-agent.yml",
@@ -529,6 +549,11 @@ class Remote:
         if job.get("status") not in {"queued", "in_progress", "completed", "waiting", "pending", "requested"}:
             return None
         native = dict(check, status=job["status"], conclusion=job.get("conclusion"))
+        native.pop("not_selected", None)
+        if (native["conclusion"] == "skipped" and run.get("path") == ".github/workflows/product-ci.yml"
+                and run.get("event") == "pull_request" and run.get("status") == "completed"
+                and run.get("conclusion") == "success" and check["name"] in PRODUCT_ROUTED_JOBS):
+            native["not_selected"] = True
         if run.get("status") and run["status"] != "completed" and native["status"] == "completed":
             native.update(status="in_progress", conclusion=None)
         if run.get("status") == "completed" and run.get("conclusion") != "success" and native["conclusion"] == "success":
@@ -549,7 +574,7 @@ class Remote:
 
     def test_failures(self, checks):
         return [{"name": c["name"], "conclusion": c.get("conclusion"), "url": c.get("details_url")}
-                for c in checks.values() if c["status"] == "completed" and c.get("conclusion") != "success"]
+                for c in checks.values() if c["status"] == "completed" and not check_satisfied(c)]
 
     def infrastructure_failures(self, failures):
         # {check name: (run id, first matching log line)} for failures whose job log shows CI could not
@@ -2758,7 +2783,7 @@ class Controller:
                     self.halt(task, record, "GitHub did not enforce task-required product checks")
                     return False
         current_checks = self.remote.checks(head)
-        if (not required <= current_checks.keys() or any(c["status"] != "completed" or c.get("conclusion") != "success"
+        if (not required <= current_checks.keys() or any(not check_satisfied(c)
                 for c in current_checks.values()) or current_checks["Codex checkpoint"]["id"] != codex["id"]):
             record["waiting"] = "Checks changed during final refresh; await current results"
             return False

@@ -3348,6 +3348,27 @@ class ReviewDataTests(unittest.TestCase):
         self.assertEqual(selected["id"],1)
         self.assertEqual(selected["conclusion"],"failure")
 
+    def test_only_authentic_successful_product_routing_can_satisfy_a_skipped_job(self):
+        remote = Remote()
+        for name, workflow, result, expected in (
+            ("Supervisor tests", "product-ci", "success", True),
+            ("Supervisor tests", "product-ci", "failure", False),
+            ("Core tests", "product-ci", "cancelled", False),
+            ("Full acceptance", "product-ci", "success", False),
+            ("Codex checkpoint", "codex-checkpoint", "success", False),
+        ):
+            candidate = check(name, "skipped")
+            job = {"id": 456, "run_id": 123, "check_run_url":
+                   "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
+                   "head_sha": HEAD, "name": name, "status": "completed", "conclusion": "skipped"}
+            run = {"path": ".github/workflows/" + workflow + ".yml", "event": "pull_request",
+                   "head_sha": HEAD, "status": "completed", "conclusion": result}
+            remote.gh = lambda path: job if path == "actions/jobs/456" else run
+            native = remote.native_check(candidate)
+            self.assertEqual(native["conclusion"], "skipped")
+            self.assertEqual(build_controller.check_satisfied(native), expected)
+            self.assertEqual(not remote.test_failures({name: native}), expected)
+
     def test_release_check_requires_its_own_workflow_and_native_outcome(self):
         for name in ("Release checks", "release-checks"):
             with self.subTest(name=name):
