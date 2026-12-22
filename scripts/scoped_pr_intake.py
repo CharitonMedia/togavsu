@@ -447,15 +447,18 @@ def verified_recovery_dispatch(self, registry, agent_id, prompt, checked_head, p
             if (proof.get("reviewed_base")!=pr["base"]["sha"] or
                     self.gh("compare/"+pr["base"]["sha"]+"..."+head).get("behind_by")!=0):
                 raise DispatchRefused("Recovery requires current integrated target and review",halt=False)
+        # A current explicitly directed repair may change strategy without
+        # resetting the original interrupted attempt or its recovery receipt.
+        continued_rebuild = rebuild if not decision else None
         if integrated:
             prior=agent["runs"][-1]
             if ((number not in PARALLEL_PASU and not rebuild and not decision and not retained_target) or integrated!=prior.get("base") or
                     integrated!=prior.get("published",{}).get("head") or
                     not verify_integrated_result(self,record,integrated,head)):
                 raise DispatchRefused("Recovery integration chain not verified",halt=True)
-            if proof.get("rebuild_target")!=(proof["reviewed_base"] if rebuild else None):
+            if proof.get("rebuild_target")!=(proof["reviewed_base"] if continued_rebuild else None):
                 raise DispatchRefused("Integrated recovery changed the admitted rebuild strategy",halt=True)
-        elif proof.get("rebuild_target")!=rebuild:
+        elif proof.get("rebuild_target")!=continued_rebuild:
             raise DispatchRefused("Recovery changed the admitted rebuild strategy",halt=True)
         entries=record.get('worker_recovery_receipts',[])
         def matches(x):
@@ -825,8 +828,12 @@ def rebuild_prompt(target,prompt):
             " in the isolated lane using a normal forward commit preserving all existing history. Restore the tracked tree to that exact target, then implement ONLY the existing approved contract. Do not reset, force-push, change PR/branch identity, copy unapproved code from the broken version, change protected files or introduce new requirements. Work in small commits and keep model/tool output compact.\n"+prompt)
 
 
-def recovery_prompt(record,entry,number,prompt,new_target=None):
-    target=record.get("scoped_rebuild_targets",{}).get(entry["id"])
+def recovery_prompt(record,entry,number,prompt,new_target=None,*,directed_repair=False):
+    # Honor the current exact repair direction; the historical rebuild
+    # record remains intact but its replacement instruction is not replayed.
+    target=None if directed_repair else record.get("scoped_rebuild_targets",{}).get(entry["id"])
+    if directed_repair:
+        prompt="The assigned agent requested targeted correction of these current locked defects, not replacement. "+prompt
     if target:
         target=new_target or target
         prompt=rebuild_prompt(target,prompt)
@@ -1050,7 +1057,7 @@ def process_reliability(self,spec,record,snapshot,main):
                  'dispatched_problems':dispatched,'time':b.now()}
         if not bounded_recovery(record,receipt,integrated=integrated_rollover):
             return self.halt(task,record,'Three verified recoveries of identical worker failure exhausted')
-        prompt,rebuild_target=recovery_prompt(record,entry,number,compact_prompt(current,number),main if integrated_rollover else None)
+        prompt,rebuild_target=recovery_prompt(record,entry,number,compact_prompt(current,number),main if integrated_rollover else None,directed_repair=directed_recovery)
         proof=dict(receipt,task=task,mode='limit',review_signature=reviewed_pr_signature(pr),checkpoint=checkpoint_identity(check))
         if directed_recovery:
             proof["agent_disposition"]=decision
@@ -1098,7 +1105,7 @@ def process_reliability(self,spec,record,snapshot,main):
         proof={'task':task,'head':head,'mode':'interruption','run':receipt['run'],'cause':receipt['cause'],'problems':problems,'dispatched_problems':receipt['dispatched_problems'],'review_signature':reviewed_pr_signature(pr),'checkpoint':checkpoint_identity(check)}
         if directed_recovery:
             proof["agent_disposition"]=decision
-        prompt,rebuild_target=recovery_prompt(record,entry,number,prompt,main if integrated_rollover else None)
+        prompt,rebuild_target=recovery_prompt(record,entry,number,prompt,main if integrated_rollover else None,directed_repair=directed_recovery)
         if requires_current_target:
             proof["reviewed_base"]=context["base"]
         if integrated_rollover:
