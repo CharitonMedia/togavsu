@@ -1,5 +1,10 @@
 # Unattended build controller
 
+## Current owner decision (December 21, 2026)
+
+The LawLab controller uses `free-first`: isolated LawLab lane runners and their local Qwen models are the primary build path. OpenCode Zen, OpenRouter free, and CheaperInference free are the free rollover pool; non-ZDR public-source routes stay disabled until Patrick explicitly permits retention. CheaperInference DeepSeek V4.1 Flash 1214 is the only paid fallback, through the LawLab-only gateway with ZDR, a conservative pre-request reservation and a shared $39/day America/Chicago spend ceiling. Unknown prices, exhausted budget, unavailable credentials and ambiguous charges fail closed. Provider credentials stay on LawLab, not in candidate environments. No client data, production access, private source or credentials may enter a build lane. Use synthetic data only. Cursor, Claude, OpenCode Go and Codex are not implementation workers under this decision; existing legacy lanes remain held, not automatically reassigned. Codex checkpoints remain independent on Render-1. Historical routing instructions below are superseded by this decision. The main and batch2 STOP files and all individual acceptance holds remain in force; no task is resumed by this change.
+
+
 The controller runs on the build server as Patrick's systemd user timer, togavsu-build-controller.timer; the batch2 instance runs as togavsu-build-controller-batch2.timer (see Batch 2 on its own branch). It starts after boot and runs again two minutes after each completed tick. Linger is enabled, so neither an open chat nor a logged-in desktop is required. Builds, tests and application installs remain in Cursor cloud VMs and GitHub-hosted CI; the build server runs only control operations.
 
 ## Automatic cycle

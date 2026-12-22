@@ -4892,12 +4892,13 @@ class LaneDispatchValidationTests(unittest.TestCase):
         script = "\n".join(l[10:] for l in lines)
         env = dict(os.environ, LANE_AGENT=LANE_AGENT, LANE_RUN="run-12345678-1234-4234-8234-123456789abc",
                    LANE_TASK="one", LANE_BRANCH="claude/togavsu-one-12345678", LANE_BASE="a" * 40,
-                   LANE_WORKER=worker, LANE_MODEL="gpt-6.2-sol", GITHUB_ACTOR="pattalkslaw-del")
+                   LANE_WORKER=worker, LANE_MODEL="gpt-6.2-sol", GITHUB_ACTOR="pattalkslaw-del",
+                   GITHUB_REF="refs/heads/main", GITHUB_RUN_ATTEMPT="1")
         return subprocess.run([sys.executable, "-I", "-c", script], env=env, capture_output=True, text=True)
 
     def test_codex_lanes_run_inside_codex_sandbox_with_the_sign_in_hidden(self):
-        self.assertEqual(self.validate("claude").returncode, 0)
-        self.assertEqual(self.validate("codex").returncode, 0)
+        self.assertNotEqual(self.validate("claude").returncode, 0)
+        self.assertNotEqual(self.validate("codex").returncode, 0)
         text = (Path(__file__).resolve().parents[1] / ".github/workflows/lane-agent.yml").read_text()
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", text)
         check = text[text.index("- name: Check Codex sign-in"):text.index("- name: Start Postgres for Codex")]
@@ -6389,18 +6390,18 @@ class RolloverWorkflowTests(unittest.TestCase):
         script = "\n".join(l[10:] for l in body[:body.index("\n          PY\n")].splitlines())
         env = dict(os.environ, LANE_AGENT=LANE_AGENT, LANE_RUN="run-12345678-1234-4234-8234-123456789abc",
                    LANE_TASK="one", LANE_BRANCH=branch, LANE_BASE="a" * 40, LANE_WORKER=worker, LANE_MODEL=model,
-                   GITHUB_ACTOR="pattalkslaw-del")
+                   GITHUB_ACTOR="pattalkslaw-del", GITHUB_REF="refs/heads/main", GITHUB_RUN_ATTEMPT="1")
         return subprocess.run([sys.executable, "-I", "-c", script], env=env, capture_output=True, text=True).returncode
 
     def test_dispatch_check_takes_model_lists_only_for_opencode_workers(self):
-        self.assertEqual(self.validate("nvidia", ",".join(NVIDIA_MODELS)), 0)
-        self.assertEqual(self.validate("zen", ",".join(ZEN_MODELS)), 0)
-        self.assertEqual(self.validate("cursor", "auto", branch="cursor/togavsu-one-12345678"), 0)
-        self.assertNotEqual(self.validate("cursor", "auto,gpt-5"), 0)
-        self.assertNotEqual(self.validate("nvidia", "a,b;rm -rf /"), 0)
-        self.assertNotEqual(self.validate("nvidia", ",".join(["m"] * 9)), 0)
-        self.assertNotEqual(self.validate("gemini", "x"), 0)
-        self.assertNotEqual(self.validate("zen", "x", branch="other/togavsu-one"), 0)
+        self.assertEqual(self.validate("local", "qwen4-xenithium-b70-1,qwen4-xenithium-b70-2"), 0)
+        self.assertEqual(self.validate("zen", "deepseek-v4.1-flash-free"), 0)
+        self.assertEqual(self.validate("cheaper-free", "beam-contributor,flint-v1.1"), 0)
+        self.assertEqual(self.validate("cheaper-paid", "deepseek-v4.1-flash-1214"), 0)
+        for worker, model in (("codex", "gpt-6.2-sol"), ("cursor", "auto"), ("go", "glm-5.4"),
+                              ("openrouter", "openai/gpt-5"), ("cheaper-paid", "other"), ("zen", "x")):
+            self.assertNotEqual(self.validate(worker, model), 0)
+        self.assertNotEqual(self.validate("zen", "deepseek-v4.1-flash-free", branch="other/togavsu-one"), 0)
         # The controller's patterns mirror the workflow's.
         self.assertTrue(re.fullmatch(build_controller.LANE_MODELS_PATTERN, ",".join(NVIDIA_MODELS)))
 
@@ -6451,13 +6452,11 @@ class RolloverWorkflowTests(unittest.TestCase):
     def test_each_opencode_worker_gets_only_its_own_key_and_a_pinned_cli(self):
         text = self.text()
         run = text[text.index("- name: Run assignment"):text.index("- name: Stop Postgres for Codex")]
-        # Zen lanes run free models with no key, so nothing is billed; Go and OpenRouter lanes each get their own.
-        self.assertIn("OPENCODE_API_KEY: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}", run)
-        self.assertIn("OPENROUTER_API_KEY: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}", run)
-        self.assertNotIn("inputs.worker == 'zen' && secrets", text)
-        self.assertIn("SECRET_GO: ${{ inputs.worker == 'go' && secrets.OPENCODE_API_KEY || '' }}", text)
-        self.assertIn("SECRET_OPENROUTER: ${{ inputs.worker == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}", text)
-        self.assertIn("NVIDIA_API_KEY: ${{ inputs.worker == 'nvidia' && secrets.NVIDIA_API_KEY || '' }}", run)
+        # Only the restricted LawLab gateway token reaches a model worker.
+        self.assertIn("BUILD_GATEWAY_TOKEN: ${{ secrets.TOGAVSU_BUILD_GATEWAY_TOKEN }}", run)
+        for key in ("OPENCODE_API_KEY", "OPENROUTER_API_KEY", "NVIDIA_API_KEY", "CURSOR_API_KEY"):
+            self.assertNotIn(key + ":", run)
+        self.assertIn("SECRET_GATEWAY: ${{ secrets.TOGAVSU_BUILD_GATEWAY_TOKEN }}", text)
         install = text[text.index("- name: Install OpenCode CLI"):text.index("- name: Check Codex sign-in")]
         self.assertIn("sha256sum --check --strict", install)
         self.assertIn('"$bin" --version', install)  # GITHUB_PATH reaches only later steps.

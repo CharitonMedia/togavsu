@@ -100,7 +100,7 @@ def check_satisfied(check):
 PROTECTED = {
     "AGENTS.md", "docs/build/AGENTS.md", "togavsu-core-prd.md",
     ".github/workflows/codex-checkpoint.yml", ".github/workflows/setup-checks.yml", ".github/workflows/lane-agent.yml",
-    "scripts/build_controller.py", "scripts/test_build_controller.py", "scripts/cursor_agents.py",
+    "scripts/build_controller.py", "scripts/test_build_controller.py", "scripts/test_build_inference.py", "scripts/cursor_agents.py",
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
     "docs/build/controller-plan.json", "docs/build/tasks.json", "docs/build/review.schema.json",
     "docs/build/acceptance-locks.json", "scripts/ci/review-pr-scope.py", "scripts/test_review_pr_scope.py",
@@ -675,8 +675,10 @@ LANE_WORKFLOW = ".github/workflows/lane-agent.yml"
 # NVIDIA_API_KEY. Each takes an ordered model list from the plan (zen_models, nvidia_models) and uses the first
 # model that answers.
 # go runs OpenCode Go on Patrick's Go plan with OPENCODE_API_KEY, openrouter runs OpenRouter with OPENROUTER_API_KEY.
-LANE_WORKERS = ("claude", "cursor", "codex", "zen", "go", "openrouter", "nvidia")
-OPENCODE_WORKERS = {"zen": "zen_models", "go": "go_models", "openrouter": "openrouter_models", "nvidia": "nvidia_models"}
+LANE_WORKERS = ("claude", "cursor", "codex", "zen", "go", "openrouter", "nvidia", "local", "cheaper-free", "cheaper-paid")
+FREE_FIRST_WORKERS = {"local", "zen", "openrouter", "cheaper-free", "cheaper-paid"}
+OPENCODE_WORKERS = {"zen": "zen_models", "go": "go_models", "openrouter": "openrouter_models", "nvidia": "nvidia_models", "local": "local_models",
+                    "cheaper-free": "cheaper_free_models", "cheaper-paid": "cheaper_paid_models"}
 OPENCODE_MODEL_LIMIT = 8  # Models one OpenCode lane may try, in order.
 LANE_MODEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,80}"  # Mirrors the Lane agent workflow's dispatch check.
 LANE_MODELS_PATTERN = LANE_MODEL_PATTERN + "(?:," + LANE_MODEL_PATTERN + "){0,%d}" % (OPENCODE_MODEL_LIMIT - 1)
@@ -798,7 +800,7 @@ class ActionsRemote(Remote):
 
     def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main",
                  shares=None, codex_model=None, models=None, rollover=None, limit_retry=None, worker_retry=None,
-                 lane_limits=None, shared_dir=None):
+                 lane_limits=None, shared_dir=None, free_first=False):
         shares = dict(shares or {worker: 1})
         for name, weight in shares.items():
             if name not in WORKERS:
@@ -813,6 +815,9 @@ class ActionsRemote(Remote):
         if len(set(rollover)) != len(rollover) or any(name not in WORKERS for name in rollover):
             raise ValueError("worker_rollover must list known lane workers once each: " + str(rollover))
         used = set(shares) | set(rollover)
+        self.free_first = free_first
+        if free_first and (not used <= FREE_FIRST_WORKERS or "cheaper-paid" in shares):
+            raise ValueError("Free-first plans allow paid DeepSeek only as rollover, never as a share")
         if "cursor" in used and not re.fullmatch(LANE_MODEL_PATTERN, model or ""):
             raise ValueError("Cursor lanes need a valid cursor_model")
         if "codex" in used and not re.fullmatch(LANE_MODEL_PATTERN, codex_model or ""):
@@ -932,6 +937,8 @@ class ActionsRemote(Remote):
             return None
         start = self.rollover.index(current) + 1 if current in self.rollover else 0
         ranked = [w for w in self.rollover[start:] + self.rollover[:start] if w in order and w != current]
+        if self.free_first:
+            ranked.sort(key=lambda w: w == "cheaper-paid")
         return next((w for w in ranked if not self.limited(w, clock) and not self.full(w, registry)), None)
 
     def load(self):
@@ -997,6 +1004,8 @@ class ActionsRemote(Remote):
             if self.limited(name, clock) or self.full(name, registry):
                 at = self.rollover.index(name) + 1 if name in self.rollover else 0
                 order = self.rollover[at:] + self.rollover[:at]  # Wraps, as next_worker does.
+                if self.free_first:
+                    order = sorted(order, key=lambda w: w == "cheaper-paid")
                 name = next((w for w in order if w != name and not self.limited(w, clock)
                              and not self.full(w, registry)), None)
                 if name is None:
@@ -1088,6 +1097,8 @@ class ActionsRemote(Remote):
         # sent, when no worker it could move to is free.
         agent = registry[agent_id]
         current = agent.get("worker", "claude")  # Lanes from before the field ran Claude.
+        if self.free_first and current not in FREE_FIRST_WORKERS:
+            raise DispatchRefused("Legacy worker remains held; owner disposition required", halt=True)
         if not self.limited(current):
             if self.full(current, {k: v for k, v in registry.items() if k != agent_id}):
                 # Another lane holds the worker's only slot (OpenRouter's one lane, say): wait a minute for it.
@@ -1153,6 +1164,8 @@ class ActionsRemote(Remote):
 
     def dispatch_on(self, registry, agent_id, prompt, checked_head=None):
         agent = registry[agent_id]
+        if self.free_first and agent.get("worker") not in FREE_FIRST_WORKERS:
+            raise DispatchRefused("Legacy worker remains held; owner disposition required", halt=True)
         if agent.get("worker") == TAG_WORKER:
             return self.tag_dispatch(registry, agent_id, prompt)
         packed = base64.b64encode(zlib.compress(prompt.encode(), 9)).decode()
@@ -3718,7 +3731,8 @@ def select_remote(plan, state, dry=False):
     # new lanes by weight across "cursor-tag", "cursor", "claude" and "codex"; the backend's own worker must have a
     # share. Codex lanes run on the LawLab Codex runner on Patrick's ChatGPT sign-in, with the plan's codex_model.
     backend = plan.get("worker_backend", "cursor")
-    lane = {"cursor": "cursor", "claude-actions": "claude", TAG_WORKER: TAG_WORKER}.get(backend)
+    lane = {"cursor": "cursor", "claude-actions": "claude", TAG_WORKER: TAG_WORKER,
+            "free-first": "local"}.get(backend)
     if lane:
         retry = plan.get("worker_limit_retry_minutes", 60)
         if isinstance(retry, bool) or not isinstance(retry, int) or retry < 1:
@@ -3728,7 +3742,7 @@ def select_remote(plan, state, dry=False):
                              models={name: plan.get(setting) for name, setting in OPENCODE_WORKERS.items()},
                              rollover=plan.get("worker_rollover"), limit_retry=dt.timedelta(minutes=retry),
                              worker_retry=plan.get("worker_limit_retry"), lane_limits=plan.get("worker_lane_limits"),
-                             shared_dir=state.resolve().parent)
+                             shared_dir=state.resolve().parent, free_first=backend == "free-first")
     if plan.get("worker_shares") or plan.get("worker_rollover"):
         raise ValueError("worker_shares and worker_rollover need a lane worker_backend (cursor-tag, cursor or claude-actions)")
     if backend != "cursor-cloud":

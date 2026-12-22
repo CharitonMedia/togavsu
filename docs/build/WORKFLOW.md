@@ -1,5 +1,10 @@
 # Parallel build workflow
 
+## Current owner decision (December 21, 2026)
+
+The LawLab controller uses `free-first`: isolated LawLab lane runners and their local Qwen models are the primary build path. OpenCode Zen, OpenRouter free, and CheaperInference free are the free rollover pool; non-ZDR public-source routes stay disabled until Patrick explicitly permits retention. CheaperInference DeepSeek V4.1 Flash 1214 is the only paid fallback, through the LawLab-only gateway with ZDR, a conservative pre-request reservation and a shared $39/day America/Chicago spend ceiling. Unknown prices, exhausted budget, unavailable credentials and ambiguous charges fail closed. Provider credentials stay on LawLab, not in candidate environments. No client data, production access, private source or credentials may enter a build lane. Use synthetic data only. Cursor, Claude, OpenCode Go and Codex are not implementation workers under this decision; existing legacy lanes remain held, not automatically reassigned. Codex checkpoints remain independent on Render-1. Historical routing instructions below are superseded by this decision. The main and batch2 STOP files and all individual acceptance holds remain in force; no task is resumed by this change.
+
+
 Implementation agents work in isolated hosted workspaces: Cursor Cloud Agents in Cursor-hosted VMs, or Claude Code lane jobs on GitHub-hosted runners when the controller plan selects the claude-actions backend (see AUTOMATION.md). GitHub holds the canonical source, small PRs, tests and recovery tags. Codex independently reviews the exact base and head revision before merging. The build server holds only the control checkout; do not build or test-install the product on Patrick's machines. Use synthetic data only.
 
 ## Launch and ownership
