@@ -330,7 +330,7 @@ def add_pasu_projects_routes(api) -> None:
             description="Hands off an existing project-linked canonical task via native Pasu Inbox so the recipient receives it in their independent Inbox and continues from the shared project context.",
             body_schema=_obj({
                 "recipient_id": _ID,
-                "request_key": {"type": "string", "minLength": 1, "maxLength": 200},
+                "request_key": {"type": "string", "minLength": 1, "maxLength": 100},
             }, ["recipient_id", "request_key"]),
             response="PasuInboxItem", success="201",
             extra_responses={"200": {"description": "Idempotent replay of an already sent handoff.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}}}}},

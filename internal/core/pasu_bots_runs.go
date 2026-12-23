@@ -22,11 +22,12 @@ import (
 // restart recovers cleanly from the latest checkpoint without duplicating
 // completed stages or effects.
 type pasuBotRuntime struct {
-	mu       sync.Mutex
-	closed   bool
-	active   map[domain.ID]context.CancelFunc
-	wg       sync.WaitGroup
-	memBytes func() uint64 // optional test hook for deterministic memory pressure tests
+	mu         sync.Mutex
+	dispatchMu sync.Mutex
+	closed     bool
+	active     map[domain.ID]context.CancelFunc
+	wg         sync.WaitGroup
+	memBytes   func() uint64 // optional test hook for deterministic memory pressure tests
 }
 
 func newPasuBotRuntime() *pasuBotRuntime {
@@ -957,9 +958,18 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if a.pasuBots != nil {
+		a.pasuBots.dispatchMu.Lock()
+	}
 	updated, err := rows.mutateRun(r.Context(), p.UserID, runID, func(cur *pasuBotRunRecord) error {
 		if cur.State == "complete" {
 			return errPasuBotSkip
+		}
+		if cur.State == "queued" {
+			return domain.Conflict("this run is already queued")
+		}
+		if cur.State == "running" && a.pasuBots != nil && a.pasuBots.isActive(runID) {
+			return domain.Conflict("this run is already executing")
 		}
 		if cur.State == "awaiting_approval" {
 			return domain.Conflict("this run is awaiting human approval")
@@ -995,6 +1005,9 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		cur.UpdatedAt = domain.UnixMicroUTC(a.now())
 		return nil
 	})
+	if a.pasuBots != nil {
+		a.pasuBots.dispatchMu.Unlock()
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -1123,9 +1136,11 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 		localMaxJobs = a.pasuBotEffectiveMaxJobs(pol, true)
 	}
 	for {
+		a.pasuBots.dispatchMu.Lock()
 		a.pasuBots.mu.Lock()
 		if a.pasuBots.closed || len(a.pasuBots.active) >= maxJobs {
 			a.pasuBots.mu.Unlock()
+			a.pasuBots.dispatchMu.Unlock()
 			return
 		}
 		runningLocal := len(a.pasuBots.active)
@@ -1133,6 +1148,7 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 
 		claimed, runMaxJobs, err := rows.claimNextQueuedRun(bgCtx, maxJobs, localMaxJobs, localConns, runningLocal)
 		if err != nil || claimed == nil {
+			a.pasuBots.dispatchMu.Unlock()
 			return
 		}
 		botMaxSeconds := none
@@ -1141,21 +1157,25 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 		}
 		maxSeconds := pasuBotEffectiveRunSeconds(claimed.MaxRunSeconds, botMaxSeconds, pol.MaxRunSeconds)
 		a.pasuBots.mu.Lock()
-		if a.pasuBots.closed || len(a.pasuBots.active) >= runMaxJobs {
+		_, alreadyActive := a.pasuBots.active[claimed.ID]
+		if a.pasuBots.closed || alreadyActive || len(a.pasuBots.active) >= runMaxJobs {
 			closed := a.pasuBots.closed
 			a.pasuBots.mu.Unlock()
-			// Put back to queued if we raced with shutdown or another kicker.
-			_, _ = rows.mutateRun(bgCtx, claimed.ActorID, claimed.ID, func(cur *pasuBotRunRecord) error {
-				if cur.State != "running" {
-					return errPasuBotSkip
-				}
-				cur.State = "queued"
-				if len(cur.Checkpoints) == none {
-					cur.StartedAt = int64(none)
-				}
-				return nil
-			})
-			if closed {
+			if !alreadyActive {
+				// Put back to queued if we raced with shutdown or another kicker.
+				_, _ = rows.mutateRun(bgCtx, claimed.ActorID, claimed.ID, func(cur *pasuBotRunRecord) error {
+					if cur.State != "running" || cur.Attempt != claimed.Attempt {
+						return errPasuBotSkip
+					}
+					cur.State = "queued"
+					if len(cur.Checkpoints) == none {
+						cur.StartedAt = int64(none)
+					}
+					return nil
+				})
+			}
+			a.pasuBots.dispatchMu.Unlock()
+			if closed || alreadyActive {
 				return
 			}
 			a.pasuBots.mu.Lock()
@@ -1170,6 +1190,7 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 		a.pasuBots.active[claimed.ID] = cancel
 		a.pasuBots.wg.Add(oneTask)
 		a.pasuBots.mu.Unlock()
+		a.pasuBots.dispatchMu.Unlock()
 
 		go a.executePasuBotRun(runCtx, cancel, *claimed)
 	}
@@ -1368,6 +1389,9 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 	apID, _ := domain.NewID()
 	elapsedMs := a.now().Sub(started).Milliseconds()
 	_, _ = rows.mutateRun(fin, run.ActorID, run.ID, func(cur *pasuBotRunRecord) error {
+		if cur.Attempt != run.Attempt {
+			return errPasuBotSkip
+		}
 		if cur.State == "cancelled" {
 			if provider != "" && cur.Provider == "" {
 				cur.Provider = provider
@@ -1413,8 +1437,8 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 		cur.Checkpoints = append(cur.Checkpoints, pasuBotCheckpointRecord{
 			ID: cpID, Seq: int64(len(cur.Checkpoints) + oneTask), StageID: stageID,
 			StageName: "inference", Status: "complete", Output: resp.Text,
-			ConnectionID: cur.ConnectionID, ConnectionRevision: cur.ConnectionRevision,
-			Model: cur.Model, Effort: cur.Effort, Provider: provider, Marker: marker,
+			ConnectionID: run.ConnectionID, ConnectionRevision: run.ConnectionRevision,
+			Model: run.Model, Effort: run.Effort, Provider: provider, Marker: marker,
 			CreatedAt: at,
 		})
 		if cur.RequestedAction != "" {

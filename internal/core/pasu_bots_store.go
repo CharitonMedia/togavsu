@@ -236,6 +236,7 @@ type pasuBotRunRecord struct {
 	DataClass              string                    `json:"data_class,omitempty"`
 	IdempotencyKey         string                    `json:"idempotency_key,omitempty"`
 	IdempotencyFingerprint string                    `json:"idempotency_fingerprint,omitempty"`
+	Attempt                int64                     `json:"attempt,omitempty"`
 	State                  string                    `json:"state"`
 	Input                  string                    `json:"input"`
 	ConnectionID           string                    `json:"connection_id"`
@@ -807,6 +808,7 @@ func (s *pasuBotStore) claimNextQueuedRun(ctx context.Context, maxConcurrent, lo
 				continue
 			}
 			at := domain.UnixMicroUTC(s.now())
+			rec.Attempt += int64(oneTask)
 			rec.State = "running"
 			if rec.StartedAt == int64(none) {
 				rec.StartedAt = at

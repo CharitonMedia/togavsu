@@ -101,7 +101,7 @@ func scanCheckpoint(row audit.RowScanner) (Checkpoint, error) {
 // checkpoint, which stage_state.checkpoint_id pins.
 const stageRunQuery = `SELECT ss.stage_id,s.position,s.kind,s.title,ss.state,ss.attempt,ss.last_actor,
 	ss.artifact_file_id,ss.artifact_version_id,ss.updated_at,
-	c.id,c.created_at,c.finished_at,c.outcome,c.connection_id,c.model,c.detail,c.checks,
+	c.id,c.actor,c.created_at,c.finished_at,c.outcome,c.connection_id,c.model,c.detail,c.checks,
 	c.artifact_file_id,c.artifact_version_id
 	FROM pasu_assistant_stage_states ss
 	JOIN pasu_assistant_plan_stages s ON s.id=ss.stage_id
@@ -111,14 +111,14 @@ func scanStageRun(row audit.RowScanner) (StageRun, error) {
 	var sr StageRun
 	var artFile, artVer *domain.ID
 	var updated int64
-	var cpID *domain.ID
+	var cpID, cpActor *domain.ID
 	var cpCreated, cpFinished sql.NullInt64
 	var outcome, checks sql.NullString
 	var cpConn, cpModel, cpDetail sql.NullString
 	var cpFile, cpVer *domain.ID
 	err := row.Scan(&sr.StageID, &sr.Position, &sr.Kind, &sr.Title, &sr.State, &sr.Attempt, &sr.LastActor,
 		&artFile, &artVer, &updated,
-		&cpID, &cpCreated, &cpFinished, &outcome, &cpConn, &cpModel, &cpDetail, &checks, &cpFile, &cpVer)
+		&cpID, &cpActor, &cpCreated, &cpFinished, &outcome, &cpConn, &cpModel, &cpDetail, &checks, &cpFile, &cpVer)
 	if err != nil {
 		return StageRun{}, err
 	}
@@ -129,6 +129,9 @@ func scanStageRun(row audit.RowScanner) (StageRun, error) {
 	if cpID != nil {
 		cp := Checkpoint{ID: *cpID, StageID: sr.StageID, Attempt: sr.Attempt, Outcome: outcome.String,
 			ConnectionID: cpConn.String, Model: cpModel.String, Detail: cpDetail.String, Checks: decodeChecks(checks.String)}
+		if cpActor != nil {
+			cp.Actor = *cpActor
+		}
 		if cpCreated.Valid {
 			cp.CreatedAt = formatTime(cpCreated.Int64)
 		}
@@ -183,7 +186,9 @@ func (s *Service) stageOf(ctx context.Context, stageID domain.ID) (PlanStage, do
 	if err != nil {
 		return PlanStage{}, "", err
 	}
-	st.DependsOn = positions
+	if positions != nil {
+		st.DependsOn = positions
+	}
 	return st, planID, nil
 }
 

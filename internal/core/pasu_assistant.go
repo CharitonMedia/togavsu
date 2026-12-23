@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/access"
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
@@ -26,7 +28,7 @@ func (a *App) openPasuAssistant() {
 	a.PasuAssistant = &pasuassist.Service{
 		Pool: a.Pool, Audit: a.Audit, Access: access.Gate{Policy: a.Practice.Policy}, Now: a.now,
 		RequireNewMatter: a.requireNewPasuMatter,
-		RequireBots:      func(ctx context.Context) error { return pasu.Require(ctx, a.Settings, pasu.Bots) },
+		RequireBots:      func(ctx context.Context) error { return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool)), a.Settings, pasu.Bots) },
 		RevalidateCommit: func(ctx context.Context, p domain.Principal, matterID *domain.ID, hasTask bool) (domain.Principal, error) {
 			needed := []string{"pasu_assistant:write", "files:write"}
 			if hasTask {

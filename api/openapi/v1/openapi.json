@@ -105306,7 +105306,7 @@
                   "request_key": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 200
+                    "maxLength": 100
                   }
                 },
                 "required": [

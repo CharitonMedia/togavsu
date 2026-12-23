@@ -82,10 +82,21 @@
     updateRunButton();
   }
 
+  function isSelectionBlocked() {
+    var sel = picker ? picker.getSelection() : null;
+    return !!(sel && sel.blocked) || !blockedEl.hidden;
+  }
+
   function updateRunButton() {
     var sel = picker ? picker.getSelection() : null;
     var unusable = !currentBot || currentBot.archived || !currentBot.enabled;
-    runSubmitBtn.disabled = unusable || !sel || sel.blocked || !blockedEl.hidden;
+    var selBlocked = isSelectionBlocked();
+    runSubmitBtn.disabled = unusable || !sel || selBlocked;
+    if (runsListEl) {
+      runsListEl.querySelectorAll(".pasu-bot-resume-btn").forEach(function (btn) {
+        btn.disabled = unusable || selBlocked;
+      });
+    }
   }
 
   function fmtTime(value) {
@@ -322,11 +333,17 @@
     if (r.state === "failed" || (r.state === "cancelled" && !approvalDenied)) {
       var resumeBtn = document.createElement("button");
       resumeBtn.type = "button";
+      resumeBtn.className = "pasu-bot-resume-btn";
       resumeBtn.textContent = "Resume from checkpoint";
+      resumeBtn.disabled = !currentBot || currentBot.archived || !currentBot.enabled || isSelectionBlocked();
       resumeBtn.addEventListener("click", async function () {
         try {
           var sel = picker.getSelection();
-          var payload = sel && !sel.blocked ? {
+          if (isSelectionBlocked()) {
+            notice(blockedEl.textContent || "Choose an approved model and effort before resuming.");
+            return;
+          }
+          var payload = sel && sel.connection_id && sel.model ? {
             connection_id: sel.connection_id,
             connection_revision: sel.connection_revision,
             model: sel.model,
