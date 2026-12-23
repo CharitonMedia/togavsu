@@ -1535,7 +1535,9 @@ func TestPGPasuKeyedNoticeAcknowledgementIsBoundedBeforeWrite(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	d.atty.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", "synthetic-keyed-bound")
+	if got := d.atty.do("POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", "synthetic-keyed-bound"); got.code != http.StatusNoContent {
+		t.Fatalf("large keyed request: %d %s", got.code, got.body)
+	}
 	assertUnread := func(want int) {
 		t.Helper()
 		var got int
@@ -1566,7 +1568,9 @@ func TestPGPasuKeyedNoticeAcknowledgementIsBoundedBeforeWrite(t *testing.T) {
 		extraID, domain.UnixMicroUTC(d.app.now()), domain.SystemUserID, d.attyID, title); err != nil {
 		t.Fatal(err)
 	}
-	d.atty.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", "synthetic-keyed-bound")
+	if got := d.atty.do("POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", "synthetic-keyed-bound"); got.code != http.StatusNoContent {
+		t.Fatalf("replayed keyed request: %d %s", got.code, got.body)
+	}
 	assertUnread(1)
 	d.atty.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
 	assertUnread(0)
