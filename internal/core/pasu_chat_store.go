@@ -42,6 +42,8 @@ type pasuChatRecord struct {
 	ID                      domain.ID               `json:"id"`
 	OwnerID                 domain.ID               `json:"owner_id"`
 	MatterID                string                  `json:"matter_id,omitempty"`
+	ProjectID               domain.ID               `json:"project_id,omitempty"`
+	ProjectSourceIDs        []domain.ID             `json:"project_source_ids,omitempty"`
 	Visibility              string                  `json:"visibility"`
 	DraftText               string                  `json:"draft_text,omitempty"`
 	DraftConnectionID       string                  `json:"draft_connection_id,omitempty"`
@@ -59,21 +61,22 @@ type pasuChatRecord struct {
 }
 
 type pasuChatMessageRecord struct {
-	ID                 domain.ID               `json:"id"`
-	Seq                int64                   `json:"seq"`
-	Role               string                  `json:"role"`
-	Body               string                  `json:"body"`
-	State              string                  `json:"state"`
-	RetryOf            domain.ID               `json:"retry_of,omitempty"`
-	ConnectionID       string                  `json:"connection_id,omitempty"`
-	ConnectionRevision int64                   `json:"connection_revision,omitempty"`
-	Model              string                  `json:"model,omitempty"`
-	Effort             string                  `json:"effort,omitempty"`
-	Provider           string                  `json:"provider,omitempty"`
-	Marker             string                  `json:"marker,omitempty"`
-	Attachments        []pasuChatAttachmentRef `json:"attachments,omitempty"`
-	CreatedAt          int64                   `json:"created_at"`
-	UpdatedAt          int64                   `json:"updated_at"`
+	ID                 domain.ID                   `json:"id"`
+	Seq                int64                       `json:"seq"`
+	Role               string                      `json:"role"`
+	Body               string                      `json:"body"`
+	State              string                      `json:"state"`
+	RetryOf            domain.ID                   `json:"retry_of,omitempty"`
+	ConnectionID       string                      `json:"connection_id,omitempty"`
+	ConnectionRevision int64                       `json:"connection_revision,omitempty"`
+	Model              string                      `json:"model,omitempty"`
+	Effort             string                      `json:"effort,omitempty"`
+	Provider           string                      `json:"provider,omitempty"`
+	Marker             string                      `json:"marker,omitempty"`
+	Attachments        []pasuChatAttachmentRef     `json:"attachments,omitempty"`
+	ProjectManifest    *pasuProjectContextManifest `json:"project_manifest,omitempty"`
+	CreatedAt          int64                       `json:"created_at"`
+	UpdatedAt          int64                       `json:"updated_at"`
 }
 
 type pasuChatShareRecord struct {

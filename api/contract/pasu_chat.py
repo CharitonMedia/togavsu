@@ -18,6 +18,7 @@ _MESSAGE = _obj({
     "model": {"type": "string"}, "effort": _EFFORT,
     "provider": {"type": "string"}, "marker": {"type": "string"},
     "attachments": {"type": "array", "items": _ATTACHMENT, "maxItems": 8},
+    "project_manifest": {"type": "object"},
     "created_at": _STAMP, "updated_at": _STAMP,
 }, ["id", "seq", "role", "body", "state", "created_at", "updated_at"])
 _DRAFT = _obj({
@@ -32,7 +33,7 @@ _FILING = _obj({"file_id": _ID, "version_id": _ID, "destination": {"type": "stri
                 "matter_id": _ID, "folder_id": _ID, "created_at": _STAMP},
                ["file_id", "version_id", "destination", "created_at"])
 _CONVERSATION = _obj({
-    "id": _ID, "owner_id": _ID, "matter_id": _ID,
+    "id": _ID, "owner_id": _ID, "matter_id": _ID, "project_id": _ID,
     "visibility": {"type": "string", "enum": ["private", "shared"]},
     "version": {"type": "integer", "minimum": 1},
     "created_at": _STAMP, "updated_at": _STAMP,

@@ -101,6 +101,57 @@ type pasuProjectMessage struct {
 	CreatedAt           int64       `json:"created_at"`
 }
 
+type pasuProjectManifestSource struct {
+	SourceID  domain.ID `json:"source_id"`
+	FileID    domain.ID `json:"file_id"`
+	VersionID domain.ID `json:"version_id"`
+	FileName  string    `json:"file_name"`
+	SHA256    string    `json:"sha256"`
+}
+
+type pasuProjectContextManifest struct {
+	ProjectID           domain.ID                   `json:"project_id"`
+	ProjectVersion      int64                       `json:"project_version"`
+	InstructionRevision int64                       `json:"instruction_revision"`
+	InstructionSHA256   string                      `json:"instruction_sha256,omitempty"`
+	Sources             []pasuProjectManifestSource `json:"sources"`
+	CapturedAt          int64                       `json:"captured_at"`
+}
+
+type pasuProjectDraftVersion struct {
+	Version            int64                      `json:"version"`
+	Content            string                     `json:"content"`
+	SHA256             string                     `json:"sha256"`
+	AuthorID           domain.ID                  `json:"author_id"`
+	BotID              domain.ID                  `json:"bot_id,omitempty"`
+	ConnectionID       string                     `json:"connection_id"`
+	ConnectionRevision int64                      `json:"connection_revision"`
+	Model              string                     `json:"model"`
+	Effort             string                     `json:"effort,omitempty"`
+	Provider           string                     `json:"provider,omitempty"`
+	Marker             string                     `json:"marker,omitempty"`
+	Manifest           pasuProjectContextManifest `json:"manifest"`
+	CreatedAt          int64                      `json:"created_at"`
+}
+
+type pasuProjectDraftRecord struct {
+	ID                domain.ID                 `json:"id"`
+	Title             string                    `json:"title"`
+	OutputName        string                    `json:"output_name"`
+	EntityGroupID     domain.ID                 `json:"entity_group_id,omitempty"`
+	TaskID            domain.ID                 `json:"task_id,omitempty"`
+	State             string                    `json:"state"`
+	CurrentVersion    int64                     `json:"current_version"`
+	Versions          []pasuProjectDraftVersion `json:"versions"`
+	PromotedFileID    domain.ID                 `json:"promoted_file_id,omitempty"`
+	PromotedVersionID domain.ID                 `json:"promoted_version_id,omitempty"`
+	PromotedBy        domain.ID                 `json:"promoted_by,omitempty"`
+	PromotedAt        int64                     `json:"promoted_at,omitempty"`
+	CreatedBy         domain.ID                 `json:"created_by"`
+	CreatedAt         int64                     `json:"created_at"`
+	UpdatedAt         int64                     `json:"updated_at"`
+}
+
 type pasuProjectRecord struct {
 	ID                   domain.ID                       `json:"id"`
 	Version              int64                           `json:"version"`
@@ -119,6 +170,7 @@ type pasuProjectRecord struct {
 	Sources              []pasuProjectSourceRef          `json:"sources,omitempty"`
 	Tasks                []pasuProjectTaskLink           `json:"tasks,omitempty"`
 	Messages             []pasuProjectMessage            `json:"messages,omitempty"`
+	Drafts               []pasuProjectDraftRecord        `json:"drafts,omitempty"`
 	Archived             bool                            `json:"archived"`
 	CreatedBy            domain.ID                       `json:"created_by"`
 	UpdatedBy            domain.ID                       `json:"updated_by"`

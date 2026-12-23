@@ -36,6 +36,11 @@ func (a *App) pasuProjectRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/pasu/projects/{project_id}/messages", a.pasuProjectPostMessage)
 	m.HandleFunc("POST /api/v1/pasu/projects/{project_id}/tasks", a.pasuProjectLinkTask)
 	m.HandleFunc("POST /api/v1/pasu/projects/{project_id}/tasks/{task_id}/handoff", a.pasuProjectHandoffTask)
+	m.HandleFunc("POST /api/v1/pasu/projects/{project_id}/chats", a.pasuProjectLaunchChat)
+	m.HandleFunc("POST /api/v1/pasu/projects/{project_id}/runs", a.pasuProjectRunAssistant)
+	m.HandleFunc("GET /api/v1/pasu/projects/{project_id}/drafts", a.pasuProjectListDrafts)
+	m.HandleFunc("POST /api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume", a.pasuProjectResumeDraft)
+	m.HandleFunc("POST /api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote", a.pasuProjectPromoteDraft)
 }
 
 func (a *App) pasuProjectGuard(p domain.Principal, write bool) error {
@@ -286,6 +291,7 @@ type pasuProjectView struct {
 	RelatedMatters       []pasuProjectRelatedMatterView      `json:"related_matters"`
 	Sources              []pasuProjectSourceView             `json:"sources"`
 	Tasks                []pasuProjectTaskView               `json:"tasks"`
+	Drafts               []pasuProjectDraftView              `json:"drafts"`
 	MessageCount         int                                 `json:"message_count"`
 	Archived             bool                                `json:"archived"`
 	CreatedBy            domain.ID                           `json:"created_by"`
@@ -377,6 +383,10 @@ func (a *App) pasuProjectHydrate(ctx context.Context, p domain.Principal, rec pa
 			Task:          task,
 		})
 	}
+	drafts := make([]pasuProjectDraftView, 0, len(rec.Drafts))
+	for _, dr := range rec.Drafts {
+		drafts = append(drafts, pasuProjectDraftViewOf(dr))
+	}
 	return pasuProjectView{
 		ID:                   rec.ID,
 		Version:              rec.Version,
@@ -394,6 +404,7 @@ func (a *App) pasuProjectHydrate(ctx context.Context, p domain.Principal, rec pa
 		RelatedMatters:       related,
 		Sources:              sources,
 		Tasks:                tasks,
+		Drafts:               drafts,
 		MessageCount:         len(rec.Messages),
 		Archived:             rec.Archived,
 		CreatedBy:            rec.CreatedBy,

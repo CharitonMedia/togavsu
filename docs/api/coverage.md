@@ -635,5 +635,10 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/messages` | `postPasuProjectMessage` | required:postPasuProjectMessage | admin, attorney, staff | pasu_projects:write |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/tasks` | `linkPasuProjectTask` | required:linkPasuProjectTask | admin, attorney, staff | pasu_projects:write, pasu_tasks:write |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/tasks/{task_id}/handoff` | `handoffPasuProjectTask` | required:handoffPasuProjectTask | admin, attorney, staff | pasu_projects:write, pasu_inbox:write |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/chats` | `launchPasuProjectChat` | required:launchPasuProjectChat | admin, attorney, staff | pasu_projects:read, pasu_chat:write, files:read |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/runs` | `runPasuProjectAssistant` | required:runPasuProjectAssistant | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
+| pasu-projects | `GET` | `/api/v1/pasu/projects/{project_id}/drafts` | `listPasuProjectDrafts` | required:listPasuProjectDrafts | admin, attorney, staff | pasu_projects:read |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 630.
+Operations: 635.

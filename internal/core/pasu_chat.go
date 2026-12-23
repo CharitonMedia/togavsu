@@ -197,28 +197,34 @@ type pasuChatAttachmentRef struct {
 }
 
 type pasuChatMessageView struct {
-	ID                 domain.ID               `json:"id"`
-	Seq                int64                   `json:"seq"`
-	Role               string                  `json:"role"`
-	Body               string                  `json:"body"`
-	State              string                  `json:"state"`
-	RetryOf            domain.ID               `json:"retry_of,omitempty"`
-	ConnectionID       string                  `json:"connection_id,omitempty"`
-	ConnectionRevision int64                   `json:"connection_revision,omitempty"`
-	Model              string                  `json:"model,omitempty"`
-	Effort             string                  `json:"effort,omitempty"`
-	Provider           string                  `json:"provider,omitempty"`
-	Marker             string                  `json:"marker,omitempty"`
-	Attachments        []pasuChatAttachmentRef `json:"attachments,omitempty"`
-	CreatedAt          string                  `json:"created_at"`
-	UpdatedAt          string                  `json:"updated_at"`
+	ID                 domain.ID                       `json:"id"`
+	Seq                int64                           `json:"seq"`
+	Role               string                          `json:"role"`
+	Body               string                          `json:"body"`
+	State              string                          `json:"state"`
+	RetryOf            domain.ID                       `json:"retry_of,omitempty"`
+	ConnectionID       string                          `json:"connection_id,omitempty"`
+	ConnectionRevision int64                           `json:"connection_revision,omitempty"`
+	Model              string                          `json:"model,omitempty"`
+	Effort             string                          `json:"effort,omitempty"`
+	Provider           string                          `json:"provider,omitempty"`
+	Marker             string                          `json:"marker,omitempty"`
+	Attachments        []pasuChatAttachmentRef         `json:"attachments,omitempty"`
+	ProjectManifest    *pasuProjectContextManifestView `json:"project_manifest,omitempty"`
+	CreatedAt          string                          `json:"created_at"`
+	UpdatedAt          string                          `json:"updated_at"`
 }
 
 func pasuChatMessageViewOf(m pasuChatMessageRecord) pasuChatMessageView {
+	var manifestView *pasuProjectContextManifestView
+	if m.ProjectManifest != nil {
+		mv := pasuProjectManifestViewOf(*m.ProjectManifest)
+		manifestView = &mv
+	}
 	return pasuChatMessageView{
 		ID: m.ID, Seq: m.Seq, Role: m.Role, Body: m.Body, State: m.State, RetryOf: m.RetryOf,
 		ConnectionID: m.ConnectionID, ConnectionRevision: m.ConnectionRevision, Model: m.Model, Effort: m.Effort,
-		Provider: m.Provider, Marker: m.Marker, Attachments: m.Attachments,
+		Provider: m.Provider, Marker: m.Marker, Attachments: m.Attachments, ProjectManifest: manifestView,
 		CreatedAt: domain.FormatUTC(time.UnixMicro(m.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(m.UpdatedAt)),
 	}
 }
@@ -270,6 +276,7 @@ type pasuChatConversationView struct {
 	ID         domain.ID             `json:"id"`
 	OwnerID    domain.ID             `json:"owner_id"`
 	MatterID   string                `json:"matter_id,omitempty"`
+	ProjectID  domain.ID             `json:"project_id,omitempty"`
 	Visibility string                `json:"visibility"`
 	Version    int64                 `json:"version"`
 	CreatedAt  string                `json:"created_at"`
@@ -300,7 +307,7 @@ func (a *App) pasuChatVisibleMessages(ctx context.Context, p domain.Principal, r
 
 func (a *App) pasuChatView(ctx context.Context, p domain.Principal, rec pasuChatRecord, kind pasuChatAccess) (pasuChatConversationView, error) {
 	view := pasuChatConversationView{
-		ID: rec.ID, OwnerID: rec.OwnerID, MatterID: rec.MatterID, Visibility: rec.Visibility, Version: rec.Version,
+		ID: rec.ID, OwnerID: rec.OwnerID, MatterID: rec.MatterID, ProjectID: rec.ProjectID, Visibility: rec.Visibility, Version: rec.Version,
 		CreatedAt: domain.FormatUTC(time.UnixMicro(rec.CreatedAt)), UpdatedAt: domain.FormatUTC(time.UnixMicro(rec.UpdatedAt)),
 		Messages: a.pasuChatVisibleMessages(ctx, p, rec.Messages),
 	}
