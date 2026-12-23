@@ -1135,7 +1135,11 @@ type trustBody struct {
 	ClientID       domain.ID     `json:"client_id"`
 	TrustAccountID domain.ID     `json:"trust_account_id"`
 	AmountCents    *domain.Cents `json:"amount_cents"`
-	EffectiveOn    string        `json:"effective_on"`
+}
+
+type invoiceTrustBody struct {
+	trustBody
+	EffectiveOn string `json:"effective_on"`
 }
 
 func (b trustBody) amount() (domain.Cents, error) {
@@ -1146,7 +1150,7 @@ func (b trustBody) amount() (domain.Cents, error) {
 }
 
 func (h *Handler) applyTrust(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	var body trustBody
+	var body invoiceTrustBody
 	h.write(w, r, p, &body, func() (int, any, error) {
 		amount, err := body.amount()
 		if err != nil {

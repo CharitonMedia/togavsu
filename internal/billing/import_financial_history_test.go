@@ -23,32 +23,23 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 
 	// 1. Historical paid invoice with time/expense links, due_on, sent_at, paid_at,
 	// source_status, and two linked operating payments replayed once with actual dates.
+	inv1Lines := []any{
+		map[string]any{"kind": LineTime, "source_id": te.ID, "description": "Draft pleading", "amount_cents": 250_00},
+		map[string]any{"kind": LineExpense, "source_id": ex.ID, "description": "Court filing fee", "amount_cents": 75_00},
+	}
+	inv1Pays := []any{
+		map[string]any{"contact_id": client, "amount_cents": 200_00, "method": "check", "reference_number": "CHK-901", "received_on": "2023-03-10"},
+		map[string]any{"amount_cents": 125_00, "method": "ach", "reference_number": "ACH-902", "received_on": "2023-03-25"},
+	}
 	code, body, _ := a.do(f.attorney, http.MethodPost, "/api/v1/invoices:bulk", map[string]any{
 		"items": []any{
 			map[string]any{
-				"matter_id":     m.ID,
-				"number":        "HIST-2023-101",
-				"issued_on":     "2023-03-01",
-				"due_on":        "2023-03-31",
-				"sent_at":       "2023-03-02T14:30:00Z",
-				"paid_at":       "2023-03-25",
-				"status":        StatusPaid,
-				"source_status": "settled_in_full",
-				"lines": []any{
-					map[string]any{"kind": LineTime, "source_id": te.ID, "description": "Draft pleading", "amount_cents": 250_00},
-					map[string]any{"kind": LineExpense, "source_id": ex.ID, "description": "Court filing fee", "amount_cents": 75_00},
-				},
-				"payments": []any{
-					map[string]any{"contact_id": client, "amount_cents": 200_00, "method": "check", "reference_number": "CHK-901", "received_on": "2023-03-10"},
-					map[string]any{"amount_cents": 125_00, "method": "ach", "reference_number": "ACH-902", "received_on": "2023-03-25"},
-				},
-				"subtotal_cents":    325_00,
-				"adjustment_cents":  0,
-				"interest_cents":    0,
-				"total_cents":       325_00,
-				"amount_paid_cents": 325_00,
-				"balance_due_cents": 0,
-				"write_off_cents":   0,
+				"matter_id": m.ID, "number": "HIST-2023-101", "issued_on": "2023-03-01", "due_on": "2023-03-31",
+				"sent_at": "2023-03-02T14:30:00Z", "paid_at": "2023-03-25",
+				"status": StatusPaid, "source_status": "settled_in_full",
+				"lines": inv1Lines, "payments": inv1Pays,
+				"subtotal_cents": 325_00, "adjustment_cents": 0, "interest_cents": 0,
+				"total_cents": 325_00, "amount_paid_cents": 325_00, "balance_due_cents": 0, "write_off_cents": 0,
 			},
 		},
 	})
@@ -98,29 +89,38 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 		t.Fatalf("duplicate payment on paid invoice: %d %s", code, body)
 	}
 
-	// 2. Historical sent invoice mapped from source_status="partially_paid", then settled by
-	// replaying a linked payment via POST /api/v1/payments with historical received_on.
+	// 1b. Same-day date-only paid_at alongside a timestamped sent_at is accepted.
+	sameDayLines := []any{map[string]any{"kind": LineFlatFee, "description": "Same-day fee", "amount_cents": 80_00}}
+	sameDayPays := []any{map[string]any{"amount_cents": 80_00, "method": "check", "reference_number": "CHK-SAME", "received_on": "2023-03-02"}}
 	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices:bulk", map[string]any{
 		"items": []any{
 			map[string]any{
-				"matter_id":     m.ID,
-				"number":        "HIST-2023-102",
-				"issued_on":     "2023-04-01",
-				"due_on":        "2023-05-01",
-				"sent_at":       "2023-04-02",
-				"status":        StatusSent,
-				"source_status": "partially_paid",
-				"lines":         []any{map[string]any{"kind": LineFlatFee, "description": "Historical fee", "amount_cents": 500_00}},
-				"payments": []any{
-					map[string]any{"amount_cents": 200_00, "method": "check", "reference_number": "CHK-950", "received_on": "2023-04-10"},
-				},
-				"subtotal_cents":    500_00,
-				"adjustment_cents":  0,
-				"interest_cents":    0,
-				"total_cents":       500_00,
-				"amount_paid_cents": 200_00,
-				"balance_due_cents": 300_00,
-				"write_off_cents":   0,
+				"matter_id": m.ID, "number": "HIST-2023-101B", "issued_on": "2023-03-02", "due_on": "2023-03-31",
+				"sent_at": "2023-03-02T14:30:00Z", "paid_at": "2023-03-02", "status": StatusPaid,
+				"lines": sameDayLines, "payments": sameDayPays,
+				"subtotal_cents": 80_00, "adjustment_cents": 0, "interest_cents": 0,
+				"total_cents": 80_00, "amount_paid_cents": 80_00, "balance_due_cents": 0, "write_off_cents": 0,
+			},
+		},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("same-day date-only paid_at import: %d %s", code, body)
+	}
+
+	// 2. Historical sent invoice mapped from source_status="partially_paid", then settled by
+	// replaying a linked payment via POST /api/v1/payments with historical received_on.
+	inv2Lines := []any{map[string]any{"kind": LineFlatFee, "description": "Historical fee", "amount_cents": 500_00}}
+	inv2Pays := []any{
+		map[string]any{"amount_cents": 200_00, "method": "check", "reference_number": "CHK-950", "received_on": "2023-04-10"},
+	}
+	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices:bulk", map[string]any{
+		"items": []any{
+			map[string]any{
+				"matter_id": m.ID, "number": "HIST-2023-102", "issued_on": "2023-04-01", "due_on": "2023-05-01",
+				"sent_at": "2023-04-02", "status": StatusSent, "source_status": "partially_paid",
+				"lines": inv2Lines, "payments": inv2Pays,
+				"subtotal_cents": 500_00, "adjustment_cents": 0, "interest_cents": 0,
+				"total_cents": 500_00, "amount_paid_cents": 200_00, "balance_due_cents": 300_00, "write_off_cents": 0,
 			},
 		},
 	})
@@ -149,12 +149,12 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 	}
 
 	// 2b. Reverse-chronological payment replay derives paid_at from the latest payment date.
+	inv2bLines := []any{map[string]any{"kind": LineFlatFee, "description": "Reverse-order replay fee", "amount_cents": 200_00}}
 	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices:bulk", map[string]any{
 		"items": []any{
 			map[string]any{
 				"matter_id": m.ID, "number": "HIST-2023-102B", "issued_on": "2023-01-01", "due_on": "2023-01-31",
-				"sent_at": "2023-01-02", "status": StatusSent,
-				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Reverse-order replay fee", "amount_cents": 200_00}},
+				"sent_at": "2023-01-02", "status": StatusSent, "lines": inv2bLines,
 				"subtotal_cents": 200_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 200_00, "amount_paid_cents": 0, "balance_due_cents": 200_00, "write_off_cents": 0,
 			},
@@ -187,6 +187,9 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 	// 3. Refusals: payment total mismatch, unmapped status, paid_at before sent_at,
 	// internal_transfer payment method — none write rows.
 	beforeInvs, _ := f.svc.Invoices(f.ctx, f.attorney, InvoiceFilter{MatterID: m.ID})
+	feeLine := []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}}
+	shortPay := []any{map[string]any{"amount_cents": 90_00, "method": "check", "received_on": "2023-05-05"}}
+	internalPay := []any{map[string]any{"amount_cents": 100_00, "method": MethodInternal, "received_on": "2023-05-05"}}
 	badItems := []struct {
 		name string
 		item map[string]any
@@ -196,8 +199,7 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 			"payments sum mismatch",
 			map[string]any{
 				"matter_id": m.ID, "number": "BAD-1", "issued_on": "2023-05-01", "status": StatusPaid,
-				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
-				"payments": []any{map[string]any{"amount_cents": 90_00, "method": "check", "received_on": "2023-05-05"}},
+				"lines": feeLine, "payments": shortPay,
 				"subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 100_00, "amount_paid_cents": 100_00, "balance_due_cents": 0, "write_off_cents": 0,
 			},
@@ -207,8 +209,7 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 			"unmapped status",
 			map[string]any{
 				"matter_id": m.ID, "number": "BAD-2", "issued_on": "2023-05-01", "status": "overdue",
-				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
-				"subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
+				"lines": feeLine, "subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 100_00, "amount_paid_cents": 0, "balance_due_cents": 100_00, "write_off_cents": 0,
 			},
 			"status",
@@ -216,9 +217,18 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 		{
 			"paid_at before sent_at",
 			map[string]any{
-				"matter_id": m.ID, "number": "BAD-3", "issued_on": "2023-05-01", "sent_at": "2023-05-10", "paid_at": "2023-05-09",
-				"status": StatusPaid,
-				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
+				"matter_id": m.ID, "number": "BAD-3", "issued_on": "2023-05-01",
+				"sent_at": "2023-05-10", "paid_at": "2023-05-09", "status": StatusPaid, "lines": feeLine,
+				"subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
+				"total_cents": 100_00, "amount_paid_cents": 100_00, "balance_due_cents": 0, "write_off_cents": 0,
+			},
+			"paid_at",
+		},
+		{
+			"timestamped paid_at before timestamped sent_at on same day",
+			map[string]any{
+				"matter_id": m.ID, "number": "BAD-3B", "issued_on": "2023-05-01",
+				"sent_at": "2023-05-10T14:30:00Z", "paid_at": "2023-05-10T14:00:00Z", "status": StatusPaid, "lines": feeLine,
 				"subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 100_00, "amount_paid_cents": 100_00, "balance_due_cents": 0, "write_off_cents": 0,
 			},
@@ -228,8 +238,7 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 			"internal_transfer refused in invoice payments",
 			map[string]any{
 				"matter_id": m.ID, "number": "BAD-4", "issued_on": "2023-05-01", "status": StatusPaid,
-				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
-				"payments": []any{map[string]any{"amount_cents": 100_00, "method": MethodInternal, "received_on": "2023-05-05"}},
+				"lines": feeLine, "payments": internalPay,
 				"subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 100_00, "amount_paid_cents": 100_00, "balance_due_cents": 0, "write_off_cents": 0,
 			},
@@ -247,13 +256,14 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 		t.Fatalf("rejected batches wrote invoices: before=%d after=%d", len(beforeInvs), len(afterInvs))
 	}
 
-	// 4. Historical apply-trust preserves effective_on on trust posting and invoice payment.
+	// 4. Historical apply-trust preserves effective_on on trust posting and invoice payment,
+	// while the flat-fee apply endpoint still rejects unsupported effective_on.
+	inv3Lines := []any{map[string]any{"kind": LineFlatFee, "description": "Trust-funded fee", "amount_cents": 150_00}}
 	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices:bulk", map[string]any{
 		"items": []any{
 			map[string]any{
 				"matter_id": m.ID, "number": "HIST-2023-103", "issued_on": "2023-06-01", "due_on": "2023-06-30",
-				"sent_at": "2023-06-01", "status": StatusSent,
-				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Trust-funded fee", "amount_cents": 150_00}},
+				"sent_at": "2023-06-01", "status": StatusSent, "lines": inv3Lines,
 				"subtotal_cents": 150_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 150_00, "amount_paid_cents": 0, "balance_due_cents": 150_00, "write_off_cents": 0,
 			},
@@ -279,12 +289,21 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 		t.Fatalf("trust-settled invoice lost paid_at: %d %s", code, body)
 	}
 
+	flatM, flatClient := f.matter("Flat Fee Unknown Field", billingFlat, 100_00, 0)
+	f.deposit(flatM.ID, flatClient, 100_00)
+	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/billing/flat-fees/"+string(flatM.ID)+"/apply", map[string]any{
+		"client_id": flatClient, "trust_account_id": f.account, "amount_cents": 100_00, "effective_on": "2023-06-15",
+	})
+	if code != http.StatusBadRequest {
+		t.Fatalf("flat-fee apply with unsupported effective_on: got %d %s, want 400", code, body)
+	}
+
 	// Accountant cannot bulk-import paid invoices.
+	acctLines := []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 10_00}}
 	code, body, _ = a.do(f.accountant, http.MethodPost, "/api/v1/invoices:bulk", map[string]any{
 		"items": []any{
 			map[string]any{
-				"matter_id": m.ID, "number": "ACCT-1", "issued_on": "2023-07-01", "status": StatusSent,
-				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 10_00}},
+				"matter_id": m.ID, "number": "ACCT-1", "issued_on": "2023-07-01", "status": StatusSent, "lines": acctLines,
 				"subtotal_cents": 10_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 10_00, "amount_paid_cents": 0, "balance_due_cents": 10_00, "write_off_cents": 0,
 			},

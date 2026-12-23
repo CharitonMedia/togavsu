@@ -7,15 +7,11 @@ import (
 )
 
 // TestImportFinancialHistoryOnCore covers IMPORT-03 and IMPORT-04 end-to-end against
-// Postgres with real billing and trust services:
-//   - Historical invoice import preserves original number, issued_on, due_on, sent_at,
-//     paid_at, source_status, line items, time/expense links, exact integer-cent totals,
-//     and single linked-payment replay using actual received_on dates.
-//   - Historical trust import preserves effective_on on deposits, transfers, withdrawals,
-//     and reversals, preserves and validates invoice_id links on transfers and their
-//     reversals, imports trust payments + linked deposits exactly once (never twice),
-//     reconciles per-account and per-matter totals to integer cents, and keeps
-//     below-zero flags intact without auto-adjustment.
+// Postgres with real billing and trust services. It verifies historical invoice number,
+// dates, source_status, line links, integer-cent totals, and single linked-payment replay,
+// plus historical trust effective dates, validated invoice links on transfers and reversals,
+// single-entry trust payment posting, exact per-account and per-matter reconciliation, and
+// preserved below-zero flags with no auto-adjustments.
 func TestImportFinancialHistoryOnCore(t *testing.T) {
 	f := newFin(t)
 	m1, c1 := f.matter("Financial History Matter 1", "fin1@example.com", nil)
@@ -33,30 +29,30 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 
 	// IMPORT-03: import two historical invoices on m1 (one paid with two linked operating
 	// payments; one open sent with source_status mapped from "awaiting_trust").
+	inv1Lines := []any{
+		map[string]any{"kind": "time", "source_id": te, "description": "Legal work", "amount_cents": 200_00},
+		map[string]any{"kind": "expense", "source_id": exID, "description": "Filing fee", "amount_cents": 50_00},
+	}
+	inv1Pays := []any{
+		map[string]any{"contact_id": c1, "amount_cents": 150_00, "method": "check", "reference_number": "CHK-1", "received_on": "2023-03-10"},
+		map[string]any{"contact_id": c1, "amount_cents": 100_00, "method": "ach", "reference_number": "ACH-2", "received_on": "2023-03-20"},
+	}
+	inv2Lines := []any{
+		map[string]any{"kind": "flat_fee", "description": "Retainer draw", "amount_cents": 300_00},
+	}
 	bulkInv := f.atty.must(http.StatusCreated, "POST", "/api/v1/invoices:bulk", map[string]any{
 		"items": []any{
 			map[string]any{
 				"matter_id": m1, "number": "LEG-2023-001", "issued_on": "2023-03-01", "due_on": "2023-03-31",
 				"sent_at": "2023-03-02T12:00:00Z", "paid_at": "2023-03-20T00:00:00Z",
 				"status": "paid", "source_status": "closed_paid",
-				"lines": []any{
-					map[string]any{"kind": "time", "source_id": te, "description": "Legal work", "amount_cents": 200_00},
-					map[string]any{"kind": "expense", "source_id": exID, "description": "Filing fee", "amount_cents": 50_00},
-				},
-				"payments": []any{
-					map[string]any{"contact_id": c1, "amount_cents": 150_00, "method": "check", "reference_number": "CHK-1", "received_on": "2023-03-10"},
-					map[string]any{"contact_id": c1, "amount_cents": 100_00, "method": "ach", "reference_number": "ACH-2", "received_on": "2023-03-20"},
-				},
+				"lines": inv1Lines, "payments": inv1Pays,
 				"subtotal_cents": 250_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 250_00, "amount_paid_cents": 250_00, "balance_due_cents": 0, "write_off_cents": 0,
 			},
 			map[string]any{
 				"matter_id": m1, "number": "LEG-2023-002", "issued_on": "2023-04-01", "due_on": "2023-04-30",
-				"sent_at": "2023-04-02T09:00:00Z",
-				"status": "sent", "source_status": "awaiting_trust",
-				"lines": []any{
-					map[string]any{"kind": "flat_fee", "description": "Retainer draw", "amount_cents": 300_00},
-				},
+				"sent_at": "2023-04-02T09:00:00Z", "status": "sent", "source_status": "awaiting_trust", "lines": inv2Lines,
 				"subtotal_cents": 300_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 300_00, "amount_paid_cents": 0, "balance_due_cents": 300_00, "write_off_cents": 0,
 			},
@@ -76,9 +72,9 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 		t.Fatalf("imported invoice 2 status mapping lost: %s", bulkInv.body)
 	}
 	// Verify exactly 2 operating payments exist for inv1 with their actual dates.
-	inv1Pays := f.atty.must(http.StatusOK, "GET", "/api/v1/payments?invoice_id="+inv1ID, nil)
-	if rows := inv1Pays.json["data"].([]any); len(rows) != 2 {
-		t.Fatalf("expected 2 payments on inv1, got %d: %s", len(rows), inv1Pays.body)
+	inv1PaysResp := f.atty.must(http.StatusOK, "GET", "/api/v1/payments?invoice_id="+inv1ID, nil)
+	if rows := inv1PaysResp.json["data"].([]any); len(rows) != 2 {
+		t.Fatalf("expected 2 payments on inv1, got %d: %s", len(rows), inv1PaysResp.body)
 	}
 
 	// IMPORT-04 (1): Trust payment via POST /api/v1/payments creates ONE payment AND ONE
@@ -86,8 +82,7 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 	trustPay := f.staff.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
 		"contact_id": c1, "matter_id": m1, "amount_cents": 500_00,
 		"destination": "trust", "trust_account_id": f.account,
-		"method": "check", "reference_number": "DEP-100", "received_on": "2023-04-05",
-		"imported": true,
+		"method": "check", "reference_number": "DEP-100", "received_on": "2023-04-05", "imported": true,
 	})
 	depositEntryID := str(t, trustPay.json, "trust_entry_id")
 	if trustPay.json["received_on"] != "2023-04-05" || depositEntryID == "" {
@@ -197,8 +192,7 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 	f.staff.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
 		"contact_id": c2, "matter_id": m2, "amount_cents": 125_50,
 		"destination": "trust", "trust_account_id": f.account,
-		"method": "ach", "reference_number": "DEP-200", "received_on": "2023-04-27",
-		"imported": true,
+		"method": "ach", "reference_number": "DEP-200", "received_on": "2023-04-27", "imported": true,
 	})
 
 	// Per-matter and per-account totals reconcile to exact integer cents:
@@ -235,7 +229,7 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 		reloadedInv.json["sent_at"] != "2023-03-02T12:00:00Z" || reloadedInv.json["paid_at"] != "2023-03-20T00:00:00Z" {
 		t.Fatalf("reloaded invoice lost historical fields: %s", reloadedInv.body)
 	}
-	if strings.Contains(f.acct.must(http.StatusOK, "GET", "/api/v1/trust/balances?trust_account_id="+f.account, nil).body, `"balance_cents":62550`) == false {
+	if !strings.Contains(f.acct.must(http.StatusOK, "GET", "/api/v1/trust/balances?trust_account_id="+f.account, nil).body, `"balance_cents":62550`) {
 		t.Fatalf("accountant could not read reconciled trust balances")
 	}
 }

@@ -32,6 +32,16 @@ func parseImportTime(field, raw string) (int64, error) {
 	return t.UTC().UnixMicro(), nil
 }
 
+// importDateBefore reports whether paid is strictly earlier than sent at the precision
+// supplied: when either value is date-only (YYYY-MM-DD), compare UTC calendar dates so a
+// same-day date-only paid_at is accepted alongside a timestamped sent_at.
+func importDateBefore(paidRaw string, paidMicro int64, sentRaw string, sentMicro int64) bool {
+	if len(strings.TrimSpace(paidRaw)) == len(time.DateOnly) || len(strings.TrimSpace(sentRaw)) == len(time.DateOnly) {
+		return time.UnixMicro(paidMicro).UTC().Format(time.DateOnly) < time.UnixMicro(sentMicro).UTC().Format(time.DateOnly)
+	}
+	return paidMicro < sentMicro
+}
+
 // BulkInvoiceResult describes an accepted, skipped or refused row in preview and commit.
 type BulkInvoiceResult struct {
 	Skipped      bool
@@ -110,7 +120,7 @@ func (s *Service) validateImportCommitSide(ctx context.Context, in InvoiceImport
 			return err
 		}
 	}
-	if !isZero(sentMicro) && !isZero(paidMicro) && paidMicro < sentMicro {
+	if !isZero(sentMicro) && !isZero(paidMicro) && importDateBefore(in.PaidAt, paidMicro, in.SentAt, sentMicro) {
 		return domain.Invalid(field("paid_at"), "paid_at cannot be before sent_at")
 	}
 	for name, v := range map[string]domain.Cents{"interest_cents": in.InterestCents, "amount_paid_cents": in.AmountPaidCents, "write_off_cents": in.WriteOffCents} {
