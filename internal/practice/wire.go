@@ -304,17 +304,21 @@ func (w partyWrite) patch() PartyPatch {
 }
 
 type noteWrite struct {
-	MatterID  domain.ID `json:"matter_id"`
-	ContactID domain.ID `json:"contact_id"`
-	Title     *string   `json:"title"`
-	Body      *string   `json:"body"`
-	Pinned    *bool     `json:"pinned"`
-	Tags      []string  `json:"tags"`
-	Status    *string   `json:"status"`
+	MatterID         domain.ID  `json:"matter_id"`
+	ContactID        domain.ID  `json:"contact_id"`
+	Title            *string    `json:"title"`
+	Body             *string    `json:"body"`
+	Pinned           *bool      `json:"pinned"`
+	Tags             []string   `json:"tags"`
+	Status           *string    `json:"status"`
+	Imported         *bool      `json:"imported"`
+	OriginalDate     *string    `json:"original_date"`
+	OriginalAuthorID *domain.ID `json:"original_author_id"`
+	SourceAuthor     *string    `json:"source_author"`
 }
 
 func (w noteWrite) input() NoteInput {
-	in := NoteInput{MatterID: w.MatterID, ContactID: w.ContactID, Tags: w.Tags}
+	in := NoteInput{MatterID: w.MatterID, ContactID: w.ContactID, Tags: w.Tags, Imported: w.Imported}
 	if w.Title != nil {
 		in.Title = *w.Title
 	}
@@ -327,11 +331,23 @@ func (w noteWrite) input() NoteInput {
 	if w.Status != nil {
 		in.Status = *w.Status
 	}
+	if w.OriginalDate != nil {
+		in.OriginalDate = *w.OriginalDate
+	}
+	if w.OriginalAuthorID != nil {
+		in.OriginalAuthorID = *w.OriginalAuthorID
+	}
+	if w.SourceAuthor != nil {
+		in.SourceAuthor = *w.SourceAuthor
+	}
 	return in
 }
 
 func (w noteWrite) patch() NotePatch {
-	return NotePatch{Title: w.Title, Body: w.Body, Pinned: w.Pinned, Status: w.Status, Tags: w.Tags, HasTags: w.Tags != nil}
+	return NotePatch{
+		Title: w.Title, Body: w.Body, Pinned: w.Pinned, Status: w.Status, Tags: w.Tags, HasTags: w.Tags != nil,
+		HasProvenance: w.Imported != nil || w.OriginalDate != nil || w.OriginalAuthorID != nil || w.SourceAuthor != nil,
+	}
 }
 
 type conflictWrite struct {
@@ -394,6 +410,13 @@ func idOrNil(id domain.ID) any {
 		return nil
 	}
 	return id
+}
+
+func stringOrNil(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func splitAKA(raw string) []string {
@@ -502,11 +525,19 @@ func noteDocument(row domain.Note, tags []string) map[string]any {
 	if tags == nil {
 		tags = []string{}
 	}
-	return map[string]any{
+	doc := map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
 		"matter_id": idOrNil(row.MatterID), "contact_id": idOrNil(row.ContactID), "author_id": row.AuthorID,
 		"title": row.Title, "body": row.Body, "pinned": row.Pinned, "tags": tags, "status": row.Status,
 	}
+	if row.Imported {
+		doc["imported"] = true
+		doc["original_date"] = stringOrNil(row.OriginalDate)
+		doc["original_author_id"] = idOrNil(row.OriginalAuthorID)
+		doc["source_author"] = stringOrNil(row.SourceAuthor)
+		doc["missing_original_fields"] = noteMissingOriginalFields(row)
+	}
+	return doc
 }
 
 func conflictDoc(row domain.ConflictRecord) map[string]any {
