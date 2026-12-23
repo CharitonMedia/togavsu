@@ -75,7 +75,7 @@ COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
 COPY third-party/ /usr/share/licenses/togavsu/third-party/
 COPY --from=build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
 COPY web/static/thirdparty/*-LICENSE.txt /usr/share/licenses/togavsu/web/
-COPY --from=editor /lawcraft/LICENSE-MIT /lawcraft/LICENSE-APACHE /lawcraft/NOTICE /lawcraft/Cargo.lock /usr/share/licenses/togavsu/third-party/lawcraft/
+COPY --from=editor /lawcraft/LICENSE-MIT /lawcraft/LICENSE-APACHE /lawcraft/NOTICE /out/Cargo.lock /out/sbom-wordcraft-cli.txt /out/sbom-togavsu-editor.txt /usr/share/licenses/togavsu/third-party/lawcraft/
 RUN dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' > /usr/share/licenses/togavsu/sbom-debian.txt
 # The core binary embeds the Noto fonts invoice and report PDFs print with
 # (internal/pdffont). The SIL Open Font License asks every copy to carry its terms and

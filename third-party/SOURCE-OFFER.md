@@ -15,7 +15,7 @@ Each released image embeds its exact installed package inventory at build time u
 - **`togavsu-core`**:
   - `sbom-go.txt`: exact `go version -m` Go toolchain and module dependency build manifest for `/usr/local/bin/core`
   - `sbom-debian.txt`: exact `dpkg-query` Debian package, binary version, architecture, and source-package version inventory (including `ffmpeg`, `tesseract-ocr=5.3.0-2`, `libtesseract5=5.3.0-2`, `tesseract-ocr-eng=1:4.1.0-2`, and all transitive OS packages; per-package copyright notices remain in `/usr/share/doc/*/copyright`)
-  - `third-party/lawcraft/Cargo.lock`, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`: exact Rust dependency lockfile and notices for `wordcraft-cli` and the browser editor built from pinned LawCraft commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94` (`https://github.com/CharitonMedia/LawCraft`)
+  - `third-party/lawcraft/Cargo.lock`, `sbom-wordcraft-cli.txt`, `sbom-togavsu-editor.txt`, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`: exact post-wrapper Rust lockfile, per-build `cargo tree` dependency/license inventories for `wordcraft-cli` and the `wasm32-unknown-unknown` `togavsu-editor` browser wrapper, and upstream notices from pinned LawCraft commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94` (`https://github.com/CharitonMedia/LawCraft`)
   - `third-party/go/`: exact license texts for all 17 `go.mod` dependencies
   - `go/LICENSE`, `go/PATENTS`: Go standard library license and patent grant
   - `web/`: HTMX 2.0.11 (0BSD) and Gridstack 12.3.3 (MIT) notices
@@ -27,7 +27,7 @@ Each released image embeds its exact installed package inventory at build time u
   - `third-party/cosign/`: Apache-2.0 license and pinned release provenance for Sigstore `cosign v2.4.1` (`https://github.com/sigstore/cosign/releases/tag/v2.4.1`)
   - `go/LICENSE`, `go/PATENTS`: Go standard library license and patent grant
 - **`togavsu-laya`** (optional runtime container):
-  - `sbom-python.json`: exact installed Python package names, versions, licenses, and homepages (including `torch==2.5.1`, `laya==0.3.26`, `transformers==4.57.6`, `tokenizers==0.22.2`, `safetensors==0.8.0`, and all transitive wheels)
+  - `sbom-python.json`: exact CPython interpreter runtime version (`python:3.12-slim`, PSF-2.0) plus all installed Python package names, versions, licenses, and homepages (including `torch==2.5.1`, `laya==0.3.26`, `transformers==4.57.6`, `tokenizers==0.22.2`, `safetensors==0.8.0`, and all transitive wheels)
   - `sbom-debian.txt`: exact `dpkg-query` Debian package and source-package version inventory
   - `THIRD-PARTY-NOTICES.md`: Python dependency notices, corresponding-source reference, and zero-weights provenance statement
 
@@ -41,7 +41,7 @@ Each released image embeds its exact installed package inventory at build time u
 
 ## Model Weight Provenance
 
-No trained model weights, tokenizers, or training datasets are included in `togavsu-core`, `togavsu-supervisor`, `togavsu-laya`, the setup skill zip, or the install zip. `deploy/laya/.dockerignore` excludes all model files from the Docker build context, and `scripts/ci/test-laya-runtime.sh` verifies that even a staged sentinel weight file never enters `togavsu-laya`. Operators supply authorized models separately at runtime via a read-only bind mount at `/opt/laya/model`.
+No Laya, LLM, or neural decision model weights, tokenizers, or training datasets are included in `togavsu-core`, `togavsu-supervisor`, `togavsu-laya`, the setup skill zip, or the install zip (separately from `togavsu-core`'s pinned Apache-2.0 Tesseract English OCR data `eng.traineddata` listed above). `deploy/laya/.dockerignore` excludes all model files from the Docker build context, and `scripts/ci/test-laya-runtime.sh` verifies that even a staged sentinel weight file never enters `togavsu-laya`. Operators supply authorized Laya models separately at runtime via a read-only bind mount at `/opt/laya/model`.
 
 ## Independent Modules
 

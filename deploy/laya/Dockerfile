@@ -15,7 +15,7 @@ RUN useradd --uid 65532 --no-create-home --shell /usr/sbin/nologin laya \
 COPY server.py train.py question.json /opt/laya/
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /usr/share/licenses/togavsu/
 RUN dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' > /usr/share/licenses/togavsu/sbom-debian.txt \
- && python -c 'import importlib.metadata as m, json; rows = sorted([{"name": d.metadata.get("Name") or "", "version": d.version, "license": d.metadata.get("License") or d.metadata.get("License-Expression") or "", "home_page": d.metadata.get("Home-page") or ""} for d in m.distributions()], key=lambda r: r["name"].lower()); open("/usr/share/licenses/togavsu/sbom-python.json", "w", encoding="utf-8").write(json.dumps(rows, indent=2) + "\n")'
+ && python -c 'import importlib.metadata as m, json, platform, sys; payload = {"python": {"implementation": platform.python_implementation(), "version": platform.python_version(), "full_version": sys.version, "executable": sys.executable, "machine": platform.machine(), "license": "PSF-2.0"}, "packages": sorted([{"name": d.metadata.get("Name") or "", "version": d.version, "license": d.metadata.get("License") or d.metadata.get("License-Expression") or "", "home_page": d.metadata.get("Home-page") or ""} for d in m.distributions()], key=lambda r: r["name"].lower())}; open("/usr/share/licenses/togavsu/sbom-python.json", "w", encoding="utf-8").write(json.dumps(payload, indent=2) + "\n")'
 
 ENV LAYA_MODEL_DIR=/opt/laya/model \
     LAYA_DEVICE=auto \

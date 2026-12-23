@@ -30,6 +30,8 @@ fi
     /usr/share/licenses/togavsu/noto-fonts/OFL.txt \
     /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md \
     /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock \
+    /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt \
     /usr/share/licenses/togavsu/third-party/lawcraft/LICENSE-MIT \
     /usr/share/licenses/togavsu/third-party/lawcraft/LICENSE-APACHE \
     /usr/share/licenses/togavsu/third-party/lawcraft/NOTICE
@@ -40,6 +42,11 @@ fi
   grep -Fq "github.com/CharitonMedia/togavsu" /usr/share/licenses/togavsu/sbom-go.txt
   grep -Fq "ffmpeg" /usr/share/licenses/togavsu/sbom-debian.txt
   grep -Fq "tesseract-ocr" /usr/share/licenses/togavsu/sbom-debian.txt
+  grep -Fq "wordcraft-cli" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt
+  grep -Fq "togavsu-editor" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt
+  grep -Fq "name = \"togavsu-editor\"" /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock
+  grep -Fq "three (3) years" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
+  grep -Fq "GPL" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
 '
 if "$docker" image inspect togavsu-supervisor:local >/dev/null 2>&1; then
   "$docker" run --rm --entrypoint /bin/sh togavsu-supervisor:local -c '
@@ -61,6 +68,8 @@ if "$docker" image inspect togavsu-supervisor:local >/dev/null 2>&1; then
     grep -Fq "github.com/CharitonMedia/togavsu" /usr/share/licenses/togavsu/sbom-go.txt
     grep -Fq "postgresql-17" /usr/share/licenses/togavsu/sbom-debian.txt
     grep -Fq "openssh-client" /usr/share/licenses/togavsu/sbom-debian.txt
+    grep -Fq "three (3) years" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
+    grep -Fq "GPL" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
   '
 fi
 work=$(mktemp -d)

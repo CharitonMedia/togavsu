@@ -19,7 +19,7 @@ mkdir -p "$work/context/model"
 printf 'synthetic build-context sentinel\n' > "$work/context/model/model.safetensors"
 docker build -t "$image" "$work/context"
 
-# Verify embedded exact-image SBOM, notices, and zero staged model weights.
+# Verify embedded exact-image SBOM, notices, written source offer, and zero staged model weights.
 docker run --rm -i --network none --entrypoint python "$image" - <<'PY'
 import json
 from pathlib import Path
@@ -28,12 +28,22 @@ lic = Path("/usr/share/licenses/togavsu")
 for name in ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md", "sbom-debian.txt", "sbom-python.json"):
     p = lic / name
     assert p.is_file() and p.stat().st_size > 0, f"missing or empty {p}"
-pkgs = {row["name"].lower(): row["version"] for row in json.loads((lic / "sbom-python.json").read_text())}
+sbom = json.loads((lic / "sbom-python.json").read_text(encoding="utf-8"))
+py = sbom["python"]
+assert py["implementation"] == "CPython", f"unexpected python implementation: {py}"
+assert py["version"].startswith("3.12."), f"unexpected python version: {py}"
+assert py["full_version"] and py["executable"] and py["license"] == "PSF-2.0", f"incomplete python runtime metadata: {py}"
+pkgs = {row["name"].lower(): row["version"] for row in sbom["packages"]}
 for req in ("torch", "laya", "transformers", "tokenizers", "safetensors"):
-    assert req in pkgs, f"missing {req} in sbom-python.json"
+    assert pkgs.get(req), f"missing {req} in sbom-python.json"
+debian = (lic / "sbom-debian.txt").read_text(encoding="utf-8")
+assert "libc6\t" in debian, "missing libc6 in sbom-debian.txt"
+notices = (lic / "THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8")
+for snippet in ("Corresponding Source Offer", "three (3) years", "GPL/LGPL", "sbom-debian.txt", "sbom-python.json", "no trained model weights"):
+    assert snippet in notices, f"missing required notice/source-offer text: {snippet}"
 model_dir = Path("/opt/laya/model")
 assert list(model_dir.iterdir()) == [], f"unexpected files in /opt/laya/model: {list(model_dir.iterdir())}"
-print(f"PASS laya provenance: {len(pkgs)} python packages, notices/SBOMs present, /opt/laya/model empty")
+print(f"PASS laya provenance: CPython {py['version']}, {len(pkgs)} python packages, notices/source-offer/SBOMs present, /opt/laya/model empty")
 PY
 
 check() {

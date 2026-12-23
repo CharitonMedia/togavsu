@@ -35,11 +35,15 @@ grep -Fq 'COPY third-party/ /usr/share/licenses/togavsu/third-party/' "$root/dep
 test -s "$root/third-party/SOURCE-OFFER.md"
 test -s "$root/third-party/cosign/LICENSE"
 test -s "$root/third-party/cosign/README.md"
-grep -Fq '/lawcraft/Cargo.lock' "$root/deploy/core.Dockerfile"
+grep -Fq '/out/Cargo.lock' "$root/deploy/core.Dockerfile"
+grep -Fq '/out/sbom-wordcraft-cli.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/out/sbom-togavsu-editor.txt' "$root/deploy/core.Dockerfile"
 grep -Fq '/usr/share/licenses/togavsu/sbom-python.json' "$root/deploy/laya/Dockerfile"
+grep -Fq 'platform.python_version()' "$root/deploy/laya/Dockerfile"
 grep -Fq '/usr/share/licenses/togavsu/sbom-debian.txt' "$root/deploy/laya/Dockerfile"
 grep -Fq 'THIRD-PARTY-NOTICES.md' "$root/deploy/laya/Dockerfile"
 test -s "$root/deploy/laya/THIRD-PARTY-NOTICES.md"
+grep -Fq 'three (3) years' "$root/deploy/laya/THIRD-PARTY-NOTICES.md"
 python3 - "$root" "$work" "${MODULES_DIR:-$root/scripts/ci/testdata/release-modules}" <<'PY'
 import base64
 import json
