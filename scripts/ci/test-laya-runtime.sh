@@ -20,7 +20,7 @@ printf 'synthetic build-context sentinel\n' > "$work/context/model/model.safeten
 docker build -t "$image" "$work/context"
 
 # Verify embedded exact-image SBOM, notices, and zero staged model weights.
-docker run --rm --network none --entrypoint python "$image" - <<'PY'
+docker run --rm -i --network none --entrypoint python "$image" - <<'PY'
 import json
 from pathlib import Path
 
@@ -33,6 +33,7 @@ for req in ("torch", "laya", "transformers", "tokenizers", "safetensors"):
     assert req in pkgs, f"missing {req} in sbom-python.json"
 model_dir = Path("/opt/laya/model")
 assert list(model_dir.iterdir()) == [], f"unexpected files in /opt/laya/model: {list(model_dir.iterdir())}"
+print(f"PASS laya provenance: {len(pkgs)} python packages, notices/SBOMs present, /opt/laya/model empty")
 PY
 
 check() {
