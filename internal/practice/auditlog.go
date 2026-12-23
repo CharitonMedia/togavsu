@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -47,6 +48,26 @@ func (s *Service) auditRecordAllows(ctx context.Context, p domain.Principal, row
 		if s.fileEventCheck != nil {
 			ok, err := s.fileEventCheck(ctx, p, row.EntityID)
 			return err == nil && ok
+		}
+		return true
+	case "pasu_project":
+		if row.Field == "source" || row.Field == "draft_promoted" {
+			for _, ref := range []string{row.OldValue, row.NewValue} {
+				rawFile, _, hasAt := strings.Cut(ref, "@")
+				if !hasAt || rawFile == "" {
+					continue
+				}
+				fileID, err := domain.ParseID(rawFile)
+				if err != nil {
+					continue
+				}
+				if s.fileEventCheck != nil {
+					ok, fErr := s.fileEventCheck(ctx, p, fileID)
+					if fErr != nil || !ok {
+						return false
+					}
+				}
+			}
 		}
 		return true
 	default:

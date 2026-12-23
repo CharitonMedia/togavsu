@@ -1155,14 +1155,16 @@ func (a *App) pasuBotRunActor(ctx context.Context, run pasuBotRunRecord) (domain
 	if run.InitiatorSource == "background" && (!pol.AllowBackground || !bot.BackgroundGrant) {
 		return domain.Principal{}, pasuBotRecord{}, pasuBotPolicy{}, inference.ErrDenied
 	}
-	if run.MatterID != "" {
+	if run.MatterID != "" || run.DataClass == string(inference.Protected) {
 		effScopes := pasuBotIntersect(pasuBotIntersect(run.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes)
 		if !slices.Contains(effScopes, "matter") {
 			return domain.Principal{}, pasuBotRecord{}, pasuBotPolicy{}, inference.ErrDenied
 		}
-		gate := access.Gate{Policy: a.Practice.Policy}
-		if gate.VisibleMatter(readCtx, p, domain.ID(run.MatterID)) != nil {
-			return domain.Principal{}, pasuBotRecord{}, pasuBotPolicy{}, inference.ErrDenied
+		if run.MatterID != "" {
+			gate := access.Gate{Policy: a.Practice.Policy}
+			if gate.VisibleMatter(readCtx, p, domain.ID(run.MatterID)) != nil {
+				return domain.Principal{}, pasuBotRecord{}, pasuBotPolicy{}, inference.ErrDenied
+			}
 		}
 	}
 	return p, bot, pol, nil
@@ -1251,6 +1253,12 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 						liveICMContext, liveICMClass, icmErr := a.pasuBotICMContext(ctx, liveActor, liveBot, livePol, run)
 						if icmErr != nil || liveICMContext != icmContext {
 							return inference.ErrDenied
+						}
+						if c == inference.Protected || liveICMClass == inference.Protected {
+							effScopes := pasuBotIntersect(pasuBotIntersect(run.AllowedScopes, liveBot.AllowedScopes), livePol.AllowedScopes)
+							if !slices.Contains(effScopes, "matter") {
+								return inference.ErrDenied
+							}
 						}
 						if liveICMClass == inference.Protected && c != inference.Protected {
 							return inference.ErrDenied
