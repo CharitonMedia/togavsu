@@ -965,9 +965,6 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		if cur.State == "complete" {
 			return errPasuBotSkip
 		}
-		if cur.State == "queued" {
-			return domain.Conflict("this run is already queued")
-		}
 		if cur.State == "running" && a.pasuBots != nil && a.pasuBots.isActive(runID) {
 			return domain.Conflict("this run is already executing")
 		}

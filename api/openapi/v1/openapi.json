@@ -104374,7 +104374,7 @@
       "post": {
         "operationId": "linkPasuProjectTask",
         "summary": "Create or link a canonical Pasu task inside a shared project",
-        "description": "Creates a canonical Pasu task (or links an existing authorized task) and optionally pins a selected project source version as the task artifact.",
+        "description": "Creates a canonical Pasu task (or links an existing authorized task) and optionally pins a selected project source version as the task artifact. An API token linking an existing task with pasu_tasks:write without pasu_tasks:read receives task_id without the preexisting task body.",
         "tags": [
           "Pasu"
         ],
@@ -105001,13 +105001,18 @@
                         "updated_at"
                       ]
                     },
+                    "task_id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "UUIDv7."
+                    },
                     "task": {
                       "$ref": "#/components/schemas/PasuTask"
                     }
                   },
                   "required": [
                     "project",
-                    "task"
+                    "task_id"
                   ]
                 }
               }

@@ -309,7 +309,7 @@ def add_pasu_projects_routes(api) -> None:
 
     api.add("post", "/api/v1/pasu/projects/{project_id}/tasks", operation_id="linkPasuProjectTask",
             summary="Create or link a canonical Pasu task inside a shared project",
-            description="Creates a canonical Pasu task (or links an existing authorized task) and optionally pins a selected project source version as the task artifact.",
+            description="Creates a canonical Pasu task (or links an existing authorized task) and optionally pins a selected project source version as the task artifact. An API token linking an existing task with pasu_tasks:write without pasu_tasks:read receives task_id without the preexisting task body.",
             body_schema=_obj({
                 "version": {"type": "integer", "minimum": 1},
                 "task_id": _ID,
@@ -321,7 +321,7 @@ def add_pasu_projects_routes(api) -> None:
                 "entity_group_id": _ID,
                 "source_id": _ID,
             }, ["version"]),
-            response_schema=_obj({"project": _PROJECT, "task": {"$ref": "#/components/schemas/PasuTask"}}, ["project", "task"]),
+            response_schema=_obj({"project": _PROJECT, "task_id": _ID, "task": {"$ref": "#/components/schemas/PasuTask"}}, ["project", "task_id"]),
             success="201",
             **{**write, "scopes": ["pasu_projects:write", "pasu_tasks:write"]})
 

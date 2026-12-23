@@ -1520,6 +1520,7 @@ func (a *App) pasuProjectLinkTask(w http.ResponseWriter, r *http.Request) {
 		saved      pasuProjectRecord
 		linkedTask pasutasks.Task
 	)
+	includeTaskDoc := true
 	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
 		store, err := a.pasuProjectRowsForContext(ctx)
 		if err != nil {
@@ -1551,6 +1552,7 @@ func (a *App) pasuProjectLinkTask(w http.ResponseWriter, r *http.Request) {
 				var err error
 				if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_tasks:read") {
 					existing, err = a.PasuTasks.Scope(ctx, p, in.TaskID, "pasu_tasks:write")
+					includeTaskDoc = false
 				} else {
 					existing, err = a.PasuTasks.Get(ctx, p, in.TaskID)
 				}
@@ -1622,10 +1624,14 @@ func (a *App) pasuProjectLinkTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
+	resp := map[string]any{
 		"project": a.pasuProjectHydrate(r.Context(), p, saved),
-		"task":    linkedTask,
-	})
+		"task_id": linkedTask.ID,
+	}
+	if includeTaskDoc {
+		resp["task"] = linkedTask
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (a *App) pasuProjectHandoffTask(w http.ResponseWriter, r *http.Request) {
