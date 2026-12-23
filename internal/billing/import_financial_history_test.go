@@ -279,14 +279,14 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv3ID)+"/apply-trust", map[string]any{
 		"client_id": client, "trust_account_id": f.account, "amount_cents": 50_00, "effective_on": "2023-06-15", "paid_at": "2023-06-16",
 	})
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "paid_at") {
-		t.Fatalf("partial apply-trust with paid_at: got %d %s, want 422 on paid_at", code, body)
+	if code != http.StatusBadRequest || !strings.Contains(string(body), "paid_at") {
+		t.Fatalf("partial apply-trust with paid_at: got %d %s, want 400 on paid_at", code, body)
 	}
 	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv3ID)+"/apply-trust", map[string]any{
 		"client_id": client, "trust_account_id": f.account, "amount_cents": 150_00, "effective_on": "2023-06-15", "paid_at": "2023-05-31",
 	})
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "paid_at") {
-		t.Fatalf("apply-trust with paid_at before sent_at: got %d %s, want 422 on paid_at", code, body)
+	if code != http.StatusBadRequest || !strings.Contains(string(body), "paid_at") {
+		t.Fatalf("apply-trust with paid_at before sent_at: got %d %s, want 400 on paid_at", code, body)
 	}
 	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv3ID)+"/apply-trust", map[string]any{
 		"client_id": client, "trust_account_id": f.account, "amount_cents": 150_00, "effective_on": "2023-06-15", "paid_at": "2023-06-16",
