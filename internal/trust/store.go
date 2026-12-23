@@ -3,6 +3,8 @@ package trust
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -12,23 +14,27 @@ import (
 
 // Queries are portable SQL with $n placeholders: no jsonb, arrays or procedures.
 
-const entryCols = `id, created_at, created_by, trust_account_id, client_id, matter_id, entry_type, amount_cents, method, description, reverses_id, d.check_number, d.effective_on`
+const entryCols = `id, created_at, created_by, trust_account_id, client_id, matter_id, entry_type, amount_cents, method, description, reverses_id, d.check_number, d.effective_on, d.invoice_id`
 
 // ledgerFrom joins each ledger row to its trust_ledger_details row. Entries made before
 // that table existed have none and read as blank. The subquery exposes only the details
 // columns, so the ledger's own column names stay unambiguous in WHERE and ORDER BY.
-const ledgerFrom = `trust_ledger LEFT JOIN (SELECT ledger_id, check_number, effective_on FROM trust_ledger_details) d ON d.ledger_id = trust_ledger.id`
+const ledgerFrom = `trust_ledger LEFT JOIN (SELECT ledger_id, check_number, effective_on, invoice_id FROM trust_ledger_details) d ON d.ledger_id = trust_ledger.id`
 
 type scanner interface{ Scan(...any) error }
 
 func scanEntry(sc scanner) (Entry, error) {
 	var e Entry
 	var created, amount int64
-	var rev, check, effective sql.NullString
-	if err := sc.Scan(&e.ID, &created, &e.CreatedBy, &e.TrustAccountID, &e.ClientID, &e.MatterID, &e.StoredType, &amount, &e.Method, &e.Description, &rev, &check, &effective); err != nil {
+	var rev, check, effective, invoice sql.NullString
+	if err := sc.Scan(&e.ID, &created, &e.CreatedBy, &e.TrustAccountID, &e.ClientID, &e.MatterID, &e.StoredType, &amount, &e.Method, &e.Description, &rev, &check, &effective, &invoice); err != nil {
 		return Entry{}, err
 	}
 	e.CheckNumber, e.EffectiveOn = check.String, effective.String
+	if invoice.Valid && invoice.String != "" {
+		id := domain.ID(invoice.String)
+		e.InvoiceID = &id
+	}
 	e.CreatedAt = fromMicro(created)
 	e.Signed = domain.Cents(amount)
 	e.EntryType = e.StoredType
@@ -165,11 +171,40 @@ func (s *Service) insertEntry(ctx context.Context, e Entry) error {
 	if err != nil {
 		return err
 	}
+	invID := ""
+	if e.InvoiceID != nil {
+		invID = string(*e.InvoiceID)
+	}
 	// The details row shares the ledger row's id and commits with it (PRD batch 3
 	// section 7.3). Like the ledger, the table is sealed: insert and read only.
-	_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO trust_ledger_details (id, created_at, created_by, ledger_id, check_number, effective_on)
-		VALUES ($1,$2,$3,$1,$4,$5)`, string(e.ID), micro(e.CreatedAt), string(e.CreatedBy), e.CheckNumber, e.EffectiveOn)
+	_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO trust_ledger_details (id, created_at, created_by, ledger_id, check_number, effective_on, invoice_id)
+		VALUES ($1,$2,$3,$1,$4,$5,$6)`, string(e.ID), micro(e.CreatedAt), string(e.CreatedBy), e.CheckNumber, e.EffectiveOn, invID)
 	return err
+}
+
+func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID domain.ID, status string, err error) {
+	var m string
+	err = s.q(ctx).QueryRowContext(ctx, `SELECT matter_id, status FROM invoices WHERE id = $1`, string(id)).Scan(&m, &status)
+	if err == nil {
+		return domain.ID(m), status, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", "", err
+	}
+	var hasRecords bool
+	if qerr := s.q(ctx).QueryRowContext(ctx, `SELECT to_regclass('billing_records') IS NOT NULL`).Scan(&hasRecords); qerr == nil && hasRecords {
+		var raw string
+		if berr := s.q(ctx).QueryRowContext(ctx, `SELECT body FROM billing_records WHERE kind = 'invoice' AND id = $1`, string(id)).Scan(&raw); berr == nil {
+			var doc struct {
+				MatterID domain.ID `json:"matter_id"`
+				Status   string    `json:"status"`
+			}
+			if json.Unmarshal([]byte(raw), &doc) == nil && !doc.MatterID.IsZero() {
+				return doc.MatterID, doc.Status, nil
+			}
+		}
+	}
+	return "", "", err
 }
 
 // sum runs one SUM over the ledger. The ledger is the source of truth for every balance.

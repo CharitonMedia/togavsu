@@ -512,6 +512,11 @@ def write_stage1_documents() -> None:
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "IMPORT-01 and IMPORT-02: Payment and PaymentWrite add received_on (with imported and default_received_on explicit default opt-in on PaymentWrite); MatterWrite adds optional number, closed_on, imported, and default_number for create/import while MatterWritePatch keeps them excluded; CloseMatter adds optional closed_on, imported, default_closed_on, and acknowledge; ConflictRecord and ConflictRecordWrite add related_party to relationship.",
             },
+            {
+                "id": "import-financial-history",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "IMPORT-03 and IMPORT-04: Invoice adds due_on and source_status (staff-only); InvoiceWrite adds optional sent_at, paid_at, source_status, and payments (InvoicePaymentImport); ApplyTrust adds optional effective_on; reversePayment uses PaymentReversalRequest (optional effective_on); TrustEntry and TrustEntryWrite add optional invoice_id for transfer_to_operating links; reverseTrustEntry uses TrustReversalRequest (optional effective_on).",
+            },
         ],
         "intentional_corrections": [
             {

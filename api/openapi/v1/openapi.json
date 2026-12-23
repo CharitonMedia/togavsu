@@ -32229,7 +32229,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Reason"
+                "$ref": "#/components/schemas/PaymentReversalRequest"
               }
             }
           }
@@ -36627,7 +36627,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Reason"
+                "$ref": "#/components/schemas/TrustReversalRequest"
               }
             }
           }
@@ -111689,6 +111689,11 @@
             "format": "date",
             "description": "Calendar date, YYYY-MM-DD."
           },
+          "due_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Payment due date, YYYY-MM-DD."
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -111698,6 +111703,10 @@
               "paid",
               "void"
             ]
+          },
+          "source_status": {
+            "type": "string",
+            "description": "Original external source status preserved when an explicit supported-status mapping was applied on import. Staff only."
           },
           "lines": {
             "type": "array",
@@ -112087,6 +112096,57 @@
         ],
         "description": "One row's result, the same in preview and commit. row counts from 1; index counts from 0. A failed batch writes nothing, rows marked ok included."
       },
+      "InvoicePaymentImport": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Optional payer party on the matter. Defaults to the matter's primary client when omitted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Positive integer cents."
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "check",
+              "card",
+              "ach",
+              "other"
+            ],
+            "description": "Operating payment method. Trust transfers use applyTrustToInvoice."
+          },
+          "reference_number": {
+            "type": "string"
+          },
+          "received_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Actual historical date the payment was received, YYYY-MM-DD."
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount_cents",
+          "method",
+          "received_on"
+        ],
+        "description": "One historical operating payment replayed exactly once with an imported invoice. The sum of payments on the invoice must equal amount_paid_cents."
+      },
       "InvoiceWrite": {
         "type": "object",
         "additionalProperties": false,
@@ -112110,6 +112170,14 @@
             "format": "date",
             "description": "Optional due date on opening and historic imports."
           },
+          "sent_at": {
+            "type": "string",
+            "description": "Optional known sent date (YYYY-MM-DD or RFC3339 timestamp). Refused on draft invoices."
+          },
+          "paid_at": {
+            "type": "string",
+            "description": "Optional known paid date (YYYY-MM-DD or RFC3339 timestamp). Allowed only on paid invoices."
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -112120,11 +112188,23 @@
               "void"
             ]
           },
+          "source_status": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional original external source status preserved when mapped explicitly to a supported status."
+          },
           "lines": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/InvoiceLine"
             }
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoicePaymentImport"
+            },
+            "description": "Optional historical operating payments to replay once with actual received_on dates. Their sum must equal amount_paid_cents."
           },
           "subtotal_cents": {
             "type": "integer",
@@ -112310,6 +112390,44 @@
           "reason"
         ]
       },
+      "PaymentReversalRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "effective_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional historical effective date (YYYY-MM-DD) forwarded to the trust reversal when reversing a trust-linked payment."
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "description": "Reversal reason and optional historical effective date."
+      },
+      "TrustReversalRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "effective_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone."
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "description": "Reversal reason and optional historical effective date."
+      },
       "ApplyTrust": {
         "type": "object",
         "additionalProperties": false,
@@ -112328,6 +112446,11 @@
             "type": "integer",
             "minimum": 0,
             "description": "Explicit amount. The server never substitutes the balance."
+          },
+          "effective_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional historical effective date (YYYY-MM-DD) preserved on both the trust transfer entry and the invoice payment."
           }
         },
         "required": [
@@ -113627,6 +113750,11 @@
                 "format": "date",
                 "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded."
               },
+              "invoice_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Invoice linked to this transfer_to_operating entry or its reversal. Absent when none."
+              },
               "entry_type": {
                 "type": "string",
                 "enum": [
@@ -113726,6 +113854,11 @@
                 "type": "string",
                 "format": "date",
                 "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded."
+              },
+              "invoice_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Invoice linked to this transfer_to_operating entry or its reversal. Absent when none."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -113843,6 +113976,11 @@
                 "format": "date",
                 "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded."
               },
+              "invoice_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "Invoice linked to this transfer_to_operating entry or its reversal. Absent when none."
+              },
               "included": {
                 "$ref": "#/components/schemas/Included"
               }
@@ -113936,6 +114074,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Zero or greater. entry_type sets the direction."
+              },
+              "invoice_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Optional valid non-draft invoice on the same matter. Allowed only on transfer_to_operating entries."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -130038,6 +130188,14 @@
             "format": "date",
             "description": "Optional due date on opening and historic imports."
           },
+          "sent_at": {
+            "type": "string",
+            "description": "Optional known sent date (YYYY-MM-DD or RFC3339 timestamp). Refused on draft invoices."
+          },
+          "paid_at": {
+            "type": "string",
+            "description": "Optional known paid date (YYYY-MM-DD or RFC3339 timestamp). Allowed only on paid invoices."
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -130048,11 +130206,23 @@
               "void"
             ]
           },
+          "source_status": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional original external source status preserved when mapped explicitly to a supported status."
+          },
           "lines": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/InvoiceLine"
             }
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoicePaymentImport"
+            },
+            "description": "Optional historical operating payments to replay once with actual received_on dates. Their sum must equal amount_paid_cents."
           },
           "subtotal_cents": {
             "type": "integer",
@@ -130697,6 +130867,18 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Zero or greater. entry_type sets the direction."
+              },
+              "invoice_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Optional valid non-draft invoice on the same matter. Allowed only on transfer_to_operating entries."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [

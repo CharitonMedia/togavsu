@@ -59,6 +59,8 @@ type TrustPosting struct {
 	// CheckNumber is the check's number when Method is check. Trust requires it on a
 	// refund or withdrawal paid by check (PRD batch 3 section 7.3).
 	CheckNumber string
+	// EffectiveOn preserves a historical entry's bank/effective date (YYYY-MM-DD).
+	EffectiveOn string
 	// SetAside marks a processor payment's deposit kept for a client who lost access to the
 	// matter (txn.aside): trust takes it for a contact still on the matter in any role.
 	SetAside bool
@@ -92,6 +94,12 @@ type FlatFeeApplication struct {
 	ClientID    domain.ID
 	AccountID   domain.ID
 	AmountCents domain.Cents
+	InvoiceID   domain.ID
+	EffectiveOn string
+}
+
+type datedTrustReverser interface {
+	ReverseOn(ctx context.Context, p domain.Principal, entryID domain.ID, reason, effectiveOn string) (TrustPosted, error)
 }
 
 // Trust is the trust service seam. The trust package owns the append-only ledger, the

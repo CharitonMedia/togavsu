@@ -73,10 +73,15 @@ func (l *TrustLink) Post(ctx context.Context, p domain.Principal, in TrustPostin
 	if !in.InvoiceID.IsZero() {
 		desc += " (invoice " + string(in.InvoiceID) + ")"
 	}
+	var invID *domain.ID
+	if in.EntryType == trust.TypeTransfer && !in.InvoiceID.IsZero() {
+		id := in.InvoiceID
+		invID = &id
+	}
 	joined := l.joined(ctx)
 	res, err := l.Svc.Post(ctx, p, trust.PostInput{TrustAccountID: in.AccountID, ClientID: in.ClientID, MatterID: in.MatterID,
 		EntryType: in.EntryType, AmountCents: int64(in.AmountCents), Method: in.Method, Description: desc, CheckNumber: in.CheckNumber,
-		SetAside: in.SetAside}, "")
+		EffectiveOn: in.EffectiveOn, InvoiceID: invID, SetAside: in.SetAside}, "")
 	if err != nil {
 		return TrustPosted{}, err
 	}
@@ -88,7 +93,8 @@ func (l *TrustLink) Post(ctx context.Context, p domain.Principal, in TrustPostin
 func (l *TrustLink) ApplyFlatFee(ctx context.Context, p domain.Principal, in FlatFeeApplication) (TrustPosted, error) {
 	amount := int64(in.AmountCents)
 	joined := l.joined(ctx)
-	res, err := l.Svc.ApplyFlatFee(ctx, p, trust.ApplyFlatFeeInput{MatterID: in.MatterID, ClientID: in.ClientID, TrustAccountID: in.AccountID, AmountCents: &amount}, "")
+	res, err := l.Svc.ApplyFlatFee(ctx, p, trust.ApplyFlatFeeInput{MatterID: in.MatterID, ClientID: in.ClientID,
+		TrustAccountID: in.AccountID, AmountCents: &amount, InvoiceID: idOrNil(in.InvoiceID), EffectiveOn: in.EffectiveOn}, "")
 	if err != nil {
 		return TrustPosted{}, err
 	}
@@ -97,8 +103,13 @@ func (l *TrustLink) ApplyFlatFee(ctx context.Context, p domain.Principal, in Fla
 
 // Reverse appends the compensating entry; the original row never changes.
 func (l *TrustLink) Reverse(ctx context.Context, p domain.Principal, entry domain.ID, reason string) (TrustPosted, error) {
+	return l.ReverseOn(ctx, p, entry, reason, "")
+}
+
+// ReverseOn appends the compensating entry with an optional historical effective date.
+func (l *TrustLink) ReverseOn(ctx context.Context, p domain.Principal, entry domain.ID, reason, effectiveOn string) (TrustPosted, error) {
 	joined := l.joined(ctx)
-	res, err := l.Svc.Reverse(ctx, p, entry, trust.ReverseInput{Reason: reason}, "")
+	res, err := l.Svc.Reverse(ctx, p, entry, trust.ReverseInput{Reason: reason, EffectiveOn: effectiveOn}, "")
 	if err != nil {
 		return TrustPosted{}, err
 	}

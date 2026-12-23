@@ -357,7 +357,7 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 // transaction holds trust's account lock, so the record read again here is final: if it
 // is not exactly what billing read plus this amount, or it exceeds the matter's flat fee,
 // the write fails and rolls back with the trust entry, and nothing leaves trust twice.
-func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc string) (Payment, TrustPosted, error) {
+func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc, effectiveOn string) (Payment, TrustPosted, error) {
 	// The invoice is locked before trust is, as in every billing write that posts to trust.
 	if err := s.lockInvoice(t, inv.ID); err != nil {
 		return Payment{}, TrustPosted{}, err
@@ -381,7 +381,7 @@ func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, a
 	if want > m.FlatFeeCents {
 		return Payment{}, TrustPosted{}, domain.Conflict("Someone applied this flat fee on the trust page while you were working. Check the invoice before you try again.")
 	}
-	posted, err := s.d.Trust.ApplyFlatFee(t.ctx, t.p, FlatFeeApplication{MatterID: m.ID, ClientID: client, AccountID: account, AmountCents: amount})
+	posted, err := s.d.Trust.ApplyFlatFee(t.ctx, t.p, FlatFeeApplication{MatterID: m.ID, ClientID: client, AccountID: account, AmountCents: amount, InvoiceID: inv.ID, EffectiveOn: effectiveOn})
 	if err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
@@ -396,7 +396,7 @@ func (s *Service) applyFlatFee(t *txn, inv Invoice, client, account domain.ID, a
 		// caps the amount at fee minus collected under its own lock.
 		return Payment{}, TrustPosted{}, domain.Conflict("Someone applied this flat fee on the trust page while you were working. Check the invoice before you try again.")
 	}
-	return s.transferred(t, meta, inv, client, account, amount, desc, true, posted)
+	return s.transferred(t, meta, inv, client, account, amount, desc, true, effectiveOn, posted)
 }
 
 // flatInvoice writes an approved, sent invoice for the matter's flat fee.

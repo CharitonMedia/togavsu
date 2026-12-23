@@ -189,6 +189,9 @@ type Invoice struct {
 	DocumentOfRecordFileID domain.ID `json:"document_of_record_file_id,omitempty"`
 	// DocumentOfRecordVersionID pins the original bytes at import time.
 	DocumentOfRecordVersionID domain.ID `json:"document_of_record_version_id,omitempty"`
+	// SourceStatus preserves the original external status label when an explicit
+	// supported-status mapping was applied during historical import (IMPORT-03).
+	SourceStatus string `json:"source_status,omitempty"`
 }
 
 // Open reports whether the invoice is sent or viewed and still owes money.

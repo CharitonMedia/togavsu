@@ -17,10 +17,11 @@ type posting struct {
 	in     PostInput
 	signed domain.Cents
 	matter domain.Matter
-	// check and effective are the cleaned details. A blank effective date becomes the
-	// entry's day in the firm's time zone when it posts. in keeps what the caller sent,
+	// check, effective and invoiceID are the cleaned details. A blank effective date becomes
+	// the entry's day in the firm's time zone when it posts. in keeps what the caller sent,
 	// so an Idempotency-Key replay on a later day still matches.
 	check, effective string
+	invoiceID        domain.ID
 }
 
 // Post appends one deposit, withdrawal, transfer to operating, refund or adjustment.
@@ -134,12 +135,21 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 	if trimmed(in.Reason) == "" {
 		return PostResult{}, domain.Invalid("reason", "Type a reason for the reversal.")
 	}
+	effective := trimmed(in.EffectiveOn)
+	if effective != "" {
+		if _, err := time.Parse(time.DateOnly, effective); err != nil {
+			return PostResult{}, domain.Invalid("effective_on", "Enter the effective date as YYYY-MM-DD, such as 2026-12-09.")
+		}
+	}
 	orig, err := s.entry(ctx, id)
 	if err != nil {
 		return PostResult{}, err
 	}
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionTrustWithdraw, orig.MatterID); err != nil {
 		return PostResult{}, err
+	}
+	if effective != "" && orig.EffectiveOn != "" && effective < orig.EffectiveOn {
+		return PostResult{}, domain.Invalid("effective_on", "reversal effective_on cannot be before the original entry's effective_on")
 	}
 	matter, err := s.practice.Matter(ctx, orig.MatterID)
 	if err != nil {
@@ -168,8 +178,13 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 				return PostResult{}, err
 			}
 			e.ReversesEntryID = &orig.ID
-			// A reversal undoes the same check, so it carries the original's number.
+			// A reversal undoes the same check and invoice link, so it carries both.
 			e.CheckNumber = orig.CheckNumber
+			e.EffectiveOn = effective
+			if orig.InvoiceID != nil {
+				invID := *orig.InvoiceID
+				e.InvoiceID = &invID
+			}
 			e.EntryType, e.Direction, e.AmountCents = TypeReversal, direction(int64(back)), int64(back)
 			e.AdjustmentDirection = ""
 			return s.commitEntry(ctx, who, e, matter)
@@ -247,6 +262,25 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 	if p.check, p.effective, err = checkDetails(in); err != nil {
 		return p, err
 	}
+	if in.InvoiceID != nil && !in.InvoiceID.IsZero() {
+		if _, err := domain.ParseID(string(*in.InvoiceID)); err != nil {
+			return p, domain.Invalid("invoice_id", "a UUID is required")
+		}
+		if in.EntryType != TypeTransfer {
+			return p, domain.Invalid("invoice_id", "invoice_id is only allowed on transfer_to_operating entries")
+		}
+		invMatter, invStatus, err := s.lookupInvoice(ctx, *in.InvoiceID)
+		if err != nil {
+			return p, domain.Invalid("invoice_id", "unknown invoice")
+		}
+		if invMatter != in.MatterID {
+			return p, domain.Invalid("invoice_id", "invoice must belong to this matter")
+		}
+		if invStatus == "draft" {
+			return p, domain.Invalid("invoice_id", "cannot link a trust entry to a draft invoice")
+		}
+		p.invoiceID = *in.InvoiceID
+	}
 	return p, nil
 }
 
@@ -314,6 +348,10 @@ func (s *Service) post(ctx context.Context, who domain.Principal, p posting) (Po
 		return PostResult{}, err
 	}
 	e.CheckNumber, e.EffectiveOn = p.check, p.effective
+	if !p.invoiceID.IsZero() {
+		invID := p.invoiceID
+		e.InvoiceID = &invID
+	}
 	return s.commitEntry(ctx, who, e, p.matter)
 }
 

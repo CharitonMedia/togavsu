@@ -96,7 +96,7 @@ def _trust_reversal_schema() -> dict:
 
 
 def _trust_check_details(*, read: bool) -> dict:
-    """Check number and effective date from trust_ledger_details (batch 3 PRD 7.3, TRC-01)."""
+    """Check number, effective date, and optional invoice link from trust_ledger_details (batch 3 PRD 7.3, TRC-01, IMPORT-04)."""
     if read:
         return {
             "check_number": {
@@ -108,6 +108,7 @@ def _trust_check_details(*, read: bool) -> dict:
                 "format": "date",
                 "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded.",
             },
+            "invoice_id": _uuid("Invoice linked to this transfer_to_operating entry or its reversal. Absent when none."),
         }
     return {
         "check_number": {
@@ -152,6 +153,8 @@ def _trust_entry_schema(*, read: bool, adjustment: bool) -> dict:
     else:
         properties["entry_type"] = _enum(non_adjust)
         properties["amount_cents"] = _cents("Zero or greater. entry_type sets the direction.")
+        if not read:
+            properties["invoice_id"] = _null(_uuid("Optional valid non-draft invoice on the same matter. Allowed only on transfer_to_operating entries."))
     if read:
         properties = {
             "id": _uuid(),
@@ -1024,7 +1027,9 @@ SCHEMAS = _register(
                 "matter_id": _uuid(),
                 "number": {"type": "string"},
                 "issued_on": _date(),
+                "due_on": _date("Payment due date, YYYY-MM-DD."),
                 "status": _INVOICE_STATUS,
+                "source_status": {"type": "string", "description": "Original external source status preserved when an explicit supported-status mapping was applied on import. Staff only."},
                 "lines": _arr(_ref("InvoiceLine")),
                 "subtotal_cents": _signed_cents(),
                 "adjustment_cents": _signed_cents(),
@@ -1133,14 +1138,30 @@ SCHEMAS = _register(
             ["index", "row", "ok"],
             "One row's result, the same in preview and commit. row counts from 1; index counts from 0. A failed batch writes nothing, rows marked ok included.",
         ),
+        "InvoicePaymentImport": _obj(
+            {
+                "contact_id": _null(_uuid("Optional payer party on the matter. Defaults to the matter's primary client when omitted.")),
+                "amount_cents": {"type": "integer", "minimum": 1, "description": "Positive integer cents."},
+                "method": _enum(["cash", "check", "card", "ach", "other"], "Operating payment method. Trust transfers use applyTrustToInvoice."),
+                "reference_number": {"type": "string"},
+                "received_on": _date("Actual historical date the payment was received, YYYY-MM-DD."),
+                "source": {"type": "string"},
+            },
+            ["amount_cents", "method", "received_on"],
+            "One historical operating payment replayed exactly once with an imported invoice. The sum of payments on the invoice must equal amount_paid_cents.",
+        ),
         "InvoiceWrite": _obj(
             {
                 "matter_id": _uuid(),
                 "number": {"type": "string", "minLength": 1},
                 "issued_on": _date(),
                 "due_on": _date("Optional due date on opening and historic imports."),
+                "sent_at": {"type": "string", "description": "Optional known sent date (YYYY-MM-DD or RFC3339 timestamp). Refused on draft invoices."},
+                "paid_at": {"type": "string", "description": "Optional known paid date (YYYY-MM-DD or RFC3339 timestamp). Allowed only on paid invoices."},
                 "status": _INVOICE_STATUS,
+                "source_status": {"type": "string", "minLength": 1, "description": "Optional original external source status preserved when mapped explicitly to a supported status."},
                 "lines": _arr(_ref("InvoiceLine")),
+                "payments": _arr(_ref("InvoicePaymentImport"), "Optional historical operating payments to replay once with actual received_on dates. Their sum must equal amount_paid_cents."),
                 "subtotal_cents": _signed_cents(),
                 "adjustment_cents": _signed_cents(),
                 "adjustment_reason": {"type": "string"},
@@ -1213,11 +1234,28 @@ SCHEMAS = _register(
             "email sends the PDF by system mail and marks the invoice sent. file marks it sent without mail; the PDF is GET .../pdf.",
         ),
         "Reason": _obj({"reason": {"type": "string", "minLength": 1}}, ["reason"]),
+        "PaymentReversalRequest": _obj(
+            {
+                "reason": {"type": "string", "minLength": 1},
+                "effective_on": _date("Optional historical effective date (YYYY-MM-DD) forwarded to the trust reversal when reversing a trust-linked payment."),
+            },
+            ["reason"],
+            "Reversal reason and optional historical effective date.",
+        ),
+        "TrustReversalRequest": _obj(
+            {
+                "reason": {"type": "string", "minLength": 1},
+                "effective_on": _date("Optional historical effective date (YYYY-MM-DD) on or after the original entry's effective_on. Defaults to today in the firm's time zone."),
+            },
+            ["reason"],
+            "Reversal reason and optional historical effective date.",
+        ),
         "ApplyTrust": _obj(
             {
                 "client_id": _uuid("The client whose trust is debited. A matter can have more than one client."),
                 "trust_account_id": _uuid("The active firm account that holds this client's matter balance. The server doesn't pick another account."),
                 "amount_cents": _cents("Explicit amount. The server never substitutes the balance."),
+                "effective_on": _date("Optional historical effective date (YYYY-MM-DD) preserved on both the trust transfer entry and the invoice payment."),
             },
             ["client_id", "trust_account_id", "amount_cents"],
             "Moves trust money from the named account to operating, posts one ledger entry, and applies the payment to the invoice.",

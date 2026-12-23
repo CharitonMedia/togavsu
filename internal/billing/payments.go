@@ -343,7 +343,7 @@ func (s *Service) complete(t *txn, row *Payment) error {
 		posted, err := s.d.Trust.Post(t.ctx, t.p, TrustPosting{
 			EntryType: "deposit", MatterID: row.MatterID, ClientID: row.ContactID, AccountID: row.TrustAccountID,
 			AmountCents: row.AmountCents, Method: row.Method, Description: "Payment " + row.ReferenceNumber, PaymentID: row.ID,
-			SetAside: aside,
+			EffectiveOn: row.ReceivedOn, SetAside: aside,
 		})
 		if err != nil {
 			return err
@@ -372,7 +372,11 @@ func (s *Service) complete(t *txn, row *Payment) error {
 	if err := s.outsideCap(t, row.InvoiceID, row.AmountCents); err != nil {
 		return err
 	}
-	return s.applyToInvoice(t, row.InvoiceID, row.AmountCents)
+	paidOn := ""
+	if row.ReceivedOn != "" && row.ReceivedOn != s.today(t.ctx) {
+		paidOn = row.ReceivedOn
+	}
+	return s.applyToInvoiceOn(t, row.InvoiceID, row.AmountCents, paidOn)
 }
 
 // outsideCap refuses an outside payment that would settle a flat matter's fee: that fee is
@@ -417,6 +421,10 @@ func (s *Service) outsideRoom(t *txn, id domain.ID, amount domain.Cents) (Invoic
 // reads the invoice under its row lock, so the balance it checks and saves is the one every
 // core process sees.
 func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) error {
+	return s.applyToInvoiceOn(t, id, amount, "")
+}
+
+func (s *Service) applyToInvoiceOn(t *txn, id domain.ID, amount domain.Cents, receivedOn string) error {
 	inv, err := s.lockedInvoice(t, id)
 	if err != nil {
 		return err
@@ -432,7 +440,13 @@ func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) erro
 	if err := recompute(&inv); err != nil {
 		return err
 	}
-	s.settle(&inv)
+	var paidAt int64
+	if receivedOn != "" {
+		if ts, err := parseImportTime("received_on", receivedOn); err == nil {
+			paidAt = ts
+		}
+	}
+	s.settleAt(&inv, paidAt)
 	if err := t.putInvoice(inv); err != nil {
 		return err
 	}
@@ -537,9 +551,21 @@ func (s *Service) updatePaymentStatusIn(t *txn, p domain.Principal, id domain.ID
 // becomes reversed, the invoice balance returns, and a trust-linked payment gets exactly one
 // reversal entry from the trust service.
 func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id domain.ID, reason string) (Payment, error) {
+	return s.ReversePaymentOn(ctx, p, id, reason, "")
+}
+
+// ReversePaymentOn is ReversePayment with an optional historical effective date (YYYY-MM-DD)
+// forwarded to the trust reversal when the payment is trust-linked.
+func (s *Service) ReversePaymentOn(ctx context.Context, p domain.Principal, id domain.ID, reason, effectiveOn string) (Payment, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return Payment{}, domain.Invalid("reason", "Type a reason.")
+	}
+	effectiveOn = strings.TrimSpace(effectiveOn)
+	if effectiveOn != "" {
+		if _, err := parseDate("effective_on", effectiveOn); err != nil {
+			return Payment{}, err
+		}
 	}
 	var out Payment
 	err := s.write(ctx, p, func(t *txn) error {
@@ -569,7 +595,12 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 		}
 		before := row
 		if !row.TrustEntryID.IsZero() {
-			posted, err := s.d.Trust.Reverse(t.ctx, p, row.TrustEntryID, reason)
+			var posted TrustPosted
+			if r, ok := s.d.Trust.(datedTrustReverser); ok && effectiveOn != "" {
+				posted, err = r.ReverseOn(t.ctx, p, row.TrustEntryID, reason, effectiveOn)
+			} else {
+				posted, err = s.d.Trust.Reverse(t.ctx, p, row.TrustEntryID, reason)
+			}
 			if err != nil {
 				return err
 			}
@@ -606,7 +637,19 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 // any rest is a second transfer and payment for the invoice's other lines. The fee payment
 // is returned when there is one.
 func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents) (Payment, TrustPosted, error) {
-	return s.applyTrust(ctx, p, invoiceID, client, account, amount, "", nil, nil)
+	return s.applyTrustOn(ctx, p, invoiceID, client, account, amount, "", "", nil, nil)
+}
+
+// ApplyTrustOn is ApplyTrust with an optional historical effective date (YYYY-MM-DD)
+// preserved on both the trust transfer entry and the matching invoice payment.
+func (s *Service) ApplyTrustOn(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, effectiveOn string) (Payment, TrustPosted, error) {
+	effectiveOn = strings.TrimSpace(effectiveOn)
+	if effectiveOn != "" {
+		if _, err := parseDate("effective_on", effectiveOn); err != nil {
+			return Payment{}, TrustPosted{}, err
+		}
+	}
+	return s.applyTrustOn(ctx, p, invoiceID, client, account, amount, effectiveOn, "", nil, nil)
 }
 
 // trustFit decides, in the applying transaction, how much to apply from the invoice as that
@@ -619,6 +662,10 @@ type trustFit func(t *txn, inv Invoice) (domain.Cents, error)
 // a smaller application, and one with nothing left due gets none; after still runs then,
 // with a zero Payment, so the caller's step commits in the same transaction.
 func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, desc string, fit trustFit, after func(t *txn, applied Payment) error) (Payment, TrustPosted, error) {
+	return s.applyTrustOn(ctx, p, invoiceID, client, account, amount, "", desc, fit, after)
+}
+
+func (s *Service) applyTrustOn(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, effectiveOn, desc string, fit trustFit, after func(t *txn, applied Payment) error) (Payment, TrustPosted, error) {
 	if err := amountField("amount_cents", amount); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
@@ -684,7 +731,7 @@ func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID,
 				return err
 			}
 			if fee := min(amount, owed); positive(int64(fee)) {
-				if out, posted, err = s.applyFlatFee(t, inv, client, account, fee, "Flat fee applied to invoice "+inv.Number); err != nil {
+				if out, posted, err = s.applyFlatFee(t, inv, client, account, fee, "Flat fee applied to invoice "+inv.Number, effectiveOn); err != nil {
 					return err
 				}
 				rest -= fee
@@ -694,7 +741,7 @@ func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID,
 			if desc == "" {
 				desc = "Applied to invoice " + inv.Number
 			}
-			other, otherPosted, err := s.transfer(t, inv, client, account, rest, desc, false)
+			other, otherPosted, err := s.transfer(t, inv, client, account, rest, desc, false, effectiveOn)
 			if err != nil {
 				return err
 			}
@@ -724,7 +771,7 @@ func (e *staleFit) Unwrap() error { return e.err }
 
 // transfer posts the trust transfer to operating and records the matching payment on inv.
 // matterFee marks the payment as Apply flat fee's transfer for the matter's own fee.
-func (s *Service) transfer(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc string, matterFee bool) (Payment, TrustPosted, error) {
+func (s *Service) transfer(t *txn, inv Invoice, client, account domain.ID, amount domain.Cents, desc string, matterFee bool, effectiveOn string) (Payment, TrustPosted, error) {
 	// The invoice is locked before trust is, as in every billing write that posts to trust.
 	if err := s.lockInvoice(t, inv.ID); err != nil {
 		return Payment{}, TrustPosted{}, err
@@ -736,23 +783,28 @@ func (s *Service) transfer(t *txn, inv Invoice, client, account domain.ID, amoun
 	posted, err := s.d.Trust.Post(t.ctx, t.p, TrustPosting{
 		EntryType: "transfer_to_operating", MatterID: inv.MatterID, ClientID: client, AccountID: account,
 		AmountCents: amount, Method: MethodInternal, Description: desc, InvoiceID: inv.ID, PaymentID: meta.ID,
+		EffectiveOn: effectiveOn,
 	})
 	if err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
-	return s.transferred(t, meta, inv, client, account, amount, desc, matterFee, posted)
+	return s.transferred(t, meta, inv, client, account, amount, desc, matterFee, effectiveOn, posted)
 }
 
 // transferred records the operating payment on inv for a trust transfer that just posted.
-func (s *Service) transferred(t *txn, meta domain.Meta, inv Invoice, client, account domain.ID, amount domain.Cents, desc string, matterFee bool, posted TrustPosted) (Payment, TrustPosted, error) {
+func (s *Service) transferred(t *txn, meta domain.Meta, inv Invoice, client, account domain.ID, amount domain.Cents, desc string, matterFee bool, effectiveOn string, posted TrustPosted) (Payment, TrustPosted, error) {
 	t.trusted(posted)
-	row := Payment{TrustAccountID: account, ReceivedOn: s.today(t.ctx), MatterFee: matterFee}
+	receivedOn := effectiveOn
+	if receivedOn == "" {
+		receivedOn = s.today(t.ctx)
+	}
+	row := Payment{TrustAccountID: account, ReceivedOn: receivedOn, MatterFee: matterFee}
 	row.Payment = domain.Payment{
 		Meta: meta, ContactID: client, MatterID: inv.MatterID, AmountCents: amount, Destination: DestOperating,
 		Method: MethodInternal, ReferenceNumber: "trust", Status: PayCompleted, InvoiceID: inv.ID,
 		TrustEntryID: posted.EntryID, Source: sourceOf(t.p, ""),
 	}
-	if err := s.applyToInvoice(t, inv.ID, amount); err != nil {
+	if err := s.applyToInvoiceOn(t, inv.ID, amount, effectiveOn); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
 	if err := t.put(kindPayment, row.ID, row); err != nil {
