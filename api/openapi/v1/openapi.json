@@ -51223,7 +51223,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/FileBulkItem"
+                "$ref": "#/components/schemas/FileVersionWrite"
               }
             }
           }
@@ -110822,6 +110822,55 @@
             "type": "boolean",
             "description": "True when an agent or a module wrote the note. The server sanitizes it before display."
           },
+          "imported": {
+            "type": "boolean",
+            "description": "True when the note was imported with historical provenance. Omitted on ordinary notes."
+          },
+          "original_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Original historical note date (YYYY-MM-DD or RFC3339 timestamp). Null when missing rather than fabricated."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "original_author_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Original firm user author id when mapped to a known user. Null when unmapped or missing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_author": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Original source author text retained from the source system. Null when absent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_original_fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "original_date",
+                "original_author"
+              ]
+            },
+            "description": "Original historical note fields missing in the import rather than fabricated."
+          },
           "included": {
             "$ref": "#/components/schemas/Included"
           }
@@ -110889,6 +110938,44 @@
             "enum": [
               "active",
               "archived"
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Marks an authorized historical note import on create. Preserves the real importing actor and import timestamp in created_by, created_at, and audit_log."
+          },
+          "original_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Optional original historical note date (YYYY-MM-DD or RFC3339 timestamp). Omitted values on imported notes are reported missing rather than fabricated."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "original_author_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "Optional original firm user author id (active or inactive)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_author": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Optional source author text when the original author is unmapped or retained as text."
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -117623,6 +117710,9 @@
               ]
             }
           },
+          "import_metadata": {
+            "$ref": "#/components/schemas/FileImportMetadata"
+          },
           "included": {
             "$ref": "#/components/schemas/Included"
           }
@@ -117644,6 +117734,98 @@
           "warnings"
         ],
         "description": "A core file record. Bytes live on a storage backend under an opaque key that this API doesn't return. financial_classification is server-owned: an expense receipt or a stored invoice PDF. Write requests can't set it. library is a firm-shared file with no matter or contact."
+      },
+      "FileImportMetadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Original source document date (YYYY-MM-DD or RFC3339 timestamp). Null when missing rather than fabricated."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Category key retained from the import. Null when missing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Original source document type text. Null when missing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Original source summary text. Null when missing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "description": "Explicit source availability recorded at import time."
+          },
+          "source_unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Explicit reason recorded when source_status is unavailable."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "source_date",
+                "category_id",
+                "document_type",
+                "summary"
+              ]
+            },
+            "description": "Historical file metadata fields missing in the import rather than fabricated."
+          }
+        },
+        "required": [
+          "source_date",
+          "category_id",
+          "document_type",
+          "summary",
+          "source_status",
+          "source_unavailable_reason",
+          "missing_fields"
+        ],
+        "description": "Historical import metadata preserved alongside the native immutable file and version. Omitted on ordinary files and client reads."
       },
       "FileRename": {
         "type": "object",
@@ -118154,12 +118336,149 @@
           "record": {
             "type": "boolean",
             "description": "When true, the new file is kept as a record: its content can never be replaced, and nobody, admins included, can trash, purge or move it to another matter. Only this publish can set it, and nothing clears it. Use it for received messages filed in full. A client portal user can't set it: a client publish with record true is refused with 403."
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "description": "Optional doc_categories key for historical file imports only (requires imported true or another import metadata field). Assigns and locks the imported category on publish and preserves it in import_metadata. Ordinary publication refuses category_id; use UpdateMetadata for ordinary files. Client portal users cannot set it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Marks an authorized staged historical file import. Preserves source_date, category_id, document_type, summary, and source availability alongside the native immutable file, version, and audit provenance. Client portal users cannot set it."
+          },
+          "source_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Original source document date (YYYY-MM-DD or RFC3339 timestamp). Omitted values on imported files are reported missing rather than fabricated."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "document_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Original source document type text."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Original source summary text."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "description": "Explicit source availability for imported files. Defaults to available when imported; unavailable requires source_unavailable_reason."
+          },
+          "source_unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Required when source_status is unavailable."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "upload_id"
         ],
         "description": "Publishes one staged upload. upload_id is unique in the batch. A repeated id rejects the batch. Publishing an upload that already has a file replays that file and emits no new version event. library true requires matter_id and contact_id null."
+      },
+      "FileVersionWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "final",
+              "executed",
+              "filed",
+              "received"
+            ]
+          },
+          "on_behalf_of_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional file author."
+          },
+          "attorney_only": {
+            "type": "boolean"
+          },
+          "shared_with_client": {
+            "type": "boolean"
+          },
+          "library": {
+            "type": "boolean"
+          },
+          "record": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "upload_id"
+        ],
+        "description": "Attaches one staged upload as a new version on an existing file. Historical file-creation import metadata fields are not accepted here."
       },
       "BackgroundFileGrantRequest": {
         "description": "Matter publication names one authorized matter. Unassigned ingestion names no matter. The body can't name a module id, a role, or an expiry.",
@@ -130800,6 +131119,72 @@
           }
         },
         "description": "Starts an upload. size_bytes above files.max_upload_bytes is payload_too_large. library true requires matter_id and contact_id null. Patch: every field is optional."
+      },
+      "FileVersionWritePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contact_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "final",
+              "executed",
+              "filed",
+              "received"
+            ]
+          },
+          "on_behalf_of_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional file author."
+          },
+          "attorney_only": {
+            "type": "boolean"
+          },
+          "shared_with_client": {
+            "type": "boolean"
+          },
+          "library": {
+            "type": "boolean"
+          },
+          "record": {
+            "type": "boolean"
+          }
+        },
+        "description": "Attaches one staged upload as a new version on an existing file. Historical file-creation import metadata fields are not accepted here. Patch: every field is optional."
       },
       "FileMetadataWritePatch": {
         "type": "object",

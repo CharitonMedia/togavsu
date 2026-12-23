@@ -290,6 +290,9 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
             patch.pop("required", None)
             note = " Patch: every field is optional."
             patch["description"] = (patch.get("description") or name) + note
+            if name == "NoteWrite":
+                for field in ("imported", "original_date", "original_author_id", "source_author"):
+                    patch["properties"].pop(field, None)
             if name == "CalendarEventWrite":
                 patch["properties"]["video"] = _null(_ref("CalendarVideoPatch"))
             generated[name + "Patch"] = patch
@@ -836,6 +839,11 @@ SCHEMAS = _register(
                 "tags": _arr({"type": "string"}),
                 "status": _enum(["active", "archived"]),
                 "rich_text": {"type": "boolean", "description": "True when an agent or a module wrote the note. The server sanitizes it before display."},
+                "imported": {"type": "boolean", "description": "True when the note was imported with historical provenance. Omitted on ordinary notes."},
+                "original_date": _null({"type": "string", "description": "Original historical note date (YYYY-MM-DD or RFC3339 timestamp). Null when missing rather than fabricated."}),
+                "original_author_id": _null(_uuid("Original firm user author id when mapped to a known user. Null when unmapped or missing.")),
+                "source_author": _null({"type": "string", "description": "Original source author text retained from the source system. Null when absent."}),
+                "missing_original_fields": _arr(_enum(["original_date", "original_author"]), "Original historical note fields missing in the import rather than fabricated."),
                 "included": _ref("Included"),
             },
             ["author_id", "title", "body", "pinned", "tags", "status", "rich_text"],
@@ -850,6 +858,10 @@ SCHEMAS = _register(
                 "pinned": {"type": "boolean"},
                 "tags": _arr({"type": "string"}),
                 "status": _enum(["active", "archived"]),
+                "imported": {"type": "boolean", "description": "Marks an authorized historical note import on create. Preserves the real importing actor and import timestamp in created_by, created_at, and audit_log."},
+                "original_date": _null({"type": "string", "description": "Optional original historical note date (YYYY-MM-DD or RFC3339 timestamp). Omitted values on imported notes are reported missing rather than fabricated."}),
+                "original_author_id": _null(_uuid("Optional original firm user author id (active or inactive).")),
+                "source_author": _null({"type": "string", "description": "Optional source author text when the original author is unmapped or retained as text."}),
             },
             ["title", "body"],
             "One of matter_id or contact_id is required.",
@@ -2252,10 +2264,24 @@ SCHEMAS = _register(
                 "trashed_at": _null(_dt()),
                 "trashed_by": _null(_uuid()),
                 "warnings": _arr(_obj({"code": {"type": "string"}, "detail": {"type": "string"}}, ["code", "detail"])),
+                "import_metadata": _ref("FileImportMetadata"),
                 "included": _ref("Included"),
             },
             ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "record", "source", "locked_fields", "warnings"],
             "A core file record. Bytes live on a storage backend under an opaque key that this API doesn't return. financial_classification is server-owned: an expense receipt or a stored invoice PDF. Write requests can't set it. library is a firm-shared file with no matter or contact.",
+        ),
+        "FileImportMetadata": _obj(
+            {
+                "source_date": _null({"type": "string", "description": "Original source document date (YYYY-MM-DD or RFC3339 timestamp). Null when missing rather than fabricated."}),
+                "category_id": _null({"type": "string", "description": "Category key retained from the import. Null when missing."}),
+                "document_type": _null({"type": "string", "description": "Original source document type text. Null when missing."}),
+                "summary": _null({"type": "string", "description": "Original source summary text. Null when missing."}),
+                "source_status": _enum(["available", "unavailable"], "Explicit source availability recorded at import time."),
+                "source_unavailable_reason": _null({"type": "string", "description": "Explicit reason recorded when source_status is unavailable."}),
+                "missing_fields": _arr(_enum(["source_date", "category_id", "document_type", "summary"]), "Historical file metadata fields missing in the import rather than fabricated."),
+            },
+            ["source_date", "category_id", "document_type", "summary", "source_status", "source_unavailable_reason", "missing_fields"],
+            "Historical import metadata preserved alongside the native immutable file and version. Omitted on ordinary files and client reads.",
         ),
         "FileRename": _obj({"name": {"type": "string", "minLength": 1}}, ["name"], "The extension stays. Each rename goes into the file's history."),
         "FileMove": _obj({"folder_id": _null(_uuid())}, ["folder_id"], "Moves the record between folders. Bytes stay where they are."),
@@ -2377,9 +2403,35 @@ SCHEMAS = _register(
                     "type": "boolean",
                     "description": "When true, the new file is kept as a record: its content can never be replaced, and nobody, admins included, can trash, purge or move it to another matter. Only this publish can set it, and nothing clears it. Use it for received messages filed in full. A client portal user can't set it: a client publish with record true is refused with 403.",
                 },
+                "category_id": _null({"type": "string", "minLength": 1, "description": "Optional doc_categories key for historical file imports only (requires imported true or another import metadata field). Assigns and locks the imported category on publish and preserves it in import_metadata. Ordinary publication refuses category_id; use UpdateMetadata for ordinary files. Client portal users cannot set it."}),
+                "imported": {
+                    "type": "boolean",
+                    "description": "Marks an authorized staged historical file import. Preserves source_date, category_id, document_type, summary, and source availability alongside the native immutable file, version, and audit provenance. Client portal users cannot set it.",
+                },
+                "source_date": _null({"type": "string", "description": "Original source document date (YYYY-MM-DD or RFC3339 timestamp). Omitted values on imported files are reported missing rather than fabricated."}),
+                "document_type": _null({"type": "string", "description": "Original source document type text."}),
+                "summary": _null({"type": "string", "description": "Original source summary text."}),
+                "source_status": _enum(["available", "unavailable"], "Explicit source availability for imported files. Defaults to available when imported; unavailable requires source_unavailable_reason."),
+                "source_unavailable_reason": _null({"type": "string", "description": "Required when source_status is unavailable."}),
             },
             ["upload_id"],
             "Publishes one staged upload. upload_id is unique in the batch. A repeated id rejects the batch. Publishing an upload that already has a file replays that file and emits no new version event. library true requires matter_id and contact_id null.",
+        ),
+        "FileVersionWrite": _obj(
+            {
+                "upload_id": _uuid(),
+                "matter_id": _null(_uuid()),
+                "contact_id": _null(_uuid()),
+                "name": {"type": "string"},
+                "status": _enum(["draft", "final", "executed", "filed", "received"]),
+                "on_behalf_of_user_id": _uuid("Optional file author."),
+                "attorney_only": {"type": "boolean"},
+                "shared_with_client": {"type": "boolean"},
+                "library": {"type": "boolean"},
+                "record": {"type": "boolean"},
+            },
+            ["upload_id"],
+            "Attaches one staged upload as a new version on an existing file. Historical file-creation import metadata fields are not accepted here.",
         ),
         "BackgroundFileGrantRequest": {
             "description": "Matter publication names one authorized matter. Unassigned ingestion names no matter. The body can't name a module id, a role, or an expiry.",

@@ -489,6 +489,12 @@ func (d *Durable) InsertNote(ctx context.Context, row domain.Note) error {
 	return simple(ctx, d, func() error { return d.Memory.InsertNote(ctx, row) }, put("note", row.ID, row))
 }
 func (d *Durable) UpdateNote(ctx context.Context, row domain.Note) error {
+	previous, err := d.Memory.Note(ctx, row.ID)
+	if err != nil {
+		return err
+	}
+	row.Imported, row.OriginalDate = previous.Imported, previous.OriginalDate
+	row.OriginalAuthorID, row.SourceAuthor = previous.OriginalAuthorID, previous.SourceAuthor
 	return simple(ctx, d, func() error { return d.Memory.UpdateNote(ctx, row) }, put("note", row.ID, row))
 }
 func (d *Durable) InsertNoteTag(ctx context.Context, row domain.NoteTag) error {

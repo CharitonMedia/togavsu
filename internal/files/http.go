@@ -163,7 +163,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("GET /api/v1/files/{file_id}/versions", op(h, ok, func(r *http.Request, p domain.Principal) (map[string]any, error) {
 		return listed(h.Svc.Versions(r.Context(), p, id(r, "file_id")))
 	}))
-	m.HandleFunc("POST /api/v1/files/{file_id}/versions", opBody(h, created, func(r *http.Request, p domain.Principal, in Publish) (VersionView, error) {
+	m.HandleFunc("POST /api/v1/files/{file_id}/versions", opBody(h, created, func(r *http.Request, p domain.Principal, in AddVersion) (VersionView, error) {
 		return h.Svc.AddUploadedVersion(r.Context(), p, id(r, "file_id"), in.UploadID)
 	}))
 	m.HandleFunc("GET /api/v1/files/{file_id}/versions/{version_id}/download", h.download)
