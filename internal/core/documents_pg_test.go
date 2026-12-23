@@ -1603,7 +1603,7 @@ func testDocTenderCorpus(t *testing.T) {
 
 	// --- AC-047: a closed matter makes no model call; reopening processes the file ---
 	closing, _ := d.matter("Closed Estate", "", nil)
-	d.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+closing+"/close", map[string]any{"reason": "completed", "confirm_warnings": true})
+	d.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+closing+"/close", map[string]any{"reason": "completed", "acknowledge": true})
 	calls := len(prov.Calls())
 	shut := str(t, d.upload(d.staff, closing, "late letter.txt", "text/plain", []byte("LETTER FROM THE COURT\nDated 2026-11-01.\n"), nil), "id")
 	d.drain()

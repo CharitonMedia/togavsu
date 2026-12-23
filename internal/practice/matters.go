@@ -38,7 +38,23 @@ func (s *Service) CreateMatter(ctx context.Context, p domain.Principal, in Matte
 		return nextNumber(format, year, existing)
 	})
 	if err != nil {
+		if row.Number != "" {
+			return domain.Matter{}, conflictField(err, "number", "matter number "+row.Number+" is already used")
+		}
 		return domain.Matter{}, conflict(err)
+	}
+	if stored.Status == StatusClosed {
+		closeID, err := s.id()
+		if err != nil {
+			return domain.Matter{}, err
+		}
+		if err := s.db.AppendClose(ctx, CloseRecord{
+			ID: closeID, MatterID: stored.ID, Reason: stored.CloseReason,
+			Warnings: []Warning{}, Acknowledged: false, PreviousStatus: StatusOpen,
+			ClosedOn: stored.ClosedOn, At: stored.CreatedAt, ActorID: actorID(p),
+		}); err != nil {
+			return domain.Matter{}, err
+		}
 	}
 	if err := s.saveCustom(ctx, p, RecordMatter, stored.ID, stored.PracticeAreaID, in.Custom); err != nil {
 		return domain.Matter{}, err
@@ -272,7 +288,21 @@ func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain
 	if err != nil {
 		return domain.Matter{}, CloseRecord{}, err
 	}
+	if (in.ClosedOnSet || in.ClosedOn != "") && in.DefaultClosedOn {
+		return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "choose either closed_on or default_closed_on")
+	}
 	closedOn := s.clock().Format("2006-01-02")
+	if in.ClosedOnSet || in.ClosedOn != "" {
+		if in.ClosedOn == "" || !validDate(in.ClosedOn) {
+			return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "use YYYY-MM-DD")
+		}
+		if prev.OpenedOn != "" && in.ClosedOn < prev.OpenedOn {
+			return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "closed_on cannot be before opened_on")
+		}
+		closedOn = in.ClosedOn
+	} else if in.Imported && !in.DefaultClosedOn {
+		return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "closed_on is required for imported closes unless default_closed_on is true")
+	}
 	next := prev
 	next.Status = StatusClosed
 	next.ClosedOn = closedOn
@@ -566,6 +596,22 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if prev.Status == StatusConflictNoGo && in.Status != "" && in.Status != prev.Status {
 		return domain.Matter{}, domain.Invalid("status", "a Conflict No-Go matter cannot change status through a generic matter write")
 	}
+	if create {
+		if (in.NumberSet || in.Number != "") && in.DefaultNumber {
+			return domain.Matter{}, domain.Invalid("number", "choose either number or default_number")
+		}
+		if in.NumberSet || in.Number != "" {
+			num := strings.TrimSpace(in.Number)
+			if num == "" {
+				return domain.Matter{}, domain.Invalid("number", "matter number must not be blank")
+			}
+			in.Number = num
+		} else if (in.Imported || isHistoricalMatterBatch(ctx)) && !in.DefaultNumber {
+			return domain.Matter{}, domain.Invalid("number", "number is required for imported matters unless default_number is true")
+		}
+	} else if in.NumberSet || (in.Number != "" && strings.TrimSpace(in.Number) != prev.Number) {
+		return domain.Matter{}, domain.Invalid("number", "matter number cannot be changed")
+	}
 	status := in.Status
 	if status == "" {
 		if create {
@@ -574,8 +620,11 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 			status = prev.Status
 		}
 	}
-	if status == StatusClosed && prev.Status != StatusClosed {
+	if status == StatusClosed && !create && prev.Status != StatusClosed {
 		return domain.Matter{}, domain.Invalid("status", "close the matter with a close")
+	}
+	if !create && (in.ClosedOnSet || in.ClosedOn != "") {
+		return domain.Matter{}, domain.Invalid("closed_on", "use closeMatter to set closed_on")
 	}
 	if prev.Status == StatusClosed {
 		status = StatusClosed
@@ -644,10 +693,34 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 			opened = s.clock().Format("2006-01-02")
 		}
 	}
+	number := prev.Number
+	closedOn := prev.ClosedOn
+	if create {
+		number = in.Number
+		if status == StatusClosed {
+			if !in.ClosedOnSet && in.ClosedOn == "" {
+				return domain.Matter{}, domain.Invalid("closed_on", "closed_on is required when creating a closed matter; use closeMatter to close an open matter")
+			}
+			if in.ClosedOn == "" || !validDate(in.ClosedOn) {
+				return domain.Matter{}, domain.Invalid("closed_on", "use YYYY-MM-DD")
+			}
+			if opened != "" && in.ClosedOn < opened {
+				return domain.Matter{}, domain.Invalid("closed_on", "closed_on cannot be before opened_on")
+			}
+			closedOn = in.ClosedOn
+			if number == "" && !in.DefaultNumber {
+				return domain.Matter{}, domain.Invalid("number", "number is required when creating a closed matter unless default_number is true")
+			}
+		} else {
+			if in.ClosedOnSet || in.ClosedOn != "" {
+				return domain.Matter{}, domain.Invalid("closed_on", "closed_on is only allowed for a closed matter")
+			}
+		}
+	}
 	row := domain.Matter{
-		Meta: meta, Number: prev.Number, Name: name, PracticeAreaID: in.PracticeAreaID, Status: status,
+		Meta: meta, Number: number, Name: name, PracticeAreaID: in.PracticeAreaID, Status: status,
 		Stage: in.Stage, CaseNumber: in.CaseNumber, Court: in.Court, CountyID: in.CountyID,
-		ClientPosition: in.ClientPosition, OpenedOn: opened, ClosedOn: prev.ClosedOn, CloseReason: prev.CloseReason,
+		ClientPosition: in.ClientPosition, OpenedOn: opened, ClosedOn: closedOn, CloseReason: prev.CloseReason,
 		StatuteOfLimitations: in.StatuteOfLimitations, BillingType: billing, FlatFeeCents: in.FlatFeeCents,
 		MatterRateCents: in.MatterRateCents, ResponsibleAttorneyID: in.ResponsibleAttorneyID,
 		AssignedStaffID: in.AssignedStaffID, ReferralSourceID: in.ReferralSourceID, Archived: prev.Archived,

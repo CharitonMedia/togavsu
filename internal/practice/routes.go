@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -93,6 +94,38 @@ func decodeJSON(w http.ResponseWriter, body io.Reader, dst any) bool {
 	return true
 }
 
+func decodeStrictJSON(w http.ResponseWriter, body io.Reader, dst any) bool {
+	dec := json.NewDecoder(body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		if field, ok := unknownFieldName(err); ok {
+			writeErr(w, domain.Invalid(field, "unknown field "+field))
+			return false
+		}
+		writeErr(w, domain.Invalid("body", "body is invalid"))
+		return false
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		writeErr(w, domain.Invalid("body", "body must contain one object"))
+		return false
+	}
+	return true
+}
+
+func unknownFieldName(err error) (string, bool) {
+	const prefix = `json: unknown field "`
+	rest, ok := strings.CutPrefix(err.Error(), prefix)
+	if !ok {
+		return "", false
+	}
+	name, ok := strings.CutSuffix(rest, `"`)
+	if !ok || name == "" {
+		return "", false
+	}
+	return name, true
+}
+
 type apiHandler func(http.ResponseWriter, *http.Request, domain.Principal)
 
 func (h *Handler) readAPI(next apiHandler) http.HandlerFunc  { return h.api(false, next) }
@@ -123,7 +156,7 @@ func (h *Handler) caller(w http.ResponseWriter, r *http.Request, write bool) (do
 
 func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body contactWrite
-	if !decodeJSON(w, r.Body, &body) {
+	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
 	in := body.input()
@@ -148,7 +181,7 @@ func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request, p do
 
 func (h *Handler) updateContactJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body contactWrite
-	if !decodeJSON(w, r.Body, &body) {
+	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
 	id := domain.ID(r.PathValue("contact_id"))
@@ -292,8 +325,8 @@ func (h *Handler) createTagJSON(w http.ResponseWriter, r *http.Request, p domain
 }
 
 func (h *Handler) createMatterJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	var body matterWrite
-	if !decodeJSON(w, r.Body, &body) {
+	var body matterCreateWrite
+	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
 	in := body.input()
@@ -309,7 +342,7 @@ func (h *Handler) createMatterJSON(w http.ResponseWriter, r *http.Request, p dom
 
 func (h *Handler) updateMatterJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body matterWrite
-	if !decodeJSON(w, r.Body, &body) {
+	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
 	id := domain.ID(r.PathValue("matter_id"))
@@ -411,7 +444,7 @@ func (h *Handler) notesJSON(w http.ResponseWriter, r *http.Request, p domain.Pri
 
 func (h *Handler) createNoteJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body noteWrite
-	if !decodeJSON(w, r.Body, &body) {
+	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.CreateNote(r.Context(), p, body.input())

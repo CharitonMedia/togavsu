@@ -2,6 +2,7 @@ package practice
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +10,35 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
+
+type historicalMatterBatchKey struct{}
+
+func isHistoricalMatterBatch(ctx context.Context) bool {
+	v, _ := ctx.Value(historicalMatterBatchKey{}).(bool)
+	return v
+}
+
+func hasHistoricalMatterItem(items []json.RawMessage) bool {
+	for _, raw := range items {
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) != nil {
+			continue
+		}
+		if _, ok := obj["number"]; ok {
+			return true
+		}
+		if _, ok := obj["closed_on"]; ok {
+			return true
+		}
+		if v, ok := obj["imported"]; ok {
+			var imported bool
+			if json.Unmarshal(v, &imported) == nil && imported {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // bulkRoutes mounts POST /api/v1/{record}:bulk for the practice records (PRD 7: a bulk
 // endpoint per record type validates and writes the batch in one transaction and rejects
@@ -77,6 +107,9 @@ func (h *Handler) bulk(one http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx, done := h.Svc.unit(r.Context())
+		if r.URL.Path == "/api/v1/matters:bulk" && hasHistoricalMatterItem(in.Items) {
+			ctx = context.WithValue(ctx, historicalMatterBatchKey{}, true)
+		}
 		out := make([]json.RawMessage, 0, len(in.Items))
 		var failed error
 		for i, item := range in.Items {

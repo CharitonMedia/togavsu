@@ -199,6 +199,7 @@ type paymentJSON struct {
 	TrustAccountID         *domain.ID `json:"trust_account_id"`
 	TrustEntryID           *domain.ID `json:"trust_entry_id"`
 	Source                 string     `json:"source"`
+	ReceivedOn             string     `json:"received_on"`
 	RefundedCents          int64      `json:"refunded_cents"`
 	RefundState            string     `json:"refund_state"`
 	ReplenishmentRequestID *domain.ID `json:"replenishment_request_id"`
@@ -219,7 +220,7 @@ func paymentView(p Payment) paymentJSON {
 		state = RefundNone
 	}
 	return paymentJSON{p.FeeType, p.IsProBono, metaOf(p.Meta), p.ContactID, idOrNil(p.MatterID), int64(p.AmountCents), p.Destination, p.Method, p.ReferenceNumber,
-		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source,
+		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source, p.ReceivedOn,
 		int64(p.RefundedCents), state, idOrNil(p.ReplenishmentRequestID), p.Imported,
 		idOrNil(p.PlanID), p.PlanApplications, int64(p.UnappliedCents)}
 }
