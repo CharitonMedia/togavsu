@@ -964,7 +964,7 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			var taskView pasutasks.TaskView
+			var taskView pasutasks.Task
 			if in.LinkTaskArtifact && dr.TaskID != "" {
 				taskView, err = a.PasuTasks.Get(ctx, p, dr.TaskID)
 				if err != nil {
