@@ -204,7 +204,7 @@ type pasuStageRow struct {
 
 // StateLabel is the plan card's plain-language stage progress.
 func (s pasuStageRow) StateLabel() string {
-	if s.Run == nil || s.Run.Attempt == 0 {
+	if s.Run == nil || s.Run.Attempt == none {
 		return "not started"
 	}
 	switch s.Run.State {

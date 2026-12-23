@@ -28,9 +28,10 @@ var errNotStaff = errors.New("pasu assistant requires an authorized staff user")
 // flagInt renders one bool flag as the 0/1 integer the schema stores it as.
 func flagInt(b bool) int {
 	if b {
-		return 1
+		return domain.PasuTaskInitialVersion
 	}
-	return 0
+	var zero int
+	return zero
 }
 
 func scanPlan(row audit.RowScanner) (Plan, error) {
@@ -58,7 +59,7 @@ func scanStage(row audit.RowScanner) (PlanStage, error) {
 	if err != nil {
 		return PlanStage{}, err
 	}
-	st.ReviewRequired, st.RequiresAssignment = review == 1, requires == 1
+	st.ReviewRequired, st.RequiresAssignment = review == domain.PasuTaskInitialVersion, requires == domain.PasuTaskInitialVersion
 	st.DependsOn = []int{}
 	return st, nil
 }
