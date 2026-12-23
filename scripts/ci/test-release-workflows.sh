@@ -75,9 +75,10 @@ assert "fetch-laya-model" not in core_workflow and "laya-model-v4" not in core_w
 dockerfile = (root / "deploy/laya/Dockerfile").read_text()
 dockerignore = (root / "deploy/laya/.dockerignore").read_text()
 assert [line for line in dockerignore.splitlines() if line and not line.startswith("#")] == [
-    "*", "!server.py", "!train.py", "!question.json", "!LICENSE", "!NOTICE"]
+    "*", "!server.py", "!train.py", "!question.json", "!LICENSE", "!NOTICE", "!THIRD-PARTY-NOTICES.md"]
 assert [line for line in dockerfile.splitlines() if line.startswith(("COPY ", "ADD "))] == [
-    "COPY server.py train.py question.json /opt/laya/", "COPY LICENSE NOTICE /usr/share/licenses/togavsu/"]
+    "COPY server.py train.py question.json /opt/laya/",
+    "COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /usr/share/licenses/togavsu/"]
 print("core publish: no Laya model fetch; runtime build only copies runtime source files and notices")
 index_job = core_workflow[core_workflow.index("  publish-index:\n"):]
 attach_job = core_workflow[core_workflow.index("  attach-signature:\n"):core_workflow.index("  publish-index:\n")]
