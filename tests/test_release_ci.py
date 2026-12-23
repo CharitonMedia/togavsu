@@ -700,7 +700,7 @@ else:
         )
         rows = []
         self.module_refs = []
-        for ident in "documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log pdf".split():
+        for ident in "documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log pdf texting texting-telnyx".split():
             repo = "CharitonMedia/togavsu-" + ident
             image = "ghcr.io/charitonmedia/togavsu-" + ident
             digest = "sha256:" + hashlib.sha256(ident.encode()).hexdigest()
@@ -773,7 +773,7 @@ else:
         for call, ref in zip(calls, refs):
             self.assertRegex(call, r"^verify --key .+/cosign[.]pub --insecure-ignore-tlog=true " + re.escape(ref) + "$")
             self.assertNotIn(self.key, call)
-        self.assertIn("release v1.0.0: all 19 images and 16 packages verify", r.stdout)
+        self.assertIn("release v1.0.0: all 21 images and 18 packages verify", r.stdout)
 
         docker_calls = _load(self.docker_log)
         for ref in self.core_refs.values():
@@ -806,7 +806,7 @@ else:
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("test-cosign.pub", _load(self.log))
         module_checks = _load(self.module_log).splitlines()
-        self.assertEqual(len(module_checks), 16)
+        self.assertEqual(len(module_checks), 18)
         self.assertTrue(all(line.startswith("verify -pub ") and "test-module.pub" not in line for line in module_checks))
         proof = json.loads(_load(proof_path))
         self.assertEqual(proof["tested_revision"], self.revision)
@@ -824,7 +824,7 @@ else:
                             REGISTRY="registry.invalid/test", TOGAVSU_RELEASE_REGISTRY="registry.invalid/other",
                             COSIGN_REPOSITORY="registry.invalid/signature-test", GH_HOST="github.example.invalid")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(len(self.cosign_calls()), 19)
+        self.assertEqual(len(self.cosign_calls()), 21)
         self.assertTrue(all("ghcr.io/charitonmedia/" in call for call in self.cosign_calls()))
 
     def test_certification_ignores_git_tag_url_rewrites(self):
@@ -901,7 +901,7 @@ else:
         r = self.run_verify()
         self.assertNotEqual(r.returncode, 0)
         self.assertNotEqual(r.returncode, 3)
-        self.assertNotIn("all 19 images and 16 packages verify", r.stdout)
+        self.assertNotIn("all 21 images and 18 packages verify", r.stdout)
         self.assertEqual(len(self.cosign_calls()), 1)
         self.assertTrue(self.cosign_calls()[0].endswith(self.core_refs["togavsu-core"]))
 
@@ -972,7 +972,7 @@ else:
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("/untrusted/", _load(self.log))
         self.assertNotIn("/untrusted/", _load(self.module_log))
-        self.assertEqual(len(_load(self.module_log).splitlines()), 16)
+        self.assertEqual(len(_load(self.module_log).splitlines()), 18)
 
 
 if __name__ == "__main__":
