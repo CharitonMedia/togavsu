@@ -758,7 +758,7 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("output_name", "provide a safe file name without path separators"))
 		return
 	}
-	ver, _, err := a.pasuProjectExecuteAssistant(r.Context(), p, projectID, in)
+	ver, bundle, err := a.pasuProjectExecuteAssistant(r.Context(), p, projectID, in)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -777,8 +777,8 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 		}
 		var noVersion int64
 		savedProj, err = store.modifyProject(ctx, p.UserID, projectID, noVersion, false, func(rec *pasuProjectRecord) error {
-			if err := a.pasuProjectCheckAccess(ctx, p, rec); err != nil {
-				return err
+			if err := a.pasuProjectRevalidateActorAndBot(ctx, p, ver.BotID, bundle); err != nil {
+				return domain.Forbidden("authorization or project context changed before saving draft")
 			}
 			if len(rec.Drafts) >= domain.PasuProjectMaxDrafts {
 				return domain.Invalid("drafts", "project draft limit reached")
@@ -797,6 +797,7 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 				UpdatedAt:      ver.CreatedAt,
 			}
 			rec.Drafts = append(rec.Drafts, savedDraft)
+			rec.Version += int64(oneTask)
 			return nil
 		})
 		if err != nil {
@@ -945,7 +946,7 @@ func (a *App) pasuProjectResumeDraft(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(in.Prompt) == "" {
 		in.Prompt = "Continue and update draft \"" + existing.Title + "\" using the current authorized project instructions and selected sources."
 	}
-	ver, _, err := a.pasuProjectExecuteAssistant(r.Context(), p, projectID, in)
+	ver, bundle, err := a.pasuProjectExecuteAssistant(r.Context(), p, projectID, in)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -959,8 +960,8 @@ func (a *App) pasuProjectResumeDraft(w http.ResponseWriter, r *http.Request) {
 		}
 		var noVersion int64
 		savedProj, err = txStore.modifyProject(ctx, p.UserID, projectID, noVersion, false, func(rec *pasuProjectRecord) error {
-			if err := a.pasuProjectCheckAccess(ctx, p, rec); err != nil {
-				return err
+			if err := a.pasuProjectRevalidateActorAndBot(ctx, p, ver.BotID, bundle); err != nil {
+				return domain.Forbidden("authorization or project context changed before saving draft")
 			}
 			for i := range rec.Drafts {
 				if rec.Drafts[i].ID == draftID {
@@ -971,6 +972,7 @@ func (a *App) pasuProjectResumeDraft(w http.ResponseWriter, r *http.Request) {
 					rec.Drafts[i].CurrentVersion = ver.Version
 					rec.Drafts[i].Versions = append(rec.Drafts[i].Versions, ver)
 					rec.Drafts[i].UpdatedAt = ver.CreatedAt
+					rec.Version += int64(oneTask)
 					savedDraft = rec.Drafts[i]
 					return nil
 				}

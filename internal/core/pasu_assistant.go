@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/access"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/pasuassist"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
@@ -24,6 +26,7 @@ func (a *App) openPasuAssistant() {
 	a.PasuAssistant = &pasuassist.Service{
 		Pool: a.Pool, Audit: a.Audit, Access: access.Gate{Policy: a.Practice.Policy}, Now: a.now,
 		RequireNewMatter: a.requireNewPasuMatter,
+		RequireBots:      func(ctx context.Context) error { return pasu.Require(ctx, a.Settings, pasu.Bots) },
 		Files:            a.Files,
 		Tasks:            a.PasuTasks,
 		// The projection rechecks the registry, the bot switch and the exact
@@ -65,8 +68,53 @@ func (a *App) openPasuAssistant() {
 				prompt.MatterID = *in.MatterID
 			}
 			res, _, err := a.callPasuInference(ctx, p, inference.Request{Primary: key, Class: in.Class}, prompt,
-				func(_ context.Context, k inference.Key, _ inference.DataClass) error {
-					if pasutasks.RequireStaff(p) != nil || k != key {
+				func(authCtx context.Context, k inference.Key, c inference.DataClass) error {
+					if k != key || c != in.Class {
+						return inference.ErrDenied
+					}
+					user, uErr := a.Users.Get(authCtx, p.UserID)
+					if uErr != nil || !user.Active || user.MustChangePassword {
+						return inference.ErrDenied
+					}
+					liveRoles, rErr := domain.ParseRoles(user.Roles)
+					if rErr != nil {
+						return inference.ErrDenied
+					}
+					roles := make([]domain.Role, none, len(p.Roles))
+					for _, role := range p.Roles {
+						if slices.Contains(liveRoles, role) {
+							roles = append(roles, role)
+						}
+					}
+					current := domain.Principal{
+						UserID:  p.UserID,
+						Roles:   roles,
+						Source:  p.Source,
+						TokenID: p.TokenID,
+						Scopes:  slices.Clone(p.Scopes),
+					}
+					if pasutasks.RequireStaff(current) != nil {
+						return inference.ErrDenied
+					}
+					if current.Source == domain.SourceAPIToken {
+						needed := []string{"pasu_assistant:write", "files:write"}
+						if in.InputFileID != nil {
+							needed = append(needed, "files:read")
+						}
+						for _, scope := range needed {
+							held := false
+							for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff} {
+								if current.HasRole(role) && a.Identity.StillHolds(authCtx, current, role, scope) == nil {
+									held = true
+									break
+								}
+							}
+							if !held {
+								return inference.ErrDenied
+							}
+						}
+					}
+					if err := a.PasuAssistant.RevalidateDispatch(authCtx, current, in.MatterID, in.InputFileID, in.InputVersionID); err != nil {
 						return inference.ErrDenied
 					}
 					return nil

@@ -245,11 +245,13 @@ func TestPGPasu11ProjectAssistantContextManifestModelSwitchAndHumanPromotion(t *
 
 	// 5. Explicit human promotion with optimistic version protection promotes draft v2 into canonical files
 	//    without overwriting the original source file, and pins the promoted artifact onto the canonical task!
+	//    The pre-resume project version is now stale and rejected with 409 Conflict.
 	peer.must(http.StatusConflict, "POST", projPath+"/drafts/"+draftID+"/promote", map[string]any{
-		"version": projVerBeforePromote - 1, "folder_id": targetFolder,
+		"version": projVerBeforePromote, "folder_id": targetFolder,
 	})
+	projVerAfterResume := num(t, peer.must(http.StatusOK, "GET", projPath, nil).json, "version")
 	promoted := peer.must(http.StatusOK, "POST", projPath+"/drafts/"+draftID+"/promote", map[string]any{
-		"version":            projVerBeforePromote,
+		"version":            projVerAfterResume,
 		"draft_version":      2,
 		"folder_id":          targetFolder,
 		"note":               "Approved renewal memo v2 for canonical matter files",

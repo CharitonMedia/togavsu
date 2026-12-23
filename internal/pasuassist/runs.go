@@ -233,10 +233,43 @@ func textMediaType(raw string) (string, bool) {
 	return "", false
 }
 
+func (s *Service) requireBots(ctx context.Context) error {
+	if s.RequireBots != nil {
+		return s.RequireBots(ctx)
+	}
+	return nil
+}
+
+// RevalidateDispatch rechecks the bots switch, caller scopes, matter access,
+// and pinned input placement/quarantine at the final provider dispatch boundary.
+func (s *Service) RevalidateDispatch(ctx context.Context, p domain.Principal, matterID, fileID, versionID *domain.ID) error {
+	if err := s.requireBots(ctx); err != nil {
+		return err
+	}
+	if err := authorize(p, planWrite); err != nil {
+		return err
+	}
+	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, fileWrite) {
+		return domain.Forbidden("missing Pasu assistant scope: " + fileWrite)
+	}
+	if err := s.allowMatter(ctx, p, matterID); err != nil {
+		return err
+	}
+	if fileID != nil {
+		if err := s.checkPin(ctx, p, matterID, fileID, versionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // StartRun opens the plan's single run. One run per plan keeps duplicate
 // effects impossible; the plan row lock serializes competing starts.
 func (s *Service) StartRun(ctx context.Context, p domain.Principal, rawPlan domain.ID) (RunView, error) {
 	if err := authorize(p, planWrite); err != nil {
+		return RunView{}, err
+	}
+	if err := s.requireBots(ctx); err != nil {
 		return RunView{}, err
 	}
 	id, err := idFor("plan_id", rawPlan)
@@ -245,6 +278,9 @@ func (s *Service) StartRun(ctx context.Context, p domain.Principal, rawPlan doma
 	}
 	var out RunView
 	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		if err := s.requireBots(ctx); err != nil {
+			return err
+		}
 		plan, err := s.plan(ctx, id, true)
 		if err != nil {
 			return err
@@ -474,6 +510,19 @@ func (s *Service) writeArtifact(ctx context.Context, p domain.Principal, plan Pl
 	if existing != nil {
 		v, err := s.Files.SaveVersion(ctx, p, *existing, strings.NewReader(answer), int64(len(answer)), files.SaveOptions{
 			How: "editor_run", MediaType: "text/markdown", Note: "Pasu assistant stage output",
+			CheckLocked: func(fv files.FileView) error {
+				if fv.TrashedAt != nil || fv.SharedWithClient {
+					return domain.Conflict("the existing stage artifact can no longer receive unreviewed output")
+				}
+				if plan.MatterID != nil {
+					if fv.Library || fv.MatterID == nil || *fv.MatterID != *plan.MatterID {
+						return domain.Forbidden("the existing stage artifact is outside this plan's matter")
+					}
+				} else if fv.MatterID != nil {
+					return domain.Forbidden("the existing stage artifact is outside this plan's office scope")
+				}
+				return nil
+			},
 		})
 		if err != nil {
 			return Artifact{}, err
@@ -801,7 +850,8 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 	answer, err := s.Dispatch(ctx, p, DispatchInput{
 		ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model,
 		Class: dataClass(plan.MatterID), MatterID: plan.MatterID, Objective: plan.Objective,
-		StageKind: st.Kind, Title: st.Title, Instructions: st.Instructions, Input: input, Attempt: attempt,
+		StageKind: st.Kind, Title: st.Title, Instructions: st.Instructions, Input: input,
+		InputFileID: st.InputFileID, InputVersionID: st.InputVersionID, Attempt: attempt,
 	})
 	if err != nil {
 		checks := []CheckResult{{Name: "input_resolved", Passed: inputOK}, {Name: "output_present", Passed: false}}
@@ -849,6 +899,9 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		}
 		if cur.State != "running" || cur.Attempt != attempt || cur.LeaseRevision != leaseRev {
 			return domain.Conflict("this stage attempt is no longer active")
+		}
+		if err := s.requireBots(ctx); err != nil {
+			return err
 		}
 		artifact, err := s.writeArtifact(ctx, p, plan, st, cur.ArtifactID, answer)
 		if err != nil {

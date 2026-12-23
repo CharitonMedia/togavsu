@@ -571,35 +571,37 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 	}
 	warnings := a.pasuBotWarnings(pol, activeBots)
 	at := domain.UnixMicroUTC(a.now())
+	idemFingerprint := pasuBotRunFingerprint(bot.ID, matterID, in.Input, source, connID, connRev, model, effort, reqAction, actionNS, actionPath)
 	rec := pasuBotRunRecord{
-		ID:                 runID,
-		BotID:              bot.ID,
-		BotKind:            bot.Kind,
-		BotName:            bot.Name,
-		ActorID:            p.UserID,
-		ActorRoles:         slices.Clone(p.Roles),
-		ActorSource:        p.Source,
-		ActorTokenID:       p.TokenID,
-		ActorScopes:        slices.Clone(p.Scopes),
-		InitiatorSource:    source,
-		MatterID:           matterID,
-		DataClass:          string(class),
-		IdempotencyKey:     idemKey,
-		State:              "queued",
-		Input:              in.Input,
-		ConnectionID:       connID,
-		ConnectionRevision: connRev,
-		Model:              model,
-		Effort:             effort,
-		AllowedTools:       effTools,
-		AllowedScopes:      effScopes,
-		MaxTokens:          maxTokens,
-		MaxRunSeconds:      maxSeconds,
-		RequestedAction:    reqAction,
-		ActionNamespace:    actionNS,
-		ActionPath:         actionPath,
-		Stages:             stages,
-		Warnings:           warnings,
+		ID:                     runID,
+		BotID:                  bot.ID,
+		BotKind:                bot.Kind,
+		BotName:                bot.Name,
+		ActorID:                p.UserID,
+		ActorRoles:             slices.Clone(p.Roles),
+		ActorSource:            p.Source,
+		ActorTokenID:           p.TokenID,
+		ActorScopes:            slices.Clone(p.Scopes),
+		InitiatorSource:        source,
+		MatterID:               matterID,
+		DataClass:              string(class),
+		IdempotencyKey:         idemKey,
+		IdempotencyFingerprint: idemFingerprint,
+		State:                  "queued",
+		Input:                  in.Input,
+		ConnectionID:           connID,
+		ConnectionRevision:     connRev,
+		Model:                  model,
+		Effort:                 effort,
+		AllowedTools:           effTools,
+		AllowedScopes:          effScopes,
+		MaxTokens:              maxTokens,
+		MaxRunSeconds:          maxSeconds,
+		RequestedAction:        reqAction,
+		ActionNamespace:        actionNS,
+		ActionPath:             actionPath,
+		Stages:                 stages,
+		Warnings:               warnings,
 		Metrics: pasuBotRunMetrics{
 			HeapAllocBytes: heapBytes,
 			SysBytes:       sysBytes,
@@ -1208,8 +1210,8 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 						if err != nil {
 							return err
 						}
-						_, liveICMClass, icmErr := a.pasuBotICMContext(ctx, liveActor, liveBot, livePol, run)
-						if icmErr != nil {
+						liveICMContext, liveICMClass, icmErr := a.pasuBotICMContext(ctx, liveActor, liveBot, livePol, run)
+						if icmErr != nil || liveICMContext != icmContext {
 							return inference.ErrDenied
 						}
 						if liveICMClass == inference.Protected && c != inference.Protected {

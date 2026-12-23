@@ -51,6 +51,31 @@ func pasuBotIdemKey(actor, bot domain.ID, key string) string {
 	return pasuBotsIdemKeyPrefix + hex.EncodeToString(sum[:])
 }
 
+func pasuBotRunFingerprint(botID domain.ID, matterID, input, source, connID string, connRev int64, model, effort, reqAction, actionNS, actionPath string) string {
+	raw, _ := json.Marshal([]any{
+		string(botID), matterID, input, source, connID, connRev, model, effort, reqAction, actionNS, actionPath,
+	})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func pasuBotRunsMatchIdem(existing, incoming pasuBotRunRecord) bool {
+	if existing.IdempotencyFingerprint != "" && incoming.IdempotencyFingerprint != "" {
+		return existing.IdempotencyFingerprint == incoming.IdempotencyFingerprint
+	}
+	return existing.BotID == incoming.BotID &&
+		existing.MatterID == incoming.MatterID &&
+		existing.Input == incoming.Input &&
+		existing.InitiatorSource == incoming.InitiatorSource &&
+		existing.ConnectionID == incoming.ConnectionID &&
+		existing.ConnectionRevision == incoming.ConnectionRevision &&
+		existing.Model == incoming.Model &&
+		existing.Effort == incoming.Effort &&
+		existing.RequestedAction == incoming.RequestedAction &&
+		existing.ActionNamespace == incoming.ActionNamespace &&
+		existing.ActionPath == incoming.ActionPath
+}
+
 // pasuBotPolicy holds the admin-configurable resource budgets and grant
 // ceilings for the bot runtime.
 type pasuBotPolicy struct {
@@ -196,46 +221,47 @@ type pasuBotRunMetrics struct {
 
 // pasuBotRunRecord is the durable DB-authoritative state for one bot turn.
 type pasuBotRunRecord struct {
-	ID                 domain.ID                 `json:"id"`
-	BotID              domain.ID                 `json:"bot_id"`
-	BotKind            string                    `json:"bot_kind"`
-	BotName            string                    `json:"bot_name"`
-	ActorID            domain.ID                 `json:"actor_id"`
-	ActorRoles         []domain.Role             `json:"actor_roles,omitempty"`
-	ActorSource        domain.ActorSource        `json:"actor_source,omitempty"`
-	ActorTokenID       domain.ID                 `json:"actor_token_id,omitempty"`
-	ActorScopes        []string                  `json:"actor_scopes,omitempty"`
-	InitiatorSource    string                    `json:"initiator_source"`
-	MatterID           string                    `json:"matter_id,omitempty"`
-	DataClass          string                    `json:"data_class,omitempty"`
-	IdempotencyKey     string                    `json:"idempotency_key,omitempty"`
-	State              string                    `json:"state"`
-	Input              string                    `json:"input"`
-	ConnectionID       string                    `json:"connection_id"`
-	ConnectionRevision int64                     `json:"connection_revision"`
-	Model              string                    `json:"model"`
-	Effort             string                    `json:"effort,omitempty"`
-	Provider           string                    `json:"provider,omitempty"`
-	Marker             string                    `json:"marker,omitempty"`
-	AllowedTools       []string                  `json:"allowed_tools,omitempty"`
-	AllowedScopes      []string                  `json:"allowed_scopes,omitempty"`
-	MaxTokens          int                       `json:"max_tokens,omitempty"`
-	MaxRunSeconds      int                       `json:"max_run_seconds,omitempty"`
-	RequestedAction    string                    `json:"requested_action,omitempty"`
-	ActionNamespace    string                    `json:"action_namespace,omitempty"`
-	ActionPath         string                    `json:"action_path,omitempty"`
-	Stages             []pasuBotStageRecord      `json:"stages,omitempty"`
-	Checkpoints        []pasuBotCheckpointRecord `json:"checkpoints,omitempty"`
-	PendingApproval    *pasuBotApprovalRecord    `json:"pending_approval,omitempty"`
-	Output             string                    `json:"output,omitempty"`
-	Error              string                    `json:"error,omitempty"`
-	Warnings           []string                  `json:"warnings,omitempty"`
-	Metrics            pasuBotRunMetrics         `json:"metrics"`
-	EffectCount        int                       `json:"effect_count,omitempty"`
-	CreatedAt          int64                     `json:"created_at"`
-	StartedAt          int64                     `json:"started_at,omitempty"`
-	UpdatedAt          int64                     `json:"updated_at"`
-	CompletedAt        int64                     `json:"completed_at,omitempty"`
+	ID                     domain.ID                 `json:"id"`
+	BotID                  domain.ID                 `json:"bot_id"`
+	BotKind                string                    `json:"bot_kind"`
+	BotName                string                    `json:"bot_name"`
+	ActorID                domain.ID                 `json:"actor_id"`
+	ActorRoles             []domain.Role             `json:"actor_roles,omitempty"`
+	ActorSource            domain.ActorSource        `json:"actor_source,omitempty"`
+	ActorTokenID           domain.ID                 `json:"actor_token_id,omitempty"`
+	ActorScopes            []string                  `json:"actor_scopes,omitempty"`
+	InitiatorSource        string                    `json:"initiator_source"`
+	MatterID               string                    `json:"matter_id,omitempty"`
+	DataClass              string                    `json:"data_class,omitempty"`
+	IdempotencyKey         string                    `json:"idempotency_key,omitempty"`
+	IdempotencyFingerprint string                    `json:"idempotency_fingerprint,omitempty"`
+	State                  string                    `json:"state"`
+	Input                  string                    `json:"input"`
+	ConnectionID           string                    `json:"connection_id"`
+	ConnectionRevision     int64                     `json:"connection_revision"`
+	Model                  string                    `json:"model"`
+	Effort                 string                    `json:"effort,omitempty"`
+	Provider               string                    `json:"provider,omitempty"`
+	Marker                 string                    `json:"marker,omitempty"`
+	AllowedTools           []string                  `json:"allowed_tools,omitempty"`
+	AllowedScopes          []string                  `json:"allowed_scopes,omitempty"`
+	MaxTokens              int                       `json:"max_tokens,omitempty"`
+	MaxRunSeconds          int                       `json:"max_run_seconds,omitempty"`
+	RequestedAction        string                    `json:"requested_action,omitempty"`
+	ActionNamespace        string                    `json:"action_namespace,omitempty"`
+	ActionPath             string                    `json:"action_path,omitempty"`
+	Stages                 []pasuBotStageRecord      `json:"stages,omitempty"`
+	Checkpoints            []pasuBotCheckpointRecord `json:"checkpoints,omitempty"`
+	PendingApproval        *pasuBotApprovalRecord    `json:"pending_approval,omitempty"`
+	Output                 string                    `json:"output,omitempty"`
+	Error                  string                    `json:"error,omitempty"`
+	Warnings               []string                  `json:"warnings,omitempty"`
+	Metrics                pasuBotRunMetrics         `json:"metrics"`
+	EffectCount            int                       `json:"effect_count,omitempty"`
+	CreatedAt              int64                     `json:"created_at"`
+	StartedAt              int64                     `json:"started_at,omitempty"`
+	UpdatedAt              int64                     `json:"updated_at"`
+	CompletedAt            int64                     `json:"completed_at,omitempty"`
 }
 
 type pasuBotRunIndexEntry struct {
@@ -651,6 +677,9 @@ func (s *pasuBotStore) createRunWithIdem(ctx context.Context, actor domain.ID, r
 					if err := json.Unmarshal([]byte(raw), &saved); err != nil {
 						return err
 					}
+					if !pasuBotRunsMatchIdem(saved, rec) {
+						return &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"}
+					}
 					replayed = true
 					return nil
 				}
@@ -869,6 +898,9 @@ func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore,
 		if len(history) > domain.PasuBotICMHistoryMax {
 			history = history[len(history)-domain.PasuBotICMHistoryMax:]
 		}
+	}
+	if exists && cur.DataClass == string(inference.Protected) {
+		dataClass = string(inference.Protected)
 	}
 	saved := pasuICMDocRecord{
 		Path: docPath, Version: nextVersion, SHA256: sum, Content: content, DataClass: dataClass,

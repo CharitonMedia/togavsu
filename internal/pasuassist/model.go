@@ -29,6 +29,9 @@ type Service struct {
 	Tasks            *pasutasks.Service
 	Now              func() time.Time
 	RequireNewMatter func(context.Context, domain.ID) error
+	// RequireBots checks the firm's bots surface switch before admitting a new
+	// run or committing worker effects.
+	RequireBots func(context.Context) error
 	// ApprovedModels projects the currently approved bot-stage routes for one
 	// data class. Core binds it to the inference registry; the client never
 	// sees connection secrets or unapproved routes.
@@ -111,6 +114,8 @@ type DispatchInput struct {
 	Title              string
 	Instructions       string
 	Input              *InputDocument
+	InputFileID        *domain.ID
+	InputVersionID     *domain.ID
 	Attempt            int
 }
 
