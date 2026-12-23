@@ -172,12 +172,16 @@ func TestReleaseBulkCustomFieldsReplacedTime(t *testing.T) {
 		t.Fatalf("good batch: module %v, matter %v", got, roomValue())
 	}
 
-	// A module that refuses an item's values rejects the batch and the core's item stays
-	// unwritten (the documented ceiling: the module keeps a value it already accepted).
-	if r := bulk(item("matter", open, room, "3C"), item("time_entry", refused, phase, "z")); r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "batch_rejected") {
-		t.Fatalf("batch the module refused: %d %s", r.code, r.body)
+	// A module that refuses a later item's values after accepting an earlier item rejects
+	// the batch and the core's item stays unwritten (the documented ponytail ceiling:
+	// the module keeps a value it already accepted; issue #372).
+	if r := bulk(item("matter", open, room, "3C"), item("time_entry", one, phase, "z1"), item("time_entry", refused, phase, "z2")); r.code != http.StatusUnprocessableEntity || !strings.Contains(r.body, "batch_rejected") {
+		t.Fatalf("batch the module refused after an earlier write: %d %s", r.code, r.body)
 	}
 	if roomValue() != "2B" {
 		t.Fatalf("a refused batch wrote the core item: %v", roomValue())
+	}
+	if got := mod.writes(); len(got) != 4 || got[2] != one || got[3] != refused {
+		t.Fatalf("expected module writes [one, two, one, refused], got %v", got)
 	}
 }

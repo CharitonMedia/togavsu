@@ -66,6 +66,8 @@ func MigrationRanges() []MigrationRange {
 		{Task: "optional-decision-model", Min: 2460, Max: 2469},
 		{Task: "pasu-task-core", Min: 2470, Max: 2479},
 		{Task: "pasu-assistant", Min: 2480, Max: 2489},
+		{Task: "import-record-provenance", Min: 2500, Max: 2509},
+		{Task: "import-financial-history", Min: 2510, Max: 2519},
 	}
 }
 

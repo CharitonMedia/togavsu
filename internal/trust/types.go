@@ -100,10 +100,11 @@ type Entry struct {
 	Method              string     `json:"method"`
 	Description         string     `json:"description"`
 	ReversesEntryID     *domain.ID `json:"reverses_entry_id"`
-	// CheckNumber and EffectiveOn come from trust_ledger_details (PRD batch 3 section
-	// 7.3). An entry made before that table existed has neither, and both are omitted.
-	CheckNumber string `json:"check_number,omitempty"`
-	EffectiveOn string `json:"effective_on,omitempty"`
+	// CheckNumber, EffectiveOn and InvoiceID come from trust_ledger_details (PRD batch 3
+	// section 7.3, IMPORT-04). Entries made before those columns existed omit them.
+	CheckNumber string     `json:"check_number,omitempty"`
+	EffectiveOn string     `json:"effective_on,omitempty"`
+	InvoiceID   *domain.ID `json:"invoice_id,omitempty"`
 
 	Signed     domain.Cents `json:"-"`
 	StoredType string       `json:"-"`
@@ -129,6 +130,8 @@ type PostInput struct {
 	// EffectiveOn is the date on the check or deposit slip, YYYY-MM-DD. Blank means today
 	// in the firm's time zone.
 	EffectiveOn string `json:"effective_on,omitempty"`
+	// InvoiceID links a transfer_to_operating entry to a valid invoice on the same matter.
+	InvoiceID *domain.ID `json:"invoice_id,omitempty"`
 	// SetAside is billing's deposit of money a payment processor already collected for a
 	// client who lost access to the matter after starting the payment. It may go to a
 	// contact who is still a party on the matter but no longer its client, so the money is
@@ -137,9 +140,11 @@ type PostInput struct {
 }
 
 // ReverseInput is the body of a reversal. The reason is required and becomes the
-// reversal row's description; the method is the original row's.
+// reversal row's description; the method is the original row's. Optional EffectiveOn
+// preserves the reversal's historical effective date (YYYY-MM-DD).
 type ReverseInput struct {
-	Reason string `json:"reason"`
+	Reason      string `json:"reason"`
+	EffectiveOn string `json:"effective_on,omitempty"`
 }
 
 // Balances is the three-amount snapshot returned with a posted entry.
@@ -286,10 +291,12 @@ type FlatFee struct {
 
 // ApplyFlatFeeInput moves a confirmed flat fee from trust to operating.
 type ApplyFlatFeeInput struct {
-	MatterID       domain.ID `json:"matter_id"`
-	ClientID       domain.ID `json:"client_id,omitempty"`
-	TrustAccountID domain.ID `json:"trust_account_id,omitempty"`
-	AmountCents    *int64    `json:"amount_cents"`
+	MatterID       domain.ID  `json:"matter_id"`
+	ClientID       domain.ID  `json:"client_id,omitempty"`
+	TrustAccountID domain.ID  `json:"trust_account_id,omitempty"`
+	AmountCents    *int64     `json:"amount_cents"`
+	InvoiceID      *domain.ID `json:"invoice_id,omitempty"`
+	EffectiveOn    string     `json:"effective_on,omitempty"`
 }
 
 // Report is a report table. format=csv renders the same rows.

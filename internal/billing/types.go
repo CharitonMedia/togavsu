@@ -189,6 +189,12 @@ type Invoice struct {
 	DocumentOfRecordFileID domain.ID `json:"document_of_record_file_id,omitempty"`
 	// DocumentOfRecordVersionID pins the original bytes at import time.
 	DocumentOfRecordVersionID domain.ID `json:"document_of_record_version_id,omitempty"`
+	// SourceStatus preserves the original external status label when an explicit
+	// supported-status mapping was applied during historical import (IMPORT-03).
+	SourceStatus string `json:"source_status,omitempty"`
+	// SentAtUnknown marks an imported invoice whose SentAt used the import-time fallback
+	// because the source had no known sent date (IMPORT-03).
+	SentAtUnknown bool `json:"sent_at_unknown,omitempty"`
 }
 
 // Open reports whether the invoice is sent or viewed and still owes money.
@@ -245,6 +251,9 @@ type Payment struct {
 	TrustSynced bool `json:"trust_synced,omitempty"`
 	// Imported marks an amount-paid-to-date payment from opening invoice import (CORE-37).
 	Imported bool `json:"imported,omitempty"`
+	// ReceivedOnExplicit marks a payment whose received_on was supplied explicitly rather
+	// than defaulted to the creation day, so completion preserves that historical date.
+	ReceivedOnExplicit bool `json:"received_on_explicit,omitempty"`
 	// PlanID is the payment plan a LawPay plan charge paid (PRD 5.6).
 	PlanID domain.ID `json:"payment_plan_id,omitempty"`
 	// PlanApplications is an operating plan payment applied to the plan's invoices, oldest

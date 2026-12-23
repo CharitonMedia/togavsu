@@ -276,13 +276,23 @@ func recompute(inv *Invoice) error {
 
 // settle sets paid, sent or viewed from the balance on an invoice that has left draft.
 func (s *Service) settle(inv *Invoice) {
+	s.settleAt(inv, int64(0))
+}
+
+// settleAt is settle with an optional explicit paid timestamp (microseconds since epoch)
+// for historical payment replay.
+func (s *Service) settleAt(inv *Invoice, paidAt int64) {
 	if inv.Status == StatusDraft || inv.Status == StatusVoid {
 		return
 	}
 	if !positive(int64(inv.BalanceDueCents)) {
 		if inv.Status != StatusPaid {
 			inv.Status = StatusPaid
-			inv.PaidAt = s.now().UnixMicro()
+			if !isZero(paidAt) {
+				inv.PaidAt = paidAt
+			} else {
+				inv.PaidAt = s.now().UnixMicro()
+			}
 		}
 		return
 	}

@@ -35,36 +35,49 @@ func (h *Handler) processorScopes(r *http.Request, p domain.Principal, grant str
 	return nil
 }
 
+type invoicePaymentImportBody struct {
+	ContactID       *domain.ID    `json:"contact_id"`
+	AmountCents     *domain.Cents `json:"amount_cents"`
+	Method          string        `json:"method"`
+	ReferenceNumber string        `json:"reference_number"`
+	ReceivedOn      string        `json:"received_on"`
+	Source          string        `json:"source"`
+}
+
 type invoiceImportBody struct {
-	MatterID domain.ID `json:"matter_id"`
-	Number   string    `json:"number"`
-	IssuedOn string    `json:"issued_on"`
-	DueOn    string    `json:"due_on"`
-	Status   string    `json:"status"`
-	Lines    []struct {
+	MatterID     domain.ID `json:"matter_id"`
+	Number       string    `json:"number"`
+	IssuedOn     string    `json:"issued_on"`
+	DueOn        string    `json:"due_on"`
+	SentAt       *string   `json:"sent_at"`
+	PaidAt       *string   `json:"paid_at"`
+	Status       string    `json:"status"`
+	SourceStatus *string   `json:"source_status"`
+	Lines        []struct {
 		Kind        string        `json:"kind"`
 		SourceID    *domain.ID    `json:"source_id"`
 		Description string        `json:"description"`
 		AmountCents *domain.Cents `json:"amount_cents"`
 		FeeItemID   *domain.ID    `json:"fee_item_id"`
 	} `json:"lines"`
-	SubtotalCents          *domain.Cents `json:"subtotal_cents"`
-	AdjustmentCents        *domain.Cents `json:"adjustment_cents"`
-	AdjustmentReason       string        `json:"adjustment_reason"`
-	InterestCents          *domain.Cents `json:"interest_cents"`
-	TotalCents             *domain.Cents `json:"total_cents"`
-	AmountPaidCents        *domain.Cents `json:"amount_paid_cents"`
-	BalanceDueCents        *domain.Cents `json:"balance_due_cents"`
-	WriteOffCents          *domain.Cents `json:"write_off_cents"`
-	WriteOffReason         string        `json:"write_off_reason"`
-	VoidReason             string        `json:"void_reason"`
-	DisputeStatus          string        `json:"dispute_status"`
-	DisputeNotes           string        `json:"dispute_notes"`
-	ClientMessage          string        `json:"client_message"`
-	InternalNotes          string        `json:"internal_notes"`
-	Source                 string        `json:"source"`
-	ExternalRef            string        `json:"external_ref"`
-	DocumentOfRecordFileID *domain.ID    `json:"document_of_record_file_id"`
+	Payments               []invoicePaymentImportBody `json:"payments"`
+	SubtotalCents          *domain.Cents              `json:"subtotal_cents"`
+	AdjustmentCents        *domain.Cents              `json:"adjustment_cents"`
+	AdjustmentReason       string                     `json:"adjustment_reason"`
+	InterestCents          *domain.Cents              `json:"interest_cents"`
+	TotalCents             *domain.Cents              `json:"total_cents"`
+	AmountPaidCents        *domain.Cents              `json:"amount_paid_cents"`
+	BalanceDueCents        *domain.Cents              `json:"balance_due_cents"`
+	WriteOffCents          *domain.Cents              `json:"write_off_cents"`
+	WriteOffReason         string                     `json:"write_off_reason"`
+	VoidReason             string                     `json:"void_reason"`
+	DisputeStatus          string                     `json:"dispute_status"`
+	DisputeNotes           string                     `json:"dispute_notes"`
+	ClientMessage          string                     `json:"client_message"`
+	InternalNotes          string                     `json:"internal_notes"`
+	Source                 string                     `json:"source"`
+	ExternalRef            string                     `json:"external_ref"`
+	DocumentOfRecordFileID *domain.ID                 `json:"document_of_record_file_id"`
 }
 
 func (b invoiceImportBody) input(i int) (InvoiceImport, error) {
@@ -72,8 +85,33 @@ func (b invoiceImportBody) input(i int) (InvoiceImport, error) {
 		AdjustmentReason: b.AdjustmentReason, WriteOffReason: b.WriteOffReason, VoidReason: b.VoidReason,
 		DisputeStatus: b.DisputeStatus, DisputeNotes: b.DisputeNotes, ClientMessage: b.ClientMessage, InternalNotes: b.InternalNotes,
 		Source: b.Source, ExternalRef: b.ExternalRef}
+	if b.SentAt != nil {
+		in.SentAtSet = true
+		in.SentAt = *b.SentAt
+	}
+	if b.PaidAt != nil {
+		in.PaidAtSet = true
+		in.PaidAt = *b.PaidAt
+	}
+	if b.SourceStatus != nil {
+		in.SourceStatusSet = true
+		in.SourceStatus = *b.SourceStatus
+	}
 	if b.DocumentOfRecordFileID != nil {
 		in.DocumentOfRecordFileID = *b.DocumentOfRecordFileID
+	}
+	for k, p := range b.Payments {
+		if p.AmountCents == nil {
+			return InvoiceImport{}, domain.Invalid(fmt.Sprintf("items/%d/payments/%d/amount_cents", i, k), "is required")
+		}
+		pi := InvoicePaymentImport{
+			AmountCents: *p.AmountCents, Method: p.Method, ReferenceNumber: p.ReferenceNumber,
+			ReceivedOn: p.ReceivedOn, Source: p.Source,
+		}
+		if p.ContactID != nil {
+			pi.ContactID = *p.ContactID
+		}
+		in.Payments = append(in.Payments, pi)
 	}
 	for _, f := range []struct {
 		name string

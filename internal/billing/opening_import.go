@@ -5,10 +5,51 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
+
+// parseImportTime parses a historical invoice sent/paid date as YYYY-MM-DD (UTC midnight)
+// or an RFC3339 timestamp, returning microseconds since the Unix epoch.
+func parseImportTime(field, raw string) (int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return int64(0), domain.Invalid(field, "must be YYYY-MM-DD or an RFC3339 timestamp")
+	}
+	if len(raw) == len(time.DateOnly) {
+		t, err := time.Parse(time.DateOnly, raw)
+		if err != nil {
+			return int64(0), domain.Invalid(field, "must be YYYY-MM-DD or an RFC3339 timestamp")
+		}
+		return t.UTC().UnixMicro(), nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return int64(0), domain.Invalid(field, "must be YYYY-MM-DD or an RFC3339 timestamp")
+	}
+	return t.UTC().UnixMicro(), nil
+}
+
+// importDateBefore reports whether paid is strictly earlier than sent at the precision
+// supplied: when either value is date-only (YYYY-MM-DD), compare UTC calendar dates so a
+// same-day date-only paid_at is accepted alongside a timestamped sent_at.
+func importDateBefore(paidRaw string, paidMicro int64, sentRaw string, sentMicro int64) bool {
+	if len(strings.TrimSpace(paidRaw)) == len(time.DateOnly) || len(strings.TrimSpace(sentRaw)) == len(time.DateOnly) {
+		return time.UnixMicro(paidMicro).UTC().Format(time.DateOnly) < time.UnixMicro(sentMicro).UTC().Format(time.DateOnly)
+	}
+	return paidMicro < sentMicro
+}
+
+// importTimeBeforeMicro compares a supplied paid_at string against an already stored
+// sent_at microsecond timestamp at paidRaw's precision.
+func importTimeBeforeMicro(paidRaw string, paidMicro, sentMicro int64) bool {
+	if len(strings.TrimSpace(paidRaw)) == len(time.DateOnly) {
+		return time.UnixMicro(paidMicro).UTC().Format(time.DateOnly) < time.UnixMicro(sentMicro).UTC().Format(time.DateOnly)
+	}
+	return paidMicro < sentMicro
+}
 
 // BulkInvoiceResult describes an accepted, skipped or refused row in preview and commit.
 type BulkInvoiceResult struct {
@@ -65,6 +106,31 @@ func (s *Service) validateImportCommitSide(ctx context.Context, in InvoiceImport
 	case StatusDraft, StatusSent, StatusViewed, StatusPaid, StatusVoid:
 	default:
 		return domain.Invalid(field("status"), "must be draft, sent, viewed, paid, or void")
+	}
+	if in.SourceStatusSet && strings.TrimSpace(in.SourceStatus) == "" {
+		return domain.Invalid(field("source_status"), "source_status must not be blank")
+	}
+	var sentMicro, paidMicro int64
+	if in.SentAtSet || strings.TrimSpace(in.SentAt) != "" {
+		if in.Status == StatusDraft {
+			return domain.Invalid(field("sent_at"), "a draft invoice cannot have sent_at")
+		}
+		var err error
+		if sentMicro, err = parseImportTime(field("sent_at"), in.SentAt); err != nil {
+			return err
+		}
+	}
+	if in.PaidAtSet || strings.TrimSpace(in.PaidAt) != "" {
+		if in.Status != StatusPaid {
+			return domain.Invalid(field("paid_at"), "paid_at is only allowed on a paid invoice")
+		}
+		var err error
+		if paidMicro, err = parseImportTime(field("paid_at"), in.PaidAt); err != nil {
+			return err
+		}
+	}
+	if !isZero(sentMicro) && !isZero(paidMicro) && importDateBefore(in.PaidAt, paidMicro, in.SentAt, sentMicro) {
+		return domain.Invalid(field("paid_at"), "paid_at cannot be before sent_at")
 	}
 	for name, v := range map[string]domain.Cents{"interest_cents": in.InterestCents, "amount_paid_cents": in.AmountPaidCents, "write_off_cents": in.WriteOffCents} {
 		if negative(int64(v)) {
@@ -135,7 +201,42 @@ func (s *Service) validateImportCommitSide(ctx context.Context, in InvoiceImport
 	if positive(int64(in.WriteOffCents)) && strings.TrimSpace(in.WriteOffReason) == "" {
 		return domain.Invalid(field("write_off_reason"), "is required with a write-off")
 	}
-	if in.OpeningImport() && positive(int64(in.AmountPaidCents)) {
+	if len(in.Payments) > 0 {
+		if in.Status == StatusDraft || in.Status == StatusVoid {
+			return domain.Invalid(field("payments"), "a draft or void invoice cannot carry payments")
+		}
+		clients := s.clientParties(in.MatterID)
+		var paySum domain.Cents
+		for k, pay := range in.Payments {
+			pfield := fmt.Sprintf("items/%d/payments/%d", i, k)
+			if !positive(int64(pay.AmountCents)) {
+				return domain.Invalid(pfield+"/amount_cents", "must be greater than zero")
+			}
+			if !methods[pay.Method] || pay.Method == MethodInternal {
+				return domain.Invalid(pfield+"/method", "must be cash, check, card, ach, or other")
+			}
+			if strings.EqualFold(strings.TrimSpace(pay.Source), BuiltinLawPay) {
+				return domain.Invalid(pfield+"/source", "lawpay is reserved for the built-in payment flow")
+			}
+			if _, err := parseDate(pfield+"/received_on", pay.ReceivedOn); err != nil {
+				return err
+			}
+			if !pay.ContactID.IsZero() {
+				if !s.isParty(in.MatterID, pay.ContactID) {
+					return domain.Invalid(pfield+"/contact_id", "The payer must be a party on the matter.")
+				}
+			} else if len(clients) == 0 {
+				return domain.Invalid(field("matter_id"), "matter has no client party for the imported payment")
+			}
+			var err error
+			if paySum, err = sum(paySum, pay.AmountCents); err != nil {
+				return domain.Invalid(field("payments"), "payments total is too large")
+			}
+		}
+		if paySum != in.AmountPaidCents {
+			return domain.Invalid(field("payments"), "payments total ("+money(paySum)+") does not reconcile with amount_paid_cents ("+money(in.AmountPaidCents)+")")
+		}
+	} else if in.OpeningImport() && positive(int64(in.AmountPaidCents)) {
 		if len(s.clientParties(in.MatterID)) == 0 {
 			return domain.Invalid(field("matter_id"), "matter has no client party for the imported payment")
 		}

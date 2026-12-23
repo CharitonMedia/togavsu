@@ -577,8 +577,12 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	switch {
 	case in.Source != "":
 		return Payment{}, domain.FieldLocked("source", "source is outside the processor authorization")
-	case in.ReceivedOn != "":
+	case in.ReceivedOn != "" || in.ReceivedOnSet:
 		return Payment{}, domain.FieldLocked("received_on", "received_on is outside the processor authorization")
+	case in.Imported:
+		return Payment{}, domain.FieldLocked("imported", "imported is outside the processor authorization")
+	case in.DefaultReceivedOn:
+		return Payment{}, domain.FieldLocked("default_received_on", "default_received_on is outside the processor authorization")
 	}
 	in.IsProBono = grant.IsProBono
 	in.Source = grant.ProcessorModuleID

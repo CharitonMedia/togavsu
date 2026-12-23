@@ -27,7 +27,7 @@ func (s *Service) CreateConflict(ctx context.Context, p domain.Principal, in Con
 		return domain.ConflictRecord{}, domain.Invalid("name", "name is required")
 	}
 	switch in.Relationship {
-	case "prior client", "opposing party", "other", "":
+	case "prior client", "opposing party", "related_party", "other", "":
 		if in.Relationship == "" {
 			in.Relationship = "other"
 		}

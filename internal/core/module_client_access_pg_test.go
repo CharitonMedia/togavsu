@@ -79,8 +79,6 @@ func TestModuleClientInvitations(t *testing.T) {
 		t.Helper()
 		c := creator.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{
 			"kind": "person", "given_name": "Avery", "family_name": "Sample",
-			// Neither of these claims is creation proof.
-			"created_module_id": "portal-intake", "created_workflow_id": "claimed",
 		})
 		id := str(t, c.json, "id")
 		if email != "" {
@@ -89,6 +87,13 @@ func TestModuleClientInvitations(t *testing.T) {
 			})
 		}
 		return id
+	}
+	// Forged creation-provenance fields on POST /api/v1/contacts are refused as unknown fields.
+	if spoof := public.do("POST", "/api/v1/contacts", map[string]any{
+		"kind": "person", "given_name": "Avery", "family_name": "Spoof",
+		"created_module_id": "portal-intake", "created_workflow_id": "claimed",
+	}); spoof.code != http.StatusBadRequest {
+		t.Fatalf("spoofed creation provenance fields: %d %s", spoof.code, spoof.body)
 	}
 	mcpCall := func(bot *client, name string, args map[string]any, headers ...string) resp {
 		t.Helper()

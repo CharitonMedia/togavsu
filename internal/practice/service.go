@@ -492,6 +492,13 @@ func conflict(err error) error {
 	return err
 }
 
+func conflictField(err error, field, msg string) error {
+	if errors.Is(err, repository.ErrConflict) {
+		return &domain.APIError{Code: domain.CodeConflict, Field: field, Message: msg}
+	}
+	return err
+}
+
 func validDate(s string) bool {
 	if s == "" {
 		return true

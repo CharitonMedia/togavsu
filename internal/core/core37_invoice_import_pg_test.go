@@ -584,7 +584,7 @@ func TestCORE37PreviewMatchesCommitSideChecks(t *testing.T) {
 		"reconcile")
 	// amount_paid on a matter with no client party.
 	lonely := f.admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{
-		"name": "No Client Party", "practice_area_id": f.area, "responsible_attorney_id": f.attyID,
+		"name": "No Client Party", "practice_area_id": f.area, "responsible_attorney_user_id": f.attyID,
 		"billing_type": "hourly",
 	})
 	lonelyID := str(t, lonely.json, "id")

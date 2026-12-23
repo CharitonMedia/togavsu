@@ -90,3 +90,66 @@ func TestPaymentRefundsAPI(t *testing.T) {
 		t.Fatalf("payments refund columns: %d", rows)
 	}
 }
+
+// Reversing a trust flat-fee application after a partial or full operating refund takes
+// back only the unrefunded portion from the invoice balance (issue #371).
+func TestTrustFlatFeeReversalAfterRefundAPI(t *testing.T) {
+	cases := []struct {
+		name   string
+		refund int64
+	}{
+		{name: "partial", refund: 200_00},
+		{name: "full", refund: 500_00},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newExt(t)
+			matter, clientID := x.matter("Refunded flat will "+tc.name, "flatref-"+tc.name+"@client.example", map[string]any{
+				"billing_type": "flat", "flat_fee_cents": 500_00,
+			})
+			x.post(x.admin, matter, clientID, "deposit", 1000_00)
+			drafts := x.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": matter})
+			invID := items(t, drafts)[0]["id"].(string)
+			x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+invID+"/approve", nil)
+			x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+invID+"/send", map[string]any{"deliver": "file"})
+
+			x.atty.must(http.StatusOK, "POST", "/api/v1/billing/flat-fees/"+matter+"/apply", map[string]any{
+				"client_id": clientID, "trust_account_id": x.account, "amount_cents": 500_00,
+			})
+			paid := x.atty.must(http.StatusOK, "GET", "/api/v1/invoices/"+invID, nil).json
+			if paid["status"] != "paid" || int64(paid["amount_paid_cents"].(float64)) != 500_00 {
+				t.Fatalf("invoice after flat-fee apply: %v", paid)
+			}
+
+			pays := items(t, x.atty.must(http.StatusOK, "GET", "/api/v1/payments?invoice_id="+invID, nil))
+			if len(pays) != 1 {
+				t.Fatalf("synced fee payments: %v", pays)
+			}
+			payID := str(t, pays[0], "id")
+
+			ledger := items(t, x.atty.must(http.StatusOK, "GET", "/api/v1/trust-ledger?matter_id="+matter, nil))
+			var entryID string
+			for _, row := range ledger {
+				if row["entry_type"] == "transfer_to_operating" {
+					entryID = str(t, row, "id")
+					break
+				}
+			}
+			if entryID == "" {
+				t.Fatalf("missing transfer_to_operating ledger entry: %v", ledger)
+			}
+
+			x.atty.must(http.StatusCreated, "POST", "/api/v1/payments/"+payID+"/refunds", map[string]any{
+				"amount_cents": tc.refund, "reason": "fee refund", "status": "completed",
+			})
+			x.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+entryID+"/reversals", map[string]any{
+				"reason": "reversed after refund",
+			})
+
+			got := x.atty.must(http.StatusOK, "GET", "/api/v1/invoices/"+invID, nil).json
+			if int64(got["amount_paid_cents"].(float64)) != 0 || int64(got["balance_due_cents"].(float64)) != 500_00 || got["status"] != "sent" {
+				t.Fatalf("invoice after %s refund + reversal: %v", tc.name, got)
+			}
+		})
+	}
+}

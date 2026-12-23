@@ -17,7 +17,8 @@ COPY internal/moduleproxy ./internal/moduleproxy
 COPY internal/fieldkey ./internal/fieldkey
 COPY internal/domain ./internal/domain
 RUN printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.27\n' > go.mod \
-    && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/supervisor ./cmd/supervisor
+    && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/supervisor ./cmd/supervisor \
+    && go version -m /out/supervisor > /out/sbom-go.txt
 
 # ponytail: the supervisor image runs as root so it can use the Docker socket,
 # ceiling: one root container, upgrade: a socket proxy that exposes only the
@@ -60,7 +61,11 @@ RUN chmod 644 /usr/share/togavsu/cosign.pub
 RUN install -d -o 65532 -g 65532 -m 0770 /var/lib/togavsu-mail \
     && test "$(stat -c '%u:%g %a' /var/lib/togavsu-mail)" = "65532:65532 770"
 COPY --from=supervisor-build /out/supervisor /usr/local/bin/supervisor
+COPY --from=supervisor-build /out/sbom-go.txt /usr/share/licenses/togavsu/sbom-go.txt
 COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
+COPY third-party/cosign/ /usr/share/licenses/togavsu/third-party/cosign/
+COPY third-party/SOURCE-OFFER.md /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
 COPY --from=supervisor-build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
+RUN dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' > /usr/share/licenses/togavsu/sbom-debian.txt
 ENTRYPOINT ["/usr/local/bin/supervisor"]
 CMD ["serve"]
