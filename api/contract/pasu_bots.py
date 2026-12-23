@@ -265,6 +265,9 @@ def add_pasu_bots_routes(api) -> None:
                 "in": "query", "name": "cursor", "required": False, "schema": {"type": "string"},
                 "description": "Opaque cursor returned by the previous page.",
             }, {
+                "in": "query", "name": "bot_id", "required": False, "schema": _ID,
+                "description": "Ask for the effective classification of this bot (including any inherited protected ICM context) instead of general.",
+            }, {
                 "in": "query", "name": "matter_id", "required": False, "schema": _ID,
                 "description": "Ask for the protected classification of this matter instead of general.",
             }], **read)

@@ -1172,6 +1172,7 @@ func (a *App) setSettingJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, settingErr(err))
 		return
 	}
+	a.onSettingChanged(r.Context(), key)
 	a.settingJSON(w, r)
 }
 
@@ -1181,10 +1182,12 @@ func (a *App) resetSettingJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if _, err := a.Settings.Reset(r.Context(), r.PathValue("setting_key"), p); err != nil {
+	key := r.PathValue("setting_key")
+	if _, err := a.Settings.Reset(r.Context(), key, p); err != nil {
 		writeErr(w, settingErr(err))
 		return
 	}
+	a.onSettingChanged(r.Context(), key)
 	a.settingJSON(w, r)
 }
 

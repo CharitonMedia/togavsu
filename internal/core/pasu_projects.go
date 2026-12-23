@@ -1422,14 +1422,30 @@ func (a *App) pasuProjectPostMessage(w http.ResponseWriter, r *http.Request) {
 			}
 			for _, sid := range in.SourceIDs {
 				found := false
+				var ref pasuProjectSourceRef
 				for _, s := range rec.Sources {
 					if s.ID == sid {
+						ref = s
 						found = true
 						break
 					}
 				}
 				if !found {
 					return domain.NotFound("source")
+				}
+				if ref.MatterID != "" {
+					allowed := rec.ScopeKind == "matter" && ref.MatterID == rec.MatterID
+					if !allowed {
+						mid, parseErr := domain.ParseID(ref.MatterID)
+						if parseErr != nil || !pasuProjectHasRelatedMatter(rec, mid) || a.pasuProjectCanSeeMatter(ctx, p, mid) != nil {
+							return domain.Forbidden("source belongs to an unlinked or unauthorized matter")
+						}
+					}
+				}
+				if p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "files:read") {
+					if _, err := a.pasuProjectAuthorizeFile(ctx, p, rec, ref.FileID, ref.VersionID); err != nil {
+						return err
+					}
 				}
 			}
 			if in.TaskID != "" {

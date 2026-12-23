@@ -783,11 +783,42 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 			if uErr != nil || !actorUser.Active || actorUser.MustChangePassword {
 				return "", "", domain.Forbidden("the run actor is no longer active")
 			}
-			actorRoles, rErr := domain.ParseRoles(actorUser.Roles)
+			liveRoles, rErr := domain.ParseRoles(actorUser.Roles)
 			if rErr != nil {
 				return "", "", domain.Forbidden("the run actor roles could not be verified")
 			}
-			actorLive := domain.Principal{UserID: cur.ActorID, Roles: actorRoles}
+			roles := make([]domain.Role, none, len(cur.ActorRoles))
+			for _, role := range cur.ActorRoles {
+				if slices.Contains(liveRoles, role) {
+					roles = append(roles, role)
+				}
+			}
+			src := cur.ActorSource
+			if src == "" {
+				src = domain.SourceUI
+			}
+			actorLive := domain.Principal{
+				UserID:  cur.ActorID,
+				Roles:   roles,
+				Source:  src,
+				TokenID: cur.ActorTokenID,
+				Scopes:  slices.Clone(cur.ActorScopes),
+			}
+			if actorLive.Source == domain.SourceAPIToken {
+				held := false
+				for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff} {
+					if actorLive.HasRole(role) && a.Identity.StillHolds(r.Context(), actorLive, role, "pasu_bots:write") == nil {
+						held = true
+						break
+					}
+				}
+				if !held {
+					return "", "", domain.Forbidden("the run actor token authorization was revoked before approval")
+				}
+			}
+			if pasutasks.RequireStaff(actorLive) != nil {
+				return "", "", domain.Forbidden("the run actor no longer holds staff authorization")
+			}
 			if !a.pasuBotVisible(actorLive, bot) {
 				return "", "", domain.Conflict("the bot is no longer published or available to the run actor")
 			}
@@ -804,8 +835,8 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 				return "", "", domain.Forbidden("bot scope grant for namespace " + ap.TargetNamespace + " was revoked")
 			}
 			// A run carrying matter/protected provenance must still hold its
-			// matter grant (and matter visibility) even when targeting the
-			// actor's user ICM namespace.
+			// matter grant (and matter visibility for both approver and actor)
+			// even when targeting the actor's user ICM namespace.
 			if cur.MatterID != "" || cur.DataClass == string(inference.Protected) {
 				if !slices.Contains(effScopes, "matter") {
 					return "", "", domain.Forbidden("matter scope grant was revoked before approval")
@@ -813,6 +844,9 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 				if cur.MatterID != "" {
 					if _, err := a.pasuBotICMScope(r.Context(), p, "matter", cur.MatterID, false); err != nil {
 						return "", "", err
+					}
+					if _, err := a.pasuBotICMScope(r.Context(), actorLive, "matter", cur.MatterID, false); err != nil {
+						return "", "", domain.Forbidden("the run actor no longer has access to the run's matter")
 					}
 				}
 			}

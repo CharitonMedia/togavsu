@@ -92805,6 +92805,17 @@
           },
           {
             "in": "query",
+            "name": "bot_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "Ask for the effective classification of this bot (including any inherited protected ICM context) instead of general."
+          },
+          {
+            "in": "query",
             "name": "matter_id",
             "required": false,
             "schema": {

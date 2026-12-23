@@ -105,8 +105,11 @@
   }
 
   async function loadModels() {
+    var params = [];
+    if (currentBot && currentBot.id) params.push("bot_id=" + encodeURIComponent(currentBot.id));
     var matterId = runMatterEl ? runMatterEl.value : "";
-    var q = matterId ? "?matter_id=" + encodeURIComponent(matterId) : "";
+    if (matterId) params.push("matter_id=" + encodeURIComponent(matterId));
+    var q = params.length ? "?" + params.join("&") : "";
     var cursor = "";
     var models = [];
     do {

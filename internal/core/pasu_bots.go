@@ -162,16 +162,50 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 		} else if found {
 			sel = saved
 		}
+		class := inference.General
+		if pol, pErr := rows.getPolicy(ctx); pErr != nil {
+			selectionErr = true
+		} else if effClass, cErr := a.pasuBotEffectiveClass(ctx, p, rec, pol, ""); cErr != nil {
+			selectionErr = true
+		} else {
+			class = effClass
+		}
 		sv := pasuBotSelectionView{
 			ConnectionID:       sel.ConnectionID,
 			ConnectionRevision: sel.ConnectionRevision,
 			Model:              sel.Model,
 			Effort:             sel.Effort,
-			Blocked:            selectionErr || a.pasuBotSelectionBlocked(ctx, p, inference.General, sel),
+			Blocked:            selectionErr || a.pasuBotSelectionBlocked(ctx, p, class, sel),
 		}
 		v.Selection = &sv
 	}
 	return v
+}
+
+// pasuBotEffectiveClass computes the effective inference classification for a
+// bot turn using the same matter and inherited ICM provenance rules as run
+// admission.
+func (a *App) pasuBotEffectiveClass(ctx context.Context, p domain.Principal, bot pasuBotRecord, pol pasuBotPolicy, matterID string) (inference.DataClass, error) {
+	class := inference.General
+	if matterID != "" {
+		class = inference.Protected
+	}
+	effTools := pasuBotIntersect(bot.AllowedTools, pol.AllowedTools)
+	effScopes := pasuBotIntersect(bot.AllowedScopes, pol.AllowedScopes)
+	probe := pasuBotRunRecord{
+		ActorID:       p.UserID,
+		MatterID:      matterID,
+		AllowedTools:  effTools,
+		AllowedScopes: effScopes,
+	}
+	_, icmClass, err := a.pasuBotICMContext(ctx, p, bot, pol, probe)
+	if err != nil {
+		return "", err
+	}
+	if icmClass == inference.Protected {
+		class = inference.Protected
+	}
+	return class, nil
 }
 
 func (a *App) pasuBotSelectionBlocked(ctx context.Context, p domain.Principal, class inference.DataClass, sel pasuBotPickerSelection) bool {
@@ -846,12 +880,20 @@ func (a *App) pasuBotSelectionPut(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	blocked := false
+	if pol, pErr := rows.getPolicy(r.Context()); pErr != nil {
+		blocked = true
+	} else if class, cErr := a.pasuBotEffectiveClass(r.Context(), p, rec, pol, ""); cErr != nil {
+		blocked = true
+	} else {
+		blocked = a.pasuBotSelectionBlocked(r.Context(), p, class, sel)
+	}
 	pasuResult(w, pasuBotSelectionView{
 		ConnectionID:       sel.ConnectionID,
 		ConnectionRevision: sel.ConnectionRevision,
 		Model:              sel.Model,
 		Effort:             sel.Effort,
-		Blocked:            a.pasuBotSelectionBlocked(r.Context(), p, inference.General, sel),
+		Blocked:            blocked,
 	}, nil)
 }
 
@@ -884,14 +926,48 @@ func (a *App) pasuBotModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	class := inference.General
+	matterID := ""
 	if raw := r.URL.Query().Get("matter_id"); raw != "" {
-		matterID := domain.ID(raw)
+		parsed := domain.ID(raw)
 		gate := access.Gate{Policy: a.Practice.Policy}
-		if err := gate.VisibleMatter(r.Context(), p, matterID); err != nil {
+		if err := gate.VisibleMatter(r.Context(), p, parsed); err != nil {
 			writeErr(w, domain.NotFound("matter"))
 			return
 		}
+		matterID = string(parsed)
 		class = inference.Protected
+	}
+	if raw := r.URL.Query().Get("bot_id"); raw != "" {
+		botID, err := domain.ParseID(raw)
+		if err != nil {
+			writeErr(w, domain.NotFound("bot"))
+			return
+		}
+		rows, err := a.pasuBotRows()
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		pol, err := rows.getPolicy(r.Context())
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		bot, found, err := rows.getBot(r.Context(), botID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if !found || !a.pasuBotVisible(p, bot) {
+			writeErr(w, domain.NotFound("bot"))
+			return
+		}
+		effClass, err := a.pasuBotEffectiveClass(r.Context(), p, bot, pol, matterID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		class = effClass
 	}
 	approved, err := a.pasuApprovedModels(r.Context(), p, inference.BotStage, class, pasuBotCatalogAllow)
 	if err != nil {

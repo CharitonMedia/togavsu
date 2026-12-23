@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/access"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
 	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
@@ -30,6 +31,21 @@ import (
 // pasuChatRuns holds the cancel func of every in-flight assistant reply, so
 // the cancel route can stop a provider call instead of only marking the row.
 var pasuChatRuns sync.Map // assistant message ID (string) -> context.CancelFunc
+
+func cancelPasuChatRuns() {
+	pasuChatRuns.Range(func(_, v any) bool {
+		if fn, ok := v.(context.CancelFunc); ok {
+			fn()
+		}
+		return true
+	})
+}
+
+func (a *App) onSettingChanged(ctx context.Context, key string) {
+	if key == string(pasu.Chat) && pasu.Require(ctx, a.Settings, pasu.Chat) != nil {
+		cancelPasuChatRuns()
+	}
+}
 
 // pasuChatCatalogAllow admits exactly the chat operation at the classification
 // the conversation itself decided. The caller has already passed the staff,
@@ -868,6 +884,9 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		}
 		fin, stop := context.WithTimeout(context.WithoutCancel(runCtx), domain.PasuInferenceAuditGrace)
 		defer stop()
+		if pasu.Require(fin, a.Settings, pasu.Chat) != nil {
+			state, body = "cancelled", ""
+		}
 		rows, rowsErr := a.pasuChatRows()
 		if rowsErr != nil {
 			return
