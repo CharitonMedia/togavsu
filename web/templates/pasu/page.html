@@ -63,6 +63,7 @@
   {{else if eq $p.ID "inbox-guide"}}
     <p>Accept a handoff to pick up the task. Forwarding it sends the same task to another person without copying it or changing the original receipt.</p>
   {{else if eq $p.ID "bot-activity"}}
+    {{template "pasu-bots" $v}}
     <link rel="stylesheet" href="/ui/static/pasu-picker.css">
     <link rel="stylesheet" href="/ui/static/pasu-bots.css">
     <div class="pasu-bots" data-pasu-bots data-bots-admin="{{if $v.Admin}}true{{else}}false{{end}}">
@@ -366,6 +367,49 @@
 </article>
 {{else}}<p>No task handoffs in this inbox.</p>{{end}}
 {{if .Next}}<p><a href="{{.Next}}">Next handoffs</a></p>{{end}}
+{{end}}
+
+{{define "pasu-bots"}}{{$v:=.}}
+{{if .CanChange}}
+<details class="pasu-new"><summary>Propose an assistant plan</summary>
+  <form class="pasu-filter" method="post" action="/pasu/actions/propose">{{template "pasu-form-base" .}}
+    <input type="hidden" name="idempotency_key" value="{{.CreateKey}}">
+    <label for="pasu-plan-matter">Matter</label>
+    <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup?pickable=true"><select id="pasu-plan-matter" name="matter_id"><option value="">General office</option>
+      {{range .Matters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select></span>
+    <label>Objective <textarea name="objective" maxlength="4000" required></textarea></label>
+    <label>Title <input name="title" maxlength="250" placeholder="Defaults to the objective"></label>
+    <button type="submit">Propose plan</button>
+  </form>
+  <p class="muted">Proposing a plan starts no worker. A specialist runs only inside a run you start for an accepted plan.</p>
+</details>
+{{end}}
+{{range .Plans}}{{$plan:=.}}
+<article class="pasu-card" data-plan-id="{{$plan.ID}}">
+  <h3>{{$plan.Title}}</h3>
+  <p>{{$plan.Objective}}</p>
+  <p class="muted">{{if $plan.MatterID}}<a href="/practice/matters/{{$plan.MatterID}}">{{$plan.MatterName}}</a>{{else}}{{$plan.MatterName}}{{end}} · {{if eq $plan.State "proposed"}}awaiting decision{{else}}{{$plan.State}}{{end}}{{if $plan.Run}} · run {{if eq $plan.Run.State "in_progress"}}in progress{{else if eq $plan.Run.State "paused"}}paused{{else}}{{$plan.Run.State}}{{end}}{{if $plan.Run.PauseReason}} ({{$plan.Run.PauseReason}}){{end}}{{end}}</p>
+  <ul class="pasu-stage-list">
+    {{range $plan.StageRows}}<li>{{.Title}} <span class="pasu-tag">{{.Kind}}</span> <span class="pasu-tag">{{.StateLabel}}</span>{{if .Run}}{{if gt .Run.Attempt 0}} attempt {{.Run.Attempt}}{{end}}{{if .Run.Artifact}} · <a href="/files/{{.Run.Artifact.FileID}}" data-file-id="{{.Run.Artifact.FileID}}">output</a>{{end}}{{end}}</li>{{end}}
+  </ul>
+  {{if $v.CanChange}}
+    {{if eq $plan.State "proposed"}}
+    <form class="pasu-card-action" method="post" action="/pasu/actions/decide" aria-label="Decide {{$plan.Title}}">
+      {{template "pasu-form-base" $v}}<input type="hidden" name="idempotency_key" value="{{$plan.ActionKey}}"><input type="hidden" name="plan_id" value="{{$plan.ID}}"><input type="hidden" name="version" value="{{$plan.Version}}">
+      <label>Decision <select name="decision"><option value="accept">Accept</option><option value="reject">Reject</option></select></label>
+      <button type="submit">Record decision</button>
+    </form>
+    {{else if and (eq $plan.State "accepted") (not $plan.Run)}}
+    <form class="pasu-card-action" method="post" action="/pasu/actions/start" aria-label="Start a run for {{$plan.Title}}">
+      {{template "pasu-form-base" $v}}<input type="hidden" name="idempotency_key" value="{{$plan.ActionKey}}"><input type="hidden" name="plan_id" value="{{$plan.ID}}">
+      <button type="submit">Start run</button>
+    </form>
+    {{end}}
+  {{end}}
+</article>
+{{else}}<p>No assistant plans yet. Opening this tab does not start a worker.</p>{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Next plans</a></p>{{end}}
 {{end}}
 
 {{define "pasu-panel-preferences"}}{{$p:=.C.Panel}}

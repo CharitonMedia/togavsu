@@ -105,6 +105,12 @@ notes
 notification_preferences
 notifications
 password_credentials
+pasu_assistant_checkpoints
+pasu_assistant_plan_stages
+pasu_assistant_plans
+pasu_assistant_runs
+pasu_assistant_stage_deps
+pasu_assistant_stage_states
 pasu_inbox
 pasu_task_comments
 pasu_tasks

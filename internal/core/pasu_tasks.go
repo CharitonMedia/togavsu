@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
+	"github.com/CharitonMedia/togavsu/internal/pasuassist"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
@@ -216,6 +217,10 @@ func pasuWrite[T any](a *App, w http.ResponseWriter, r *http.Request, p domain.P
 			if err == nil && op == "delegatePasuInboxHandoff" {
 				err = a.PasuTasks.CanReplayDelegation(r.Context(), p, pasuID(r, "inbox_id"), v.TaskID)
 			}
+		case pasuassist.Plan:
+			err = a.PasuAssistant.CanReplayPlan(r.Context(), p, v.ID)
+		case pasuassist.RunView:
+			err = a.PasuAssistant.CanReplayRun(r.Context(), p, v.ID)
 		default:
 			err = domain.NotFound("receipt")
 		}

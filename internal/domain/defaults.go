@@ -112,6 +112,18 @@ const (
 	PasuTaskFirstDateYear  = 1
 )
 
+// Pasu assistant plan and stage-run bounds (PASU-08), not firm settings.
+const (
+	PasuAssistantTitleMaxChars  = 250
+	PasuAssistantTextMaxChars   = 4000
+	PasuAssistantNameMaxChars   = 160
+	PasuAssistantMaxStages      = 6
+	PasuAssistantInputMaxBytes  = 1 << 18
+	PasuAssistantOutputMaxChars = 64000
+	PasuAssistantStageLease     = 10 * time.Minute
+	PasuAssistantStageLinkCount = 2
+)
+
 // Pasu native chat wire bounds (PASU-06). Contract ceilings, not firm settings.
 const (
 	// PasuChatTextMaxChars bounds one message body and the saved draft.

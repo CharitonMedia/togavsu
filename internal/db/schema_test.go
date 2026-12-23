@@ -125,7 +125,9 @@ var laterRangeTables = map[string]bool{"practice_records": true, "core_file_shar
 	"bank_import_uploads": true, "trust_reconciliation_signoffs": true,
 	"invoice_autopay": true, "invoice_autopay_charges": true, "invoice_autopay_module_calls": true,
 	"invoice_autopay_module_events": true, "invoice_autopay_sync": true, "invoice_autopay_deposits": true,
-	"invoice_autopay_grant_payments": true, "invoice_autopay_transaction_payments": true}
+	"invoice_autopay_grant_payments": true, "invoice_autopay_transaction_payments": true,
+	"pasu_assistant_plans": true, "pasu_assistant_plan_stages": true, "pasu_assistant_stage_deps": true,
+	"pasu_assistant_runs": true, "pasu_assistant_stage_states": true, "pasu_assistant_checkpoints": true}
 
 func TestSchemaContract(t *testing.T) {
 	sqlText, err := SchemaSQL()
@@ -509,7 +511,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2440: "open-matter-access", 2450: "pasu-task-core"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite", 2201: "b3-cu3", 2360: "b3-pln-autopay", 2361: "b3-pln-autopay", 2362: "b3-pln-autopay", 2363: "b3-pln-autopay", 2364: "b3-pln-autopay", 2365: "b3-pln-autopay", 2366: "b3-pln-autopay", 2367: "b3-pln-autopay", 2368: "b3-pln-autopay", 2369: "b3-pln-autopay", 2370: "b3-pln-autopay", 2371: "b3-pln-autopay", 2280: "b3-trc-ledger", 2290: "b3-trc-match", 2291: "b3-trc-match", 2300: "b3-trc-signoff", 2440: "open-matter-access", 2450: "pasu-task-core", 2460: "pasu-assistant"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -520,7 +522,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 22 {
+	if len(want) != 0 || len(ms) != 23 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -1051,7 +1053,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 	for _, m := range ms {
 		versions = append(versions, m.Version)
 	}
-	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440, 2450}) {
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150, 2201, 2280, 2290, 2291, 2300, 2360, 2361, 2362, 2363, 2364, 2365, 2366, 2367, 2368, 2369, 2370, 2371, 2440, 2450, 2460}) {
 		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {

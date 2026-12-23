@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contract.model import Contract, _attach_mcp_transfer, _batch, _batch_result, _page
 from contract.schemas import QUERY
+from contract.pasu_assistant import add_pasu_assistant_routes
 from contract.pasu_inference import add_pasu_inference_routes
 from contract.pasu_chat import add_pasu_chat_routes
 from contract.pasu_bots import add_pasu_bots_routes
@@ -224,6 +225,7 @@ def add_routes(api: Contract) -> None:
     _trust_bank(api)
     _calendar(api)
     _pasu_tasks(api)
+    add_pasu_assistant_routes(api)
     _files(api)
     _doc_tender(api)
     _shell(api)

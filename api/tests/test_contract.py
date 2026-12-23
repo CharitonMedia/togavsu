@@ -6902,7 +6902,8 @@ class ContractTest(unittest.TestCase):
             exempt,
             [
                 "declineCourtCalendarProposal", "deferCourtCalendarProposal",
-                "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink", "putFileChunk",
+                "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink",
+                "proposePasuAssistantPlan", "editPasuAssistantPlan", "startPasuAssistantRun", "putFileChunk",
                 "completeFileUpload", "cancelScheduledRestore",
                 "deleteCarryover", "bringBackCarryover", "leaveOutCarryover",
                 "exchangeModuleDeviceGrant",

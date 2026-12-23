@@ -533,11 +533,11 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 		t.Fatalf("unbound runtime should fail closed: %v", err)
 	}
 	if _, err := d.app.PasuTasks.LinkStage(context.Background(), p, domain.ID(task), 2, ref); !isPasuCode(err, domain.CodeNotFound) {
-		t.Fatalf("bound PASU-07 runtime should reject nonexistent stage checkpoint: %v", err)
+		t.Fatalf("bound Pasu runtime should reject nonexistent stage checkpoint: %v", err)
 	}
 	// Synthetic test adapter only. It models an exact matter/run grant and proves
-	// the task service calls authorization on both link and read. PASU-07 owns
-	// the real stage resolver and does not accept arbitrary client input.
+	// the task service calls authorization on both link and read. The assistant
+	// resolver does not accept arbitrary client input.
 	runtimeTasks := *d.app.PasuTasks
 	runtimeTasks.VerifyStage = func(_ context.Context, who domain.Principal, m *domain.ID, got pasutasks.Stage) error {
 		if who.UserID != p.UserID || m == nil || string(*m) != matter || got != ref {

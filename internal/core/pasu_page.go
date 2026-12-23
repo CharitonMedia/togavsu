@@ -19,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
+	"github.com/CharitonMedia/togavsu/internal/pasuassist"
 	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/web"
@@ -196,6 +197,31 @@ type pasuColumn struct {
 	State, Label string
 	Cards        []pasuCard
 }
+type pasuStageRow struct {
+	pasuassist.PlanStage
+	Run *pasuassist.StageRun
+}
+
+// StateLabel is the plan card's plain-language stage progress.
+func (s pasuStageRow) StateLabel() string {
+	if s.Run == nil || s.Run.Attempt == none {
+		return "not started"
+	}
+	switch s.Run.State {
+	case "pending":
+		return "not started"
+	case "review":
+		return "awaiting review"
+	}
+	return s.Run.State
+}
+
+type pasuPlanRow struct {
+	pasuassist.Plan
+	MatterName string
+	ActionKey  string
+	StageRows  []pasuStageRow
+}
 type pasuCell struct {
 	Panel    pagelayout.Placed
 	Controls pagelayout.Controls
@@ -207,6 +233,7 @@ type pasuWorkspace struct {
 	Staff                                                  []practice.StaffChoice
 	Members                                                []pasuOption
 	Matters, CreateMatters                                 []pasuOption
+	Plans                                                  []pasuPlanRow
 	Main, Side                                             []pasuCell
 	Columns                                                []pasuColumn
 	Receipts                                               []pasuReceipt
@@ -286,7 +313,7 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := pasuWorkspace{Selection: sel, CSRF: csrfOf(r), Back: sel.path(), Admin: p.HasRole(domain.RoleAdmin),
 		Inspecting: sel.Member != "" && sel.Member != string(p.UserID), Options: pasuBoardOptions()}
-	v.CanChange = !v.Inspecting && sw.Boards
+	v.CanChange = !v.Inspecting && (sel.Tab == pasuBots && sw.Bots || sel.Tab != pasuBots && sw.Boards)
 	v.CreateKey = pageKey()
 	v.Focused = sel.Task != "" || sel.Receipt != ""
 	if v.Focused && (sel.Member != "" ||
@@ -324,7 +351,8 @@ func (u *UI) pasuPage(w http.ResponseWriter, r *http.Request) {
 	for i, panel := range side {
 		v.Side = append(v.Side, v.Cell(panel, i, side))
 	}
-	if sw.Boards && (sel.Tab == pasuMy || sel.Tab == pasuFirm || sel.Tab == pasuInbox) {
+	if (sw.Boards && (sel.Tab == pasuMy || sel.Tab == pasuFirm || sel.Tab == pasuInbox)) ||
+		(sw.Bots && sel.Tab == pasuBots) {
 		if err := u.loadPasuWorkspace(r, p, &v); err != nil {
 			pasuError(w, r, err)
 			return
@@ -531,6 +559,55 @@ func (u *UI) loadPasuWorkspace(r *http.Request, p domain.Principal, v *pasuWorks
 		}
 		return nil
 	}
+	if v.Selection.Tab == pasuBots {
+		if !v.Layout.Visible("bot-activity") {
+			return nil
+		}
+		pickers, err := u.App.Practice.PickerMatters(ctx, p)
+		if err != nil {
+			return err
+		}
+		for _, m := range pickers.Pickable.Choices {
+			v.Matters = append(v.Matters, pasuOption{string(m.ID), m.Label})
+		}
+		plans, err := u.App.PasuAssistant.List(ctx, p, domain.ID(v.Selection.Cursor), size)
+		if err != nil {
+			return err
+		}
+		for _, plan := range plans.Data {
+			row := pasuPlanRow{Plan: plan, MatterName: "General office", ActionKey: pageKey()}
+			if plan.MatterID != nil {
+				id := *plan.MatterID
+				if _, ok := matterNames[id]; !ok {
+					matterNames[id] = "Linked matter"
+					if m, err := u.App.Practice.GetMatter(ctx, p, id); err == nil {
+						matterNames[id] = m.Matter.Name
+					}
+				}
+				row.MatterName = matterNames[id]
+			}
+			runs := map[domain.ID]pasuassist.StageRun{}
+			if plan.Run != nil {
+				for _, sr := range plan.Run.Stages {
+					runs[sr.StageID] = sr
+				}
+			}
+			for _, st := range plan.Stages {
+				item := pasuStageRow{PlanStage: st}
+				if sr, ok := runs[st.ID]; ok {
+					item.Run = &sr
+				}
+				row.StageRows = append(row.StageRows, item)
+			}
+			v.Plans = append(v.Plans, row)
+		}
+		if plans.Page.NextCursor != nil {
+			sel := v.Selection
+			sel.Cursor = string(*plans.Page.NextCursor)
+			v.Next = sel.path()
+		}
+		return nil
+	}
 	key := pasuMyPanel
 	if v.Selection.Tab == pasuFirm {
 		key = pasuFirmPanel
@@ -648,7 +725,14 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PathValue("action")
-	if action != "preferences" && (!sw.Boards || sel.Tab == pasuBots || sel.Tab == pasuChat) {
+	// The Bots tab owns the assistant plan actions; every other action stays
+	// on the board surfaces. Stage execute and review stay REST-only.
+	botAction := action == "propose" || action == "decide" || action == "start"
+	blocked := !sw.Boards || sel.Tab == pasuBots || sel.Tab == pasuChat
+	if botAction {
+		blocked = sel.Tab != pasuBots || !sw.Bots
+	}
+	if action != "preferences" && blocked {
 		pasuError(w, r, domain.Forbidden("This Pasu action is unavailable."))
 		return
 	}
@@ -659,6 +743,12 @@ func (u *UI) pasuPageAction(w http.ResponseWriter, r *http.Request) {
 		notice, err = u.applyPasuForm(r, p, sel, action)
 	case "create":
 		notice, err = u.createPasuForm(r, p, sel)
+	case "propose":
+		notice, err = u.proposePasuPlanForm(r, p)
+	case "decide":
+		notice, err = u.decidePasuPlanForm(r, p)
+	case "start":
+		notice, err = u.startPasuPlanForm(r, p)
 	default:
 		err = audit.WithTx(r.Context(), u.App.Pool, func(ctx context.Context) error {
 			ctx = db.SettingsReadInTx(ctx, u.App.Pool, audit.Tx(ctx, u.App.Pool))
@@ -758,6 +848,111 @@ func (u *UI) createPasuForm(r *http.Request, p domain.Principal, sel pasuSelecti
 		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: task.ID}}, nil
 	})
 	return "Task created.", err
+}
+
+// proposePasuPlanForm turns the Bots tab's propose form into one plan. The
+// plan mutation commits with the stored idempotency answer, like a new task,
+// so a repeated submit replays instead of proposing twice.
+func (u *UI) proposePasuPlanForm(r *http.Request, p domain.Principal) (string, error) {
+	f := r.PostForm
+	key, err := domain.ParseID(f.Get("idempotency_key"))
+	if err != nil {
+		return "", domain.Invalid("idempotency_key", "Refresh the page before proposing a plan.")
+	}
+	matter := optionalPasuID(f.Get("matter_id"))
+	if matter != nil {
+		id, err := domain.ParseID(string(*matter))
+		if err != nil {
+			return "", domain.Invalid("matter_id", "Choose a valid matter.")
+		}
+		matter = &id
+	}
+	in := pasuassist.ProposeInput{MatterID: matter, Objective: f.Get("objective"), Title: f.Get("title")}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return "", err
+	}
+	a := u.App
+	_, _, err = a.idempotentTx(r.Context(), p, "proposePasuAssistantPlanForm", string(key), body, func(ctx context.Context) (idemResult, error) {
+		ctx = db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool))
+		if err := pasu.Require(ctx, a.Settings, pasu.Bots); err != nil {
+			return idemResult{}, err
+		}
+		plan, err := a.PasuAssistant.Propose(ctx, p, in)
+		if err != nil {
+			return idemResult{}, err
+		}
+		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: plan.ID}}, nil
+	})
+	return "Plan proposed. Review its stages, then record its one decision.", err
+}
+
+// decidePasuPlanForm records a plan's single accept/reject decision. The
+// idempotency key and the plan's version keep a repeated submit from deciding
+// twice with a different outcome.
+func (u *UI) decidePasuPlanForm(r *http.Request, p domain.Principal) (string, error) {
+	f := r.PostForm
+	key, err := domain.ParseID(f.Get("idempotency_key"))
+	if err != nil {
+		return "", domain.Invalid("idempotency_key", "Refresh the page before deciding a plan.")
+	}
+	version, err := strconv.ParseInt(f.Get("version"), 10, 64)
+	if err != nil {
+		return "", domain.Invalid("version", "Use the plan's current version.")
+	}
+	decision := f.Get("decision")
+	if decision != "accept" && decision != "reject" {
+		return "", domain.Invalid("decision", "Choose accept or reject.")
+	}
+	in := pasuassist.DecisionInput{Version: version, Decision: decision}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return "", err
+	}
+	a := u.App
+	_, _, err = a.idempotentTx(r.Context(), p, "decidePasuAssistantPlanForm", string(key), body, func(ctx context.Context) (idemResult, error) {
+		ctx = db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool))
+		if err := pasu.Require(ctx, a.Settings, pasu.Bots); err != nil {
+			return idemResult{}, err
+		}
+		if _, err := a.PasuAssistant.Decide(ctx, p, domain.ID(f.Get("plan_id")), in); err != nil {
+			return idemResult{}, err
+		}
+		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: domain.ID(f.Get("plan_id"))}}, nil
+	})
+	if decision == "accept" {
+		return "Plan accepted. Its assigned stages now appear as Kanban tasks.", err
+	}
+	return "Plan rejected.", err
+}
+
+// startPasuPlanForm opens an accepted plan's single run. The unique run keeps
+// a repeated submit from opening a second run.
+func (u *UI) startPasuPlanForm(r *http.Request, p domain.Principal) (string, error) {
+	f := r.PostForm
+	key, err := domain.ParseID(f.Get("idempotency_key"))
+	if err != nil {
+		return "", domain.Invalid("idempotency_key", "Refresh the page before starting a run.")
+	}
+	planID := domain.ID(f.Get("plan_id"))
+	var body []byte
+	body, err = json.Marshal(struct{}{})
+	if err != nil {
+		return "", err
+	}
+	a := u.App
+	_, _, err = a.idempotentTx(r.Context(), p, "startPasuAssistantRunForm", string(key), body, func(ctx context.Context) (idemResult, error) {
+		ctx = db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool))
+		if err := pasu.Require(ctx, a.Settings, pasu.Bots); err != nil {
+			return idemResult{}, err
+		}
+		run, err := a.PasuAssistant.StartRun(ctx, p, planID)
+		if err != nil {
+			return idemResult{}, err
+		}
+		return idemResult{Status: http.StatusSeeOther, Body: pasuWriteReceipt{ID: run.ID}}, nil
+	})
+	return "Run started. Workers advance one fenced stage at a time.", err
 }
 
 func (u *UI) applyPasuForm(r *http.Request, p domain.Principal, sel pasuSelection, action string) (string, error) {

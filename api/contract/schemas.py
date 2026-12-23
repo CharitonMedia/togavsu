@@ -4948,6 +4948,116 @@ SCHEMAS.update({
     }, ["task_id", "recipient_id", "request_key"]),
 })
 
+# Pasu assistant (PASU-08) plans, runs and checkpoints are projections of the
+# bounded assistant runtime. Stage artifacts reuse the PasuArtifact file+version
+# pair. Checkpoints carry sanitized markers only, never provider text.
+_pasu_assistant_kind = _enum(["document_summary", "scheduling_proposal", "draft"])
+_pasu_assistant_version = {"type": "integer", "minimum": 1}
+_pasu_assistant_stage = {
+    "id": _uuid(), "position": {"type": "integer", "minimum": 1, "maximum": 6}, "kind": _pasu_assistant_kind,
+    "title": {"type": "string", "minLength": 1, "maxLength": 250},
+    "instructions": {"type": "string", "maxLength": 4000},
+    "output_name": {"type": "string", "minLength": 1},
+    "input_file_id": _uuid("Pinned input file."), "input_version_id": _uuid("Pinned input version."),
+    "review_required": {"type": "boolean"}, "requires_assignment": {"type": "boolean"},
+    "task_id": _uuid("Canonical Kanban task created by acceptance."),
+    "depends_on": _arr({"type": "integer", "minimum": 1}, "Earlier stage positions this stage waits for."),
+}
+_pasu_assistant_stage_read = [
+    "id", "position", "kind", "title", "output_name", "review_required", "requires_assignment", "depends_on",
+]
+_pasu_assistant_checkpoint = {
+    "id": _uuid(), "stage_id": _uuid(), "attempt": {"type": "integer", "minimum": 1}, "actor": _uuid(),
+    "created_at": _dt(), "finished_at": _dt("Set when the attempt finished."),
+    "outcome": _enum(["started", "succeeded", "review", "failed"]),
+    "connection_id": {"type": "string", "description": "Selected route; empty while an attempt is only started."},
+    "model": {"type": "string", "description": "Selected model; empty while an attempt is only started."},
+    "detail": {"type": "string", "description": "Sanitized failure marker; never provider text."},
+    "checks": _arr(_ref("PasuAssistantCheck"), "Deterministic check results."),
+    "artifact": _ref("PasuArtifact"),
+}
+_pasu_assistant_checkpoint_read = ["id", "stage_id", "attempt", "actor", "created_at", "outcome", "connection_id", "model", "checks"]
+_pasu_assistant_stage_run = {
+    "stage_id": _uuid(), "position": {"type": "integer", "minimum": 1}, "kind": _pasu_assistant_kind,
+    "title": {"type": "string", "minLength": 1, "maxLength": 250},
+    "state": _enum(["pending", "running", "failed", "completed", "review"]),
+    "attempt": {"type": "integer", "minimum": 0}, "last_actor": _uuid(),
+    "artifact": _ref("PasuArtifact"),
+    "checkpoint": _ref("PasuAssistantCheckpoint"),
+    "updated_at": _dt(),
+}
+_pasu_assistant_stage_run_read = ["stage_id", "position", "kind", "title", "state", "attempt", "updated_at"]
+_pasu_assistant_run = {
+    "id": _uuid(), "plan_id": _uuid(), "started_by": _uuid(), "started_at": _dt(), "updated_at": _dt(),
+    "version": _pasu_assistant_version, "state": _enum(["in_progress", "paused", "completed"]),
+    "finished_at": _dt("Set when the run completed."),
+    "pause_reason": {"type": "string", "description": "Sanitized marker; empty when the run is not paused."},
+    "stages": _arr(_ref("PasuAssistantStageRun"), "Stage progress in position order."),
+}
+_pasu_assistant_run_read = ["id", "plan_id", "started_by", "started_at", "updated_at", "version", "state", "pause_reason", "stages"]
+_pasu_assistant_plan = {
+    "id": _uuid(), "matter_id": _null(_uuid("Plan matter; null is a matterless office plan.")),
+    "created_by": _uuid(), "created_at": _dt(), "updated_at": _dt(), "version": _pasu_assistant_version,
+    "title": {"type": "string", "minLength": 1, "maxLength": 250},
+    "objective": {"type": "string", "minLength": 1, "maxLength": 4000},
+    "state": _enum(["proposed", "accepted", "rejected"]),
+    "decided_by": _uuid(), "decided_at": _dt(),
+    "stages": _arr(_ref("PasuAssistantStage")),
+    "run": _ref("PasuAssistantRun"),
+}
+_pasu_assistant_plan_read = ["id", "matter_id", "created_by", "created_at", "updated_at", "version", "title", "objective", "state", "stages"]
+SCHEMAS.update({
+    "PasuAssistantStage": _obj(dict(_pasu_assistant_stage), list(_pasu_assistant_stage_read)),
+    "PasuAssistantCheck": _obj({"name": {"type": "string", "minLength": 1}, "passed": {"type": "boolean"}},
+        ["name", "passed"]),
+    "PasuAssistantModel": _obj({
+        "connection_id": {"type": "string", "minLength": 1},
+        "connection_revision": {"type": "integer", "minimum": 1},
+        "model": {"type": "string", "minLength": 1},
+        "availability": _enum(["unknown", "available", "unavailable"]),
+    }, ["connection_id", "connection_revision", "model", "availability"]),
+    "PasuAssistantCheckpoint": _obj(dict(_pasu_assistant_checkpoint), list(_pasu_assistant_checkpoint_read)),
+    "PasuAssistantStageRun": _obj(dict(_pasu_assistant_stage_run), list(_pasu_assistant_stage_run_read)),
+    "PasuAssistantRun": _obj(dict(_pasu_assistant_run), list(_pasu_assistant_run_read)),
+    "PasuAssistantPlan": _obj(dict(_pasu_assistant_plan), list(_pasu_assistant_plan_read)),
+    "PasuAssistantOrientation": _obj({
+        "plan_id": _uuid(), "matter_id": _null(_uuid()),
+        "objective": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "data_class": _enum(["general", "protected"]),
+        "stage": _ref("PasuAssistantStage"),
+        "depends_on": _arr(_ref("PasuAssistantStageRun"), "Dependency stages with their current run states."),
+        "checkpoints": _arr(_ref("PasuAssistantCheckpoint"), "Attempt history, oldest first."),
+        "models": _arr(_ref("PasuAssistantModel"), "Approved bot-stage routes for this data class."),
+    }, ["plan_id", "matter_id", "objective", "data_class", "stage", "depends_on", "checkpoints", "models"]),
+    "PasuAssistantStageDraft": _obj({
+        "kind": _pasu_assistant_kind, "title": {"type": "string", "minLength": 1, "maxLength": 250},
+        "instructions": {"type": "string", "maxLength": 4000},
+        "output_name": {"type": "string", "minLength": 1},
+        "input_file_id": _null(_uuid()), "input_version_id": _null(_uuid()),
+        "review_required": {"type": "boolean"}, "requires_assignment": {"type": "boolean"},
+        "depends_on": _arr({"type": "integer", "minimum": 1}, "Earlier stage positions only; acyclic by construction."),
+    }, ["kind"]),
+    "PasuAssistantPropose": _obj({
+        "matter_id": _null(_uuid("Plan matter; null proposes a matterless office plan.")),
+        "objective": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "title": {"type": "string", "minLength": 1, "maxLength": 250},
+        "input_file_id": _null(_uuid()), "input_version_id": _null(_uuid()),
+        "stages": _arr(_ref("PasuAssistantStageDraft"), "Explicit stage list; omitted proposes from the objective."),
+    }, ["objective"]),
+    "PasuAssistantEdit": _obj({
+        "version": _pasu_assistant_version, "title": {"type": "string", "minLength": 1, "maxLength": 250},
+        "objective": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "stages": _arr(_ref("PasuAssistantStageDraft"), "Full replacement stage list, 1 to 6 stages."),
+    }, ["version", "stages"]),
+    "PasuAssistantDecision": _obj({"version": _pasu_assistant_version, "decision": _enum(["accept", "reject"])},
+        ["version", "decision"]),
+    "PasuAssistantExecute": _obj({
+        "connection_id": {"type": "string", "minLength": 1}, "connection_revision": {"type": "integer", "minimum": 1},
+        "model": {"type": "string", "minLength": 1},
+    }, ["connection_id", "connection_revision", "model"]),
+    "PasuAssistantReview": _obj({"decision": _enum(["approve", "reject"])}, ["decision"]),
+})
+
 
 for _key, _schema_name, _scope, _reads in CORE_EXTENSION_TARGETS:
     _accept_included(SCHEMAS[_schema_name])
