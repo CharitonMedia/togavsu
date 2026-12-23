@@ -418,11 +418,14 @@ func TestPasuTransportEffortMetadataAndDispatch(t *testing.T) {
 		t.Fatalf("plain efforts = %v (present=%v), want present empty", plainEfforts, present)
 	}
 	dispatch := inference.Dispatch{Connection: c, Model: "reasoner"}
-	if _, _, err := tr.Call(t.Context(), dispatch, auth, nil, Request{Parts: []Part{{Text: "synthetic"}}, Effort: "high"}); err != nil {
+	if _, _, err := tr.Call(t.Context(), dispatch, auth, nil, Request{Parts: []Part{{Text: "synthetic"}}, Effort: "high", MaxTokens: 512}); err != nil {
 		t.Fatalf("Call with effort: %v", err)
 	}
 	if gotBody["reasoning_effort"] != "high" {
 		t.Fatalf("reasoning_effort sent = %v, want high", gotBody["reasoning_effort"])
+	}
+	if gotBody["max_tokens"] != float64(512) {
+		t.Fatalf("max_tokens sent = %v, want 512", gotBody["max_tokens"])
 	}
 	gotBody = nil
 	if _, _, err := tr.Call(t.Context(), dispatch, auth, nil, Request{Parts: []Part{{Text: "synthetic"}}, Effort: "auto"}); err != nil {
@@ -430,5 +433,8 @@ func TestPasuTransportEffortMetadataAndDispatch(t *testing.T) {
 	}
 	if _, present := gotBody["reasoning_effort"]; present {
 		t.Fatalf("auto effort unexpectedly set reasoning_effort: %v", gotBody["reasoning_effort"])
+	}
+	if _, present := gotBody["max_tokens"]; present {
+		t.Fatalf("unset MaxTokens unexpectedly set max_tokens: %v", gotBody["max_tokens"])
 	}
 }

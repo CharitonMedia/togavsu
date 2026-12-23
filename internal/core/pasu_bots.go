@@ -156,7 +156,10 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 			Model:              rec.DefaultModel,
 			Effort:             rec.DefaultEffort,
 		}
-		if saved, found, err := rows.getUserSelection(ctx, p.UserID, rec.ID); err == nil && found {
+		selectionErr := false
+		if saved, found, err := rows.getUserSelection(ctx, p.UserID, rec.ID); err != nil {
+			selectionErr = true
+		} else if found {
 			sel = saved
 		}
 		sv := pasuBotSelectionView{
@@ -164,7 +167,7 @@ func (a *App) pasuBotViewOf(ctx context.Context, p domain.Principal, rows *pasuB
 			ConnectionRevision: sel.ConnectionRevision,
 			Model:              sel.Model,
 			Effort:             sel.Effort,
-			Blocked:            a.pasuBotSelectionBlocked(ctx, p, inference.General, sel),
+			Blocked:            selectionErr || a.pasuBotSelectionBlocked(ctx, p, inference.General, sel),
 		}
 		v.Selection = &sv
 	}

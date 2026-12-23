@@ -94,7 +94,7 @@ func (a *App) pasuProjectAuthorizeManifest(ctx context.Context, p domain.Princip
 }
 
 func (a *App) pasuProjectRevalidateBundle(ctx context.Context, p domain.Principal, bundle pasuProjectContextBundle) error {
-	if err := a.pasuProjectGuard(p, false); err != nil {
+	if err := a.pasuProjectGuard(p, bundle.writeScope); err != nil {
 		return err
 	}
 	if len(bundle.manifest.Sources) > none {
@@ -102,7 +102,7 @@ func (a *App) pasuProjectRevalidateBundle(ctx context.Context, p domain.Principa
 		for _, s := range bundle.manifest.Sources {
 			ids = append(ids, s.SourceID)
 		}
-		rebuilt, err := a.pasuProjectBuildContext(ctx, p, bundle.manifest.ProjectID, ids)
+		rebuilt, err := a.pasuProjectBuildContextWithScope(ctx, p, bundle.manifest.ProjectID, ids, bundle.writeScope)
 		if err != nil {
 			return err
 		}
@@ -203,10 +203,47 @@ func (a *App) pasuProjectDraftViewFor(ctx context.Context, p domain.Principal, r
 }
 
 type pasuProjectContextBundle struct {
-	project  pasuProjectRecord
-	manifest pasuProjectContextManifest
-	prompt   string
-	class    inference.DataClass
+	project    pasuProjectRecord
+	manifest   pasuProjectContextManifest
+	prompt     string
+	class      inference.DataClass
+	writeScope bool
+}
+
+// pasuFileIsProtectedTranscript reports whether fileID is a filed Pasu office
+// transcript originating from a matter or protected conversation. Lookup
+// errors fail closed so protected transcripts are never downgraded to General.
+func (a *App) pasuFileIsProtectedTranscript(ctx context.Context, p domain.Principal, fileID domain.ID) (bool, error) {
+	return a.pasuFileIsProtectedTranscriptVisited(ctx, p, fileID, make(map[domain.ID]bool))
+}
+
+func (a *App) pasuFileIsProtectedTranscriptVisited(ctx context.Context, p domain.Principal, fileID domain.ID, visited map[domain.ID]bool) (bool, error) {
+	if visited[fileID] {
+		return false, nil
+	}
+	visited[fileID] = true
+	readCtx, chatRows, err := a.pasuChatReadRows(ctx)
+	if err != nil {
+		return false, err
+	}
+	convID, bound, err := chatRows.conversationIDForFile(readCtx, fileID)
+	if err != nil {
+		return false, err
+	}
+	if !bound {
+		return false, nil
+	}
+	conv, found, err := chatRows.getConv(readCtx, convID)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return true, nil
+	}
+	if conv.MatterID != "" || conv.EverProtected {
+		return true, nil
+	}
+	return a.pasuChatHistoryProtectedVisited(readCtx, p, conv, int64(none), visited), nil
 }
 
 func pasuProjectTextMediaType(raw string) bool {
@@ -223,7 +260,11 @@ func pasuProjectTextMediaType(raw string) bool {
 // untrusted project prompt and the durable version manifest. Unrelated private
 // chats are never read or included.
 func (a *App) pasuProjectBuildContext(ctx context.Context, p domain.Principal, projectID domain.ID, explicitSourceIDs []domain.ID) (pasuProjectContextBundle, error) {
-	if err := a.pasuProjectGuard(p, false); err != nil {
+	return a.pasuProjectBuildContextWithScope(ctx, p, projectID, explicitSourceIDs, false)
+}
+
+func (a *App) pasuProjectBuildContextWithScope(ctx context.Context, p domain.Principal, projectID domain.ID, explicitSourceIDs []domain.ID, writeScope bool) (pasuProjectContextBundle, error) {
+	if err := a.pasuProjectGuard(p, writeScope); err != nil {
 		return pasuProjectContextBundle{}, err
 	}
 	store, err := a.pasuProjectRowsForContext(ctx)
@@ -286,6 +327,14 @@ func (a *App) pasuProjectBuildContext(ctx context.Context, p domain.Principal, p
 		}
 		if live.MatterID != "" {
 			class = inference.Protected
+		} else if class != inference.Protected {
+			protectedTranscript, err := a.pasuFileIsProtectedTranscript(ctx, p, src.FileID)
+			if err != nil {
+				return pasuProjectContextBundle{}, err
+			}
+			if protectedTranscript {
+				class = inference.Protected
+			}
 		}
 		dl, err := a.Files.OpenForProcessing(ctx, p, src.FileID, src.VersionID)
 		if err != nil {
@@ -337,10 +386,11 @@ func (a *App) pasuProjectBuildContext(ctx context.Context, p domain.Principal, p
 		CapturedAt:          domain.UnixMicroUTC(a.now()),
 	}
 	return pasuProjectContextBundle{
-		project:  rec,
-		manifest: manifest,
-		prompt:   sb.String(),
-		class:    class,
+		project:    rec,
+		manifest:   manifest,
+		prompt:     sb.String(),
+		class:      class,
+		writeScope: writeScope,
 	}, nil
 }
 
@@ -454,7 +504,7 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 	if promptText == "" || utf8.RuneCountInString(promptText) > domain.PasuBotInputMaxChars {
 		return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, domain.Invalid("prompt", "supply a prompt between 1 and 16000 characters")
 	}
-	bundle, err := a.pasuProjectBuildContext(ctx, p, projectID, in.SourceIDs)
+	bundle, err := a.pasuProjectBuildContextWithScope(ctx, p, projectID, in.SourceIDs, true)
 	if err != nil {
 		return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, err
 	}
@@ -508,7 +558,11 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 	}
 	connID, connRev, model, effort := in.ConnectionID, in.ConnectionRevision, in.Model, in.Effort
 	if connID == "" && model == "" {
-		if saved, ok, err := botRows.getUserSelection(ctx, p.UserID, bot.ID); err == nil && ok && saved.ConnectionID != "" {
+		saved, ok, err := botRows.getUserSelection(ctx, p.UserID, bot.ID)
+		if err != nil {
+			return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, err
+		}
+		if ok && saved.ConnectionID != "" {
 			connID, connRev, model, effort = saved.ConnectionID, saved.ConnectionRevision, saved.Model, saved.Effort
 		} else {
 			connID, connRev, model, effort = bot.DefaultConnectionID, bot.DefaultConnectionRevision, bot.DefaultModel, bot.DefaultEffort
@@ -516,6 +570,10 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 	}
 	if err := a.pasuBotCheckRoute(ctx, p, bundle.class, connID, connRev, model, effort); err != nil {
 		return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, err
+	}
+	maxTokens := bot.MaxTokens
+	if maxTokens <= none || (pol.MaxTokensPerRun > none && maxTokens > pol.MaxTokensPerRun) {
+		maxTokens = pol.MaxTokensPerRun
 	}
 	selected := inference.Key{
 		ConnectionID:       connID,
@@ -530,7 +588,8 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 			{Text: bundle.prompt},
 			{Text: promptText},
 		},
-		Effort: effort,
+		Effort:    effort,
+		MaxTokens: maxTokens,
 	}
 	if bundle.project.MatterID != "" {
 		req.MatterID = domain.ID(bundle.project.MatterID)

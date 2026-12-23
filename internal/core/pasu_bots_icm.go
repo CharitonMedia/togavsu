@@ -261,26 +261,38 @@ func (a *App) pasuBotICMPut(w http.ResponseWriter, r *http.Request) {
 }
 
 // pasuBotICMContext collects authorized AGENTS.md catalogs and CONTEXT.md
-// contracts from the namespaces allowed by both the bot and live actor scope.
-func (a *App) pasuBotICMContext(ctx context.Context, p domain.Principal, bot pasuBotRecord, run pasuBotRunRecord) string {
+// contracts from the intersection of admitted run grants, current bot grants,
+// current firm policy grants, and live actor scope.
+func (a *App) pasuBotICMContext(ctx context.Context, p domain.Principal, bot pasuBotRecord, pol pasuBotPolicy, run pasuBotRunRecord) string {
 	readCtx, rows, err := a.pasuBotReadRows(ctx)
 	if err != nil {
 		return ""
 	}
+	effTools := pasuBotIntersect(pasuBotIntersect(run.AllowedTools, bot.AllowedTools), pol.AllowedTools)
+	effScopes := pasuBotIntersect(pasuBotIntersect(run.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes)
+
 	type nsCandidate struct {
 		name  string
 		scope string
 	}
-	// Firm AGENTS.md / CONTEXT.md catalog is readable by all active staff;
-	// user, matter, and run namespaces stay gated on live scope and ownership.
-	candidates := []nsCandidate{{name: "firm", scope: ""}}
-	if slices.Contains(run.AllowedScopes, "user") {
-		candidates = append(candidates, nsCandidate{name: "user", scope: string(p.UserID)})
+	var candidates []nsCandidate
+	if slices.Contains(effTools, "icm.read") {
+		// Firm workers require explicit firm scope in the effective grant
+		// intersection; personal assistants cannot hold firm write scope, so
+		// they read the firm catalog only while policy allows firm scope and
+		// icm.read remains granted.
+		firmAllowed := slices.Contains(effScopes, "firm") || (bot.Kind == "personal" && slices.Contains(pol.AllowedScopes, "firm"))
+		if firmAllowed {
+			candidates = append(candidates, nsCandidate{name: "firm", scope: ""})
+		}
+		if slices.Contains(effScopes, "user") {
+			candidates = append(candidates, nsCandidate{name: "user", scope: string(p.UserID)})
+		}
+		if run.MatterID != "" && slices.Contains(effScopes, "matter") {
+			candidates = append(candidates, nsCandidate{name: "matter", scope: run.MatterID})
+		}
+		candidates = append(candidates, nsCandidate{name: "run", scope: string(run.ID)})
 	}
-	if run.MatterID != "" && slices.Contains(run.AllowedScopes, "matter") {
-		candidates = append(candidates, nsCandidate{name: "matter", scope: run.MatterID})
-	}
-	candidates = append(candidates, nsCandidate{name: "run", scope: string(run.ID)})
 
 	var sb strings.Builder
 	for _, cand := range candidates {

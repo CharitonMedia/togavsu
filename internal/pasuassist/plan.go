@@ -182,8 +182,12 @@ func (s *Service) checkPin(ctx context.Context, p domain.Principal, matter *doma
 	if f.TrashedAt != nil || f.Library || f.MatterID == nil || *f.MatterID != *matter {
 		return domain.NotFound("input file")
 	}
-	if _, err := s.Files.Version(ctx, p, *fileID, *versionID); err != nil {
+	v, err := s.Files.Version(ctx, p, *fileID, *versionID)
+	if err != nil {
 		return err
+	}
+	if v.Quarantined {
+		return domain.NotFound("input file")
 	}
 	return nil
 }

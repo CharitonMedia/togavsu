@@ -834,51 +834,178 @@ func (s *pasuBotStore) getICMNamespace(ctx context.Context, scopeKey string) (pa
 	return ns, nil
 }
 
+func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore, actor domain.ID, scopeKey, docPath, content string, expectedVersion int64) (pasuICMDocRecord, error) {
+	ns := pasuICMNamespaceRecord{Docs: map[string]pasuICMDocRecord{}}
+	raw, found, err := tx.Get(ctx, pasuBotICMKey(scopeKey))
+	if err != nil {
+		return pasuICMDocRecord{}, err
+	}
+	if found {
+		if err := json.Unmarshal([]byte(raw), &ns); err != nil {
+			return pasuICMDocRecord{}, err
+		}
+		if ns.Docs == nil {
+			ns.Docs = map[string]pasuICMDocRecord{}
+		}
+	}
+	cur, exists := ns.Docs[docPath]
+	if expectedVersion > int64(none) {
+		if !exists || cur.Version != expectedVersion {
+			return pasuICMDocRecord{}, domain.Conflict("ICM document version mismatch; reload and retry")
+		}
+	}
+	at := domain.UnixMicroUTC(s.now())
+	sum := pasuChatSHA256(content)
+	nextVersion := int64(domain.PasuBotVersionInitial)
+	var history []pasuICMVersionRef
+	if exists {
+		nextVersion = cur.Version + int64(oneTask)
+		history = append(slices.Clone(cur.History), pasuICMVersionRef{
+			Version: cur.Version, SHA256: cur.SHA256, UpdatedBy: cur.UpdatedBy, UpdatedAt: cur.UpdatedAt,
+		})
+		if len(history) > domain.PasuBotICMHistoryMax {
+			history = history[len(history)-domain.PasuBotICMHistoryMax:]
+		}
+	}
+	saved := pasuICMDocRecord{
+		Path: docPath, Version: nextVersion, SHA256: sum, Content: content,
+		UpdatedBy: actor, UpdatedAt: at, History: history,
+	}
+	ns.Docs[docPath] = saved
+	doc, err := json.Marshal(&ns)
+	if err != nil {
+		return pasuICMDocRecord{}, err
+	}
+	if err := tx.Put(ctx, pasuBotICMKey(scopeKey), string(doc), s.now(), actor); err != nil {
+		return pasuICMDocRecord{}, err
+	}
+	return saved, nil
+}
+
 func (s *pasuBotStore) putICMDoc(ctx context.Context, actor domain.ID, scopeKey, docPath, content string, expectedVersion int64) (pasuICMDocRecord, error) {
 	var saved pasuICMDocRecord
 	err := s.rows.Transact(ctx, func(tx settings.Store) error {
-		ns := pasuICMNamespaceRecord{Docs: map[string]pasuICMDocRecord{}}
-		raw, found, err := tx.Get(ctx, pasuBotICMKey(scopeKey))
+		var err error
+		saved, err = pasuBotPutICMDocTx(ctx, tx, s, actor, scopeKey, docPath, content, expectedVersion)
+		return err
+	})
+	return saved, err
+}
+
+// approveRunAndApplyICM atomically revalidates live policy, bot, and pending
+// approval state, writes the approved ICM document (when not already applied),
+// and persists the approval checkpoint in one transaction using the store's
+// deterministic lock order (policy -> bot index -> bot -> run index -> run -> icm).
+func (s *pasuBotStore) approveRunAndApplyICM(
+	ctx context.Context,
+	approver, botID, runID domain.ID,
+	reason string,
+	cpID domain.ID,
+	validate func(cur *pasuBotRunRecord, bot pasuBotRecord, pol pasuBotPolicy) (scopeKey, cleanPath string, err error),
+) (*pasuBotRunRecord, error) {
+	var out *pasuBotRunRecord
+	err := s.rows.Transact(ctx, func(tx settings.Store) error {
+		pol := defaultPasuBotPolicy()
+		polRaw, polFound, err := tx.Get(ctx, pasuBotsPolicyKey)
 		if err != nil {
 			return err
 		}
-		if found {
-			if err := json.Unmarshal([]byte(raw), &ns); err != nil {
+		if polFound {
+			if err := json.Unmarshal([]byte(polRaw), &pol); err != nil {
 				return err
 			}
-			if ns.Docs == nil {
-				ns.Docs = map[string]pasuICMDocRecord{}
+		}
+		if _, err := pasuBotReadIndexTx(ctx, tx); err != nil {
+			return err
+		}
+		botRaw, botFound, err := tx.Get(ctx, pasuBotKey(botID))
+		if err != nil {
+			return err
+		}
+		if !botFound {
+			return domain.Conflict("the bot was disabled or archived before approval")
+		}
+		var bot pasuBotRecord
+		if err := json.Unmarshal([]byte(botRaw), &bot); err != nil {
+			return err
+		}
+		entries, err := pasuBotReadRunIndexTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		runRaw, runFound, err := tx.Get(ctx, pasuBotRunKey(runID))
+		if err != nil {
+			return err
+		}
+		if !runFound {
+			return domain.NotFound("run")
+		}
+		var cur pasuBotRunRecord
+		if err := json.Unmarshal([]byte(runRaw), &cur); err != nil {
+			return err
+		}
+		if cur.BotID != botID {
+			return domain.Conflict("the bot changed before approval")
+		}
+		if cur.State != "awaiting_approval" || cur.PendingApproval == nil || cur.PendingApproval.Status != "pending" {
+			return domain.Conflict("this run is no longer awaiting approval")
+		}
+		scopeKey, cleanPath, err := validate(&cur, bot, pol)
+		if err != nil {
+			return err
+		}
+		ap := cur.PendingApproval
+		effectKey := "effect:" + string(cur.ID) + ":" + string(ap.ID)
+		alreadyApplied := false
+		for _, cp := range cur.Checkpoints {
+			if cp.EffectApplied && cp.EffectKey == effectKey {
+				alreadyApplied = true
+				break
 			}
 		}
-		cur, exists := ns.Docs[docPath]
-		if expectedVersion > int64(none) {
-			if !exists || cur.Version != expectedVersion {
-				return domain.Conflict("ICM document version mismatch; reload and retry")
+		if !alreadyApplied {
+			if _, err := pasuBotPutICMDocTx(ctx, tx, s, approver, scopeKey, cleanPath, ap.Payload, int64(none)); err != nil {
+				return err
 			}
 		}
 		at := domain.UnixMicroUTC(s.now())
-		sum := pasuChatSHA256(content)
-		nextVersion := int64(domain.PasuBotVersionInitial)
-		var history []pasuICMVersionRef
-		if exists {
-			nextVersion = cur.Version + int64(oneTask)
-			history = append(slices.Clone(cur.History), pasuICMVersionRef{
-				Version: cur.Version, SHA256: cur.SHA256, UpdatedBy: cur.UpdatedBy, UpdatedAt: cur.UpdatedAt,
-			})
-			if len(history) > domain.PasuBotICMHistoryMax {
-				history = history[len(history)-domain.PasuBotICMHistoryMax:]
-			}
+		cur.PendingApproval.Status = "approved"
+		cur.PendingApproval.DecidedBy = approver
+		cur.PendingApproval.DecidedAt = at
+		cur.PendingApproval.Reason = reason
+		stageID := cur.ID
+		if len(cur.Stages) > oneTask {
+			stageID = cur.Stages[oneTask].ID
+			cur.Stages[oneTask].Status = "complete"
+			cur.Stages[oneTask].CheckpointID = cpID
+			cur.Stages[oneTask].CompletedAt = at
 		}
-		saved = pasuICMDocRecord{
-			Path: docPath, Version: nextVersion, SHA256: sum, Content: content,
-			UpdatedBy: actor, UpdatedAt: at, History: history,
+		cur.Checkpoints = append(cur.Checkpoints, pasuBotCheckpointRecord{
+			ID: cpID, Seq: int64(len(cur.Checkpoints) + oneTask), StageID: stageID,
+			StageName: "approval_effect", Status: "complete", Output: "approved ICM write applied",
+			EffectApplied: true, EffectKey: effectKey,
+			ConnectionID: cur.ConnectionID, ConnectionRevision: cur.ConnectionRevision,
+			Model: cur.Model, Effort: cur.Effort, Provider: cur.Provider, Marker: cur.Marker,
+			CreatedAt: at,
+		})
+		if !alreadyApplied {
+			cur.EffectCount++
 		}
-		ns.Docs[docPath] = saved
-		doc, err := json.Marshal(&ns)
+		cur.State = "complete"
+		cur.UpdatedAt = at
+		cur.CompletedAt = at
+		doc, err := json.Marshal(&cur)
 		if err != nil {
 			return err
 		}
-		return tx.Put(ctx, pasuBotICMKey(scopeKey), string(doc), s.now(), actor)
+		if err := tx.Put(ctx, pasuBotRunKey(runID), string(doc), s.now(), approver); err != nil {
+			return err
+		}
+		if err := pasuBotPutRunIndexEntryTx(ctx, tx, s, entries, pasuBotRunIndexEntryOf(&cur), approver); err != nil {
+			return err
+		}
+		out = &cur
+		return nil
 	})
-	return saved, err
+	return out, err
 }

@@ -45,17 +45,18 @@ func scanRun(row audit.RowScanner) (RunView, error) {
 // stageState is the fencing row of one stage inside its run's single attempt
 // sequence. Lease freshness is judged from the attempt's started checkpoint.
 type stageState struct {
-	RunID      domain.ID
-	State      string
-	Attempt    int
-	ArtifactID *domain.ID
+	RunID         domain.ID
+	State         string
+	Attempt       int
+	LeaseRevision int
+	ArtifactID    *domain.ID
 }
 
-const stageStateColumns = `run_id,state,attempt,artifact_file_id`
+const stageStateColumns = `run_id,state,attempt,lease_revision,artifact_file_id`
 
 func scanStageState(row audit.RowScanner) (stageState, error) {
 	var ss stageState
-	err := row.Scan(&ss.RunID, &ss.State, &ss.Attempt, &ss.ArtifactID)
+	err := row.Scan(&ss.RunID, &ss.State, &ss.Attempt, &ss.LeaseRevision, &ss.ArtifactID)
 	return ss, err
 }
 
@@ -594,20 +595,18 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 	}
 	// Tx A: fence the attempt. No provider call ever runs under a lock.
 	var (
-		run     RunView
-		state   stageState
-		attempt int
-		cpID    domain.ID
+		attempt  int
+		leaseRev int
+		cpID     domain.ID
 	)
 	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
-		r, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE plan_id=$1 FOR UPDATE`, planID))
+		run, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE plan_id=$1 FOR UPDATE`, planID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.NotFound("run")
 		}
 		if err != nil {
 			return err
 		}
-		run = r
 		if run.State != "in_progress" && run.State != "paused" {
 			return domain.Conflict("this run is " + run.State)
 		}
@@ -618,8 +617,8 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		if err != nil {
 			return err
 		}
-		state = ss
 		attempt = ss.Attempt
+		leaseRev = ss.LeaseRevision
 		if ss.State == "running" {
 			var started int64
 			err := s.q(ctx).QueryRowContext(ctx, `SELECT created_at FROM pasu_assistant_checkpoints WHERE stage_id=$1 AND attempt=$2`, stageID, ss.Attempt).Scan(&started)
@@ -649,10 +648,11 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 			}
 		}
 		attempt++
+		leaseRev++
 		now := s.Now().UnixMicro()
 		if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
 			SET state='running',attempt=$1,lease_owner=$2,lease_revision=$5,last_actor=$2,updated_at=$3 WHERE stage_id=$4`,
-			attempt, p.UserID, now, stageID, attempt); err != nil {
+			attempt, p.UserID, now, stageID, leaseRev); err != nil {
 			return err
 		}
 		cpID, err = domain.NewID()
@@ -673,16 +673,44 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		return StageRun{}, err
 	}
 	now := s.Now().UnixMicro()
-	// fail closes one attempt as failed, fails the stage and pauses the run.
+	// fail closes one attempt as failed, fails the stage and pauses the run,
+	// fenced against the active attempt and lease_revision so a superseded
+	// worker cannot clobber a newer attempt.
 	fail := func(checks []CheckResult, detail string) error {
 		return audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+			if _, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE plan_id=$1 FOR UPDATE`, planID)); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return domain.NotFound("run")
+				}
+				return err
+			}
+			cur, err := scanStageState(s.q(ctx).QueryRowContext(ctx, `SELECT `+stageStateColumns+` FROM pasu_assistant_stage_states WHERE stage_id=$1 FOR UPDATE`, stageID))
+			if errors.Is(err, sql.ErrNoRows) {
+				return domain.NotFound("run")
+			}
+			if err != nil {
+				return err
+			}
+			if cur.State != "running" || cur.Attempt != attempt || cur.LeaseRevision != leaseRev {
+				return domain.Conflict("this stage attempt is no longer active")
+			}
 			at := s.Now().UnixMicro()
 			if err := s.finishCheckpoint(ctx, s.q(ctx), stageID, attempt, in, "failed", detail, checks, nil, at); err != nil {
 				return err
 			}
-			if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
-				SET state='failed',last_actor=$1,lease_owner=NULL,updated_at=$2 WHERE stage_id=$3`, p.UserID, at, stageID); err != nil {
+			res, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
+				SET state='failed',last_actor=$1,lease_owner=NULL,updated_at=$2
+				WHERE stage_id=$3 AND state='running' AND attempt=$4 AND lease_revision=$5`,
+				p.UserID, at, stageID, attempt, leaseRev)
+			if err != nil {
 				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return domain.Conflict("this stage attempt is no longer active")
 			}
 			if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_runs
 				SET state='paused',pause_reason=$1,updated_at=$2,version=version+1 WHERE plan_id=$3`, detail, at, planID); err != nil {
@@ -717,10 +745,17 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		}
 		return failed(nil, "model_not_approved"), domain.Forbidden("this model is not an approved route for this plan")
 	}
-	// Resolve the pinned input: bounded, text-only, already access-checked.
+	// Resolve the pinned input: revalidate current matter placement and version
+	// visibility before reading and before dispatching to the model.
 	var input *InputDocument
 	inputOK := st.InputFileID == nil
 	if st.InputFileID != nil {
+		if err := s.checkPin(ctx, p, plan.MatterID, st.InputFileID, st.InputVersionID); err != nil {
+			if ferr := fail([]CheckResult{{Name: "input_resolved", Passed: false}}, "input_unresolved"); ferr != nil {
+				return StageRun{}, ferr
+			}
+			return failed([]CheckResult{{Name: "input_resolved", Passed: false}}, "input_unresolved"), nil
+		}
 		dl, err := s.Files.OpenForProcessing(ctx, p, *st.InputFileID, *st.InputVersionID)
 		if err != nil {
 			if ferr := fail([]CheckResult{{Name: "input_resolved", Passed: false}}, "input_unresolved"); ferr != nil {
@@ -753,6 +788,12 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 			}
 			return failed([]CheckResult{{Name: "input_resolved", Passed: false}}, detail), nil
 		}
+		if err := s.checkPin(ctx, p, plan.MatterID, st.InputFileID, st.InputVersionID); err != nil {
+			if ferr := fail([]CheckResult{{Name: "input_resolved", Passed: false}}, "input_unresolved"); ferr != nil {
+				return StageRun{}, ferr
+			}
+			return failed([]CheckResult{{Name: "input_resolved", Passed: false}}, "input_unresolved"), nil
+		}
 		input = &InputDocument{Name: dl.Name, MediaType: mt, Text: text}
 		inputOK = true
 	}
@@ -782,40 +823,71 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 			return failed(checks, "checks_failed"), nil
 		}
 	}
-	artifact, err := s.writeArtifact(ctx, p, plan, st, state.ArtifactID, answer)
-	if err != nil {
-		if ferr := fail(checks, "artifact_failed"); ferr != nil {
-			return StageRun{}, ferr
-		}
-		return StageRun{}, err
-	}
-	// The final transaction: checkpoint outcome, stage state, task links and
-	// the run's completion recheck commit together.
+	// The final transaction: fence the active attempt and lease_revision before
+	// writing the artifact, so a superseded worker neither creates an orphan
+	// artifact nor overwrites a newer attempt's checkpoint, stage, or run state.
 	outcome, stageFinal := "succeeded", "completed"
 	if st.ReviewRequired {
 		outcome, stageFinal = "review", "review"
 	}
+	var artifactErr error
 	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		curRun, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE plan_id=$1 FOR UPDATE`, planID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.NotFound("run")
+		}
+		if err != nil {
+			return err
+		}
+		cur, err := scanStageState(s.q(ctx).QueryRowContext(ctx, `SELECT `+stageStateColumns+` FROM pasu_assistant_stage_states WHERE stage_id=$1 FOR UPDATE`, stageID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.NotFound("run")
+		}
+		if err != nil {
+			return err
+		}
+		if cur.State != "running" || cur.Attempt != attempt || cur.LeaseRevision != leaseRev {
+			return domain.Conflict("this stage attempt is no longer active")
+		}
+		artifact, err := s.writeArtifact(ctx, p, plan, st, cur.ArtifactID, answer)
+		if err != nil {
+			artifactErr = err
+			return err
+		}
 		at := s.Now().UnixMicro()
 		if err := s.finishCheckpoint(ctx, s.q(ctx), stageID, attempt, in, outcome, "", checks, &artifact, at); err != nil {
 			return err
 		}
-		if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
-			SET state=$1,artifact_file_id=$2,artifact_version_id=$3,last_actor=$4,lease_owner=NULL,updated_at=$5 WHERE stage_id=$6`,
-			stageFinal, artifact.FileID, artifact.VersionID, p.UserID, at, stageID); err != nil {
+		res, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
+			SET state=$1,artifact_file_id=$2,artifact_version_id=$3,last_actor=$4,lease_owner=NULL,updated_at=$5
+			WHERE stage_id=$6 AND state='running' AND attempt=$7 AND lease_revision=$8`,
+			stageFinal, artifact.FileID, artifact.VersionID, p.UserID, at, stageID, attempt, leaseRev)
+		if err != nil {
 			return err
 		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return domain.Conflict("this stage attempt is no longer active")
+		}
 		if st.TaskID != nil {
-			if err := s.completeTask(ctx, p, run.ID, stageID, cpID, *st.TaskID, artifact, stageFinal == "completed"); err != nil {
+			if err := s.completeTask(ctx, p, curRun.ID, stageID, cpID, *st.TaskID, artifact, stageFinal == "completed"); err != nil {
 				return err
 			}
 		}
-		if err := s.closeOrResumeRun(ctx, p, run.ID, run.State); err != nil {
+		if err := s.closeOrResumeRun(ctx, p, curRun.ID, curRun.State); err != nil {
 			return err
 		}
 		return s.record(ctx, p, "pasu_assistant_stage", stageID, "state", "running", stageFinal)
 	})
 	if err != nil {
+		if artifactErr != nil {
+			if ferr := fail(checks, "artifact_failed"); ferr != nil {
+				return StageRun{}, ferr
+			}
+		}
 		return StageRun{}, err
 	}
 	return s.projectStageRun(ctx, stageID)

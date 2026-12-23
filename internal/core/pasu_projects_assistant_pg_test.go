@@ -467,4 +467,20 @@ func TestPGPasu11DenialsRevocationAndSecurityBoundaries(t *testing.T) {
 		denied.must(http.StatusForbidden, "GET", projPath+"/drafts", nil)
 		denied.must(http.StatusForbidden, "POST", projPath+"/drafts/"+draftID+"/promote", map[string]any{"version": curVer + 1})
 	}
+
+	// 7. A token holding exactly the documented run/resume scopes (without
+	// pasu_projects:read) can run and resume a shared-project assistant.
+	docScopedRunTok := d.token(map[string]any{
+		"name":   "proj-doc-scoped-run",
+		"scopes": []string{"pasu_projects:write", "pasu_bots:write", "files:read"},
+	})
+	scopedDraft := docScopedRunTok.must(http.StatusCreated, "POST", projPath+"/runs", map[string]any{
+		"title": "Documented Scope Draft", "prompt": "Run with exact documented scopes",
+		"connection_id": "deny-conn", "connection_revision": 2, "model": "deny-model-a",
+	}).json
+	scopedDraftID := str(t, scopedDraft, "id")
+	docScopedRunTok.must(http.StatusOK, "POST", projPath+"/drafts/"+scopedDraftID+"/resume", map[string]any{
+		"prompt": "Resume with exact documented scopes",
+		"connection_id": "deny-conn", "connection_revision": 2, "model": "deny-model-a",
+	})
 }

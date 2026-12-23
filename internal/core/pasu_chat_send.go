@@ -717,6 +717,10 @@ func (a *App) pasuChatRunActor(ctx context.Context, p domain.Principal, id domai
 // pasuChatHistoryProtected reports whether any complete historical turn included
 // in the outgoing conversation prompt carried protected/matter-derived context.
 func (a *App) pasuChatHistoryProtected(ctx context.Context, p domain.Principal, rec pasuChatRecord, beforeSeq int64) bool {
+	return a.pasuChatHistoryProtectedVisited(ctx, p, rec, beforeSeq, make(map[domain.ID]bool))
+}
+
+func (a *App) pasuChatHistoryProtectedVisited(ctx context.Context, p domain.Principal, rec pasuChatRecord, beforeSeq int64, visited map[domain.ID]bool) bool {
 	if rec.MatterID != "" || rec.EverProtected {
 		return true
 	}
@@ -736,6 +740,10 @@ func (a *App) pasuChatHistoryProtected(ctx context.Context, p domain.Principal, 
 				if err != nil || f.MatterID != nil {
 					return true
 				}
+				protected, tErr := a.pasuFileIsProtectedTranscriptVisited(ctx, p, src.FileID, visited)
+				if tErr != nil || protected {
+					return true
+				}
 			}
 		}
 		for _, att := range m.Attachments {
@@ -744,6 +752,10 @@ func (a *App) pasuChatHistoryProtected(ctx context.Context, p domain.Principal, 
 			}
 			f, err := a.Files.Get(ctx, p, att.FileID)
 			if err != nil || f.MatterID != nil {
+				return true
+			}
+			protected, tErr := a.pasuFileIsProtectedTranscriptVisited(ctx, p, att.FileID, visited)
+			if tErr != nil || protected {
 				return true
 			}
 		}

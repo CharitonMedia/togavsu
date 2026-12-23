@@ -452,7 +452,12 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 	// bot's admin/owner default. Never silently substitute another route.
 	connID, connRev, model, effort := in.ConnectionID, in.ConnectionRevision, in.Model, in.Effort
 	if connID == "" && model == "" {
-		if saved, ok, err := rows.getUserSelection(r.Context(), p.UserID, bot.ID); err == nil && ok && saved.ConnectionID != "" {
+		saved, ok, err := rows.getUserSelection(r.Context(), p.UserID, bot.ID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if ok && saved.ConnectionID != "" {
 			connID, connRev, model, effort = saved.ConnectionID, saved.ConnectionRevision, saved.Model, saved.Effort
 		} else {
 			connID, connRev, model, effort = bot.DefaultConnectionID, bot.DefaultConnectionRevision, bot.DefaultModel, bot.DefaultEffort
@@ -713,95 +718,47 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 		pasuResult(w, pasuBotRunViewOf(*updated), nil)
 		return
 	}
-	// Recheck live bot/policy/ICM authorization before applying the approved effect.
-	pol, err := rows.getPolicy(r.Context())
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	bot, found, err := rows.getBot(r.Context(), rec.BotID)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if !found || !bot.Enabled || bot.Archived {
-		writeErr(w, domain.Conflict("the bot was disabled or archived before approval"))
-		return
-	}
-	if !slices.Contains(bot.AllowedTools, "icm.write") || !slices.Contains(pol.AllowedTools, "icm.write") {
-		writeErr(w, domain.Forbidden("icm.write grant was revoked"))
-		return
-	}
-	ap := rec.PendingApproval
-	scopeID := ""
-	if ap.TargetNamespace == "matter" {
-		scopeID = rec.MatterID
-	} else if ap.TargetNamespace == "user" {
-		scopeID = string(p.UserID)
-	}
-	scopeKey, err := a.pasuBotICMScope(r.Context(), p, ap.TargetNamespace, scopeID, true)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	cleanPath, err := validatePasuICMPath(ap.TargetPath)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	effectKey := "effect:" + string(rec.ID) + ":" + string(ap.ID)
-	// Idempotent effect execution: never apply twice if a checkpoint already
-	// recorded EffectApplied for this effectKey.
-	alreadyApplied := false
-	for _, cp := range rec.Checkpoints {
-		if cp.EffectApplied && cp.EffectKey == effectKey {
-			alreadyApplied = true
-			break
-		}
-	}
-	if !alreadyApplied {
-		if _, err := rows.putICMDoc(r.Context(), p.UserID, scopeKey, cleanPath, ap.Payload, int64(none)); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
 	cpID, err := domain.NewID()
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	updated, err := rows.mutateRun(r.Context(), p.UserID, runID, func(cur *pasuBotRunRecord) error {
-		if cur.State != "awaiting_approval" || cur.PendingApproval == nil || cur.PendingApproval.Status != "pending" {
-			return domain.Conflict("this run is no longer awaiting approval")
-		}
-		at := domain.UnixMicroUTC(a.now())
-		cur.PendingApproval.Status = "approved"
-		cur.PendingApproval.DecidedBy = p.UserID
-		cur.PendingApproval.DecidedAt = at
-		cur.PendingApproval.Reason = strings.TrimSpace(in.Reason)
-		stageID := cur.ID
-		if len(cur.Stages) > oneTask {
-			stageID = cur.Stages[oneTask].ID
-			cur.Stages[oneTask].Status = "complete"
-			cur.Stages[oneTask].CheckpointID = cpID
-			cur.Stages[oneTask].CompletedAt = at
-		}
-		cur.Checkpoints = append(cur.Checkpoints, pasuBotCheckpointRecord{
-			ID: cpID, Seq: int64(len(cur.Checkpoints) + oneTask), StageID: stageID,
-			StageName: "approval_effect", Status: "complete", Output: "approved ICM write applied",
-			EffectApplied: true, EffectKey: effectKey,
-			ConnectionID: cur.ConnectionID, ConnectionRevision: cur.ConnectionRevision,
-			Model: cur.Model, Effort: cur.Effort, Provider: cur.Provider, Marker: cur.Marker,
-			CreatedAt: at,
+	reason := strings.TrimSpace(in.Reason)
+	updated, err := rows.approveRunAndApplyICM(r.Context(), p.UserID, rec.BotID, runID, reason, cpID,
+		func(cur *pasuBotRunRecord, bot pasuBotRecord, pol pasuBotPolicy) (string, string, error) {
+			if !bot.Enabled || bot.Archived {
+				return "", "", domain.Conflict("the bot was disabled or archived before approval")
+			}
+			effTools := pasuBotIntersect(pasuBotIntersect(cur.AllowedTools, bot.AllowedTools), pol.AllowedTools)
+			if !slices.Contains(effTools, "icm.write") {
+				return "", "", domain.Forbidden("icm.write grant was revoked")
+			}
+			ap := cur.PendingApproval
+			effScopes := pasuBotIntersect(pasuBotIntersect(cur.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes)
+			if !slices.Contains(effScopes, ap.TargetNamespace) {
+				return "", "", domain.Forbidden("bot scope grant for namespace " + ap.TargetNamespace + " was revoked")
+			}
+			scopeID := ""
+			if ap.TargetNamespace == "matter" {
+				scopeID = cur.MatterID
+			} else if ap.TargetNamespace == "user" {
+				// Private user ICM writes stay bound to the initiating run actor
+				// and cannot be redirected into another approver's private memory.
+				if cur.ActorID != p.UserID {
+					return "", "", domain.Forbidden("only the run actor can approve writes to their private user ICM namespace")
+				}
+				scopeID = string(cur.ActorID)
+			}
+			scopeKey, err := a.pasuBotICMScope(r.Context(), p, ap.TargetNamespace, scopeID, true)
+			if err != nil {
+				return "", "", err
+			}
+			cleanPath, err := validatePasuICMPath(ap.TargetPath)
+			if err != nil {
+				return "", "", err
+			}
+			return scopeKey, cleanPath, nil
 		})
-		if !alreadyApplied {
-			cur.EffectCount++
-		}
-		cur.State = "complete"
-		cur.UpdatedAt = at
-		cur.CompletedAt = at
-		return nil
-	})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -878,6 +835,13 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 	if rec.InitiatorSource == "background" && (!pol.AllowBackground || !bot.BackgroundGrant) {
 		writeErr(w, domain.Forbidden("cannot resume: background grant was revoked"))
 		return
+	}
+	if rec.MatterID != "" {
+		effScopes := pasuBotIntersect(pasuBotIntersect(rec.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes)
+		if !slices.Contains(effScopes, "matter") {
+			writeErr(w, domain.Forbidden("cannot resume: matter scope grant was revoked"))
+			return
+		}
 	}
 	class := inference.General
 	if rec.MatterID != "" {
@@ -1062,6 +1026,10 @@ func (a *App) pasuBotRunActor(ctx context.Context, run pasuBotRunRecord) (domain
 		return domain.Principal{}, pasuBotRecord{}, pasuBotPolicy{}, inference.ErrDenied
 	}
 	if run.MatterID != "" {
+		effScopes := pasuBotIntersect(pasuBotIntersect(run.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes)
+		if !slices.Contains(effScopes, "matter") {
+			return domain.Principal{}, pasuBotRecord{}, pasuBotPolicy{}, inference.ErrDenied
+		}
 		gate := access.Gate{Policy: a.Practice.Policy}
 		if gate.VisibleMatter(readCtx, p, domain.ID(run.MatterID)) != nil {
 			return domain.Principal{}, pasuBotRecord{}, pasuBotPolicy{}, inference.ErrDenied
@@ -1099,21 +1067,29 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 	var runErr error
 
 	if !pasuBotHasCompletedStage(run.Checkpoints, "inference") {
-		actor, bot, _, authErr := a.pasuBotRunActor(runCtx, run)
+		actor, bot, pol, authErr := a.pasuBotRunActor(runCtx, run)
 		if authErr != nil {
 			runErr = authErr
 		} else {
-			icmContext := a.pasuBotICMContext(runCtx, actor, bot, run)
-			parts := make([]doctender.Part, 0, len([]int{oneTask, oneTask}))
+			icmContext := a.pasuBotICMContext(runCtx, actor, bot, pol, run)
+			parts := make([]doctender.Part, none, len([]int{oneTask, oneTask}))
 			if icmContext != "" {
 				parts = append(parts, doctender.Part{Text: icmContext})
 			}
 			parts = append(parts, doctender.Part{Text: run.Input})
+			maxTokens := run.MaxTokens
+			if bot.MaxTokens > none && (maxTokens <= none || bot.MaxTokens < maxTokens) {
+				maxTokens = bot.MaxTokens
+			}
+			if pol.MaxTokensPerRun > none && (maxTokens <= none || pol.MaxTokensPerRun < maxTokens) {
+				maxTokens = pol.MaxTokensPerRun
+			}
 			prompt := doctender.Request{
-				Task:   "pasu_bot_stage",
-				System: pasuBotSystemPrompt,
-				Parts:  parts,
-				Effort: run.Effort,
+				Task:      "pasu_bot_stage",
+				System:    pasuBotSystemPrompt,
+				Parts:     parts,
+				Effort:    run.Effort,
+				MaxTokens: maxTokens,
 			}
 			resp, attempts, runErr = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
 				func(ctx context.Context, k inference.Key, c inference.DataClass) error {
