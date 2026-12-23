@@ -1535,9 +1535,7 @@ func TestPGPasuKeyedNoticeAcknowledgementIsBoundedBeforeWrite(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.atty.do("POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", "synthetic-keyed-bound"); got.code != http.StatusBadRequest {
-		t.Fatalf("over-limit keyed request: %d %s", got.code, got.body)
-	}
+	d.atty.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", "synthetic-keyed-bound")
 	assertUnread := func(want int) {
 		t.Helper()
 		var got int
@@ -1546,7 +1544,30 @@ func TestPGPasuKeyedNoticeAcknowledgementIsBoundedBeforeWrite(t *testing.T) {
 			t.Fatalf("unread count %d, want %d: %v", got, want, err)
 		}
 	}
-	assertUnread(domain.APIMaxPageSize + 1)
+	assertUnread(0)
+	var rawReceipt string
+	if err := d.app.Pool.QueryRow(`SELECT response FROM core.core_idempotency
+		WHERE operation=$1 AND idem_key=$2`, pasuReadAllOperation, "synthetic-keyed-bound").Scan(&rawReceipt); err != nil {
+		t.Fatal(err)
+	}
+	var summary pasuReadAllReceipt
+	if err := json.Unmarshal([]byte(rawReceipt), &summary); err != nil || summary.Count != domain.APIMaxPageSize+1 || summary.Digest == "" {
+		t.Fatalf("large keyed mark-all receipt was not bounded summary: %q (%v)", rawReceipt, err)
+	}
+	// A subsequent unread notice must remain unread when the same key replays,
+	// while the stored receipt stays compact regardless of bulk size.
+	extraID, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.app.Pool.Exec(`INSERT INTO core.notifications
+		(id,created_at,updated_at,created_by,user_id,kind,title,link,read_at)
+		VALUES ($1,$2,$2,$3,$4,'generic_notice',$5,'/',0)`,
+		extraID, domain.UnixMicroUTC(d.app.now()), domain.SystemUserID, d.attyID, title); err != nil {
+		t.Fatal(err)
+	}
+	d.atty.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil, "Idempotency-Key", "synthetic-keyed-bound")
+	assertUnread(1)
 	d.atty.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
 	assertUnread(0)
 }

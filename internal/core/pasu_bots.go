@@ -511,7 +511,7 @@ func (a *App) pasuBotCreate(w http.ResponseWriter, r *http.Request) {
 		if kind == "firm" {
 			scopes = []string{"firm", "matter"}
 		} else {
-			scopes = []string{"user", "matter"}
+			scopes = pasuBotIntersect([]string{"user", "matter"}, pol.AllowedScopes)
 		}
 	}
 	validScopes, err := pasuBotValidateScopes(scopes, pol.AllowedScopes, isAdmin, kind)

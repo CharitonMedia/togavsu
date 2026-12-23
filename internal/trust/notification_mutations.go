@@ -127,19 +127,12 @@ func (s *Service) markAllReadIDs(ctx context.Context, who domain.Principal, keye
 	return ids, nil
 }
 
-func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.Principal, keyed bool) ([]domain.ID, error) {
+func (s *Service) markVisibleNotificationsRead(ctx context.Context, who domain.Principal, _ bool) ([]domain.ID, error) {
 	unread := false
 	q := notificationSelection{read: &unread, lockSource: true}
-	if keyed {
-		probe := domain.APIMaxPageSize + 1
-		q.limit = &probe
-	}
 	visible, err := s.ownNotifications(ctx, who, q)
 	if err != nil {
 		return nil, err
-	}
-	if keyed && len(visible) > domain.APIMaxPageSize {
-		return nil, domain.Invalid("Idempotency-Key", "Too many unread notifications for one keyed acknowledgement. Use an unkeyed mark-all or acknowledge notifications individually.")
 	}
 	at := micro(s.now())
 	idsChanged := make([]domain.ID, 0, len(visible))
