@@ -205,7 +205,8 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	if (in.ReceivedOn != "" || in.ReceivedOnSet) && in.DefaultReceivedOn {
 		return Payment{}, domain.Invalid("received_on", "choose either received_on or default_received_on")
 	}
-	if in.ReceivedOn == "" && !in.ReceivedOnSet {
+	receivedExplicit := in.ReceivedOn != "" || in.ReceivedOnSet
+	if !receivedExplicit {
 		if isImport && !in.DefaultReceivedOn {
 			return Payment{}, domain.Invalid("received_on", "received_on is required for imported payments unless default_received_on is true")
 		}
@@ -217,7 +218,10 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	if err != nil {
 		return Payment{}, err
 	}
-	row := Payment{FeeType: in.FeeType, IsProBono: in.IsProBono, TrustAccountID: in.TrustAccountID, ReceivedOn: in.ReceivedOn, ReplenishmentRequestID: in.ReplenishmentRequestID}
+	row := Payment{
+		FeeType: in.FeeType, IsProBono: in.IsProBono, TrustAccountID: in.TrustAccountID,
+		ReceivedOn: in.ReceivedOn, ReceivedOnExplicit: receivedExplicit, ReplenishmentRequestID: in.ReplenishmentRequestID,
+	}
 	row.Payment = domain.Payment{
 		Meta: meta, ContactID: in.ContactID, MatterID: in.MatterID, AmountCents: in.AmountCents,
 		Destination: in.Destination, Method: in.Method, ReferenceNumber: strings.TrimSpace(in.ReferenceNumber),
@@ -340,10 +344,14 @@ func (s *Service) complete(t *txn, row *Payment) error {
 		row.InvoiceID, row.ReplenishmentRequestID = "", ""
 	}
 	if row.Destination == DestTrust {
+		effectiveOn := ""
+		if row.ReceivedOnExplicit {
+			effectiveOn = row.ReceivedOn
+		}
 		posted, err := s.d.Trust.Post(t.ctx, t.p, TrustPosting{
 			EntryType: "deposit", MatterID: row.MatterID, ClientID: row.ContactID, AccountID: row.TrustAccountID,
 			AmountCents: row.AmountCents, Method: row.Method, Description: "Payment " + row.ReferenceNumber, PaymentID: row.ID,
-			EffectiveOn: row.ReceivedOn, SetAside: aside,
+			EffectiveOn: effectiveOn, SetAside: aside,
 		})
 		if err != nil {
 			return err
@@ -373,7 +381,7 @@ func (s *Service) complete(t *txn, row *Payment) error {
 		return err
 	}
 	paidOn := ""
-	if row.ReceivedOn != "" && row.ReceivedOn != s.today(t.ctx) {
+	if row.ReceivedOnExplicit && row.ReceivedOn != "" && row.ReceivedOn != s.today(t.ctx) {
 		paidOn = row.ReceivedOn
 	}
 	return s.applyToInvoiceOn(t, row.InvoiceID, row.AmountCents, paidOn)

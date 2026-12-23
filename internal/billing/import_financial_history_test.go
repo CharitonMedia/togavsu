@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -311,5 +312,77 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 	})
 	if code != http.StatusForbidden {
 		t.Fatalf("accountant invoice import: got %d %s, want 403", code, body)
+	}
+}
+
+// TestPendingPaymentCompletionUsesCompletionDay verifies that an ordinary payment created
+// pending without an explicit received_on keeps existing completion-time behavior when it
+// completes on a later day (trust EffectiveOn stays empty so trust uses completion day, and
+// invoice settlement uses completion time rather than creation day).
+func TestPendingPaymentCompletionUsesCompletionDay(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	f.now = time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	m, client := f.matter("Delayed Completion Matter", "hourly", 0, 100_00)
+
+	lines := []any{map[string]any{"kind": LineFlatFee, "description": "Work", "amount_cents": 100_00}}
+	code, body, _ := a.do(f.attorney, http.MethodPost, "/api/v1/invoices:bulk", map[string]any{
+		"items": []any{
+			map[string]any{
+				"matter_id": m.ID, "number": "DELAY-1", "issued_on": "2026-12-20", "due_on": "2027-01-20",
+				"sent_at": "2026-12-20", "status": StatusSent, "lines": lines,
+				"subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
+				"total_cents": 100_00, "amount_paid_cents": 0, "balance_due_cents": 100_00, "write_off_cents": 0,
+			},
+		},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("seed invoice: %d %s", code, body)
+	}
+	invID := domain.ID(decodeMap(t, body)["data"].([]any)[0].(map[string]any)["id"].(string))
+
+	// Create pending operating and trust payments on Dec 22 with NO explicit received_on.
+	opPay, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{
+		ContactID: client, MatterID: m.ID, InvoiceID: invID, AmountCents: 100_00,
+		Destination: DestOperating, Method: "card", Status: PayPending,
+	})
+	if err != nil {
+		t.Fatalf("create pending operating payment: %v", err)
+	}
+	trPay, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{
+		ContactID: client, MatterID: m.ID, TrustAccountID: f.account, AmountCents: 200_00,
+		Destination: DestTrust, Method: "ach", Status: PayPending,
+	})
+	if err != nil {
+		t.Fatalf("create pending trust payment: %v", err)
+	}
+
+	// Complete both on Dec 23.
+	f.now = time.Date(2026, 12, 23, 16, 30, 0, 0, time.UTC)
+	if _, err := f.svc.UpdatePaymentStatus(f.ctx, f.staff, opPay.ID, PayCompleted); err != nil {
+		t.Fatalf("complete operating payment: %v", err)
+	}
+	doneTrust, err := f.svc.UpdatePaymentStatus(f.ctx, f.staff, trPay.ID, PayCompleted)
+	if err != nil {
+		t.Fatalf("complete trust payment: %v", err)
+	}
+
+	// Invoice settlement must use Dec 23 completion time, not Dec 22 creation day.
+	inv, err := f.svc.invoice(f.ctx, invID)
+	if err != nil || inv.PaidAt == nil || !inv.PaidAt.Equal(f.now) {
+		t.Fatalf("pending operating completion paid_at = %v, want %v (%v)", inv.PaidAt, f.now, err)
+	}
+	// Trust deposit must NOT carry Dec 22 as an explicit EffectiveOn.
+	var found bool
+	for _, e := range f.trust.entries(f.ctx) {
+		if e.ID == doneTrust.TrustEntryID {
+			found = true
+			if e.EffectiveOn != "" {
+				t.Fatalf("pending trust completion forwarded EffectiveOn = %q, want empty", e.EffectiveOn)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("trust entry %s not recorded", doneTrust.TrustEntryID)
 	}
 }

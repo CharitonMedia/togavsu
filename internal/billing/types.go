@@ -248,6 +248,9 @@ type Payment struct {
 	TrustSynced bool `json:"trust_synced,omitempty"`
 	// Imported marks an amount-paid-to-date payment from opening invoice import (CORE-37).
 	Imported bool `json:"imported,omitempty"`
+	// ReceivedOnExplicit marks a payment whose received_on was supplied explicitly rather
+	// than defaulted to the creation day, so completion preserves that historical date.
+	ReceivedOnExplicit bool `json:"received_on_explicit,omitempty"`
 	// PlanID is the payment plan a LawPay plan charge paid (PRD 5.6).
 	PlanID domain.ID `json:"payment_plan_id,omitempty"`
 	// PlanApplications is an operating plan payment applied to the plan's invoices, oldest
