@@ -12,15 +12,43 @@ guard="$root/deploy/release/check-distribution-hold.sh"
 if [ -f "$root/deploy/release/LICENSE-DISTRIBUTION-HOLD" ]; then
   ! sh "$guard" >"$work/build-hold.log" 2>&1 || exit 1
   grep -Fq 'HOLD:' "$work/build-hold.log"
+else
+  sh "$guard"
 fi
 cp "$guard" "$work/check-distribution-hold.sh"
 sh "$work/check-distribution-hold.sh"
+printf 'HOLD: synthetic test\n' > "$work/LICENSE-DISTRIBUTION-HOLD"
+! sh "$work/check-distribution-hold.sh" >"$work/synthetic-hold.log" 2>&1 || exit 1
+grep -Fq 'HOLD:' "$work/synthetic-hold.log"
+rm -f "$work/LICENSE-DISTRIBUTION-HOLD"
 for pair in 'Dockerfile supervisor-build' 'deploy/core.Dockerfile build'; do
   read -r file stage <<< "$pair"
   grep -Fxq 'FROM golang:1.27-bookworm AS distribution-check' "$root/$file"
   grep -Fq 'if [ "$TOGAVSU_VERSION" != dev ]; then sh /release/check-distribution-hold.sh; fi' "$root/$file"
   grep -Fxq "FROM distribution-check AS $stage" "$root/$file"
+  grep -Fq '/usr/share/licenses/togavsu/sbom-go.txt' "$root/$file"
+  grep -Fq '/usr/share/licenses/togavsu/sbom-debian.txt' "$root/$file"
 done
+grep -Fq 'SOURCE-OFFER.md' "$root/Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/third-party/cosign/' "$root/Dockerfile"
+grep -Fq 'COPY third-party/ /usr/share/licenses/togavsu/third-party/' "$root/deploy/core.Dockerfile"
+test -s "$root/third-party/SOURCE-OFFER.md"
+test -s "$root/third-party/cosign/LICENSE"
+test -s "$root/third-party/cosign/README.md"
+grep -Fq '/out/Cargo.lock' "$root/deploy/core.Dockerfile"
+grep -Fq '/out/sbom-wordcraft-cli.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/out/sbom-togavsu-editor.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/lawcraft/ATTRIBUTION.md' "$root/deploy/core.Dockerfile"
+grep -Fq '/lawcraft/assets/fonts/OFL-SourceSans3.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/lawcraft/assets/fonts/OFL-SourceSerif4.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/lawcraft/assets/fonts/OFL-Inter.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/lawcraft/assets/fonts/OFL-JetBrainsMono.txt' "$root/deploy/core.Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/sbom-python.json' "$root/deploy/laya/Dockerfile"
+grep -Fq 'platform.python_version()' "$root/deploy/laya/Dockerfile"
+grep -Fq '/usr/share/licenses/togavsu/sbom-debian.txt' "$root/deploy/laya/Dockerfile"
+grep -Fq 'THIRD-PARTY-NOTICES.md' "$root/deploy/laya/Dockerfile"
+test -s "$root/deploy/laya/THIRD-PARTY-NOTICES.md"
+grep -Fq 'three (3) years' "$root/deploy/laya/THIRD-PARTY-NOTICES.md"
 python3 - "$root" "$work" "${MODULES_DIR:-$root/scripts/ci/testdata/release-modules}" <<'PY'
 import base64
 import json
@@ -56,9 +84,10 @@ assert "fetch-laya-model" not in core_workflow and "laya-model-v4" not in core_w
 dockerfile = (root / "deploy/laya/Dockerfile").read_text()
 dockerignore = (root / "deploy/laya/.dockerignore").read_text()
 assert [line for line in dockerignore.splitlines() if line and not line.startswith("#")] == [
-    "*", "!server.py", "!train.py", "!question.json", "!LICENSE", "!NOTICE"]
+    "*", "!server.py", "!train.py", "!question.json", "!LICENSE", "!NOTICE", "!THIRD-PARTY-NOTICES.md"]
 assert [line for line in dockerfile.splitlines() if line.startswith(("COPY ", "ADD "))] == [
-    "COPY server.py train.py question.json /opt/laya/", "COPY LICENSE NOTICE /usr/share/licenses/togavsu/"]
+    "COPY server.py train.py question.json /opt/laya/",
+    "COPY LICENSE NOTICE THIRD-PARTY-NOTICES.md /usr/share/licenses/togavsu/"]
 print("core publish: no Laya model fetch; runtime build only copies runtime source files and notices")
 index_job = core_workflow[core_workflow.index("  publish-index:\n"):]
 attach_job = core_workflow[core_workflow.index("  attach-signature:\n"):core_workflow.index("  publish-index:\n")]

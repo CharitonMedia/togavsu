@@ -10,7 +10,8 @@ if ! "$docker" image inspect togavsu-core:local >/dev/null 2>&1; then
   echo "core image is not built" >&2
   exit 1
 fi
-# The image ships LawCraft (core.WordcraftCLI, core.EditorDist) and the pinned Tesseract.
+# The image ships LawCraft (core.WordcraftCLI, core.EditorDist), pinned Tesseract,
+# and exact-image SBOM, notices, and corresponding-source provenance.
 "$docker" run --rm --user 65532:65532 --entrypoint /bin/sh togavsu-core:local -c '
   set -eu
   /usr/local/bin/wordcraft-cli --help >/dev/null
@@ -18,7 +19,64 @@ fi
   ls /usr/share/togavsu/editor/*.wasm >/dev/null
   tesseract --version 2>&1 | head -1 | grep -qx "tesseract 5.3.0"
   echo "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  /usr/share/tesseract-ocr/5/tessdata/eng.traineddata" | sha256sum -c - >/dev/null
+  for f in \
+    /usr/share/licenses/togavsu/LICENSE \
+    /usr/share/licenses/togavsu/NOTICE \
+    /usr/share/licenses/togavsu/LICENSE-SUMMARY.md \
+    /usr/share/licenses/togavsu/sbom-go.txt \
+    /usr/share/licenses/togavsu/sbom-debian.txt \
+    /usr/share/licenses/togavsu/go/LICENSE \
+    /usr/share/licenses/togavsu/go/PATENTS \
+    /usr/share/licenses/togavsu/noto-fonts/OFL.txt \
+    /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md \
+    /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock \
+    /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/LICENSE-MIT \
+    /usr/share/licenses/togavsu/third-party/lawcraft/LICENSE-APACHE \
+    /usr/share/licenses/togavsu/third-party/lawcraft/NOTICE \
+    /usr/share/licenses/togavsu/third-party/lawcraft/ATTRIBUTION.md \
+    /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/OFL-SourceSans3.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/OFL-SourceSerif4.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/OFL-Inter.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/OFL-JetBrainsMono.txt
+  do
+    test -s "$f" || { echo "missing core license/SBOM file: $f" >&2; exit 1; }
+  done
+  ls /usr/share/licenses/togavsu/web/*-LICENSE.txt >/dev/null
+  grep -Fq "github.com/CharitonMedia/togavsu" /usr/share/licenses/togavsu/sbom-go.txt
+  grep -Fq "ffmpeg" /usr/share/licenses/togavsu/sbom-debian.txt
+  grep -Fq "tesseract-ocr" /usr/share/licenses/togavsu/sbom-debian.txt
+  grep -Fq "wordcraft-cli" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-wordcraft-cli.txt
+  grep -Fq "togavsu-editor" /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt
+  grep -Fq "name = \"togavsu-editor\"" /usr/share/licenses/togavsu/third-party/lawcraft/Cargo.lock
+  grep -Fq "three (3) years" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
+  grep -Fq "GPL" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
 '
+if "$docker" image inspect togavsu-supervisor:local >/dev/null 2>&1; then
+  "$docker" run --rm --entrypoint /bin/sh togavsu-supervisor:local -c '
+    set -eu
+    for f in \
+      /usr/share/licenses/togavsu/LICENSE \
+      /usr/share/licenses/togavsu/NOTICE \
+      /usr/share/licenses/togavsu/LICENSE-SUMMARY.md \
+      /usr/share/licenses/togavsu/sbom-go.txt \
+      /usr/share/licenses/togavsu/sbom-debian.txt \
+      /usr/share/licenses/togavsu/go/LICENSE \
+      /usr/share/licenses/togavsu/go/PATENTS \
+      /usr/share/licenses/togavsu/third-party/cosign/LICENSE \
+      /usr/share/licenses/togavsu/third-party/cosign/README.md \
+      /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
+    do
+      test -s "$f" || { echo "missing supervisor license/SBOM file: $f" >&2; exit 1; }
+    done
+    grep -Fq "github.com/CharitonMedia/togavsu" /usr/share/licenses/togavsu/sbom-go.txt
+    grep -Fq "postgresql-17" /usr/share/licenses/togavsu/sbom-debian.txt
+    grep -Fq "openssh-client" /usr/share/licenses/togavsu/sbom-debian.txt
+    grep -Fq "three (3) years" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
+    grep -Fq "GPL" /usr/share/licenses/togavsu/third-party/SOURCE-OFFER.md
+  '
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/appsecrets"
