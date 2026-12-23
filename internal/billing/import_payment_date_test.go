@@ -94,30 +94,33 @@ func TestPaymentReceivedOnPreservedAndValidated(t *testing.T) {
 		t.Fatalf("unexpected bulk payment dates: %s", body)
 	}
 
-	// Bulk batch with one invalid received_on returns a row-specific error and writes nothing.
+	// Bulk batch with one invalid received_on (bad string or wrong JSON type) returns a
+	// row-specific error and writes nothing.
 	before, err = f.svc.Payments(f.ctx, f.staff, PaymentFilter{MatterID: m.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, body, _ = a.do(f.staff, http.MethodPost, "/api/v1/payments:bulk", map[string]any{
-		"items": []any{
-			map[string]any{
-				"contact_id": client, "matter_id": m.ID, "amount_cents": 40_00,
-				"destination": "operating", "method": "check", "reference_number": "SHOULD-ROLLBACK",
-				"received_on": "2022-10-01",
+	for _, badBulkDate := range []any{"2022-13-40", 20221001, true, nil} {
+		code, body, _ = a.do(f.staff, http.MethodPost, "/api/v1/payments:bulk", map[string]any{
+			"items": []any{
+				map[string]any{
+					"contact_id": client, "matter_id": m.ID, "amount_cents": 40_00,
+					"destination": "operating", "method": "check", "reference_number": "SHOULD-ROLLBACK",
+					"received_on": "2022-10-01",
+				},
+				map[string]any{
+					"contact_id": client, "matter_id": m.ID, "amount_cents": 45_00,
+					"destination": "operating", "method": "check", "received_on": badBulkDate,
+				},
 			},
-			map[string]any{
-				"contact_id": client, "matter_id": m.ID, "amount_cents": 45_00,
-				"destination": "operating", "method": "check", "received_on": "2022-13-40",
-			},
-		},
-	})
-	if code != http.StatusBadRequest {
-		t.Fatalf("bad bulk payment date: %d %s", code, body)
-	}
-	errBody := decodeMap(t, body)
-	if errBody["field"] != "items[1].received_on" || !strings.Contains(errBody["message"].(string), "items[1]") {
-		t.Fatalf("expected row-specific error for items[1].received_on, got %s", body)
+		})
+		if code != http.StatusBadRequest {
+			t.Fatalf("bad bulk payment date %#v: %d %s", badBulkDate, code, body)
+		}
+		errBody := decodeMap(t, body)
+		if errBody["field"] != "items[1].received_on" || !strings.Contains(errBody["message"].(string), "items[1]") {
+			t.Fatalf("expected row-specific error for items[1].received_on (%#v), got %s", badBulkDate, body)
+		}
 	}
 	after, err = f.svc.Payments(f.ctx, f.staff, PaymentFilter{MatterID: m.ID})
 	if err != nil || len(after) != len(before) {

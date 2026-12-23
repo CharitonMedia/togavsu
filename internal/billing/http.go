@@ -1200,21 +1200,32 @@ func (h *Handler) replenish(w http.ResponseWriter, r *http.Request, p domain.Pri
 
 // Payments.
 
+type rawField struct {
+	set bool
+	raw json.RawMessage
+}
+
+func (f *rawField) UnmarshalJSON(b []byte) error {
+	f.set = true
+	f.raw = append(f.raw[:0], b...)
+	return nil
+}
+
 type paymentBody struct {
-	FeeType                string           `json:"fee_type"`
-	IsProBono              bool             `json:"is_pro_bono"`
-	ContactID              domain.ID        `json:"contact_id"`
-	MatterID               domain.ID        `json:"matter_id"`
-	AmountCents            *domain.Cents    `json:"amount_cents"`
-	Destination            string           `json:"destination"`
-	TrustAccountID         *domain.ID       `json:"trust_account_id"`
-	Method                 string           `json:"method"`
-	ReferenceNumber        string           `json:"reference_number"`
-	Status                 string           `json:"status"`
-	InvoiceID              *domain.ID       `json:"invoice_id"`
-	Source                 string           `json:"source"`
-	ReceivedOn             nullable[string] `json:"received_on"`
-	ReplenishmentRequestID *domain.ID       `json:"replenishment_request_id"`
+	FeeType                string        `json:"fee_type"`
+	IsProBono              bool          `json:"is_pro_bono"`
+	ContactID              domain.ID     `json:"contact_id"`
+	MatterID               domain.ID     `json:"matter_id"`
+	AmountCents            *domain.Cents `json:"amount_cents"`
+	Destination            string        `json:"destination"`
+	TrustAccountID         *domain.ID    `json:"trust_account_id"`
+	Method                 string        `json:"method"`
+	ReferenceNumber        string        `json:"reference_number"`
+	Status                 string        `json:"status"`
+	InvoiceID              *domain.ID    `json:"invoice_id"`
+	Source                 string        `json:"source"`
+	ReceivedOn             rawField      `json:"received_on"`
+	ReplenishmentRequestID *domain.ID    `json:"replenishment_request_id"`
 }
 
 func (b paymentBody) input() (PaymentInput, error) {
@@ -1231,8 +1242,12 @@ func (b paymentBody) input() (PaymentInput, error) {
 	}
 	if b.ReceivedOn.set {
 		in.ReceivedOnSet = true
-		if b.ReceivedOn.v != nil {
-			in.ReceivedOn = *b.ReceivedOn.v
+		var s *string
+		if err := json.Unmarshal(b.ReceivedOn.raw, &s); err != nil {
+			return PaymentInput{}, domain.Invalid("received_on", "use YYYY-MM-DD")
+		}
+		if s != nil {
+			in.ReceivedOn = *s
 		}
 	}
 	if b.ReplenishmentRequestID != nil {

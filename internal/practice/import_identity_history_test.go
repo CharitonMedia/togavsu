@@ -275,13 +275,21 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "items[1].extra_field" {
 		t.Fatalf("contact unknown field bulk: %d %s", code, body)
 	}
-	// Documented OpenAPI fields (including custom_fields and identifier_kind) remain accepted.
+	// Documented OpenAPI fields (including custom_fields and identifier_kind) remain accepted,
+	// while unknown properties inside custom_fields entries are rejected.
 	code, body = postJSON(t, svc, staff, "/api/v1/contacts", map[string]any{
 		"kind": KindPerson, "given_name": "Doc", "family_name": "Fields",
 		"identifier_kind": "ssn", "custom_fields": []any{},
 	}, "")
 	if code != http.StatusCreated {
 		t.Fatalf("contact documented fields create: %d %s", code, body)
+	}
+	code, body = postJSON(t, svc, staff, "/api/v1/contacts", map[string]any{
+		"kind": KindPerson, "given_name": "BadCF", "family_name": "Fields",
+		"custom_fields": []any{map[string]any{"key": "legacy", "text": "v", "bogus_cf_prop": 1}},
+	}, "")
+	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "bogus_cf_prop" {
+		t.Fatalf("contact unknown custom_fields prop: %d %s", code, body)
 	}
 	contact, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Pat", FamilyName: "Sample"})
 	if err != nil {
@@ -320,7 +328,8 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "items[1].responsible_attorney_id" {
 		t.Fatalf("matter unknown field bulk: %d %s", code, body)
 	}
-	// Documented OpenAPI fields (including custom_fields, state_case_number, evergreen_minimum_cents, pro_bono, zero_fee, also_asked_about_practice_area_id) remain accepted.
+	// Documented OpenAPI fields (including custom_fields, state_case_number, evergreen_minimum_cents, pro_bono, zero_fee, also_asked_about_practice_area_id) remain accepted,
+	// while unknown properties inside custom_fields entries are rejected.
 	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
 		"name": "Documented Fields Estate", "practice_area_id": area, "billing_type": BillingHourly,
 		"opened_on": "2024-01-10", "state_case_number": "24-SC-001", "evergreen_minimum_cents": 50000,
@@ -328,6 +337,13 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	}, "")
 	if code != http.StatusCreated {
 		t.Fatalf("matter documented fields create: %d %s", code, body)
+	}
+	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
+		"name": "BadCF Matter", "practice_area_id": area, "billing_type": BillingHourly,
+		"custom_fields": []any{map[string]any{"key": "legacy", "text": "v", "bogus_matter_cf": true}},
+	}, "")
+	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "bogus_matter_cf" {
+		t.Fatalf("matter unknown custom_fields prop: %d %s", code, body)
 	}
 	code, body = patchJSON(t, svc, staff, "/api/v1/matters/"+string(matter.ID), map[string]any{"bogus_patch": "x"})
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "bogus_patch" {
