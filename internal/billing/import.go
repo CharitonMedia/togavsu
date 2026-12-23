@@ -383,18 +383,21 @@ func (s *Service) importOne(t *txn, in InvoiceImport, i int, numbers map[string]
 			inv.SentAt = sentMicro
 		} else {
 			inv.SentAt = now.UnixMicro()
+			inv.SentAtUnknown = true
 		}
 	case StatusSent:
 		if !isZero(sentMicro) {
 			inv.SentAt = sentMicro
 		} else {
 			inv.SentAt = now.UnixMicro()
+			inv.SentAtUnknown = true
 		}
 	case StatusPaid:
 		if !isZero(sentMicro) {
 			inv.SentAt = sentMicro
 		} else {
 			inv.SentAt = now.UnixMicro()
+			inv.SentAtUnknown = true
 		}
 		switch {
 		case !isZero(paidMicro):

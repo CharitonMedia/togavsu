@@ -303,6 +303,34 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 		t.Fatalf("trust-settled invoice lost distinct paid_at: %d %s", code, body)
 	}
 
+	// 4b. Imported sent invoice with unknown (omitted) sent_at can still be settled via
+	// apply-trust with a historical paid_at earlier than today's import-time fallback.
+	inv4Lines := []any{map[string]any{"kind": LineFlatFee, "description": "Unknown-sent trust fee", "amount_cents": 50_00}}
+	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices:bulk", map[string]any{
+		"items": []any{
+			map[string]any{
+				"matter_id": m.ID, "number": "HIST-2023-104", "issued_on": "2023-04-01", "due_on": "2023-04-30",
+				"status": StatusSent, "lines": inv4Lines,
+				"subtotal_cents": 50_00, "adjustment_cents": 0, "interest_cents": 0,
+				"total_cents": 50_00, "amount_paid_cents": 0, "balance_due_cents": 50_00, "write_off_cents": 0,
+			},
+		},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("unknown-sent trust invoice import: %d %s", code, body)
+	}
+	inv4ID := domain.ID(decodeMap(t, body)["data"].([]any)[0].(map[string]any)["id"].(string))
+	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv4ID)+"/apply-trust", map[string]any{
+		"client_id": client, "trust_account_id": f.account, "amount_cents": 50_00, "effective_on": "2023-04-12", "paid_at": "2023-04-13",
+	})
+	if code != http.StatusOK || decodeMap(t, body)["received_on"] != "2023-04-12" {
+		t.Fatalf("apply-trust on unknown-sent invoice: %d %s", code, body)
+	}
+	code, body, _ = a.do(f.attorney, http.MethodGet, "/api/v1/invoices/"+string(inv4ID), nil)
+	if code != http.StatusOK || decodeMap(t, body)["paid_at"] != "2023-04-13T00:00:00Z" {
+		t.Fatalf("unknown-sent trust-settled invoice lost paid_at: %d %s", code, body)
+	}
+
 	flatM, flatClient := f.matter("Flat Fee Unknown Field", billingFlat, 100_00, 0)
 	f.deposit(flatM.ID, flatClient, 100_00)
 	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/billing/flat-fees/"+string(flatM.ID)+"/apply", map[string]any{

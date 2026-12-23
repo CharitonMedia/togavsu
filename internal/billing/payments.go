@@ -761,7 +761,7 @@ func (s *Service) applyTrustOn(ctx context.Context, p domain.Principal, invoiceI
 			if amount < inv.BalanceDueCents {
 				return domain.Invalid("paid_at", "paid_at is only allowed when applying trust settles the invoice")
 			}
-			if !isZero(inv.SentAt) && importTimeBeforeMicro(paidAtRaw, paidMicro, inv.SentAt) {
+			if !isZero(inv.SentAt) && !inv.SentAtUnknown && importTimeBeforeMicro(paidAtRaw, paidMicro, inv.SentAt) {
 				return domain.Invalid("paid_at", "paid_at cannot be before sent_at")
 			}
 			t.paidAt = paidMicro

@@ -192,6 +192,9 @@ type Invoice struct {
 	// SourceStatus preserves the original external status label when an explicit
 	// supported-status mapping was applied during historical import (IMPORT-03).
 	SourceStatus string `json:"source_status,omitempty"`
+	// SentAtUnknown marks an imported invoice whose SentAt used the import-time fallback
+	// because the source had no known sent date (IMPORT-03).
+	SentAtUnknown bool `json:"sent_at_unknown,omitempty"`
 }
 
 // Open reports whether the invoice is sent or viewed and still owes money.
