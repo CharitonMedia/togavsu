@@ -118342,7 +118342,7 @@
               {
                 "type": "string",
                 "minLength": 1,
-                "description": "Optional doc_categories key to assign and lock on publish. Client portal users cannot set it."
+                "description": "Optional doc_categories key for historical file imports only (requires imported true or another import metadata field). Assigns and locks the imported category on publish and preserves it in import_metadata. Ordinary publication refuses category_id; use UpdateMetadata for ordinary files. Client portal users cannot set it."
               },
               {
                 "type": "null"

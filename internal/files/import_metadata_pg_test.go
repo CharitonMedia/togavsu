@@ -263,6 +263,12 @@ func TestPGIMPORT06StagedFileImportMetadata(t *testing.T) {
 		"imported false with metadata": {
 			"upload_id": badUp, "matter_id": e.open, "imported": false, "document_type": "Motion",
 		},
+		"imported false with category_id": {
+			"upload_id": badUp, "matter_id": e.open, "imported": false, "category_id": "discovery",
+		},
+		"ordinary publish with category_id": {
+			"upload_id": badUp, "matter_id": e.open, "category_id": "discovery",
+		},
 		"missing upload_id": {
 			"matter_id": e.open, "imported": true, "source_date": "2021-08-19",
 		},

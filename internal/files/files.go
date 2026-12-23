@@ -268,12 +268,15 @@ func validateImportMeta(p domain.Principal, in Publish) (validatedImportMeta, er
 	out.sourceUnavailableReason = strings.TrimSpace(in.SourceUnavailableReason)
 	hasImportFields := out.sourceDate != "" || out.documentType != "" || out.summary != "" ||
 		out.sourceStatus != "" || out.sourceUnavailableReason != ""
-	if in.Imported != nil && !*in.Imported && hasImportFields {
+	if (in.Imported != nil && *in.Imported || hasImportFields || in.CategoryID != nil) && clientOnly(p) {
+		return validatedImportMeta{}, domain.Forbidden(ClientImportRefusal)
+	}
+	if in.Imported != nil && !*in.Imported && (hasImportFields || in.CategoryID != nil) {
 		return validatedImportMeta{}, domain.Invalid("imported", "import metadata fields require imported to be true")
 	}
 	out.imported = (in.Imported != nil && *in.Imported) || hasImportFields
-	if (out.imported || out.category != "") && clientOnly(p) {
-		return validatedImportMeta{}, domain.Forbidden(ClientImportRefusal)
+	if in.CategoryID != nil && !out.imported {
+		return validatedImportMeta{}, domain.Invalid("category_id", "category_id on publish is only allowed for historical imports")
 	}
 	if out.sourceDate != "" {
 		parsed, err := parseSourceDate(out.sourceDate)
@@ -477,6 +480,9 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 		return FileView{}, err
 	}
 	if nf.Category != "" {
+		if !nf.Imported {
+			return FileView{}, domain.Invalid("category_id", "category_id on publish is only allowed for historical imports")
+		}
 		ok, err := s.st.categoryExists(ctx, nf.Category)
 		if err != nil {
 			return FileView{}, err
@@ -517,7 +523,7 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	}, FinancialClass: class, Record: nf.Record,
 		Imported: nf.Imported, SourceDate: nf.SourceDate, SourceCategory: sourceCat, DocumentType: nf.DocumentType,
 		ImportSummary: nf.ImportSummary, SourceStatus: nf.SourceStatus, SourceUnavailableReason: nf.SourceUnavailableReason}
-	if f.Category != "" {
+	if nf.Imported && f.Category != "" {
 		lock(&f, "category")
 	}
 	v := domain.FileVersion{

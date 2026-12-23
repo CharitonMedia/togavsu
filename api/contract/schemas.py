@@ -2403,7 +2403,7 @@ SCHEMAS = _register(
                     "type": "boolean",
                     "description": "When true, the new file is kept as a record: its content can never be replaced, and nobody, admins included, can trash, purge or move it to another matter. Only this publish can set it, and nothing clears it. Use it for received messages filed in full. A client portal user can't set it: a client publish with record true is refused with 403.",
                 },
-                "category_id": _null({"type": "string", "minLength": 1, "description": "Optional doc_categories key to assign and lock on publish. Client portal users cannot set it."}),
+                "category_id": _null({"type": "string", "minLength": 1, "description": "Optional doc_categories key for historical file imports only (requires imported true or another import metadata field). Assigns and locks the imported category on publish and preserves it in import_metadata. Ordinary publication refuses category_id; use UpdateMetadata for ordinary files. Client portal users cannot set it."}),
                 "imported": {
                     "type": "boolean",
                     "description": "Marks an authorized staged historical file import. Preserves source_date, category_id, document_type, summary, and source availability alongside the native immutable file, version, and audit provenance. Client portal users cannot set it.",
