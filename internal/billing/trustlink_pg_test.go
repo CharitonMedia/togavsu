@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"sync"
 	"testing"
+	"testing/fstest"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -66,6 +69,15 @@ func realTrustFx(t *testing.T) *realTrust {
 	if err != nil {
 		t.Fatal(err)
 	}
+	raw, err := os.ReadFile("../core/migrations/1300_payment_refunds.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refMig, err := db.LoadFS(fstest.MapFS{"1300_payment_refunds.sql": {Data: raw}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mig = append(mig, refMig...)
 	pool := billingDBWith(t, mig...)
 	f := newFxStore(t, NewPostgres(pool))
 	aud, err := audit.New(audit.NewPostgres(pool), nil)
