@@ -24,11 +24,15 @@ import (
 // leaf service needs — the approved-route projection and the single model
 // dispatch — and links the assistant's stage verifier into Pasu tasks.
 
+func (a *App) requirePasuBots(ctx context.Context) error {
+	return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool)), a.Settings, pasu.Bots)
+}
+
 func (a *App) openPasuAssistant() {
 	a.PasuAssistant = &pasuassist.Service{
 		Pool: a.Pool, Audit: a.Audit, Access: access.Gate{Policy: a.Practice.Policy}, Now: a.now,
 		RequireNewMatter: a.requireNewPasuMatter,
-		RequireBots:      func(ctx context.Context) error { return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool)), a.Settings, pasu.Bots) },
+		RequireBots:      a.requirePasuBots,
 		RevalidateCommit: func(ctx context.Context, p domain.Principal, matterID *domain.ID, hasTask bool) (domain.Principal, error) {
 			needed := []string{"pasu_assistant:write", "files:write"}
 			if hasTask {
