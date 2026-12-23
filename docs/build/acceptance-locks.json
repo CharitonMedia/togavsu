@@ -304,18 +304,6 @@
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "December 22, 2026: owner directed building out the Pasu shared project workspace PRs and adding them to the workflow following the collaboration addendum and refinements. Proposed exact lock, subject to owner digest approval in this registry PR."
-    },
-    "pr:396": {
-      "repo": "CharitonMedia/togavsu",
-      "scope": "Control only: admit #394 and #395 into Dot's existing scoped queue in verified order after #366, with exact branches/heads/contracts, local Qwen routing and existing protections. No other assignment/control authority, product code, reset, migration/export, deployment, publication or release changes.",
-      "criteria": {
-        "COLLAB-INTAKE-01": "Admit only exact PRs #394 and #395 on their pinned planning heads, branches and build/pasu target, bound to their separately approved immutable trusted-main contracts. Dot owns both on the existing two LawLab local Qwen slots. Do not extend parallel admission to either PR, or T3 mutation authority.",
-        "COLLAB-INTAKE-02": "After verified predecessor completion, automatically request the next approved collaboration PR using the existing durable request and preflight checks. Do not dispatch if a lock, branch, head, predecessor, independent checkpoint, required CI, worker ownership or STOP check fails. Preserve history, per-defect correction/recovery budgets, duplicate-run refusal, and exact scoped gateway leases.",
-        "COLLAB-INTAKE-03": "Keep both legacy STOP files, unrelated holds, existing branch protections, shared $39/day budget and private/synthetic-only routing restrictions. No migration/export assignment, new provider, arbitrary prompt/dispatch interface, product code, deployment, publication or main promotion. No existing acceptance lock changes.",
-        "COLLAB-INTAKE-04": "Reuse existing controller/gateway tests; add focused positive and negative sequential admission, missing lock, wrong head/branch/target/owner, not-yet-merged predecessor, duplicate dispatch and STOP coverage. Install only the independently reviewed protected merge without resetting state or disturbing live work; verify installed controller and gateway and the durable request when eligible. Report pending predecessor honestly."
-      },
-      "approved_by": "Patrick Nolan",
-      "approval_ref": "December 22, 2026: owner directed building out the Pasu shared project workspace PRs and adding them to the workflow following the collaboration addendum and refinements. Proposed exact lock, subject to owner digest approval in this registry PR."
     }
   },
   "task_contracts": {
