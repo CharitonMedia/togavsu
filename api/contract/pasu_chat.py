@@ -133,8 +133,10 @@ def add_pasu_chat_routes(api) -> None:
             query=["limit"], extra_parameters=[{
                 "in": "query", "name": "cursor", "required": False, "schema": {"type": "string"},
                 "description": "Opaque cursor returned by the previous model page.",
-            }, {"in": "query", "name": "matter_id", "required": False, "schema": _ID,
-                               "description": "Ask for the protected classification of this matter instead of general."}],
+            }, {"in": "query", "name": "conversation_id", "required": False, "schema": _ID,
+                "description": "Ask for the authorized classification of this conversation (matter, inherited protected project sources, or protected history) instead of general."},
+               {"in": "query", "name": "matter_id", "required": False, "schema": _ID,
+                "description": "Ask for the protected classification of this matter instead of general."}],
             **read)
     api.add("get", "/api/v1/pasu/chat/oversight", operation_id="listPasuChatOversight",
             summary="List shared conversations for oversight",

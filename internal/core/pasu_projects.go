@@ -1074,7 +1074,7 @@ func (a *App) pasuProjectUnlinkRelatedMatter(w http.ResponseWriter, r *http.Requ
 			if len(rec.Tasks) > none {
 				kept := rec.Tasks[:none]
 				for _, tl := range rec.Tasks {
-					task, tErr := a.PasuTasks.Get(ctx, p, tl.TaskID)
+					task, tErr := a.PasuTasks.Scope(ctx, p, tl.TaskID)
 					if tErr == nil && task.MatterID != nil && *task.MatterID == matterID && string(matterID) != rec.MatterID {
 						continue
 					}
@@ -1547,7 +1547,13 @@ func (a *App) pasuProjectLinkTask(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if in.TaskID != "" {
-				existing, err := a.PasuTasks.Get(ctx, p, in.TaskID)
+				var existing pasutasks.Task
+				var err error
+				if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_tasks:read") {
+					existing, err = a.PasuTasks.Scope(ctx, p, in.TaskID, "pasu_tasks:write")
+				} else {
+					existing, err = a.PasuTasks.Get(ctx, p, in.TaskID)
+				}
 				if err != nil {
 					return err
 				}
@@ -1679,7 +1685,7 @@ func (a *App) pasuProjectHandoffTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.NotFound("task"))
 		return
 	}
-	task, err := a.PasuTasks.Get(r.Context(), p, taskID)
+	task, err := a.PasuTasks.Scope(r.Context(), p, taskID, "pasu_inbox:write")
 	if err != nil {
 		writeErr(w, err)
 		return

@@ -81,6 +81,23 @@ func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	class := inference.General
+	if raw := r.URL.Query().Get("conversation_id"); raw != "" {
+		convID, err := domain.ParseID(raw)
+		if err != nil {
+			writeErr(w, domain.NotFound("conversation"))
+			return
+		}
+		rec, _, err := a.pasuChatLoadRecord(r.Context(), p, convID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		class, err = a.pasuChatEffectiveClass(r.Context(), p, rec, int64(none))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
 	if raw := r.URL.Query().Get("matter_id"); raw != "" {
 		matterID := domain.ID(raw)
 		gate := access.Gate{Policy: a.Practice.Policy}
@@ -304,22 +321,10 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	class := inference.General
-	if rec.MatterID != "" {
-		class = inference.Protected
-	}
-	if rec.ProjectID != "" {
-		ctxBundle, err := a.pasuProjectBuildContext(r.Context(), p, rec.ProjectID, rec.ProjectSourceIDs)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if ctxBundle.class == inference.Protected {
-			class = inference.Protected
-		}
-	}
-	if a.pasuChatHistoryProtected(r.Context(), p, rec, int64(none)) {
-		class = inference.Protected
+	class, err := a.pasuChatEffectiveClass(r.Context(), p, rec, int64(none))
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
 	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
 		writeErr(w, err)
@@ -712,6 +717,29 @@ func (a *App) pasuChatRunActor(ctx context.Context, p domain.Principal, id domai
 		return domain.Principal{}, inference.ErrDenied
 	}
 	return current, nil
+}
+
+// pasuChatEffectiveClass computes the authorized inference classification for
+// rec using the same matter, inherited project source, and history checks
+// across model selection, send, and retry.
+func (a *App) pasuChatEffectiveClass(ctx context.Context, p domain.Principal, rec pasuChatRecord, beforeSeq int64) (inference.DataClass, error) {
+	class := inference.General
+	if rec.MatterID != "" {
+		class = inference.Protected
+	}
+	if rec.ProjectID != "" {
+		ctxBundle, err := a.pasuProjectBuildContext(ctx, p, rec.ProjectID, rec.ProjectSourceIDs)
+		if err != nil {
+			return "", err
+		}
+		if ctxBundle.class == inference.Protected {
+			class = inference.Protected
+		}
+	}
+	if a.pasuChatHistoryProtected(ctx, p, rec, beforeSeq) {
+		class = inference.Protected
+	}
+	return class, nil
 }
 
 // pasuChatHistoryProtected reports whether any complete historical turn included

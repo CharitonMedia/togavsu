@@ -988,6 +988,7 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		cur.ConnectionRevision = connRev
 		cur.Model = model
 		cur.Effort = effort
+		cur.MaxRunSeconds = pasuBotEffectiveRunSeconds(cur.MaxRunSeconds, bot.MaxRunSeconds, pol.MaxRunSeconds)
 		cur.State = "queued"
 		cur.Error = ""
 		cur.CompletedAt = int64(none)
@@ -1024,6 +1025,20 @@ func pasuBotIntersect(a, b []string) []string {
 		}
 	}
 	return out
+}
+
+func pasuBotEffectiveRunSeconds(runMax, botMax, polMax int) int {
+	limit := runMax
+	if botMax > none && (limit <= none || botMax < limit) {
+		limit = botMax
+	}
+	if polMax > none && (limit <= none || polMax < limit) {
+		limit = polMax
+	}
+	if limit <= none {
+		limit = domain.PasuBotDefaultRunSeconds
+	}
+	return limit
 }
 
 // acquirePasuBotSlot reserves one active slot in the shared bot runtime up to
@@ -1120,6 +1135,11 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 		if err != nil || claimed == nil {
 			return
 		}
+		botMaxSeconds := none
+		if bot, found, bErr := rows.getBot(bgCtx, claimed.BotID); bErr == nil && found {
+			botMaxSeconds = bot.MaxRunSeconds
+		}
+		maxSeconds := pasuBotEffectiveRunSeconds(claimed.MaxRunSeconds, botMaxSeconds, pol.MaxRunSeconds)
 		a.pasuBots.mu.Lock()
 		if a.pasuBots.closed || len(a.pasuBots.active) >= runMaxJobs {
 			closed := a.pasuBots.closed
@@ -1146,7 +1166,7 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 			}
 			return
 		}
-		runCtx, cancel := context.WithTimeout(context.Background(), time.Duration(claimed.MaxRunSeconds)*domain.PasuBotSecond)
+		runCtx, cancel := context.WithTimeout(context.Background(), time.Duration(maxSeconds)*domain.PasuBotSecond)
 		a.pasuBots.active[claimed.ID] = cancel
 		a.pasuBots.wg.Add(oneTask)
 		a.pasuBots.mu.Unlock()
@@ -1283,7 +1303,9 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 					Effort:    run.Effort,
 					MaxTokens: maxTokens,
 				}
-				resp, attempts, runErr = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
+				maxSeconds := pasuBotEffectiveRunSeconds(run.MaxRunSeconds, bot.MaxRunSeconds, pol.MaxRunSeconds)
+				callCtx, callCancel := context.WithTimeout(runCtx, time.Duration(maxSeconds)*domain.PasuBotSecond)
+				resp, attempts, runErr = a.callPasuInference(callCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
 					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
 						if k != selected || c != class {
 							return inference.ErrDenied
@@ -1320,6 +1342,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 						}
 						return nil
 					})
+				callCancel()
 			}
 		}
 	}

@@ -552,7 +552,7 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 		if !foundTask {
 			return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, domain.NotFound("task")
 		}
-		linkedTask, tErr := a.PasuTasks.Get(ctx, p, in.TaskID)
+		linkedTask, tErr := a.PasuTasks.Scope(ctx, p, in.TaskID)
 		if tErr != nil {
 			return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, tErr
 		}

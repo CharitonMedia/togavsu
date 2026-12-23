@@ -89828,6 +89828,17 @@
           },
           {
             "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "UUIDv7."
+            },
+            "description": "Ask for the authorized classification of this conversation (matter, inherited protected project sources, or protected history) instead of general."
+          },
+          {
+            "in": "query",
             "name": "matter_id",
             "required": false,
             "schema": {

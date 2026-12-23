@@ -184,6 +184,22 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Ta
 	return s.project(ctx, p, t), nil
 }
 
+// Scope authorizes p against task id under the caller's already-checked route
+// scopes (staff identity and visible matter) and returns only the canonical
+// identity, matter binding, and version without disclosing task body fields
+// that require pasu_tasks:read.
+func (s *Service) Scope(ctx context.Context, p domain.Principal, id domain.ID, scopes ...string) (Task, error) {
+	t, err := s.accessibleTask(ctx, p, id, scopes...)
+	if err != nil {
+		return Task{}, err
+	}
+	return Task{
+		ID:       t.ID,
+		MatterID: t.MatterID,
+		Version:  t.Version,
+	}, nil
+}
+
 func (s *Service) accessibleTask(ctx context.Context, p domain.Principal, id domain.ID, scopes ...string) (Task, error) {
 	if err := authorize(p, scopes...); err != nil {
 		return Task{}, err

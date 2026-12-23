@@ -200,7 +200,10 @@
   }
 
   async function loadModels() {
-    var q = current && current.matter_id ? "?matter_id=" + encodeURIComponent(current.matter_id) : "";
+    var params = [];
+    if (current && current.id) params.push("conversation_id=" + encodeURIComponent(current.id));
+    else if (current && current.matter_id) params.push("matter_id=" + encodeURIComponent(current.matter_id));
+    var q = params.length ? "?" + params.join("&") : "";
     var cursor = "";
     var models = [];
     do {
