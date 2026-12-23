@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -757,10 +758,12 @@ func (s *pasuBotStore) mutateRun(ctx context.Context, actor, id domain.ID, fn fu
 	return out, err
 }
 
-// claimNextQueuedRun transitions the oldest queued run to running inside one
-// transaction while respecting maxConcurrent across persistent state.
-func (s *pasuBotStore) claimNextQueuedRun(ctx context.Context, maxConcurrent int, runningLocal int) (*pasuBotRunRecord, error) {
+// claimNextQueuedRun transitions the oldest eligible queued run to running
+// inside one transaction while respecting both general and local-VRAM
+// concurrency ceilings.
+func (s *pasuBotStore) claimNextQueuedRun(ctx context.Context, maxConcurrent, localMaxConcurrent int, localConns map[string]bool, runningLocal int) (*pasuBotRunRecord, int, error) {
 	var claimed *pasuBotRunRecord
+	var claimedMax int
 	err := s.rows.Transact(ctx, func(tx settings.Store) error {
 		if runningLocal >= maxConcurrent {
 			return nil
@@ -769,52 +772,63 @@ func (s *pasuBotStore) claimNextQueuedRun(ctx context.Context, maxConcurrent int
 		if err != nil {
 			return err
 		}
-		// Pick oldest queued run (FIFO).
-		var pick *pasuBotRunIndexEntry
-		for i := range entries {
-			if entries[i].State != "queued" {
+		queued := make([]pasuBotRunIndexEntry, none, len(entries))
+		for _, e := range entries {
+			if e.State == "queued" {
+				queued = append(queued, e)
+			}
+		}
+		sort.Slice(queued, func(i, j int) bool {
+			if queued[i].CreatedAt != queued[j].CreatedAt {
+				return queued[i].CreatedAt < queued[j].CreatedAt
+			}
+			return queued[i].ID < queued[j].ID
+		})
+		for _, pick := range queued {
+			raw, found, err := tx.Get(ctx, pasuBotRunKey(pick.ID))
+			if err != nil {
+				return err
+			}
+			if !found {
 				continue
 			}
-			if pick == nil || entries[i].CreatedAt < pick.CreatedAt ||
-				(entries[i].CreatedAt == pick.CreatedAt && entries[i].ID < pick.ID) {
-				e := entries[i]
-				pick = &e
+			var rec pasuBotRunRecord
+			if err := json.Unmarshal([]byte(raw), &rec); err != nil {
+				return err
 			}
-		}
-		if pick == nil {
+			if rec.State != "queued" {
+				continue
+			}
+			runMax := maxConcurrent
+			if localConns[rec.ConnectionID] {
+				runMax = localMaxConcurrent
+			}
+			if runningLocal >= runMax {
+				continue
+			}
+			at := domain.UnixMicroUTC(s.now())
+			rec.State = "running"
+			if rec.StartedAt == int64(none) {
+				rec.StartedAt = at
+			}
+			rec.UpdatedAt = at
+			doc, err := json.Marshal(&rec)
+			if err != nil {
+				return err
+			}
+			if err := tx.Put(ctx, pasuBotRunKey(rec.ID), string(doc), s.now(), rec.ActorID); err != nil {
+				return err
+			}
+			if err := pasuBotPutRunIndexEntryTx(ctx, tx, s, entries, pasuBotRunIndexEntryOf(&rec), rec.ActorID); err != nil {
+				return err
+			}
+			claimed = &rec
+			claimedMax = runMax
 			return nil
 		}
-		raw, found, err := tx.Get(ctx, pasuBotRunKey(pick.ID))
-		if err != nil || !found {
-			return err
-		}
-		var rec pasuBotRunRecord
-		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
-			return err
-		}
-		if rec.State != "queued" {
-			return nil
-		}
-		at := domain.UnixMicroUTC(s.now())
-		rec.State = "running"
-		if rec.StartedAt == int64(none) {
-			rec.StartedAt = at
-		}
-		rec.UpdatedAt = at
-		doc, err := json.Marshal(&rec)
-		if err != nil {
-			return err
-		}
-		if err := tx.Put(ctx, pasuBotRunKey(rec.ID), string(doc), s.now(), rec.ActorID); err != nil {
-			return err
-		}
-		if err := pasuBotPutRunIndexEntryTx(ctx, tx, s, entries, pasuBotRunIndexEntryOf(&rec), rec.ActorID); err != nil {
-			return err
-		}
-		claimed = &rec
 		return nil
 	})
-	return claimed, err
+	return claimed, claimedMax, err
 }
 
 func pasuBotReadRunIndexTx(ctx context.Context, tx settings.Store) ([]pasuBotRunIndexEntry, error) {

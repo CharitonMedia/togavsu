@@ -121,7 +121,7 @@ func (a *App) verifyPasuArtifact(ctx context.Context, p domain.Principal, matter
 	if err != nil {
 		return err
 	}
-	if file.TrashedAt != nil || file.Library || !samePasuMatter(file.MatterID, matter) {
+	if file.TrashedAt != nil || !samePasuMatter(file.MatterID, matter) || (matter != nil && file.Library) {
 		return domain.NotFound("version")
 	}
 	v, err := a.Files.Version(ctx, p, ref.FileID, ref.VersionID)

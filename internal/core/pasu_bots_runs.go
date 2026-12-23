@@ -592,7 +592,9 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 	}
 	warnings := a.pasuBotWarnings(pol, activeBots)
 	at := domain.UnixMicroUTC(a.now())
-	idemFingerprint := pasuBotRunFingerprint(bot.ID, matterID, in.Input, source, connID, connRev, model, effort, reqAction, actionNS, actionPath)
+	// Fingerprint the submitted request fields rather than resolved picker/bot
+	// defaults so identical retries stay idempotent after picker changes.
+	idemFingerprint := pasuBotRunFingerprint(bot.ID, matterID, in.Input, source, in.ConnectionID, in.ConnectionRevision, in.Model, in.Effort, reqAction, actionNS, actionPath)
 	rec := pasuBotRunRecord{
 		ID:                     runID,
 		BotID:                  bot.ID,
@@ -1078,8 +1080,8 @@ func (a *App) acquirePasuBotSlot(ctx context.Context, pol pasuBotPolicy, connID 
 }
 
 // kickPasuBotQueue claims queued runs up to the configured MaxConcurrentJobs,
-// MaxCPUPercent, and MemoryBudgetMB ceilings and executes them on bounded
-// lightweight goroutines.
+// MaxCPUPercent, MemoryBudgetMB, and local VRAMBudgetMB ceilings and executes
+// them on bounded lightweight goroutines.
 func (a *App) kickPasuBotQueue(ctx context.Context) {
 	if a.pasuBots == nil {
 		return
@@ -1097,6 +1099,14 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	localConns, err := a.pasuBotLocalConnections(bgCtx)
+	if err != nil {
+		return
+	}
+	localMaxJobs := none
+	if pol.VRAMBudgetMB > none {
+		localMaxJobs = a.pasuBotEffectiveMaxJobs(pol, true)
+	}
 	for {
 		a.pasuBots.mu.Lock()
 		if a.pasuBots.closed || len(a.pasuBots.active) >= maxJobs {
@@ -1106,21 +1116,34 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 		runningLocal := len(a.pasuBots.active)
 		a.pasuBots.mu.Unlock()
 
-		claimed, err := rows.claimNextQueuedRun(context.WithoutCancel(ctx), maxJobs, runningLocal)
+		claimed, runMaxJobs, err := rows.claimNextQueuedRun(bgCtx, maxJobs, localMaxJobs, localConns, runningLocal)
 		if err != nil || claimed == nil {
 			return
 		}
 		a.pasuBots.mu.Lock()
-		if a.pasuBots.closed || len(a.pasuBots.active) >= maxJobs {
+		if a.pasuBots.closed || len(a.pasuBots.active) >= runMaxJobs {
+			closed := a.pasuBots.closed
 			a.pasuBots.mu.Unlock()
 			// Put back to queued if we raced with shutdown or another kicker.
-			_, _ = rows.mutateRun(context.WithoutCancel(ctx), claimed.ActorID, claimed.ID, func(cur *pasuBotRunRecord) error {
+			_, _ = rows.mutateRun(bgCtx, claimed.ActorID, claimed.ID, func(cur *pasuBotRunRecord) error {
 				if cur.State != "running" {
 					return errPasuBotSkip
 				}
 				cur.State = "queued"
+				if len(cur.Checkpoints) == none {
+					cur.StartedAt = int64(none)
+				}
 				return nil
 			})
+			if closed {
+				return
+			}
+			a.pasuBots.mu.Lock()
+			retry := !a.pasuBots.closed && len(a.pasuBots.active) < maxJobs
+			a.pasuBots.mu.Unlock()
+			if retry {
+				continue
+			}
 			return
 		}
 		runCtx, cancel := context.WithTimeout(context.Background(), time.Duration(claimed.MaxRunSeconds)*domain.PasuBotSecond)

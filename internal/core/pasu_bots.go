@@ -265,6 +265,26 @@ func (a *App) pasuBotIsLocalConnection(ctx context.Context, connID string) (bool
 	return false, nil
 }
 
+// pasuBotLocalConnections returns the set of configured local inference
+// connection IDs from the current registry.
+func (a *App) pasuBotLocalConnections(ctx context.Context) (map[string]bool, error) {
+	store, err := a.inferenceStoreForContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reg, err := store.Current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	local := make(map[string]bool, len(reg.Connections))
+	for _, c := range reg.Connections {
+		if c.Provider == inference.Local {
+			local[c.ID] = true
+		}
+	}
+	return local, nil
+}
+
 // pasuBotEffectiveMaxJobs computes the active concurrency ceiling from
 // MaxConcurrentJobs, MaxCPUPercent, and (for local routes) VRAMBudgetMB.
 func (a *App) pasuBotEffectiveMaxJobs(pol pasuBotPolicy, isLocal bool) int {
