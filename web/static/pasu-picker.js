@@ -423,6 +423,26 @@ window.PasuPicker = (function () {
         reset();
         return;
       }
+      // When hydrating from stored server state before the picker has been
+      // opened, preserve the saved choice and server-computed blocked status
+      // without triggering provider discovery. Opening the picker later
+      // refreshes the catalog and reconciles live availability/efforts.
+      if (!Array.isArray(catalogOptions)) {
+        value = {
+          connection_id: saved.connection_id,
+          connection_revision: saved.connection_revision,
+          model: saved.model,
+          provider: saved.provider || "",
+          availability: saved.blocked ? "unavailable" : "unknown",
+          efforts: saved.effort && !saved.blocked ? [saved.effort] : []
+        };
+        missingModel = !!saved.blocked;
+        effort = saved.effort || "";
+        missingEffort = saved.blocked && effort ? effort : "";
+        rebuildEfforts();
+        label();
+        return;
+      }
       var matched = options.find(function (m) { return sameOption(m, saved); }) || null;
       if (matched) {
         value = matched;
@@ -456,6 +476,8 @@ window.PasuPicker = (function () {
       effort = "";
       missingModel = false;
       missingEffort = "";
+      options = [];
+      loaded = false;
       rebuildEfforts();
       label();
     }

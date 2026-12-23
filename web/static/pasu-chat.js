@@ -502,16 +502,10 @@
   async function applyDraftSelection(draft, opening, id) {
     picker.reset();
     if (!draft || !draft.connection_id || !draft.model) return;
-    // Resolve the saved draft selection against the current approved catalog
-    // once. Adoption requires an exact connection, model and revision match:
-    // a changed or revoked revision keeps the choice blocked until the user
-    // explicitly picks again — never adopting a newer revision silently.
-    var models = null;
-    try {
-      models = await loadModels();
-      if (opening !== openSequence || !current || current.id !== id) return;
-    } catch (e) { /* the server-computed blocked flag still governs */ }
-    picker.setSavedSelection(draft, models);
+    if (opening !== openSequence || !current || current.id !== id) return;
+    // Hydrate from server-computed stored metadata only; provider catalog
+    // refresh is reserved strictly for opening the Model·Effort picker (P05-02).
+    picker.setSavedSelection(draft, null);
     var reason = picker.blockedReason();
     if (draft.blocked) {
       showBlocked(reason || "The saved model or effort choice is no longer approved or available at the revision it was saved with. Choose a current option to send; your draft text is kept.");

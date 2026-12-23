@@ -301,7 +301,33 @@ type pasuProjectView struct {
 }
 
 func (a *App) pasuProjectHydrate(ctx context.Context, p domain.Principal, rec pasuProjectRecord) pasuProjectView {
-	entities := make([]pasuProjectEntityView, 0, len(rec.EntityGroups))
+	// A write-only API token without pasu_projects:read cannot recover stored
+	// instructions, instruction history, sources, tasks, or draft contents
+	// through write responses such as PATCH.
+	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_projects:read") {
+		return pasuProjectView{
+			ID:                  rec.ID,
+			Version:             rec.Version,
+			ScopeKind:           rec.ScopeKind,
+			MatterID:            rec.MatterID,
+			Title:               rec.Title,
+			EntityGroups:        []pasuProjectEntityView{},
+			Instructions:        "",
+			InstructionRevision: rec.InstructionRevision,
+			InstructionHistory:  []pasuProjectInstructionVersionView{},
+			RelatedMatters:      []pasuProjectRelatedMatterView{},
+			Sources:             []pasuProjectSourceView{},
+			Tasks:               []pasuProjectTaskView{},
+			Drafts:              []pasuProjectDraftView{},
+			MessageCount:        len(rec.Messages),
+			Archived:            rec.Archived,
+			CreatedBy:           rec.CreatedBy,
+			UpdatedBy:           rec.UpdatedBy,
+			CreatedAt:           pasuProjectFormatTime(rec.CreatedAt),
+			UpdatedAt:           pasuProjectFormatTime(rec.UpdatedAt),
+		}
+	}
+	entities := make([]pasuProjectEntityView, none, len(rec.EntityGroups))
 	for _, eg := range rec.EntityGroups {
 		entities = append(entities, pasuProjectEntityView{
 			ID:        eg.ID,

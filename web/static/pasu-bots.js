@@ -47,6 +47,7 @@
   var bots = [];
   var currentBot = null;
   var policyVersion = 1;
+  var loadedPolicy = null;
   var picker = null;
   var pollTimer = null;
   var openSeq = 0;
@@ -113,6 +114,7 @@
       var c = rt.counts || {};
       var fp = rt.footprint || {};
       var pol = rt.policy || {};
+      loadedPolicy = pol;
       policyVersion = pol.version || 1;
       var heapMB = Math.round((fp.heap_alloc_bytes || 0) / (1024 * 1024));
       var parts = [
@@ -206,12 +208,10 @@
       updateRunButton();
       return;
     }
-    var models = null;
-    try {
-      models = await loadModels();
-      if (seq !== openSeq || !currentBot || currentBot.id !== bot.id) return;
-    } catch (e) { /* server blocked flag still governs */ }
-    picker.setSavedSelection(sel, models);
+    if (seq !== openSeq || !currentBot || currentBot.id !== bot.id) return;
+    // Hydrate from server-computed stored metadata only; provider catalog
+    // refresh is reserved strictly for opening the Model·Effort picker (P05-02).
+    picker.setSavedSelection(sel, null);
     var reason = picker.blockedReason();
     if (sel.blocked) {
       showBlocked((reason || "The saved model or effort choice is unavailable at the revision it was saved with.") + " Unsent input is kept.");
@@ -318,7 +318,8 @@
       actions.appendChild(approveBtn);
       actions.appendChild(denyBtn);
     }
-    if (r.state === "failed" || r.state === "cancelled") {
+    var approvalDenied = r.pending_approval && r.pending_approval.status === "denied";
+    if (r.state === "failed" || (r.state === "cancelled" && !approvalDenied)) {
       var resumeBtn = document.createElement("button");
       resumeBtn.type = "button";
       resumeBtn.textContent = "Resume from checkpoint";
@@ -433,20 +434,22 @@
     policyForm.addEventListener("submit", async function (e) {
       e.preventDefault();
       try {
+        var cur = loadedPolicy || {};
         var saved = await api("PUT", "/policy", {
           expected_version: policyVersion,
           max_concurrent_jobs: Number(policyForm.elements.max_concurrent_jobs.value),
-          max_cpu_percent: 80,
+          max_cpu_percent: cur.max_cpu_percent != null ? cur.max_cpu_percent : 80,
           memory_warn_mb: Number(policyForm.elements.memory_warn_mb.value),
           memory_budget_mb: Number(policyForm.elements.memory_budget_mb.value),
           vram_budget_mb: Number(policyForm.elements.vram_budget_mb.value),
           max_tokens_per_run: Number(policyForm.elements.max_tokens_per_run.value),
           max_run_seconds: Number(policyForm.elements.max_run_seconds.value),
-          max_personal_bots_warning: 10,
-          allowed_tools: ["icm.read", "icm.write", "task.read"],
-          allowed_scopes: ["user", "matter", "firm"],
+          max_personal_bots_warning: cur.max_personal_bots_warning != null ? cur.max_personal_bots_warning : 10,
+          allowed_tools: Array.isArray(cur.allowed_tools) ? cur.allowed_tools.slice() : ["icm.read", "icm.write", "task.read"],
+          allowed_scopes: Array.isArray(cur.allowed_scopes) ? cur.allowed_scopes.slice() : ["user", "matter", "firm"],
           allow_background: policyForm.elements.allow_background.checked
         });
+        loadedPolicy = saved;
         policyVersion = saved.version;
         notice("Runtime budgets saved.");
         await loadRuntime();

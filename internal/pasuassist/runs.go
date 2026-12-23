@@ -903,7 +903,15 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		if err := s.requireBots(ctx); err != nil {
 			return err
 		}
-		artifact, err := s.writeArtifact(ctx, p, plan, st, cur.ArtifactID, answer)
+		commitActor := p
+		if s.RevalidateCommit != nil {
+			var revErr error
+			commitActor, revErr = s.RevalidateCommit(ctx, p, plan.MatterID, st.TaskID != nil)
+			if revErr != nil {
+				return revErr
+			}
+		}
+		artifact, err := s.writeArtifact(ctx, commitActor, plan, st, cur.ArtifactID, answer)
 		if err != nil {
 			artifactErr = err
 			return err
@@ -915,7 +923,7 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		res, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_stage_states
 			SET state=$1,artifact_file_id=$2,artifact_version_id=$3,last_actor=$4,lease_owner=NULL,updated_at=$5
 			WHERE stage_id=$6 AND state='running' AND attempt=$7 AND lease_revision=$8`,
-			stageFinal, artifact.FileID, artifact.VersionID, p.UserID, at, stageID, attempt, leaseRev)
+			stageFinal, artifact.FileID, artifact.VersionID, commitActor.UserID, at, stageID, attempt, leaseRev)
 		if err != nil {
 			return err
 		}
@@ -927,14 +935,14 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 			return domain.Conflict("this stage attempt is no longer active")
 		}
 		if st.TaskID != nil {
-			if err := s.completeTask(ctx, p, curRun.ID, stageID, cpID, *st.TaskID, artifact, stageFinal == "completed"); err != nil {
+			if err := s.completeTask(ctx, commitActor, curRun.ID, stageID, cpID, *st.TaskID, artifact, stageFinal == "completed"); err != nil {
 				return err
 			}
 		}
-		if err := s.closeOrResumeRun(ctx, p, curRun.ID, curRun.State); err != nil {
+		if err := s.closeOrResumeRun(ctx, commitActor, curRun.ID, curRun.State); err != nil {
 			return err
 		}
-		return s.record(ctx, p, "pasu_assistant_stage", stageID, "state", "running", stageFinal)
+		return s.record(ctx, commitActor, "pasu_assistant_stage", stageID, "state", "running", stageFinal)
 	})
 	finishFiles(err)
 	if err != nil {

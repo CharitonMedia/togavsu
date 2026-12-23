@@ -32,6 +32,9 @@ type Service struct {
 	// RequireBots checks the firm's bots surface switch before admitting a new
 	// run or committing worker effects.
 	RequireBots func(context.Context) error
+	// RevalidateCommit reloads live user/token write authority inside the final
+	// stage commit transaction before writing an artifact or mutating a task.
+	RevalidateCommit func(ctx context.Context, p domain.Principal, matterID *domain.ID, hasTask bool) (domain.Principal, error)
 	// ApprovedModels projects the currently approved bot-stage routes for one
 	// data class. Core binds it to the inference registry; the client never
 	// sees connection secrets or unapproved routes.

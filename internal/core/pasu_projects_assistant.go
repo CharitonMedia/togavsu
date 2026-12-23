@@ -165,11 +165,19 @@ type pasuProjectDraftView struct {
 }
 
 func (a *App) pasuProjectDraftViewFor(ctx context.Context, p domain.Principal, rec *pasuProjectRecord, dr pasuProjectDraftRecord) pasuProjectDraftView {
+	return a.pasuProjectDraftViewWithContent(ctx, p, rec, dr, true)
+}
+
+func (a *App) pasuProjectDraftViewWithContent(ctx context.Context, p domain.Principal, rec *pasuProjectRecord, dr pasuProjectDraftRecord, includeContent bool) pasuProjectDraftView {
 	vers := make([]pasuProjectDraftVersionView, none, len(dr.Versions))
 	for _, v := range dr.Versions {
+		content := ""
+		if includeContent {
+			content = v.Content
+		}
 		vers = append(vers, pasuProjectDraftVersionView{
 			Version:            v.Version,
-			Content:            v.Content,
+			Content:            content,
 			SHA256:             v.SHA256,
 			AuthorID:           v.AuthorID,
 			BotID:              v.BotID,
@@ -1335,9 +1343,10 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	canReadDraft := p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "pasu_projects:read")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project":             a.pasuProjectHydrate(r.Context(), p, savedProj),
-		"draft":               a.pasuProjectDraftViewFor(r.Context(), p, &savedProj, savedDraft),
+		"draft":               a.pasuProjectDraftViewWithContent(r.Context(), p, &savedProj, savedDraft, canReadDraft),
 		"promoted_file_id":    promotedF,
 		"promoted_version_id": promotedV,
 	})

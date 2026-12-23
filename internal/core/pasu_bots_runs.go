@@ -761,6 +761,19 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 			if !slices.Contains(effScopes, ap.TargetNamespace) {
 				return "", "", domain.Forbidden("bot scope grant for namespace " + ap.TargetNamespace + " was revoked")
 			}
+			// A run carrying matter/protected provenance must still hold its
+			// matter grant (and matter visibility) even when targeting the
+			// actor's user ICM namespace.
+			if cur.MatterID != "" || cur.DataClass == string(inference.Protected) {
+				if !slices.Contains(effScopes, "matter") {
+					return "", "", domain.Forbidden("matter scope grant was revoked before approval")
+				}
+				if cur.MatterID != "" {
+					if _, err := a.pasuBotICMScope(r.Context(), p, "matter", cur.MatterID, false); err != nil {
+						return "", "", err
+					}
+				}
+			}
 			scopeID := ""
 			if ap.TargetNamespace == "matter" {
 				scopeID = cur.MatterID
@@ -832,6 +845,10 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Conflict("this run is awaiting human approval; approve or deny it instead of resuming"))
 		return
 	}
+	if rec.PendingApproval != nil && rec.PendingApproval.Status == "denied" {
+		writeErr(w, domain.Conflict("this run's pending action was denied or cancelled and cannot be resumed"))
+		return
+	}
 	if a.pasuBots != nil && a.pasuBots.isActive(runID) {
 		writeErr(w, domain.Conflict("this run is already executing"))
 		return
@@ -901,6 +918,9 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		}
 		if cur.State == "awaiting_approval" {
 			return domain.Conflict("this run is awaiting human approval")
+		}
+		if cur.PendingApproval != nil && cur.PendingApproval.Status == "denied" {
+			return domain.Conflict("this run's pending action was denied or cancelled and cannot be resumed")
 		}
 		if class == inference.Protected {
 			cur.DataClass = string(inference.Protected)
