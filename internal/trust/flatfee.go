@@ -127,7 +127,8 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 				}
 			}
 			p, err := s.prepare(ctx, who, PostInput{TrustAccountID: account, ClientID: client, MatterID: m.ID, EntryType: TypeTransfer,
-				AmountCents: *in.AmountCents, Method: "internal_transfer", Description: fmt.Sprintf("Flat fee earned: %s %s", m.Number, m.Name)})
+				AmountCents: *in.AmountCents, Method: "internal_transfer", Description: fmt.Sprintf("Flat fee earned: %s %s", m.Number, m.Name),
+				InvoiceID: in.InvoiceID, EffectiveOn: in.EffectiveOn})
 			if err != nil {
 				return PostResult{}, err
 			}

@@ -1137,6 +1137,12 @@ type trustBody struct {
 	AmountCents    *domain.Cents `json:"amount_cents"`
 }
 
+type invoiceTrustBody struct {
+	trustBody
+	EffectiveOn string `json:"effective_on"`
+	PaidAt      string `json:"paid_at"`
+}
+
 func (b trustBody) amount() (domain.Cents, error) {
 	if b.AmountCents == nil {
 		return 0, domain.Invalid("amount_cents", "an explicit amount is required")
@@ -1145,13 +1151,13 @@ func (b trustBody) amount() (domain.Cents, error) {
 }
 
 func (h *Handler) applyTrust(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	var body trustBody
+	var body invoiceTrustBody
 	h.write(w, r, p, &body, func() (int, any, error) {
 		amount, err := body.amount()
 		if err != nil {
 			return 0, nil, err
 		}
-		pay, _, err := h.Svc.ApplyTrust(r.Context(), p, domain.ID(r.PathValue("invoice_id")), body.ClientID, body.TrustAccountID, amount)
+		pay, _, err := h.Svc.ApplyTrustOn(r.Context(), p, domain.ID(r.PathValue("invoice_id")), body.ClientID, body.TrustAccountID, amount, body.EffectiveOn, body.PaidAt)
 		return http.StatusOK, paymentView(pay), err
 	})
 }
@@ -1351,7 +1357,10 @@ func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain
 }
 
 func (h *Handler) reversePayment(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	var body reasonBody
+	var body struct {
+		Reason      string `json:"reason"`
+		EffectiveOn string `json:"effective_on"`
+	}
 	h.write(w, r, p, &body, func() (int, any, error) {
 		payID := domain.ID(r.PathValue("payment_id"))
 		pay, err := h.Svc.Payment(r.Context(), p, payID)
@@ -1367,7 +1376,7 @@ func (h *Handler) reversePayment(w http.ResponseWriter, r *http.Request, p domai
 				return 0, nil, err
 			}
 		}
-		row, err := h.Svc.ReversePayment(r.Context(), p, payID, body.Reason)
+		row, err := h.Svc.ReversePaymentOn(r.Context(), p, payID, body.Reason, body.EffectiveOn)
 		return http.StatusOK, paymentView(row), err
 	})
 }

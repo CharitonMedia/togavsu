@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 
@@ -13,6 +14,17 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
+
+// InvoicePaymentImport is one historical operating payment replayed with an imported invoice
+// (IMPORT-03). The sum of Payments on an invoice must equal AmountPaidCents to exact cents.
+type InvoicePaymentImport struct {
+	ContactID       domain.ID
+	AmountCents     domain.Cents
+	Method          string
+	ReferenceNumber string
+	ReceivedOn      string
+	Source          string
+}
 
 // InvoiceImport is one invoice an importer writes through bulkInvoice. Every amount is
 // integer cents and must reconcile: subtotal is the sum of the lines, total is subtotal
@@ -23,8 +35,15 @@ type InvoiceImport struct {
 	Number           string
 	IssuedOn         string
 	DueOn            string
+	SentAt           string
+	SentAtSet        bool
+	PaidAt           string
+	PaidAtSet        bool
 	Status           string
+	SourceStatus     string
+	SourceStatusSet  bool
 	Lines            []LineInput
+	Payments         []InvoicePaymentImport
 	SubtotalCents    domain.Cents
 	AdjustmentCents  domain.Cents
 	AdjustmentReason string
@@ -77,7 +96,7 @@ func ImportScopes(item InvoiceImport) []string {
 	case StatusSent, StatusViewed, StatusPaid:
 		need = append(need, "invoices:send")
 	}
-	if positive(int64(item.AmountPaidCents)) {
+	if positive(int64(item.AmountPaidCents)) || len(item.Payments) > 0 {
 		need = append(need, "payments:write")
 	}
 	return need
@@ -95,7 +114,7 @@ func (s *Service) authorizeImport(ctx context.Context, p domain.Principal, in In
 			return err
 		}
 	}
-	if positive(int64(in.AmountPaidCents)) {
+	if positive(int64(in.AmountPaidCents)) || len(in.Payments) > 0 {
 		return s.allow(ctx, p, domain.ResPayment, domain.ActionWrite, in.MatterID)
 	}
 	return nil
@@ -320,6 +339,7 @@ func (s *Service) importOne(t *txn, in InvoiceImport, i int, numbers map[string]
 	}
 	inv.Invoice.Meta = meta
 	inv.MatterID, inv.Number, inv.IssuedOn, inv.Status = m.ID, number, in.IssuedOn, in.Status
+	inv.SourceStatus = strings.TrimSpace(in.SourceStatus)
 	inv.AdjustmentReason, inv.WriteOffReason, inv.VoidReason = strings.TrimSpace(in.AdjustmentReason), strings.TrimSpace(in.WriteOffReason), strings.TrimSpace(in.VoidReason)
 	inv.DisputeStatus, inv.DisputeNotes = in.DisputeStatus, in.DisputeNotes
 	inv.ClientMessage, inv.InternalNotes = in.ClientMessage, in.InternalNotes
@@ -345,16 +365,58 @@ func (s *Service) importOne(t *txn, in InvoiceImport, i int, numbers map[string]
 	if in.Status != StatusDraft {
 		inv.ApprovedAt, inv.ApprovedBy = &now, actor(t.p)
 	}
+	var sentMicro, paidMicro int64
+	if strings.TrimSpace(in.SentAt) != "" {
+		if sentMicro, err = parseImportTime(field("sent_at"), in.SentAt); err != nil {
+			return Invoice{}, err
+		}
+	}
+	if strings.TrimSpace(in.PaidAt) != "" {
+		if paidMicro, err = parseImportTime(field("paid_at"), in.PaidAt); err != nil {
+			return Invoice{}, err
+		}
+	}
 	switch in.Status {
 	case StatusViewed:
 		inv.ViewedAt = &now
-		inv.SentAt = now.UnixMicro()
+		if !isZero(sentMicro) {
+			inv.SentAt = sentMicro
+		} else {
+			inv.SentAt = now.UnixMicro()
+			inv.SentAtUnknown = true
+		}
 	case StatusSent:
-		inv.SentAt = now.UnixMicro()
+		if !isZero(sentMicro) {
+			inv.SentAt = sentMicro
+		} else {
+			inv.SentAt = now.UnixMicro()
+			inv.SentAtUnknown = true
+		}
 	case StatusPaid:
-		inv.SentAt, inv.PaidAt = now.UnixMicro(), now.UnixMicro()
+		if !isZero(sentMicro) {
+			inv.SentAt = sentMicro
+		} else {
+			inv.SentAt = now.UnixMicro()
+			inv.SentAtUnknown = true
+		}
+		switch {
+		case !isZero(paidMicro):
+			inv.PaidAt = paidMicro
+		case len(in.Payments) > 0:
+			latest := latestPaymentDate(in.Payments)
+			if latestMicro, err := parseImportTime(field("payments"), latest); err == nil {
+				inv.PaidAt = latestMicro
+			} else {
+				inv.PaidAt = now.UnixMicro()
+			}
+		default:
+			inv.PaidAt = now.UnixMicro()
+		}
 	case StatusVoid:
 		inv.VoidedAt = &now
+		if !isZero(sentMicro) {
+			inv.SentAt = sentMicro
+		}
 	}
 	if positive(int64(in.WriteOffCents)) {
 		inv.WriteOffs = []WriteOff{{On: in.IssuedOn, AmountCents: in.WriteOffCents, Reason: inv.WriteOffReason, By: actor(t.p)}}
@@ -376,8 +438,16 @@ func (s *Service) importOne(t *txn, in InvoiceImport, i int, numbers map[string]
 	if err := t.putInvoice(inv); err != nil {
 		return Invoice{}, err
 	}
-	if in.OpeningImport() && positive(int64(paid)) {
-		if err := s.postImportedPayment(t, inv, paid); err != nil {
+	if len(in.Payments) > 0 {
+		if err := s.postImportedLinkedPayments(t, inv, in.Payments); err != nil {
+			return Invoice{}, err
+		}
+	} else if in.OpeningImport() && positive(int64(paid)) {
+		receivedOn := inv.IssuedOn
+		if !isZero(paidMicro) {
+			receivedOn = domain.FromUnixMicro(paidMicro).UTC().Format(time.DateOnly)
+		}
+		if err := s.postImportedPayment(t, inv, paid, receivedOn); err != nil {
 			return Invoice{}, err
 		}
 	}
@@ -395,7 +465,7 @@ func (s *Service) importOne(t *txn, in InvoiceImport, i int, numbers map[string]
 
 // postImportedPayment records the amount-paid-to-date as one method=other payment marked
 // imported, without moving money or re-applying cents already on the invoice (CORE-37).
-func (s *Service) postImportedPayment(t *txn, inv Invoice, amount domain.Cents) error {
+func (s *Service) postImportedPayment(t *txn, inv Invoice, amount domain.Cents, receivedOn string) error {
 	clients := s.clientParties(inv.MatterID)
 	if len(clients) == 0 {
 		return domain.Invalid("matter_id", "matter has no client party for the imported payment")
@@ -404,11 +474,11 @@ func (s *Service) postImportedPayment(t *txn, inv Invoice, amount domain.Cents) 
 	if err != nil {
 		return err
 	}
-	row := Payment{ReceivedOn: inv.IssuedOn, Imported: true}
+	row := Payment{ReceivedOn: receivedOn, Imported: true}
 	row.Payment = domain.Payment{
 		Meta: meta, ContactID: clients[0], MatterID: inv.MatterID, AmountCents: amount,
 		Destination: DestOperating, Method: "other", ReferenceNumber: "imported:" + inv.Number,
-		Status: PayCompleted, InvoiceID: inv.ID, Source: "import",
+		Status: PayCompleted, InvoiceID: inv.ID, Source: "import", RefundState: RefundNone,
 	}
 	if err := t.put(kindPayment, row.ID, row); err != nil {
 		return err
@@ -417,6 +487,57 @@ func (s *Service) postImportedPayment(t *txn, inv Invoice, amount domain.Cents) 
 		return err
 	}
 	return t.event("payment.created", "payment", row.ID, inv.MatterID, "Imported payment "+money(amount)+" on "+inv.Number, false)
+}
+
+// postImportedLinkedPayments replays each historical operating payment for inv exactly
+// once using its actual received_on date without double-applying cents already reconciled
+// on the invoice (IMPORT-03).
+func (s *Service) postImportedLinkedPayments(t *txn, inv Invoice, payments []InvoicePaymentImport) error {
+	clients := s.clientParties(inv.MatterID)
+	for _, p := range payments {
+		payer := p.ContactID
+		if payer.IsZero() {
+			if len(clients) == 0 {
+				return domain.Invalid("matter_id", "matter has no client party for the imported payment")
+			}
+			payer = clients[0]
+		}
+		meta, err := s.meta(t.p)
+		if err != nil {
+			return err
+		}
+		src := strings.TrimSpace(p.Source)
+		if src == "" {
+			src = "importer"
+		}
+		row := Payment{ReceivedOn: strings.TrimSpace(p.ReceivedOn), Imported: true}
+		row.Payment = domain.Payment{
+			Meta: meta, ContactID: payer, MatterID: inv.MatterID, AmountCents: p.AmountCents,
+			Destination: DestOperating, Method: p.Method, ReferenceNumber: strings.TrimSpace(p.ReferenceNumber),
+			Status: PayCompleted, InvoiceID: inv.ID, Source: src, RefundState: RefundNone,
+		}
+		if err := t.put(kindPayment, row.ID, row); err != nil {
+			return err
+		}
+		if err := t.created("payment", row.ID, row, "imported"); err != nil {
+			return err
+		}
+		if err := t.event("payment.created", "payment", row.ID, inv.MatterID, "Imported payment "+money(p.AmountCents)+" on "+inv.Number, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func latestPaymentDate(payments []InvoicePaymentImport) string {
+	latest := ""
+	for _, p := range payments {
+		d := strings.TrimSpace(p.ReceivedOn)
+		if d > latest {
+			latest = d
+		}
+	}
+	return latest
 }
 
 // importLine checks one imported line. Its amount is the importer's, in exact cents. A time

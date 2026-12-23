@@ -320,7 +320,7 @@ func TestPGTRC01NoNumbersLeak(t *testing.T) {
 		}
 		cols = append(cols, c)
 	}
-	if strings.Join(cols, ",") != "id,created_at,created_by,ledger_id,check_number,effective_on" {
+	if strings.Join(cols, ",") != "id,created_at,created_by,ledger_id,check_number,effective_on,invoice_id" {
 		t.Fatalf("trust_ledger_details columns %v", cols)
 	}
 	var hits int

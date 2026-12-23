@@ -124,7 +124,9 @@ type invoiceJSON struct {
 	MatterID                  domain.ID  `json:"matter_id"`
 	Number                    string     `json:"number"`
 	IssuedOn                  string     `json:"issued_on"`
+	DueOn                     string     `json:"due_on,omitempty"`
 	Status                    string     `json:"status"`
+	SourceStatus              string     `json:"source_status,omitempty"`
 	Lines                     []lineJSON `json:"lines"`
 	SubtotalCents             int64      `json:"subtotal_cents"`
 	AdjustmentCents           int64      `json:"adjustment_cents"`
@@ -178,7 +180,7 @@ func invoiceView(i Invoice, client bool) any {
 			int64(i.AdjustmentCents), int64(i.InterestCents), int64(i.TotalCents), int64(i.AmountPaidCents),
 			int64(i.BalanceDueCents), microOrNil(i.SentAt), microOrNil(i.PaidAt), i.ClientMessage, i.Imported, dor, idOrNil(i.DocumentOfRecordVersionID)}
 	}
-	return invoiceJSON{metaOf(i.Meta), i.MatterID, i.Number, i.IssuedOn, i.Status, linesView(i.Lines), int64(i.SubtotalCents),
+	return invoiceJSON{metaOf(i.Meta), i.MatterID, i.Number, i.IssuedOn, i.DueOn, i.Status, i.SourceStatus, linesView(i.Lines), int64(i.SubtotalCents),
 		int64(i.AdjustmentCents), i.AdjustmentReason, int64(i.InterestCents), int64(i.TotalCents), int64(i.AmountPaidCents),
 		int64(i.BalanceDueCents), int64(i.WriteOffCents), i.WriteOffReason, i.VoidReason, i.DisputeStatus, i.DisputeNotes,
 		microOrNil(i.SentAt), microOrNil(i.PaidAt), i.ClientMessage, i.InternalNotes, i.Imported, i.ImportSource, i.ExternalRef, dor, idOrNil(i.DocumentOfRecordVersionID)}
