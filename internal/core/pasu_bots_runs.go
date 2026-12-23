@@ -212,6 +212,23 @@ func pasuBotRunViewOf(r pasuBotRunRecord) pasuBotRunView {
 	return v
 }
 
+// pasuBotRunViewFor redacts historical prompt, output, checkpoint output, and
+// approval payload fields when a write-only API token lacks pasu_bots:read.
+func pasuBotRunViewFor(p domain.Principal, r pasuBotRunRecord) pasuBotRunView {
+	v := pasuBotRunViewOf(r)
+	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_bots:read") {
+		v.Input = ""
+		v.Output = ""
+		for i := range v.Checkpoints {
+			v.Checkpoints[i].Output = ""
+		}
+		if v.PendingApproval != nil {
+			v.PendingApproval.Payload = ""
+		}
+	}
+	return v
+}
+
 func (a *App) pasuBotRunVisible(ctx context.Context, p domain.Principal, r pasuBotRunRecord) bool {
 	if r.ActorID != p.UserID {
 		if !(r.BotKind == "firm" && pasuChatIsAdmin(p)) {
@@ -493,6 +510,10 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if _, err := a.pasuBotCheckResourceBudgets(r.Context(), pol, connID); err != nil {
+		writeErr(w, err)
+		return
+	}
 	// Validate optional consequential action request (always gated by human
 	// approval before executing any write effect).
 	reqAction := strings.TrimSpace(in.RequestedAction)
@@ -615,7 +636,7 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if replayed {
-		writeJSON(w, http.StatusOK, pasuBotRunViewOf(saved))
+		writeJSON(w, http.StatusOK, pasuBotRunViewFor(p, saved))
 		return
 	}
 	a.kickPasuBotQueue(r.Context())
@@ -623,7 +644,7 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 	if fresh, ok, err := rows.getRun(r.Context(), saved.ID); err == nil && ok {
 		saved = fresh
 	}
-	writeJSON(w, http.StatusCreated, pasuBotRunViewOf(saved))
+	writeJSON(w, http.StatusCreated, pasuBotRunViewFor(p, saved))
 }
 
 func (a *App) pasuBotRunCancel(w http.ResponseWriter, r *http.Request) {
@@ -675,7 +696,7 @@ func (a *App) pasuBotRunCancel(w http.ResponseWriter, r *http.Request) {
 		a.pasuBots.cancelRun(runID)
 	}
 	a.kickPasuBotQueue(r.Context())
-	pasuResult(w, pasuBotRunViewOf(*updated), nil)
+	pasuResult(w, pasuBotRunViewFor(p, *updated), nil)
 }
 
 func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
@@ -738,7 +759,7 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		pasuResult(w, pasuBotRunViewOf(*updated), nil)
+		pasuResult(w, pasuBotRunViewFor(p, *updated), nil)
 		return
 	}
 	cpID, err := domain.NewID()
@@ -817,7 +838,7 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	pasuResult(w, pasuBotRunViewOf(*updated), nil)
+	pasuResult(w, pasuBotRunViewFor(p, *updated), nil)
 }
 
 // pasuBotRunResume resumes a queued, interrupted, or failed run from its
@@ -856,7 +877,7 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 	}
 	if rec.State == "complete" {
 		// Completed checkpoints are immutable and never re-executed.
-		pasuResult(w, pasuBotRunViewOf(rec), nil)
+		pasuResult(w, pasuBotRunViewFor(p, rec), nil)
 		return
 	}
 	if rec.State == "awaiting_approval" {
@@ -930,6 +951,10 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if _, err := a.pasuBotCheckResourceBudgets(r.Context(), pol, connID); err != nil {
+		writeErr(w, err)
+		return
+	}
 	updated, err := rows.mutateRun(r.Context(), p.UserID, runID, func(cur *pasuBotRunRecord) error {
 		if cur.State == "complete" {
 			return errPasuBotSkip
@@ -977,7 +1002,7 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 			updated = &fresh
 		}
 	}
-	pasuResult(w, pasuBotRunViewOf(*updated), nil)
+	pasuResult(w, pasuBotRunViewFor(p, *updated), nil)
 }
 
 func pasuBotHasCompletedStage(cps []pasuBotCheckpointRecord, stageName string) bool {
@@ -1000,10 +1025,14 @@ func pasuBotIntersect(a, b []string) []string {
 }
 
 // acquirePasuBotSlot reserves one active slot in the shared bot runtime up to
-// pol.MaxConcurrentJobs and bounds ctx by maxSeconds so synchronous callers
-// (such as shared-project assistant runs and resumes) obey the same concurrency
-// and run-time ceilings as queued bot workers.
-func (a *App) acquirePasuBotSlot(ctx context.Context, pol pasuBotPolicy, maxSeconds int) (context.Context, func(), error) {
+// the effective concurrency/CPU/memory/VRAM ceilings and bounds ctx by
+// maxSeconds so synchronous callers (shared-project assistant runs/resumes and
+// specialist stages) obey the same resource ceilings as queued bot workers.
+func (a *App) acquirePasuBotSlot(ctx context.Context, pol pasuBotPolicy, connID string, maxSeconds int) (context.Context, func(), error) {
+	maxJobs, err := a.pasuBotCheckResourceBudgets(ctx, pol, connID)
+	if err != nil {
+		return nil, nil, err
+	}
 	if maxSeconds <= none {
 		maxSeconds = pol.MaxRunSeconds
 	}
@@ -1013,10 +1042,6 @@ func (a *App) acquirePasuBotSlot(ctx context.Context, pol pasuBotPolicy, maxSeco
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(maxSeconds)*domain.PasuBotSecond)
 	if a.pasuBots == nil {
 		return runCtx, cancel, nil
-	}
-	maxJobs := pol.MaxConcurrentJobs
-	if maxJobs < domain.PasuBotMinConcurrentJobs {
-		maxJobs = domain.PasuBotDefaultConcurrentJobs
 	}
 	slotID, err := domain.NewID()
 	if err != nil {
@@ -1052,8 +1077,9 @@ func (a *App) acquirePasuBotSlot(ctx context.Context, pol pasuBotPolicy, maxSeco
 	return runCtx, release, nil
 }
 
-// kickPasuBotQueue claims queued runs up to the configured MaxConcurrentJobs
-// budget and executes them on bounded lightweight goroutines.
+// kickPasuBotQueue claims queued runs up to the configured MaxConcurrentJobs,
+// MaxCPUPercent, and MemoryBudgetMB ceilings and executes them on bounded
+// lightweight goroutines.
 func (a *App) kickPasuBotQueue(ctx context.Context) {
 	if a.pasuBots == nil {
 		return
@@ -1062,13 +1088,14 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	pol, err := rows.getPolicy(context.WithoutCancel(ctx))
+	bgCtx := context.WithoutCancel(ctx)
+	pol, err := rows.getPolicy(bgCtx)
 	if err != nil {
 		return
 	}
-	maxJobs := pol.MaxConcurrentJobs
-	if maxJobs < domain.PasuBotMinConcurrentJobs {
-		maxJobs = domain.PasuBotDefaultConcurrentJobs
+	maxJobs, err := a.pasuBotCheckResourceBudgets(bgCtx, pol, "")
+	if err != nil {
+		return
 	}
 	for {
 		a.pasuBots.mu.Lock()
@@ -1202,6 +1229,8 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 		actor, bot, pol, authErr := a.pasuBotRunActor(runCtx, run)
 		if authErr != nil {
 			runErr = authErr
+		} else if _, budgetErr := a.pasuBotCheckResourceBudgets(runCtx, pol, run.ConnectionID); budgetErr != nil {
+			runErr = budgetErr
 		} else {
 			icmContext, icmClass, icmErr := a.pasuBotICMContext(runCtx, actor, bot, pol, run)
 			if icmErr != nil {
@@ -1249,6 +1278,9 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 						liveActor, liveBot, livePol, err := a.pasuBotRunActor(ctx, run)
 						if err != nil {
 							return err
+						}
+						if _, budgetErr := a.pasuBotCheckResourceBudgets(ctx, livePol, run.ConnectionID); budgetErr != nil {
+							return inference.ErrDenied
 						}
 						liveICMContext, liveICMClass, icmErr := a.pasuBotICMContext(ctx, liveActor, liveBot, livePol, run)
 						if icmErr != nil || liveICMContext != icmContext {

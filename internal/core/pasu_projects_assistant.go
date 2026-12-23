@@ -552,6 +552,13 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 		if !foundTask {
 			return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, domain.NotFound("task")
 		}
+		linkedTask, tErr := a.PasuTasks.Get(ctx, p, in.TaskID)
+		if tErr != nil {
+			return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, tErr
+		}
+		if !pasuProjectTaskAllowed(&bundle.project, linkedTask) {
+			return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, domain.Forbidden("task belongs to an unlinked matter")
+		}
 	}
 	botRows, err := a.pasuBotRows()
 	if err != nil {
@@ -609,7 +616,7 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 	if maxSeconds <= none || (pol.MaxRunSeconds > none && maxSeconds > pol.MaxRunSeconds) {
 		maxSeconds = pol.MaxRunSeconds
 	}
-	runCtx, release, err := a.acquirePasuBotSlot(ctx, pol, maxSeconds)
+	runCtx, release, err := a.acquirePasuBotSlot(ctx, pol, connID, maxSeconds)
 	if err != nil {
 		return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, err
 	}

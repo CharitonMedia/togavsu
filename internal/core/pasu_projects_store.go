@@ -369,6 +369,13 @@ func (s *pasuProjectStore) modifyProject(ctx context.Context, actor, id domain.I
 		if err := fn(&rec); err != nil {
 			return err
 		}
+		if rec.ScopeKind == "matter" && !rec.Archived {
+			for _, e := range entries {
+				if e.ID != rec.ID && e.ScopeKind == "matter" && e.MatterID == rec.MatterID && !e.Archived {
+					return domain.Conflict("an active shared workspace already exists for this matter")
+				}
+			}
+		}
 		now := s.now()
 		rec.UpdatedBy = actor
 		rec.UpdatedAt = domain.UnixMicroUTC(now)

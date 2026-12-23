@@ -75,7 +75,7 @@ func (a *App) openPasuAssistant() {
 			if err != nil {
 				return "", err
 			}
-			runCtx, release, err := a.acquirePasuBotSlot(ctx, pol, pol.MaxRunSeconds)
+			runCtx, release, err := a.acquirePasuBotSlot(ctx, pol, in.ConnectionID, pol.MaxRunSeconds)
 			if err != nil {
 				return "", err
 			}

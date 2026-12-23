@@ -243,6 +243,75 @@ func (a *App) pasuBotWarnings(pol pasuBotPolicy, activeDefs int) []string {
 	return warnings
 }
 
+// pasuBotIsLocalConnection reports whether connID names a local inference
+// connection in the current registry.
+func (a *App) pasuBotIsLocalConnection(ctx context.Context, connID string) (bool, error) {
+	if connID == "" {
+		return false, nil
+	}
+	store, err := a.inferenceStoreForContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	reg, err := store.Current(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range reg.Connections {
+		if c.ID == connID {
+			return c.Provider == inference.Local, nil
+		}
+	}
+	return false, nil
+}
+
+// pasuBotEffectiveMaxJobs computes the active concurrency ceiling from
+// MaxConcurrentJobs, MaxCPUPercent, and (for local routes) VRAMBudgetMB.
+func (a *App) pasuBotEffectiveMaxJobs(pol pasuBotPolicy, isLocal bool) int {
+	maxJobs := pol.MaxConcurrentJobs
+	if maxJobs < domain.PasuBotMinConcurrentJobs {
+		maxJobs = domain.PasuBotDefaultConcurrentJobs
+	}
+	if pol.MaxCPUPercent >= domain.PasuBotMinCPUPercent && pol.MaxCPUPercent < domain.PasuBotMaxCPUPercent {
+		cpuSlots := (runtime.NumCPU() * pol.MaxCPUPercent) / domain.PasuBotMaxCPUPercent
+		if cpuSlots < domain.PasuBotMinConcurrentJobs {
+			cpuSlots = domain.PasuBotMinConcurrentJobs
+		}
+		scaled := (maxJobs * pol.MaxCPUPercent) / domain.PasuBotMaxCPUPercent
+		if scaled < domain.PasuBotMinConcurrentJobs {
+			scaled = domain.PasuBotMinConcurrentJobs
+		}
+		if cpuSlots < maxJobs {
+			maxJobs = cpuSlots
+		}
+		if scaled < maxJobs {
+			maxJobs = scaled
+		}
+	}
+	if isLocal && pol.VRAMBudgetMB > none && pol.VRAMBudgetMB < domain.PasuBotDefaultVRAMMB && maxJobs > domain.PasuBotMinConcurrentJobs {
+		maxJobs = domain.PasuBotMinConcurrentJobs
+	}
+	return maxJobs
+}
+
+// pasuBotCheckResourceBudgets enforces the firm's configured memory and VRAM
+// budgets before admitting or dispatching bot/specialist work.
+func (a *App) pasuBotCheckResourceBudgets(ctx context.Context, pol pasuBotPolicy, connID string) (int, error) {
+	heapBytes, _, _ := a.pasuBotMemoryMetrics()
+	heapMB := int(heapBytes / uint64(domain.PasuBotBytesPerMiB))
+	if pol.MemoryBudgetMB > none && heapMB >= pol.MemoryBudgetMB {
+		return none, domain.Conflict("bot runtime memory usage exceeds configured memory_budget_mb")
+	}
+	isLocal, err := a.pasuBotIsLocalConnection(ctx, connID)
+	if err != nil {
+		return none, err
+	}
+	if isLocal && pol.VRAMBudgetMB <= none {
+		return none, domain.Conflict("local model dispatch is blocked while vram_budget_mb is 0")
+	}
+	return a.pasuBotEffectiveMaxJobs(pol, isLocal), nil
+}
+
 func (a *App) pasuBotsList(w http.ResponseWriter, r *http.Request) {
 	p, err := a.principal(r)
 	if err != nil {

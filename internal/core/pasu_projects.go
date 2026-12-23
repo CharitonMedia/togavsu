@@ -133,6 +133,13 @@ func pasuProjectHasRelatedMatter(rec *pasuProjectRecord, matterID domain.ID) boo
 	return false
 }
 
+func pasuProjectTaskAllowed(rec *pasuProjectRecord, task pasutasks.Task) bool {
+	if rec.ScopeKind == "matter" {
+		return task.MatterID != nil && (string(*task.MatterID) == rec.MatterID || pasuProjectHasRelatedMatter(rec, *task.MatterID))
+	}
+	return task.MatterID == nil || pasuProjectHasRelatedMatter(rec, *task.MatterID)
+}
+
 func (a *App) pasuProjectAuthorizeFile(ctx context.Context, p domain.Principal, rec *pasuProjectRecord, fileID, versionID domain.ID) (pasuProjectSourceRef, error) {
 	if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "files:read") {
 		return pasuProjectSourceRef{}, domain.Forbidden("missing scope files:read")
@@ -398,7 +405,7 @@ func (a *App) pasuProjectHydrate(ctx context.Context, p domain.Principal, rec pa
 	tasks := make([]pasuProjectTaskView, 0, len(rec.Tasks))
 	for _, tl := range rec.Tasks {
 		task, err := a.PasuTasks.Get(ctx, p, tl.TaskID)
-		if err != nil {
+		if err != nil || !pasuProjectTaskAllowed(&rec, task) {
 			continue
 		}
 		tasks = append(tasks, pasuProjectTaskView{
@@ -1062,6 +1069,19 @@ func (a *App) pasuProjectUnlinkRelatedMatter(w http.ResponseWriter, r *http.Requ
 				return domain.NotFound("related_matter")
 			}
 			rec.RelatedMatters = slices.Delete(rec.RelatedMatters, idx, idx+oneTask)
+			// Detach task references belonging to the unlinked related matter
+			// while leaving the canonical Pasu tasks untouched.
+			if len(rec.Tasks) > none {
+				kept := rec.Tasks[:none]
+				for _, tl := range rec.Tasks {
+					task, tErr := a.PasuTasks.Get(ctx, p, tl.TaskID)
+					if tErr == nil && task.MatterID != nil && *task.MatterID == matterID && string(matterID) != rec.MatterID {
+						continue
+					}
+					kept = append(kept, tl)
+				}
+				rec.Tasks = kept
+			}
 			return nil
 		})
 		if err != nil {
@@ -1532,11 +1552,7 @@ func (a *App) pasuProjectLinkTask(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 				// Verify task scope matches this project's matter or linked related matters.
-				if rec.ScopeKind == "matter" {
-					if existing.MatterID == nil || (string(*existing.MatterID) != rec.MatterID && !pasuProjectHasRelatedMatter(rec, *existing.MatterID)) {
-						return domain.Forbidden("task belongs to an unlinked matter")
-					}
-				} else if existing.MatterID != nil && !pasuProjectHasRelatedMatter(rec, *existing.MatterID) {
+				if !pasuProjectTaskAllowed(rec, existing) {
 					return domain.Forbidden("task belongs to an unlinked matter")
 				}
 				linkedTask = existing
@@ -1661,6 +1677,15 @@ func (a *App) pasuProjectHandoffTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if !linked {
 		writeErr(w, domain.NotFound("task"))
+		return
+	}
+	task, err := a.PasuTasks.Get(r.Context(), p, taskID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !pasuProjectTaskAllowed(&rec, task) {
+		writeErr(w, domain.Forbidden("task belongs to an unlinked matter"))
 		return
 	}
 	item, created, err := a.PasuTasks.Send(r.Context(), p, pasutasks.Handoff{

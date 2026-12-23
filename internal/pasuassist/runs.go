@@ -881,6 +881,7 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		outcome, stageFinal = "review", "review"
 	}
 	var artifactErr error
+	var denyDetail string
 	txCtx, finishFiles := files.AfterCommit(ctx)
 	err = audit.WithTx(txCtx, s.Pool, func(ctx context.Context) error {
 		curRun, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE plan_id=$1 FOR UPDATE`, planID))
@@ -901,6 +902,7 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 			return domain.Conflict("this stage attempt is no longer active")
 		}
 		if err := s.requireBots(ctx); err != nil {
+			denyDetail = "bots_disabled"
 			return err
 		}
 		commitActor := p
@@ -908,6 +910,7 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 			var revErr error
 			commitActor, revErr = s.RevalidateCommit(ctx, p, plan.MatterID, st.TaskID != nil)
 			if revErr != nil {
+				denyDetail = "authorization_revoked"
 				return revErr
 			}
 		}
@@ -948,6 +951,10 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 	if err != nil {
 		if artifactErr != nil {
 			if ferr := fail(checks, "artifact_failed"); ferr != nil {
+				return StageRun{}, ferr
+			}
+		} else if denyDetail != "" {
+			if ferr := fail(checks, denyDetail); ferr != nil {
 				return StageRun{}, ferr
 			}
 		}
