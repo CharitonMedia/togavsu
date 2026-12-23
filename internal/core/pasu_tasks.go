@@ -3,9 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -30,14 +28,6 @@ type pasuWriteReceipt struct {
 	ID domain.ID `json:"id"`
 }
 
-// pasuReadAllReceipt summarizes a large keyed mark-all acknowledgement in
-// constant size so replay stays bounded above APIMaxPageSize without rejecting
-// bulk acknowledgement.
-type pasuReadAllReceipt struct {
-	Count  int    `json:"count"`
-	Digest string `json:"digest,omitempty"`
-}
-
 const pasuReadAllOperation = "markAllNotificationsRead"
 
 func (a *App) pasuNotificationReadAllIdem(ctx context.Context, p domain.Principal, key string, run func(context.Context) ([]domain.ID, error)) error {
@@ -46,22 +36,11 @@ func (a *App) pasuNotificationReadAllIdem(ctx context.Context, p domain.Principa
 		if err != nil {
 			return idemResult{}, err
 		}
-		if len(ids) <= domain.APIMaxPageSize {
-			rows := make([]pasuWriteReceipt, none, len(ids))
-			for _, id := range ids {
-				rows = append(rows, pasuWriteReceipt{ID: id})
-			}
-			return idemResult{Status: http.StatusNoContent, Body: rows}, nil
-		}
-		h := sha256.New()
+		rows := make([]pasuWriteReceipt, 0, len(ids))
 		for _, id := range ids {
-			_, _ = h.Write([]byte(id))
-			_, _ = h.Write([]byte{'\n'})
+			rows = append(rows, pasuWriteReceipt{ID: id})
 		}
-		return idemResult{Status: http.StatusNoContent, Body: pasuReadAllReceipt{
-			Count:  len(ids),
-			Digest: hex.EncodeToString(h.Sum(nil)),
-		}}, nil
+		return idemResult{Status: http.StatusNoContent, Body: rows}, nil
 	})
 	return err
 }
