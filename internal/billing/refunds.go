@@ -265,7 +265,7 @@ func (s *Service) SetPaymentRefundStatus(ctx context.Context, p domain.Principal
 		if reference != "" {
 			row.ReferenceNumber = reference
 		}
-		if status == RefundCompleted && pay.Status != PayReversed {
+		if status == RefundCompleted {
 			if pay.Destination == DestTrust {
 				if err := s.allow(t.ctx, dp, domain.ResTrust, domain.ActionTrustWithdraw, pay.MatterID); err != nil {
 					return err
@@ -350,9 +350,6 @@ func (s *Service) refundedPending(ctx context.Context, paymentID domain.ID) (dom
 }
 
 func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
-	if pay.Status == PayReversed {
-		return nil
-	}
 	if pay.Destination == DestTrust {
 		// A trust refund paid by check needs the refund check's number; the refund's
 		// reference number is that number (PRD batch 3 section 7.3).
@@ -372,15 +369,21 @@ func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
 			return err
 		}
 		row.TrustEntryID = t.trusted(posted).EntryID
-	} else if !pay.InvoiceID.IsZero() {
-		if err := s.applyToInvoice(t, pay.InvoiceID, -row.AmountCents); err != nil {
-			return err
+	} else if pay.Status != PayReversed {
+		if !pay.InvoiceID.IsZero() {
+			if err := s.applyToInvoice(t, pay.InvoiceID, -row.AmountCents); err != nil {
+				return err
+			}
+		} else {
+			// An operating plan payment paid the plan's invoices; a reversal already gave
+			// back all of it that refunds hadn't.
+			if err := s.unapplyPlanPayment(t, *pay, pay.RefundedCents, row.AmountCents); err != nil {
+				return err
+			}
 		}
-	} else {
-		// An operating plan payment paid the plan's invoices.
-		if err := s.unapplyPlanPayment(t, *pay, pay.RefundedCents, row.AmountCents); err != nil {
-			return err
-		}
+	}
+	if pay.Status == PayReversed {
+		return nil
 	}
 	pay.RefundedCents += row.AmountCents
 	switch {
