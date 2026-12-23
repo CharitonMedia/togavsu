@@ -137,6 +137,26 @@ func TestImportIdentityHistoryOnCore(t *testing.T) {
 			t.Fatalf("%s unknown field: %d %s", tc.path, r.code, r.body)
 		}
 	}
+	// Bulk unknown field rolls back earlier rows atomically in Postgres.
+	if r := staff.do("POST", "/api/v1/contacts:bulk", map[string]any{
+		"items": []any{
+			map[string]any{"kind": "person", "given_name": "RollbackContact", "family_name": "One"},
+			map[string]any{"kind": "person", "given_name": "RollbackContact", "family_name": "Two", "extra_field": true},
+		},
+	}); r.code != http.StatusBadRequest || r.json["field"] != "items[1].extra_field" {
+		t.Fatalf("bulk contact unknown field: %d %s", r.code, r.body)
+	}
+	if r := staff.must(http.StatusOK, "GET", "/api/v1/contacts", nil); strings.Contains(r.body, "RollbackContact") {
+		t.Fatalf("rejected contact batch wrote item 0: %s", r.body)
+	}
+	// Documented OpenAPI fields (including empty custom_fields) remain accepted.
+	staff.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{
+		"kind": "person", "given_name": "Doc", "family_name": "Contact", "custom_fields": []any{},
+	})
+	staff.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{
+		"name": "Doc Matter", "practice_area_id": area, "billing_type": "hourly",
+		"opened_on": "2024-01-10", "custom_fields": []any{},
+	})
 
 	// Role checks remain unchanged.
 	if r := acct.do("POST", "/api/v1/payments", map[string]any{

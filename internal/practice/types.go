@@ -84,8 +84,8 @@ type CloseRecord struct {
 type CloseInput struct {
 	Reason         string
 	Acknowledge    bool
-	ClosedOn       string
-	ClosedOnSet    bool
+	ClosedOn       string `json:",omitempty"`
+	ClosedOnSet    bool   `json:",omitempty"`
 	IdempotencyKey string
 }
 
@@ -202,8 +202,8 @@ type MatterInput struct {
 	OpposingParty         **string
 	SituationBrief        **string
 	IntakeFlags           []string
-	Number                string
-	NumberSet             bool
+	Number                string `json:",omitempty"`
+	NumberSet             bool   `json:",omitempty"`
 	Name                  string
 	PracticeAreaID        domain.ID
 	Status                string
@@ -213,8 +213,8 @@ type MatterInput struct {
 	CountyID              domain.ID
 	ClientPosition        string
 	OpenedOn              string
-	ClosedOn              string
-	ClosedOnSet           bool
+	ClosedOn              string `json:",omitempty"`
+	ClosedOnSet           bool   `json:",omitempty"`
 	StatuteOfLimitations  string
 	BillingType           string
 	FlatFeeCents          domain.Cents

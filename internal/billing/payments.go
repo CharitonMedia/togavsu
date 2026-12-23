@@ -24,7 +24,7 @@ type PaymentInput struct {
 	InvoiceID              domain.ID
 	Source                 string
 	ReceivedOn             string
-	ReceivedOnSet          bool
+	ReceivedOnSet          bool `json:",omitempty"`
 	ReplenishmentRequestID domain.ID
 }
 

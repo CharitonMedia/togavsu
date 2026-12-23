@@ -27,26 +27,32 @@ func (n nullableIntake) patch() **string {
 }
 
 type matterWrite struct {
-	IntakeDOB             nullableIntake `json:"intake_dob"`
-	OpposingParty         nullableIntake `json:"opposing_party"`
-	SituationBrief        nullableIntake `json:"situation_brief"`
-	IntakeFlags           []string       `json:"intake_flags"`
-	Name                  *string        `json:"name"`
-	PracticeAreaID        *domain.ID     `json:"practice_area_id"`
-	Status                *string        `json:"status"`
-	Stage                 *string        `json:"stage"`
-	CaseNumber            *string        `json:"case_number"`
-	Court                 *string        `json:"court"`
-	CountyID              *domain.ID     `json:"county_id"`
-	ClientPosition        *string        `json:"client_position"`
-	OpenedOn              *string        `json:"opened_on"`
-	StatuteOfLimitations  *string        `json:"statute_of_limitations_on"`
-	BillingType           *string        `json:"billing_type"`
-	FlatFeeCents          *int64         `json:"flat_fee_cents"`
-	MatterRateCents       *int64         `json:"matter_rate_cents"`
-	ResponsibleAttorneyID *domain.ID     `json:"responsible_attorney_user_id"`
-	AssignedStaffUserIDs  []domain.ID    `json:"assigned_staff_user_ids"`
-	ReferralSourceID      *domain.ID     `json:"referral_source_id"`
+	IntakeDOB             nullableIntake   `json:"intake_dob"`
+	OpposingParty         nullableIntake   `json:"opposing_party"`
+	SituationBrief        nullableIntake   `json:"situation_brief"`
+	IntakeFlags           []string         `json:"intake_flags"`
+	Name                  *string          `json:"name"`
+	PracticeAreaID        *domain.ID       `json:"practice_area_id"`
+	Status                *string          `json:"status"`
+	Stage                 *string          `json:"stage"`
+	CaseNumber            *string          `json:"case_number"`
+	StateCaseNumber       *string          `json:"state_case_number"`
+	Court                 *string          `json:"court"`
+	CountyID              *domain.ID       `json:"county_id"`
+	ClientPosition        *string          `json:"client_position"`
+	OpenedOn              *string          `json:"opened_on"`
+	StatuteOfLimitations  *string          `json:"statute_of_limitations_on"`
+	BillingType           *string          `json:"billing_type"`
+	FlatFeeCents          *int64           `json:"flat_fee_cents"`
+	MatterRateCents       *int64           `json:"matter_rate_cents"`
+	ResponsibleAttorneyID *domain.ID       `json:"responsible_attorney_user_id"`
+	AssignedStaffUserIDs  []domain.ID      `json:"assigned_staff_user_ids"`
+	ReferralSourceID      *domain.ID       `json:"referral_source_id"`
+	EvergreenMinimumCents *int64           `json:"evergreen_minimum_cents"`
+	ProBono               *bool            `json:"pro_bono"`
+	ZeroFee               *bool            `json:"zero_fee"`
+	AlsoAskedAboutAreaID  *domain.ID       `json:"also_asked_about_practice_area_id"`
+	CustomFields          []map[string]any `json:"custom_fields"`
 }
 
 type matterCreateWrite struct {
@@ -154,22 +160,24 @@ func (w matterWrite) patch() MatterPatch {
 }
 
 type contactWrite struct {
-	Kind             *string  `json:"kind"`
-	Prefix           *string  `json:"prefix"`
-	GivenName        *string  `json:"given_name"`
-	MiddleName       *string  `json:"middle_name"`
-	FamilyName       *string  `json:"family_name"`
-	Suffix           *string  `json:"suffix"`
-	OrganizationName *string  `json:"organization_name"`
-	PreferredName    *string  `json:"preferred_name"`
-	AlsoKnownAs      []string `json:"also_known_as"`
-	DateOfBirth      *string  `json:"date_of_birth"`
-	DateOfDeath      *string  `json:"date_of_death"`
-	Identifier       *string  `json:"identifier"`
-	EntityType       *string  `json:"entity_type"`
-	FormationState   *string  `json:"formation_state"`
-	FormationDate    *string  `json:"formation_date"`
-	Source           *string  `json:"source"`
+	Kind             *string          `json:"kind"`
+	Prefix           *string          `json:"prefix"`
+	GivenName        *string          `json:"given_name"`
+	MiddleName       *string          `json:"middle_name"`
+	FamilyName       *string          `json:"family_name"`
+	Suffix           *string          `json:"suffix"`
+	OrganizationName *string          `json:"organization_name"`
+	PreferredName    *string          `json:"preferred_name"`
+	AlsoKnownAs      []string         `json:"also_known_as"`
+	DateOfBirth      *string          `json:"date_of_birth"`
+	DateOfDeath      *string          `json:"date_of_death"`
+	Identifier       *string          `json:"identifier"`
+	IdentifierKind   *string          `json:"identifier_kind"`
+	EntityType       *string          `json:"entity_type"`
+	FormationState   *string          `json:"formation_state"`
+	FormationDate    *string          `json:"formation_date"`
+	Source           *string          `json:"source"`
+	CustomFields     []map[string]any `json:"custom_fields"`
 }
 
 func (w contactWrite) input() ContactInput {

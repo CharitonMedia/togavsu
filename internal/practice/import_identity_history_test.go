@@ -263,6 +263,9 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "bogus_contact_field" {
 		t.Fatalf("contact unknown field create: %d %s", code, body)
 	}
+	if len(db.Contacts()) != contactsBefore {
+		t.Fatalf("unknown field contact wrote rows: before=%d after=%d", contactsBefore, len(db.Contacts()))
+	}
 	code, body = postJSON(t, svc, staff, "/api/v1/contacts:bulk", map[string]any{
 		"items": []any{
 			map[string]any{"kind": KindPerson, "given_name": "Good", "family_name": "Row"},
@@ -272,8 +275,13 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "items[1].extra_field" {
 		t.Fatalf("contact unknown field bulk: %d %s", code, body)
 	}
-	if len(db.Contacts()) != contactsBefore {
-		t.Fatalf("unknown field contact wrote rows: before=%d after=%d", contactsBefore, len(db.Contacts()))
+	// Documented OpenAPI fields (including custom_fields and identifier_kind) remain accepted.
+	code, body = postJSON(t, svc, staff, "/api/v1/contacts", map[string]any{
+		"kind": KindPerson, "given_name": "Doc", "family_name": "Fields",
+		"identifier_kind": "ssn", "custom_fields": []any{},
+	}, "")
+	if code != http.StatusCreated {
+		t.Fatalf("contact documented fields create: %d %s", code, body)
 	}
 	contact, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Pat", FamilyName: "Sample"})
 	if err != nil {
@@ -300,6 +308,9 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "bogus_matter_field" {
 		t.Fatalf("matter unknown field create: %d %s", code, body)
 	}
+	if len(db.Matters()) != mattersBefore {
+		t.Fatalf("unknown field matter wrote rows: before=%d after=%d", mattersBefore, len(db.Matters()))
+	}
 	code, body = postJSON(t, svc, staff, "/api/v1/matters:bulk", map[string]any{
 		"items": []any{
 			map[string]any{"name": "Valid First", "practice_area_id": area, "billing_type": BillingHourly},
@@ -309,8 +320,14 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "items[1].responsible_attorney_id" {
 		t.Fatalf("matter unknown field bulk: %d %s", code, body)
 	}
-	if len(db.Matters()) != mattersBefore {
-		t.Fatalf("unknown field matter wrote rows: before=%d after=%d", mattersBefore, len(db.Matters()))
+	// Documented OpenAPI fields (including custom_fields, state_case_number, evergreen_minimum_cents, pro_bono, zero_fee, also_asked_about_practice_area_id) remain accepted.
+	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
+		"name": "Documented Fields Estate", "practice_area_id": area, "billing_type": BillingHourly,
+		"opened_on": "2024-01-10", "state_case_number": "24-SC-001", "evergreen_minimum_cents": 50000,
+		"pro_bono": false, "zero_fee": false, "also_asked_about_practice_area_id": nil, "custom_fields": []any{},
+	}, "")
+	if code != http.StatusCreated {
+		t.Fatalf("matter documented fields create: %d %s", code, body)
 	}
 	code, body = patchJSON(t, svc, staff, "/api/v1/matters/"+string(matter.ID), map[string]any{"bogus_patch": "x"})
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "bogus_patch" {
@@ -329,6 +346,9 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "bogus_note_field" {
 		t.Fatalf("note unknown field create: %d %s", code, body)
 	}
+	if len(db.Notes()) != notesBefore {
+		t.Fatalf("unknown field note wrote rows: before=%d after=%d", notesBefore, len(db.Notes()))
+	}
 	code, body = postJSON(t, svc, staff, "/api/v1/notes:bulk", map[string]any{
 		"items": []any{
 			map[string]any{"matter_id": matter.ID, "title": "Good Note", "body": "ok"},
@@ -338,9 +358,6 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "items[1].legacy_source" {
 		t.Fatalf("note unknown field bulk: %d %s", code, body)
 	}
-	if len(db.Notes()) != notesBefore {
-		t.Fatalf("unknown field note wrote rows: before=%d after=%d", notesBefore, len(db.Notes()))
-	}
 	note, err := svc.CreateNote(ctx, staff, NoteInput{MatterID: matter.ID, Title: "Keep", Body: "body"})
 	if err != nil {
 		t.Fatal(err)
@@ -348,5 +365,66 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	code, body = patchJSON(t, svc, staff, "/api/v1/notes/"+string(note.ID), map[string]any{"title": "Updated", "unknown_note_patch": 1})
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "unknown_note_patch" {
 		t.Fatalf("note unknown field patch: %d %s", code, body)
+	}
+}
+
+// TestImportIdempotencyFingerprintsBackwardsCompatible ensures ordinary matter create and
+// close requests that omit the new import fields hash to the same fingerprint as before
+// while requests supplying explicit import fields hash distinctly.
+func TestImportIdempotencyFingerprintsBackwardsCompatible(t *testing.T) {
+	type baseCloseInput struct {
+		Reason         string
+		Acknowledge    bool
+		IdempotencyKey string
+	}
+	ordinaryClose := CloseInput{Reason: "Done", Acknowledge: true, IdempotencyKey: "k-close"}
+	legacyClose := baseCloseInput{Reason: "Done", Acknowledge: true, IdempotencyKey: "k-close"}
+	if fingerprint(ordinaryClose) != fingerprint(legacyClose) {
+		t.Fatalf("ordinary CloseInput fingerprint drifted from base")
+	}
+	explicitClose := ordinaryClose
+	explicitClose.ClosedOn, explicitClose.ClosedOnSet = "2022-07-04", true
+	if fingerprint(explicitClose) == fingerprint(ordinaryClose) {
+		t.Fatalf("explicit CloseInput closed_on must not match omitted fingerprint")
+	}
+
+	type baseMatterInput struct {
+		IntakeDOB             **string
+		OpposingParty         **string
+		SituationBrief        **string
+		IntakeFlags           []string
+		Name                  string
+		PracticeAreaID        domain.ID
+		Status                string
+		Stage                 string
+		CaseNumber            string
+		Court                 string
+		CountyID              domain.ID
+		ClientPosition        string
+		OpenedOn              string
+		StatuteOfLimitations  string
+		BillingType           string
+		FlatFeeCents          domain.Cents
+		MatterRateCents       domain.Cents
+		ResponsibleAttorneyID domain.ID
+		AssignedStaffID       domain.ID
+		ReferralSourceID      domain.ID
+		Custom                []CustomInput
+		IdempotencyKey        string
+	}
+	ordinaryMatter := MatterInput{Name: "Estate", PracticeAreaID: tid(10), BillingType: BillingHourly, OpenedOn: "2026-06-01", IdempotencyKey: "k-matter"}
+	legacyMatter := baseMatterInput{Name: "Estate", PracticeAreaID: tid(10), BillingType: BillingHourly, OpenedOn: "2026-06-01", IdempotencyKey: "k-matter"}
+	if fingerprint(ordinaryMatter) != fingerprint(legacyMatter) {
+		t.Fatalf("ordinary MatterInput fingerprint drifted from base")
+	}
+	numberedMatter := ordinaryMatter
+	numberedMatter.Number, numberedMatter.NumberSet = "2021-0001", true
+	if fingerprint(numberedMatter) == fingerprint(ordinaryMatter) {
+		t.Fatalf("explicit MatterInput number must not match omitted fingerprint")
+	}
+	closedMatter := ordinaryMatter
+	closedMatter.ClosedOn, closedMatter.ClosedOnSet = "2026-06-02", true
+	if fingerprint(closedMatter) == fingerprint(ordinaryMatter) {
+		t.Fatalf("explicit MatterInput closed_on must not match omitted fingerprint")
 	}
 }
