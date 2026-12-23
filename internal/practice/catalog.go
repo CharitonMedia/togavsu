@@ -261,10 +261,19 @@ func (s *Service) UpdateConflict(ctx context.Context, p domain.Principal, id dom
 		next.Name = strings.TrimSpace(in.Name)
 	}
 	if in.Relationship != "" {
-		next.Relationship = in.Relationship
+		rel, ok := validConflictRelationship(in.Relationship)
+		if !ok {
+			return domain.ConflictRecord{}, domain.Invalid("relationship", "unknown relationship")
+		}
+		next.Relationship = rel
 	}
 	if in.Scope != "" {
-		next.Scope = in.Scope
+		switch in.Scope {
+		case "client", "matter":
+			next.Scope = in.Scope
+		default:
+			return domain.ConflictRecord{}, domain.Invalid("scope", "unknown scope")
+		}
 	}
 	if in.Reason != "" {
 		if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionWrite, MatterID: prev.MatterID}); err != nil {
@@ -279,6 +288,12 @@ func (s *Service) UpdateConflict(ctx context.Context, p domain.Principal, id dom
 	var changes []change
 	if prev.Name != next.Name {
 		changes = append(changes, change{MatterID: next.MatterID, Entity: "conflict_record", EntityID: next.ID, Field: "name", Old: prev.Name, New: next.Name, Kind: "update"})
+	}
+	if prev.Relationship != next.Relationship {
+		changes = append(changes, change{MatterID: next.MatterID, Entity: "conflict_record", EntityID: next.ID, Field: "relationship", Old: prev.Relationship, New: next.Relationship, Kind: "update", SkipEvent: len(changes) > 0})
+	}
+	if prev.Scope != next.Scope {
+		changes = append(changes, change{MatterID: next.MatterID, Entity: "conflict_record", EntityID: next.ID, Field: "scope", Old: prev.Scope, New: next.Scope, Kind: "update", SkipEvent: len(changes) > 0})
 	}
 	if prev.Reason != next.Reason {
 		changes = append(changes, change{

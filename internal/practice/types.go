@@ -84,6 +84,8 @@ type CloseRecord struct {
 type CloseInput struct {
 	Reason         string
 	Acknowledge    bool
+	ClosedOn       string
+	ClosedOnSet    bool
 	IdempotencyKey string
 }
 
@@ -200,6 +202,8 @@ type MatterInput struct {
 	OpposingParty         **string
 	SituationBrief        **string
 	IntakeFlags           []string
+	Number                string
+	NumberSet             bool
 	Name                  string
 	PracticeAreaID        domain.ID
 	Status                string
@@ -209,6 +213,9 @@ type MatterInput struct {
 	CountyID              domain.ID
 	ClientPosition        string
 	OpenedOn              string
+	ClosedOn              string
+	ClosedOnSet           bool
+	CloseReason           string
 	StatuteOfLimitations  string
 	BillingType           string
 	FlatFeeCents          domain.Cents

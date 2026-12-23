@@ -109772,6 +109772,11 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "number": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional unique nonblank matter number for import. Omit to let the server assign the next number from firm.matter_number_format."
+          },
           "name": {
             "type": "string",
             "minLength": 1
@@ -109860,6 +109865,15 @@
             "type": "string",
             "format": "date",
             "description": "Calendar date, YYYY-MM-DD."
+          },
+          "closed_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional close date, YYYY-MM-DD. Allowed and required only when creating a matter with status closed, on or after opened_on."
+          },
+          "close_reason": {
+            "type": "string",
+            "description": "Optional close reason when creating a matter with status closed."
           },
           "statute_of_limitations_on": {
             "anyOf": [
@@ -109982,7 +109996,7 @@
           "billing_type",
           "opened_on"
         ],
-        "description": "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present."
+        "description": "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is optional for import and assigned when omitted; blank or duplicate values are rejected. Creating a closed matter requires a valid closed_on on or after opened_on; ordinary open creates omit closed_on and close/reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present."
       },
       "MatterGlance": {
         "type": "object",
@@ -110038,9 +110052,18 @@
         "properties": {
           "reason": {
             "type": "string"
+          },
+          "acknowledge": {
+            "type": "boolean",
+            "description": "Optional acknowledgement that close warnings were reviewed."
+          },
+          "closed_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Optional close date, YYYY-MM-DD, on or after opened_on. Defaults to today when omitted."
           }
         },
-        "description": "Close reason. The close is stored even when warnings are present."
+        "description": "Close reason and optional close date. The close is stored even when warnings are present."
       },
       "CloseResult": {
         "type": "object",
@@ -112356,6 +112379,11 @@
             "type": "string",
             "description": "manual, api, lawpay, or a module id."
           },
+          "received_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Calendar date the payment was received, YYYY-MM-DD."
+          },
           "refunded_cents": {
             "type": "integer",
             "minimum": 0,
@@ -112436,6 +112464,7 @@
           "method",
           "status",
           "source",
+          "received_on",
           "trust_account_id",
           "refunded_cents",
           "refund_state"
@@ -112443,7 +112472,7 @@
         "description": "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true."
       },
       "PaymentWrite": {
-        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
+        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone when omitted.",
         "oneOf": [
           {
             "type": "object",
@@ -112510,6 +112539,11 @@
               },
               "source": {
                 "type": "string"
+              },
+              "received_on": {
+                "type": "string",
+                "format": "date",
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."
               },
               "replenishment_request_id": {
                 "anyOf": [
@@ -112602,6 +112636,11 @@
               },
               "source": {
                 "type": "string"
+              },
+              "received_on": {
+                "type": "string",
+                "format": "date",
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."
               },
               "replenishment_request_id": {
                 "anyOf": [
@@ -126865,6 +126904,7 @@
             "enum": [
               "prior_client",
               "opposing_party",
+              "related_party",
               "other"
             ]
           },
@@ -126972,6 +127012,7 @@
             "enum": [
               "prior_client",
               "opposing_party",
+              "related_party",
               "other"
             ]
           },
@@ -129747,7 +129788,7 @@
         "description": "One invoice in a bulk import. Every amount is integer cents. The batch is rejected unless subtotal, adjustment, interest, total, payments, write-off, and balance add up. Opening imports may set source, external_ref, document_of_record_file_id, and due_on. Patch: every field is optional."
       },
       "PaymentWritePatch": {
-        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Patch: every field is optional.",
+        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone when omitted. Patch: every field is optional.",
         "oneOf": [
           {
             "type": "object",
@@ -129814,6 +129855,11 @@
               },
               "source": {
                 "type": "string"
+              },
+              "received_on": {
+                "type": "string",
+                "format": "date",
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."
               },
               "replenishment_request_id": {
                 "anyOf": [
@@ -129906,6 +129952,11 @@
               },
               "source": {
                 "type": "string"
+              },
+              "received_on": {
+                "type": "string",
+                "format": "date",
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."
               },
               "replenishment_request_id": {
                 "anyOf": [
@@ -131603,6 +131654,7 @@
             "enum": [
               "prior_client",
               "opposing_party",
+              "related_party",
               "other"
             ]
           },

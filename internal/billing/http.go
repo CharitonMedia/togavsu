@@ -1201,19 +1201,20 @@ func (h *Handler) replenish(w http.ResponseWriter, r *http.Request, p domain.Pri
 // Payments.
 
 type paymentBody struct {
-	FeeType                string        `json:"fee_type"`
-	IsProBono              bool          `json:"is_pro_bono"`
-	ContactID              domain.ID     `json:"contact_id"`
-	MatterID               domain.ID     `json:"matter_id"`
-	AmountCents            *domain.Cents `json:"amount_cents"`
-	Destination            string        `json:"destination"`
-	TrustAccountID         *domain.ID    `json:"trust_account_id"`
-	Method                 string        `json:"method"`
-	ReferenceNumber        string        `json:"reference_number"`
-	Status                 string        `json:"status"`
-	InvoiceID              *domain.ID    `json:"invoice_id"`
-	Source                 string        `json:"source"`
-	ReplenishmentRequestID *domain.ID    `json:"replenishment_request_id"`
+	FeeType                string           `json:"fee_type"`
+	IsProBono              bool             `json:"is_pro_bono"`
+	ContactID              domain.ID        `json:"contact_id"`
+	MatterID               domain.ID        `json:"matter_id"`
+	AmountCents            *domain.Cents    `json:"amount_cents"`
+	Destination            string           `json:"destination"`
+	TrustAccountID         *domain.ID       `json:"trust_account_id"`
+	Method                 string           `json:"method"`
+	ReferenceNumber        string           `json:"reference_number"`
+	Status                 string           `json:"status"`
+	InvoiceID              *domain.ID       `json:"invoice_id"`
+	Source                 string           `json:"source"`
+	ReceivedOn             nullable[string] `json:"received_on"`
+	ReplenishmentRequestID *domain.ID       `json:"replenishment_request_id"`
 }
 
 func (b paymentBody) input() (PaymentInput, error) {
@@ -1227,6 +1228,12 @@ func (b paymentBody) input() (PaymentInput, error) {
 	}
 	if b.InvoiceID != nil {
 		in.InvoiceID = *b.InvoiceID
+	}
+	if b.ReceivedOn.set {
+		in.ReceivedOnSet = true
+		if b.ReceivedOn.v != nil {
+			in.ReceivedOn = *b.ReceivedOn.v
+		}
 	}
 	if b.ReplenishmentRequestID != nil {
 		in.ReplenishmentRequestID = *b.ReplenishmentRequestID
@@ -1275,10 +1282,10 @@ func (h *Handler) bulkPayments(w http.ResponseWriter, r *http.Request, p domain.
 	}
 	h.write(w, r, p, &body, func() (int, any, error) {
 		items := make([]PaymentInput, 0, len(body.Items))
-		for _, b := range body.Items {
+		for i, b := range body.Items {
 			in, err := b.input()
 			if err != nil {
-				return 0, nil, err
+				return 0, nil, paymentItemErr(true, i, err)
 			}
 			items = append(items, in)
 		}

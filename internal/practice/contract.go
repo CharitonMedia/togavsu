@@ -252,7 +252,7 @@ func (h *Handler) partyJSON(w http.ResponseWriter, r *http.Request, p domain.Pri
 
 func (h *Handler) updateNoteJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body noteWrite
-	if !decodeJSON(w, r.Body, &body) {
+	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.PatchNote(r.Context(), p, domain.ID(r.PathValue("note_id")), body.patch())
@@ -276,7 +276,7 @@ func (h *Handler) conflictJSON(w http.ResponseWriter, r *http.Request, p domain.
 
 func (h *Handler) updateConflictJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body conflictWrite
-	if !decodeJSON(w, r.Body, &body) {
+	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.UpdateConflict(r.Context(), p, domain.ID(r.PathValue("conflict_record_id")), body.input())

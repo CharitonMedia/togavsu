@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -23,6 +24,7 @@ type PaymentInput struct {
 	InvoiceID              domain.ID
 	Source                 string
 	ReceivedOn             string
+	ReceivedOnSet          bool
 	ReplenishmentRequestID domain.ID
 }
 
@@ -197,7 +199,7 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	default:
 		return Payment{}, domain.Invalid("destination", "must be operating or trust")
 	}
-	if in.ReceivedOn == "" {
+	if in.ReceivedOn == "" && !in.ReceivedOnSet {
 		in.ReceivedOn = s.today(ctx)
 	} else if _, err := parseDate("received_on", in.ReceivedOn); err != nil {
 		return Payment{}, err
@@ -220,7 +222,7 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 // processor payment). A completed operating payment on an invoice reduces its balance; a
 // completed trust payment posts one deposit through the trust service.
 func (s *Service) CreatePayment(ctx context.Context, p domain.Principal, in PaymentInput) (Payment, error) {
-	rows, err := s.BulkPayments(ctx, p, []PaymentInput{in})
+	rows, err := s.createPayments(ctx, p, []PaymentInput{in}, false)
 	if err != nil {
 		return Payment{}, err
 	}
@@ -229,6 +231,10 @@ func (s *Service) CreatePayment(ctx context.Context, p domain.Principal, in Paym
 
 // BulkPayments validates every payment, then writes them in one transaction.
 func (s *Service) BulkPayments(ctx context.Context, p domain.Principal, items []PaymentInput) ([]Payment, error) {
+	return s.createPayments(ctx, p, items, true)
+}
+
+func (s *Service) createPayments(ctx context.Context, p domain.Principal, items []PaymentInput, batch bool) ([]Payment, error) {
 	if len(items) == 0 {
 		return nil, domain.Invalid("items", "at least one item is required")
 	}
@@ -236,17 +242,17 @@ func (s *Service) BulkPayments(ctx context.Context, p domain.Principal, items []
 		return nil, domain.Invalid("items", "batch is larger than api.bulk_batch_max")
 	}
 	rows := make([]Payment, 0, len(items))
-	for _, in := range items {
+	for i, in := range items {
 		row, err := s.buildPayment(ctx, p, in)
 		if err != nil {
-			return nil, err
+			return nil, paymentItemErr(batch, i, err)
 		}
 		rows = append(rows, row)
 	}
 	err := s.write(ctx, p, func(t *txn) error {
 		for i := range rows {
 			if err := s.insertPayment(t, &rows[i]); err != nil {
-				return err
+				return paymentItemErr(batch, i, err)
 			}
 		}
 		return nil
@@ -255,6 +261,22 @@ func (s *Service) BulkPayments(ctx context.Context, p domain.Principal, items []
 		return nil, err
 	}
 	return rows, nil
+}
+
+func paymentItemErr(batch bool, i int, err error) error {
+	var api *domain.APIError
+	if !batch || !errors.As(err, &api) {
+		return err
+	}
+	out := *api
+	prefix := "items[" + strconv.Itoa(i) + "]"
+	out.Message = prefix + ": " + out.Message
+	if out.Field != "" {
+		out.Field = prefix + "." + out.Field
+	} else {
+		out.Field = prefix
+	}
+	return &out
 }
 
 func (s *Service) insertPayment(t *txn, row *Payment) error {

@@ -956,16 +956,23 @@ func (h *Handler) closeJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Reason      string `json:"reason"`
-		Acknowledge bool   `json:"acknowledge"`
+		Reason      string         `json:"reason"`
+		Acknowledge bool           `json:"acknowledge"`
+		ClosedOn    nullableIntake `json:"closed_on"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, domain.Invalid("body", "body is invalid"))
+	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
-	matter, record, err := h.Svc.CloseMatter(r.Context(), p, domain.ID(r.PathValue("matter_id")), CloseInput{
+	in := CloseInput{
 		Reason: body.Reason, Acknowledge: body.Acknowledge, IdempotencyKey: r.Header.Get("Idempotency-Key"),
-	})
+	}
+	if body.ClosedOn.present {
+		in.ClosedOnSet = true
+		if body.ClosedOn.value != nil {
+			in.ClosedOn = *body.ClosedOn.value
+		}
+	}
+	matter, record, err := h.Svc.CloseMatter(r.Context(), p, domain.ID(r.PathValue("matter_id")), in)
 	if err != nil {
 		writeErr(w, err)
 		return

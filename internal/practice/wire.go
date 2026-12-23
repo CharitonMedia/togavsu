@@ -49,6 +49,33 @@ type matterWrite struct {
 	ReferralSourceID      *domain.ID     `json:"referral_source_id"`
 }
 
+type matterCreateWrite struct {
+	matterWrite
+	Number      nullableIntake `json:"number"`
+	ClosedOn    nullableIntake `json:"closed_on"`
+	CloseReason *string        `json:"close_reason"`
+}
+
+func (w matterCreateWrite) input() MatterInput {
+	in := w.matterWrite.input()
+	if w.Number.present {
+		in.NumberSet = true
+		if w.Number.value != nil {
+			in.Number = *w.Number.value
+		}
+	}
+	if w.ClosedOn.present {
+		in.ClosedOnSet = true
+		if w.ClosedOn.value != nil {
+			in.ClosedOn = *w.ClosedOn.value
+		}
+	}
+	if w.CloseReason != nil {
+		in.CloseReason = *w.CloseReason
+	}
+	return in
+}
+
 func (w matterWrite) input() MatterInput {
 	in := MatterInput{IntakeDOB: w.IntakeDOB.patch(), OpposingParty: w.OpposingParty.patch(), SituationBrief: w.SituationBrief.patch(), IntakeFlags: w.IntakeFlags}
 	if w.Name != nil {

@@ -79,7 +79,7 @@
     "runtime_fixtures": 46
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "15685a891a9bd2a3ebe4273c57fa2eeeed6b96197931824b9f724c0b0a2bd7e0",
+    "api/openapi/v1/openapi.json": "48ae768f4bc15a1c1ca061aa4fda6cd96e1945328dbc09741820829eb7d3c502",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
     "api/openapi/v1/mcp-tools.json": "9281f2a39a93e940253d6073c76bbc26c870fe8fa8d1cf2f6f4c55e53c3bb070",
     "docs/api/coverage.md": "8a4b502bea3d39fcd426d51d3d2cf68b7b446f831346713bbfba3fbf54a383b1"
@@ -307,6 +307,13 @@
         "api/openapi/v1/openapi.json"
       ],
       "change": "Batch 3 PRD 7.3 (TRC-01): TrustEntryWrite gains optional check_number and effective_on (date, default today in the firm's time zone). A withdrawal or refund paid by check needs check_number; a check_number on an entry not paid by check is refused. TrustEntry and its reversal shape gain optional check_number and effective_on, absent on entries made before the details table. PaymentRefundWrite.reference_number describes its use as the refund check's number."
+    },
+    {
+      "id": "import-identity-history",
+      "files": [
+        "api/openapi/v1/openapi.json"
+      ],
+      "change": "IMPORT-01 and IMPORT-02: Payment and PaymentWrite add received_on; MatterWrite adds optional number, closed_on and close_reason for create/import while MatterWritePatch keeps them excluded; CloseMatter adds optional closed_on and acknowledge; ConflictRecord and ConflictRecordWrite add related_party to relationship."
     }
   ],
   "intentional_corrections": [

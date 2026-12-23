@@ -274,6 +274,8 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
         if name == "MatterWrite":
             patch = copy.deepcopy(schema)
             patch.pop("required", None)
+            for field in ("number", "closed_on", "close_reason"):
+                patch["properties"].pop(field, None)
             patch["properties"]["status"] = _enum(
                 ["prospect", "open", "on_hold"],
                 "PATCH moves a matter among prospect, open, and on_hold. Use closeMatter to close one. A closed matter can't be patched.",
@@ -635,6 +637,7 @@ SCHEMAS = _register(
         ),
         "MatterWrite": _obj(
             {
+                "number": {"type": "string", "minLength": 1, "description": "Optional unique nonblank matter number for import. Omit to let the server assign the next number from firm.matter_number_format."},
                 "name": {"type": "string", "minLength": 1},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
@@ -649,6 +652,8 @@ SCHEMAS = _register(
                 "county_id": _null(_uuid()),
                 "client_position": {"type": "string"},
                 "opened_on": _date(),
+                "closed_on": _date("Optional close date, YYYY-MM-DD. Allowed and required only when creating a matter with status closed, on or after opened_on."),
+                "close_reason": {"type": "string", "description": "Optional close reason when creating a matter with status closed."},
                 "statute_of_limitations_on": _null(_date()),
                 "billing_type": _BILLING,
                 "flat_fee_cents": _null(_cents()),
@@ -663,7 +668,7 @@ SCHEMAS = _register(
                 "custom_fields": _arr(_ref("CustomFieldInput")),
             },
             ["name", "practice_area_id", "billing_type", "opened_on"],
-            "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
+            "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is optional for import and assigned when omitted; blank or duplicate values are rejected. Creating a closed matter requires a valid closed_on on or after opened_on; ordinary open creates omit closed_on and close/reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
         ),
         "MatterGlance": _obj(
             {
@@ -679,7 +684,15 @@ SCHEMAS = _register(
             ["stage", "trust_balance_cents", "time_logged_hours", "time_entry_count", "days_open", "invoice_count", "file_count", "open_doc_tender_exceptions"],
             "The matter's At a Glance card figures.",
         ),
-        "CloseMatter": _obj({"reason": {"type": "string"}}, [], "Close reason. The close is stored even when warnings are present."),
+        "CloseMatter": _obj(
+            {
+                "reason": {"type": "string"},
+                "acknowledge": {"type": "boolean", "description": "Optional acknowledgement that close warnings were reviewed."},
+                "closed_on": _date("Optional close date, YYYY-MM-DD, on or after opened_on. Defaults to today when omitted."),
+            },
+            [],
+            "Close reason and optional close date. The close is stored even when warnings are present.",
+        ),
         "CloseResult": _obj(
             {
                 "matter": _ref("Matter"),
@@ -1210,6 +1223,7 @@ SCHEMAS = _register(
                 "fee_type": {"type":"string"},
                 "is_pro_bono": {"type":"boolean"},
                 "source": {"type": "string", "description": "manual, api, lawpay, or a module id."},
+                "received_on": _date("Calendar date the payment was received, YYYY-MM-DD."),
                 "refunded_cents": _cents("Sum of pending and completed refunds. Read-only."),
                 "refund_state": _enum(["none", "partial", "full"], "Read-only aggregate. Payment status stays completed."),
                 "replenishment_request_id": _null(_uuid("Optional active replenishment this trust payment satisfies.")),
@@ -1226,11 +1240,11 @@ SCHEMAS = _register(
                 },
                 "unapplied_cents": _cents("What an operating plan payment had left after paying the plan's invoices. Staff apply it by hand."),
             },
-            ["contact_id", "matter_id", "amount_cents", "destination", "method", "status", "source", "trust_account_id", "refunded_cents", "refund_state"],
+            ["contact_id", "matter_id", "amount_cents", "destination", "method", "status", "source", "received_on", "trust_account_id", "refunded_cents", "refund_state"],
             "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
         ),
         "PaymentWrite": {
-            "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
+            "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone when omitted.",
             "oneOf": [
                 _obj(
                     {
@@ -1245,6 +1259,7 @@ SCHEMAS = _register(
                         "fee_type": {"type":"string"},
                         "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
+                        "received_on": _date("Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."),
                         "replenishment_request_id": _null(_uuid()),
                     },
                     ["contact_id", "matter_id", "amount_cents", "destination", "method"],
@@ -1263,6 +1278,7 @@ SCHEMAS = _register(
                         "fee_type": {"type":"string"},
                         "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
+                        "received_on": _date("Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."),
                         "replenishment_request_id": _null(_uuid()),
                     },
                     ["contact_id", "matter_id", "amount_cents", "destination", "trust_account_id", "method"],
@@ -4557,7 +4573,7 @@ SCHEMAS = _register(
                 "name": {"type": "string"},
                 "aliases": _arr({"type": "string"}),
                 "date_of_birth": _null(_date()),
-                "relationship": _enum(["prior_client", "opposing_party", "other"]),
+                "relationship": _enum(["prior_client", "opposing_party", "related_party", "other"]),
                 "scope": _enum(["client", "matter"]),
                 "reason": _null({"type": "string", "description": "Attorney-only reason. Shown to attorneys, staff and admins. Null when none was given. Clients, accountants and a module reading as itself get the text [redacted]."}),
                 "matter_id": _null(_uuid()),
@@ -4573,7 +4589,7 @@ SCHEMAS = _register(
                 "name": {"type": "string", "minLength": 1},
                 "aliases": _arr({"type": "string"}),
                 "date_of_birth": _null(_date()),
-                "relationship": _enum(["prior_client", "opposing_party", "other"]),
+                "relationship": _enum(["prior_client", "opposing_party", "related_party", "other"]),
                 "scope": _enum(["client", "matter"]),
                 "reason": {"type": "string"},
                 "matter_id": _null(_uuid()),
