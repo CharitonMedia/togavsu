@@ -314,6 +314,24 @@
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "December 23, 2026: Owner directed 'Let's go on 1-5' and expressly approved 'Approve all five as one batch' for the five-item release acceptance lock. This PR covers the core portions of approved items 1 and 3; no additional acceptance requirements."
+    },
+    "pr:400": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Correct only verified defects from #371/#372 on current main: fix invoice payment reversal and flat-fee trust unsettle after partial or full refunds, prevent pending refund completion from mutating already-reversed payments, and add focused regression coverage including the documented #372 bulk custom-fields ceiling. Leave unverified items, #370, export, migration (integration/data-migration), deployment, and release publication untouched.",
+      "criteria": {
+        "REL-CYCLE-02": "Fix only verified #371 billing refund/reversal accounting defects (ReversePayment, completeRefund on reversed payments, flat-fee trust unsettle) with focused regression tests, and confirm the documented #372 bulk custom-fields ceiling without expanding scope or touching migration/export."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 23, 2026: Owner directed 'Let's go on 1-5' and expressly approved 'Approve all five as one batch' for the five-item release acceptance lock. This PR covers approved item 2 (verified defects only); no additional acceptance requirements."
+    },
+    "pr:401": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Embed exact-image third-party SBOM, notices, GPL/LGPL corresponding-source offer, and Laya zero-weights provenance in togavsu-core, togavsu-supervisor, and togavsu-laya, verify them in hosted CI, and remove deploy/release/LICENSE-DISTRIBUTION-HOLD while preserving check-distribution-hold.sh and Dockerfile distribution-check stages. No release tags, publication, release-index updates, model weight redistribution, migration, or deployment.",
+      "criteria": {
+        "REL-CYCLE-04": "Embed and CI-verify exact-image SBOMs, third-party notices, written corresponding-source offer, and Laya zero-weights provenance across togavsu-core, togavsu-supervisor, and togavsu-laya, then remove deploy/release/LICENSE-DISTRIBUTION-HOLD while keeping fail-closed hold checks intact."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 23, 2026: Owner directed 'Let's go on 1-5' and expressly approved 'Approve all five as one batch' for the five-item release acceptance lock. This PR covers approved item 4 (clear binary distribution hold with SBOM/notices/source-delivery evidence); no additional acceptance requirements."
     }
   },
   "task_contracts": {
