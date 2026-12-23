@@ -159,13 +159,7 @@ func (h *Handler) createContactJSON(w http.ResponseWriter, r *http.Request, p do
 	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
-	custom, err := CustomInputs(body.CustomFields)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
 	in := body.input()
-	in.Custom = custom
 	in.IdempotencyKey = r.Header.Get("Idempotency-Key")
 	row, err := h.Svc.CreateContact(r.Context(), p, in)
 	if err != nil {
@@ -190,21 +184,13 @@ func (h *Handler) updateContactJSON(w http.ResponseWriter, r *http.Request, p do
 	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
-	custom, err := CustomInputs(body.CustomFields)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
 	id := domain.ID(r.PathValue("contact_id"))
 	var row domain.Contact
+	var err error
 	if r.Method == http.MethodPatch {
-		patch := body.patch()
-		patch.Custom = custom
-		row, err = h.Svc.PatchContact(r.Context(), p, id, patch)
+		row, err = h.Svc.PatchContact(r.Context(), p, id, body.patch())
 	} else {
-		in := body.input()
-		in.Custom = custom
-		row, err = h.Svc.UpdateContact(r.Context(), p, id, in)
+		row, err = h.Svc.UpdateContact(r.Context(), p, id, body.input())
 	}
 	if err != nil {
 		writeErr(w, err)
@@ -343,13 +329,7 @@ func (h *Handler) createMatterJSON(w http.ResponseWriter, r *http.Request, p dom
 	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
-	custom, err := CustomInputs(body.CustomFields)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
 	in := body.input()
-	in.Custom = custom
 	in.IdempotencyKey = r.Header.Get("Idempotency-Key")
 	row, err := h.Svc.CreateMatter(r.Context(), p, in)
 	if err != nil {
@@ -365,21 +345,13 @@ func (h *Handler) updateMatterJSON(w http.ResponseWriter, r *http.Request, p dom
 	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
-	custom, err := CustomInputs(body.CustomFields)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
 	id := domain.ID(r.PathValue("matter_id"))
 	var row domain.Matter
+	var err error
 	if r.Method == http.MethodPatch {
-		patch := body.patch()
-		patch.Custom = custom
-		row, err = h.Svc.PatchMatter(r.Context(), p, id, patch)
+		row, err = h.Svc.PatchMatter(r.Context(), p, id, body.patch())
 	} else {
-		in := body.input()
-		in.Custom = custom
-		row, err = h.Svc.UpdateMatter(r.Context(), p, id, in)
+		row, err = h.Svc.UpdateMatter(r.Context(), p, id, body.input())
 	}
 	if err != nil {
 		writeErr(w, err)

@@ -230,10 +230,10 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	code, body = postJSON(t, svc, staff, "/api/v1/conflict-records:bulk", map[string]any{
 		"items": []any{
 			map[string]any{"name": "Bulk Related", "relationship": "related_party", "scope": "matter", "matter_id": matter.ID},
-			map[string]any{"name": "Bulk Prior", "relationship": "prior_client", "scope": "client"},
+			map[string]any{"name": "Bulk Prior", "relationship": "prior client", "scope": "client"},
 		},
 	}, "")
-	if code != http.StatusCreated || !strings.Contains(body, `"related_party"`) || !strings.Contains(body, `"prior_client"`) {
+	if code != http.StatusCreated || !strings.Contains(body, `"related_party"`) || !strings.Contains(body, `"prior client"`) {
 		t.Fatalf("bulk conflict records: %d %s", code, body)
 	}
 	run, err := svc.RunConflictCheck(ctx, staff, matter.ID, "Jordan Related")

@@ -10,21 +10,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-func validConflictRelationship(rel string) (string, bool) {
-	switch rel {
-	case "", "other":
-		return "other", true
-	case "prior client", "prior_client":
-		return rel, true
-	case "opposing party", "opposing_party":
-		return rel, true
-	case "related party", "related_party":
-		return rel, true
-	default:
-		return "", false
-	}
-}
-
 // CreateConflict stores a conflict name. The reason is attorney-only.
 func (s *Service) CreateConflict(ctx context.Context, p domain.Principal, in ConflictInput) (_ domain.ConflictRecord, err error) {
 	ctx, done := s.unit(ctx)
@@ -41,11 +26,14 @@ func (s *Service) CreateConflict(ctx context.Context, p domain.Principal, in Con
 	if name == "" {
 		return domain.ConflictRecord{}, domain.Invalid("name", "name is required")
 	}
-	rel, ok := validConflictRelationship(in.Relationship)
-	if !ok {
+	switch in.Relationship {
+	case "prior client", "opposing party", "related_party", "other", "":
+		if in.Relationship == "" {
+			in.Relationship = "other"
+		}
+	default:
 		return domain.ConflictRecord{}, domain.Invalid("relationship", "unknown relationship")
 	}
-	in.Relationship = rel
 	switch in.Scope {
 	case "client", "matter", "":
 		if in.Scope == "" {
