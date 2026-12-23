@@ -1,0 +1,541 @@
+"""Unit and dry-run/idempotency tests for scripts/import_rehearsal.py (IMPORT-07, IMPORT-08)."""
+
+from __future__ import annotations
+
+import ast
+import copy
+import hashlib
+import http.server
+import json
+import pathlib
+import socketserver
+import tempfile
+import threading
+import unittest
+import urllib.parse
+
+import sys
+
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import import_rehearsal as ir  # noqa: E402
+
+FIXTURE_BUNDLE = SCRIPTS_DIR / "fixtures" / "import_rehearsal" / "bundle.json"
+
+
+class FakeTogavsuState:
+    """In-memory mock of the subset of native Togavsu HTTP endpoints used by import_rehearsal."""
+
+    def __init__(self) -> None:
+        self.seq = 0
+        self.writes: list[tuple[str, str]] = []
+        self.collections: dict[str, list[dict]] = {
+            "practice_areas": [],
+            "activity_types": [],
+            "expense_types": [],
+            "trust_accounts": [],
+            "custom_field_definitions": [],
+            "contacts": [],
+            "matters": [],
+            "matter_parties": [],
+            "conflict_records": [],
+            "time_entries": [],
+            "expenses": [],
+            "invoices": [],
+            "payments": [],
+            "trust_ledger": [],
+            "notes": [],
+            "files": [],
+        }
+        self.uploads: dict[str, dict] = {}
+        self.file_versions: dict[str, list[dict]] = {}
+        self.file_bytes: dict[str, bytes] = {}
+
+    def next_id(self, prefix: str) -> str:
+        self.seq += 1
+        return f"018f1a00-7b3c-7d4e-8a11-{self.seq:012d}"
+
+    def find_by_id(self, col: str, item_id: str) -> dict | None:
+        for row in self.collections[col]:
+            if row["id"] == item_id:
+                return row
+        return None
+
+
+def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, str]:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args) -> None:  # noqa: A002
+            return
+
+        def _send(self, code: int, payload: object) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json(self) -> dict:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length else b"{}"
+            return json.loads(raw.decode("utf-8"))
+
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            qs = urllib.parse.parse_qs(parsed.query)
+
+            list_map = {
+                "/api/v1/practice-areas": "practice_areas",
+                "/api/v1/activity-types": "activity_types",
+                "/api/v1/expense-types": "expense_types",
+                "/api/v1/trust-accounts": "trust_accounts",
+                "/api/v1/custom-field-definitions": "custom_field_definitions",
+                "/api/v1/contacts": "contacts",
+                "/api/v1/matters": "matters",
+                "/api/v1/matter-parties": "matter_parties",
+                "/api/v1/conflict-records": "conflict_records",
+                "/api/v1/time-entries": "time_entries",
+                "/api/v1/expenses": "expenses",
+                "/api/v1/invoices": "invoices",
+                "/api/v1/payments": "payments",
+                "/api/v1/trust-ledger": "trust_ledger",
+                "/api/v1/notes": "notes",
+                "/api/v1/files": "files",
+            }
+            if path in list_map:
+                rows = list(state.collections[list_map[path]])
+                if "matter_id" in qs:
+                    rows = [r for r in rows if r.get("matter_id") == qs["matter_id"][0]]
+                self._send(200, {"data": rows})
+                return
+
+            if path == "/api/v1/trust/balances":
+                ta_id = qs.get("trust_account_id", [""])[0]
+                by_matter: dict[str, int] = {}
+                acct_sum = 0
+                for e in state.collections["trust_ledger"]:
+                    if ta_id and e.get("trust_account_id") != ta_id:
+                        continue
+                    amt = int(e["amount_cents"])
+                    acct_sum += amt
+                    by_matter[e["matter_id"]] = by_matter.get(e["matter_id"], 0) + amt
+                data = [{"scope": "account", "trust_account_id": ta_id, "balance_cents": acct_sum}]
+                for mid, cents in by_matter.items():
+                    data.append({"scope": "matter", "trust_account_id": ta_id, "matter_id": mid, "balance_cents": cents})
+                self._send(200, {"data": data})
+                return
+
+            parts = path.strip("/").split("/")
+            if len(parts) == 4 and parts[:2] == ["api", "v1"]:
+                col_map = {
+                    "contacts": "contacts",
+                    "matters": "matters",
+                    "time-entries": "time_entries",
+                    "expenses": "expenses",
+                    "invoices": "invoices",
+                    "payments": "payments",
+                    "trust-ledger": "trust_ledger",
+                    "notes": "notes",
+                    "files": "files",
+                }
+                if parts[2] in col_map:
+                    row = state.find_by_id(col_map[parts[2]], parts[3])
+                    if row is None:
+                        self._send(404, {"code": "not_found"})
+                    else:
+                        self._send(200, row)
+                    return
+
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "files"] and parts[4] == "versions":
+                self._send(200, {"data": state.file_versions.get(parts[3], [])})
+                return
+
+            if len(parts) == 7 and parts[:3] == ["api", "v1", "files"] and parts[4] == "versions" and parts[6] == "download":
+                raw = state.file_bytes.get(parts[5], b"")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            self._send(404, {"code": "not_found", "path": path})
+
+        def do_PUT(self) -> None:
+            path = urllib.parse.urlparse(self.path).path
+            state.writes.append(("PUT", path))
+            parts = path.strip("/").split("/")
+            if len(parts) == 5 and parts[:2] == ["api", "v1"] and parts[4] == "custom-fields":
+                col = "contacts" if parts[2] == "contacts" else "matters"
+                row = state.find_by_id(col, parts[3])
+                body = self._read_json()
+                row["custom_fields"] = body.get("values", [])
+                self._send(200, row)
+                return
+            if len(parts) == 4 and parts[:3] == ["api", "v1", "file-uploads"]:
+                up = state.uploads[parts[3]]
+                length = int(self.headers.get("Content-Length", "0"))
+                up["bytes"] += self.rfile.read(length)
+                self._send(200, {"id": parts[3]})
+                return
+            self._send(404, {"code": "not_found"})
+
+        def do_POST(self) -> None:
+            path = urllib.parse.urlparse(self.path).path
+            state.writes.append(("POST", path))
+            body = self._read_json()
+
+            simple_create = {
+                "/api/v1/practice-areas": "practice_areas",
+                "/api/v1/activity-types": "activity_types",
+                "/api/v1/expense-types": "expense_types",
+                "/api/v1/trust-accounts": "trust_accounts",
+                "/api/v1/custom-field-definitions": "custom_field_definitions",
+                "/api/v1/contacts": "contacts",
+                "/api/v1/matters": "matters",
+                "/api/v1/matter-parties": "matter_parties",
+                "/api/v1/conflict-records": "conflict_records",
+                "/api/v1/time-entries": "time_entries",
+                "/api/v1/expenses": "expenses",
+            }
+            if path in simple_create:
+                col = simple_create[path]
+                rec = dict(body)
+                rec["id"] = state.next_id(col)
+                if col == "matters":
+                    rec.setdefault("status", "open")
+                state.collections[col].append(rec)
+                self._send(201, rec)
+                return
+
+            if path == "/api/v1/invoices:bulk":
+                out = []
+                for item in body.get("items", []):
+                    rec = dict(item)
+                    rec["id"] = state.next_id("inv")
+                    if rec.get("paid_at") and len(rec["paid_at"]) == 10:
+                        rec["paid_at"] = rec["paid_at"] + "T00:00:00Z"
+                    for ln in rec.get("lines", []):
+                        if ln.get("kind") == "time" and ln.get("source_id"):
+                            te = state.find_by_id("time_entries", ln["source_id"])
+                            if te:
+                                te["invoice_id"] = rec["id"]
+                        if ln.get("kind") == "expense" and ln.get("source_id"):
+                            ex = state.find_by_id("expenses", ln["source_id"])
+                            if ex:
+                                ex["invoice_id"] = rec["id"]
+                    for lp in rec.get("payments", []):
+                        pay = dict(lp)
+                        pay["id"] = state.next_id("pay")
+                        pay["matter_id"] = rec["matter_id"]
+                        pay["invoice_id"] = rec["id"]
+                        pay["destination"] = "operating"
+                        pay["status"] = "completed"
+                        state.collections["payments"].append(pay)
+                    state.collections["invoices"].append(rec)
+                    out.append(rec)
+                self._send(201, {"data": out})
+                return
+
+            if path == "/api/v1/payments":
+                rec = dict(body)
+                rec["id"] = state.next_id("pay")
+                rec["status"] = "completed"
+                if rec.get("destination") == "trust":
+                    te = {
+                        "id": state.next_id("tl"),
+                        "trust_account_id": rec["trust_account_id"],
+                        "client_id": rec["contact_id"],
+                        "matter_id": rec["matter_id"],
+                        "entry_type": "deposit",
+                        "amount_cents": int(rec["amount_cents"]),
+                        "effective_on": rec["received_on"],
+                    }
+                    state.collections["trust_ledger"].append(te)
+                    rec["trust_entry_id"] = te["id"]
+                state.collections["payments"].append(rec)
+                self._send(201, rec)
+                return
+
+            parts = path.strip("/").split("/")
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "invoices"] and parts[4] == "apply-trust":
+                inv = state.find_by_id("invoices", parts[3])
+                amt = int(body["amount_cents"])
+                te = {
+                    "id": state.next_id("tl"),
+                    "trust_account_id": body["trust_account_id"],
+                    "client_id": body["client_id"],
+                    "matter_id": inv["matter_id"],
+                    "entry_type": "transfer_to_operating",
+                    "amount_cents": -amt,
+                    "effective_on": body["effective_on"],
+                    "invoice_id": inv["id"],
+                }
+                state.collections["trust_ledger"].append(te)
+                pay = {
+                    "id": state.next_id("pay"),
+                    "matter_id": inv["matter_id"],
+                    "invoice_id": inv["id"],
+                    "trust_account_id": body["trust_account_id"],
+                    "amount_cents": amt,
+                    "destination": "operating",
+                    "method": "internal_transfer",
+                    "status": "completed",
+                    "received_on": body["effective_on"],
+                    "trust_entry_id": te["id"],
+                }
+                state.collections["payments"].append(pay)
+                inv["amount_paid_cents"] += amt
+                inv["balance_due_cents"] -= amt
+                if inv["balance_due_cents"] == 0:
+                    inv["status"] = "paid"
+                    pat = body.get("paid_at") or body["effective_on"]
+                    inv["paid_at"] = pat + "T00:00:00Z" if len(pat) == 10 else pat
+                self._send(200, pay)
+                return
+
+            if path == "/api/v1/trust-ledger":
+                amt = int(body["amount_cents"])
+                signed = amt if body["entry_type"] == "deposit" else -amt
+                te = dict(body)
+                te["id"] = state.next_id("tl")
+                te["amount_cents"] = signed
+                state.collections["trust_ledger"].append(te)
+                self._send(201, {"entry": te, "flags": []})
+                return
+
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "trust-ledger"] and parts[4] == "reversals":
+                orig = state.find_by_id("trust_ledger", parts[3])
+                rev = {
+                    "id": state.next_id("tl"),
+                    "trust_account_id": orig["trust_account_id"],
+                    "client_id": orig["client_id"],
+                    "matter_id": orig["matter_id"],
+                    "entry_type": "reversal",
+                    "amount_cents": -int(orig["amount_cents"]),
+                    "effective_on": body["effective_on"],
+                    "reverses_entry_id": orig["id"],
+                    "check_number": orig.get("check_number", ""),
+                }
+                if orig.get("invoice_id"):
+                    rev["invoice_id"] = orig["invoice_id"]
+                state.collections["trust_ledger"].append(rev)
+                self._send(201, {"entry": rev, "flags": []})
+                return
+
+            if path == "/api/v1/notes":
+                rec = dict(body)
+                rec["id"] = state.next_id("note")
+                rec["created_by"] = "018f1a00-7b3c-7d4e-8a11-000000000999"
+                missing = []
+                if not rec.get("original_date"):
+                    missing.append("original_date")
+                if not rec.get("original_author_id") and not rec.get("source_author"):
+                    missing.append("original_author")
+                rec["missing_original_fields"] = missing
+                state.collections["notes"].append(rec)
+                self._send(201, rec)
+                return
+
+            if path == "/api/v1/file-uploads":
+                up_id = state.next_id("up")
+                state.uploads[up_id] = {"meta": body, "bytes": b""}
+                self._send(201, {"id": up_id, "chunk_size": 1024 * 1024})
+                return
+
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "file-uploads"] and parts[4] == "complete":
+                self._send(200, {"id": parts[3]})
+                return
+
+            if path == "/api/v1/files":
+                up = state.uploads[body["upload_id"]]
+                fid = state.next_id("file")
+                vid = state.next_id("ver")
+                sha = hashlib.sha256(up["bytes"]).hexdigest()
+                state.file_bytes[vid] = up["bytes"]
+                state.file_versions[fid] = [{"id": vid, "number": 1, "sha256": sha, "size_bytes": len(up["bytes"])}]
+                src_status = body.get("source_status", "available")
+                meta = {
+                    "source_date": body.get("source_date"),
+                    "category_id": body.get("category_id"),
+                    "document_type": body.get("document_type"),
+                    "summary": body.get("summary"),
+                    "source_status": src_status,
+                    "source_unavailable_reason": body.get("source_unavailable_reason"),
+                    "missing_fields": [k for k in ("source_date", "category_id", "document_type", "summary") if not body.get(k)],
+                }
+                rec = {
+                    "id": fid,
+                    "name": up["meta"]["file_name"],
+                    "matter_id": body.get("matter_id"),
+                    "current_version_id": vid,
+                    "import_metadata": meta,
+                }
+                state.collections["files"].append(rec)
+                self._send(201, rec)
+                return
+
+            self._send(404, {"code": "not_found", "path": path})
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+class ImportRehearsalUtilityTest(unittest.TestCase):
+    def test_no_database_driver_imports(self):
+        tree = ast.parse((SCRIPTS_DIR / "import_rehearsal.py").read_text(encoding="utf-8"))
+        forbidden = {"sqlite3", "psycopg", "psycopg2", "pymysql", "sqlalchemy", "pyodbc", "asyncpg"}
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+        self.assertEqual(imported & forbidden, set())
+
+    def test_local_only_url_guard(self):
+        ir.check_local_url("http://127.0.0.1:8080", False)
+        ir.check_local_url("http://localhost:8080", False)
+        with self.assertRaises(ValueError):
+            ir.check_local_url("https://firm.example.com", False)
+        ir.check_local_url("https://staging.example.com", True)
+
+    def test_synthetic_fixture_dry_run_apply_rerun_and_reconcile(self):
+        fake = FakeTogavsuState()
+        srv, base_url = start_fake_server(fake)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            state_path = tmp_dir / "state.json"
+            dry_report = tmp_dir / "dry.json"
+            apply_report = tmp_dir / "apply.json"
+            rerun_report = tmp_dir / "rerun.json"
+            rerun_fresh_state = tmp_dir / "state2.json"
+            rerun2_report = tmp_dir / "rerun2.json"
+
+            # 1. Dry run makes zero writes and reports explicit exceptions.
+            rc = ir.main([
+                "dry-run", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
+                "--token", "synthetic-token", "--state", str(state_path), "--report", str(dry_report),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(fake.writes, [])
+            dry = json.loads(dry_report.read_text(encoding="utf-8"))
+            self.assertTrue(dry["validation"]["ok"])
+            self.assertEqual(dry["api_writes"], 0)
+            self.assertEqual(dry["validation"]["exceptions"]["unresolved_count"], 1)
+            self.assertEqual(dry["validation"]["exceptions"]["unsupported_count"], 2)
+
+            # 2. Apply + readback reconciliation succeeds with exact integer-cent totals & SHA-256.
+            rc = ir.main([
+                "apply", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
+                "--token", "synthetic-token", "--state", str(state_path), "--report", str(apply_report),
+            ])
+            self.assertEqual(rc, 0)
+            applied = json.loads(apply_report.read_text(encoding="utf-8"))
+            recon = applied["reconciliation"]
+            self.assertTrue(recon["ok"], recon["mismatches"])
+            self.assertEqual(recon["trust_balances_by_matter_cents"]["actual"], {"m-open-1": 20000, "m-open-2": 12550})
+            self.assertEqual(recon["trust_balances_by_account_cents"]["actual"], {"ta-iolta": 32550})
+            self.assertEqual(recon["invoice_totals_by_matter_cents"]["actual"]["m-open-1"], {
+                "total_cents": 55000, "amount_paid_cents": 55000, "balance_due_cents": 0,
+            })
+            self.assertEqual(len(recon["file_hashes"]), 2)
+            for h in recon["file_hashes"].values():
+                self.assertEqual(h["expected_sha256"], h["downloaded_sha256"])
+
+            snapshot_counts = {k: len(v) for k, v in fake.collections.items()}
+            writes_after_first = len(fake.writes)
+
+            # 3. Rerun with saved state file makes ZERO writes and ZERO duplicate records.
+            rc = ir.main([
+                "apply", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
+                "--token", "synthetic-token", "--state", str(state_path), "--report", str(rerun_report),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(fake.writes), writes_after_first)
+            self.assertEqual({k: len(v) for k, v in fake.collections.items()}, snapshot_counts)
+            rerun = json.loads(rerun_report.read_text(encoding="utf-8"))
+            for sec, c in rerun["apply"]["counts"].items():
+                self.assertEqual(c["created"], 0, sec)
+
+            # 4. Rerun with empty state + --reuse-existing also creates ZERO duplicates.
+            rc = ir.main([
+                "apply", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
+                "--token", "synthetic-token", "--state", str(rerun_fresh_state),
+                "--reuse-existing", "--report", str(rerun2_report),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(fake.writes), writes_after_first)
+            self.assertEqual({k: len(v) for k, v in fake.collections.items()}, snapshot_counts)
+
+    def test_dry_run_reports_unknown_missing_duplicate_and_ambiguous_with_zero_writes(self):
+        fake = FakeTogavsuState()
+        # Seed two practice areas with the same name to trigger an ambiguous mapping!
+        fake.collections["practice_areas"].append({"id": "pa-1", "name": "Duplicate Area"})
+        fake.collections["practice_areas"].append({"id": "pa-2", "name": "Duplicate Area"})
+        srv, base_url = start_fake_server(fake)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+
+        bad_bundle = copy.deepcopy(json.loads(FIXTURE_BUNDLE.read_text(encoding="utf-8")))
+        bad_bundle["unexpected_top_key"] = "should_be_reported"
+        bad_bundle["contacts"][0]["bogus_contact_field"] = 123
+        bad_bundle["matters"][0]["practice_area_source_id"] = ""
+        bad_bundle["matters"][0]["practice_area_name"] = "Duplicate Area"
+        bad_bundle["matters"].append({
+            "source_id": "m-dup",
+            "number": "SYN-2023-001",  # duplicate matter number
+            "name": "Missing Close Date Closed Matter",
+            "practice_area_source_id": "pa-civil",
+            "billing_type": "hourly",
+            "status": "closed",  # missing closed_on
+            "opened_on": "2023-01-20",
+        })
+        bad_bundle["invoices"][0]["status"] = "overdue"  # unmapped status
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            # Copy fixture files so file checks don't mask other findings.
+            files_dir = tmp_dir / "files"
+            files_dir.mkdir()
+            for src in (FIXTURE_BUNDLE.parent / "files").iterdir():
+                (files_dir / src.name).write_bytes(src.read_bytes())
+            bpath = tmp_dir / "bad.json"
+            rpath = tmp_dir / "report.json"
+            bpath.write_text(json.dumps(bad_bundle), encoding="utf-8")
+
+            rc = ir.main([
+                "dry-run", "--bundle", str(bpath), "--base-url", base_url,
+                "--token", "synthetic-token", "--report", str(rpath),
+            ])
+            self.assertEqual(rc, 2)
+            self.assertEqual(fake.writes, [])
+            rep = json.loads(rpath.read_text(encoding="utf-8"))
+            findings = rep["validation"]["findings"]
+            self.assertFalse(rep["validation"]["ok"])
+            self.assertGreaterEqual(len(findings["unknown_fields"]), 2)
+            self.assertTrue(any(f["field"] == "closed_on" for f in findings["missing_required"]))
+            self.assertTrue(any(f["field"] == "number" and f["value"] == "SYN-2023-001" for f in findings["duplicates"]))
+            self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["field"] == "status" and f["value"] == "overdue" for f in findings["invalid_values"]))
+
+            # Applying the same invalid bundle aborts with zero writes.
+            rc_apply = ir.main([
+                "apply", "--bundle", str(bpath), "--base-url", base_url,
+                "--token", "synthetic-token", "--report", str(rpath),
+            ])
+            self.assertEqual(rc_apply, 2)
+            self.assertEqual(fake.writes, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
