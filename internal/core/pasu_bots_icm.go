@@ -390,9 +390,6 @@ func pasuBotValidateScopes(requested []string, policyAllowed []string, isAdmin b
 			out = append(out, sc)
 		}
 	}
-	if len(out) == 0 {
-		out = []string{"user"}
-	}
 	return out, nil
 }
 
