@@ -691,6 +691,12 @@ func (a *App) pasuBotRunCancel(w http.ResponseWriter, r *http.Request) {
 			cur.PendingApproval.DecidedAt = at
 			cur.PendingApproval.Reason = "run cancelled"
 		}
+		for i := range cur.Stages {
+			if cur.Stages[i].Status != "complete" && cur.Stages[i].Status != "failed" && cur.Stages[i].Status != "cancelled" {
+				cur.Stages[i].Status = "cancelled"
+				cur.Stages[i].CompletedAt = at
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -758,6 +764,12 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 			cur.State = "cancelled"
 			cur.UpdatedAt = at
 			cur.CompletedAt = at
+			for i := range cur.Stages {
+				if cur.Stages[i].Status != "complete" && cur.Stages[i].Status != "failed" && cur.Stages[i].Status != "cancelled" {
+					cur.Stages[i].Status = "cancelled"
+					cur.Stages[i].CompletedAt = at
+				}
+			}
 			return nil
 		})
 		if err != nil {

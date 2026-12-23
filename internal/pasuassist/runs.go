@@ -584,9 +584,10 @@ func (s *Service) completeTask(ctx context.Context, p domain.Principal, runID, s
 // terminal state, or resumes it after a pause. It never reopens a completed
 // run without a new attempt.
 func (s *Service) closeOrResumeRun(ctx context.Context, p domain.Principal, runID domain.ID, current string) error {
-	var hasOpen bool
-	err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pasu_assistant_stage_states
-		WHERE run_id=$1 AND state NOT IN ('completed','review'))`, runID).Scan(&hasOpen)
+	var hasOpen, hasFailed bool
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state NOT IN ('completed','review')),
+		EXISTS(SELECT 1 FROM pasu_assistant_stage_states WHERE run_id=$1 AND state='failed')`, runID).Scan(&hasOpen, &hasFailed)
 	if err != nil {
 		return err
 	}
@@ -600,6 +601,9 @@ func (s *Service) closeOrResumeRun(ctx context.Context, p domain.Principal, runI
 			return err
 		}
 		return s.record(ctx, p, "pasu_assistant_run", runID, "state", current, "completed")
+	}
+	if current == "paused" && hasFailed {
+		return nil
 	}
 	if current == "in_progress" {
 		return nil
@@ -988,6 +992,11 @@ func (s *Service) ReviewStage(ctx context.Context, p domain.Principal, rawStage 
 	}
 	var out StageRun
 	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		if in.Decision == "approve" {
+			if err := s.requireBots(ctx); err != nil {
+				return err
+			}
+		}
 		st, planID, err := s.stageOf(ctx, stageID)
 		if err != nil {
 			return err

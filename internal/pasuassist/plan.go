@@ -545,6 +545,11 @@ func (s *Service) Decide(ctx context.Context, p domain.Principal, raw domain.ID,
 	}
 	var out Plan
 	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+		if in.Decision == "accept" {
+			if err := s.requireBots(ctx); err != nil {
+				return err
+			}
+		}
 		plan, err := s.plan(ctx, id, true)
 		if err != nil {
 			return err

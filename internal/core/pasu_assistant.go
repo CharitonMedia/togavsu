@@ -25,7 +25,13 @@ import (
 // dispatch — and links the assistant's stage verifier into Pasu tasks.
 
 func (a *App) requirePasuBots(ctx context.Context) error {
-	return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, audit.Tx(ctx, a.Pool)), a.Settings, pasu.Bots)
+	if tx := audit.Tx(ctx, a.Pool); tx != nil {
+		if err := db.LockSettingRead(ctx, tx, string(pasu.Bots)); err != nil {
+			return err
+		}
+		return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, tx), a.Settings, pasu.Bots)
+	}
+	return pasu.Require(ctx, a.Settings, pasu.Bots)
 }
 
 func (a *App) openPasuAssistant() {
