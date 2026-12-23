@@ -232,13 +232,17 @@ type PartyInput struct {
 
 // NoteInput is a matter or contact note. At least one parent is required.
 type NoteInput struct {
-	MatterID  domain.ID
-	ContactID domain.ID
-	Title     string
-	Body      string
-	Pinned    bool
-	Tags      []string
-	Status    string
+	MatterID         domain.ID
+	ContactID        domain.ID
+	Title            string
+	Body             string
+	Pinned           bool
+	Tags             []string
+	Status           string
+	Imported         *bool
+	OriginalDate     string
+	OriginalAuthorID domain.ID
+	SourceAuthor     string
 }
 
 // NoteFilter is the firm-wide notes query.

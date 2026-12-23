@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -30,13 +31,39 @@ func (s *Service) CreateNote(ctx context.Context, p domain.Principal, in NoteInp
 	if status != NoteActive && status != NoteArchived {
 		return domain.Note{}, domain.Invalid("status", "unknown note status")
 	}
+	origDate := strings.TrimSpace(in.OriginalDate)
+	srcAuthor := strings.TrimSpace(in.SourceAuthor)
+	hasProvenance := origDate != "" || !in.OriginalAuthorID.IsZero() || srcAuthor != ""
+	if in.Imported != nil && !*in.Imported && hasProvenance {
+		return domain.Note{}, domain.Invalid("imported", "historical provenance fields require imported to be true")
+	}
+	imported := (in.Imported != nil && *in.Imported) || hasProvenance
+	author := actorID(p)
+	if imported {
+		if origDate != "" {
+			var parseErr error
+			origDate, parseErr = parseHistoricalDate("original_date", origDate)
+			if parseErr != nil {
+				return domain.Note{}, parseErr
+			}
+		}
+		if !in.OriginalAuthorID.IsZero() {
+			if _, err := s.db.User(ctx, in.OriginalAuthorID); err != nil {
+				return domain.Note{}, domain.Invalid("original_author_id", "unknown original author")
+			}
+			author = in.OriginalAuthorID
+		} else {
+			author = domain.SystemUserID
+		}
+	}
 	meta, err := s.meta(p)
 	if err != nil {
 		return domain.Note{}, err
 	}
 	row := domain.Note{
-		Meta: meta, MatterID: in.MatterID, ContactID: in.ContactID, AuthorID: actorID(p),
+		Meta: meta, MatterID: in.MatterID, ContactID: in.ContactID, AuthorID: author,
 		Title: title, Body: body, Pinned: in.Pinned, Status: status,
+		Imported: imported, OriginalDate: origDate, OriginalAuthorID: in.OriginalAuthorID, SourceAuthor: srcAuthor,
 	}
 	if err := s.db.InsertNote(ctx, row); err != nil {
 		return domain.Note{}, err
@@ -44,10 +71,18 @@ func (s *Service) CreateNote(ctx context.Context, p domain.Principal, in NoteInp
 	if err := s.replaceNoteTags(ctx, p, row.ID, in.Tags); err != nil {
 		return domain.Note{}, err
 	}
-	if err := s.record(ctx, p, []change{{
+	changes := []change{{
 		MatterID: in.MatterID, ContactID: in.ContactID, Entity: "note", EntityID: row.ID, Field: "body", New: title, Kind: "create",
 		Action: "note.created", Summary: "Added note " + title,
-	}}); err != nil {
+	}}
+	if imported {
+		changes[0].Reason = "import"
+		changes = append(changes, change{
+			MatterID: in.MatterID, ContactID: in.ContactID, Entity: "note", EntityID: row.ID, Field: "import_provenance",
+			New: noteImportAuditSummary(row), Reason: "import", Kind: "create", SkipEvent: true,
+		})
+	}
+	if err := s.record(ctx, p, changes); err != nil {
 		return domain.Note{}, err
 	}
 	return row, nil
@@ -130,10 +165,10 @@ func (s *Service) ListNotes(ctx context.Context, p domain.Principal, filter Note
 		if query != "" && !strings.Contains(strings.ToLower(row.Title), query) && !strings.Contains(strings.ToLower(row.Body), query) {
 			continue
 		}
-		if filter.From != "" && row.CreatedAt.Format("2006-01-02") < filter.From {
+		if filter.From != "" && noteEffectiveDate(row) < filter.From {
 			continue
 		}
-		if filter.To != "" && row.CreatedAt.Format("2006-01-02") > filter.To {
+		if filter.To != "" && noteEffectiveDate(row) > filter.To {
 			continue
 		}
 		if filter.Tag != "" && !s.noteHasTag(row.ID, filter.Tag) {
@@ -304,10 +339,88 @@ func noteOrder(a, b *domain.Note) bool {
 	if a.Pinned != b.Pinned {
 		return a.Pinned
 	}
+	ta, tb := noteEffectiveTime(a), noteEffectiveTime(b)
+	if !ta.Equal(tb) {
+		return ta.After(tb)
+	}
 	if !a.CreatedAt.Equal(b.CreatedAt) {
 		return a.CreatedAt.After(b.CreatedAt)
 	}
 	return a.ID > b.ID
+}
+
+func parseHistoricalDate(field, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if len(raw) == 10 {
+		if _, err := time.Parse("2006-01-02", raw); err == nil {
+			return raw, nil
+		}
+		return "", domain.Invalid(field, field+" must be YYYY-MM-DD or an RFC3339 timestamp")
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return "", domain.Invalid(field, field+" must be YYYY-MM-DD or an RFC3339 timestamp")
+	}
+	return t.UTC().Format(time.RFC3339), nil
+}
+
+func noteEffectiveDate(row *domain.Note) string {
+	if row.Imported && len(row.OriginalDate) >= 10 {
+		return row.OriginalDate[:10]
+	}
+	return row.CreatedAt.Format("2006-01-02")
+}
+
+func noteEffectiveTime(row *domain.Note) time.Time {
+	if row.Imported && row.OriginalDate != "" {
+		if len(row.OriginalDate) == 10 {
+			if t, err := time.Parse("2006-01-02", row.OriginalDate); err == nil {
+				return t.UTC()
+			}
+		}
+		if t, err := time.Parse(time.RFC3339Nano, row.OriginalDate); err == nil {
+			return t.UTC()
+		}
+	}
+	return row.CreatedAt
+}
+
+func noteMissingOriginalFields(row domain.Note) []string {
+	missing := []string{}
+	if row.OriginalDate == "" {
+		missing = append(missing, "original_date")
+	}
+	if row.OriginalAuthorID.IsZero() && row.SourceAuthor == "" {
+		missing = append(missing, "original_author")
+	}
+	return missing
+}
+
+func noteImportAuditSummary(row domain.Note) string {
+	date := row.OriginalDate
+	if date == "" {
+		date = "missing"
+	}
+	parts := []string{"original_date=" + date}
+	if !row.OriginalAuthorID.IsZero() {
+		parts = append(parts, "original_author_id="+string(row.OriginalAuthorID))
+	}
+	if row.SourceAuthor != "" {
+		parts = append(parts, "source_author="+row.SourceAuthor)
+	}
+	if row.OriginalAuthorID.IsZero() && row.SourceAuthor == "" {
+		parts = append(parts, "original_author=missing")
+	}
+	missing := noteMissingOriginalFields(row)
+	if len(missing) == 0 {
+		parts = append(parts, "missing=none")
+	} else {
+		parts = append(parts, "missing="+strings.Join(missing, ","))
+	}
+	return strings.Join(parts, " ")
 }
 
 // NoteTags returns tags for a note the caller can read.

@@ -347,10 +347,21 @@ type Publish struct {
 	Origin string `json:"origin,omitempty"`
 	// Record keeps the new file as a record (REC-01). Only this publish can set it.
 	Record bool `json:"record,omitempty"`
+	// Historical import metadata (IMPORT-06).
+	CategoryID              *string `json:"category_id,omitempty"`
+	Imported                *bool   `json:"imported,omitempty"`
+	SourceDate              string  `json:"source_date,omitempty"`
+	DocumentType            string  `json:"document_type,omitempty"`
+	Summary                 string  `json:"summary,omitempty"`
+	SourceStatus            string  `json:"source_status,omitempty"`
+	SourceUnavailableReason string  `json:"source_unavailable_reason,omitempty"`
 }
 
 // PublishUpload creates a file from a staged upload.
 func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publish) (FileView, error) {
+	if in.UploadID == "" {
+		return FileView{}, domain.Invalid("upload_id", "upload_id is required; stage the file upload before publishing")
+	}
 	u, err := s.ownUpload(ctx, p, in.UploadID, false)
 	if err != nil {
 		return FileView{}, err
@@ -404,6 +415,10 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 	if in.Record && clientOnly(p) {
 		return FileView{}, domain.Forbidden(ClientRecordRefusal)
 	}
+	imeta, err := validateImportMeta(p, in)
+	if err != nil {
+		return FileView{}, err
+	}
 	author, err := s.publicationAuthor(ctx, p, in.OnBehalfOfUserID, matter, contact, in.AttorneyOnly)
 	if err != nil {
 		return FileView{}, err
@@ -418,6 +433,9 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 		Name: name, MatterID: matter, ContactID: contact, FolderID: in.FolderID, AttorneyOnly: in.AttorneyOnly,
 		SharedWithClient: in.SharedWithClient, Library: library, MediaType: u.MediaType, Source: sourceFor(p), How: "upload",
 		Origin: origin, author: author, status: in.Status, created: true, unassigned: unassigned, Record: in.Record,
+		Category: imeta.category, Imported: imeta.imported, SourceDate: imeta.sourceDate,
+		DocumentType: imeta.documentType, ImportSummary: imeta.summary,
+		SourceStatus: imeta.sourceStatus, SourceUnavailableReason: imeta.sourceUnavailableReason,
 	}
 	if origin == "" && grant.ID != "" && grant.Source != "importer" {
 		nf.Origin = "received"

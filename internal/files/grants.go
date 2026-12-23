@@ -315,7 +315,7 @@ func (s *Service) ReviewUnassigned(ctx context.Context, p domain.Principal, uplo
 	if err := s.visible(ctx, servicePrincipal(p), f); err != nil {
 		return FileView{}, err
 	}
-	return view(f, nil), nil
+	return viewFor(p, f, nil), nil
 }
 
 // ownUnassigned reports a module's own token reading a file it published with no
@@ -345,6 +345,14 @@ type BulkItem struct {
 	Origin string `json:"origin,omitempty"`
 	// Record keeps the new file as a record (REC-01).
 	Record bool `json:"record,omitempty"`
+	// Historical import metadata (IMPORT-06).
+	CategoryID              *string `json:"category_id,omitempty"`
+	Imported                *bool   `json:"imported,omitempty"`
+	SourceDate              string  `json:"source_date,omitempty"`
+	DocumentType            string  `json:"document_type,omitempty"`
+	Summary                 string  `json:"summary,omitempty"`
+	SourceStatus            string  `json:"source_status,omitempty"`
+	SourceUnavailableReason string  `json:"source_unavailable_reason,omitempty"`
 }
 
 // batch defers what a single publish does after its own commit until the bulk
@@ -398,6 +406,9 @@ func (s *Service) PublishBatch(ctx context.Context, p domain.Principal, items []
 	}
 	seen := map[domain.ID]bool{}
 	for i, it := range items {
+		if it.UploadID == "" {
+			return nil, itemError(i, domain.Invalid("upload_id", "upload_id is required; stage the file upload before publishing"))
+		}
 		if seen[it.UploadID] {
 			return nil, &domain.APIError{Code: codeBatchRejected, Field: fmt.Sprintf("items[%d].upload_id", i), Message: "upload_id appears twice in the batch"}
 		}
@@ -414,8 +425,14 @@ func (s *Service) PublishBatch(ctx context.Context, p domain.Principal, items []
 			}
 		}
 		for i, it := range items {
-			v, err := s.PublishUpload(ctx, p, Publish{UploadID: it.UploadID, MatterID: it.MatterID, ContactID: it.ContactID,
-				Name: it.Name, AttorneyOnly: it.AttorneyOnly, SharedWithClient: it.SharedWithClient, Library: it.Library, Origin: it.Origin, Status: it.Status, OnBehalfOfUserID: it.OnBehalfOfUserID, Record: it.Record})
+			v, err := s.PublishUpload(ctx, p, Publish{
+				UploadID: it.UploadID, MatterID: it.MatterID, ContactID: it.ContactID,
+				Name: it.Name, AttorneyOnly: it.AttorneyOnly, SharedWithClient: it.SharedWithClient,
+				Library: it.Library, Origin: it.Origin, Status: it.Status, OnBehalfOfUserID: it.OnBehalfOfUserID,
+				Record: it.Record, CategoryID: it.CategoryID, Imported: it.Imported,
+				SourceDate: it.SourceDate, DocumentType: it.DocumentType, Summary: it.Summary,
+				SourceStatus: it.SourceStatus, SourceUnavailableReason: it.SourceUnavailableReason,
+			})
 			if err != nil {
 				return itemError(i, err)
 			}

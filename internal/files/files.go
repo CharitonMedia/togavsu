@@ -8,6 +8,7 @@ import (
 	"mime"
 	"path"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -48,6 +49,25 @@ type NewFile struct {
 	// Record keeps the file as a record: its content never changes and it can't be
 	// trashed, purged or moved to another matter. Only creation sets it (REC-01).
 	Record bool
+	// Historical import metadata (IMPORT-06). Category reuses the native files.category column.
+	Category                string
+	Imported                bool
+	SourceDate              string
+	DocumentType            string
+	ImportSummary           string
+	SourceStatus            string
+	SourceUnavailableReason string
+}
+
+// ImportMetadata is the historical source metadata retained on an imported file.
+type ImportMetadata struct {
+	SourceDate              *string  `json:"source_date"`
+	CategoryID              *string  `json:"category_id"`
+	DocumentType            *string  `json:"document_type"`
+	Summary                 *string  `json:"summary"`
+	SourceStatus            string   `json:"source_status"`
+	SourceUnavailableReason *string  `json:"source_unavailable_reason"`
+	MissingFields           []string `json:"missing_fields"`
 }
 
 // FileView is the File contract shape after access checks.
@@ -79,6 +99,8 @@ type FileView struct {
 	Warnings []string `json:"warnings"`
 	// MarkdownName is the Markdown copy's name: the file's base name with .md.
 	MarkdownName string `json:"markdown_name,omitempty"`
+	// ImportMetadata carries historical import metadata on firm reads (IMPORT-06).
+	ImportMetadata *ImportMetadata `json:"import_metadata,omitempty"`
 }
 
 func optID(id domain.ID) *domain.ID {
@@ -106,6 +128,7 @@ func view(f fileRow, warnings []string) FileView {
 		Origin: f.Origin, AttorneyOnly: f.AttorneyOnly, SharedWithClient: f.SharedWithClient, Library: f.Library,
 		Source: f.Source, ArrivedAs: f.ArrivedName, LockedFields: lockedFields(f), CurrentVersionID: optID(f.CurrentVersionID),
 		TrashedBy: optID(f.TrashedBy), Record: f.Record, Warnings: warnings, MarkdownName: MarkdownName(f.Name),
+		ImportMetadata: fileImportMetadata(f),
 	}
 	if f.FinancialClass != "" && f.FinancialClass != string(domain.FileGeneral) {
 		v.FinancialClass = optString(f.FinancialClass)
@@ -115,6 +138,170 @@ func view(f fileRow, warnings []string) FileView {
 		v.TrashedAt = &at
 	}
 	return v
+}
+
+// viewFor shapes a file for p: client portal reads do not expose internal import metadata.
+func viewFor(p domain.Principal, f fileRow, warnings []string) FileView {
+	v := view(f, warnings)
+	if clientOnly(p) {
+		v.ImportMetadata = nil
+	}
+	return v
+}
+
+func fileMissingImportFields(f fileRow) []string {
+	missing := []string{}
+	if f.SourceDate == "" {
+		missing = append(missing, "source_date")
+	}
+	if f.Category == "" {
+		missing = append(missing, "category_id")
+	}
+	if f.DocumentType == "" {
+		missing = append(missing, "document_type")
+	}
+	if f.ImportSummary == "" {
+		missing = append(missing, "summary")
+	}
+	return missing
+}
+
+func fileImportMetadata(f fileRow) *ImportMetadata {
+	if !f.Imported {
+		return nil
+	}
+	status := f.SourceStatus
+	if status == "" {
+		status = "available"
+	}
+	return &ImportMetadata{
+		SourceDate:              optString(f.SourceDate),
+		CategoryID:              optString(f.Category),
+		DocumentType:            optString(f.DocumentType),
+		Summary:                 optString(f.ImportSummary),
+		SourceStatus:            status,
+		SourceUnavailableReason: optString(f.SourceUnavailableReason),
+		MissingFields:           fileMissingImportFields(f),
+	}
+}
+
+func fileImportAuditSummary(f fileRow) string {
+	status := f.SourceStatus
+	if status == "" {
+		status = "available"
+	}
+	date := f.SourceDate
+	if date == "" {
+		date = "missing"
+	}
+	cat := f.Category
+	if cat == "" {
+		cat = "missing"
+	}
+	docType := f.DocumentType
+	if docType == "" {
+		docType = "missing"
+	}
+	sumState := "present"
+	if f.ImportSummary == "" {
+		sumState = "missing"
+	}
+	parts := []string{
+		"source_status=" + status,
+		"source_date=" + date,
+		"category_id=" + cat,
+		"document_type=" + docType,
+		"summary=" + sumState,
+	}
+	if f.SourceUnavailableReason != "" {
+		parts = append(parts, "source_unavailable_reason="+f.SourceUnavailableReason)
+	}
+	missing := fileMissingImportFields(f)
+	if len(missing) == 0 {
+		parts = append(parts, "missing=none")
+	} else {
+		parts = append(parts, "missing="+strings.Join(missing, ","))
+	}
+	return strings.Join(parts, " ")
+}
+
+func parseSourceDate(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if len(raw) == 10 {
+		if _, err := time.Parse("2006-01-02", raw); err == nil {
+			return raw, nil
+		}
+		return "", domain.Invalid("source_date", "source_date must be YYYY-MM-DD or an RFC3339 timestamp")
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return "", domain.Invalid("source_date", "source_date must be YYYY-MM-DD or an RFC3339 timestamp")
+	}
+	return t.UTC().Format(time.RFC3339), nil
+}
+
+// ClientImportRefusal answers a client portal user who attempts to set historical import metadata.
+const ClientImportRefusal = "Only the firm can publish imported file metadata."
+
+type validatedImportMeta struct {
+	category                string
+	imported                bool
+	sourceDate              string
+	documentType            string
+	summary                 string
+	sourceStatus            string
+	sourceUnavailableReason string
+}
+
+func validateImportMeta(p domain.Principal, in Publish) (validatedImportMeta, error) {
+	var out validatedImportMeta
+	if in.CategoryID != nil {
+		out.category = strings.TrimSpace(*in.CategoryID)
+	}
+	out.sourceDate = strings.TrimSpace(in.SourceDate)
+	out.documentType = strings.TrimSpace(in.DocumentType)
+	out.summary = strings.TrimSpace(in.Summary)
+	out.sourceStatus = strings.TrimSpace(in.SourceStatus)
+	out.sourceUnavailableReason = strings.TrimSpace(in.SourceUnavailableReason)
+	hasImportFields := out.sourceDate != "" || out.documentType != "" || out.summary != "" ||
+		out.sourceStatus != "" || out.sourceUnavailableReason != ""
+	if in.Imported != nil && !*in.Imported && hasImportFields {
+		return validatedImportMeta{}, domain.Invalid("imported", "import metadata fields require imported to be true")
+	}
+	out.imported = (in.Imported != nil && *in.Imported) || hasImportFields
+	if (out.imported || out.category != "") && clientOnly(p) {
+		return validatedImportMeta{}, domain.Forbidden(ClientImportRefusal)
+	}
+	if out.sourceDate != "" {
+		parsed, err := parseSourceDate(out.sourceDate)
+		if err != nil {
+			return validatedImportMeta{}, err
+		}
+		out.sourceDate = parsed
+	}
+	if out.imported {
+		switch out.sourceStatus {
+		case "":
+			if out.sourceUnavailableReason != "" {
+				return validatedImportMeta{}, domain.Invalid("source_unavailable_reason", "source_unavailable_reason requires source_status unavailable")
+			}
+			out.sourceStatus = "available"
+		case "available":
+			if out.sourceUnavailableReason != "" {
+				return validatedImportMeta{}, domain.Invalid("source_unavailable_reason", "source_unavailable_reason is only allowed when source_status is unavailable")
+			}
+		case "unavailable":
+			if out.sourceUnavailableReason == "" {
+				return validatedImportMeta{}, domain.Invalid("source_unavailable_reason", "source_unavailable_reason is required when source_status is unavailable")
+			}
+		default:
+			return validatedImportMeta{}, domain.Invalid("source_status", "source_status must be available or unavailable")
+		}
+	}
+	return out, nil
 }
 
 // MarkdownName is a file's Markdown copy name: the base name with .md. It is computed
@@ -289,6 +476,15 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	if err := s.checkFolder(ctx, nf.FolderID, nf.MatterID); err != nil {
 		return FileView{}, err
 	}
+	if nf.Category != "" {
+		ok, err := s.st.categoryExists(ctx, nf.Category)
+		if err != nil {
+			return FileView{}, err
+		}
+		if !ok {
+			return FileView{}, domain.Invalid("category_id", "unknown category")
+		}
+	}
 	by := actor(p, domain.SystemUserID)
 	if nf.author != "" {
 		by = nf.author
@@ -311,10 +507,15 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	}
 	f := fileRow{File: domain.File{
 		Meta: fm, Name: nf.Name, Extension: extensionOf(nf.Name), MatterID: nf.MatterID, ContactID: nf.ContactID,
-		Folder: string(nf.FolderID), Status: status, Origin: nf.Origin, AttorneyOnly: nf.AttorneyOnly,
+		Folder: string(nf.FolderID), Category: nf.Category, Status: status, Origin: nf.Origin, AttorneyOnly: nf.AttorneyOnly,
 		SharedWithClient: nf.SharedWithClient, Library: nf.Library, Source: nf.Source, ArrivedName: nf.Name,
 		LockedFields: "[]", CurrentVersionID: vm.ID,
-	}, FinancialClass: class, Record: nf.Record}
+	}, FinancialClass: class, Record: nf.Record,
+		Imported: nf.Imported, SourceDate: nf.SourceDate, DocumentType: nf.DocumentType,
+		ImportSummary: nf.ImportSummary, SourceStatus: nf.SourceStatus, SourceUnavailableReason: nf.SourceUnavailableReason}
+	if f.Category != "" {
+		lock(&f, "category")
+	}
 	v := domain.FileVersion{
 		Meta: vm, FileID: fm.ID, Number: int(zero) + 1, StorageBackendID: loc.Backend, StorageKey: string(vm.ID), SizeBytes: size,
 		SHA256: sha, MediaType: nf.MediaType, SavedBy: by, SavedAt: us(vm.CreatedAt), How: nf.How, Note: nf.Note,
@@ -342,6 +543,16 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 		if err := s.record(ctx, p, "file", f.ID, "version", "", versionNote(v)); err != nil {
 			return err
 		}
+		if f.Category != "" {
+			if err := s.record(ctx, p, "file", f.ID, "category", "", f.Category); err != nil {
+				return err
+			}
+		}
+		if f.Imported {
+			if err := s.record(ctx, p, "file", f.ID, "import_metadata", "", fileImportAuditSummary(f)); err != nil {
+				return err
+			}
+		}
 		if nf.created {
 			if err := s.event(ctx, p, f, "file.created", "Created "+f.Name); err != nil {
 				return err
@@ -363,10 +574,10 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 		// The bulk transaction has not committed yet.
 		b.rollback = append(b.rollback, func(after context.Context) { s.dropObject(context.WithoutCancel(after), loc) })
 		b.commit = append(b.commit, func(after context.Context) { s.versionCreated(after, f, v) })
-		return view(f, warnings), nil
+		return viewFor(p, f, warnings), nil
 	}
 	s.versionCreated(ctx, f, v)
-	return view(f, warnings), nil
+	return viewFor(p, f, warnings), nil
 }
 
 func versionNote(v domain.FileVersion) string {
@@ -522,7 +733,7 @@ func (s *Service) Get(ctx context.Context, p domain.Principal, id domain.ID) (Fi
 	if err := s.visible(ctx, p, f); err != nil {
 		return FileView{}, err
 	}
-	return view(f, nil), nil
+	return viewFor(p, f, nil), nil
 }
 
 // LockFile reads one file under FOR UPDATE inside the caller's transaction,
@@ -535,7 +746,7 @@ func (s *Service) LockFile(ctx context.Context, p domain.Principal, id domain.ID
 	if err := s.visible(ctx, p, f); err != nil {
 		return FileView{}, err
 	}
-	return view(f, nil), nil
+	return viewFor(p, f, nil), nil
 }
 
 // CheckEventVisibility checks the retained row's current placement for event delivery.
@@ -603,7 +814,7 @@ func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]
 			if q.Limit > int(zero) && len(out) == q.Limit {
 				return out, out[len(out)-1].ID, nil
 			}
-			out = append(out, view(f, nil))
+			out = append(out, viewFor(p, f, nil))
 		}
 		if q.Limit <= int(zero) || len(rows) < fq.Limit {
 			return out, "", nil
@@ -824,7 +1035,7 @@ func (s *Service) change(ctx context.Context, p domain.Principal, id domain.ID, 
 	if err != nil {
 		return FileView{}, err
 	}
-	return view(out, nil), nil
+	return viewFor(p, out, nil), nil
 }
 
 // Rename sets the file's one name. The extension stays; a person's rename locks the
@@ -1041,7 +1252,7 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 		if err := s.event(ctx, p, next, "file.updated", "Changed "+next.Name); err != nil {
 			return err
 		}
-		out = view(next, nil)
+		out = viewFor(p, next, nil)
 		return nil
 	})
 	return out, err

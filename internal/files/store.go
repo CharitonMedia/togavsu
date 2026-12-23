@@ -79,7 +79,7 @@ type nullString struct{ sql.NullString }
 
 func (n nullString) id() domain.ID { return domain.ID(n.String) }
 
-// fileRow is the files row with the columns migration 600 adds.
+// fileRow is the files row with the columns migrations 600, 2320 and 2500 add.
 type fileRow struct {
 	domain.File
 	FinancialClass string
@@ -88,11 +88,19 @@ type fileRow struct {
 	// Record is set only when the file is created (migration 2320). A record file's
 	// content, matter, trash and purge marks never change.
 	Record bool
+	// Historical import metadata (migration 2500, IMPORT-06).
+	Imported                bool
+	SourceDate              string
+	DocumentType            string
+	ImportSummary           string
+	SourceStatus            string
+	SourceUnavailableReason string
 }
 
 const fileCols = `id, created_at, updated_at, created_by, name, extension, matter_id, contact_id, folder, category,
 status, origin, attorney_only, shared_with_client, source, arrived_name, locked_fields, current_version_id,
-trashed_at, trashed_by, financial_class, purged_at, purged_by, library, record`
+trashed_at, trashed_by, financial_class, purged_at, purged_by, library, record, imported, source_date,
+document_type, import_summary, source_status, source_unavailable_reason`
 
 func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 	var f fileRow
@@ -100,7 +108,8 @@ func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 	var ao, shared int
 	err := sc.Scan(&f.ID, ts(&f.CreatedAt), ts(&f.UpdatedAt), &f.CreatedBy, &f.Name, &f.Extension, &matter, &contact,
 		&f.Folder, &category, &f.Status, &f.Origin, &ao, &shared, &f.Source, &f.ArrivedName, &f.LockedFields,
-		&f.CurrentVersionID, &f.TrashedAt, &trashedBy, &f.FinancialClass, &f.PurgedAt, &purgedBy, &f.Library, &f.Record)
+		&f.CurrentVersionID, &f.TrashedAt, &trashedBy, &f.FinancialClass, &f.PurgedAt, &purgedBy, &f.Library, &f.Record,
+		&f.Imported, &f.SourceDate, &f.DocumentType, &f.ImportSummary, &f.SourceStatus, &f.SourceUnavailableReason)
 	if err != nil {
 		return fileRow{}, notFound(err)
 	}
@@ -111,11 +120,12 @@ func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 }
 
 func (s *store) insertFile(ctx context.Context, f fileRow) error {
-	return s.exec(ctx, `INSERT INTO files (`+fileCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	return s.exec(ctx, `INSERT INTO files (`+fileCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		f.ID, us(f.CreatedAt), us(f.UpdatedAt), f.CreatedBy, f.Name, f.Extension, nullID(f.MatterID), nullID(f.ContactID),
 		f.Folder, nullCategory(f.Category), f.Status, f.Origin, flag(f.AttorneyOnly), flag(f.SharedWithClient), f.Source,
 		f.ArrivedName, f.LockedFields, f.CurrentVersionID, f.TrashedAt, nullID(f.TrashedBy), f.FinancialClass,
-		f.PurgedAt, nullID(f.PurgedBy), f.Library, f.Record)
+		f.PurgedAt, nullID(f.PurgedBy), f.Library, f.Record, f.Imported, f.SourceDate, f.DocumentType, f.ImportSummary,
+		f.SourceStatus, f.SourceUnavailableReason)
 }
 
 func nullCategory(c string) any {

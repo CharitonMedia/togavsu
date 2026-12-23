@@ -198,12 +198,13 @@ func (s *Service) PatchContact(ctx context.Context, p domain.Principal, id domai
 
 // NotePatch overlays only the fields a PATCH sent.
 type NotePatch struct {
-	Title   *string
-	Body    *string
-	Pinned  *bool
-	Status  *string
-	Tags    []string
-	HasTags bool
+	Title         *string
+	Body          *string
+	Pinned        *bool
+	Status        *string
+	Tags          []string
+	HasTags       bool
+	HasProvenance bool
 }
 
 // PatchNote changes the fields that were sent and leaves the rest.
@@ -213,6 +214,12 @@ func (s *Service) PatchNote(ctx context.Context, p domain.Principal, id domain.I
 	prev, err := s.db.Note(ctx, id)
 	if err != nil {
 		return domain.Note{}, missing(err, "note")
+	}
+	if err := s.gateNote(ctx, p, prev.MatterID, prev.ContactID, domain.ActionWrite); err != nil {
+		return domain.Note{}, err
+	}
+	if patch.HasProvenance {
+		return domain.Note{}, domain.Invalid("imported", "historical import provenance can only be set when creating a note")
 	}
 	in := NoteInput{Title: prev.Title, Body: prev.Body, Pinned: prev.Pinned, Status: prev.Status}
 	if patch.Title != nil {
