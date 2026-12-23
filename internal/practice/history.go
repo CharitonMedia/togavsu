@@ -2,10 +2,12 @@ package practice
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasutasks"
 )
 
 // History returns edit history for a matter or contact, newest first.
@@ -37,7 +39,9 @@ func (s *Service) History(ctx context.Context, p domain.Principal, entity string
 		if !row.MatterID.IsZero() && !s.visibleMatter(ctx, p, row.MatterID) {
 			continue
 		}
-		out = append(out, s.historyRow(ctx, p, row))
+		if s.auditRecordAllows(ctx, p, row.Entry) {
+			out = append(out, s.historyRow(ctx, p, row))
+		}
 	}
 	return out, nil
 }
@@ -62,7 +66,7 @@ func (s *Service) Timeline(ctx context.Context, p domain.Principal, matter domai
 		if clientView && !row.ClientVisible {
 			continue
 		}
-		if !s.fileEventAllows(ctx, p, row) || !s.moneyEventAllows(ctx, p, row) {
+		if !s.pasuEventAllows(ctx, p, row) || !s.fileEventAllows(ctx, p, row) || !s.moneyEventAllows(ctx, p, row) {
 			continue
 		}
 		out = append(out, s.timelineRow(ctx, row))
@@ -206,8 +210,49 @@ func (s *Service) moneyEventAllows(ctx context.Context, p domain.Principal, row 
 	return s.paymentReadable(ctx, p, row)
 }
 
+// SetPasuNoticeEventReadable connects native event history to the current
+// notification ownership and domain authorization policy.
+func (s *Service) SetPasuNoticeEventReadable(check func(context.Context, domain.Principal, domain.Event) bool) {
+	s.pasuNoticeReadable = check
+}
+
+func (s *Service) pasuEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	switch row.RecordType {
+	case "pasu_task":
+		return pasutasks.RequireStaff(p) == nil &&
+			(p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "pasu_tasks:read"))
+	case domain.PasuNoticeEventRecord, domain.PasuTaskNoticeDeletionRecord, domain.PasuInboxNoticeDeletionRecord:
+		return s.pasuNoticeReadable != nil && s.pasuNoticeReadable(ctx, p, row)
+	case domain.PasuInboxEventRecord:
+		if (row.Action != domain.PasuInboxEventAction && row.Action != "pasu_inbox.accepted") ||
+			pasutasks.RequireStaff(p) != nil ||
+			(p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "pasu_inbox:read")) {
+			return false
+		}
+		// Administrators can inspect firm handoffs in regular activity without
+		// acquiring the recipient's ability to accept or change the receipt.
+		if p.HasRole(domain.RoleAdmin) {
+			return true
+		}
+		// Identify the addressed recipient from the retained original receipt.
+		r, ok := s.db.(interface {
+			PasuInboxEventRecipient(context.Context, domain.ID, domain.ID) (bool, error)
+		})
+		if !ok {
+			return false
+		}
+		owned, err := r.PasuInboxEventRecipient(ctx, row.RecordID, p.UserID)
+		return err == nil && owned
+	default:
+		return true
+	}
+}
+
 // feedAllows hides unreadable payments, matters, contacts and attorney-only files.
 func (s *Service) feedAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	if !s.pasuEventAllows(ctx, p, row) {
+		return false
+	}
 	if !s.moneyEventAllows(ctx, p, row) {
 		return false
 	}
@@ -235,7 +280,16 @@ func (s *Service) fileEventAllows(ctx context.Context, p domain.Principal, row d
 	if row.RecordType == "file_upload" {
 		return row.UploadOwner(p)
 	}
-	if row.RecordType != "file" || domain.FirmPerson(p) {
+	if row.RecordType != "file" {
+		return true
+	}
+	if s.fileEventCheck != nil {
+		ok, err := s.fileEventCheck(ctx, p, row.RecordID)
+		if err != nil || !ok {
+			return false
+		}
+	}
+	if domain.FirmPerson(p) {
 		return true
 	}
 	reader, ok := s.db.(interface {
@@ -300,6 +354,14 @@ func (s *Service) historyRow(ctx context.Context, p domain.Principal, row stored
 		Source: row.Entry.Source, Entity: row.Entry.Entity, EntityID: row.Entry.EntityID, Field: row.Entry.Field,
 		Old: row.Entry.OldValue, New: row.Entry.NewValue, Kind: kindOf(row.Entry.OldValue, row.Entry.NewValue),
 		Reason: row.Entry.Reason,
+	}
+	if row.Entry.Entity == "pasu_task" && row.Entry.Field == pasutasks.ArtifactAuditField {
+		for _, ref := range []string{out.Old, out.New} {
+			if ref != "" && (s.pasuArtifactAudit == nil || !s.pasuArtifactAudit(ctx, p, row.Entry.EntityID, ref)) {
+				out.Old, out.New, out.Redacted = Redacted, Redacted, true
+				break
+			}
+		}
 	}
 	// Also protect reads of audit rows written by older versions, without
 	// rewriting or deleting anything from the append-only ledger.

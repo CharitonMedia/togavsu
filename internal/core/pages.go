@@ -435,5 +435,6 @@ func (a *App) settingsChange(w http.ResponseWriter, r *http.Request, change func
 		render(w, status(settingErr(err)), "settings", v)
 		return
 	}
+	a.onSettingChanged(r.Context(), r.PathValue("setting_key"))
 	http.Redirect(w, r, "/admin/settings?tab="+url.QueryEscape(r.FormValue("tab")), http.StatusSeeOther)
 }

@@ -119,6 +119,11 @@ type Request struct {
 	Check  bool
 	System string
 	Parts  []Part
+	// Effort carries an approved named reasoning/thinking effort when set
+	// (empty or "auto" omits an explicit provider override).
+	Effort string
+	// MaxTokens caps completion output tokens when > 0.
+	MaxTokens int
 	// JSON asks for a JSON object answer.
 	JSON bool
 	// Compared marks a call whose answer is compared with the task's other model (the
@@ -562,6 +567,12 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 	if req.JSON {
 		body["response_format"] = map[string]any{"type": "json_object"}
 	}
+	if req.Effort != "" && req.Effort != "auto" {
+		body["reasoning_effort"] = req.Effort
+	}
+	if req.MaxTokens > zero {
+		body["max_tokens"] = req.MaxTokens
+	}
 	var out struct {
 		Choices []struct {
 			Message struct {
@@ -600,9 +611,16 @@ func (r *Router) anthropic(ctx context.Context, base, key string, rt Route, req 
 	if req.JSON {
 		system += "\nAnswer with one JSON object and nothing else."
 	}
+	maxTokens := wire().AnthropicMaxTokens
+	if req.MaxTokens > zero && (maxTokens <= zero || req.MaxTokens < maxTokens) {
+		maxTokens = req.MaxTokens
+	}
 	body := map[string]any{
-		"model": rt.Model, "max_tokens": wire().AnthropicMaxTokens, "system": system,
+		"model": rt.Model, "max_tokens": maxTokens, "system": system,
 		"messages": []map[string]any{{"role": "user", "content": content}},
+	}
+	if req.Effort != "" && req.Effort != "auto" {
+		body["output_config"] = map[string]any{"effort": req.Effort}
 	}
 	var out struct {
 		Content []struct {

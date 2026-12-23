@@ -145,6 +145,20 @@ func TestMigrateDownCommand(t *testing.T) {
 		t.Fatalf("the refused matter-wall undo changed the schema: %v -> %v", before, after)
 	}
 	all = slices.DeleteFunc(all, func(version int) bool { return version == dropMatterWalls })
+	// The removed marker makes the one-way cleanup pending again. Its position
+	// relative to a failure or rollback tail is still its numeric migration order.
+	withOneWay := func(versions []int) []int {
+		result := append([]int{dropMatterWalls}, versions...)
+		slices.Sort(result)
+		return result
+	}
+	joined := func(versions []int) string {
+		values := make([]string, 0, len(versions))
+		for _, version := range versions {
+			values = append(values, strconv.Itoa(version))
+		}
+		return strings.Join(values, ",")
+	}
 	// The reversible cases below require a contiguous migration tail. Reset
 	// only the marker for this already-tested one-way cleanup in the fixture.
 	resetOneWayMarker := func() {
@@ -152,14 +166,6 @@ func TestMigrateDownCommand(t *testing.T) {
 		if _, err := admin.ExecContext(ctx, `DELETE FROM core.schema_migrations WHERE owner = $1 AND version = $2`, db.CoreOwner, dropMatterWalls); err != nil {
 			t.Fatal(err)
 		}
-	}
-	resetOneWayMarker()
-	// On reapply the one-way marker is pending too, at its original number.
-	// Later reversible migrations still run after it.
-	withMatterWallCleanup := func(versions []int) []int {
-		want := append(slices.Clone(versions), dropMatterWalls)
-		slices.Sort(want)
-		return want
 	}
 
 	// Undo the newest migrations until one removes a schema object. Data-only
@@ -220,15 +226,23 @@ func TestMigrateDownCommand(t *testing.T) {
 	if _, err := admin.ExecContext(ctx, block); err != nil {
 		t.Fatalf("%s: %v", block, err)
 	}
+	pending := slices.Clone(all[blockedIndex-1:])
+	if all[blockedIndex-1] < dropMatterWalls {
+		resetOneWayMarker()
+		pending = withOneWay(pending)
+	}
+	beforeBlock, found := slices.BinarySearch(pending, all[blockedIndex])
+	if !found {
+		t.Fatalf("blocked migration %d not among %v", all[blockedIndex], pending)
+	}
 	code, out, errs = migrateNow()
-	if code != 1 || outValue(out, "migrated") != "true" || outValue(out, "applied") != strconv.Itoa(previous) {
+	if code != 1 || outValue(out, "migrated") != "true" || outValue(out, "applied") != joined(pending[:beforeBlock]) {
 		t.Fatalf("migrate with %s in the way: exit %d stdout %q stderr %q", object, code, out, errs)
 	}
 	if _, err := admin.ExecContext(ctx, clear); err != nil {
 		t.Fatalf("%s: %v", clear, err)
 	}
-	remaining := withMatterWallCleanup(all[blockedIndex:])
-	if code, out, errs := migrateNow(); code != 0 || !slices.Equal(parsedVersions(t, outValue(out, "applied")), remaining) {
+	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != joined(pending[beforeBlock:]) {
 		t.Fatalf("migrate after clearing the way: exit %d stdout %q stderr %q", code, out, errs)
 	}
 	sealed("migrate again")
@@ -246,28 +260,24 @@ func TestMigrateDownCommand(t *testing.T) {
 	// Undoing the migrations from the one that created an append-only table (2300, the
 	// trust reconciliation sign-offs) to the newest drops that table. That is a good
 	// undo: it exits 0, and every append-only table still there stays sealed.
-	resetOneWayMarker()
 	const signoffs = 2300
-	var tail []int
-	for _, v := range all {
-		if v >= signoffs {
-			tail = append(tail, v)
-		}
-	}
-	if len(tail) == 0 || tail[0] != signoffs {
+	start, found := slices.BinarySearch(all, signoffs)
+	if !found {
 		t.Fatalf("migration %d is not among %v", signoffs, all)
 	}
-	list := joinVersions(tail)
+	tail := all[start:]
+	list := joined(tail)
 	if code, out, errs := down(list); code != 0 || outValue(out, "reverted") == "" {
 		t.Fatalf("migrate-down %s: exit %d stdout %q stderr %q", list, code, out, errs)
 	}
+	resetOneWayMarker()
 	if slices.Contains(coreObjects(t, admin), "table:trust_reconciliation_signoffs") {
 		t.Fatal("migrate-down left trust_reconciliation_signoffs")
 	}
 	if err := db.VerifySealedPresent(ctx, appDB); err != nil {
 		t.Fatalf("after migrate-down %s: %v", list, err)
 	}
-	if code, out, errs := migrateNow(); code != 0 || !slices.Equal(parsedVersions(t, outValue(out, "applied")), withMatterWallCleanup(tail)) {
+	if code, out, errs := migrateNow(); code != 0 || outValue(out, "applied") != joined(withOneWay(tail)) {
 		t.Fatalf("migrate after undoing %s: exit %d stdout %q stderr %q", list, code, out, errs)
 	}
 	sealed("migrate after undoing the sign-offs")

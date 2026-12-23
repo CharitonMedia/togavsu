@@ -1,0 +1,403 @@
+"""PASU-07 resource-light assistant and worker runtime routes."""
+
+from contract.schemas import _dt, _null, _obj, _uuid
+
+_ID = _uuid()
+_STAMP = _dt()
+_AVAILABILITY = {"type": "string", "enum": ["available", "unavailable", "unknown"]}
+_EFFORT = {"type": "string", "description": "Provider-advertised effort option, or empty to omit the effort override."}
+
+_SELECTION = _obj({
+    "connection_id": {"type": "string"},
+    "connection_revision": {"type": "integer", "minimum": 1},
+    "model": {"type": "string"},
+    "effort": _EFFORT,
+    "blocked": {"type": "boolean"},
+}, ["blocked"])
+
+_BOT = _obj({
+    "id": _ID,
+    "version": {"type": "integer", "minimum": 1},
+    "kind": {"type": "string", "enum": ["personal", "firm"]},
+    "is_default": {"type": "boolean"},
+    "owner_id": _ID,
+    "name": {"type": "string", "maxLength": 120},
+    "role": {"type": "string", "maxLength": 120},
+    "description": {"type": "string", "maxLength": 1000},
+    "instructions": {"type": "string", "maxLength": 8000},
+    "published": {"type": "boolean"},
+    "enabled": {"type": "boolean"},
+    "archived": {"type": "boolean"},
+    "archived_at": _STAMP,
+    "default_connection_id": {"type": "string"},
+    "default_connection_revision": {"type": "integer", "minimum": 0},
+    "default_model": {"type": "string"},
+    "default_effort": _EFFORT,
+    "allowed_tools": {"type": "array", "items": {"type": "string"}},
+    "allowed_scopes": {"type": "array", "items": {"type": "string"}},
+    "background_grant": {"type": "boolean"},
+    "max_tokens": {"type": "integer", "minimum": 0},
+    "max_run_seconds": {"type": "integer", "minimum": 0},
+    "selection": _SELECTION,
+    "created_at": _STAMP,
+    "updated_at": _STAMP,
+}, ["id", "version", "kind", "is_default", "owner_id", "name", "published", "enabled", "archived", "allowed_tools", "allowed_scopes", "background_grant", "max_tokens", "max_run_seconds", "created_at", "updated_at"])
+
+_MODEL = _obj({
+    "connection_id": {"type": "string"},
+    "provider": {"type": "string"},
+    "model": {"type": "string"},
+    "connection_revision": {"type": "integer", "minimum": 1},
+    "availability": _AVAILABILITY,
+    "efforts": {"type": "array", "items": {"type": "string"}},
+}, ["connection_id", "provider", "model", "connection_revision", "availability", "efforts"])
+
+_POLICY = _obj({
+    "version": {"type": "integer", "minimum": 1},
+    "max_concurrent_jobs": {"type": "integer", "minimum": 1, "maximum": 16},
+    "max_cpu_percent": {"type": "integer", "minimum": 10, "maximum": 100},
+    "memory_budget_mb": {"type": "integer", "minimum": 64, "maximum": 65536},
+    "memory_warn_mb": {"type": "integer", "minimum": 0, "maximum": 65536},
+    "vram_budget_mb": {"type": "integer", "minimum": 0, "maximum": 131072},
+    "max_tokens_per_run": {"type": "integer", "minimum": 256, "maximum": 128000},
+    "max_run_seconds": {"type": "integer", "minimum": 5, "maximum": 3600},
+    "max_personal_bots_warning": {"type": "integer", "minimum": 0, "maximum": 500},
+    "allowed_tools": {"type": "array", "items": {"type": "string"}},
+    "allowed_scopes": {"type": "array", "items": {"type": "string"}},
+    "allow_background": {"type": "boolean"},
+    "updated_at": {"type": "integer", "minimum": 0},
+}, ["version", "max_concurrent_jobs", "max_cpu_percent", "memory_budget_mb", "memory_warn_mb", "vram_budget_mb", "max_tokens_per_run", "max_run_seconds", "max_personal_bots_warning", "allowed_tools", "allowed_scopes", "allow_background"])
+
+_STAGE = _obj({
+    "id": _ID,
+    "name": {"type": "string"},
+    "status": {"type": "string"},
+    "checkpoint_id": _ID,
+    "started_at": _STAMP,
+    "completed_at": _STAMP,
+}, ["id", "name", "status"])
+
+_CHECKPOINT = _obj({
+    "id": _ID,
+    "seq": {"type": "integer", "minimum": 1},
+    "stage_id": _ID,
+    "stage_name": {"type": "string"},
+    "status": {"type": "string"},
+    "output": {"type": "string"},
+    "effect_applied": {"type": "boolean"},
+    "effect_key": {"type": "string"},
+    "connection_id": {"type": "string"},
+    "connection_revision": {"type": "integer", "minimum": 1},
+    "model": {"type": "string"},
+    "effort": _EFFORT,
+    "provider": {"type": "string"},
+    "marker": {"type": "string"},
+    "created_at": _STAMP,
+}, ["id", "seq", "stage_id", "stage_name", "status", "effect_applied", "created_at"])
+
+_APPROVAL = _obj({
+    "id": _ID,
+    "action": {"type": "string"},
+    "summary": {"type": "string"},
+    "target_namespace": {"type": "string"},
+    "target_path": {"type": "string"},
+    "payload": {"type": "string"},
+    "status": {"type": "string", "enum": ["pending", "approved", "denied"]},
+    "decided_by": _ID,
+    "decided_at": _STAMP,
+    "reason": {"type": "string"},
+}, ["id", "action", "summary", "status"])
+
+_METRICS = _obj({
+    "heap_alloc_bytes": {"type": "integer", "minimum": 0},
+    "sys_bytes": {"type": "integer", "minimum": 0},
+    "active_at_admission": {"type": "integer", "minimum": 0},
+    "queued_at_admission": {"type": "integer", "minimum": 0},
+    "duration_ms": {"type": "integer", "minimum": 0},
+}, ["heap_alloc_bytes", "sys_bytes", "active_at_admission", "queued_at_admission"])
+
+_RUN = _obj({
+    "id": _ID,
+    "bot_id": _ID,
+    "bot_kind": {"type": "string", "enum": ["personal", "firm"]},
+    "bot_name": {"type": "string"},
+    "actor_id": _ID,
+    "initiator_source": {"type": "string", "enum": ["user", "background"]},
+    "matter_id": _ID,
+    "state": {"type": "string", "enum": ["queued", "running", "awaiting_approval", "complete", "cancelled", "failed"]},
+    "input": {"type": "string", "maxLength": 16000},
+    "connection_id": {"type": "string"},
+    "connection_revision": {"type": "integer", "minimum": 1},
+    "model": {"type": "string"},
+    "effort": _EFFORT,
+    "provider": {"type": "string"},
+    "marker": {"type": "string"},
+    "allowed_tools": {"type": "array", "items": {"type": "string"}},
+    "allowed_scopes": {"type": "array", "items": {"type": "string"}},
+    "max_tokens": {"type": "integer", "minimum": 0},
+    "max_run_seconds": {"type": "integer", "minimum": 0},
+    "stages": {"type": "array", "items": _STAGE},
+    "checkpoints": {"type": "array", "items": _CHECKPOINT},
+    "pending_approval": _APPROVAL,
+    "output": {"type": "string"},
+    "error": {"type": "string"},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "metrics": _METRICS,
+    "effect_count": {"type": "integer", "minimum": 0},
+    "created_at": _STAMP,
+    "started_at": _STAMP,
+    "updated_at": _STAMP,
+    "completed_at": _STAMP,
+}, ["id", "bot_id", "bot_kind", "bot_name", "actor_id", "initiator_source", "state", "input", "connection_id", "connection_revision", "model", "allowed_tools", "allowed_scopes", "max_tokens", "max_run_seconds", "stages", "checkpoints", "warnings", "metrics", "effect_count", "created_at", "updated_at"])
+
+_ICM_REF = _obj({
+    "version": {"type": "integer", "minimum": 1},
+    "sha256": {"type": "string"},
+    "updated_by": _ID,
+    "updated_at": {"type": "integer", "minimum": 0},
+}, ["version", "sha256", "updated_by", "updated_at"])
+
+_ICM_DOC = _obj({
+    "namespace": {"type": "string", "enum": ["firm", "user", "matter", "run"]},
+    "scope_id": {"type": "string"},
+    "path": {"type": "string", "maxLength": 180},
+    "version": {"type": "integer", "minimum": 1},
+    "sha256": {"type": "string"},
+    "content": {"type": "string", "maxLength": 32000},
+    "updated_by": _ID,
+    "updated_at": _STAMP,
+    "history": {"type": "array", "items": _ICM_REF},
+}, ["namespace", "path", "version", "sha256", "content", "updated_by", "updated_at"])
+
+
+_CURSOR = {
+    "in": "query", "name": "cursor", "required": False, "schema": {"type": "string"},
+    "description": "Opaque cursor returned by the previous page.",
+}
+
+
+def add_pasu_bots_routes(api) -> None:
+    common = dict(tag="Pasu", features=["pasu-bots"], roles=["admin", "attorney", "staff"])
+    read = {**common, "scopes": ["pasu_bots:read"], "writes": False}
+    write = {**common, "scopes": ["pasu_bots:write"]}
+
+    api.add("get", "/api/v1/pasu/bots", operation_id="listPasuBots",
+            summary="List personal assistants and published firm workers",
+            description="Auto-provisions one default personal assistant for the caller and lists the caller's personal assistants plus published firm workers (administrators also see unpublished firm workers).",
+            response_schema=_obj({"bots": {"type": "array", "items": _BOT}}, ["bots"]),
+            query=["limit"], extra_parameters=[_CURSOR, {
+                "in": "query", "name": "include_archived", "required": False,
+                "schema": {"type": "boolean"},
+                "description": "Include archived bot identities whose history is preserved.",
+            }], **read)
+
+    api.add("post", "/api/v1/pasu/bots", operation_id="createPasuBot",
+            summary="Create a personal assistant or firm worker",
+            description="Staff may create personal assistants within admin-approved tool, scope, and resource budgets. Only firm administrators may create or publish firm workers. Returns memory and sizing warnings without hard-capping logical definitions.",
+            body_schema=_obj({
+                "kind": {"type": "string", "enum": ["personal", "firm"]},
+                "name": {"type": "string", "maxLength": 120},
+                "role": {"type": "string", "maxLength": 120},
+                "description": {"type": "string", "maxLength": 1000},
+                "instructions": {"type": "string", "maxLength": 8000},
+                "published": {"type": "boolean"},
+                "default_connection_id": {"type": "string"},
+                "default_connection_revision": {"type": "integer", "minimum": 1},
+                "default_model": {"type": "string"},
+                "default_effort": _EFFORT,
+                "allowed_tools": {"type": "array", "items": {"type": "string"}},
+                "allowed_scopes": {"type": "array", "items": {"type": "string"}},
+                "background_grant": {"type": "boolean"},
+                "max_tokens": {"type": "integer", "minimum": 256},
+                "max_run_seconds": {"type": "integer", "minimum": 5},
+            }, ["name"]),
+            response_schema=_obj({"bot": _BOT, "warnings": {"type": "array", "items": {"type": "string"}}}, ["bot", "warnings"]),
+            success="201", **write)
+
+    api.add("get", "/api/v1/pasu/bots/{bot_id}", operation_id="getPasuBot",
+            summary="Read one bot definition and caller selection",
+            description="Returns the bot identity and the caller's saved Model·Effort choice with its live blocked flag.",
+            response_schema=_BOT, **read)
+
+    api.add("patch", "/api/v1/pasu/bots/{bot_id}", operation_id="updatePasuBot",
+            summary="Configure, publish, disable, or archive a bot",
+            description="Owner updates personal assistants within admin grants; only administrators update or publish firm workers. Archiving preserves bot definitions and run history without erasing records.",
+            body_schema=_obj({
+                "version": {"type": "integer", "minimum": 1},
+                "name": _null({"type": "string", "maxLength": 120}),
+                "role": _null({"type": "string", "maxLength": 120}),
+                "description": _null({"type": "string", "maxLength": 1000}),
+                "instructions": _null({"type": "string", "maxLength": 8000}),
+                "published": _null({"type": "boolean"}),
+                "enabled": _null({"type": "boolean"}),
+                "archived": _null({"type": "boolean"}),
+                "default_connection_id": _null({"type": "string"}),
+                "default_connection_revision": _null({"type": "integer", "minimum": 0}),
+                "default_model": _null({"type": "string"}),
+                "default_effort": _null(_EFFORT),
+                "allowed_tools": _null({"type": "array", "items": {"type": "string"}}),
+                "allowed_scopes": _null({"type": "array", "items": {"type": "string"}}),
+                "background_grant": _null({"type": "boolean"}),
+                "max_tokens": _null({"type": "integer", "minimum": 256}),
+                "max_run_seconds": _null({"type": "integer", "minimum": 5}),
+            }, ["version"]),
+            response_schema=_BOT, **write)
+
+    api.add("put", "/api/v1/pasu/bots/{bot_id}/selection", operation_id="setPasuBotSelection",
+            summary="Save caller next-turn Model·Effort selection for a bot",
+            description="Persists the caller's next-turn Model·Effort picker choice for this bot without changing admin worker defaults, published profiles, grants, resource limits, or queued/running runs.",
+            body_schema=_obj({
+                "connection_id": {"type": "string"},
+                "connection_revision": {"type": "integer", "minimum": 0},
+                "model": {"type": "string"},
+                "effort": _EFFORT,
+            }),
+            response_schema=_SELECTION, **write)
+
+    api.add("get", "/api/v1/pasu/bots/models", operation_id="listPasuBotModels",
+            summary="List approved BotStage Model·Effort picker options",
+            description="Reuses PASU-06's refresh-on-open catalog projection for the bot_stage operation without polling, send-time health checks, or key exposure.",
+            response_schema=_obj({
+                "models": {"type": "array", "items": _MODEL},
+                "page": _obj({"limit": {"type": "integer", "minimum": 1, "maximum": 200}, "next_cursor": _null({"type": "string"})}, ["limit", "next_cursor"]),
+            }, ["models", "page"]),
+            query=["limit"], extra_parameters=[{
+                "in": "query", "name": "cursor", "required": False, "schema": {"type": "string"},
+                "description": "Opaque cursor returned by the previous page.",
+            }, {
+                "in": "query", "name": "bot_id", "required": False, "schema": _ID,
+                "description": "Ask for the effective classification of this bot (including any inherited protected ICM context) instead of general.",
+            }, {
+                "in": "query", "name": "matter_id", "required": False, "schema": _ID,
+                "description": "Ask for the protected classification of this matter instead of general.",
+            }], **read)
+
+    api.add("get", "/api/v1/pasu/bots/runtime", operation_id="getPasuBotRuntime",
+            summary="Read bot runtime budgets, queue counts, and measured footprint",
+            description="Reports active/queued job counts, logical identity counts, measured memory and goroutine footprint, and memory pressure warnings.",
+            response_schema=_obj({
+                "policy": _POLICY,
+                "counts": _obj({
+                    "total_bots": {"type": "integer", "minimum": 0},
+                    "active_bots": {"type": "integer", "minimum": 0},
+                    "archived_bots": {"type": "integer", "minimum": 0},
+                    "active_runs": {"type": "integer", "minimum": 0},
+                    "queued_runs": {"type": "integer", "minimum": 0},
+                    "awaiting_approval": {"type": "integer", "minimum": 0},
+                }, ["total_bots", "active_bots", "archived_bots", "active_runs", "queued_runs", "awaiting_approval"]),
+                "footprint": _obj({
+                    "heap_alloc_bytes": {"type": "integer", "minimum": 0},
+                    "sys_bytes": {"type": "integer", "minimum": 0},
+                    "goroutines": {"type": "integer", "minimum": 0},
+                    "idle_bot_workers": {"type": "integer", "minimum": 0},
+                }, ["heap_alloc_bytes", "sys_bytes", "goroutines", "idle_bot_workers"]),
+                "memory_pressure": {"type": "boolean"},
+                "warnings": {"type": "array", "items": {"type": "string"}},
+            }, ["policy", "counts", "footprint", "memory_pressure", "warnings"]), **read)
+
+    api.add("put", "/api/v1/pasu/bots/policy", operation_id="updatePasuBotPolicy",
+            summary="Update firm bot runtime budgets and grant ceilings",
+            description="Administrator only. Configures concurrency, CPU/RAM/VRAM/token/time budgets, soft sizing warning threshold, allowed tools, allowed scopes, and revocable background-run policy.",
+            body_schema=_obj({
+                "expected_version": {"type": "integer", "minimum": 1},
+                "max_concurrent_jobs": {"type": "integer", "minimum": 1, "maximum": 16},
+                "max_cpu_percent": {"type": "integer", "minimum": 10, "maximum": 100},
+                "memory_budget_mb": {"type": "integer", "minimum": 64, "maximum": 65536},
+                "memory_warn_mb": {"type": "integer", "minimum": 0, "maximum": 65536},
+                "vram_budget_mb": {"type": "integer", "minimum": 0, "maximum": 131072},
+                "max_tokens_per_run": {"type": "integer", "minimum": 256, "maximum": 128000},
+                "max_run_seconds": {"type": "integer", "minimum": 5, "maximum": 3600},
+                "max_personal_bots_warning": {"type": "integer", "minimum": 0, "maximum": 500},
+                "allowed_tools": {"type": "array", "items": {"type": "string"}},
+                "allowed_scopes": {"type": "array", "items": {"type": "string"}},
+                "allow_background": {"type": "boolean"},
+            }, ["expected_version", "max_concurrent_jobs", "max_cpu_percent", "memory_budget_mb", "memory_warn_mb", "vram_budget_mb", "max_tokens_per_run", "max_run_seconds", "max_personal_bots_warning", "allowed_tools", "allowed_scopes", "allow_background"]),
+            response_schema=_POLICY, **{**write, "roles": ["admin"]})
+
+    api.add("get", "/api/v1/pasu/bots/runs", operation_id="listPasuBotRuns",
+            summary="List visible bot runs and queue items",
+            description="Lists runs visible to the caller (own runs plus firm worker runs for administrators), newest first.",
+            response_schema=_obj({"runs": {"type": "array", "items": _RUN}}, ["runs"]),
+            query=["limit"], extra_parameters=[
+                _CURSOR,
+                {"in": "query", "name": "bot_id", "required": False, "schema": _ID},
+                {"in": "query", "name": "state", "required": False, "schema": {"type": "string", "enum": ["queued", "running", "awaiting_approval", "complete", "cancelled", "failed"]}},
+                {"in": "query", "name": "matter_id", "required": False, "schema": _ID},
+            ], **read)
+
+    api.add("post", "/api/v1/pasu/bots/{bot_id}/runs", operation_id="startPasuBotRun",
+            summary="Admit a bot turn into the bounded persistent queue",
+            description="Validates bot status, grants, matter visibility, and exact Model·Effort choice before queueing or inference. Captures the exact selection immutably at admission, honors idempotency keys, queues excess work behind active slots, and never falls back.",
+            body_schema=_obj({
+                "input": {"type": "string", "maxLength": 16000},
+                "matter_id": {"type": "string"},
+                "initiator_source": {"type": "string", "enum": ["user", "background"]},
+                "idempotency_key": {"type": "string", "maxLength": 200},
+                "connection_id": {"type": "string"},
+                "connection_revision": {"type": "integer", "minimum": 1},
+                "model": {"type": "string"},
+                "effort": _EFFORT,
+                "requested_action": {"type": "string", "enum": ["", "icm_write"]},
+                "action_namespace": {"type": "string", "enum": ["", "firm", "user", "matter"]},
+                "action_path": {"type": "string", "maxLength": 180},
+            }, ["input"]),
+            response_schema=_RUN, success="201",
+            extra_responses={"200": {"description": "Idempotent replay of an already admitted run.", "content": {"application/json": {"schema": _RUN}}}},
+            **write)
+
+    api.add("get", "/api/v1/pasu/bots/runs/{run_id}", operation_id="getPasuBotRun",
+            summary="Read one bot run, its stages, and checkpoints",
+            description="Returns durable run status, captured route and receipts, DB-authoritative checkpoints, and any pending approval.",
+            response_schema=_RUN, **read)
+
+    api.add("post", "/api/v1/pasu/bots/runs/{run_id}/cancel", operation_id="cancelPasuBotRun",
+            summary="Cancel a queued, running, or awaiting-approval bot run",
+            description="Cancels in-flight execution and transitions the persistent run record to cancelled without losing receipts.",
+            response_schema=_RUN, **write)
+
+    api.add("post", "/api/v1/pasu/bots/runs/{run_id}/approve", operation_id="decidePasuBotApproval",
+            summary="Approve or deny a consequential bot stage action",
+            description="Explicit human decision gate for consequential actions. Approval rechecks live grants and executes the stage effect idempotently once.",
+            body_schema=_obj({
+                "decision": {"type": "string", "enum": ["approve", "deny"]},
+                "reason": {"type": "string", "maxLength": 1000},
+            }, ["decision"]),
+            response_schema=_RUN, **write)
+
+    api.add("post", "/api/v1/pasu/bots/runs/{run_id}/resume", operation_id="resumePasuBotRun",
+            summary="Resume a bot run from its latest DB-authoritative checkpoint",
+            description="Resumes after a cold restart, failure, or approved model switch while rechecking live actor, bot, matter, and route authorization and never duplicating completed effects.",
+            body_schema=_obj({
+                "connection_id": {"type": "string"},
+                "connection_revision": {"type": "integer", "minimum": 1},
+                "model": {"type": "string"},
+                "effort": _EFFORT,
+            }),
+            response_schema=_RUN, **write)
+
+    api.add("get", "/api/v1/pasu/bots/icm", operation_id="listPasuBotICM",
+            summary="List versioned ICM documents in a logical namespace",
+            description="Reads access-checked native ICM namespaces (firm, user, matter, run) including AGENTS.md catalogs and CONTEXT.md contracts.",
+            response_schema=_obj({
+                "namespace": {"type": "string", "enum": ["firm", "user", "matter", "run"]},
+                "scope_id": {"type": "string"},
+                "documents": {"type": "array", "items": _ICM_DOC},
+            }, ["namespace", "documents"]),
+            query=["limit"], extra_parameters=[
+                _CURSOR,
+                {"in": "query", "name": "namespace", "required": True, "schema": {"type": "string", "enum": ["firm", "user", "matter", "run"]}},
+                {"in": "query", "name": "scope_id", "required": False, "schema": {"type": "string"}},
+                {"in": "query", "name": "path", "required": False, "schema": {"type": "string", "maxLength": 180}},
+            ], **read)
+
+    api.add("put", "/api/v1/pasu/bots/icm", operation_id="putPasuBotICM",
+            summary="Write a versioned ICM document in a logical namespace",
+            description="Stores a versioned virtual document (such as AGENTS.md or CONTEXT.md) inside firm, user, matter, or run storage while denying traversal, symlinks, and unauthorized cross-scope writes.",
+            body_schema=_obj({
+                "namespace": {"type": "string", "enum": ["firm", "user", "matter", "run"]},
+                "scope_id": {"type": "string"},
+                "path": {"type": "string", "maxLength": 180},
+                "content": {"type": "string", "maxLength": 32000},
+                "expected_version": {"type": "integer", "minimum": 0},
+            }, ["namespace", "path", "content"]),
+            response_schema=_ICM_DOC, **write)

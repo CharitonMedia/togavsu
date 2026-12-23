@@ -1,0 +1,440 @@
+package doctender
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
+)
+
+func pasuTestRoots(servers ...*httptest.Server) *x509.CertPool {
+	roots := x509.NewCertPool()
+	for _, server := range servers {
+		roots.AddCert(server.Certificate())
+	}
+	return roots
+}
+
+func TestPasuTransportDiscoveryAndOneShotPrivacy(t *testing.T) {
+	var discover, calls atomic.Int32
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(100)
+	}))
+	defer target.Close()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			discover.Add(1)
+			if r.Method != http.MethodGet || r.ContentLength > 0 {
+				t.Error("discovery included payload")
+			}
+			_, _ = w.Write([]byte("{\"data\":[{\"id\":\"synthetic\"}]}"))
+		case "/v1/chat/completions":
+			calls.Add(1)
+			if r.Method != http.MethodPost {
+				t.Error("expected one POST")
+			}
+			http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	tr := PasuTransport{Timeout: 2 * time.Second, RootCAs: pasuTestRoots(server)}
+	local := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
+	models, err := tr.Discover(context.Background(), local, func(context.Context) (string, error) { return "", nil })
+	if err != nil || len(models) != 1 || models[0] != "synthetic" || discover.Load() != 1 {
+		t.Fatalf("discover %v err %v", models, err)
+	}
+	req := Request{Parts: []Part{{Text: "synthetic confidential marker"}}}
+	d := inference.Dispatch{Connection: local, Model: "synthetic"}
+	_, _, err = tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, nil, req)
+	if !errors.Is(err, inference.ErrProvider) || calls.Load() != 1 {
+		t.Fatalf("redirect was followed: calls %d err %v", calls.Load(), err)
+	}
+}
+
+func TestPasuTransportPublicDNSIsPinnedAndPrivateAnswersAreRefused(t *testing.T) {
+	ctx := context.Background()
+	c := inference.Connection{Provider: inference.Compatible, BaseURL: "https://inference.example.test/v1", CredentialRef: "fixture"}
+	lookups, dials := 0, 0
+	tr := PasuTransport{Timeout: time.Second,
+		Resolve: func(_ context.Context, host string) ([]net.IPAddr, error) {
+			lookups++
+			if host != "inference.example.test" {
+				t.Fatalf("resolved unknown host %q", host)
+			}
+			return []net.IPAddr{{IP: net.ParseIP("1.1.1.1")}}, nil
+		},
+		Dial: func(_ context.Context, _, address string) (net.Conn, error) {
+			dials++
+			if address != "1.1.1.1:443" {
+				t.Fatalf("resolved a second time or dialed different host: %q", address)
+			}
+			return nil, errors.New("synthetic dial stop")
+		}}
+	_, err := tr.Discover(ctx, c, func(context.Context) (string, error) { return "synthetic-key", nil })
+	if err == nil || lookups != 1 || dials != 1 {
+		t.Fatalf("resolve=%d dial=%d error=%v", lookups, dials, err)
+	}
+	tr.Resolve = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("1.1.1.1")}, {IP: net.ParseIP("169.254.1.2")}}, nil
+	}
+	_, err = tr.Discover(ctx, c, func(context.Context) (string, error) { return "synthetic-key", nil })
+	if !errors.Is(err, inference.ErrDenied) || dials != 1 {
+		t.Fatalf("reserved peer admitted: dial=%d err=%v", dials, err)
+	}
+}
+
+func TestPasuTransportRawFailureIsNotPropagated(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       error
+	}{
+		{"explicit rate limit", "synthetic-upstream-body-with-privileged-content", http.StatusTooManyRequests, inference.ErrProvider},
+		{"unknown upstream outcome", "synthetic-gateway-timeout", http.StatusGatewayTimeout, inference.ErrProvider},
+		{"mismatched model", `{"model":"other"}`, http.StatusTooManyRequests, inference.ErrProvider},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+			d := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "synthetic"}
+			_, _, err := tr.Call(context.Background(), d, func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic prompt"}}})
+			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), "privileged-content") {
+				t.Fatalf("raw failure: %v", err)
+			}
+		})
+	}
+}
+
+func TestPasuDiscoveryRejectsMissingShapeAndSecretIdentifiers(t *testing.T) {
+	const key = "synthetic-fixture-credential"
+	authorize := func(context.Context) (string, error) { return key, nil }
+	for _, tc := range []struct {
+		name   string
+		answer string
+		ok     bool
+	}{
+		{"empty object", "{}", false},
+		{"error object", `{"error":{"message":"synthetic error body"}}`, false},
+		{"null array", `{"data":null}`, false},
+		{"trailing value", `{"data":[]}{}`, false},
+		{"malformed model", `{"data":[{}]}`, false},
+		{"echo", `{"data":[{"id":"private-` + key + `"},{"id":"public-model"}]}`, false},
+		{"valid model", `{"data":[{"id":"public-model"}]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer "+key {
+					t.Error("expected scoped fixture key")
+				}
+				_, _ = w.Write([]byte(tc.answer))
+			}))
+			defer s.Close()
+			tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(s)}
+			models, err := tr.Discover(context.Background(), inference.Connection{Provider: inference.Local, BaseURL: s.URL + "/v1", CredentialRef: "fixture"}, authorize)
+			if tc.ok {
+				if err != nil || len(models) != 1 || models[0] != "public-model" {
+					t.Fatal("discovery exposed credential or dropped public model")
+				}
+			}
+			if !tc.ok && !errors.Is(err, inference.ErrProvider) {
+				t.Fatalf("malformed discovery success: %v", err)
+			}
+		})
+	}
+}
+
+func TestPasuTransportLateAuthorizationDeniesBeforeWire(t *testing.T) {
+	var checks, dials atomic.Int32
+	tr := PasuTransport{Timeout: time.Second,
+		Resolve: func(context.Context, string) ([]net.IPAddr, error) {
+			checks.Add(1)
+			return []net.IPAddr{{IP: net.ParseIP("1.1.1.1")}}, nil
+		},
+		Dial: func(context.Context, string, string) (net.Conn, error) { dials.Add(1); return nil, inference.ErrDenied }}
+	d := inference.Dispatch{Connection: inference.Connection{Provider: inference.Compatible, BaseURL: "https://synthetic.example.test/v1", CredentialRef: "fixture"}, Model: "fixture-model"}
+	_, facts, err := tr.Call(context.Background(), d, func(context.Context) (string, error) {
+		if checks.Load() != 1 {
+			t.Fatal("late authorization ran before endpoint was resolved")
+		}
+		return "", inference.ErrDenied
+	}, nil, Request{Parts: []Part{{Text: "synthetic matter fixture"}}})
+	if !errors.Is(err, inference.ErrDenied) || facts.Sent || dials.Load() != 0 {
+		t.Fatalf("late policy refusal reached wire: %v %v %d", err, facts.Sent, dials.Load())
+	}
+}
+
+func TestPasuTransportRechecksConnectedPeerAndRequiresIntent(t *testing.T) {
+	for _, tc := range []string{"revoked after dial", "intent storage failed"} {
+		t.Run(tc, func(t *testing.T) {
+			var requests atomic.Int32
+			var connected bool
+			var intents, checks int
+			server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+			defer server.Close()
+			tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server), Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+				connected = err == nil
+				return c, err
+			}}
+			want := inference.ErrDenied
+			if tc == "intent storage failed" {
+				want = inference.ErrConfig
+			}
+			_, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "fixture"},
+				func(context.Context) (string, error) {
+					checks++
+					if connected {
+						return "", inference.ErrDenied
+					}
+					return "", nil
+				}, func(context.Context) error {
+					intents++
+					if !connected {
+						t.Fatal("intent was checked before the vetted socket connected")
+					}
+					if tc == "intent storage failed" {
+						return inference.ErrConfig
+					}
+					return nil
+				}, Request{Parts: []Part{{Text: "synthetic"}}})
+			wantChecks := 2
+			if tc == "intent storage failed" {
+				wantChecks = 1
+			}
+			if !errors.Is(err, want) || intents != 1 || checks != wantChecks || facts.Sent || facts.WireState != "not_sent" || requests.Load() != 0 {
+				t.Fatalf("blocked send: %v %#v intents=%d grants=%d requests=%d", err, facts, intents, checks, requests.Load())
+			}
+		})
+	}
+}
+
+func TestPasuTransportAdmissionDeadlineIsTerminal(t *testing.T) {
+	for _, phase := range []string{"intent", "grant"} {
+		t.Run(phase, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+			defer server.Close()
+			checked := false
+			waitThenRefuse := func(ctx context.Context) error { <-ctx.Done(); return inference.ErrDenied }
+			tr := PasuTransport{Timeout: 250 * time.Millisecond, RootCAs: pasuTestRoots(server)}
+			_, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "fixture"},
+				func(ctx context.Context) (string, error) {
+					if checked && phase == "grant" {
+						return "", waitThenRefuse(ctx)
+					}
+					checked = true
+					return "", nil
+				}, func(ctx context.Context) error {
+					if phase == "intent" {
+						return waitThenRefuse(ctx)
+					}
+					return nil
+				}, Request{Parts: []Part{{Text: "synthetic request"}}})
+			if !errors.Is(err, context.DeadlineExceeded) ||
+				facts.WireState != "not_sent" || calls.Load() != 0 {
+				t.Fatalf("local admission deadline was not terminal: %v %#v", err, facts)
+			}
+		})
+	}
+}
+
+func TestPasuProviderModelAndErrorValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, meta                 string
+		wantErr, reported, matched bool
+	}{
+		{"approved response and matched model", `,"model":"selected"`, false, true, true},
+		{"explicit different model", `,"model":"different"`, true, true, false},
+		{"provider error envelope with answer text", `,"error":{"message":"synthetic failure"}`, true, false, false},
+		{"model omitted", "", false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"synthetic answer"}}]` + tc.meta + `}`))
+			}))
+			defer server.Close()
+			tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+			ans, facts, err := tr.Call(context.Background(), inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}, Model: "selected"},
+				func(context.Context) (string, error) { return "", nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
+			if (err != nil) != tc.wantErr || !facts.Sent || facts.ModelReported != tc.reported || facts.ModelMatched != tc.matched {
+				t.Fatalf("answer %v facts %#v err %v", ans, facts, err)
+			}
+			if !tc.wantErr && ans.Model != "selected" {
+				t.Fatal("approved request did not retain selected model")
+			}
+		})
+	}
+}
+
+func TestPasuDiscoverySeparatesProviderTimeoutFromCallerCancellation(t *testing.T) {
+	conn := inference.Connection{Provider: inference.Compatible, BaseURL: "https://synthetic.example.test/v1", CredentialRef: "fixture"}
+	tr := PasuTransport{Timeout: 20 * time.Millisecond, Resolve: func(ctx context.Context, _ string) ([]net.IPAddr, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	key := func(context.Context) (string, error) { return "synthetic-key", nil }
+	if _, _, err := tr.DiscoverCatalog(context.Background(), conn, key); !errors.Is(err, inference.ErrProvider) {
+		t.Fatalf("provider timeout: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := tr.DiscoverCatalog(ctx, conn, key); !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller cancellation: %v", err)
+	}
+}
+
+func TestPasuTransportRefusesCredentialInCompletion(t *testing.T) {
+	const key = "synthetic-private-provider-credential"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"model":"fixture","choices":[{"message":{"content":"echo ` + key + `"}}]}`))
+	}))
+	defer server.Close()
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+	dispatch := inference.Dispatch{Connection: inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1", CredentialRef: "fixture"}, Model: "fixture"}
+	ans, _, err := tr.Call(t.Context(), dispatch, func(context.Context) (string, error) { return key, nil }, nil, Request{Parts: []Part{{Text: "synthetic"}}})
+	if !errors.Is(err, inference.ErrProvider) || ans.Text != "" {
+		t.Fatal("credential-bearing completion was not rejected")
+	}
+}
+
+func TestPasuDiscoveryReadsDocumentedAnthropicCursor(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/v1/models" {
+			t.Error("model listing changed endpoint")
+		}
+		switch r.URL.Query().Get("after_id") {
+		case "":
+			_, _ = w.Write([]byte(`{"data":[{"id":"first"}],"has_more":true,"last_id":"first"}`))
+		case "first":
+			_, _ = w.Write([]byte(`{"data":[{"id":"second"}],"has_more":false,"last_id":"second"}`))
+		default:
+			t.Error("unexpected model cursor")
+		}
+	}))
+	defer server.Close()
+	wire := &pasuRoundTripper{}
+	ctx := t.Context()
+	ids, _, complete, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
+	if err != nil || !complete || strings.Join(ids, ",") != "first,second" || requests.Load() != 2 {
+		t.Fatalf("expected complete two-page inventory: %v %v %v", ids, complete, err)
+	}
+	ids, _, complete, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
+	if err != nil || complete || strings.Join(ids, ",") != "first" || requests.Load() != 3 {
+		t.Fatalf("unknown provider pagination should stay partial: %v %v %v", ids, complete, err)
+	}
+}
+
+func TestPasuLocalRequiresTrustedHTTPS(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write([]byte(`{"data":[{"id":"fixture"}]}`))
+	}))
+	defer server.Close()
+	c := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
+	auth := func(context.Context) (string, error) { return "", nil }
+	tr := PasuTransport{Timeout: time.Second}
+	if _, err := tr.Discover(t.Context(), c, auth); !errors.Is(err, inference.ErrProvider) || requests.Load() != 0 {
+		t.Fatalf("untrusted TLS reached the provider's HTTP handler: %v", err)
+	}
+	tr.RootCAs = pasuTestRoots(server)
+	if ids, err := tr.Discover(t.Context(), c, auth); err != nil || len(ids) != 1 || requests.Load() != 1 {
+		t.Fatalf("trusted local TLS did not discover a model: %v %v", ids, err)
+	}
+	c.BaseURL = "http" + strings.TrimPrefix(c.BaseURL, "https")
+	if _, err := tr.Discover(t.Context(), c, auth); !errors.Is(err, inference.ErrDenied) || requests.Load() != 1 {
+		t.Fatalf("unencrypted local discovery accepted: %v", err)
+	}
+}
+
+func TestPasuLocalTailnetDNSRequiresPrivateTailnetPeers(t *testing.T) {
+	c := inference.Connection{Provider: inference.Local, BaseURL: "https://model.fixture.ts.net:8443/v1"}
+	tr := PasuTransport{Timeout: time.Second, Resolve: func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("100.64.0.18")}, {IP: net.ParseIP("fd7a:115c:a1e0::18")}}, nil
+	}}
+	if _, _, err := tr.client(t.Context(), c, false); err != nil {
+		t.Fatal("existing TLS tailnet address is not accepted")
+	}
+	tr.Resolve = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("100.64.0.18")}, {IP: net.ParseIP("192.168.0.18")}}, nil
+	}
+	if _, _, err := tr.client(t.Context(), c, false); !errors.Is(err, inference.ErrDenied) {
+		t.Fatal("mixed address scopes unexpectedly accepted")
+	}
+}
+
+func TestPasuTransportEffortMetadataAndDispatch(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[` +
+				`{"id":"reasoner","efforts":["low","medium","high","bogus"]},` +
+				`{"id":"auto-reasoner","capabilities":{"reasoning_efforts":["auto","high"]}},` +
+				`{"id":"plain"}` +
+				`]}`))
+		case "/v1/chat/completions":
+			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+				t.Errorf("decode request: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"model":"reasoner","choices":[{"message":{"content":"synthetic answer"}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	c := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+	auth := func(context.Context) (string, error) { return "", nil }
+	ids, efforts, complete, err := tr.DiscoverCatalogMetadata(t.Context(), c, auth)
+	if err != nil || !complete || len(ids) != 3 {
+		t.Fatalf("DiscoverCatalogMetadata = %v, %v, %v, %v", ids, efforts, complete, err)
+	}
+	if strings.Join(efforts["reasoner"], ",") != "low,medium,high" {
+		t.Fatalf("reasoner efforts = %v, want [low medium high]", efforts["reasoner"])
+	}
+	if strings.Join(efforts["auto-reasoner"], ",") != "auto,high" {
+		t.Fatalf("auto-reasoner efforts = %v, want [auto high]", efforts["auto-reasoner"])
+	}
+	if plainEfforts, present := efforts["plain"]; !present || len(plainEfforts) != 0 {
+		t.Fatalf("plain efforts = %v (present=%v), want present empty", plainEfforts, present)
+	}
+	dispatch := inference.Dispatch{Connection: c, Model: "reasoner"}
+	if _, _, err := tr.Call(t.Context(), dispatch, auth, nil, Request{Parts: []Part{{Text: "synthetic"}}, Effort: "high", MaxTokens: 512}); err != nil {
+		t.Fatalf("Call with effort: %v", err)
+	}
+	if gotBody["reasoning_effort"] != "high" {
+		t.Fatalf("reasoning_effort sent = %v, want high", gotBody["reasoning_effort"])
+	}
+	if gotBody["max_tokens"] != float64(512) {
+		t.Fatalf("max_tokens sent = %v, want 512", gotBody["max_tokens"])
+	}
+	gotBody = nil
+	if _, _, err := tr.Call(t.Context(), dispatch, auth, nil, Request{Parts: []Part{{Text: "synthetic"}}, Effort: "auto"}); err != nil {
+		t.Fatalf("Call with auto effort: %v", err)
+	}
+	if _, present := gotBody["reasoning_effort"]; present {
+		t.Fatalf("auto effort unexpectedly set reasoning_effort: %v", gotBody["reasoning_effort"])
+	}
+	if _, present := gotBody["max_tokens"]; present {
+		t.Fatalf("unset MaxTokens unexpectedly set max_tokens: %v", gotBody["max_tokens"])
+	}
+}

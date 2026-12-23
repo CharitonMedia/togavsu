@@ -124,9 +124,9 @@ expect_refusal 'usage:' bash "$signer"
 expect_refusal 'not a release tag' bash "$signer" bogus "$test_work/tags"
 expect_refusal 'module tags file is missing' bash "$signer" "$tag" "$test_work/missing"
 printf 'documents v1.1.0\n' > "$test_work/incomplete"
-expect_refusal '16 alpha modules' bash "$signer" "$tag" "$test_work/incomplete"
+expect_refusal '18 alpha modules' bash "$signer" "$tag" "$test_work/incomplete"
 
-# Generate workflow-shaped assets and GitHub-shaped source tarballs for all 16
+# Generate workflow-shaped assets and GitHub-shaped source tarballs for all 18
 # unmodified reference packages. Patch tests compare every byte outside two lines.
 python3 - "$modules_dir" "$test_work" "$tag" "$(git -C "$root" rev-parse HEAD)" <<'PY'
 import hashlib, json, pathlib, re, sys, tarfile, zipfile
@@ -182,7 +182,7 @@ if new != expected:
     sys.exit('patch changed bytes outside container.image/container.digest')
 PY
 done < "$test_work/tags"
-echo "PASS argument checks and minimal manifest patches for 16 reference modules"
+echo "PASS argument checks and minimal manifest patches for 18 reference modules"
 cat > "$test_work/edge.yaml" <<'YAML'
 id: documents
 version: '1.1.0'
@@ -261,8 +261,8 @@ expect_refusal 'core digest record does not match' bash "$signer" "$tag" "$test_
 cp "$test_work/core-digests.good" "$core_digests"
 echo "PASS held tag with verified images and wrong/concatenated revision records refused before signing"
 
-# Full offline signing run: 19 dispatches (core, supervisor, togavsu-laya and 16 modules), 16 packages on
-# module releases, the same 16 and one index on the core release.
+# Full offline signing run: 21 dispatches (core, supervisor, togavsu-laya and 18 modules), 18 packages on
+# module releases, the same 18 and one index on the core release.
 WORKDIR=$test_work/requested-work bash "$signer" "$tag" "$test_work/tags" > "$test_work/sign.log" 2>&1 || { cat "$test_work/sign.log" >&2; fail 'full signing run'; }
 [[ ! -e $test_work/requested-work ]] || fail 'WORKDIR was not removed'
 index=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/modules.json
@@ -418,7 +418,7 @@ expect_refusal 'package container.digest mismatch' env TOGAVSU_RELEASE_TAG="$tag
 cp "$test_work/package.good" "$package"
 cp "$test_work/index.good" "$index"
 jq '.modules[1]=.modules[0]' "$test_work/index.good" > "$index"
-expect_refusal '16 alpha modules' env TOGAVSU_RELEASE_TAG="$tag" bash "$verifier"
+expect_refusal '18 alpha modules' env TOGAVSU_RELEASE_TAG="$tag" bash "$verifier"
 cp "$test_work/index.good" "$index"
 echo "PASS package signature, archived container.digest and complete-module-set checks"
 

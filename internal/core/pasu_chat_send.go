@@ -1,0 +1,973 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/access"
+	"github.com/CharitonMedia/togavsu/internal/doctender"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
+)
+
+// The send side of Pasu chat: the Model·Effort picker projection, message
+// admission, the inference run, and cancel/retry. A send records the exact
+// approved route it used at admission time; a historical send never changes
+// when the connection catalog moves on. Messages live inside the sealed
+// conversation record; one small sealed row per message maps the message id
+// to its conversation so cancel and retry find it without a scan.
+
+// pasuChatRuns holds the cancel func of every in-flight assistant reply, so
+// the cancel route can stop a provider call instead of only marking the row.
+var pasuChatRuns sync.Map // assistant message ID (string) -> context.CancelFunc
+
+func cancelPasuChatRuns() {
+	pasuChatRuns.Range(func(_, v any) bool {
+		if fn, ok := v.(context.CancelFunc); ok {
+			fn()
+		}
+		return true
+	})
+}
+
+func (a *App) onSettingChanged(ctx context.Context, key string) {
+	if key == string(pasu.Chat) && pasu.Require(ctx, a.Settings, pasu.Chat) != nil {
+		cancelPasuChatRuns()
+	}
+}
+
+// pasuChatCatalogAllow admits exactly the chat operation at the classification
+// the conversation itself decided. The caller has already passed the staff,
+// surface and scope checks; this closure adds the exact-key binding.
+func pasuChatCatalogAllow(_ context.Context, k inference.Key, class inference.DataClass) error {
+	if k.Operation != inference.Chat || (class != inference.General && class != inference.Protected) {
+		return inference.ErrDenied
+	}
+	return nil
+}
+
+type pasuChatModelOption struct {
+	ConnectionID       string   `json:"connection_id"`
+	Provider           string   `json:"provider"`
+	Model              string   `json:"model"`
+	ConnectionRevision int64    `json:"connection_revision"`
+	Availability       string   `json:"availability"`
+	Efforts            []string `json:"efforts"`
+}
+
+// pasuChatModels is the picker projection: the current approved catalog for
+// this actor and classification, with provider labels only. Opening the picker
+// reads this endpoint — no provider call, no polling, no send-time health
+// check, and no base URL, account ID or credential anywhere.
+func (a *App) pasuChatModels(w http.ResponseWriter, r *http.Request) {
+	p, err := a.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := a.pasuChatGuard(r.Context(), p, false); err != nil {
+		writeErr(w, err)
+		return
+	}
+	size, err := a.pasuLimit(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	cursor := r.URL.Query().Get("cursor")
+	if cursor != "" {
+		if len(cursor) > domain.PasuChatCursorMaxBytes {
+			writeErr(w, domain.Invalid("cursor", "invalid model cursor"))
+			return
+		}
+		if _, err := base64.RawURLEncoding.DecodeString(cursor); err != nil {
+			writeErr(w, domain.Invalid("cursor", "invalid model cursor"))
+			return
+		}
+	}
+	class := inference.General
+	if raw := r.URL.Query().Get("conversation_id"); raw != "" {
+		convID, err := domain.ParseID(raw)
+		if err != nil {
+			writeErr(w, domain.NotFound("conversation"))
+			return
+		}
+		rec, _, err := a.pasuChatLoadRecord(r.Context(), p, convID)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		class, err = a.pasuChatEffectiveClass(r.Context(), p, rec, int64(none))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if raw := r.URL.Query().Get("matter_id"); raw != "" {
+		matterID := domain.ID(raw)
+		gate := access.Gate{Policy: a.Practice.Policy}
+		if err := gate.VisibleMatter(r.Context(), p, matterID); err != nil {
+			writeErr(w, domain.NotFound("matter"))
+			return
+		}
+		class = inference.Protected
+	}
+	approved, err := a.pasuApprovedModels(r.Context(), p, inference.Chat, class, pasuChatCatalogAllow)
+	if err != nil {
+		writeErr(w, pasuInferenceErr(err))
+		return
+	}
+	// Picker-open refresh (#362): one authorized metadata refresh per distinct
+	// approved connection, so the projection below reflects current provider
+	// metadata instead of only the stored inventory. A provider that does not
+	// answer keeps the stored inventory (ErrProvider is tolerated and the
+	// projection still serves); any other failure propagates. The refresh
+	// coalesces in-flight calls per connection, so concurrent opens do not
+	// stampede the provider.
+	if cursor == "" {
+		refreshed := make(map[string]bool, len(approved))
+		for _, m := range approved {
+			if refreshed[m.ConnectionID] {
+				continue
+			}
+			refreshed[m.ConnectionID] = true
+			if err := a.refreshPasuApprovedModelsForRoute(r.Context(), p, m.Key, class, pasuChatCatalogAllow); err != nil && !errors.Is(err, inference.ErrProvider) {
+				writeErr(w, pasuInferenceErr(err))
+				return
+			}
+		}
+		// Recompute the projection after the refreshes so the picker shows the
+		// metadata they just wrote.
+		approved, err = a.pasuApprovedModels(r.Context(), p, inference.Chat, class, pasuChatCatalogAllow)
+		if err != nil {
+			writeErr(w, pasuInferenceErr(err))
+			return
+		}
+	}
+	store, err := a.inferenceStore()
+	if err != nil {
+		writeErr(w, pasuInferenceErr(err))
+		return
+	}
+	registry, err := store.Current(r.Context())
+	if err != nil {
+		writeErr(w, pasuInferenceErr(err))
+		return
+	}
+	providers := make(map[string]string, len(registry.Connections))
+	for _, c := range registry.Connections {
+		providers[c.ID] = string(c.Provider)
+	}
+	out := make([]pasuChatModelOption, 0, len(approved))
+	for _, m := range approved {
+		efforts := slices.Clone(m.Efforts)
+		if efforts == nil {
+			efforts = []string{}
+		}
+		out = append(out, pasuChatModelOption{
+			ConnectionID:       m.ConnectionID,
+			Provider:           providers[m.ConnectionID],
+			Model:              m.Model,
+			ConnectionRevision: int64(m.ConnectionRevision),
+			Availability:       string(m.Availability),
+			Efforts:            efforts,
+		})
+	}
+	cursorFor := func(m pasuChatModelOption) string {
+		raw, _ := json.Marshal([]any{m.ConnectionID, m.ConnectionRevision, m.Model})
+		return base64.RawURLEncoding.EncodeToString(raw)
+	}
+	slices.SortFunc(out, func(a, b pasuChatModelOption) int {
+		return strings.Compare(cursorFor(a), cursorFor(b))
+	})
+	if cursor != "" {
+		for len(out) > 0 && cursorFor(out[0]) <= cursor {
+			out = out[oneTask:]
+		}
+	}
+	var next any
+	if len(out) > size {
+		out = out[:size]
+		next = cursorFor(out[len(out)-1])
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"models": out, "page": map[string]any{"limit": size, "next_cursor": next}})
+}
+
+type pasuChatSendInput struct {
+	Text               string                  `json:"text"`
+	ConnectionID       string                  `json:"connection_id"`
+	ConnectionRevision int64                   `json:"connection_revision"`
+	Model              string                  `json:"model"`
+	Effort             string                  `json:"effort"`
+	Attachments        []pasuChatAttachmentRef `json:"attachments"`
+}
+
+func pasuChatValidateSend(in pasuChatSendInput) error {
+	if len([]rune(in.Text)) > domain.PasuChatTextMaxChars {
+		return domain.Invalid("text", "the message is too long")
+	}
+	if strings.TrimSpace(in.Text) == "" && len(in.Attachments) == 0 {
+		return domain.Invalid("text", "supply a message or an attachment")
+	}
+	if in.ConnectionID == "" || in.Model == "" {
+		return domain.Invalid("model", "choose an approved model")
+	}
+	if in.ConnectionRevision <= int64(none) {
+		return domain.Invalid("connection_revision", "supply the connection revision the picker showed")
+	}
+	if len(in.Attachments) > domain.PasuChatAttachmentsMax {
+		return domain.Invalid("attachments", "too many attachments in one message")
+	}
+	for _, ref := range in.Attachments {
+		if ref.FileID == "" || ref.VersionID == "" {
+			return domain.Invalid("attachments", "each attachment needs a file and version ID")
+		}
+	}
+	return nil
+}
+
+// pasuChatCheckSelection validates the exact selection — connection, revision,
+// model, availability, and advertised effort — against the current approved
+// projection before anything is persisted. A blocked choice is a 409 with the
+// draft untouched and no fallback attempt.
+func (a *App) pasuChatCheckSelection(ctx context.Context, p domain.Principal, class inference.DataClass, in pasuChatSendInput) error {
+	selected := inference.Key{ConnectionID: in.ConnectionID, ConnectionRevision: uint64(in.ConnectionRevision), Model: in.Model, Operation: inference.Chat}
+	approved, err := a.pasuApprovedModels(ctx, p, inference.Chat, class, pasuChatCatalogAllow)
+	if err != nil {
+		return pasuInferenceErr(err)
+	}
+	for _, m := range approved {
+		if m.Key == selected {
+			if m.Availability == inference.ModelUnavailable {
+				return domain.Conflict("the selected model is reported unavailable; choose another model")
+			}
+			if in.Effort != "" && !slices.Contains(m.Efforts, in.Effort) {
+				return domain.Conflict("the selected model does not advertise that effort; choose an advertised effort or another model")
+			}
+			return nil
+		}
+	}
+	return domain.Conflict("the selected model is no longer approved at that revision; open the picker and choose a current model")
+}
+
+// pasuChatValidateAttachments checks every reference under the actor's own
+// access before the message is persisted: a reference can never drag content
+// into a conversation the actor could not otherwise read.
+func (a *App) pasuChatValidateAttachments(ctx context.Context, p domain.Principal, conv pasuChatRecord, refs []pasuChatAttachmentRef) error {
+	for _, ref := range refs {
+		if p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "files:read") {
+			return domain.NotFound("version")
+		}
+		f, err := a.Files.Get(ctx, p, ref.FileID)
+		if err != nil {
+			return err
+		}
+		if f.TrashedAt != nil {
+			return domain.NotFound("version")
+		}
+		// The match is bidirectional: a matter-bound file must never enter a
+		// personal conversation, and a personal file must never enter a
+		// matter-bound one. Only an exact matter relationship is accepted.
+		fileMatter := ""
+		if f.MatterID != nil {
+			fileMatter = string(*f.MatterID)
+		}
+		if fileMatter != conv.MatterID {
+			return domain.NotFound("version")
+		}
+		v, err := a.Files.Version(ctx, p, ref.FileID, ref.VersionID)
+		if err != nil {
+			return err
+		}
+		if v.Quarantined {
+			return domain.NotFound("version")
+		}
+		if !strings.HasPrefix(v.MediaType, "image/") {
+			// PONYTAIL: the wire carries more part kinds, but sending non-image
+			// content to a chat model is refused here rather than silently
+			// dropped. Extend deliberately if the product needs it.
+			return domain.Invalid("attachments", "only image attachments can be sent to the model")
+		}
+	}
+	return nil
+}
+
+func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
+	p, err := a.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := a.pasuChatGuard(r.Context(), p, true); err != nil {
+		writeErr(w, err)
+		return
+	}
+	var in pasuChatSendInput
+	if _, err := decodePasu(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := pasuChatValidateSend(in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	id := pasuID(r, "conversation_id")
+	rec, kind, err := a.pasuChatLoadRecord(r.Context(), p, id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if kind != pasuChatOwner {
+		// Shared readers and oversight are read-only.
+		writeErr(w, domain.Forbidden("only the conversation owner can post"))
+		return
+	}
+	if err := a.pasuChatValidateAttachments(r.Context(), p, rec, in.Attachments); err != nil {
+		writeErr(w, err)
+		return
+	}
+	class, err := a.pasuChatEffectiveClass(r.Context(), p, rec, int64(none))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	selected := inference.Key{ConnectionID: in.ConnectionID, ConnectionRevision: uint64(in.ConnectionRevision), Model: in.Model, Operation: inference.Chat}
+	userID, err := domain.NewID()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	assistantID, err := domain.NewID()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	rows, err := a.pasuChatRows()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	micros := domain.UnixMicroUTC(a.now())
+	var lastSeq int64
+	saved, err := rows.mutate(r.Context(), p.UserID, id, func(c *pasuChatRecord) ([]domain.ID, error) {
+		if c.OwnerID != p.UserID {
+			return nil, domain.Forbidden("only the conversation owner can post")
+		}
+		for i := range c.Messages {
+			if c.Messages[i].Seq > lastSeq {
+				lastSeq = c.Messages[i].Seq
+			}
+		}
+		c.Messages = append(c.Messages,
+			pasuChatMessageRecord{ID: userID, Seq: lastSeq + 1, Role: "user", Body: in.Text, State: "complete",
+				ConnectionID: in.ConnectionID, ConnectionRevision: int64(in.ConnectionRevision), Model: in.Model, Effort: in.Effort,
+				Attachments: in.Attachments, DataClass: string(class), CreatedAt: micros, UpdatedAt: micros},
+			pasuChatMessageRecord{ID: assistantID, Seq: lastSeq + 2, Role: "assistant", State: "pending",
+				ConnectionID: in.ConnectionID, ConnectionRevision: int64(in.ConnectionRevision), Model: in.Model, Effort: in.Effort,
+				DataClass: string(class), CreatedAt: micros, UpdatedAt: micros})
+		if class == inference.Protected {
+			c.EverProtected = true
+		}
+		c.UpdatedAt = micros
+		return []domain.ID{userID, assistantID}, nil
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	userSeq := lastSeq + 1
+	// The exclusive boundary is lastSeq+1: history must include every complete
+	// message up to and including the immediately preceding one. The current
+	// user text travels separately into startPasuChatRun, so only the pending
+	// assistant placeholder is omitted (by its state).
+	history := pasuChatHistory(*saved, lastSeq+1)
+	a.startPasuChatRun(r.Context(), p, id, selected, in.Effort, class, assistantID, in.Text, history, in.Attachments)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"user": pasuChatMessageView{
+			ID: userID, Seq: userSeq, Role: "user", Body: in.Text, State: "complete",
+			ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model, Effort: in.Effort,
+			Attachments: in.Attachments, CreatedAt: domain.FormatUTC(time.UnixMicro(micros)), UpdatedAt: domain.FormatUTC(time.UnixMicro(micros)),
+		},
+		"assistant": pasuChatMessageView{
+			ID: assistantID, Seq: userSeq + 1, Role: "assistant", State: "pending",
+			ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model, Effort: in.Effort,
+			CreatedAt: domain.FormatUTC(time.UnixMicro(micros)), UpdatedAt: domain.FormatUTC(time.UnixMicro(micros)),
+		},
+	})
+}
+
+// pasuChatHistory returns the complete messages before beforeSeq, oldest first.
+func pasuChatHistory(rec pasuChatRecord, beforeSeq int64) []pasuChatMessageView {
+	out := make([]pasuChatMessageView, 0, len(rec.Messages))
+	for _, m := range rec.Messages {
+		if m.Seq >= beforeSeq || m.State != "complete" {
+			continue
+		}
+		out = append(out, pasuChatMessageViewOf(m))
+	}
+	return out
+}
+
+func (a *App) pasuChatCancel(w http.ResponseWriter, r *http.Request) {
+	p, err := a.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := a.pasuChatGuard(r.Context(), p, true); err != nil {
+		writeErr(w, err)
+		return
+	}
+	msgID := pasuID(r, "message_id")
+	rows, err := a.pasuChatRows()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	convID, found, err := rows.conversationIDFor(r.Context(), msgID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !found {
+		writeErr(w, domain.NotFound("message"))
+		return
+	}
+	rec, found, err := rows.getConv(r.Context(), convID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !found {
+		writeErr(w, domain.NotFound("message"))
+		return
+	}
+	if rec.OwnerID != p.UserID {
+		writeErr(w, domain.Forbidden("only the conversation owner can cancel a reply"))
+		return
+	}
+	var state string
+	for _, m := range rec.Messages {
+		if m.ID == msgID {
+			state = m.State
+			break
+		}
+	}
+	if state != "pending" {
+		writeErr(w, domain.Conflict("only a pending reply can be cancelled"))
+		return
+	}
+	saved, err := rows.mutate(r.Context(), p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
+		for i := range c.Messages {
+			if c.Messages[i].ID == msgID {
+				if c.Messages[i].State != "pending" {
+					// The run settled between the read and the lock: it finished first.
+					return nil, domain.Conflict("the reply finished before the cancel landed")
+				}
+				c.Messages[i].State = "cancelled"
+				c.Messages[i].UpdatedAt = domain.UnixMicroUTC(a.now())
+				return nil, nil
+			}
+		}
+		return nil, domain.NotFound("message")
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if fn, ok := pasuChatRuns.Load(string(msgID)); ok {
+		fn.(context.CancelFunc)()
+	}
+	var view pasuChatMessageView
+	for _, m := range saved.Messages {
+		if m.ID == msgID {
+			view = pasuChatMessageViewOf(m)
+			if m.ProjectManifest != nil {
+				filtered := a.pasuProjectAuthorizeManifest(r.Context(), p, nil, *m.ProjectManifest)
+				view.ProjectManifest = &filtered
+			}
+			break
+		}
+	}
+	pasuResult(w, view, nil)
+}
+
+func pasuChatPriorRetry(messages []pasuChatMessageRecord, reply pasuChatMessageRecord) (pasuChatMessageRecord, bool) {
+	for _, prior := range messages {
+		if prior.ID == reply.RetryOf && prior.Role == "assistant" && prior.Seq < reply.Seq {
+			return prior, true
+		}
+	}
+	return pasuChatMessageRecord{}, false
+}
+
+func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
+	p, err := a.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := a.pasuChatGuard(r.Context(), p, true); err != nil {
+		writeErr(w, err)
+		return
+	}
+	msgID := pasuID(r, "message_id")
+	rows, err := a.pasuChatRows()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	convID, found, err := rows.conversationIDFor(r.Context(), msgID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !found {
+		writeErr(w, domain.NotFound("message"))
+		return
+	}
+	rec, found, err := rows.getConv(r.Context(), convID)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !found {
+		writeErr(w, domain.NotFound("message"))
+		return
+	}
+	if rec.OwnerID != p.UserID {
+		writeErr(w, domain.Forbidden("only the conversation owner can retry a reply"))
+		return
+	}
+	if rec.MatterID != "" {
+		// A reader outside the matter's scope must not learn it exists.
+		gate := access.Gate{Policy: a.Practice.Policy}
+		if err := gate.VisibleMatter(r.Context(), p, domain.ID(rec.MatterID)); err != nil {
+			writeErr(w, domain.NotFound("conversation"))
+			return
+		}
+	}
+	var msg pasuChatMessageRecord
+	var ok bool
+	for _, m := range rec.Messages {
+		if m.ID == msgID {
+			msg = m
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		writeErr(w, domain.NotFound("message"))
+		return
+	}
+	if msg.Role != "assistant" {
+		writeErr(w, domain.Invalid("message_id", "retry a reply, not a question"))
+		return
+	}
+	if msg.State != "failed" && msg.State != "cancelled" {
+		writeErr(w, domain.Conflict("only a failed or cancelled reply can be retried"))
+		return
+	}
+	// A retry re-runs the recorded selection exactly. A stale revision is a
+	// conflict, never a silent re-route.
+	in := pasuChatSendInput{ConnectionID: msg.ConnectionID, ConnectionRevision: msg.ConnectionRevision, Model: msg.Model, Effort: msg.Effort}
+	if in.ConnectionID == "" || in.Model == "" || in.ConnectionRevision <= int64(none) {
+		writeErr(w, domain.Conflict("the recorded reply has no usable route; send a new message"))
+		return
+	}
+	original := msg
+	for !original.RetryOf.IsZero() {
+		prior, found := pasuChatPriorRetry(rec.Messages, original)
+		if !found {
+			writeErr(w, domain.Conflict("the original turn is unavailable; send a new message"))
+			return
+		}
+		original = prior
+	}
+	class := inference.General
+	if rec.MatterID != "" {
+		class = inference.Protected
+	}
+	if rec.ProjectID != "" {
+		ctxBundle, err := a.pasuProjectBuildContext(r.Context(), p, rec.ProjectID, rec.ProjectSourceIDs)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if ctxBundle.class == inference.Protected {
+			class = inference.Protected
+		}
+	}
+	if a.pasuChatHistoryProtected(r.Context(), p, rec, original.Seq) {
+		class = inference.Protected
+	}
+	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	var refs []pasuChatAttachmentRef
+	for i := len(rec.Messages) - 1; i >= 0; i-- {
+		if rec.Messages[i].Role == "user" && rec.Messages[i].Seq < original.Seq {
+			refs = rec.Messages[i].Attachments
+			if err := a.pasuChatValidateAttachments(r.Context(), p, rec, refs); err != nil {
+				writeErr(w, err)
+				return
+			}
+			break
+		}
+	}
+	selected := inference.Key{ConnectionID: in.ConnectionID, ConnectionRevision: uint64(in.ConnectionRevision), Model: in.Model, Operation: inference.Chat}
+	assistantID, err := domain.NewID()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	micros := domain.UnixMicroUTC(a.now())
+	var newSeq int64
+	saved, err := rows.mutate(r.Context(), p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
+		if c.OwnerID != p.UserID {
+			return nil, domain.Forbidden("only the conversation owner can retry a reply")
+		}
+		for i := range c.Messages {
+			if c.Messages[i].Seq > newSeq {
+				newSeq = c.Messages[i].Seq
+			}
+		}
+		c.Messages = append(c.Messages, pasuChatMessageRecord{
+			ID: assistantID, Seq: newSeq + 1, Role: "assistant", State: "pending", RetryOf: msgID,
+			ConnectionID: in.ConnectionID, ConnectionRevision: int64(in.ConnectionRevision), Model: in.Model, Effort: in.Effort,
+			DataClass: string(class), CreatedAt: micros, UpdatedAt: micros})
+		if class == inference.Protected {
+			c.EverProtected = true
+		}
+		c.UpdatedAt = micros
+		return []domain.ID{assistantID}, nil
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	history := pasuChatHistory(*saved, original.Seq)
+	a.startPasuChatRun(r.Context(), p, convID, selected, in.Effort, class, assistantID, "", history, refs)
+	writeJSON(w, http.StatusCreated, pasuChatMessageView{
+		ID: assistantID, Seq: newSeq + 1, Role: "assistant", State: "pending", RetryOf: msgID,
+		ConnectionID: in.ConnectionID, ConnectionRevision: in.ConnectionRevision, Model: in.Model, Effort: in.Effort,
+		CreatedAt: domain.FormatUTC(time.UnixMicro(micros)), UpdatedAt: domain.FormatUTC(time.UnixMicro(micros)),
+	})
+}
+
+// startPasuChatRun runs the inference outside any request transaction and
+// settles the assistant message on a detached context, so a cancelled run
+// still records its outcome. The settle is guarded on state 'pending' inside
+// the conversation lock: the cancel route and the run cannot overwrite each
+// other.
+// Recheck the current actor and exact attachment versions both before opening
+// any bytes and at the final inference gate. Changes never expand the role
+// set captured at admission.
+func (a *App) pasuChatRunActor(ctx context.Context, p domain.Principal, id domain.ID, class inference.DataClass, refs []pasuChatAttachmentRef) (domain.Principal, error) {
+	user, err := a.Users.Get(ctx, p.UserID)
+	if err != nil || !user.Active || user.MustChangePassword {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	roles, err := domain.ParseRoles(user.Roles)
+	if err != nil {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	current := p
+	current.Roles = nil
+	for _, role := range p.Roles {
+		if slices.Contains(roles, role) {
+			current.Roles = append(current.Roles, role)
+		}
+	}
+	need := []string{"pasu_chat:write"}
+	if len(refs) != 0 {
+		need = append(need, "files:read")
+	}
+	allowed := false
+	for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff} {
+		if current.HasRole(role) && a.Identity.StillHolds(ctx, current, role, need...) == nil {
+			allowed = true
+			break
+		}
+	}
+	if !allowed || a.pasuChatGuard(ctx, current, true) != nil {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	rec, kind, err := a.pasuChatLoadRecord(ctx, current, id)
+	if err != nil || kind != pasuChatOwner || a.pasuChatValidateAttachments(ctx, current, rec, refs) != nil {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	effectiveClass := inference.General
+	if rec.MatterID != "" {
+		effectiveClass = inference.Protected
+	}
+	if rec.ProjectID != "" {
+		ctxBundle, bErr := a.pasuProjectBuildContext(ctx, current, rec.ProjectID, rec.ProjectSourceIDs)
+		if bErr != nil {
+			return domain.Principal{}, inference.ErrDenied
+		}
+		if ctxBundle.class == inference.Protected {
+			effectiveClass = inference.Protected
+		}
+	}
+	if a.pasuChatHistoryProtected(ctx, current, rec, int64(none)) {
+		effectiveClass = inference.Protected
+	}
+	if effectiveClass != class {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	return current, nil
+}
+
+// pasuChatEffectiveClass computes the authorized inference classification for
+// rec using the same matter, inherited project source, and history checks
+// across model selection, send, and retry.
+func (a *App) pasuChatEffectiveClass(ctx context.Context, p domain.Principal, rec pasuChatRecord, beforeSeq int64) (inference.DataClass, error) {
+	class := inference.General
+	if rec.MatterID != "" {
+		class = inference.Protected
+	}
+	if rec.ProjectID != "" {
+		ctxBundle, err := a.pasuProjectBuildContext(ctx, p, rec.ProjectID, rec.ProjectSourceIDs)
+		if err != nil {
+			return "", err
+		}
+		if ctxBundle.class == inference.Protected {
+			class = inference.Protected
+		}
+	}
+	if a.pasuChatHistoryProtected(ctx, p, rec, beforeSeq) {
+		class = inference.Protected
+	}
+	return class, nil
+}
+
+// pasuChatHistoryProtected reports whether any complete historical turn included
+// in the outgoing conversation prompt carried protected/matter-derived context.
+func (a *App) pasuChatHistoryProtected(ctx context.Context, p domain.Principal, rec pasuChatRecord, beforeSeq int64) bool {
+	return a.pasuChatHistoryProtectedVisited(ctx, p, rec, beforeSeq, make(map[domain.ID]bool))
+}
+
+func (a *App) pasuChatHistoryProtectedVisited(ctx context.Context, p domain.Principal, rec pasuChatRecord, beforeSeq int64, visited map[domain.ID]bool) bool {
+	if rec.MatterID != "" || rec.EverProtected {
+		return true
+	}
+	for _, m := range rec.Messages {
+		if m.State != "complete" || (beforeSeq > int64(none) && m.Seq >= beforeSeq) {
+			continue
+		}
+		if m.DataClass == string(inference.Protected) {
+			return true
+		}
+		if m.ProjectManifest != nil && len(m.ProjectManifest.Sources) > none {
+			for _, src := range m.ProjectManifest.Sources {
+				if a.Files == nil {
+					return true
+				}
+				f, err := a.Files.Get(ctx, p, src.FileID)
+				if err != nil || f.MatterID != nil {
+					return true
+				}
+				protected, tErr := a.pasuFileIsProtectedVisited(ctx, p, src.FileID, visited)
+				if tErr != nil || protected {
+					return true
+				}
+			}
+		}
+		for _, att := range m.Attachments {
+			if a.Files == nil {
+				return true
+			}
+			f, err := a.Files.Get(ctx, p, att.FileID)
+			if err != nil || f.MatterID != nil {
+				return true
+			}
+			protected, tErr := a.pasuFileIsProtectedVisited(ctx, p, att.FileID, visited)
+			if tErr != nil || protected {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID domain.ID, selected inference.Key, effort string, class inference.DataClass, assistantID domain.ID, text string, history []pasuChatMessageView, refs []pasuChatAttachmentRef) {
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	pasuChatRuns.Store(string(assistantID), cancel)
+	go func() {
+		defer func() {
+			pasuChatRuns.Delete(string(assistantID))
+			cancel()
+		}()
+		var resp doctender.Response
+		var attempts []inference.Attempt
+		var projectManifest *pasuProjectContextManifest
+		var projectBundle *pasuProjectContextBundle
+		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
+		if err == nil {
+			var projectPrompt string
+			if rec, _, loadErr := a.pasuChatLoadRecord(runCtx, actor, convID); loadErr == nil && rec.ProjectID != "" {
+				ctxBundle, bErr := a.pasuProjectBuildContext(runCtx, actor, rec.ProjectID, rec.ProjectSourceIDs)
+				if bErr != nil {
+					err = bErr
+				} else {
+					projectPrompt = ctxBundle.prompt
+					mCopy := ctxBundle.manifest
+					projectManifest = &mCopy
+					bCopy := ctxBundle
+					projectBundle = &bCopy
+				}
+			}
+			var prompt doctender.Request
+			if err == nil {
+				prompt, err = a.pasuChatPrompt(runCtx, actor, history, text, effort, refs)
+			}
+			if err == nil && projectPrompt != "" {
+				prompt.Parts = append([]doctender.Part{{Text: projectPrompt}}, prompt.Parts...)
+			}
+			if err == nil {
+				resp, attempts, err = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
+					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
+						if k != selected || c != class {
+							return inference.ErrDenied
+						}
+						if effort != "" {
+							store, storeErr := a.inferenceStoreForContext(ctx)
+							if storeErr != nil {
+								return inference.ErrDenied
+							}
+							meta, metaErr := store.CatalogMetadata(ctx, []inference.Key{k})
+							if metaErr != nil || !slices.Contains(meta[k].Efforts, effort) {
+								return inference.ErrDenied
+							}
+						}
+						recheckActor, err := a.pasuChatRunActor(ctx, p, convID, class, refs)
+						if err != nil {
+							return err
+						}
+						if projectBundle != nil {
+							if err := a.pasuProjectRevalidateBundle(ctx, recheckActor, *projectBundle); err != nil {
+								return inference.ErrDenied
+							}
+						}
+						return nil
+					})
+			}
+		}
+		state, body := "failed", ""
+		switch {
+		case err == nil:
+			state, body = "complete", resp.Text
+		case errors.Is(err, context.Canceled):
+			state = "cancelled"
+		}
+		provider, marker := "", ""
+		if len(attempts) > 0 {
+			receipt := attempts[len(attempts)-1].Receipt
+			provider, marker = string(receipt.Provider), string(receipt.Marker)
+		}
+		fin, stop := context.WithTimeout(context.WithoutCancel(runCtx), domain.PasuInferenceAuditGrace)
+		defer stop()
+		if pasu.Require(fin, a.Settings, pasu.Chat) != nil {
+			state, body = "cancelled", ""
+		}
+		rows, rowsErr := a.pasuChatRows()
+		if rowsErr != nil {
+			return
+		}
+		_, _ = rows.mutate(fin, p.UserID, convID, func(c *pasuChatRecord) ([]domain.ID, error) {
+			for i := range c.Messages {
+				if c.Messages[i].ID == assistantID {
+					if c.Messages[i].State == "cancelled" {
+						// Cancel already settled the state; attach the attempted
+						// provider and privacy marker without altering cancelled state.
+						if provider == "" && marker == "" {
+							return nil, errPasuChatSkip
+						}
+						if c.Messages[i].Provider == "" {
+							c.Messages[i].Provider = provider
+						}
+						if c.Messages[i].Marker == "" {
+							c.Messages[i].Marker = marker
+						}
+						return nil, nil
+					}
+					if c.Messages[i].State != "pending" {
+						return nil, errPasuChatSkip
+					}
+					c.Messages[i].State = state
+					c.Messages[i].Body = body
+					c.Messages[i].Provider = provider
+					c.Messages[i].Marker = marker
+					c.Messages[i].ProjectManifest = projectManifest
+					c.Messages[i].UpdatedAt = domain.UnixMicroUTC(a.now())
+					return nil, nil
+				}
+			}
+			return nil, errPasuChatSkip
+		})
+	}()
+}
+
+const pasuChatSystemPrompt = "You are the firm's Pasu assistant. Answer the user, using the conversation history when it is present. Be concise, and say so when you cannot help."
+
+func (a *App) pasuChatPrompt(ctx context.Context, p domain.Principal, history []pasuChatMessageView, text, effort string, refs []pasuChatAttachmentRef) (doctender.Request, error) {
+	var parts []doctender.Part
+	// The most recent messages fit the budget; the oldest drop first.
+	lines := make([]string, 0, len(history))
+	used := none
+	for i := len(history) - 1; i >= 0; i-- {
+		line := pasuChatRoleLabel(history[i].Role) + ": " + history[i].Body
+		if used+len([]rune(line)) > domain.PasuChatContextMaxChars || len(lines) >= domain.PasuChatHistoryMessages {
+			break
+		}
+		used += len([]rune(line))
+		lines = append(lines, line)
+	}
+	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+		lines[i], lines[j] = lines[j], lines[i]
+	}
+	if len(lines) > 0 {
+		parts = append(parts, doctender.Part{Text: strings.Join(lines, "\n")})
+	}
+	if text != "" {
+		parts = append(parts, doctender.Part{Text: text})
+	}
+	for _, ref := range refs {
+		dl, err := a.Files.OpenVersion(ctx, p, ref.FileID, ref.VersionID, false)
+		if err != nil {
+			return doctender.Request{}, err
+		}
+		data, readErr := io.ReadAll(dl.Body)
+		closeErr := dl.Body.Close()
+		if readErr != nil {
+			return doctender.Request{}, readErr
+		}
+		if closeErr != nil {
+			return doctender.Request{}, closeErr
+		}
+		parts = append(parts, doctender.Part{MediaType: dl.MediaType, Name: dl.Name, Data: data})
+	}
+	return doctender.Request{Task: "pasu_chat", System: pasuChatSystemPrompt, Parts: parts, Effort: effort}, nil
+}
+
+func pasuChatSHA256(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}

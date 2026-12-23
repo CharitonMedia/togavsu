@@ -23,6 +23,7 @@
  "subgroups": {"money.trust": "Trust"},
  "nav": [
   {"id": "home", "section": "top", "label": "Home", "icon": "home", "path": "/", "order": 10},
+  {"id": "pasu", "section": "top", "label": "Pasu", "icon": "inbox", "path": "/pasu", "order": 15, "roles": ["admin", "attorney", "staff"]},
   {"id": "matters", "section": "top", "label": "Matters", "icon": "briefcase", "path": "/practice/matters", "order": 20, "badge": "matters", "resource": "matter"},
   {"id": "contacts", "section": "top", "label": "Contacts", "icon": "people", "path": "/practice/contacts", "order": 30, "resource": "contact"},
   {"id": "calendar", "section": "top", "label": "Calendar", "icon": "calendar", "path": "/calendar", "order": 40, "resource": "calendar"},

@@ -72,7 +72,7 @@ import re
 import sys
 import tarfile
 
-IDS = 'documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log pdf'.split()
+IDS = 'documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log pdf texting texting-telnyx'.split()
 # The core release's images: core, supervisor and the optional Laya runtime (REL-01).
 CORE_IMAGES = ['togavsu-core', 'togavsu-supervisor', 'togavsu-laya']
 SEMVER = r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?'

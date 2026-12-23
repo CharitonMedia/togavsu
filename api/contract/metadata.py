@@ -286,6 +286,27 @@ _OPERATIONS = (
     'supervisor; PRD 6 "Updates without restarts" covers update records.'
 )
 CORE_EXTENSION_EXCLUSIONS = {
+    "PasuTask": (
+        "pasu_tasks",
+        "Pasu PRD, PASU-03. Native tasks retain their own authorization and canonical identity; not a module-view extension target.",
+    ),
+    "PasuTaskComment": (
+        "pasu_task_comments",
+        "Pasu PRD, PASU-03. Private native task comments inherit task access and are not attached through a module-view extension.",
+    ),
+    "PasuInboxItem": (
+        "pasu_inbox",
+        "Pasu PRD, PASU-03. Addressed inbox receipts have recipient isolation and must not be combined with module-view records.",
+    ),
+    "PasuAssistantPlan": (
+        "pasu_assistant_plans",
+        "Pasu PRD, PASU-08. Assistant plans are reviewable office-runtime state behind their own scope gate, not module-view extension targets.",
+    ),
+    "PasuAssistantRun": (
+        "pasu_assistant_runs",
+        "Pasu PRD, PASU-08. Run progress is fenced assistant runtime state, not a record modules attach through a module-view extension.",
+    ),
+
     "Session": ("sessions", _CREDENTIAL),
     "ApiToken": ("api_tokens", _CREDENTIAL),
     "Setting": ("settings", _SETTINGS + " Rows are keyed by setting key and have no record id."),
@@ -1009,6 +1030,7 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
+
     "cancelScheduledRestore": (
         "Writes an audit row only. The restore never started, so nothing changed in the firm's records; "
         "getRestoreNotice shows users that it was called off."
@@ -1083,6 +1105,137 @@ EVENT_EXEMPTIONS = {
     ),
     "deferCourtCalendarProposal": (
         "Leaves the proposal in the review queue. It writes no calendar row and emits no activity-stream event."
+    ),
+    "proposePasuAssistantPlan": (
+        "Writes audit rows only. A proposed plan is reviewable assistant state, not a firm record; the "
+        "acceptance's Kanban tasks are covered by decidePasuAssistantPlan's pasu_task.created."
+    ),
+    "editPasuAssistantPlan": (
+        "Writes audit rows only. Editing a proposed plan changes reviewable assistant state and emits no "
+        "activity-stream event."
+    ),
+    "startPasuAssistantRun": (
+        "Writes audit rows only. Starting a run opens assistant runtime state; the stage effects that touch "
+        "a firm record emit their own pasu_task events from executePasuAssistantStage and "
+        "reviewPasuAssistantStage."
+    ),
+    "createPasuChatConversation": (
+        "Pasu chat is private by default. The write lands in the audit log only; no activity-stream event "
+        "names a conversation, its owner, or its matter."
+    ),
+    "editPasuChatConversation": (
+        "Pasu chat is private by default. Visibility and draft changes land in the audit log only; no "
+        "activity-stream event carries chat content."
+    ),
+    "sendPasuChatMessage": (
+        "Pasu chat is private by default. The message and the recorded route land in the chat tables and the "
+        "audit log only; no activity-stream event carries message content, a prompt, or a provider endpoint."
+    ),
+    "cancelPasuChatMessage": (
+        "Pasu chat is private by default. Cancelling a pending reply lands in the audit log only; no "
+        "activity-stream event is emitted."
+    ),
+    "retryPasuChatMessage": (
+        "Pasu chat is private by default. A retry re-runs the recorded selection and lands in the audit log "
+        "only; no activity-stream event is emitted."
+    ),
+    "sharePasuChatConversation": (
+        "Pasu chat is private by default. A share row lands in the audit log only; no activity-stream event "
+        "names the conversation or its readers."
+    ),
+    "revokePasuChatShare": (
+        "Pasu chat is private by default. Revoking a share lands in the audit log only; no activity-stream "
+        "event is emitted."
+    ),
+    "filePasuChatTranscript": (
+        "Files a transcript through the file store's own rules; the file's own events cover the file. The "
+        "filing itself lands in the audit log only, and no activity-stream event carries transcript content."
+    ),
+    "linkPasuChatTask": (
+        "Links a board task to a conversation. The link lands in the audit log only; no activity-stream "
+        "event names the conversation."
+    ),
+    "createPasuBot": (
+        "Bot definitions and personal assistant settings live in sealed bot storage and the audit log only; "
+        "no activity-stream event names a personal assistant or its instructions."
+    ),
+    "updatePasuBot": (
+        "Bot configuration, publish, disable, and archive edits land in sealed bot storage and the audit log only; "
+        "no activity-stream event is emitted."
+    ),
+    "setPasuBotSelection": (
+        "Per-user bot Model·Effort picker preferences stay private to the user and emit no activity-stream event."
+    ),
+    "updatePasuBotPolicy": (
+        "Firm bot runtime budget and grant ceiling updates land in sealed bot storage and the audit log only."
+    ),
+    "startPasuBotRun": (
+        "Bot runs may carry private personal or matter prompts; queue admission lands in sealed run storage and "
+        "the audit log only without emitting an activity-stream event."
+    ),
+    "cancelPasuBotRun": (
+        "Cancelling a bot run updates the durable run record and audit log only without emitting an activity-stream event."
+    ),
+    "decidePasuBotApproval": (
+        "Recording a human approval or denial updates the durable checkpoint record and audit log only."
+    ),
+    "resumePasuBotRun": (
+        "Resuming a bot run from its checkpoint updates durable run state and audit log only."
+    ),
+    "putPasuBotICM": (
+        "Versioned ICM namespace documents (firm, user, matter, run) stay in access-checked sealed storage and "
+        "emit no activity-stream event."
+    ),
+    "createPasuProject": (
+        "Shared project workspace metadata and versioned instructions live in sealed project storage and "
+        "record actor-attributed rows in audit_log without emitting an activity-stream event."
+    ),
+    "updatePasuProject": (
+        "Optimistic-locked shared project metadata, instruction revision, and archive edits land in sealed "
+        "project storage and audit_log only."
+    ),
+    "addPasuProjectEntity": (
+        "Entity organization groups inside a shared project land in sealed project storage and audit_log only."
+    ),
+    "linkPasuProjectRelatedMatter": (
+        "Explicit related-matter links land in sealed project storage and audit_log only."
+    ),
+    "unlinkPasuProjectRelatedMatter": (
+        "Removing a related-matter link updates sealed project storage and audit_log only."
+    ),
+    "linkPasuProjectSource": (
+        "Pinning or updating a native document version reference lands in sealed project storage and audit_log "
+        "only without modifying the native file."
+    ),
+    "removePasuProjectSource": (
+        "Unlinking a source reference updates sealed project storage and audit_log only."
+    ),
+    "postPasuProjectMessage": (
+        "Shared project conversation messages live inside the workspace and audit_log without emitting a "
+        "firm-wide activity-stream event."
+    ),
+    "linkPasuProjectTask": (
+        "Linking a canonical Pasu task to a shared project lands in sealed project storage and audit_log; "
+        "creating a new canonical task emits its own pasu_task.created event through PasuTasks."
+    ),
+    "handoffPasuProjectTask": (
+        "Handing off a project-linked canonical task delegates directly to native Pasu Inbox (pasu_inbox.received) "
+        "and emits no separate project activity-stream event."
+    ),
+    "launchPasuProjectChat": (
+        "Launching a project-bound Pasu chat creates a private-by-default conversation and records the launch "
+        "in audit_log only without emitting an activity-stream event."
+    ),
+    "runPasuProjectAssistant": (
+        "Running a project assistant produces a separately attributable workspace draft with its version manifest "
+        "and records actor-attributed audit_log rows only without modifying canonical files."
+    ),
+    "resumePasuProjectDraft": (
+        "Resuming a project draft appends a new immutable draft version and records actor-attributed audit_log rows only."
+    ),
+    "promotePasuProjectDraft": (
+        "Human promotion of a draft creates or versions an immutable native file (which emits its own native file "
+        "events) and records the project promotion link in audit_log only."
     ),
 }
 
@@ -1403,6 +1556,9 @@ def _event_scope_choice(event: str, groups: list[set[str]]) -> list[str]:
     When the remaining emitters disagree, keep the read scope named by the event's own
     resource when one of them published it. Otherwise the event stays undeliverable.
     """
+    # Inbox receipt and acceptance are visible to recipients and admins, not module webhooks.
+    if event in ("pasu_inbox.received", "pasu_inbox.accepted"):
+        return []
     nonempty = [group for group in groups if group]
     if not nonempty:
         return []

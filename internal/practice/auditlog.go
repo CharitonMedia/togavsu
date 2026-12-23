@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -20,6 +21,58 @@ var matterScoped = map[string]bool{
 // know. Billing uses it for invoice autopay, its charges and processor initializations.
 func (s *Service) SetAuditMatter(check func(ctx context.Context, entity string, id domain.ID) (matter domain.ID, scoped bool)) {
 	s.recordMatter = check
+}
+
+// SetPasuAudit connects Pasu rows and their opaque attachment values to
+// current native authorization. Missing resolvers deny rows or redact values.
+func (s *Service) SetPasuAudit(row func(context.Context, domain.Principal, string, domain.ID) bool, artifact func(context.Context, domain.Principal, domain.ID, string) bool) {
+	s.pasuAudit, s.pasuArtifactAudit = row, artifact
+}
+
+func (s *Service) SetPasuNoticeAudit(check func(context.Context, domain.Principal, domain.ID) bool) {
+	s.pasuNoticeAudit = check
+}
+
+func (s *Service) auditRecordAllows(ctx context.Context, p domain.Principal, row domain.AuditEntry) bool {
+	switch row.Entity {
+	case "notification":
+		// Native Pasu records write a boolean lifecycle marker, unlike
+		// ordinary notification title auditing. Guard old rows too.
+		if row.NewValue == "true" && (row.Field == "created" || row.Field == "read" || row.Field == "removed") {
+			return s.pasuNoticeAudit != nil && s.pasuNoticeAudit(ctx, p, row.EntityID)
+		}
+		return true
+	case "pasu_task", "pasu_task_comment", domain.PasuInboxEventRecord:
+		return s.pasuAudit != nil && s.pasuAudit(ctx, p, row.Entity, row.EntityID)
+	case "file":
+		if s.fileEventCheck != nil {
+			ok, err := s.fileEventCheck(ctx, p, row.EntityID)
+			return err == nil && ok
+		}
+		return true
+	case "pasu_project":
+		if row.Field == "source" || row.Field == "draft_promoted" {
+			for _, ref := range []string{row.OldValue, row.NewValue} {
+				rawFile, _, hasAt := strings.Cut(ref, "@")
+				if !hasAt || rawFile == "" {
+					continue
+				}
+				fileID, err := domain.ParseID(rawFile)
+				if err != nil {
+					continue
+				}
+				if s.fileEventCheck != nil {
+					ok, fErr := s.fileEventCheck(ctx, p, fileID)
+					if fErr != nil || !ok {
+						return false
+					}
+				}
+			}
+		}
+		return true
+	default:
+		return true
+	}
 }
 
 // AuditLog applies the practice read scope to shared ledger rows, in the given order.
@@ -53,6 +106,9 @@ func (s *Service) AuditLog(ctx context.Context, p domain.Principal, entries []do
 	}
 	out := make([]HistoryRow, 0, len(entries))
 	for _, e := range entries {
+		if !s.auditRecordAllows(ctx, p, e) {
+			continue
+		}
 		row, ok := stored[e.ID]
 		if !ok {
 			switch {

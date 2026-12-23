@@ -105,6 +105,20 @@ func (s *Service) shareable(ctx context.Context, p domain.Principal, id domain.I
 	if err := s.visible(ctx, p, f); err != nil {
 		return fileRow{}, domain.FileVersion{}, err
 	}
+	// Pasu office-library transcripts cannot be redistributed by read-only
+	// participants or oversight admins via public download links.
+	if f.Source == "pasu" && f.Library && p.Source != domain.SourceSystem {
+		if s.pasuFileAccess == nil {
+			return fileRow{}, domain.FileVersion{}, domain.Forbidden("only the conversation owner can share this transcript")
+		}
+		allow, err := s.pasuFileAccess(ctx, p, f.ID, domain.ActionWrite)
+		if err != nil {
+			return fileRow{}, domain.FileVersion{}, err
+		}
+		if !allow {
+			return fileRow{}, domain.FileVersion{}, domain.Forbidden("only the conversation owner can share this transcript")
+		}
+	}
 	if f.TrashedAt != zero || f.CurrentVersionID.IsZero() {
 		return fileRow{}, domain.FileVersion{}, ErrNotShareable
 	}

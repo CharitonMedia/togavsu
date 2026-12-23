@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu"
 )
 
 var fonts = []string{
@@ -208,6 +209,10 @@ var definitions = []Definition{
 	{Key: "appearance.mode", Label: "Color mode", Kind: KindEnum, Default: "device", Allowed: []string{"light", "dark", "device"}, Tab: TabAppearance, Help: "Light, dark, or matching the device, for users who haven't picked their own.", PRD: true},
 	{Key: "appearance.colors", Label: "Custom colors", Kind: KindJSON, Default: "{}", Tab: TabAppearance, Help: "Your own colors for the sidebar, header, page, and accents.", More: "They're used when no preset is picked."},
 
+	{Key: string(pasu.KanbanInbox), Label: "Kanban & Inbox", Kind: KindBool, Default: "true", Tab: TabAI, Group: GroupPasu, PRD: true, Help: "Allow Pasu boards and new inbox actions.", More: "Turning this off keeps existing records and does not turn off conventional tasks."},
+	{Key: string(pasu.Bots), Label: "AI Assistants & Workers", Kind: KindBool, Default: "true", Tab: TabAI, Group: GroupPasu, PRD: true, Help: "Allow Pasu assistant and worker runs.", More: "Turning this on does not start work. Turning it off keeps bot definitions and history."},
+	{Key: string(pasu.Chat), Label: "AI Chat", Kind: KindBool, Default: "true", Tab: TabAI, Group: GroupPasu, PRD: true, Help: "Allow interactive Pasu chat.", More: "Turning this off keeps saved conversations and filed records. It does not turn off bot inference."},
+
 	{Key: "ai.timeout", Label: "AI wait before fallback", Kind: KindDuration, Default: "30s", Min: int64(time.Second), Max: int64(10 * time.Minute), HasMin: true, HasMax: true, Tab: TabAI, Help: "How long to wait on a model before giving up. Default 30 seconds.", PRD: true, More: "If a secondary provider is set, Togavsu tries it next."},
 	{Key: "ai.primary_provider", Label: "Primary AI provider", Kind: KindString, Tab: TabAI, Help: "The AI provider used for most tasks: openai, anthropic, compatible, or local."},
 	{Key: "ai.secondary_provider", Label: "Secondary AI provider", Kind: KindString, Tab: TabAI, Help: "The provider tried when the primary fails or times out. Empty means none."},
@@ -305,8 +310,8 @@ var definitions = []Definition{
 	{Key: "backups.unfinished_upload_hours", Label: "Unfinished upload cleanup", Kind: KindInt, Default: "24", Min: 1, Max: 8760, HasMin: true, HasMax: true, Tab: TabBackups, Help: "Hours an unfinished backup upload waits before Togavsu deletes it.", More: "It counts from the last piece that arrived. Togavsu checks every hour and when a new piecewise upload starts. A piece that comes after that gets told the upload is gone, so the sender starts over.", Suffix: "hours"},
 	{Key: "backups.passphrase", Label: "Backup passphrase", Kind: KindString, Secret: true, Optional: true, Special: "required", Tab: TabBackups, Help: "Passphrase that locks backup archives, set at first run.", More: "You need it to restore a backup. It's stored encrypted and never shown."},
 
-	{Key: "api.page_size", Label: "API page size", Kind: KindInt, Default: "50", Min: 1, Max: 10000, HasMin: true, HasMax: true, Tab: TabAPI, Help: "Rows on one API page when a list has no page size of its own.", More: "It can't go over API maximum page size."},
-	{Key: "api.max_page_size", Label: "API maximum page size", Kind: KindInt, Default: strconv.Itoa(domain.APIMaxPageSize), Min: 1, Max: 10000, HasMin: true, HasMax: true, Tab: TabAPI, Help: "Most rows on one API page, for lists that use general paging.", More: "It's also the most matters a matter picker lists before you search, and the most one search finds."},
+	{Key: "api.page_size", Label: "API page size", Kind: KindInt, Default: strconv.Itoa(domain.APIPageSizeDefault), Min: domain.APIPageSizeMin, Max: domain.APIPageSizeCeiling, HasMin: true, HasMax: true, Tab: TabAPI, Help: "Rows on one API page when a list has no page size of its own.", More: "It can't go over API maximum page size."},
+	{Key: "api.max_page_size", Label: "API maximum page size", Kind: KindInt, Default: strconv.Itoa(domain.APIMaxPageSize), Min: domain.APIPageSizeMin, Max: domain.APIPageSizeCeiling, HasMin: true, HasMax: true, Tab: TabAPI, Help: "Most rows on one API page, for lists that use general paging.", More: "It's also the most matters a matter picker lists before you search, and the most one search finds."},
 	{Key: "api.idempotency_retention_hours", Label: "Idempotency key retention", Kind: KindInt, Default: "24", Min: 1, HasMin: true, Tab: TabAPI, Help: "Hours Togavsu keeps the answer to a request sent with an Idempotency-Key.", Suffix: "hours", More: "The same key sent again in that time gets the same answer."},
 	{Key: "api.bulk_batch_max", Label: "Bulk request limit", Kind: KindInt, Default: "500", Min: 1, HasMin: true, Tab: TabAPI, Help: "Most items in one bulk request. Default 500.", More: "If any item fails, nothing in the batch is saved."},
 	{Key: "api.webhook_attempts", Label: "Webhook attempts", Kind: KindInt, Default: "8", Min: 1, Max: 100, HasMin: true, HasMax: true, Tab: TabAPI, Help: "How many times Togavsu tries to deliver each module event. Default 8.", More: "Queued system mail sent through the email module gets the same number of tries, then goes by SMTP. Mail the module may already have sent is held instead: it never goes by SMTP, and the admins get one notice when its tries run out.", PRD: true},
