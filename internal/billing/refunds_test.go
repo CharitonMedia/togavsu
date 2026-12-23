@@ -3,6 +3,7 @@ package billing
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -198,11 +199,20 @@ func TestReversePaymentAfterRefundAndPendingRefundCompletion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.svc.ReversePayment(f.ctx, f.attorney, pay.ID, "reversed before refund settled"); err != nil {
+		revPay, err := f.svc.ReversePayment(f.ctx, f.attorney, pay.ID, "reversed before refund settled")
+		if err != nil {
 			t.Fatal(err)
 		}
+		f.now = f.now.Add(time.Minute)
 		if _, err := f.svc.UpdatePaymentRefundStatus(f.ctx, f.attorney, pay.ID, pending.ID, RefundCompleted, ""); err != nil {
 			t.Fatal(err)
+		}
+		gotPay, err := f.svc.Payment(f.ctx, f.attorney, pay.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotPay.Status != PayReversed || gotPay.RefundedCents != 0 || gotPay.RefundState != RefundNone || !gotPay.UpdatedAt.Equal(revPay.UpdatedAt) {
+			t.Fatalf("reversed payment mutated by pending refund completion: got %+v want unchanged from %+v", gotPay, revPay)
 		}
 		got, err := f.svc.Invoice(f.ctx, f.attorney, inv.ID)
 		if err != nil {

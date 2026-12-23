@@ -265,7 +265,7 @@ func (s *Service) SetPaymentRefundStatus(ctx context.Context, p domain.Principal
 		if reference != "" {
 			row.ReferenceNumber = reference
 		}
-		if status == RefundCompleted {
+		if status == RefundCompleted && pay.Status != PayReversed {
 			if pay.Destination == DestTrust {
 				if err := s.allow(t.ctx, dp, domain.ResTrust, domain.ActionTrustWithdraw, pay.MatterID); err != nil {
 					return err
@@ -275,14 +275,18 @@ func (s *Service) SetPaymentRefundStatus(ctx context.Context, p domain.Principal
 				return err
 			}
 		}
-		if err := t.put(kindPayment, pay.ID, pay); err != nil {
-			return err
+		if pay.Status != PayReversed {
+			if err := t.put(kindPayment, pay.ID, pay); err != nil {
+				return err
+			}
 		}
 		if err := t.put(kindRefund, row.ID, row); err != nil {
 			return err
 		}
-		if err := s.syncCorePaymentRefund(t.ctx, pay); err != nil {
-			return err
+		if pay.Status != PayReversed {
+			if err := s.syncCorePaymentRefund(t.ctx, pay); err != nil {
+				return err
+			}
 		}
 		if err := s.upsertCoreRefund(t.ctx, row); err != nil {
 			return err
@@ -346,6 +350,9 @@ func (s *Service) refundedPending(ctx context.Context, paymentID domain.ID) (dom
 }
 
 func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
+	if pay.Status == PayReversed {
+		return nil
+	}
 	if pay.Destination == DestTrust {
 		// A trust refund paid by check needs the refund check's number; the refund's
 		// reference number is that number (PRD batch 3 section 7.3).
@@ -366,14 +373,11 @@ func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
 		}
 		row.TrustEntryID = t.trusted(posted).EntryID
 	} else if !pay.InvoiceID.IsZero() {
-		if pay.Status != PayReversed {
-			if err := s.applyToInvoice(t, pay.InvoiceID, -row.AmountCents); err != nil {
-				return err
-			}
+		if err := s.applyToInvoice(t, pay.InvoiceID, -row.AmountCents); err != nil {
+			return err
 		}
-	} else if pay.Status != PayReversed {
-		// An operating plan payment paid the plan's invoices; a reversal already gave
-		// back all of it that refunds hadn't.
+	} else {
+		// An operating plan payment paid the plan's invoices.
 		if err := s.unapplyPlanPayment(t, *pay, pay.RefundedCents, row.AmountCents); err != nil {
 			return err
 		}
