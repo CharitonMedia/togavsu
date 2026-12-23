@@ -342,7 +342,7 @@ func TestPGPasu10ConcurrencyAuditRelatedMattersAndNegativeAuth(t *testing.T) {
 	if len(withFileB["sources"].([]any)) != 1 {
 		t.Fatalf("expected related-matter source to attach after explicit link: %v", withFileB)
 	}
-	unlinked := peer.must(http.StatusOK, "DELETE", fmt.Sprintf("%s/related-matters/%s?version=%.0f", projPath, matterB, num(t, withFileB, "version")), nil).json
+	unlinked := peer.must(http.StatusOK, "DELETE", fmt.Sprintf("%s/related-matters/%s?version=%d", projPath, matterB, num(t, withFileB, "version")), nil).json
 	if len(unlinked["sources"].([]any)) != 0 {
 		t.Fatalf("unlinked related-matter source remained visible on live revalidation: %v", unlinked["sources"])
 	}

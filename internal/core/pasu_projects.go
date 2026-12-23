@@ -55,7 +55,8 @@ func (a *App) pasuProjectGuard(p domain.Principal, write bool) error {
 }
 
 func pasuProjectFormatTime(us int64) string {
-	if us == 0 {
+	var zero int64
+	if us == zero {
 		return ""
 	}
 	return domain.FormatUTC(time.UnixMicro(us))
@@ -1011,14 +1012,16 @@ func (a *App) pasuProjectUnlinkRelatedMatter(w http.ResponseWriter, r *http.Requ
 			if err := a.pasuProjectCheckAccess(ctx, p, rec); err != nil {
 				return err
 			}
-			idx := -oneTask
+			var idx int
+			found := false
 			for i, rm := range rec.RelatedMatters {
 				if rm.MatterID == matterID {
 					idx = i
+					found = true
 					break
 				}
 			}
-			if idx < 0 {
+			if !found {
 				return domain.NotFound("related_matter")
 			}
 			rec.RelatedMatters = slices.Delete(rec.RelatedMatters, idx, idx+oneTask)
@@ -1220,15 +1223,17 @@ func (a *App) pasuProjectRemoveSource(w http.ResponseWriter, r *http.Request) {
 			if err := a.pasuProjectCheckAccess(ctx, p, rec); err != nil {
 				return err
 			}
-			idx := -oneTask
+			var idx int
+			found := false
 			for i, src := range rec.Sources {
 				if src.ID == sourceID {
 					idx = i
 					removed = src
+					found = true
 					break
 				}
 			}
-			if idx < 0 {
+			if !found {
 				return domain.NotFound("source")
 			}
 			rec.Sources = slices.Delete(rec.Sources, idx, idx+oneTask)
@@ -1350,7 +1355,8 @@ func (a *App) pasuProjectPostMessage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		_, err = store.modifyProject(ctx, p.UserID, id, 0, false, func(rec *pasuProjectRecord) error {
+		var noVersion int64
+		_, err = store.modifyProject(ctx, p.UserID, id, noVersion, false, func(rec *pasuProjectRecord) error {
 			if err := a.pasuProjectCheckAccess(ctx, p, rec); err != nil {
 				return err
 			}
