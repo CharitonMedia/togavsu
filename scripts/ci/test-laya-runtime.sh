@@ -36,8 +36,8 @@ assert py["full_version"] and py["executable"] and py["license"] == "PSF-2.0", f
 pkgs = {row["name"].lower(): row["version"] for row in sbom["packages"]}
 for req in ("torch", "laya", "transformers", "tokenizers", "safetensors"):
     assert pkgs.get(req), f"missing {req} in sbom-python.json"
-debian = (lic / "sbom-debian.txt").read_text(encoding="utf-8")
-assert "libc6\t" in debian, "missing libc6 in sbom-debian.txt"
+deb_pkgs = {line.split("\t", 1)[0].split(":", 1)[0] for line in (lic / "sbom-debian.txt").read_text(encoding="utf-8").splitlines() if line.strip()}
+assert "libc6" in deb_pkgs, "missing libc6 in sbom-debian.txt"
 notices = (lic / "THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8")
 for snippet in ("Corresponding Source Offer", "three (3) years", "GPL/LGPL", "sbom-debian.txt", "sbom-python.json", "no trained model weights"):
     assert snippet in notices, f"missing required notice/source-offer text: {snippet}"
