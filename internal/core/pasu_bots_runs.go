@@ -1066,10 +1066,24 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		cur.ConnectionRevision = connRev
 		cur.Model = model
 		cur.Effort = effort
+		cur.Provider = ""
+		cur.Marker = ""
 		cur.MaxRunSeconds = pasuBotEffectiveRunSeconds(cur.MaxRunSeconds, bot.MaxRunSeconds, pol.MaxRunSeconds)
 		cur.State = "queued"
 		cur.Error = ""
+		cur.StartedAt = int64(none)
 		cur.CompletedAt = int64(none)
+		for i := range cur.Stages {
+			if cur.Stages[i].Name == "inference" {
+				cur.Stages[i].Status = "queued"
+				cur.Stages[i].StartedAt = int64(none)
+				cur.Stages[i].CompletedAt = int64(none)
+			} else if cur.Stages[i].Status != "complete" {
+				cur.Stages[i].Status = "pending"
+				cur.Stages[i].StartedAt = int64(none)
+				cur.Stages[i].CompletedAt = int64(none)
+			}
+		}
 		cur.UpdatedAt = domain.UnixMicroUTC(a.now())
 		return nil
 	})
@@ -1238,6 +1252,12 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 					cur.State = "queued"
 					if len(cur.Checkpoints) == none {
 						cur.StartedAt = int64(none)
+					}
+					for i := range cur.Stages {
+						if cur.Stages[i].Name == "inference" && cur.Stages[i].Status == "running" {
+							cur.Stages[i].Status = "queued"
+							cur.Stages[i].StartedAt = int64(none)
+						}
 					}
 					return nil
 				})

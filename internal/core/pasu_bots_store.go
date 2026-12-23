@@ -813,6 +813,15 @@ func (s *pasuBotStore) claimNextQueuedRun(ctx context.Context, maxConcurrent, lo
 			if rec.StartedAt == int64(none) {
 				rec.StartedAt = at
 			}
+			for i := range rec.Stages {
+				if rec.Stages[i].Name == "inference" && rec.Stages[i].Status != "complete" {
+					rec.Stages[i].Status = "running"
+					if rec.Stages[i].StartedAt == int64(none) {
+						rec.Stages[i].StartedAt = at
+					}
+					rec.Stages[i].CompletedAt = int64(none)
+				}
+			}
 			rec.UpdatedAt = at
 			doc, err := json.Marshal(&rec)
 			if err != nil {
