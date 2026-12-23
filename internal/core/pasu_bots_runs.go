@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/access"
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pasu"
@@ -771,111 +773,134 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reason := strings.TrimSpace(in.Reason)
-	updated, err := rows.approveRunAndApplyICM(r.Context(), p.UserID, rec.BotID, runID, reason, cpID,
-		func(cur *pasuBotRunRecord, bot pasuBotRecord, pol pasuBotPolicy) (string, string, error) {
-			if !bot.Enabled || bot.Archived {
-				return "", "", domain.Conflict("the bot was disabled or archived before approval")
-			}
-			if !a.pasuBotVisible(p, bot) {
-				return "", "", domain.Conflict("the bot is no longer available before approval")
-			}
-			actorUser, uErr := a.Users.Get(r.Context(), cur.ActorID)
-			if uErr != nil || !actorUser.Active || actorUser.MustChangePassword {
-				return "", "", domain.Forbidden("the run actor is no longer active")
-			}
-			liveRoles, rErr := domain.ParseRoles(actorUser.Roles)
-			if rErr != nil {
-				return "", "", domain.Forbidden("the run actor roles could not be verified")
-			}
-			roles := make([]domain.Role, none, len(cur.ActorRoles))
-			for _, role := range cur.ActorRoles {
-				if slices.Contains(liveRoles, role) {
-					roles = append(roles, role)
+	var updated *pasuBotRunRecord
+	err = audit.WithTx(r.Context(), a.Pool, func(txCtx context.Context) error {
+		txRows, err := a.pasuBotRowsForContext(txCtx)
+		if err != nil {
+			return err
+		}
+		res, err := txRows.approveRunAndApplyICM(txCtx, p.UserID, rec.BotID, runID, reason, cpID,
+			func(cur *pasuBotRunRecord, bot pasuBotRecord, pol pasuBotPolicy) (string, string, error) {
+				if err := a.requireCommittedPasuBots(txCtx); err != nil {
+					return "", "", err
 				}
-			}
-			src := cur.ActorSource
-			if src == "" {
-				src = domain.SourceUI
-			}
-			actorLive := domain.Principal{
-				UserID:  cur.ActorID,
-				Roles:   roles,
-				Source:  src,
-				TokenID: cur.ActorTokenID,
-				Scopes:  slices.Clone(cur.ActorScopes),
-			}
-			if actorLive.Source == domain.SourceAPIToken {
-				held := false
-				for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff} {
-					if actorLive.HasRole(role) && a.Identity.StillHolds(r.Context(), actorLive, role, "pasu_bots:write") == nil {
-						held = true
-						break
+				if !bot.Enabled || bot.Archived {
+					return "", "", domain.Conflict("the bot was disabled or archived before approval")
+				}
+				if !a.pasuBotVisible(p, bot) {
+					return "", "", domain.Conflict("the bot is no longer available before approval")
+				}
+				actorUser, uErr := a.Users.Get(txCtx, cur.ActorID)
+				if uErr != nil || !actorUser.Active || actorUser.MustChangePassword {
+					return "", "", domain.Forbidden("the run actor is no longer active")
+				}
+				liveRoles, rErr := domain.ParseRoles(actorUser.Roles)
+				if rErr != nil {
+					return "", "", domain.Forbidden("the run actor roles could not be verified")
+				}
+				roles := make([]domain.Role, none, len(cur.ActorRoles))
+				for _, role := range cur.ActorRoles {
+					if slices.Contains(liveRoles, role) {
+						roles = append(roles, role)
 					}
 				}
-				if !held {
-					return "", "", domain.Forbidden("the run actor token authorization was revoked before approval")
+				src := cur.ActorSource
+				if src == "" {
+					src = domain.SourceUI
 				}
-			}
-			if pasutasks.RequireStaff(actorLive) != nil {
-				return "", "", domain.Forbidden("the run actor no longer holds staff authorization")
-			}
-			if !a.pasuBotVisible(actorLive, bot) {
-				return "", "", domain.Conflict("the bot is no longer published or available to the run actor")
-			}
-			if cur.InitiatorSource == "background" && (!pol.AllowBackground || !bot.BackgroundGrant) {
-				return "", "", domain.Forbidden("background grant was revoked before approval")
-			}
-			effTools := pasuBotIntersect(pasuBotIntersect(cur.AllowedTools, bot.AllowedTools), pol.AllowedTools)
-			if !slices.Contains(effTools, "icm.write") {
-				return "", "", domain.Forbidden("icm.write grant was revoked")
-			}
-			ap := cur.PendingApproval
-			effScopes := pasuBotIntersect(pasuBotIntersect(cur.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes)
-			if !slices.Contains(effScopes, ap.TargetNamespace) {
-				return "", "", domain.Forbidden("bot scope grant for namespace " + ap.TargetNamespace + " was revoked")
-			}
-			// A run carrying matter/protected provenance must still hold its
-			// matter grant (and matter visibility for both approver and actor)
-			// even when targeting the actor's user ICM namespace.
-			if cur.MatterID != "" || cur.DataClass == string(inference.Protected) {
-				if !slices.Contains(effScopes, "matter") {
-					return "", "", domain.Forbidden("matter scope grant was revoked before approval")
+				actorLive := domain.Principal{
+					UserID:  cur.ActorID,
+					Roles:   roles,
+					Source:  src,
+					TokenID: cur.ActorTokenID,
+					Scopes:  slices.Clone(cur.ActorScopes),
 				}
-				if cur.MatterID != "" {
-					if _, err := a.pasuBotICMScope(r.Context(), p, "matter", cur.MatterID, false); err != nil {
-						return "", "", err
+				if actorLive.Source == domain.SourceAPIToken {
+					held := false
+					for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff} {
+						if actorLive.HasRole(role) && a.Identity.StillHolds(txCtx, actorLive, role, "pasu_bots:write") == nil {
+							held = true
+							break
+						}
 					}
-					if _, err := a.pasuBotICMScope(r.Context(), actorLive, "matter", cur.MatterID, false); err != nil {
-						return "", "", domain.Forbidden("the run actor no longer has access to the run's matter")
+					if !held {
+						return "", "", domain.Forbidden("the run actor token authorization was revoked before approval")
 					}
 				}
-			}
-			scopeID := ""
-			if ap.TargetNamespace == "matter" {
-				scopeID = cur.MatterID
-			} else if ap.TargetNamespace == "user" {
-				// Private user ICM writes stay bound to the initiating run actor
-				// and cannot be redirected into another approver's private memory.
-				if cur.ActorID != p.UserID {
-					return "", "", domain.Forbidden("only the run actor can approve writes to their private user ICM namespace")
+				if pasutasks.RequireStaff(actorLive) != nil {
+					return "", "", domain.Forbidden("the run actor no longer holds staff authorization")
 				}
-				scopeID = string(cur.ActorID)
-			}
-			scopeKey, err := a.pasuBotICMScope(r.Context(), p, ap.TargetNamespace, scopeID, true)
-			if err != nil {
-				return "", "", err
-			}
-			cleanPath, err := validatePasuICMPath(ap.TargetPath)
-			if err != nil {
-				return "", "", err
-			}
-			return scopeKey, cleanPath, nil
-		})
+				if !a.pasuBotVisible(actorLive, bot) {
+					return "", "", domain.Conflict("the bot is no longer published or available to the run actor")
+				}
+				if cur.InitiatorSource == "background" && (!pol.AllowBackground || !bot.BackgroundGrant) {
+					return "", "", domain.Forbidden("background grant was revoked before approval")
+				}
+				effTools := pasuBotIntersect(pasuBotIntersect(cur.AllowedTools, bot.AllowedTools), pol.AllowedTools)
+				if !slices.Contains(effTools, "icm.write") {
+					return "", "", domain.Forbidden("icm.write grant was revoked")
+				}
+				ap := cur.PendingApproval
+				effScopes := pasuBotIntersect(pasuBotIntersect(cur.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes)
+				if !slices.Contains(effScopes, ap.TargetNamespace) {
+					return "", "", domain.Forbidden("bot scope grant for namespace " + ap.TargetNamespace + " was revoked")
+				}
+				// A run carrying matter/protected provenance must still hold its
+				// matter grant (and matter visibility for both approver and actor)
+				// even when targeting the actor's user ICM namespace.
+				if cur.MatterID != "" || cur.DataClass == string(inference.Protected) {
+					if !slices.Contains(effScopes, "matter") {
+						return "", "", domain.Forbidden("matter scope grant was revoked before approval")
+					}
+					if cur.MatterID != "" {
+						if _, err := a.pasuBotICMScope(txCtx, p, "matter", cur.MatterID, false); err != nil {
+							return "", "", err
+						}
+						if _, err := a.pasuBotICMScope(txCtx, actorLive, "matter", cur.MatterID, false); err != nil {
+							return "", "", domain.Forbidden("the run actor no longer has access to the run's matter")
+						}
+					}
+				}
+				scopeID := ""
+				if ap.TargetNamespace == "matter" {
+					scopeID = cur.MatterID
+				} else if ap.TargetNamespace == "user" {
+					// Private user ICM writes stay bound to the initiating run actor
+					// and cannot be redirected into another approver's private memory.
+					if cur.ActorID != p.UserID {
+						return "", "", domain.Forbidden("only the run actor can approve writes to their private user ICM namespace")
+					}
+					scopeID = string(cur.ActorID)
+				}
+				scopeKey, err := a.pasuBotICMScope(txCtx, p, ap.TargetNamespace, scopeID, true)
+				if err != nil {
+					return "", "", err
+				}
+				cleanPath, err := validatePasuICMPath(ap.TargetPath)
+				if err != nil {
+					return "", "", err
+				}
+				return scopeKey, cleanPath, nil
+			})
+		if err != nil {
+			return err
+		}
+		updated = res
+		return nil
+	})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
 	pasuResult(w, pasuBotRunViewFor(p, *updated), nil)
+}
+
+func (a *App) requireCommittedPasuBots(ctx context.Context) error {
+	tx := audit.Tx(ctx, a.Pool)
+	if err := db.LockSettingRead(ctx, tx, string(pasu.Bots)); err != nil {
+		return err
+	}
+	return pasu.Require(db.SettingsReadInTx(ctx, a.Pool, tx), a.Settings, pasu.Bots)
 }
 
 // pasuBotRunResume resumes a queued, interrupted, or failed run from its

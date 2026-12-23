@@ -466,9 +466,9 @@ func (s *Service) VerifyStage(ctx context.Context, p domain.Principal, matter *d
 }
 
 // CanReplayRun authorizes a stored write receipt's replay against the run's
-// plan's current access.
+// plan's current access using the original write operation's scope.
 func (s *Service) CanReplayRun(ctx context.Context, p domain.Principal, raw domain.ID) error {
-	if err := authorize(p, planRead); err != nil {
+	if err := authorize(p, planWrite); err != nil {
 		return err
 	}
 	id, err := idFor("run_id", raw)
