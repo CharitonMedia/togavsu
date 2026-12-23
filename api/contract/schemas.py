@@ -1256,6 +1256,10 @@ SCHEMAS = _register(
                 "trust_account_id": _uuid("The active firm account that holds this client's matter balance. The server doesn't pick another account."),
                 "amount_cents": _cents("Explicit amount. The server never substitutes the balance."),
                 "effective_on": _date("Optional historical effective date (YYYY-MM-DD) preserved on both the trust transfer entry and the invoice payment."),
+                "paid_at": {
+                    "type": "string",
+                    "description": "Optional historical invoice paid date (YYYY-MM-DD or RFC3339) preserved when applying trust settles the invoice.",
+                },
             },
             ["client_id", "trust_account_id", "amount_cents"],
             "Moves trust money from the named account to operating, posts one ledger entry, and applies the payment to the invoice.",

@@ -96,7 +96,15 @@ class ImportFinancialHistoryContractTest(unittest.TestCase):
             "trust_account_id": uid,
             "amount_cents": 25000,
             "effective_on": "2023-04-01",
+            "paid_at": "2023-04-02",
         })
+        with self.assertRaises(ValidationError):
+            _validator(self.spec, "FlatFeeApply").validate({
+                "client_id": uid,
+                "trust_account_id": uid,
+                "amount_cents": 25000,
+                "effective_on": "2023-04-01",
+            })
 
         trust_write = _validator(self.spec, "TrustEntryWrite")
         trust_write.validate({

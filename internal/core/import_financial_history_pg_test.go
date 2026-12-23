@@ -96,10 +96,12 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 		t.Fatalf("trust payment created %d ledger rows, want 1", n)
 	}
 
-	// IMPORT-04 (2): Apply trust to inv2 with historical effective_on -> posts ONE
-	// transfer_to_operating entry linked to inv2 with effective_on AND settles inv2.
+	// IMPORT-04 (2): Apply trust to inv2 with historical effective_on and distinct source
+	// paid_at -> posts ONE transfer_to_operating entry linked to inv2 with effective_on AND
+	// settles inv2 on paid_at.
 	applyResp := f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv2ID+"/apply-trust", map[string]any{
-		"client_id": c1, "trust_account_id": f.account, "amount_cents": 300_00, "effective_on": "2023-04-12",
+		"client_id": c1, "trust_account_id": f.account, "amount_cents": 300_00,
+		"effective_on": "2023-04-12", "paid_at": "2023-04-13",
 	})
 	transferEntryID := str(t, applyResp.json, "trust_entry_id")
 	if applyResp.json["received_on"] != "2023-04-12" || transferEntryID == "" {
@@ -110,7 +112,7 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 		t.Fatalf("apply-trust ledger entry lost effective_on or invoice_id: %s", trEntry.body)
 	}
 	inv2After := f.atty.must(http.StatusOK, "GET", "/api/v1/invoices/"+inv2ID, nil)
-	if inv2After.json["status"] != "paid" || inv2After.json["paid_at"] != "2023-04-12T00:00:00Z" ||
+	if inv2After.json["status"] != "paid" || inv2After.json["paid_at"] != "2023-04-13T00:00:00Z" ||
 		int64(inv2After.json["balance_due_cents"].(float64)) != 0 {
 		t.Fatalf("inv2 after apply-trust mismatch: %s", inv2After.body)
 	}

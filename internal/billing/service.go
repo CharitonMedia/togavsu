@@ -490,6 +490,9 @@ type txn struct {
 	rollback []func(context.Context)
 	// overBalance is set when applyToInvoice refused an amount larger than the balance due.
 	overBalance bool
+	// paidAt carries an explicit historical settlement timestamp from ApplyTrustOn when
+	// applying trust settles the invoice on a known source paid date.
+	paidAt int64
 	// aside is the processor payment this transaction completes set aside, because the
 	// client who started it lost access to the matter (setAsideCheckoutIn): complete keeps
 	// its money where the processor sent it and applies it to nothing.

@@ -42,6 +42,15 @@ func importDateBefore(paidRaw string, paidMicro int64, sentRaw string, sentMicro
 	return paidMicro < sentMicro
 }
 
+// importTimeBeforeMicro compares a supplied paid_at string against an already stored
+// sent_at microsecond timestamp at paidRaw's precision.
+func importTimeBeforeMicro(paidRaw string, paidMicro, sentMicro int64) bool {
+	if len(strings.TrimSpace(paidRaw)) == len(time.DateOnly) {
+		return time.UnixMicro(paidMicro).UTC().Format(time.DateOnly) < time.UnixMicro(sentMicro).UTC().Format(time.DateOnly)
+	}
+	return paidMicro < sentMicro
+}
+
 // BulkInvoiceResult describes an accepted, skipped or refused row in preview and commit.
 type BulkInvoiceResult struct {
 	Skipped      bool

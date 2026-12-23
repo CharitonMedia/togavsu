@@ -275,19 +275,32 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 	}
 	inv3ID := domain.ID(decodeMap(t, body)["data"].([]any)[0].(map[string]any)["id"].(string))
 	f.deposit(m.ID, client, 200_00)
+	// paid_at is refused on a partial trust application or before sent_at.
 	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv3ID)+"/apply-trust", map[string]any{
-		"client_id": client, "trust_account_id": f.account, "amount_cents": 150_00, "effective_on": "2023-06-15",
+		"client_id": client, "trust_account_id": f.account, "amount_cents": 50_00, "effective_on": "2023-06-15", "paid_at": "2023-06-16",
+	})
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "paid_at") {
+		t.Fatalf("partial apply-trust with paid_at: got %d %s, want 422 on paid_at", code, body)
+	}
+	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv3ID)+"/apply-trust", map[string]any{
+		"client_id": client, "trust_account_id": f.account, "amount_cents": 150_00, "effective_on": "2023-06-15", "paid_at": "2023-05-31",
+	})
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "paid_at") {
+		t.Fatalf("apply-trust with paid_at before sent_at: got %d %s, want 422 on paid_at", code, body)
+	}
+	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices/"+string(inv3ID)+"/apply-trust", map[string]any{
+		"client_id": client, "trust_account_id": f.account, "amount_cents": 150_00, "effective_on": "2023-06-15", "paid_at": "2023-06-16",
 	})
 	if code != http.StatusOK {
-		t.Fatalf("apply-trust with effective_on: %d %s", code, body)
+		t.Fatalf("apply-trust with effective_on and paid_at: %d %s", code, body)
 	}
 	appliedPay := decodeMap(t, body)
 	if appliedPay["received_on"] != "2023-06-15" {
 		t.Fatalf("apply-trust payment lost effective_on: %s", body)
 	}
 	code, body, _ = a.do(f.attorney, http.MethodGet, "/api/v1/invoices/"+string(inv3ID), nil)
-	if code != http.StatusOK || decodeMap(t, body)["paid_at"] != "2023-06-15T00:00:00Z" {
-		t.Fatalf("trust-settled invoice lost paid_at: %d %s", code, body)
+	if code != http.StatusOK || decodeMap(t, body)["paid_at"] != "2023-06-16T00:00:00Z" {
+		t.Fatalf("trust-settled invoice lost distinct paid_at: %d %s", code, body)
 	}
 
 	flatM, flatClient := f.matter("Flat Fee Unknown Field", billingFlat, 100_00, 0)

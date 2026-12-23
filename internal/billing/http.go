@@ -1140,6 +1140,7 @@ type trustBody struct {
 type invoiceTrustBody struct {
 	trustBody
 	EffectiveOn string `json:"effective_on"`
+	PaidAt      string `json:"paid_at"`
 }
 
 func (b trustBody) amount() (domain.Cents, error) {
@@ -1156,7 +1157,7 @@ func (h *Handler) applyTrust(w http.ResponseWriter, r *http.Request, p domain.Pr
 		if err != nil {
 			return 0, nil, err
 		}
-		pay, _, err := h.Svc.ApplyTrustOn(r.Context(), p, domain.ID(r.PathValue("invoice_id")), body.ClientID, body.TrustAccountID, amount, body.EffectiveOn)
+		pay, _, err := h.Svc.ApplyTrustOn(r.Context(), p, domain.ID(r.PathValue("invoice_id")), body.ClientID, body.TrustAccountID, amount, body.EffectiveOn, body.PaidAt)
 		return http.StatusOK, paymentView(pay), err
 	})
 }

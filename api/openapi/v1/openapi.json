@@ -112451,6 +112451,10 @@
             "type": "string",
             "format": "date",
             "description": "Optional historical effective date (YYYY-MM-DD) preserved on both the trust transfer entry and the invoice payment."
+          },
+          "paid_at": {
+            "type": "string",
+            "description": "Optional historical invoice paid date (YYYY-MM-DD or RFC3339) preserved when applying trust settles the invoice."
           }
         },
         "required": [
