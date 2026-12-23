@@ -1,0 +1,449 @@
+{{define "workspace"}}
+<link rel="stylesheet" href="/ui/static/pasu.css">
+<nav class="pasu-tabs" aria-label="Pasu views">
+  {{range .Tabs}}<a href="{{.URL}}"{{if .Active}} aria-current="page"{{end}}>{{.Title}}</a>{{end}}
+</nav>
+{{if .Inspecting}}<p class="notice" role="status">Viewing {{.MemberName}} as an admin. Their tasks and layout preferences cannot be changed from this inspection.</p>{{end}}
+{{if .Focused}}<section class="card" aria-label="Pasu notification item">
+  <h2>From your notifications</h2>
+  {{if eq .Selection.Tab "inbox"}}{{template "pasu-inbox" .}}{{else}}{{template "pasu-board" .}}{{end}}
+</section>
+{{else}}
+{{if and .Admin .Members}}
+<form class="pasu-filter card" method="get" action="/pasu" aria-label="Inspect another workspace">
+  <input type="hidden" name="view" value="{{.Selection.Tab}}">
+  <label for="pasu-member">View a staff workspace</label>
+  <select id="pasu-member" name="member"><option value="">My normal view</option>
+    {{range .Members}}<option value="{{.ID}}"{{if eq $.Selection.Member .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+  </select>
+  <button type="submit">View workspace</button>
+</form>
+{{end}}
+{{.Layout.Tools}}
+<div class="pasu-panels{{if .Side}} with-side{{end}}">
+  <div class="pasu-main">{{range .Main}}{{template "pasu-panel" ($.Panel .)}}{{end}}</div>
+  {{if .Side}}<aside class="pasu-side" aria-label="Supplementary Pasu panels">{{range .Side}}{{template "pasu-panel" ($.Panel .)}}{{end}}</aside>{{end}}
+</div>
+{{if .Layout.Editing}}<section class="card pasu-hidden" aria-label="Hidden Pasu panels"><h2>Hidden panels</h2>
+  {{$hidden := .Hidden}}{{if $hidden}}<ul>{{range $i,$p := $hidden}}<li>{{$p.Title}} {{template "pasu-panel-op" ($.Cell $p $i $hidden).Controls.Show}}</li>{{end}}</ul>
+  {{else}}<p>No hidden panels in this view.</p>{{end}}
+</section>{{end}}
+{{end}}
+{{end}}
+
+{{define "pasu-panel-op"}}
+<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="back" value="{{.Back}}">
+  {{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}
+  <button type="submit" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button>
+</form>
+{{end}}
+
+{{define "pasu-panel"}}{{$v:=.V}}{{$p:=.C.Panel}}
+<section class="card pasu-panel" id="panel-{{$p.ID}}" data-panel="{{$p.ID}}" data-width="{{$p.Width}}" data-height="{{$p.Height}}" aria-labelledby="title-{{$p.ID}}">
+  <div class="panel-head">
+    <h2 id="title-{{$p.ID}}">{{$p.Title}}</h2>
+    {{if $v.Layout.Editing}}{{with .C.Controls}}
+    <div class="panel-ops">
+      {{if not .Top}}{{template "pasu-panel-op" .Up}}{{end}}
+      {{if not .End}}{{template "pasu-panel-op" .Down}}{{end}}
+      {{template "pasu-panel-op" .Move}}{{template "pasu-panel-op" .Hide}}
+    </div>{{end}}{{end}}
+  </div>
+  {{if $v.Layout.Editing}}{{template "pasu-panel-preferences" .}}{{end}}
+  {{if or (eq $p.ID "my-board") (eq $p.ID "firm-board")}}
+    {{template "pasu-board" $v}}
+  {{else if eq $p.ID "inbox-items"}}
+    {{template "pasu-inbox" $v}}
+  {{else if eq $p.ID "my-guide"}}
+    <p>My Board shows tasks assigned to you. Moving a card changes the same task everyone sees.</p>
+  {{else if eq $p.ID "firm-guide"}}
+    <p>Firm Board shows shared tasks. An office task has no matter; a linked task opens its matter.</p>
+  {{else if eq $p.ID "inbox-guide"}}
+    <p>Accept a handoff to pick up the task. Forwarding it sends the same task to another person without copying it or changing the original receipt.</p>
+  {{else if eq $p.ID "bot-activity"}}
+    {{template "pasu-bots" $v}}
+    <link rel="stylesheet" href="/ui/static/pasu-picker.css">
+    <link rel="stylesheet" href="/ui/static/pasu-bots.css">
+    <div class="pasu-bots" data-pasu-bots data-bots-admin="{{if $v.Admin}}true{{else}}false{{end}}">
+      <p class="pasu-bots-notice" data-bots-notice role="status" aria-live="polite" hidden></p>
+      <p class="pasu-bots-runtime muted" data-bots-runtime role="status"></p>
+      <div class="pasu-bots-columns">
+        <section class="pasu-bots-pane" aria-label="Assistants and workers">
+          <div class="pasu-bots-toolbar">
+            <label><input type="checkbox" data-bots-show-archived> Show archived</label>
+            <button type="button" data-bots-refresh>Refresh</button>
+          </div>
+          <ul class="pasu-bots-list" data-bots-list role="list" aria-label="Available assistants and workers"></ul>
+          <details class="pasu-bots-create">
+            <summary>New assistant or worker</summary>
+            <form class="pasu-bots-form" data-bots-create-form>
+              <label>Name <input name="name" maxlength="120" required></label>
+              <label>Role <input name="role" maxlength="120" placeholder="Specialist role"></label>
+              <label>Instructions <textarea name="instructions" rows="2" maxlength="8000"></textarea></label>
+              {{if $v.Admin}}
+              <label>Kind
+                <select name="kind">
+                  <option value="personal">Personal assistant</option>
+                  <option value="firm">Firm worker</option>
+                </select>
+              </label>
+              <label><input type="checkbox" name="published"> Publish firm worker to staff</label>
+              {{end}}
+              <button type="submit">Create bot</button>
+            </form>
+          </details>
+          {{if $v.Admin}}
+          <details class="pasu-bots-policy">
+            <summary>Runtime budgets and grants</summary>
+            <form class="pasu-bots-form" data-bots-policy-form>
+              <label>Max concurrent jobs <input type="number" name="max_concurrent_jobs" min="1" max="16" required></label>
+              <label>Memory warning (MiB) <input type="number" name="memory_warn_mb" min="0" max="65536" required></label>
+              <label>Memory budget (MiB) <input type="number" name="memory_budget_mb" min="64" max="65536" required></label>
+              <label>VRAM budget (MiB) <input type="number" name="vram_budget_mb" min="0" max="131072" required></label>
+              <label>Max tokens per run <input type="number" name="max_tokens_per_run" min="256" max="128000" required></label>
+              <label>Max run seconds <input type="number" name="max_run_seconds" min="5" max="3600" required></label>
+              <label><input type="checkbox" name="allow_background"> Allow revocable background grants</label>
+              <button type="submit">Save budgets</button>
+            </form>
+          </details>
+          {{end}}
+        </section>
+        <section class="pasu-bots-pane pasu-bots-detail" aria-label="Selected bot workspace" data-bot-detail hidden>
+          <header class="pasu-bot-header" data-bot-header>
+            <div class="pasu-bot-header-id">
+              <h3 data-bot-name>Assistant</h3>
+              <p class="muted" data-bot-meta></p>
+            </div>
+            <div class="pasu-bot-header-controls">
+              <span data-bot-picker></span>
+              <button type="button" data-bot-toggle-enabled hidden>Disable</button>
+              <button type="button" data-bot-archive hidden>Archive</button>
+            </div>
+          </header>
+          <p class="pasu-bots-blocked" data-bot-blocked role="alert" hidden></p>
+          <form class="pasu-bots-run-form" data-bot-run-form>
+            <label>Workspace scope
+              <select data-bot-run-matter><option value="">Office (general)</option></select>
+            </label>
+            <label>Turn input
+              <textarea data-bot-run-input name="input" rows="3" maxlength="16000" placeholder="Ask this assistant or queue a bounded worker turn…"></textarea>
+            </label>
+            <details class="pasu-bots-action-opt">
+              <summary>Consequential ICM write (requires human approval)</summary>
+              <label>Action
+                <select data-bot-run-action>
+                  <option value="">None (read-only turn)</option>
+                  <option value="icm_write">Write stage output to ICM</option>
+                </select>
+              </label>
+              <label>Target path <input data-bot-run-action-path maxlength="180" placeholder="outputs/summary.md"></label>
+            </details>
+            <button type="submit" data-bot-run-submit>Run turn</button>
+          </form>
+          <h4>Runs and queue</h4>
+          <ol class="pasu-bots-runs" data-bot-runs role="list" aria-label="Bot runs"></ol>
+          <p class="muted" data-bot-runs-empty hidden>No runs yet for this bot.</p>
+          <details class="pasu-bots-icm" data-bot-icm>
+            <summary>ICM context (AGENTS.md &amp; CONTEXT.md)</summary>
+            <form class="pasu-bots-form" data-bot-icm-form>
+              <label>Namespace
+                <select name="namespace" data-bot-icm-ns>
+                  <option value="user">Personal (user)</option>
+                  <option value="firm">Firm</option>
+                  <option value="matter">Selected matter</option>
+                </select>
+              </label>
+              <label>Document path <input name="path" value="CONTEXT.md" maxlength="180" required></label>
+              <label>Content <textarea name="content" rows="3" maxlength="32000"></textarea></label>
+              <button type="submit">Save ICM document</button>
+            </form>
+            <ul class="pasu-bots-icm-list" data-bot-icm-list role="list" aria-label="ICM documents"></ul>
+          </details>
+        </section>
+      </div>
+    </div>
+    <script defer src="/ui/static/pasu-picker.js"></script>
+    <script defer src="/ui/static/pasu-bots.js"></script>
+  {{else if eq $p.ID "chat"}}
+    <link rel="stylesheet" href="/ui/static/pasu-picker.css">
+    <link rel="stylesheet" href="/ui/static/pasu-chat.css">
+    <div class="pasu-chat" data-pasu-chat>
+      <p class="pasu-chat-notice" data-chat-notice role="status" aria-live="polite" hidden></p>
+      <div class="pasu-chat-columns">
+        <section class="pasu-chat-pane" aria-label="Conversations">
+          <div class="pasu-chat-toolbar">
+            <label>Conversation workspace
+              <select data-chat-new-matter><option value="">Office</option></select>
+            </label>
+            <button type="button" data-chat-new>New conversation</button>
+            <button type="button" data-chat-refresh>Refresh list</button>
+          </div>
+          <ul class="pasu-chat-list" data-chat-list role="list" aria-label="Your conversations"></ul>
+          <button type="button" data-chat-load-more hidden>Load older conversations</button>
+          <p class="muted" data-chat-list-empty hidden>No conversations yet. Start one with New conversation.</p>
+        </section>
+        <section class="pasu-chat-pane pasu-chat-thread" aria-label="Conversation thread" data-chat-thread hidden>
+          <h3 data-chat-thread-title>Conversation</h3>
+          <p class="muted" data-chat-thread-meta></p>
+          <ol class="pasu-chat-messages" data-chat-messages role="log" aria-live="polite" aria-label="Messages"></ol>
+          <p class="muted" data-chat-thread-empty hidden>No messages yet. Write the first one below.</p>
+          <form class="pasu-chat-composer" data-chat-composer hidden>
+            <p class="pasu-chat-blocked" data-chat-blocked role="alert" hidden></p>
+            <div class="pasu-chat-conflict" data-chat-conflict role="alert" hidden>
+              <p data-chat-conflict-message></p>
+              <p class="muted" data-chat-conflict-preview></p>
+              <div class="pasu-chat-conflict-actions">
+                <button type="button" data-chat-conflict-keep>Keep my draft</button>
+                <button type="button" data-chat-conflict-load>Load newer draft</button>
+              </div>
+            </div>
+            <label>Message
+              <textarea data-chat-text name="text" rows="3" maxlength="16000" placeholder="Write to the firm's Pasu assistant…"></textarea>
+            </label>
+            <div class="pasu-chat-picker-row">
+              <span data-chat-picker></span>
+              <button type="submit" data-chat-send>Send</button>
+            </div>
+          </form>
+          <form class="pasu-filter pasu-chat-share" data-chat-share hidden>
+            <label><input type="checkbox" data-chat-shared> Shared with named colleagues</label>
+            <label>Share with <select data-chat-share-user name="user_id"><option value="">Choose a colleague</option></select></label>
+            <button type="button" data-chat-share-add>Share conversation</button>
+            <ul class="pasu-chat-shares" data-chat-shares role="list" aria-label="People with access"></ul>
+          </form>
+          <form class="pasu-filter pasu-chat-filing" data-chat-filing hidden>
+            <label>File the transcript to
+              <select data-chat-filing-destination name="destination">
+                <option value="office">Office library</option>
+                <option value="matter" data-chat-filing-matter hidden>This conversation's matter</option>
+              </select>
+            </label>
+            <label data-chat-folder-field hidden>Matter folder
+              <select data-chat-filing-folder></select>
+            </label>
+            <button type="submit">File transcript</button>
+            <span class="muted" data-chat-filing-state role="status"></span>
+          </form>
+          <details class="pasu-chat-tasklink" data-chat-tasklink hidden>
+            <summary>Link a board task</summary>
+            <form class="pasu-filter" data-chat-tasklink-form>
+              <label>Task ID <input name="task_id" required></label>
+              <button type="submit">Link task</button>
+            </form>
+            <ul class="pasu-chat-tasklinks" data-chat-tasklinks role="list" aria-label="Linked tasks"></ul>
+          </details>
+        </section>
+      </div>
+    </div>
+    <script defer src="/ui/static/pasu-picker.js"></script>
+    <script defer src="/ui/static/pasu-chat.js"></script>
+  {{end}}
+</section>
+{{end}}
+
+{{define "pasu-form-base"}}
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="view" value="{{.Selection.Tab}}">
+{{if .Selection.Live}}<input type="hidden" name="live" value="1">{{end}}
+{{if .Selection.Task}}<input type="hidden" name="focus_task" value="{{.Selection.Task}}">{{end}}
+{{if .Selection.Receipt}}<input type="hidden" name="focus_receipt" value="{{.Selection.Receipt}}">{{end}}
+{{if .Selection.UseFilters}}<input type="hidden" name="filters" value="1">{{end}}
+{{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
+{{if .Selection.Matter}}<input type="hidden" name="matter_id" value="{{.Selection.Matter}}">{{end}}
+{{if .Selection.UseFilters}}
+{{if .Selection.State}}<input type="hidden" name="state" value="{{.Selection.State}}">{{end}}
+{{if .Selection.Priority}}<input type="hidden" name="priority" value="{{.Selection.Priority}}">{{end}}
+{{if .Selection.Lane}}<input type="hidden" name="lane" value="{{.Selection.Lane}}">{{end}}
+{{if .Selection.Assignment}}<input type="hidden" name="assignment" value="{{.Selection.Assignment}}">{{end}}
+{{end}}
+{{if .Selection.Cursor}}<input type="hidden" name="cursor" value="{{.Selection.Cursor}}">{{end}}
+{{end}}
+
+{{define "pasu-board"}}{{$v:=.}}{{/* maxlength counts UTF-16 units; the server validates Unicode characters. */}}
+{{if not .Focused}}
+<form class="pasu-filter" method="get" action="/pasu" aria-label="Filter tasks">
+  <input type="hidden" name="view" value="{{.Selection.Tab}}">
+  <input type="hidden" name="filters" value="1">
+  {{if .Selection.Member}}<input type="hidden" name="member" value="{{.Selection.Member}}">{{end}}
+  <label for="pasu-filter-matter">Matter</label>
+  <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup">
+    <select id="pasu-filter-matter" name="matter_id"><option value="">All matters and office</option>
+      {{range .Matters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select>
+  </span>
+  <label>State <select name="state"><option value="">Any state</option>
+    {{range .Options}}<option value="{{.ID}}"{{if eq $v.Selection.State .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+  </select></label>
+  <label>Lane <input name="lane" value="{{.Selection.Lane}}" maxlength="160"></label>
+  <label>Priority <select name="priority"><option value="">Any priority</option>
+    <option value="low"{{if eq .Selection.Priority "low"}} selected{{end}}>Low</option>
+    <option value="normal"{{if eq .Selection.Priority "normal"}} selected{{end}}>Normal</option>
+    <option value="high"{{if eq .Selection.Priority "high"}} selected{{end}}>High</option>
+    <option value="urgent"{{if eq .Selection.Priority "urgent"}} selected{{end}}>Urgent</option>
+  </select></label>
+  {{if eq .Selection.Tab "firm"}}
+  <label>Assignment <select name="assignment"><option value="">All assignments</option>
+    <option value="assigned"{{if eq .Selection.Assignment "assigned"}} selected{{end}}>Assigned</option>
+    <option value="unassigned"{{if eq .Selection.Assignment "unassigned"}} selected{{end}}>Unassigned</option>
+  </select></label>{{end}}
+  <button type="submit">Filter tasks</button>
+</form>
+{{if .CanChange}}
+<details class="pasu-new"><summary>New task</summary>
+  <form class="pasu-filter" method="post" action="/pasu/actions/create">{{template "pasu-form-base" .}}
+    <input type="hidden" name="idempotency_key" value="{{.CreateKey}}">
+    <label>Task name <input name="title" maxlength="500" required></label>
+    <label for="pasu-new-matter">Link to matter</label>
+    <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup?pickable=true"><select id="pasu-new-matter" name="task_matter_id"><option value="">General office</option>
+      {{range .CreateMatters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select></span>
+    <label>Assign to <select name="assignee_id"><option value="">{{if eq .Selection.Tab "my"}}Me{{else}}Unassigned{{end}}</option>
+      {{range .Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+    </select></label>
+    <label>Lane <input name="new_lane" maxlength="160" placeholder="To do"></label>
+    <label>Priority <select name="new_priority"><option value="normal">Normal</option><option value="low">Low</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+    <label>Due date <input type="date" name="due_on"></label>
+    <button type="submit">Create task</button>
+  </form>
+</details>
+{{end}}
+{{end}}
+<div class="pasu-columns">
+{{range .Columns}}
+<section class="pasu-column" data-state="{{.State}}" aria-labelledby="pasu-column-{{.State}}">
+  <h3 id="pasu-column-{{.State}}">{{.Label}} <span class="pasu-count">{{len .Cards}}</span></h3>
+  {{range .Cards}}{{$task:=.}}
+  <article class="pasu-card" id="task-{{.ID}}" data-task-id="{{.ID}}" data-version="{{.Version}}">
+    <h4>{{.Title}}</h4>
+    {{if .Description}}<p>{{.Description}}</p>{{end}}
+    <p class="muted">{{if .MatterID}}<a href="/practice/matters/{{.MatterID}}">{{.MatterName}}</a>{{else}}{{.MatterName}}{{end}} · {{.AssigneeName}}</p>
+    <p><span class="pasu-tag">{{.Lane}}</span> <span class="pasu-tag">{{.Priority}} priority</span>{{if .DueOn}} <time datetime="{{.DueOn}}">{{.DueOn}}</time>{{end}}</p>
+    {{if $v.CanChange}}
+    <form class="pasu-card-action" method="post" action="/pasu/actions/move" aria-label="Move {{.Title}}">
+      {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
+      <label>Move to <select name="new_state">{{range $v.Columns}}<option value="{{.State}}"{{if eq $task.State .State}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+      <button type="submit">Move task</button>
+    </form>
+    <details class="pasu-card-actions"><summary>Assignment and handoff</summary>
+      <form class="pasu-card-action" method="post" action="/pasu/actions/assign">
+        {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}">
+        <label>Assign to <select name="assignee_id"><option value="">Unassigned</option>{{if .AssigneeUnavailable}}<option value="{{.AssigneeID}}" selected>Keep current assignee (unavailable)</option>{{end}}{{range $v.Staff}}<option value="{{.ID}}"{{if $v.AssignedTo $task .ID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+        <button type="submit">Save assignment</button>
+      </form>
+      {{if eq .State "open"}}<form class="pasu-card-action" method="post" action="/pasu/actions/send">
+        {{template "pasu-form-base" $v}}<input type="hidden" name="task_id" value="{{.ID}}"><input type="hidden" name="request_key" value="{{.ActionKey}}">
+        <label>Send to inbox <select name="recipient_id" required><option value="">Choose a recipient</option>{{range $v.Staff}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+        <button type="submit">Send handoff</button>
+      </form>{{end}}
+    </details>
+    {{end}}
+  </article>
+  {{else}}<p class="muted">No tasks in this column.</p>{{end}}
+</section>
+{{end}}
+</div>
+{{if .Next}}<p><a href="{{.Next}}">Next tasks</a></p>{{end}}
+{{end}}
+
+{{define "pasu-inbox"}}{{$v:=.}}
+{{range .Receipts}}{{$receipt := .}}
+<article class="pasu-card pasu-receipt" data-inbox-id="{{.ID}}" data-task-id="{{.Card.ID}}">
+  <h3>{{.Card.Title}}</h3>
+  <p>From {{.Sender}} · {{if .AcceptedAt}}<strong>Accepted</strong>{{else if eq .Card.State "open"}}<strong>Awaiting acceptance</strong>{{else}}<strong>Task closed</strong>{{end}}</p>
+  {{if .Card.MatterID}}<p><a href="/practice/matters/{{.Card.MatterID}}">{{.Card.MatterName}}</a></p>{{end}}
+  {{if $v.CanChange}}
+    {{if and (not .AcceptedAt) (eq .Card.State "open")}}<form class="pasu-card-action" method="post" action="/pasu/actions/accept">
+      {{template "pasu-form-base" $v}}<input type="hidden" name="inbox_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Card.Version}}">
+      <button type="submit">Accept handoff</button>
+    </form>{{end}}
+    {{if eq .Card.State "open"}}<form class="pasu-card-action" method="post" action="/pasu/actions/delegate">
+      {{template "pasu-form-base" $v}}<input type="hidden" name="inbox_id" value="{{.ID}}"><input type="hidden" name="request_key" value="{{.Card.ActionKey}}">
+      <label>Forward to <select name="recipient_id" required><option value="">Choose a recipient</option>{{range $v.Staff}}{{if ne .ID $receipt.RecipientID}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}</select></label>
+      <button type="submit">Forward handoff</button>
+    </form>{{end}}
+  {{end}}
+</article>
+{{else}}<p>No task handoffs in this inbox.</p>{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Next handoffs</a></p>{{end}}
+{{end}}
+
+{{define "pasu-bots"}}{{$v:=.}}
+{{if .CanChange}}
+<details class="pasu-new"><summary>Propose an assistant plan</summary>
+  <form class="pasu-filter" method="post" action="/pasu/actions/propose">{{template "pasu-form-base" .}}
+    <input type="hidden" name="idempotency_key" value="{{.CreateKey}}">
+    <label for="pasu-plan-matter">Matter</label>
+    <span class="matter-pick" data-matter-lookup="/api/v1/matters/lookup?pickable=true"><select id="pasu-plan-matter" name="matter_id"><option value="">General office</option>
+      {{range .Matters}}<option value="{{.ID}}"{{if eq $v.Selection.Matter .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+    </select></span>
+    <label>Objective <textarea name="objective" maxlength="4000" required></textarea></label>
+    <label>Title <input name="title" maxlength="250" placeholder="Defaults to the objective"></label>
+    <button type="submit">Propose plan</button>
+  </form>
+  <p class="muted">Proposing a plan starts no worker. A specialist runs only inside a run you start for an accepted plan.</p>
+</details>
+{{end}}
+{{range .Plans}}{{$plan:=.}}
+<article class="pasu-card" data-plan-id="{{$plan.ID}}">
+  <h3>{{$plan.Title}}</h3>
+  <p>{{$plan.Objective}}</p>
+  <p class="muted">{{if $plan.MatterID}}<a href="/practice/matters/{{$plan.MatterID}}">{{$plan.MatterName}}</a>{{else}}{{$plan.MatterName}}{{end}} · {{if eq $plan.State "proposed"}}awaiting decision{{else}}{{$plan.State}}{{end}}{{if $plan.Run}} · run {{if eq $plan.Run.State "in_progress"}}in progress{{else if eq $plan.Run.State "paused"}}paused{{else}}{{$plan.Run.State}}{{end}}{{if $plan.Run.PauseReason}} ({{$plan.Run.PauseReason}}){{end}}{{end}}</p>
+  <ul class="pasu-stage-list">
+    {{range $plan.StageRows}}<li>{{.Title}} <span class="pasu-tag">{{.Kind}}</span> <span class="pasu-tag">{{.StateLabel}}</span>{{if .Run}}{{if gt .Run.Attempt 0}} attempt {{.Run.Attempt}}{{end}}{{if .Run.Artifact}} · <a href="/files/{{.Run.Artifact.FileID}}" data-file-id="{{.Run.Artifact.FileID}}">output</a>{{end}}{{end}}</li>{{end}}
+  </ul>
+  {{if $v.CanChange}}
+    {{if eq $plan.State "proposed"}}
+    <form class="pasu-card-action" method="post" action="/pasu/actions/decide" aria-label="Decide {{$plan.Title}}">
+      {{template "pasu-form-base" $v}}<input type="hidden" name="idempotency_key" value="{{$plan.ActionKey}}"><input type="hidden" name="plan_id" value="{{$plan.ID}}"><input type="hidden" name="version" value="{{$plan.Version}}">
+      <label>Decision <select name="decision"><option value="accept">Accept</option><option value="reject">Reject</option></select></label>
+      <button type="submit">Record decision</button>
+    </form>
+    {{else if and (eq $plan.State "accepted") (not $plan.Run)}}
+    <form class="pasu-card-action" method="post" action="/pasu/actions/start" aria-label="Start a run for {{$plan.Title}}">
+      {{template "pasu-form-base" $v}}<input type="hidden" name="idempotency_key" value="{{$plan.ActionKey}}"><input type="hidden" name="plan_id" value="{{$plan.ID}}">
+      <button type="submit">Start run</button>
+    </form>
+    {{end}}
+  {{end}}
+</article>
+{{else}}<p>No assistant plans yet. Opening this tab does not start a worker.</p>{{end}}
+{{if .Next}}<p><a href="{{.Next}}">Next plans</a></p>{{end}}
+{{end}}
+
+{{define "pasu-panel-preferences"}}{{$p:=.C.Panel}}
+<form class="pasu-filter pasu-preferences" method="post" action="/pasu/actions/preferences" aria-label="Preferences for {{$p.Title}}">
+  {{template "pasu-form-base" .V}}<input type="hidden" name="panel" value="{{$p.ID}}">
+  <label>Panel width <input type="number" name="width" min="1" max="{{if $p.Side}}4{{else}}8{{end}}" value="{{$p.Width}}" required></label>
+  <label>Panel height <input type="number" name="height" min="1" max="24" value="{{$p.Height}}" required></label>
+  {{if or (eq $p.ID "my-board") (eq $p.ID "firm-board")}}
+    <label>Default state <select name="default_state"><option value="">All states</option>
+      {{range .V.Options}}<option value="{{.ID}}"{{if eq (index $p.Filters "state") .ID}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select></label>
+    <label>Default lane <input name="default_lane" maxlength="160" value="{{index $p.Filters "lane"}}"></label>
+    <label>Default priority <select name="default_priority"><option value="">All priorities</option>
+      <option value="low"{{if eq (index $p.Filters "priority") "low"}} selected{{end}}>Low</option>
+      <option value="normal"{{if eq (index $p.Filters "priority") "normal"}} selected{{end}}>Normal</option>
+      <option value="high"{{if eq (index $p.Filters "priority") "high"}} selected{{end}}>High</option>
+      <option value="urgent"{{if eq (index $p.Filters "priority") "urgent"}} selected{{end}}>Urgent</option>
+    </select></label>
+    {{if eq $p.ID "firm-board"}}<label>Preferred firm view <select name="default_assignment"><option value="">All assignments</option>
+      <option value="assigned"{{if eq (index $p.Filters "assignment") "assigned"}} selected{{end}}>Assigned</option>
+      <option value="unassigned"{{if eq (index $p.Filters "assignment") "unassigned"}} selected{{end}}>Unassigned</option>
+    </select></label>{{end}}
+    <label>Column order <select name="default_columns">
+      <option value="">Open, Done, Waived</option>
+      <option value="open,waived,done"{{if eq (index $p.Filters "columns") "open,waived,done"}} selected{{end}}>Open, Waived, Done</option>
+      <option value="done,open,waived"{{if eq (index $p.Filters "columns") "done,open,waived"}} selected{{end}}>Done, Open, Waived</option>
+      <option value="waived,open,done"{{if eq (index $p.Filters "columns") "waived,open,done"}} selected{{end}}>Waived, Open, Done</option>
+      <option value="done,waived,open"{{if eq (index $p.Filters "columns") "done,waived,open"}} selected{{end}}>Done, Waived, Open</option>
+      <option value="waived,done,open"{{if eq (index $p.Filters "columns") "waived,done,open"}} selected{{end}}>Waived, Done, Open</option>
+    </select></label>
+    <label>Open column label <input name="default_label_open" maxlength="160" value="{{index $p.Filters "label_open"}}"></label>
+    <label>Done column label <input name="default_label_done" maxlength="160" value="{{index $p.Filters "label_done"}}"></label>
+    <label>Waived column label <input name="default_label_waived" maxlength="160" value="{{index $p.Filters "label_waived"}}"></label>
+  {{end}}
+  <button type="submit">Save panel preferences</button>
+</form>
+{{end}}

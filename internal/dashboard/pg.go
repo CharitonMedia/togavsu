@@ -289,7 +289,7 @@ func (s PG) PutPrefs(ctx context.Context, user domain.ID, p Prefs, at time.Time)
 }
 
 func (s PG) NotificationPrefs(ctx context.Context, user domain.ID) ([]NotificationPref, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT kind, (in_app = 1), (email = 1) FROM notification_preferences WHERE user_id = $1 ORDER BY kind`, string(user))
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT kind, (in_app = 1), (email = 1) FROM notification_preferences WHERE user_id = $1 ORDER BY kind`, string(user))
 	if err != nil {
 		return nil, err
 	}

@@ -244,6 +244,46 @@ func TestCarryReplayComesWithItsRecord(t *testing.T) {
 	}
 }
 
+// Pasu sends neither receipt to the client. Carry-over still recognizes the
+// stored row identities, keeping each request key with its actual write.
+func TestCarryPasuReplayComesWithWrites(t *testing.T) {
+	c, _, _, _ := testCarryoverWith(t, func(set *CarrySet, db *fakeCarryDB) {
+		coreReplay := func(key, op, status, response string) CarryItem {
+			return CarryItem{Key: key, Table: "core.core_idempotency", RecordID: "u|" + op + "|" + key, Op: CarryAdded,
+				History: true, Mirror: true, KeyColumns: []string{"actor", "operation", "idem_key"}, SavedColumns: carryCoreIdemCols,
+				Saved: []string{"u", op, key, "h", status, response, "1"}}
+		}
+		task := CarryItem{Key: "p-task", Table: "core.pasu_tasks", RecordID: "p-task", Op: CarryAdded,
+			KeyColumns: []string{"id"}, SavedColumns: []string{"id"}, Saved: []string{"p-task"}}
+		note := func(id string) CarryItem {
+			return CarryItem{Key: id, Table: "core.notifications", RecordID: id, Op: CarryChanged,
+				KeyColumns: []string{"id"}, SavedColumns: []string{"id", "read_at"}, Saved: []string{id, "1"},
+				RestoredColumns: []string{"id", "read_at"}, Restored: []string{id, "0"}}
+		}
+		set.Items = append(set.Items, task, note("p-note1"), note("p-note2"),
+			coreReplay("p-create", "createPasuTaskForm", "303", `{"id":"p-task"}`),
+			coreReplay("p-ack", "markAllNotificationsRead", "204", `[{"id":"p-note1"},{"id":"p-note2"}]`))
+		db.schema["core.core_idempotency"] = CarryLiveTable{Columns: carryCoreIdemCols, Key: []string{"actor", "operation", "idem_key"}}
+		db.schema["core.pasu_tasks"] = CarryLiveTable{Columns: task.SavedColumns, Key: task.KeyColumns}
+		db.schema["core.notifications"] = CarryLiveTable{Columns: note("unused").SavedColumns, Key: []string{"id"}}
+		db.rows["p-note1"] = note("p-note1").Restored
+		db.rows["p-note2"] = note("p-note2").Restored
+	})
+	task := carryJobOf(t, c, []string{"p-task"}, nil, false, false)
+	if !slices.Equal(task.Items, []string{"p-task", "p-create"}) {
+		t.Fatalf("native task restoration did not include its replay: %v", task.Items)
+	}
+	_, err := c.BringBack(t.Context(), carryTestSet, []string{"p-note1"}, nil, false, false, "u1")
+	var refusal *CarryRefusal
+	if !errors.As(err, &refusal) || !slices.Equal(refusal.Items, []string{"p-note2"}) {
+		t.Fatalf("partial bulk acknowledgement should need its other row: %v", err)
+	}
+	bulk := carryJobOf(t, c, []string{"p-note1", "p-note2"}, nil, false, false)
+	if !slices.Equal(bulk.Items, []string{"p-note1", "p-note2", "p-ack"}) {
+		t.Fatalf("bulk notice restoration did not include its replay: %v", bulk.Items)
+	}
+}
+
 // The request ran again after the restore: without force its event stays out; with
 // force it comes back and the live replay record keeps the newer answer.
 func TestCarryReplayRerunNeedsForce(t *testing.T) {

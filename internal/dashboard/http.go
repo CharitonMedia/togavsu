@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"html/template"
 	"io"
 	"io/fs"
@@ -46,8 +47,8 @@ type Handler struct {
 	// GET /api/v1/ai/calls does. Nil shows the tab's settings only.
 	AICalls func(r *http.Request, p domain.Principal) (any, error)
 	// Idem runs one write once per caller, operation and Idempotency-Key, replaying the
-	// stored response and refusing a reused key whose body changed. The core sets it to
-	// its stored-response table. Nil runs the write on every request.
+	// stored JSON as json.RawMessage and refusing a reused key whose body changed.
+	// The core sets it to its stored-response table. Nil runs each write directly.
 	Idem func(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(context.Context) (int, any, error)) (status int, out any, replay bool, err error)
 
 	// tpl is the parsed set. It never runs: each render runs a clone whose "when" is bound
@@ -497,17 +498,47 @@ func decodeJSON(raw []byte, dst any) error {
 func (h *Handler) finishJSON(w http.ResponseWriter, r *http.Request, p domain.Principal, op string, canon []byte, run func(context.Context) (int, any, error)) {
 	var status int
 	var out any
+	var replay bool
 	var err error
 	if h.Idem != nil {
-		status, out, _, err = h.Idem(r.Context(), p, op, r.Header.Get("Idempotency-Key"), canon, run)
+		status, out, replay, err = h.Idem(r.Context(), p, op, r.Header.Get("Idempotency-Key"), canon, run)
 	} else {
 		status, out, err = run(r.Context())
+	}
+	if err == nil && replay {
+		err = h.checkLayoutReplay(p, op, status, out)
 	}
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
+	if op == "putRoleLayout" {
+		help.WriteJSON(w, status, out)
+		return
+	}
 	h.writeLayoutResult(w, p, status, out)
+}
+
+// checkLayoutReplay checks the current principal before releasing an old answer.
+// The matched stored reply records the actual page even when the URL only names a
+// setup ID. A delete replay has no arrangement to release and the setup is gone.
+func (h *Handler) checkLayoutReplay(p domain.Principal, op string, status int, out any) error {
+	if op == "putRoleLayout" {
+		if err := admin(p); err != nil {
+			return err
+		}
+	}
+	if status == http.StatusNoContent {
+		return staff(p)
+	}
+	var target struct {
+		Page string `json:"page"`
+	}
+	raw, ok := out.(json.RawMessage)
+	if !ok || json.Unmarshal(raw, &target) != nil || target.Page == "" {
+		return errors.New("dashboard: cached layout answer has no page")
+	}
+	return h.Svc.pageOK(p, target.Page)
 }
 
 // moduleReadsLayout reports whether a delegated module may see an arrangement.
@@ -583,7 +614,7 @@ func (h *Handler) movePanelJSON(w http.ResponseWriter, r *http.Request, p domain
 		help.WriteErr(w, err)
 		return
 	}
-	run := func(ctx context.Context) (int, any, error) {
+	h.finishJSON(w, r, p, "movePanel", canon, func(ctx context.Context) (int, any, error) {
 		if err := h.Svc.MovePanelPast(ctx, p, page, panel, op, strings.TrimSpace(in.Past)); err != nil {
 			return 0, nil, err
 		}
@@ -592,19 +623,7 @@ func (h *Handler) movePanelJSON(w http.ResponseWriter, r *http.Request, p domain
 			return 0, nil, err
 		}
 		return http.StatusOK, h.workingLayout(r, p, page, ws), nil
-	}
-	var status int
-	var out any
-	if h.Idem != nil {
-		status, out, _, err = h.Idem(r.Context(), p, "movePanel", r.Header.Get("Idempotency-Key"), canon, run)
-	} else {
-		status, out, err = run(r.Context())
-	}
-	if err != nil {
-		help.WriteErr(w, err)
-		return
-	}
-	h.writeLayoutResult(w, p, status, out)
+	})
 }
 
 func (h *Handler) roleLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -670,25 +689,13 @@ func (h *Handler) putRoleLayoutJSON(w http.ResponseWriter, r *http.Request, p do
 		return
 	}
 	role := r.PathValue("role")
-	run := func(ctx context.Context) (int, any, error) {
+	h.finishJSON(w, r, p, "putRoleLayout", canon, func(ctx context.Context) (int, any, error) {
 		l, err := h.Svc.SetRoleLayoutOn(ctx, p, role, page, in.Widgets)
 		if err != nil {
 			return 0, nil, err
 		}
 		return http.StatusOK, l, nil
-	}
-	var status int
-	var out any
-	if h.Idem != nil {
-		status, out, _, err = h.Idem(r.Context(), p, "putRoleLayout", r.Header.Get("Idempotency-Key"), canon, run)
-	} else {
-		status, out, err = run(r.Context())
-	}
-	if err != nil {
-		help.WriteErr(w, err)
-		return
-	}
-	help.WriteJSON(w, status, out)
+	})
 }
 
 func (h *Handler) appearanceJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

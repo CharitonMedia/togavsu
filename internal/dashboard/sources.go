@@ -414,21 +414,25 @@ func (c CoreServices) Notifier() Notifier {
 }
 
 func fromTrust(n trust.Notification) Notification {
-	return Notification{ID: n.ID, Kind: n.Kind, Title: n.Title, Link: n.Link, At: n.CreatedAt, ReadAt: n.ReadAt}
+	link := n.Link
+	if history := n.PasuHistoryPath(); history != "" {
+		link = history
+	}
+	return Notification{ID: n.ID, Kind: n.Kind, Title: n.Title, Link: link, At: n.CreatedAt, ReadAt: n.ReadAt}
 }
 
 func (n trustNotifier) UnreadCount(ctx context.Context, p domain.Principal) (int, error) {
 	return n.t.UnreadCount(ctx, p)
 }
 
-func (n trustNotifier) Recent(ctx context.Context, p domain.Principal, limit int) ([]Notification, error) {
-	page, err := n.t.Notifications(ctx, p, nil, "", limit)
+func (n trustNotifier) Notifications(ctx context.Context, p domain.Principal, read *bool, cursor string, limit int) (NotificationPage, error) {
+	page, err := n.t.Notifications(ctx, p, read, cursor, limit)
 	if err != nil {
-		return nil, err
+		return NotificationPage{}, err
 	}
-	out := []Notification{}
+	out := NotificationPage{Items: make([]Notification, 0, len(page.Items)), NextCursor: page.NextCursor}
 	for _, row := range page.Items {
-		out = append(out, fromTrust(row))
+		out.Items = append(out.Items, fromTrust(row))
 	}
 	return out, nil
 }

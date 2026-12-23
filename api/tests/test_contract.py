@@ -6938,7 +6938,8 @@ class ContractTest(unittest.TestCase):
             exempt,
             [
                 "declineCourtCalendarProposal", "deferCourtCalendarProposal",
-                "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink", "putFileChunk",
+                "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink",
+                "proposePasuAssistantPlan", "editPasuAssistantPlan", "startPasuAssistantRun", "putFileChunk",
                 "completeFileUpload", "cancelScheduledRestore",
                 "deleteCarryover", "bringBackCarryover", "leaveOutCarryover",
                 "exchangeModuleDeviceGrant",
@@ -6947,7 +6948,7 @@ class ContractTest(unittest.TestCase):
                 "callModuleContract",
                 "pushModuleContractEvent",
                 "putModuleBannerOrder",
-                "initPortalPay", "logPaymentClientError", "chargeOperatingFee", "reportOperatingIntakeWriteFailure", "receiveLawPayWebhook",
+                "initPortalPay", "logPaymentClientError", "chargeOperatingFee", "reportOperatingIntakeWriteFailure", "receiveLawPayWebhook", "createPasuChatConversation", "editPasuChatConversation", "sendPasuChatMessage", "sharePasuChatConversation", "revokePasuChatShare", "filePasuChatTranscript", "linkPasuChatTask", "cancelPasuChatMessage", "retryPasuChatMessage", "createPasuBot", "updatePasuBot", "setPasuBotSelection", "updatePasuBotPolicy", "startPasuBotRun", "cancelPasuBotRun", "decidePasuBotApproval", "resumePasuBotRun", "putPasuBotICM", "createPasuProject", "updatePasuProject", "addPasuProjectEntity", "linkPasuProjectRelatedMatter", "unlinkPasuProjectRelatedMatter", "linkPasuProjectSource", "removePasuProjectSource", "postPasuProjectMessage", "linkPasuProjectTask", "handoffPasuProjectTask", "launchPasuProjectChat", "runPasuProjectAssistant", "resumePasuProjectDraft", "promotePasuProjectDraft",
             ],
         )
         self.assertEqual(_operation(self.spec, "cancelTrustReplenishment")["x-togavsu-events"], ["trust.replenishment_cancelled"])

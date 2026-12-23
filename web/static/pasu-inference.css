@@ -1,0 +1,18 @@
+[data-pasu-inference] table{width:100%;table-layout:fixed;overflow-wrap:anywhere}
+[data-pasu-inference] td,[data-pasu-inference] th{vertical-align:top;padding:.4rem}
+[data-pasu-inference] td button{max-width:100%;white-space:normal;overflow-wrap:anywhere;margin:0 .25rem .25rem 0}
+[data-pasu-inference] .setting-list{gap:.7rem}
+[data-pasu-inference] .setting-list input:not([type=checkbox]),[data-pasu-inference] .setting-list select{display:block;width:min(100%,22rem);min-width:0;box-sizing:border-box}
+[data-pasu-inference] details{margin:1rem 0}
+@media(max-width:430px){
+  [data-pasu-inference] td,[data-pasu-inference] th{padding:.25rem}
+  [data-pasu-inference] td button{padding-inline:.35rem}
+}
+[data-pasu-inference] .pasu-choice{display:flex;flex-direction:row;gap:.55rem;align-items:center;min-height:2.75rem;cursor:pointer}
+[data-pasu-inference] .pasu-choice input[type=checkbox]{display:inline-block;width:1.25rem;height:1.25rem;min-width:1.25rem;appearance:auto;flex:none;margin:0}
+[data-pasu-inference] .pasu-desktop-note{display:none}
+@media(max-width:700px){
+  [data-pasu-inference] .pasu-desktop-note{display:block}
+  [data-pasu-inference] > details,
+  [data-pasu-inference] :is(th,td):last-child{display:none}
+}

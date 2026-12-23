@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -35,6 +36,9 @@ type Handler struct {
 	// Matters lists the matters the posting form's picker offers. The core sets it to the
 	// practice service; nil leaves the picker a typed matter id box.
 	Matters MatterLister
+	// ReadAllIdem stores a replay-only receipt through the core's expiring
+	// request-key transaction. The response remains 204, never the receipt.
+	ReadAllIdem func(context.Context, domain.Principal, string, func(context.Context) ([]domain.ID, error)) error
 }
 
 // EntryTypeScopes is the contract's entry_type_scopes for postTrustEntry and
@@ -128,6 +132,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/notifications/{notification_id}", h.api(h.deleteNotification))
 	mux.HandleFunc("POST /api/v1/notifications/{notification_id}/read", h.api(h.readNotification))
 	mux.HandleFunc("POST /api/v1/notifications:read-all", h.api(h.readAll))
+	mux.HandleFunc("GET /api/v1/pasu/notices", h.api(h.listPasuNoticeHistory))
+	mux.HandleFunc("GET /api/v1/pasu/notices/{notification_id}", h.api(h.getPasuNoticeHistory))
 	h.bankRoutes(mux)
 	h.pageRoutes(mux)
 	return mux
@@ -591,17 +597,20 @@ func (h *Handler) listNotifications(w http.ResponseWriter, r *http.Request, p do
 		return
 	}
 	page, err := h.Svc.Notifications(r.Context(), p, read, r.URL.Query().Get("cursor"), limit)
+	for i := range page.Items {
+		page.Items[i] = page.Items[i].withPasuHistoryLink()
+	}
 	writePage(w, page, err)
 }
 
 func (h *Handler) readNotification(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	n, err := h.Svc.MarkRead(r.Context(), p, pathID(r, "notification_id"))
-	writeResult(w, http.StatusOK, n, err)
+	writeResult(w, http.StatusOK, n.withPasuHistoryLink(), err)
 }
 
 func (h *Handler) getNotification(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	n, err := h.Svc.Notification(r.Context(), p, pathID(r, "notification_id"))
-	writeResult(w, http.StatusOK, n, err)
+	writeResult(w, http.StatusOK, n.withPasuHistoryLink(), err)
 }
 
 func (h *Handler) deleteNotification(w http.ResponseWriter, r *http.Request, p domain.Principal) {
@@ -622,7 +631,19 @@ func (h *Handler) sendNotification(w http.ResponseWriter, r *http.Request, p dom
 }
 
 func (h *Handler) readAll(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	if _, err := h.Svc.MarkAllRead(r.Context(), p); err != nil {
+	var err error
+	if key := idKey(r); key != "" {
+		if h.ReadAllIdem == nil {
+			writeErr(w, errors.New("notification replay store is unavailable"))
+			return
+		}
+		err = h.ReadAllIdem(r.Context(), p, key, func(ctx context.Context) ([]domain.ID, error) {
+			return h.Svc.markAllReadIDs(ctx, p, true)
+		})
+	} else {
+		_, err = h.Svc.MarkAllRead(r.Context(), p)
+	}
+	if err != nil {
 		writeErr(w, err)
 		return
 	}

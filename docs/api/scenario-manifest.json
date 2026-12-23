@@ -7,8 +7,10 @@
   "note": "Source index only. methods, assertion_call_sites, and literal_rows are not scenarios and were not executed. Every behavioral method stays pending for retirement.",
   "spec_operation_ids": [
     "acceptCourtCalendarProposal",
+    "acceptPasuInboxHandoff",
     "acquireEditLock",
     "addFileVersion",
+    "addPasuProjectEntity",
     "applyFlatFee",
     "applyLayout",
     "applyTrustToInvoice",
@@ -16,6 +18,7 @@
     "archiveContact",
     "archiveMatter",
     "archiveNote",
+    "assignPasuTask",
     "attachOperatingIntakePayment",
     "authorizePaymentPlan",
     "bringBackCarryover",
@@ -44,6 +47,8 @@
     "bulkTrustReconciliation",
     "bulkTrustReplenishment",
     "callModuleContract",
+    "cancelPasuBotRun",
+    "cancelPasuChatMessage",
     "cancelPaymentPlan",
     "cancelScheduledRestore",
     "cancelTrustReplenishment",
@@ -52,7 +57,9 @@
     "chargeOperatingFee",
     "chargePortalPay",
     "checkAiProvider",
+    "checkPasuAiConnection",
     "closeMatter",
+    "commentOnPasuTask",
     "completeFileUpload",
     "confirmEmailChange",
     "confirmPasswordReset",
@@ -104,6 +111,10 @@
     "createNote",
     "createNotification",
     "createPartyRole",
+    "createPasuBot",
+    "createPasuChatConversation",
+    "createPasuProject",
+    "createPasuTask",
     "createPayment",
     "createPaymentPlan",
     "createPaymentRefund",
@@ -126,8 +137,11 @@
     "deactivateUser",
     "decideConflictHit",
     "decideModulePermissions",
+    "decidePasuAssistantPlan",
+    "decidePasuBotApproval",
     "declineCourtCalendarProposal",
     "deferCourtCalendarProposal",
+    "delegatePasuInboxHandoff",
     "deleteActivityType",
     "deleteBackup",
     "deleteBackupDestination",
@@ -155,8 +169,12 @@
     "downloadFileShareLink",
     "downloadFileVersion",
     "downloadIcal",
+    "editPasuAssistantPlan",
+    "editPasuChatConversation",
     "enableModule",
     "exchangeModuleDeviceGrant",
+    "executePasuAssistantStage",
+    "filePasuChatTranscript",
     "getActivityType",
     "getApiToken",
     "getAppearance",
@@ -240,6 +258,17 @@
     "getOpenAPI",
     "getOperatingIntakePayment",
     "getPartyRole",
+    "getPasuAiRegistry",
+    "getPasuAssistantOrientation",
+    "getPasuAssistantPlan",
+    "getPasuAssistantRun",
+    "getPasuBot",
+    "getPasuBotRun",
+    "getPasuBotRuntime",
+    "getPasuChatConversation",
+    "getPasuNoticeHistory",
+    "getPasuProject",
+    "getPasuTask",
     "getPayment",
     "getPaymentHostedFields",
     "getPaymentPlan",
@@ -272,6 +301,7 @@
     "getUser",
     "get_reconciliation_worksheet",
     "grantClientAccess",
+    "handoffPasuProjectTask",
     "historyContact",
     "historyExpense",
     "historyFeeAgreement",
@@ -285,8 +315,14 @@
     "installModule",
     "issueFilePublicationGrant",
     "issueMailFilingGrant",
+    "launchPasuProjectChat",
     "leaveOutCarryover",
     "linkExternalEvent",
+    "linkPasuChatTask",
+    "linkPasuProjectRelatedMatter",
+    "linkPasuProjectSource",
+    "linkPasuProjectTask",
+    "linkPasuTaskArtifact",
     "listActivityType",
     "listAiCalls",
     "listAiProviders",
@@ -355,6 +391,21 @@
     "listNote",
     "listNotification",
     "listPartyRole",
+    "listPasuAssistantPlans",
+    "listPasuBotICM",
+    "listPasuBotModels",
+    "listPasuBotRuns",
+    "listPasuBots",
+    "listPasuChatConversations",
+    "listPasuChatModels",
+    "listPasuChatOversight",
+    "listPasuInbox",
+    "listPasuNoticeHistory",
+    "listPasuProjectDrafts",
+    "listPasuProjectMessages",
+    "listPasuProjects",
+    "listPasuTaskComments",
+    "listPasuTasks",
     "listPayment",
     "listPaymentPlanOccurrences",
     "listPaymentPlans",
@@ -403,11 +454,14 @@
     "pauseTimer",
     "postInboundWebhook",
     "postMcp",
+    "postPasuProjectMessage",
     "postTrustEntry",
     "previewAvailableDates",
     "previewBankStatement",
     "previewMatterClose",
     "previewPaymentPlan",
+    "promotePasuProjectDraft",
+    "proposePasuAssistantPlan",
     "publishFile",
     "purgeFile",
     "pushModuleContractEvent",
@@ -425,6 +479,8 @@
     "putModuleSettings",
     "putNotificationPreferences",
     "putOwnModuleSettings",
+    "putPasuAiConnections",
+    "putPasuBotICM",
     "putRoleLayout",
     "putSidebarState",
     "putSmtpPassword",
@@ -434,6 +490,7 @@
     "receiveLawPayWebhook",
     "regenerateRecoveryCodes",
     "releaseEditLock",
+    "removePasuProjectSource",
     "renameFile",
     "renewEditLock",
     "reopenMatter",
@@ -466,18 +523,24 @@
     "restoreFile",
     "restoreFileVersion",
     "restoreTrustedKey",
+    "resumePasuBotRun",
+    "resumePasuProjectDraft",
     "resumeTimer",
     "retireCustomFieldDefinition",
     "retryDocTenderJob",
+    "retryPasuChatMessage",
     "reversePayment",
     "reverseTrustEntry",
+    "reviewPasuAssistantStage",
     "reviewUnassignedFile",
     "revokeApiToken",
     "revokeIcalFeed",
     "revokeModuleDeviceGrant",
     "revokeModuleMarker",
+    "revokePasuChatShare",
     "runConflictCheck",
     "runEditor",
+    "runPasuProjectAssistant",
     "satisfyTrustReplenishment",
     "saveCalendarAccount",
     "saveCalendarLink",
@@ -485,8 +548,14 @@
     "search",
     "sendInvoice",
     "sendModuleMail",
+    "sendPasuChatMessage",
+    "sendPasuInboxHandoff",
     "setDefaultLayout",
+    "setPasuBotSelection",
+    "sharePasuChatConversation",
     "sign_reconciliation",
+    "startPasuAssistantRun",
+    "startPasuBotRun",
     "startTotpEnrollment",
     "startUpdate",
     "stopTimer",
@@ -499,6 +568,7 @@
     "testStorageBackend",
     "trashFile",
     "uninstallModule",
+    "unlinkPasuProjectRelatedMatter",
     "unmatchTrustEntries",
     "updateActivityType",
     "updateBackupDestination",
@@ -536,6 +606,10 @@
     "updateModuleMarker",
     "updateNote",
     "updatePartyRole",
+    "updatePasuBot",
+    "updatePasuBotPolicy",
+    "updatePasuProject",
+    "updatePasuTask",
     "updatePaymentPlan",
     "updatePaymentPlanMethod",
     "updatePaymentRefundStatus",
@@ -851,7 +925,7 @@
         "7",
         "9.3"
       ],
-      "source": "api/tests/test_contract.py:7108-7152",
+      "source": "api/tests/test_contract.py:7109-7153",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 4,
@@ -3044,14 +3118,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:7717-7858",
+      "source": "api/tests/test_contract.py:7718-7859",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 51,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 7785,
+          "line": 7786,
           "literal_rows": 3,
           "rows": [
             [
@@ -3191,14 +3265,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:9653-9790",
+      "source": "api/tests/test_contract.py:9654-9791",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 19,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 9771,
+          "line": 9772,
           "literal_rows": 6,
           "rows": [
             [
@@ -3285,7 +3359,7 @@
           "is_scenario": false
         },
         {
-          "line": 9749,
+          "line": 9750,
           "literal_rows": 12,
           "rows": [
             [
@@ -3796,7 +3870,7 @@
       "prd": [
         "6"
       ],
-      "source": "api/tests/test_contract.py:8248-8340",
+      "source": "api/tests/test_contract.py:8249-8341",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 47,
@@ -3866,14 +3940,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:7017-7106",
+      "source": "api/tests/test_contract.py:7018-7107",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 31,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 7085,
+          "line": 7086,
           "literal_rows": 5,
           "rows": [
             [
@@ -7459,14 +7533,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:7154-7510",
+      "source": "api/tests/test_contract.py:7155-7511",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 23,
       "loop_count": 4,
       "literal_rows": [
         {
-          "line": 7267,
+          "line": 7268,
           "literal_rows": 15,
           "rows": [
             [
@@ -7671,14 +7745,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:7860-8017",
+      "source": "api/tests/test_contract.py:7861-8018",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 43,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 7953,
+          "line": 7954,
           "literal_rows": 2,
           "rows": [
             [
@@ -7778,14 +7852,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:8019-8246",
+      "source": "api/tests/test_contract.py:8020-8247",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 38,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 8082,
+          "line": 8083,
           "literal_rows": 3,
           "rows": [
             [
@@ -7833,7 +7907,7 @@
           "is_scenario": false
         },
         {
-          "line": 8139,
+          "line": 8140,
           "literal_rows": 8,
           "rows": [
             [
@@ -8066,14 +8140,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:8342-8553",
+      "source": "api/tests/test_contract.py:8343-8554",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 43,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 8477,
+          "line": 8478,
           "literal_rows": 6,
           "rows": [
             [
@@ -8220,14 +8294,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:8555-8760",
+      "source": "api/tests/test_contract.py:8556-8761",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 51,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 8637,
+          "line": 8638,
           "literal_rows": 5,
           "rows": [
             [
@@ -8352,14 +8426,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:8762-8937",
+      "source": "api/tests/test_contract.py:8763-8938",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 36,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 8799,
+          "line": 8800,
           "literal_rows": 6,
           "rows": [
             [
@@ -8532,14 +8606,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:8939-9061",
+      "source": "api/tests/test_contract.py:8940-9062",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 21,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 8967,
+          "line": 8968,
           "literal_rows": 5,
           "rows": [
             [
@@ -8675,14 +8749,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:9063-9359",
+      "source": "api/tests/test_contract.py:9064-9360",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 59,
       "loop_count": 6,
       "literal_rows": [
         {
-          "line": 9119,
+          "line": 9120,
           "literal_rows": 6,
           "rows": [
             [
@@ -8790,7 +8864,7 @@
           "is_scenario": false
         },
         {
-          "line": 9227,
+          "line": 9228,
           "literal_rows": 3,
           "rows": [
             [
@@ -8848,7 +8922,7 @@
           "is_scenario": false
         },
         {
-          "line": 9284,
+          "line": 9285,
           "literal_rows": 2,
           "rows": [
             [
@@ -8877,7 +8951,7 @@
           "is_scenario": false
         },
         {
-          "line": 9342,
+          "line": 9343,
           "literal_rows": 5,
           "rows": [
             [
@@ -9047,14 +9121,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:9361-9651",
+      "source": "api/tests/test_contract.py:9362-9652",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 41,
       "loop_count": 5,
       "literal_rows": [
         {
-          "line": 9407,
+          "line": 9408,
           "literal_rows": 5,
           "rows": [
             [
@@ -9145,7 +9219,7 @@
           "is_scenario": false
         },
         {
-          "line": 9502,
+          "line": 9503,
           "literal_rows": 3,
           "rows": [
             [
@@ -9194,7 +9268,7 @@
           "is_scenario": false
         },
         {
-          "line": 9542,
+          "line": 9543,
           "literal_rows": 8,
           "rows": [
             [
@@ -9308,7 +9382,7 @@
           "is_scenario": false
         },
         {
-          "line": 9564,
+          "line": 9565,
           "literal_rows": 2,
           "rows": [
             [
@@ -9738,7 +9812,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:6908-7015",
+      "source": "api/tests/test_contract.py:6908-7016",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 32,
@@ -9746,7 +9820,7 @@
       "literal_rows": [],
       "assertion_statements": [
         "self.assertEqual(uncovered, [])",
-        "self.assertEqual( exempt, [ \"declineCourtCalendarProposal\", \"deferCourtCalendarProposal\", \"saveCalendarAccount\", \"deleteCalendarAccount\", \"saveCalendarLink\", \"deleteCalendarLink\", \"syncCalendarLink\", \"testCalendarLink\", \"putFileChunk\", \"completeFileUpload\", \"cancelScheduledRestore\", \"deleteCarryover\", \"bringBackCarryover\", \"leaveOutCarryover\", \"exchangeModuleDeviceGrant\", \"putModuleSecret\", \"deleteModuleSecret\", \"callModuleContract\", \"pushModuleContractEvent\", \"putModuleBannerOrder\", \"initPortalPay\", \"logPaymentClientError\", \"chargeOperatingFee\", \"reportOperatingIntakeWriteFailure\", \"receiveLawPayWebhook\", ], )",
+        "self.assertEqual( exempt, [ \"declineCourtCalendarProposal\", \"deferCourtCalendarProposal\", \"saveCalendarAccount\", \"deleteCalendarAccount\", \"saveCalendarLink\", \"deleteCalendarLink\", \"syncCalendarLink\", \"testCalendarLink\", \"proposePasuAssistantPlan\", \"editPasuAssistantPlan\", \"startPasuAssistantRun\", \"putFileChunk\", \"completeFileUpload\", \"cancelScheduledRestore\", \"deleteCarryover\", \"bringBackCarryover\", \"leaveOutCarryover\", \"exchangeModuleDeviceGrant\", \"putModuleSecret\", \"deleteModuleSecret\", \"callModuleContract\", \"pushModuleContractEvent\", \"putModuleBannerOrder\", \"initPortalPay\", \"logPaymentClientError\", \"chargeOperatingFee\", \"reportOperatingIntakeWriteFailure\", \"receiveLawPayWebhook\", \"createPasuChatConversation\", \"editPasuChatConversation\", \"sendPasuChatMessage\", \"sharePasuChatConversation\", \"revokePasuChatShare\", \"filePasuChatTranscript\", \"linkPasuChatTask\", \"cancelPasuChatMessage\", \"retryPasuChatMessage\", \"createPasuBot\", \"updatePasuBot\", \"setPasuBotSelection\", \"updatePasuBotPolicy\", \"startPasuBotRun\", \"cancelPasuBotRun\", \"decidePasuBotApproval\", \"resumePasuBotRun\", \"putPasuBotICM\", \"createPasuProject\", \"updatePasuProject\", \"addPasuProjectEntity\", \"linkPasuProjectRelatedMatter\", \"unlinkPasuProjectRelatedMatter\", \"linkPasuProjectSource\", \"removePasuProjectSource\", \"postPasuProjectMessage\", \"linkPasuProjectTask\", \"handoffPasuProjectTask\", \"launchPasuProjectChat\", \"runPasuProjectAssistant\", \"resumePasuProjectDraft\", \"promotePasuProjectDraft\", ], )",
         "self.assertEqual(_operation(self.spec, \"cancelTrustReplenishment\")[\"x-togavsu-events\"], [\"trust.replenishment_cancelled\"])",
         "self.assertEqual(_operation(self.spec, \"satisfyTrustReplenishment\")[\"x-togavsu-events\"], [\"trust.replenishment_satisfied\"])",
         "self.assertEqual(_operation(self.spec, \"bulkCustomFieldValue\")[\"x-togavsu-events\"], [\"custom_field.updated\"])",
@@ -9793,7 +9867,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:7512-7568",
+      "source": "api/tests/test_contract.py:7513-7569",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 28,
@@ -9844,7 +9918,7 @@
       "prd": [
         "8.12"
       ],
-      "source": "api/tests/test_contract.py:7570-7653",
+      "source": "api/tests/test_contract.py:7571-7654",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 46,

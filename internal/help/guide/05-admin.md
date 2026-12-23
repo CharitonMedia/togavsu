@@ -132,7 +132,7 @@ This tab also sets the firm's default channels for each kind of notification. Tr
 Pick a preset (Navy and gold, Charcoal and copper, Forest and cream, or Maximum contrast) or set your own staff portal colors for the sidebar, header, page, and accents. This tab also sets the fonts, the text size, the client portal header color, and the labels for both portals. The staff portal label sits under the firm's short name and reads Staff portal by default. The firm's default mode follows each user's device unless you pick light or dark. Click **Save appearance**. Changes show on the next page load.
 
 ## AI and inference {#admin-ai}
-<!-- tab: ai | path: /admin?tab=ai | where: Administrative > AI and inference | keywords: api keys, provider, model, fallback, timeout -->
+<!-- tab: ai | template: admin/pasu_inference.html | path: /admin?tab=ai | where: Administrative > AI and inference | keywords: api keys, provider, model, fallback, timeout -->
 Every AI call in Togavsu gets its model and key from this tab.
 - Keys for OpenAI, Anthropic, an OpenAI-compatible endpoint, and a local model, plus the web addresses for the last two. Keys are stored encrypted and left out of the audit log. Modules never see them.
 - A primary and a secondary provider, each with a fast model and a strong model. If a model hasn't answered in 30 seconds (the default), the call falls back.
@@ -140,6 +140,8 @@ Every AI call in Togavsu gets its model and key from this tab.
 - Model prices, in cents per million tokens, for the AI call log. A model with no price logs at 0 cents.
 
 By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Either can run on a local model instead. The **AI call log** at the bottom filters by task and provider.
+
+To set up Pasu models, open **Named inference connections** on a desktop. Check discovers model names without sending a prompt. Use **Approve a route** to choose which model Pasu can use and what data it may receive. On a phone, you can review connection status and approvals but cannot change them.
 
 ## Help {#admin-help}
 <!-- tab: help | path: /admin?tab=help | where: Administrative > Help | keywords: help sections, help items, video, image -->
