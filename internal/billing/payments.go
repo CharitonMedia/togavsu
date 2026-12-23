@@ -25,6 +25,8 @@ type PaymentInput struct {
 	Source                 string
 	ReceivedOn             string
 	ReceivedOnSet          bool `json:",omitempty"`
+	Imported               bool `json:",omitempty"`
+	DefaultReceivedOn      bool `json:",omitempty"`
 	ReplenishmentRequestID domain.ID
 }
 
@@ -199,7 +201,14 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	default:
 		return Payment{}, domain.Invalid("destination", "must be operating or trust")
 	}
+	isImport := in.Imported || strings.EqualFold(strings.TrimSpace(in.Source), "importer")
+	if (in.ReceivedOn != "" || in.ReceivedOnSet) && in.DefaultReceivedOn {
+		return Payment{}, domain.Invalid("received_on", "choose either received_on or default_received_on")
+	}
 	if in.ReceivedOn == "" && !in.ReceivedOnSet {
+		if isImport && !in.DefaultReceivedOn {
+			return Payment{}, domain.Invalid("received_on", "received_on is required for imported payments unless default_received_on is true")
+		}
 		in.ReceivedOn = s.today(ctx)
 	} else if _, err := parseDate("received_on", in.ReceivedOn); err != nil {
 		return Payment{}, err
@@ -241,8 +250,20 @@ func (s *Service) createPayments(ctx context.Context, p domain.Principal, items 
 	if s.overBulkMax(ctx, len(items)) {
 		return nil, domain.Invalid("items", "batch is larger than api.bulk_batch_max")
 	}
+	batchHistorical := false
+	if batch {
+		for _, in := range items {
+			if in.Imported || in.ReceivedOnSet || in.ReceivedOn != "" || strings.EqualFold(strings.TrimSpace(in.Source), "importer") {
+				batchHistorical = true
+				break
+			}
+		}
+	}
 	rows := make([]Payment, 0, len(items))
 	for i, in := range items {
+		if batchHistorical {
+			in.Imported = true
+		}
 		row, err := s.buildPayment(ctx, p, in)
 		if err != nil {
 			return nil, paymentItemErr(batch, i, err)

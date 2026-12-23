@@ -109775,7 +109775,15 @@
           "number": {
             "type": "string",
             "minLength": 1,
-            "description": "Optional unique nonblank matter number for import. Omit to let the server assign the next number from firm.matter_number_format."
+            "description": "Optional unique nonblank matter number for import. Omit on ordinary creates to let the server assign the next number from firm.matter_number_format; imported creates require number unless default_number is explicitly true."
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Marks a historical import create. Requires number unless default_number is explicitly true."
+          },
+          "default_number": {
+            "type": "boolean",
+            "description": "Explicitly opts into normal auto-numbering when omitting number on an imported matter create. Cannot be combined with number."
           },
           "name": {
             "type": "string",
@@ -110056,7 +110064,15 @@
           "closed_on": {
             "type": "string",
             "format": "date",
-            "description": "Optional close date, YYYY-MM-DD, on or after opened_on. Defaults to today when omitted."
+            "description": "Optional close date, YYYY-MM-DD, on or after opened_on. Defaults to today on ordinary closes; imported closes require closed_on unless default_closed_on is explicitly true."
+          },
+          "imported": {
+            "type": "boolean",
+            "description": "Marks a historical import close. Requires closed_on unless default_closed_on is explicitly true."
+          },
+          "default_closed_on": {
+            "type": "boolean",
+            "description": "Explicitly opts into today's default close date when omitting closed_on on an imported close. Cannot be combined with closed_on."
           }
         },
         "description": "Close reason and optional close date. The close is stored even when warnings are present."
@@ -112468,7 +112484,7 @@
         "description": "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true."
       },
       "PaymentWrite": {
-        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone when omitted.",
+        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone on ordinary creates; imported payments (imported true, source importer, or historical bulk batches) require received_on unless default_received_on is explicitly true.",
         "oneOf": [
           {
             "type": "object",
@@ -112539,7 +112555,15 @@
               "received_on": {
                 "type": "string",
                 "format": "date",
-                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today on ordinary creates; imported payments require received_on unless default_received_on is explicitly true."
+              },
+              "imported": {
+                "type": "boolean",
+                "description": "Marks a historical payment import. Requires received_on unless default_received_on is explicitly true."
+              },
+              "default_received_on": {
+                "type": "boolean",
+                "description": "Explicitly opts into today's default received_on when omitting received_on on an imported payment. Cannot be combined with received_on."
               },
               "replenishment_request_id": {
                 "anyOf": [
@@ -112636,7 +112660,15 @@
               "received_on": {
                 "type": "string",
                 "format": "date",
-                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today on ordinary creates; imported payments require received_on unless default_received_on is explicitly true."
+              },
+              "imported": {
+                "type": "boolean",
+                "description": "Marks a historical payment import. Requires received_on unless default_received_on is explicitly true."
+              },
+              "default_received_on": {
+                "type": "boolean",
+                "description": "Explicitly opts into today's default received_on when omitting received_on on an imported payment. Cannot be combined with received_on."
               },
               "replenishment_request_id": {
                 "anyOf": [
@@ -129784,7 +129816,7 @@
         "description": "One invoice in a bulk import. Every amount is integer cents. The batch is rejected unless subtotal, adjustment, interest, total, payments, write-off, and balance add up. Opening imports may set source, external_ref, document_of_record_file_id, and due_on. Patch: every field is optional."
       },
       "PaymentWritePatch": {
-        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone when omitted. Patch: every field is optional.",
+        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone on ordinary creates; imported payments (imported true, source importer, or historical bulk batches) require received_on unless default_received_on is explicitly true. Patch: every field is optional.",
         "oneOf": [
           {
             "type": "object",
@@ -129855,7 +129887,15 @@
               "received_on": {
                 "type": "string",
                 "format": "date",
-                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today on ordinary creates; imported payments require received_on unless default_received_on is explicitly true."
+              },
+              "imported": {
+                "type": "boolean",
+                "description": "Marks a historical payment import. Requires received_on unless default_received_on is explicitly true."
+              },
+              "default_received_on": {
+                "type": "boolean",
+                "description": "Explicitly opts into today's default received_on when omitting received_on on an imported payment. Cannot be combined with received_on."
               },
               "replenishment_request_id": {
                 "anyOf": [
@@ -129952,7 +129992,15 @@
               "received_on": {
                 "type": "string",
                 "format": "date",
-                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Defaults to today on ordinary creates; imported payments require received_on unless default_received_on is explicitly true."
+              },
+              "imported": {
+                "type": "boolean",
+                "description": "Marks a historical payment import. Requires received_on unless default_received_on is explicitly true."
+              },
+              "default_received_on": {
+                "type": "boolean",
+                "description": "Explicitly opts into today's default received_on when omitting received_on on an imported payment. Cannot be combined with received_on."
               },
               "replenishment_request_id": {
                 "anyOf": [

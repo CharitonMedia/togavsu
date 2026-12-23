@@ -49,7 +49,16 @@ func TestImportIdentityHistoryOnCore(t *testing.T) {
 		t.Fatalf("unexpected projected closed matter: num=%q status=%q closed=%q", sqlNum, sqlStatus, sqlClosed)
 	}
 
-	// Duplicate matter number in bulk rolls back the whole batch in Postgres.
+	// Duplicate matter number or omitted number in a historical bulk rolls back the whole batch in Postgres.
+	missingNumBatch := staff.do("POST", "/api/v1/matters:bulk", map[string]any{
+		"items": []any{
+			map[string]any{"number": "2022-0998", "name": "Should Roll Back Missing", "practice_area_id": area, "billing_type": "hourly", "opened_on": "2022-04-01"},
+			map[string]any{"name": "Omitted Number", "practice_area_id": area, "billing_type": "hourly", "opened_on": "2022-04-02"},
+		},
+	})
+	if missingNumBatch.code != http.StatusBadRequest || !strings.Contains(missingNumBatch.body, "items[1].number") {
+		t.Fatalf("missing number in historical matter bulk: %d %s", missingNumBatch.code, missingNumBatch.body)
+	}
 	dupBatch := staff.do("POST", "/api/v1/matters:bulk", map[string]any{
 		"items": []any{
 			map[string]any{"number": "2022-0999", "name": "Should Roll Back", "practice_area_id": area, "billing_type": "hourly", "opened_on": "2022-04-01"},
@@ -60,7 +69,7 @@ func TestImportIdentityHistoryOnCore(t *testing.T) {
 		t.Fatalf("duplicate matter bulk: %d %s", dupBatch.code, dupBatch.body)
 	}
 	var rolledCount int
-	if err := app.Pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM core.matters WHERE number = '2022-0999'`).Scan(&rolledCount); err != nil || rolledCount != 0 {
+	if err := app.Pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM core.matters WHERE number IN ('2022-0998', '2022-0999')`).Scan(&rolledCount); err != nil || rolledCount != 0 {
 		t.Fatalf("rolled-back matter remained in Postgres: count=%d err=%v", rolledCount, err)
 	}
 

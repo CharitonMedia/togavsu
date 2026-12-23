@@ -288,6 +288,9 @@ func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain
 	if err != nil {
 		return domain.Matter{}, CloseRecord{}, err
 	}
+	if (in.ClosedOnSet || in.ClosedOn != "") && in.DefaultClosedOn {
+		return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "choose either closed_on or default_closed_on")
+	}
 	closedOn := s.clock().Format("2006-01-02")
 	if in.ClosedOnSet || in.ClosedOn != "" {
 		if in.ClosedOn == "" || !validDate(in.ClosedOn) {
@@ -297,6 +300,8 @@ func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain
 			return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "closed_on cannot be before opened_on")
 		}
 		closedOn = in.ClosedOn
+	} else if in.Imported && !in.DefaultClosedOn {
+		return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "closed_on is required for imported closes unless default_closed_on is true")
 	}
 	next := prev
 	next.Status = StatusClosed
@@ -592,12 +597,17 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 		return domain.Matter{}, domain.Invalid("status", "a Conflict No-Go matter cannot change status through a generic matter write")
 	}
 	if create {
+		if (in.NumberSet || in.Number != "") && in.DefaultNumber {
+			return domain.Matter{}, domain.Invalid("number", "choose either number or default_number")
+		}
 		if in.NumberSet || in.Number != "" {
 			num := strings.TrimSpace(in.Number)
 			if num == "" {
 				return domain.Matter{}, domain.Invalid("number", "matter number must not be blank")
 			}
 			in.Number = num
+		} else if (in.Imported || isHistoricalMatterBatch(ctx)) && !in.DefaultNumber {
+			return domain.Matter{}, domain.Invalid("number", "number is required for imported matters unless default_number is true")
 		}
 	} else if in.NumberSet || (in.Number != "" && strings.TrimSpace(in.Number) != prev.Number) {
 		return domain.Matter{}, domain.Invalid("number", "matter number cannot be changed")

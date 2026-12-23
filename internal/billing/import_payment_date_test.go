@@ -73,7 +73,24 @@ func TestPaymentReceivedOnPreservedAndValidated(t *testing.T) {
 		t.Fatalf("invalid received_on wrote rows: before=%d after=%d err=%v", len(before), len(after), err)
 	}
 
-	// Bulk import preserves supplied dates and defaults omitted ones atomically.
+	// Imported payment omitting received_on without explicit default_received_on is refused
+	// without writing; explicit default_received_on opts into today's default; conflicting
+	// received_on + default_received_on is refused.
+	before, err = f.svc.Payments(f.ctx, f.staff, PaymentFilter{MatterID: m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bodyIn := range []map[string]any{
+		{"contact_id": client, "matter_id": m.ID, "amount_cents": 10_00, "destination": "operating", "method": "cash", "imported": true},
+		{"contact_id": client, "matter_id": m.ID, "amount_cents": 10_00, "destination": "operating", "method": "cash", "source": "importer"},
+		{"contact_id": client, "matter_id": m.ID, "amount_cents": 10_00, "destination": "operating", "method": "cash", "imported": true, "received_on": "2023-04-12", "default_received_on": true},
+	} {
+		code, body, _ = a.do(f.staff, http.MethodPost, "/api/v1/payments", bodyIn)
+		if code != http.StatusBadRequest || decodeMap(t, body)["field"] != "received_on" {
+			t.Fatalf("imported payment without explicit default choice %v: %d %s", bodyIn, code, body)
+		}
+	}
+	// Mixed historical bulk batch refuses an omitted received_on unless explicitly opted in.
 	code, body, _ = a.do(f.staff, http.MethodPost, "/api/v1/payments:bulk", map[string]any{
 		"items": []any{
 			map[string]any{
@@ -86,8 +103,29 @@ func TestPaymentReceivedOnPreservedAndValidated(t *testing.T) {
 			},
 		},
 	})
+	if code != http.StatusBadRequest || decodeMap(t, body)["field"] != "items[1].received_on" {
+		t.Fatalf("mixed bulk without default_received_on: %d %s", code, body)
+	}
+	after, err = f.svc.Payments(f.ctx, f.staff, PaymentFilter{MatterID: m.ID})
+	if err != nil || len(after) != len(before) {
+		t.Fatalf("rejected import payment wrote rows: before=%d after=%d err=%v", len(before), len(after), err)
+	}
+
+	// Bulk import preserves supplied dates and defaults omitted ones only when explicitly chosen.
+	code, body, _ = a.do(f.staff, http.MethodPost, "/api/v1/payments:bulk", map[string]any{
+		"items": []any{
+			map[string]any{
+				"contact_id": client, "matter_id": m.ID, "amount_cents": 20_00,
+				"destination": "operating", "method": "check", "imported": true, "received_on": "2022-11-05",
+			},
+			map[string]any{
+				"contact_id": client, "matter_id": m.ID, "amount_cents": 30_00,
+				"destination": "operating", "method": "cash", "imported": true, "default_received_on": true,
+			},
+		},
+	})
 	if code != http.StatusCreated {
-		t.Fatalf("bulk payments: %d %s", code, body)
+		t.Fatalf("bulk payments with explicit default_received_on: %d %s", code, body)
 	}
 	bulkData := decodeMap(t, body)["data"].([]any)
 	if len(bulkData) != 2 || bulkData[0].(map[string]any)["received_on"] != "2022-11-05" || bulkData[1].(map[string]any)["received_on"] != "2026-06-15" {

@@ -28,18 +28,20 @@ class ImportIdentityHistoryContractTest(unittest.TestCase):
             self.assertIn("received_on", branch["properties"])
             self.assertEqual(branch["properties"]["received_on"]["format"], "date")
             self.assertNotIn("received_on", branch["required"])
+            self.assertIn("imported", branch["properties"])
+            self.assertIn("default_received_on", branch["properties"])
 
     def test_matter_create_patch_and_close_schemas(self):
         create = self.schemas["MatterWrite"]
         self.assertFalse(create["additionalProperties"])
-        for field in ("number", "closed_on"):
+        for field in ("number", "closed_on", "imported", "default_number"):
             self.assertIn(field, create["properties"])
             self.assertNotIn(field, create["required"])
         self.assertEqual(create["properties"]["closed_on"]["format"], "date")
 
         patch = self.schemas["MatterWritePatch"]
         self.assertFalse(patch["additionalProperties"])
-        for field in ("number", "closed_on"):
+        for field in ("number", "closed_on", "imported", "default_number"):
             self.assertNotIn(field, patch["properties"])
         self.assertEqual(set(patch["properties"]["status"]["enum"]), {"prospect", "open", "on_hold"})
 
@@ -48,6 +50,8 @@ class ImportIdentityHistoryContractTest(unittest.TestCase):
         self.assertIn("closed_on", close["properties"])
         self.assertEqual(close["properties"]["closed_on"]["format"], "date")
         self.assertIn("acknowledge", close["properties"])
+        self.assertIn("imported", close["properties"])
+        self.assertIn("default_closed_on", close["properties"])
 
     def test_conflict_record_accepts_related_party_and_writes_stay_strict(self):
         for name in ("ConflictRecord", "ConflictRecordWrite", "ConflictRecordWritePatch"):

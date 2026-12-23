@@ -70,12 +70,16 @@ type matterWrite struct {
 
 type matterCreateWrite struct {
 	matterWrite
-	Number   nullableIntake `json:"number"`
-	ClosedOn nullableIntake `json:"closed_on"`
+	Number        nullableIntake `json:"number"`
+	ClosedOn      nullableIntake `json:"closed_on"`
+	Imported      bool           `json:"imported"`
+	DefaultNumber bool           `json:"default_number"`
 }
 
 func (w matterCreateWrite) input() MatterInput {
 	in := w.matterWrite.input()
+	in.Imported = w.Imported
+	in.DefaultNumber = w.DefaultNumber
 	if w.Number.present {
 		in.NumberSet = true
 		if w.Number.value != nil {

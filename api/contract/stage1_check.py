@@ -510,7 +510,7 @@ def write_stage1_documents() -> None:
             {
                 "id": "import-identity-history",
                 "files": ["api/openapi/v1/openapi.json"],
-                "change": "IMPORT-01 and IMPORT-02: Payment and PaymentWrite add received_on; MatterWrite adds optional number and closed_on for create/import while MatterWritePatch keeps them excluded; CloseMatter adds optional closed_on and acknowledge; ConflictRecord and ConflictRecordWrite add related_party to relationship.",
+                "change": "IMPORT-01 and IMPORT-02: Payment and PaymentWrite add received_on (with imported and default_received_on explicit default opt-in on PaymentWrite); MatterWrite adds optional number, closed_on, imported, and default_number for create/import while MatterWritePatch keeps them excluded; CloseMatter adds optional closed_on, imported, default_closed_on, and acknowledge; ConflictRecord and ConflictRecordWrite add related_party to relationship.",
             },
         ],
         "intentional_corrections": [

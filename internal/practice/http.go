@@ -956,15 +956,18 @@ func (h *Handler) closeJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Reason      string         `json:"reason"`
-		Acknowledge bool           `json:"acknowledge"`
-		ClosedOn    nullableIntake `json:"closed_on"`
+		Reason          string         `json:"reason"`
+		Acknowledge     bool           `json:"acknowledge"`
+		ClosedOn        nullableIntake `json:"closed_on"`
+		Imported        bool           `json:"imported"`
+		DefaultClosedOn bool           `json:"default_closed_on"`
 	}
 	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
 	in := CloseInput{
-		Reason: body.Reason, Acknowledge: body.Acknowledge, IdempotencyKey: r.Header.Get("Idempotency-Key"),
+		Reason: body.Reason, Acknowledge: body.Acknowledge, Imported: body.Imported, DefaultClosedOn: body.DefaultClosedOn,
+		IdempotencyKey: r.Header.Get("Idempotency-Key"),
 	}
 	if body.ClosedOn.present {
 		in.ClosedOnSet = true

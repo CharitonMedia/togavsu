@@ -1225,6 +1225,8 @@ type paymentBody struct {
 	InvoiceID              *domain.ID    `json:"invoice_id"`
 	Source                 string        `json:"source"`
 	ReceivedOn             rawField      `json:"received_on"`
+	Imported               bool          `json:"imported"`
+	DefaultReceivedOn      bool          `json:"default_received_on"`
 	ReplenishmentRequestID *domain.ID    `json:"replenishment_request_id"`
 }
 
@@ -1233,7 +1235,7 @@ func (b paymentBody) input() (PaymentInput, error) {
 		return PaymentInput{}, domain.Invalid("amount_cents", "is required")
 	}
 	in := PaymentInput{FeeType: b.FeeType, IsProBono: b.IsProBono, ContactID: b.ContactID, MatterID: b.MatterID, AmountCents: *b.AmountCents, Destination: b.Destination,
-		Method: b.Method, ReferenceNumber: b.ReferenceNumber, Status: b.Status, Source: b.Source}
+		Method: b.Method, ReferenceNumber: b.ReferenceNumber, Status: b.Status, Source: b.Source, Imported: b.Imported, DefaultReceivedOn: b.DefaultReceivedOn}
 	if b.TrustAccountID != nil {
 		in.TrustAccountID = *b.TrustAccountID
 	}

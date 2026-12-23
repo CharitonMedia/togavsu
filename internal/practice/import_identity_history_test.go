@@ -48,7 +48,8 @@ func TestImportMatterNumberAndClosedOn(t *testing.T) {
 		t.Fatalf("unexpected open matter: %s", body)
 	}
 
-	// 2. Omitted number retains normal auto-generation.
+	// 2. Omitted number retains normal auto-generation on ordinary creates; imported creates
+	// require number unless default_number is explicitly true.
 	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
 		"name": "Auto Number Estate", "practice_area_id": area,
 		"billing_type": BillingHourly, "opened_on": "2026-06-01",
@@ -59,6 +60,31 @@ func TestImportMatterNumberAndClosedOn(t *testing.T) {
 	mAuto := decodeJSONMap(t, body)
 	if mAuto["number"] != "2026-0001" {
 		t.Fatalf("expected auto number 2026-0001, got %v", mAuto["number"])
+	}
+	countBeforeImport := len(db.Matters())
+	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
+		"imported": true, "name": "Missing Imported Number", "practice_area_id": area,
+		"billing_type": BillingHourly, "opened_on": "2021-02-10",
+	}, "")
+	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "number" {
+		t.Fatalf("imported matter without number or default_number: %d %s", code, body)
+	}
+	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
+		"imported": true, "number": "2021-9999", "default_number": true, "name": "Conflict Choice",
+		"practice_area_id": area, "billing_type": BillingHourly, "opened_on": "2021-02-10",
+	}, "")
+	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "number" {
+		t.Fatalf("imported matter with both number and default_number: %d %s", code, body)
+	}
+	if len(db.Matters()) != countBeforeImport {
+		t.Fatalf("rejected imported matter wrote rows: before=%d after=%d", countBeforeImport, len(db.Matters()))
+	}
+	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
+		"imported": true, "default_number": true, "name": "Explicit Default Number",
+		"practice_area_id": area, "billing_type": BillingHourly, "opened_on": "2021-02-10",
+	}, "")
+	if code != http.StatusCreated || decodeJSONMap(t, body)["number"] != "2026-0002" {
+		t.Fatalf("imported matter with explicit default_number: %d %s", code, body)
 	}
 
 	// 3. Duplicate or blank matter number is refused without writing.
@@ -127,11 +153,24 @@ func TestImportMatterNumberAndClosedOn(t *testing.T) {
 			t.Fatalf("bad close date %#v: %d %s", bad, code, body)
 		}
 	}
+	// Imported close omitting closed_on without default_closed_on is refused without mutating.
+	code, body = postJSON(t, svc, staff, "/api/v1/matters/"+openID+"/close", map[string]any{
+		"reason": "Historical close", "imported": true,
+	}, "")
+	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "closed_on" {
+		t.Fatalf("imported close without closed_on: %d %s", code, body)
+	}
+	code, body = postJSON(t, svc, staff, "/api/v1/matters/"+openID+"/close", map[string]any{
+		"reason": "Historical close", "imported": true, "closed_on": "2022-07-04", "default_closed_on": true,
+	}, "")
+	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "closed_on" {
+		t.Fatalf("imported close with both closed_on and default_closed_on: %d %s", code, body)
+	}
 	if got, err := svc.GetMatter(ctx, staff, domain.ID(openID)); err != nil || got.Matter.Status != StatusOpen {
 		t.Fatalf("invalid close mutated matter: %+v %v", got.Matter, err)
 	}
 	code, body = postJSON(t, svc, staff, "/api/v1/matters/"+openID+"/close", map[string]any{
-		"reason": "Historical close", "acknowledge": true, "closed_on": "2022-07-04",
+		"reason": "Historical close", "acknowledge": true, "imported": true, "closed_on": "2022-07-04",
 	}, "")
 	if code != http.StatusOK {
 		t.Fatalf("close with closed_on: %d %s", code, body)
@@ -141,7 +180,7 @@ func TestImportMatterNumberAndClosedOn(t *testing.T) {
 		t.Fatalf("close did not preserve closed_on: %s", body)
 	}
 
-	// Ordinary close omitting closed_on retains today default.
+	// Ordinary close omitting closed_on retains today default; imported close with explicit default_closed_on also uses today.
 	autoID := mAuto["id"].(string)
 	code, body = postJSON(t, svc, staff, "/api/v1/matters/"+autoID+"/close", map[string]any{
 		"reason": "Normal close", "acknowledge": true,
@@ -151,6 +190,13 @@ func TestImportMatterNumberAndClosedOn(t *testing.T) {
 	}
 	if got := decodeJSONMap(t, body)["matter"].(map[string]any)["closed_on"]; got != "2026-06-15" {
 		t.Fatalf("ordinary close expected 2026-06-15, got %v", got)
+	}
+	impDefaultClose := makeMatter(t, svc, staff, area, "Imported Default Close", staff.UserID)
+	code, body = postJSON(t, svc, staff, "/api/v1/matters/"+string(impDefaultClose.ID)+"/close", map[string]any{
+		"reason": "Historical close using today", "imported": true, "default_closed_on": true,
+	}, "")
+	if code != http.StatusOK || decodeJSONMap(t, body)["matter"].(map[string]any)["closed_on"] != "2026-06-15" {
+		t.Fatalf("imported close with default_closed_on: %d %s", code, body)
 	}
 
 	// 7. PATCH refuses number and closed_on and keeps status=closed refused.
@@ -179,6 +225,25 @@ func TestImportMatterNumberAndClosedOn(t *testing.T) {
 	items := decodeJSONMap(t, body)["data"].([]any)
 	if len(items) != 2 || items[0].(map[string]any)["number"] != "2019-0001" || items[1].(map[string]any)["closed_on"] != "2019-12-20" {
 		t.Fatalf("unexpected bulk matters: %s", body)
+	}
+	// Mixed historical bulk batch rejects an omitted number unless default_number is true.
+	code, body = postJSON(t, svc, staff, "/api/v1/matters:bulk", map[string]any{
+		"items": []any{
+			map[string]any{"number": "2018-0101", "name": "First", "practice_area_id": area, "billing_type": BillingHourly, "opened_on": "2018-01-01"},
+			map[string]any{"name": "Missing Number", "practice_area_id": area, "billing_type": BillingHourly, "opened_on": "2018-01-02"},
+		},
+	}, "")
+	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "items[1].number" {
+		t.Fatalf("mixed bulk missing number: %d %s", code, body)
+	}
+	code, body = postJSON(t, svc, staff, "/api/v1/matters:bulk", map[string]any{
+		"items": []any{
+			map[string]any{"number": "2018-0102", "name": "First", "practice_area_id": area, "billing_type": BillingHourly, "opened_on": "2018-01-01"},
+			map[string]any{"default_number": true, "name": "Explicit Default", "practice_area_id": area, "billing_type": BillingHourly, "opened_on": "2018-01-02"},
+		},
+	}, "")
+	if code != http.StatusCreated {
+		t.Fatalf("mixed bulk with explicit default_number: %d %s", code, body)
 	}
 	code, body = postJSON(t, svc, staff, "/api/v1/matters:bulk", map[string]any{
 		"items": []any{

@@ -82,11 +82,13 @@ type CloseRecord struct {
 
 // CloseInput closes a matter. Acknowledge records that the warning was shown.
 type CloseInput struct {
-	Reason         string
-	Acknowledge    bool
-	ClosedOn       string `json:",omitempty"`
-	ClosedOnSet    bool   `json:",omitempty"`
-	IdempotencyKey string
+	Reason          string
+	Acknowledge     bool
+	ClosedOn        string `json:",omitempty"`
+	ClosedOnSet     bool   `json:",omitempty"`
+	Imported        bool   `json:",omitempty"`
+	DefaultClosedOn bool   `json:",omitempty"`
+	IdempotencyKey  string
 }
 
 // FieldDef is one custom field. An empty PracticeAreaIDs list applies to every area.
@@ -204,6 +206,8 @@ type MatterInput struct {
 	IntakeFlags           []string
 	Number                string `json:",omitempty"`
 	NumberSet             bool   `json:",omitempty"`
+	Imported              bool   `json:",omitempty"`
+	DefaultNumber         bool   `json:",omitempty"`
 	Name                  string
 	PracticeAreaID        domain.ID
 	Status                string

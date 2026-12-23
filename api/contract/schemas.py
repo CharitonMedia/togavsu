@@ -274,7 +274,7 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
         if name == "MatterWrite":
             patch = copy.deepcopy(schema)
             patch.pop("required", None)
-            for field in ("number", "closed_on"):
+            for field in ("number", "closed_on", "imported", "default_number"):
                 patch["properties"].pop(field, None)
             patch["properties"]["status"] = _enum(
                 ["prospect", "open", "on_hold"],
@@ -637,7 +637,9 @@ SCHEMAS = _register(
         ),
         "MatterWrite": _obj(
             {
-                "number": {"type": "string", "minLength": 1, "description": "Optional unique nonblank matter number for import. Omit to let the server assign the next number from firm.matter_number_format."},
+                "number": {"type": "string", "minLength": 1, "description": "Optional unique nonblank matter number for import. Omit on ordinary creates to let the server assign the next number from firm.matter_number_format; imported creates require number unless default_number is explicitly true."},
+                "imported": {"type": "boolean", "description": "Marks a historical import create. Requires number unless default_number is explicitly true."},
+                "default_number": {"type": "boolean", "description": "Explicitly opts into normal auto-numbering when omitting number on an imported matter create. Cannot be combined with number."},
                 "name": {"type": "string", "minLength": 1},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
@@ -687,7 +689,9 @@ SCHEMAS = _register(
             {
                 "reason": {"type": "string"},
                 "acknowledge": {"type": "boolean", "description": "Optional acknowledgement that close warnings were reviewed."},
-                "closed_on": _date("Optional close date, YYYY-MM-DD, on or after opened_on. Defaults to today when omitted."),
+                "closed_on": _date("Optional close date, YYYY-MM-DD, on or after opened_on. Defaults to today on ordinary closes; imported closes require closed_on unless default_closed_on is explicitly true."),
+                "imported": {"type": "boolean", "description": "Marks a historical import close. Requires closed_on unless default_closed_on is explicitly true."},
+                "default_closed_on": {"type": "boolean", "description": "Explicitly opts into today's default close date when omitting closed_on on an imported close. Cannot be combined with closed_on."},
             },
             [],
             "Close reason and optional close date. The close is stored even when warnings are present.",
@@ -1243,7 +1247,7 @@ SCHEMAS = _register(
             "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
         ),
         "PaymentWrite": {
-            "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone when omitted.",
+            "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone on ordinary creates; imported payments (imported true, source importer, or historical bulk batches) require received_on unless default_received_on is explicitly true.",
             "oneOf": [
                 _obj(
                     {
@@ -1258,7 +1262,9 @@ SCHEMAS = _register(
                         "fee_type": {"type":"string"},
                         "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
-                        "received_on": _date("Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."),
+                        "received_on": _date("Calendar date the payment was received, YYYY-MM-DD. Defaults to today on ordinary creates; imported payments require received_on unless default_received_on is explicitly true."),
+                        "imported": {"type": "boolean", "description": "Marks a historical payment import. Requires received_on unless default_received_on is explicitly true."},
+                        "default_received_on": {"type": "boolean", "description": "Explicitly opts into today's default received_on when omitting received_on on an imported payment. Cannot be combined with received_on."},
                         "replenishment_request_id": _null(_uuid()),
                     },
                     ["contact_id", "matter_id", "amount_cents", "destination", "method"],
@@ -1277,7 +1283,9 @@ SCHEMAS = _register(
                         "fee_type": {"type":"string"},
                         "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
-                        "received_on": _date("Calendar date the payment was received, YYYY-MM-DD. Defaults to today in the firm's time zone when omitted."),
+                        "received_on": _date("Calendar date the payment was received, YYYY-MM-DD. Defaults to today on ordinary creates; imported payments require received_on unless default_received_on is explicitly true."),
+                        "imported": {"type": "boolean", "description": "Marks a historical payment import. Requires received_on unless default_received_on is explicitly true."},
+                        "default_received_on": {"type": "boolean", "description": "Explicitly opts into today's default received_on when omitting received_on on an imported payment. Cannot be combined with received_on."},
                         "replenishment_request_id": _null(_uuid()),
                     },
                     ["contact_id", "matter_id", "amount_cents", "destination", "trust_account_id", "method"],
