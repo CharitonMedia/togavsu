@@ -283,6 +283,39 @@
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "December 22, 2026: owner explicitly approved “Yes — implement and activate the scoped transfer” in response to the controller-only #364 transfer with Dot retaining both Qwens and all existing Pasu contracts/dependencies unchanged."
+    },
+    "pr:394": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Firm-owned matter or general-office collaboration on native sources, revisions, shared instructions, conversation, tasks and audit; entity organization and explicit authorized related-matter links. Preserve private threads, own inbox/boards, role and attorney-only restrictions. No new matter walls, independent storage, real-time editor, assistant runtime, external connector, broad RAG, migration/export assignment, release or deployment.",
+      "criteria": {
+        "COLLAB-01": "Two authorized internal staff accounts open the same firm-owned matter workspace; each can add/link an authorized native document and update shared project instructions; both see the same current references, authors and version history. Exercise general office scope and entity organization; project context persists across closure/restart.",
+        "COLLAB-02": "Staff contribute to the shared project conversation and hand off linked canonical tasks. The recipient continues from the shared document/context versions without duplicate sources or exposing unrelated private conversations. My Board and personal Inbox remain independent views of canonical tasks and recipients' receipts.",
+        "COLLAB-04A": "Simultaneous writes cannot silently overwrite one another; use existing optimistic version handling and audit attribution. Existing role restrictions and private thread boundaries remain intact. Exercise one focused two-user synthetic workflow and negative authorization/concurrent-write cases with existing native CI. Deny unauthorized cross-matter attachments/references and access from client/accountant roles."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 22, 2026: owner directed building out the Pasu shared project workspace PRs and adding them to the workflow following the collaboration addendum and refinements. Proposed exact lock, subject to owner digest approval in this registry PR."
+    },
+    "pr:395": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Authorized project-context inheritance, version manifest, attributable drafts and human promotion plus focused integrated collaboration acceptance. Reuse current grants, approved routes and native services. No new provider, broad RAG, external storage/connector, real-time editor, automatic cross-matter aggregation, autonomous filing, matter walls, migration/export assignment, release or deployment.",
+      "criteria": {
+        "COLLAB-03": "An authorized assistant reads only the workspace's selected, permitted source versions and produces a separately attributable draft through the existing approved inference route and grant. A new chat or worker launched from the project inherits authorized instructions and selected sources, never unrelated private conversations. Record exact consumed instruction revision and source versions; context persists across chat closure/restart/model change, revalidating current authorization for attachments, retrieval, writes and resume. Deny revoked or unauthorized grant, route, source, action and cross-matter access; no unapproved provider fallback. Promotion to canonical shared files requires authorized human action.",
+        "COLLAB-04B": "Extend PASU-10's focused two-user synthetic workflow with one authorized assistant run, source revision changes and denial cases. Verify optimistic concurrent-write protection, audit/actor attribution, immutable original and generated versions, current authorization on resume and human promotion, private thread boundaries, and retained canonical handoff/task identity. Reuse existing native CI. Report exact revision, commands/results and any blocked verification. No new acceptance suite unrelated to the shared project."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 22, 2026: owner directed building out the Pasu shared project workspace PRs and adding them to the workflow following the collaboration addendum and refinements. Proposed exact lock, subject to owner digest approval in this registry PR."
+    },
+    "pr:396": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Control only: admit #394 and #395 into Dot's existing scoped queue in verified order after #366, with exact branches/heads/contracts, local Qwen routing and existing protections. No other assignment/control authority, product code, reset, migration/export, deployment, publication or release changes.",
+      "criteria": {
+        "COLLAB-INTAKE-01": "Admit only exact PRs #394 and #395 on their pinned planning heads, branches and build/pasu target, bound to their separately approved immutable trusted-main contracts. Dot owns both on the existing two LawLab local Qwen slots. Do not extend parallel admission to either PR, or T3 mutation authority.",
+        "COLLAB-INTAKE-02": "After verified predecessor completion, automatically request the next approved collaboration PR using the existing durable request and preflight checks. Do not dispatch if a lock, branch, head, predecessor, independent checkpoint, required CI, worker ownership or STOP check fails. Preserve history, per-defect correction/recovery budgets, duplicate-run refusal, and exact scoped gateway leases.",
+        "COLLAB-INTAKE-03": "Keep both legacy STOP files, unrelated holds, existing branch protections, shared $39/day budget and private/synthetic-only routing restrictions. No migration/export assignment, new provider, arbitrary prompt/dispatch interface, product code, deployment, publication or main promotion. No existing acceptance lock changes.",
+        "COLLAB-INTAKE-04": "Reuse existing controller/gateway tests; add focused positive and negative sequential admission, missing lock, wrong head/branch/target/owner, not-yet-merged predecessor, duplicate dispatch and STOP coverage. Install only the independently reviewed protected merge without resetting state or disturbing live work; verify installed controller and gateway and the durable request when eligible. Report pending predecessor honestly."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 22, 2026: owner directed building out the Pasu shared project workspace PRs and adding them to the workflow following the collaboration addendum and refinements. Proposed exact lock, subject to owner digest approval in this registry PR."
     }
   },
   "task_contracts": {
