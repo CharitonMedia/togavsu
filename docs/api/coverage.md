@@ -593,5 +593,34 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | ai | `GET` | `/api/v1/ai/connections` | `getPasuAiRegistry` | required:getPasuAiRegistry | admin | ai:admin |
 | ai | `PUT` | `/api/v1/ai/connections` | `putPasuAiConnections` | required:putPasuAiConnections | admin | ai:admin |
 | ai | `POST` | `/api/v1/ai/connections/check` | `checkPasuAiConnection` | required:checkPasuAiConnection | admin | ai:admin |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/conversations` | `listPasuChatConversations` | required:listPasuChatConversations | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations` | `createPasuChatConversation` | required:createPasuChatConversation | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/conversations/{conversation_id}` | `getPasuChatConversation` | required:getPasuChatConversation | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `PATCH` | `/api/v1/pasu/chat/conversations/{conversation_id}` | `editPasuChatConversation` | required:editPasuChatConversation | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/messages` | `sendPasuChatMessage` | required:sendPasuChatMessage | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/models` | `listPasuChatModels` | required:listPasuChatModels | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/oversight` | `listPasuChatOversight` | required:listPasuChatOversight | admin | pasu_chat:read |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/shares` | `sharePasuChatConversation` | required:sharePasuChatConversation | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `DELETE` | `/api/v1/pasu/chat/shares/{share_id}` | `revokePasuChatShare` | required:revokePasuChatShare | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/filing` | `filePasuChatTranscript` | required:filePasuChatTranscript | admin, attorney, staff | pasu_chat:write, pasu_chat:read, files:write |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/task-links` | `linkPasuChatTask` | required:linkPasuChatTask | admin, attorney, staff | pasu_chat:write, pasu_tasks:read |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/cancel` | `cancelPasuChatMessage` | required:cancelPasuChatMessage | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/retry` | `retryPasuChatMessage` | required:retryPasuChatMessage | admin, attorney, staff | pasu_chat:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots` | `listPasuBots` | required:listPasuBots | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `POST` | `/api/v1/pasu/bots` | `createPasuBot` | required:createPasuBot | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/{bot_id}` | `getPasuBot` | required:getPasuBot | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `PATCH` | `/api/v1/pasu/bots/{bot_id}` | `updatePasuBot` | required:updatePasuBot | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `PUT` | `/api/v1/pasu/bots/{bot_id}/selection` | `setPasuBotSelection` | required:setPasuBotSelection | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/models` | `listPasuBotModels` | required:listPasuBotModels | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/runtime` | `getPasuBotRuntime` | required:getPasuBotRuntime | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `PUT` | `/api/v1/pasu/bots/policy` | `updatePasuBotPolicy` | required:updatePasuBotPolicy | admin | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/runs` | `listPasuBotRuns` | required:listPasuBotRuns | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `POST` | `/api/v1/pasu/bots/{bot_id}/runs` | `startPasuBotRun` | required:startPasuBotRun | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/runs/{run_id}` | `getPasuBotRun` | required:getPasuBotRun | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/cancel` | `cancelPasuBotRun` | required:cancelPasuBotRun | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/approve` | `decidePasuBotApproval` | required:decidePasuBotApproval | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/resume` | `resumePasuBotRun` | required:resumePasuBotRun | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/icm` | `listPasuBotICM` | required:listPasuBotICM | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `PUT` | `/api/v1/pasu/bots/icm` | `putPasuBotICM` | required:putPasuBotICM | admin, attorney, staff | pasu_bots:write |
 
-Operations: 588.
+Operations: 617.

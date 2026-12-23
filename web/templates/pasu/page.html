@@ -64,8 +64,181 @@
     <p>Accept a handoff to pick up the task. Forwarding it sends the same task to another person without copying it or changing the original receipt.</p>
   {{else if eq $p.ID "bot-activity"}}
     {{template "pasu-bots" $v}}
+    <link rel="stylesheet" href="/ui/static/pasu-picker.css">
+    <link rel="stylesheet" href="/ui/static/pasu-bots.css">
+    <div class="pasu-bots" data-pasu-bots data-bots-admin="{{if $v.Admin}}true{{else}}false{{end}}">
+      <p class="pasu-bots-notice" data-bots-notice role="status" aria-live="polite" hidden></p>
+      <p class="pasu-bots-runtime muted" data-bots-runtime role="status"></p>
+      <div class="pasu-bots-columns">
+        <section class="pasu-bots-pane" aria-label="Assistants and workers">
+          <div class="pasu-bots-toolbar">
+            <label><input type="checkbox" data-bots-show-archived> Show archived</label>
+            <button type="button" data-bots-refresh>Refresh</button>
+          </div>
+          <ul class="pasu-bots-list" data-bots-list role="list" aria-label="Available assistants and workers"></ul>
+          <details class="pasu-bots-create">
+            <summary>New assistant or worker</summary>
+            <form class="pasu-bots-form" data-bots-create-form>
+              <label>Name <input name="name" maxlength="120" required></label>
+              <label>Role <input name="role" maxlength="120" placeholder="Specialist role"></label>
+              <label>Instructions <textarea name="instructions" rows="2" maxlength="8000"></textarea></label>
+              {{if $v.Admin}}
+              <label>Kind
+                <select name="kind">
+                  <option value="personal">Personal assistant</option>
+                  <option value="firm">Firm worker</option>
+                </select>
+              </label>
+              <label><input type="checkbox" name="published"> Publish firm worker to staff</label>
+              {{end}}
+              <button type="submit">Create bot</button>
+            </form>
+          </details>
+          {{if $v.Admin}}
+          <details class="pasu-bots-policy">
+            <summary>Runtime budgets and grants</summary>
+            <form class="pasu-bots-form" data-bots-policy-form>
+              <label>Max concurrent jobs <input type="number" name="max_concurrent_jobs" min="1" max="16" required></label>
+              <label>Memory warning (MiB) <input type="number" name="memory_warn_mb" min="0" max="65536" required></label>
+              <label>Memory budget (MiB) <input type="number" name="memory_budget_mb" min="64" max="65536" required></label>
+              <label>VRAM budget (MiB) <input type="number" name="vram_budget_mb" min="0" max="131072" required></label>
+              <label>Max tokens per run <input type="number" name="max_tokens_per_run" min="256" max="128000" required></label>
+              <label>Max run seconds <input type="number" name="max_run_seconds" min="5" max="3600" required></label>
+              <label><input type="checkbox" name="allow_background"> Allow revocable background grants</label>
+              <button type="submit">Save budgets</button>
+            </form>
+          </details>
+          {{end}}
+        </section>
+        <section class="pasu-bots-pane pasu-bots-detail" aria-label="Selected bot workspace" data-bot-detail hidden>
+          <header class="pasu-bot-header" data-bot-header>
+            <div class="pasu-bot-header-id">
+              <h3 data-bot-name>Assistant</h3>
+              <p class="muted" data-bot-meta></p>
+            </div>
+            <div class="pasu-bot-header-controls">
+              <span data-bot-picker></span>
+              <button type="button" data-bot-toggle-enabled hidden>Disable</button>
+              <button type="button" data-bot-archive hidden>Archive</button>
+            </div>
+          </header>
+          <p class="pasu-bots-blocked" data-bot-blocked role="alert" hidden></p>
+          <form class="pasu-bots-run-form" data-bot-run-form>
+            <label>Workspace scope
+              <select data-bot-run-matter><option value="">Office (general)</option></select>
+            </label>
+            <label>Turn input
+              <textarea data-bot-run-input name="input" rows="3" maxlength="16000" placeholder="Ask this assistant or queue a bounded worker turn…"></textarea>
+            </label>
+            <details class="pasu-bots-action-opt">
+              <summary>Consequential ICM write (requires human approval)</summary>
+              <label>Action
+                <select data-bot-run-action>
+                  <option value="">None (read-only turn)</option>
+                  <option value="icm_write">Write stage output to ICM</option>
+                </select>
+              </label>
+              <label>Target path <input data-bot-run-action-path maxlength="180" placeholder="outputs/summary.md"></label>
+            </details>
+            <button type="submit" data-bot-run-submit>Run turn</button>
+          </form>
+          <h4>Runs and queue</h4>
+          <ol class="pasu-bots-runs" data-bot-runs role="list" aria-label="Bot runs"></ol>
+          <p class="muted" data-bot-runs-empty hidden>No runs yet for this bot.</p>
+          <details class="pasu-bots-icm" data-bot-icm>
+            <summary>ICM context (AGENTS.md &amp; CONTEXT.md)</summary>
+            <form class="pasu-bots-form" data-bot-icm-form>
+              <label>Namespace
+                <select name="namespace" data-bot-icm-ns>
+                  <option value="user">Personal (user)</option>
+                  <option value="firm">Firm</option>
+                  <option value="matter">Selected matter</option>
+                </select>
+              </label>
+              <label>Document path <input name="path" value="CONTEXT.md" maxlength="180" required></label>
+              <label>Content <textarea name="content" rows="3" maxlength="32000"></textarea></label>
+              <button type="submit">Save ICM document</button>
+            </form>
+            <ul class="pasu-bots-icm-list" data-bot-icm-list role="list" aria-label="ICM documents"></ul>
+          </details>
+        </section>
+      </div>
+    </div>
+    <script defer src="/ui/static/pasu-picker.js"></script>
+    <script defer src="/ui/static/pasu-bots.js"></script>
   {{else if eq $p.ID "chat"}}
-    <p>Chat conversations are not available yet. Opening this tab does not contact a provider.</p>
+    <link rel="stylesheet" href="/ui/static/pasu-picker.css">
+    <link rel="stylesheet" href="/ui/static/pasu-chat.css">
+    <div class="pasu-chat" data-pasu-chat>
+      <p class="pasu-chat-notice" data-chat-notice role="status" aria-live="polite" hidden></p>
+      <div class="pasu-chat-columns">
+        <section class="pasu-chat-pane" aria-label="Conversations">
+          <div class="pasu-chat-toolbar">
+            <label>Conversation workspace
+              <select data-chat-new-matter><option value="">Office</option></select>
+            </label>
+            <button type="button" data-chat-new>New conversation</button>
+            <button type="button" data-chat-refresh>Refresh list</button>
+          </div>
+          <ul class="pasu-chat-list" data-chat-list role="list" aria-label="Your conversations"></ul>
+          <button type="button" data-chat-load-more hidden>Load older conversations</button>
+          <p class="muted" data-chat-list-empty hidden>No conversations yet. Start one with New conversation.</p>
+        </section>
+        <section class="pasu-chat-pane pasu-chat-thread" aria-label="Conversation thread" data-chat-thread hidden>
+          <h3 data-chat-thread-title>Conversation</h3>
+          <p class="muted" data-chat-thread-meta></p>
+          <ol class="pasu-chat-messages" data-chat-messages role="log" aria-live="polite" aria-label="Messages"></ol>
+          <p class="muted" data-chat-thread-empty hidden>No messages yet. Write the first one below.</p>
+          <form class="pasu-chat-composer" data-chat-composer hidden>
+            <p class="pasu-chat-blocked" data-chat-blocked role="alert" hidden></p>
+            <div class="pasu-chat-conflict" data-chat-conflict role="alert" hidden>
+              <p data-chat-conflict-message></p>
+              <p class="muted" data-chat-conflict-preview></p>
+              <div class="pasu-chat-conflict-actions">
+                <button type="button" data-chat-conflict-keep>Keep my draft</button>
+                <button type="button" data-chat-conflict-load>Load newer draft</button>
+              </div>
+            </div>
+            <label>Message
+              <textarea data-chat-text name="text" rows="3" maxlength="16000" placeholder="Write to the firm's Pasu assistant…"></textarea>
+            </label>
+            <div class="pasu-chat-picker-row">
+              <span data-chat-picker></span>
+              <button type="submit" data-chat-send>Send</button>
+            </div>
+          </form>
+          <form class="pasu-filter pasu-chat-share" data-chat-share hidden>
+            <label><input type="checkbox" data-chat-shared> Shared with named colleagues</label>
+            <label>Share with <select data-chat-share-user name="user_id"><option value="">Choose a colleague</option></select></label>
+            <button type="button" data-chat-share-add>Share conversation</button>
+            <ul class="pasu-chat-shares" data-chat-shares role="list" aria-label="People with access"></ul>
+          </form>
+          <form class="pasu-filter pasu-chat-filing" data-chat-filing hidden>
+            <label>File the transcript to
+              <select data-chat-filing-destination name="destination">
+                <option value="office">Office library</option>
+                <option value="matter" data-chat-filing-matter hidden>This conversation's matter</option>
+              </select>
+            </label>
+            <label data-chat-folder-field hidden>Matter folder
+              <select data-chat-filing-folder></select>
+            </label>
+            <button type="submit">File transcript</button>
+            <span class="muted" data-chat-filing-state role="status"></span>
+          </form>
+          <details class="pasu-chat-tasklink" data-chat-tasklink hidden>
+            <summary>Link a board task</summary>
+            <form class="pasu-filter" data-chat-tasklink-form>
+              <label>Task ID <input name="task_id" required></label>
+              <button type="submit">Link task</button>
+            </form>
+            <ul class="pasu-chat-tasklinks" data-chat-tasklinks role="list" aria-label="Linked tasks"></ul>
+          </details>
+        </section>
+      </div>
+    </div>
+    <script defer src="/ui/static/pasu-picker.js"></script>
+    <script defer src="/ui/static/pasu-chat.js"></script>
   {{end}}
 </section>
 {{end}}

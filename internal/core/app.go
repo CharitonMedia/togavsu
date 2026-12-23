@@ -134,6 +134,7 @@ type App struct {
 	Calendar          *calendar.Service
 	PasuTasks         *pasutasks.Service
 	PasuAssistant     *pasuassist.Service
+	pasuBots          *pasuBotRuntime
 	pasuModelCatalog  inference.Catalog
 	pasuTLSRoots      *x509.CertPool
 	pasuCatalogChecks sync.Map
@@ -440,6 +441,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
+		pasuBots: newPasuBotRuntime(),
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
 	if err := app.startSetupCode(ctx, cfg.SetupLog); err != nil {
@@ -542,7 +544,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// the ui, so until then every module principal is refused.
 	docs.Files.SetModuleCheck(app.moduleEnabled)
 	docs.Files.SetFeeSignatureFile(app.Billing.IsSignatureFile)
+	docs.Files.SetPasuFileAccess(app.pasuChatFileAccess)
 	app.Practice.SetModuleCheck(app.moduleEnabled)
+	app.Practice.SetFileEventCheck(app.pasuChatEventAllows)
 	if app.tools, err = loadTools(api.MCPTools); err != nil {
 		return fail(err)
 	}
@@ -783,6 +787,9 @@ func (a *App) Close() error {
 	if a.stopMail != nil {
 		a.stopMail()
 		<-a.mailDone
+	}
+	if a.pasuBots != nil {
+		a.pasuBots.close()
 	}
 	return a.Pool.Close()
 }

@@ -3,6 +3,7 @@ package doctender
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -331,11 +332,11 @@ func TestPasuDiscoveryReadsDocumentedAnthropicCursor(t *testing.T) {
 	defer server.Close()
 	wire := &pasuRoundTripper{}
 	ctx := t.Context()
-	ids, complete, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
+	ids, _, complete, err := discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderAnthropic)
 	if err != nil || !complete || strings.Join(ids, ",") != "first,second" || requests.Load() != 2 {
 		t.Fatalf("expected complete two-page inventory: %v %v %v", ids, complete, err)
 	}
-	ids, complete, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
+	ids, _, complete, err = discoverPasuPages(ctx, ctx, server.Client(), wire, server.URL+"/v1", ProviderCompatible)
 	if err != nil || complete || strings.Join(ids, ",") != "first" || requests.Load() != 3 {
 		t.Fatalf("unknown provider pagination should stay partial: %v %v %v", ids, complete, err)
 	}
@@ -377,5 +378,57 @@ func TestPasuLocalTailnetDNSRequiresPrivateTailnetPeers(t *testing.T) {
 	}
 	if _, _, err := tr.client(t.Context(), c, false); !errors.Is(err, inference.ErrDenied) {
 		t.Fatal("mixed address scopes unexpectedly accepted")
+	}
+}
+
+func TestPasuTransportEffortMetadataAndDispatch(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[` +
+				`{"id":"reasoner","efforts":["low","medium","high","bogus"]},` +
+				`{"id":"auto-reasoner","capabilities":{"reasoning_efforts":["auto","high"]}},` +
+				`{"id":"plain"}` +
+				`]}`))
+		case "/v1/chat/completions":
+			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+				t.Errorf("decode request: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"model":"reasoner","choices":[{"message":{"content":"synthetic answer"}}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	c := inference.Connection{Provider: inference.Local, BaseURL: server.URL + "/v1"}
+	tr := PasuTransport{Timeout: time.Second, RootCAs: pasuTestRoots(server)}
+	auth := func(context.Context) (string, error) { return "", nil }
+	ids, efforts, complete, err := tr.DiscoverCatalogMetadata(t.Context(), c, auth)
+	if err != nil || !complete || len(ids) != 3 {
+		t.Fatalf("DiscoverCatalogMetadata = %v, %v, %v, %v", ids, efforts, complete, err)
+	}
+	if strings.Join(efforts["reasoner"], ",") != "low,medium,high" {
+		t.Fatalf("reasoner efforts = %v, want [low medium high]", efforts["reasoner"])
+	}
+	if strings.Join(efforts["auto-reasoner"], ",") != "auto,high" {
+		t.Fatalf("auto-reasoner efforts = %v, want [auto high]", efforts["auto-reasoner"])
+	}
+	if plainEfforts, present := efforts["plain"]; !present || len(plainEfforts) != 0 {
+		t.Fatalf("plain efforts = %v (present=%v), want present empty", plainEfforts, present)
+	}
+	dispatch := inference.Dispatch{Connection: c, Model: "reasoner"}
+	if _, _, err := tr.Call(t.Context(), dispatch, auth, nil, Request{Parts: []Part{{Text: "synthetic"}}, Effort: "high"}); err != nil {
+		t.Fatalf("Call with effort: %v", err)
+	}
+	if gotBody["reasoning_effort"] != "high" {
+		t.Fatalf("reasoning_effort sent = %v, want high", gotBody["reasoning_effort"])
+	}
+	gotBody = nil
+	if _, _, err := tr.Call(t.Context(), dispatch, auth, nil, Request{Parts: []Part{{Text: "synthetic"}}, Effort: "auto"}); err != nil {
+		t.Fatalf("Call with auto effort: %v", err)
+	}
+	if _, present := gotBody["reasoning_effort"]; present {
+		t.Fatalf("auto effort unexpectedly set reasoning_effort: %v", gotBody["reasoning_effort"])
 	}
 }

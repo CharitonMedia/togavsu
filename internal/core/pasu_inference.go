@@ -31,6 +31,13 @@ func (a *App) inferenceStore() (*inference.Store, error) {
 	return inference.NewStore(db.SettingsStore{DB: a.Pool, Dialect: "postgres"}, a.setupKey, a.now)
 }
 
+func (a *App) inferenceStoreForContext(ctx context.Context) (*inference.Store, error) {
+	if tx := audit.Tx(ctx, a.Pool); tx != nil {
+		return inference.NewStore(db.SettingsInTx(tx, "postgres"), a.setupKey, a.now)
+	}
+	return a.inferenceStore()
+}
+
 // withPasuConnectionRecord gives the final local check one transaction for the
 // model record, credential and current authority. Return before provider I/O.
 func (a *App) withPasuConnectionRecord(ctx context.Context, fn func(context.Context, *inference.Store) error) error {

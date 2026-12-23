@@ -6,6 +6,8 @@ from contract.model import Contract, _attach_mcp_transfer, _batch, _batch_result
 from contract.schemas import QUERY
 from contract.pasu_assistant import add_pasu_assistant_routes
 from contract.pasu_inference import add_pasu_inference_routes
+from contract.pasu_chat import add_pasu_chat_routes
+from contract.pasu_bots import add_pasu_bots_routes
 from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
 ADMIN = ["admin"]
@@ -233,6 +235,8 @@ def add_routes(api: Contract) -> None:
     _invoice_autopay(api)
     _payment_plans(api)
     add_pasu_inference_routes(api)
+    add_pasu_chat_routes(api)
+    add_pasu_bots_routes(api)
     finalize(api.spec)
 
 

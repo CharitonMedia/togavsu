@@ -121,6 +121,55 @@ const (
 	PasuAssistantInputMaxBytes  = 1 << 18
 	PasuAssistantOutputMaxChars = 64000
 	PasuAssistantStageLease     = 10 * time.Minute
+	PasuAssistantStageLinkCount = 2
+)
+
+// Pasu native chat wire bounds (PASU-06). Contract ceilings, not firm settings.
+const (
+	// PasuChatTextMaxChars bounds one message body and the saved draft.
+	PasuChatTextMaxChars = 16000
+	// PasuChatAttachmentsMax caps the file references one message may carry.
+	PasuChatAttachmentsMax = 8
+	// PasuChatContextMaxChars bounds how much conversation history one send
+	// places in the model prompt.
+	PasuChatContextMaxChars = 60000
+	// PasuChatHistoryMessages caps how many recent messages the prompt may span.
+	PasuChatHistoryMessages = 40
+)
+
+// Pasu assistant and worker runtime bounds and default budgets (PASU-07).
+const (
+	PasuBotNameMaxChars          = 120
+	PasuBotRoleMaxChars          = 120
+	PasuBotDescMaxChars          = 1000
+	PasuBotInstructionsMaxChars  = 8000
+	PasuBotInputMaxChars         = 16000
+	PasuBotICMPathMaxChars       = 180
+	PasuBotICMContentMaxChars    = 32000
+	PasuBotICMHistoryMax         = 25
+	PasuBotDefaultConcurrentJobs = 2
+	PasuBotMaxConcurrentJobs     = 16
+	PasuBotMinConcurrentJobs     = 1
+	PasuBotDefaultCPUPercent     = 80
+	PasuBotMinCPUPercent         = 10
+	PasuBotMaxCPUPercent         = 100
+	PasuBotDefaultMemoryMB       = 2048
+	PasuBotDefaultMemoryWarnMB   = 1024
+	PasuBotMinMemoryMB           = 64
+	PasuBotMaxMemoryMB           = 65536
+	PasuBotDefaultVRAMMB         = 4096
+	PasuBotMaxVRAMMB             = 131072
+	PasuBotDefaultMaxTokens      = 8000
+	PasuBotMinMaxTokens          = 256
+	PasuBotMaxTokensCeiling      = 128000
+	PasuBotDefaultRunSeconds     = 120
+	PasuBotMinRunSeconds         = 5
+	PasuBotMaxRunSeconds         = 3600
+	PasuBotDefaultSoftTarget     = 10
+	PasuBotMaxSoftTarget         = 500
+	PasuBotBytesPerMiB           = 1024 * 1024
+	PasuBotVersionInitial        = 1
+	PasuBotSecond                = time.Second
 )
 
 // Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.
@@ -337,6 +386,8 @@ const (
 	PasuInferenceReplyMaxBytes             = 1 << 20
 	PasuInferenceCatalogMaxModels          = 4096
 	PasuInferenceCatalogMaxPages           = 8
+	PasuInferenceMaxEfforts                = 16
+	PasuChatCursorMaxBytes                 = 4096
 	PasuInferenceAuditGrace                = 5 * time.Second
 	PasuEmptyRegistryRevision       uint64 = 1
 )

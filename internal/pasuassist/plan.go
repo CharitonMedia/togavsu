@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -155,7 +156,7 @@ func validOutputName(name string) bool {
 		return false
 	}
 	return !strings.ContainsAny(name, "/\\\x00") &&
-		!strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f })
+		!strings.ContainsFunc(name, unicode.IsControl)
 }
 
 // checkPin verifies one stage's pinned input: the pair belongs to one visible
@@ -228,7 +229,7 @@ func (s *Service) normalizeStages(ctx context.Context, p domain.Principal, matte
 			ReviewRequired: d.ReviewRequired, RequiresAssignment: requires, DependsOn: []int{},
 		}
 		for _, dep := range d.DependsOn {
-			if dep < 1 || dep >= position || slices.Contains(st.DependsOn, dep) {
+			if dep < domain.PasuTaskInitialVersion || dep >= position || slices.Contains(st.DependsOn, dep) {
 				return nil, domain.Invalid("stages", "a dependency names an earlier stage position only, without duplicates")
 			}
 			st.DependsOn = append(st.DependsOn, dep)

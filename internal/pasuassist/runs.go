@@ -171,7 +171,7 @@ func (s *Service) stageOf(ctx context.Context, stageID domain.ID) (PlanStage, do
 	if err != nil {
 		return PlanStage{}, "", err
 	}
-	st.ReviewRequired, st.RequiresAssignment = review == 1, requires == 1
+	st.ReviewRequired, st.RequiresAssignment = review == domain.PasuTaskInitialVersion, requires == domain.PasuTaskInitialVersion
 	st.DependsOn = []int{}
 	positions, err := audit.QueryRows(ctx, s.q(ctx), func(r audit.RowScanner) (int, error) {
 		var n int
@@ -417,7 +417,7 @@ func (s *Service) VerifyStage(ctx context.Context, p domain.Principal, matter *d
 	if err != nil {
 		return err
 	}
-	if linked != 2 {
+	if linked != domain.PasuAssistantStageLinkCount {
 		return domain.NotFound("stage")
 	}
 	return nil
@@ -529,14 +529,14 @@ func (s *Service) completeTask(ctx context.Context, p domain.Principal, runID, s
 // terminal state, or resumes it after a pause. It never reopens a completed
 // run without a new attempt.
 func (s *Service) closeOrResumeRun(ctx context.Context, p domain.Principal, runID domain.ID, current string) error {
-	var open int
-	err := s.q(ctx).QueryRowContext(ctx, `SELECT count(*) FROM pasu_assistant_stage_states
-		WHERE run_id=$1 AND state NOT IN ('completed','review')`, runID).Scan(&open)
+	var hasOpen bool
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pasu_assistant_stage_states
+		WHERE run_id=$1 AND state NOT IN ('completed','review'))`, runID).Scan(&hasOpen)
 	if err != nil {
 		return err
 	}
 	now := s.Now().UnixMicro()
-	if open == 0 {
+	if !hasOpen {
 		if current == "completed" {
 			return nil
 		}

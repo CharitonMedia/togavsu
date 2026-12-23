@@ -77,9 +77,15 @@ func (a *App) openPasuAssistant() {
 			return res.Text, nil
 		},
 	}
-	// A stage reference on a Kanban task is only real while its plan, run and
-	// checkpoint exist together in the task's own matter.
-	a.PasuTasks.VerifyStage = a.PasuAssistant.VerifyStage
+	// A stage reference on a Kanban task is only real while either a PASU-08
+	// assistant plan checkpoint or a PASU-07 bot run checkpoint binds it inside
+	// the task's own matter.
+	a.PasuTasks.VerifyStage = func(ctx context.Context, p domain.Principal, matter *domain.ID, ref pasutasks.Stage) error {
+		if err := a.PasuAssistant.VerifyStage(ctx, p, matter, ref); err == nil {
+			return nil
+		}
+		return a.verifyPasuBotStage(ctx, p, matter, ref)
+	}
 }
 
 // assistantWorkerSystem bounds one specialist worker: exactly one stage of

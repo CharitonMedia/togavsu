@@ -1119,6 +1119,73 @@ EVENT_EXEMPTIONS = {
         "a firm record emit their own pasu_task events from executePasuAssistantStage and "
         "reviewPasuAssistantStage."
     ),
+    "createPasuChatConversation": (
+        "Pasu chat is private by default. The write lands in the audit log only; no activity-stream event "
+        "names a conversation, its owner, or its matter."
+    ),
+    "editPasuChatConversation": (
+        "Pasu chat is private by default. Visibility and draft changes land in the audit log only; no "
+        "activity-stream event carries chat content."
+    ),
+    "sendPasuChatMessage": (
+        "Pasu chat is private by default. The message and the recorded route land in the chat tables and the "
+        "audit log only; no activity-stream event carries message content, a prompt, or a provider endpoint."
+    ),
+    "cancelPasuChatMessage": (
+        "Pasu chat is private by default. Cancelling a pending reply lands in the audit log only; no "
+        "activity-stream event is emitted."
+    ),
+    "retryPasuChatMessage": (
+        "Pasu chat is private by default. A retry re-runs the recorded selection and lands in the audit log "
+        "only; no activity-stream event is emitted."
+    ),
+    "sharePasuChatConversation": (
+        "Pasu chat is private by default. A share row lands in the audit log only; no activity-stream event "
+        "names the conversation or its readers."
+    ),
+    "revokePasuChatShare": (
+        "Pasu chat is private by default. Revoking a share lands in the audit log only; no activity-stream "
+        "event is emitted."
+    ),
+    "filePasuChatTranscript": (
+        "Files a transcript through the file store's own rules; the file's own events cover the file. The "
+        "filing itself lands in the audit log only, and no activity-stream event carries transcript content."
+    ),
+    "linkPasuChatTask": (
+        "Links a board task to a conversation. The link lands in the audit log only; no activity-stream "
+        "event names the conversation."
+    ),
+    "createPasuBot": (
+        "Bot definitions and personal assistant settings live in sealed bot storage and the audit log only; "
+        "no activity-stream event names a personal assistant or its instructions."
+    ),
+    "updatePasuBot": (
+        "Bot configuration, publish, disable, and archive edits land in sealed bot storage and the audit log only; "
+        "no activity-stream event is emitted."
+    ),
+    "setPasuBotSelection": (
+        "Per-user bot Model·Effort picker preferences stay private to the user and emit no activity-stream event."
+    ),
+    "updatePasuBotPolicy": (
+        "Firm bot runtime budget and grant ceiling updates land in sealed bot storage and the audit log only."
+    ),
+    "startPasuBotRun": (
+        "Bot runs may carry private personal or matter prompts; queue admission lands in sealed run storage and "
+        "the audit log only without emitting an activity-stream event."
+    ),
+    "cancelPasuBotRun": (
+        "Cancelling a bot run updates the durable run record and audit log only without emitting an activity-stream event."
+    ),
+    "decidePasuBotApproval": (
+        "Recording a human approval or denial updates the durable checkpoint record and audit log only."
+    ),
+    "resumePasuBotRun": (
+        "Resuming a bot run from its checkpoint updates durable run state and audit log only."
+    ),
+    "putPasuBotICM": (
+        "Versioned ICM namespace documents (firm, user, matter, run) stay in access-checked sealed storage and "
+        "emit no activity-stream event."
+    ),
 }
 
 TRUSTED_KEY_DESCRIPTION = (
