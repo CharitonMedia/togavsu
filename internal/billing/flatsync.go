@@ -163,8 +163,10 @@ func (s *Service) syncFlatFee(t *txn, m domain.Matter) error {
 func (s *Service) unsettle(t *txn, row Payment, reversal domain.ID, reason string) error {
 	before := row
 	if !row.InvoiceID.IsZero() {
-		if err := s.applyToInvoice(t, row.InvoiceID, -row.AmountCents); err != nil {
-			return err
+		if unrefunded := row.AmountCents - row.RefundedCents; positive(int64(unrefunded)) {
+			if err := s.applyToInvoice(t, row.InvoiceID, -unrefunded); err != nil {
+				return err
+			}
 		}
 	}
 	now := s.now()
