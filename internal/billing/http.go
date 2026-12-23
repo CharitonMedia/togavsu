@@ -1200,6 +1200,17 @@ func (h *Handler) replenish(w http.ResponseWriter, r *http.Request, p domain.Pri
 
 // Payments.
 
+type rawField struct {
+	set bool
+	raw json.RawMessage
+}
+
+func (f *rawField) UnmarshalJSON(b []byte) error {
+	f.set = true
+	f.raw = append(f.raw[:0], b...)
+	return nil
+}
+
 type paymentBody struct {
 	FeeType                string        `json:"fee_type"`
 	IsProBono              bool          `json:"is_pro_bono"`
@@ -1213,6 +1224,9 @@ type paymentBody struct {
 	Status                 string        `json:"status"`
 	InvoiceID              *domain.ID    `json:"invoice_id"`
 	Source                 string        `json:"source"`
+	ReceivedOn             rawField      `json:"received_on"`
+	Imported               bool          `json:"imported"`
+	DefaultReceivedOn      bool          `json:"default_received_on"`
 	ReplenishmentRequestID *domain.ID    `json:"replenishment_request_id"`
 }
 
@@ -1221,12 +1235,22 @@ func (b paymentBody) input() (PaymentInput, error) {
 		return PaymentInput{}, domain.Invalid("amount_cents", "is required")
 	}
 	in := PaymentInput{FeeType: b.FeeType, IsProBono: b.IsProBono, ContactID: b.ContactID, MatterID: b.MatterID, AmountCents: *b.AmountCents, Destination: b.Destination,
-		Method: b.Method, ReferenceNumber: b.ReferenceNumber, Status: b.Status, Source: b.Source}
+		Method: b.Method, ReferenceNumber: b.ReferenceNumber, Status: b.Status, Source: b.Source, Imported: b.Imported, DefaultReceivedOn: b.DefaultReceivedOn}
 	if b.TrustAccountID != nil {
 		in.TrustAccountID = *b.TrustAccountID
 	}
 	if b.InvoiceID != nil {
 		in.InvoiceID = *b.InvoiceID
+	}
+	if b.ReceivedOn.set {
+		in.ReceivedOnSet = true
+		var s *string
+		if err := json.Unmarshal(b.ReceivedOn.raw, &s); err != nil {
+			return PaymentInput{}, domain.Invalid("received_on", "use YYYY-MM-DD")
+		}
+		if s != nil {
+			in.ReceivedOn = *s
+		}
 	}
 	if b.ReplenishmentRequestID != nil {
 		in.ReplenishmentRequestID = *b.ReplenishmentRequestID
@@ -1275,10 +1299,10 @@ func (h *Handler) bulkPayments(w http.ResponseWriter, r *http.Request, p domain.
 	}
 	h.write(w, r, p, &body, func() (int, any, error) {
 		items := make([]PaymentInput, 0, len(body.Items))
-		for _, b := range body.Items {
+		for i, b := range body.Items {
 			in, err := b.input()
 			if err != nil {
-				return 0, nil, err
+				return 0, nil, paymentItemErr(true, i, err)
 			}
 			items = append(items, in)
 		}

@@ -274,6 +274,8 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
         if name == "MatterWrite":
             patch = copy.deepcopy(schema)
             patch.pop("required", None)
+            for field in ("number", "closed_on", "imported", "default_number"):
+                patch["properties"].pop(field, None)
             patch["properties"]["status"] = _enum(
                 ["prospect", "open", "on_hold"],
                 "PATCH moves a matter among prospect, open, and on_hold. Use closeMatter to close one. A closed matter can't be patched.",
@@ -290,6 +292,9 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
             patch.pop("required", None)
             note = " Patch: every field is optional."
             patch["description"] = (patch.get("description") or name) + note
+            if name == "NoteWrite":
+                for field in ("imported", "original_date", "original_author_id", "source_author"):
+                    patch["properties"].pop(field, None)
             if name == "CalendarEventWrite":
                 patch["properties"]["video"] = _null(_ref("CalendarVideoPatch"))
             generated[name + "Patch"] = patch
@@ -635,6 +640,9 @@ SCHEMAS = _register(
         ),
         "MatterWrite": _obj(
             {
+                "number": {"type": "string", "minLength": 1, "description": "Optional unique nonblank matter number for import. Omit on ordinary open creates to let the server assign the next number from firm.matter_number_format; imported or closed-status creates require number unless default_number is explicitly true."},
+                "imported": {"type": "boolean", "description": "Marks a historical import create. Requires number unless default_number is explicitly true."},
+                "default_number": {"type": "boolean", "description": "Explicitly opts into normal auto-numbering when omitting number on an imported or closed-status matter create. Cannot be combined with number."},
                 "name": {"type": "string", "minLength": 1},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
@@ -649,6 +657,7 @@ SCHEMAS = _register(
                 "county_id": _null(_uuid()),
                 "client_position": {"type": "string"},
                 "opened_on": _date(),
+                "closed_on": _date("Optional close date, YYYY-MM-DD. Allowed and required only when creating a matter with status closed, on or after opened_on."),
                 "statute_of_limitations_on": _null(_date()),
                 "billing_type": _BILLING,
                 "flat_fee_cents": _null(_cents()),
@@ -663,7 +672,7 @@ SCHEMAS = _register(
                 "custom_fields": _arr(_ref("CustomFieldInput")),
             },
             ["name", "practice_area_id", "billing_type", "opened_on"],
-            "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
+            "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is optional for import and assigned when omitted; blank or duplicate values are rejected. Creating a closed matter requires a valid closed_on on or after opened_on; ordinary open creates omit closed_on and close/reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
         ),
         "MatterGlance": _obj(
             {
@@ -679,7 +688,17 @@ SCHEMAS = _register(
             ["stage", "trust_balance_cents", "time_logged_hours", "time_entry_count", "days_open", "invoice_count", "file_count", "open_doc_tender_exceptions"],
             "The matter's At a Glance card figures.",
         ),
-        "CloseMatter": _obj({"reason": {"type": "string"}}, [], "Close reason. The close is stored even when warnings are present."),
+        "CloseMatter": _obj(
+            {
+                "reason": {"type": "string"},
+                "acknowledge": {"type": "boolean", "description": "Optional acknowledgement that close warnings were reviewed."},
+                "closed_on": _date("Optional close date, YYYY-MM-DD, on or after opened_on. Defaults to today on ordinary closes; imported closes require closed_on unless default_closed_on is explicitly true."),
+                "imported": {"type": "boolean", "description": "Marks a historical import close. Requires closed_on unless default_closed_on is explicitly true."},
+                "default_closed_on": {"type": "boolean", "description": "Explicitly opts into today's default close date when omitting closed_on on an imported close. Cannot be combined with closed_on."},
+            },
+            [],
+            "Close reason and optional close date. The close is stored even when warnings are present.",
+        ),
         "CloseResult": _obj(
             {
                 "matter": _ref("Matter"),
@@ -836,6 +855,11 @@ SCHEMAS = _register(
                 "tags": _arr({"type": "string"}),
                 "status": _enum(["active", "archived"]),
                 "rich_text": {"type": "boolean", "description": "True when an agent or a module wrote the note. The server sanitizes it before display."},
+                "imported": {"type": "boolean", "description": "True when the note was imported with historical provenance. Omitted on ordinary notes."},
+                "original_date": _null({"type": "string", "description": "Original historical note date (YYYY-MM-DD or RFC3339 timestamp). Null when missing rather than fabricated."}),
+                "original_author_id": _null(_uuid("Original firm user author id when mapped to a known user. Null when unmapped or missing.")),
+                "source_author": _null({"type": "string", "description": "Original source author text retained from the source system. Null when absent."}),
+                "missing_original_fields": _arr(_enum(["original_date", "original_author"]), "Original historical note fields missing in the import rather than fabricated."),
                 "included": _ref("Included"),
             },
             ["author_id", "title", "body", "pinned", "tags", "status", "rich_text"],
@@ -850,6 +874,10 @@ SCHEMAS = _register(
                 "pinned": {"type": "boolean"},
                 "tags": _arr({"type": "string"}),
                 "status": _enum(["active", "archived"]),
+                "imported": {"type": "boolean", "description": "Marks an authorized historical note import on create. Preserves the real importing actor and import timestamp in created_by, created_at, and audit_log."},
+                "original_date": _null({"type": "string", "description": "Optional original historical note date (YYYY-MM-DD or RFC3339 timestamp). Omitted values on imported notes are reported missing rather than fabricated."}),
+                "original_author_id": _null(_uuid("Optional original firm user author id (active or inactive).")),
+                "source_author": _null({"type": "string", "description": "Optional source author text when the original author is unmapped or retained as text."}),
             },
             ["title", "body"],
             "One of matter_id or contact_id is required.",
@@ -1210,6 +1238,7 @@ SCHEMAS = _register(
                 "fee_type": {"type":"string"},
                 "is_pro_bono": {"type":"boolean"},
                 "source": {"type": "string", "description": "manual, api, lawpay, or a module id."},
+                "received_on": _date("Calendar date the payment was received, YYYY-MM-DD."),
                 "refunded_cents": _cents("Sum of pending and completed refunds. Read-only."),
                 "refund_state": _enum(["none", "partial", "full"], "Read-only aggregate. Payment status stays completed."),
                 "replenishment_request_id": _null(_uuid("Optional active replenishment this trust payment satisfies.")),
@@ -1226,11 +1255,11 @@ SCHEMAS = _register(
                 },
                 "unapplied_cents": _cents("What an operating plan payment had left after paying the plan's invoices. Staff apply it by hand."),
             },
-            ["contact_id", "matter_id", "amount_cents", "destination", "method", "status", "source", "trust_account_id", "refunded_cents", "refund_state"],
+            ["contact_id", "matter_id", "amount_cents", "destination", "method", "status", "source", "received_on", "trust_account_id", "refunded_cents", "refund_state"],
             "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
         ),
         "PaymentWrite": {
-            "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
+            "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Optional received_on preserves the supplied YYYY-MM-DD date and defaults to today in the firm's time zone on ordinary creates; imported payments (imported true, source importer, or historical bulk batches) require received_on unless default_received_on is explicitly true.",
             "oneOf": [
                 _obj(
                     {
@@ -1245,6 +1274,9 @@ SCHEMAS = _register(
                         "fee_type": {"type":"string"},
                         "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
+                        "received_on": _date("Calendar date the payment was received, YYYY-MM-DD. Defaults to today on ordinary creates; imported payments require received_on unless default_received_on is explicitly true."),
+                        "imported": {"type": "boolean", "description": "Marks a historical payment import. Requires received_on unless default_received_on is explicitly true."},
+                        "default_received_on": {"type": "boolean", "description": "Explicitly opts into today's default received_on when omitting received_on on an imported payment. Cannot be combined with received_on."},
                         "replenishment_request_id": _null(_uuid()),
                     },
                     ["contact_id", "matter_id", "amount_cents", "destination", "method"],
@@ -1263,6 +1295,9 @@ SCHEMAS = _register(
                         "fee_type": {"type":"string"},
                         "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
+                        "received_on": _date("Calendar date the payment was received, YYYY-MM-DD. Defaults to today on ordinary creates; imported payments require received_on unless default_received_on is explicitly true."),
+                        "imported": {"type": "boolean", "description": "Marks a historical payment import. Requires received_on unless default_received_on is explicitly true."},
+                        "default_received_on": {"type": "boolean", "description": "Explicitly opts into today's default received_on when omitting received_on on an imported payment. Cannot be combined with received_on."},
                         "replenishment_request_id": _null(_uuid()),
                     },
                     ["contact_id", "matter_id", "amount_cents", "destination", "trust_account_id", "method"],
@@ -2252,10 +2287,24 @@ SCHEMAS = _register(
                 "trashed_at": _null(_dt()),
                 "trashed_by": _null(_uuid()),
                 "warnings": _arr(_obj({"code": {"type": "string"}, "detail": {"type": "string"}}, ["code", "detail"])),
+                "import_metadata": _ref("FileImportMetadata"),
                 "included": _ref("Included"),
             },
             ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "record", "source", "locked_fields", "warnings"],
             "A core file record. Bytes live on a storage backend under an opaque key that this API doesn't return. financial_classification is server-owned: an expense receipt or a stored invoice PDF. Write requests can't set it. library is a firm-shared file with no matter or contact.",
+        ),
+        "FileImportMetadata": _obj(
+            {
+                "source_date": _null({"type": "string", "description": "Original source document date (YYYY-MM-DD or RFC3339 timestamp). Null when missing rather than fabricated."}),
+                "category_id": _null({"type": "string", "description": "Category key retained from the import. Null when missing."}),
+                "document_type": _null({"type": "string", "description": "Original source document type text. Null when missing."}),
+                "summary": _null({"type": "string", "description": "Original source summary text. Null when missing."}),
+                "source_status": _enum(["available", "unavailable"], "Explicit source availability recorded at import time."),
+                "source_unavailable_reason": _null({"type": "string", "description": "Explicit reason recorded when source_status is unavailable."}),
+                "missing_fields": _arr(_enum(["source_date", "category_id", "document_type", "summary"]), "Historical file metadata fields missing in the import rather than fabricated."),
+            },
+            ["source_date", "category_id", "document_type", "summary", "source_status", "source_unavailable_reason", "missing_fields"],
+            "Historical import metadata preserved alongside the native immutable file and version. Omitted on ordinary files and client reads.",
         ),
         "FileRename": _obj({"name": {"type": "string", "minLength": 1}}, ["name"], "The extension stays. Each rename goes into the file's history."),
         "FileMove": _obj({"folder_id": _null(_uuid())}, ["folder_id"], "Moves the record between folders. Bytes stay where they are."),
@@ -2377,9 +2426,35 @@ SCHEMAS = _register(
                     "type": "boolean",
                     "description": "When true, the new file is kept as a record: its content can never be replaced, and nobody, admins included, can trash, purge or move it to another matter. Only this publish can set it, and nothing clears it. Use it for received messages filed in full. A client portal user can't set it: a client publish with record true is refused with 403.",
                 },
+                "category_id": _null({"type": "string", "minLength": 1, "description": "Optional doc_categories key for historical file imports only (requires imported true or another import metadata field). Assigns and locks the imported category on publish and preserves it in import_metadata. Ordinary publication refuses category_id; use UpdateMetadata for ordinary files. Client portal users cannot set it."}),
+                "imported": {
+                    "type": "boolean",
+                    "description": "Marks an authorized staged historical file import. Preserves source_date, category_id, document_type, summary, and source availability alongside the native immutable file, version, and audit provenance. Client portal users cannot set it.",
+                },
+                "source_date": _null({"type": "string", "description": "Original source document date (YYYY-MM-DD or RFC3339 timestamp). Omitted values on imported files are reported missing rather than fabricated."}),
+                "document_type": _null({"type": "string", "description": "Original source document type text."}),
+                "summary": _null({"type": "string", "description": "Original source summary text."}),
+                "source_status": _enum(["available", "unavailable"], "Explicit source availability for imported files. Defaults to available when imported; unavailable requires source_unavailable_reason."),
+                "source_unavailable_reason": _null({"type": "string", "description": "Required when source_status is unavailable."}),
             },
             ["upload_id"],
             "Publishes one staged upload. upload_id is unique in the batch. A repeated id rejects the batch. Publishing an upload that already has a file replays that file and emits no new version event. library true requires matter_id and contact_id null.",
+        ),
+        "FileVersionWrite": _obj(
+            {
+                "upload_id": _uuid(),
+                "matter_id": _null(_uuid()),
+                "contact_id": _null(_uuid()),
+                "name": {"type": "string"},
+                "status": _enum(["draft", "final", "executed", "filed", "received"]),
+                "on_behalf_of_user_id": _uuid("Optional file author."),
+                "attorney_only": {"type": "boolean"},
+                "shared_with_client": {"type": "boolean"},
+                "library": {"type": "boolean"},
+                "record": {"type": "boolean"},
+            },
+            ["upload_id"],
+            "Attaches one staged upload as a new version on an existing file. Historical file-creation import metadata fields are not accepted here.",
         ),
         "BackgroundFileGrantRequest": {
             "description": "Matter publication names one authorized matter. Unassigned ingestion names no matter. The body can't name a module id, a role, or an expiry.",
@@ -4557,7 +4632,7 @@ SCHEMAS = _register(
                 "name": {"type": "string"},
                 "aliases": _arr({"type": "string"}),
                 "date_of_birth": _null(_date()),
-                "relationship": _enum(["prior_client", "opposing_party", "other"]),
+                "relationship": _enum(["prior_client", "opposing_party", "related_party", "other"]),
                 "scope": _enum(["client", "matter"]),
                 "reason": _null({"type": "string", "description": "Attorney-only reason. Shown to attorneys, staff and admins. Null when none was given. Clients, accountants and a module reading as itself get the text [redacted]."}),
                 "matter_id": _null(_uuid()),
@@ -4573,7 +4648,7 @@ SCHEMAS = _register(
                 "name": {"type": "string", "minLength": 1},
                 "aliases": _arr({"type": "string"}),
                 "date_of_birth": _null(_date()),
-                "relationship": _enum(["prior_client", "opposing_party", "other"]),
+                "relationship": _enum(["prior_client", "opposing_party", "related_party", "other"]),
                 "scope": _enum(["client", "matter"]),
                 "reason": {"type": "string"},
                 "matter_id": _null(_uuid()),

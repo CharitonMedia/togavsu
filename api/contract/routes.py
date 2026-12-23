@@ -3665,7 +3665,7 @@ def _files(api: Contract) -> None:
         features=["file-versions", "file-uploads"],
         roles=STAFF,
         scopes=["files:write"],
-        body="FileBulkItem",
+        body="FileVersionWrite",
         response="FileVersion",
         success="201",
         events=["file.version_created"],

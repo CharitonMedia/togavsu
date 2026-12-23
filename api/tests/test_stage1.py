@@ -346,6 +346,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "doc-tender-rerun",
                 "settings-and-manifest-match-core",
                 "trust-check-details",
+                "import-identity-history",
                 "core-update-3-events-and-portal-links",
                 "portal-link-signature-kind",
                 "staff-full-access",

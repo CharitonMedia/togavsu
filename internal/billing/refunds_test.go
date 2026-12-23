@@ -3,6 +3,7 @@ package billing
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -135,4 +136,90 @@ func TestTRC01PendingTrustCheckRefundCompletes(t *testing.T) {
 	if check != "2002" {
 		t.Fatalf("trust posting check number: %q", check)
 	}
+}
+
+// Issue #371: reversing a partially or fully refunded invoice payment removes only the
+// unrefunded amount, and completing a pending refund after reversal does not subtract
+// from the invoice a second time.
+func TestReversePaymentAfterRefundAndPendingRefundCompletion(t *testing.T) {
+	t.Run("reverse_after_partial_and_full_refund", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			refund domain.Cents
+		}{
+			{name: "partial", refund: 200_00},
+			{name: "full", refund: 500_00},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newFx(t)
+				m, client := f.matter("Reverse Refund "+tc.name, billingHourly, 0, 250_00)
+				f.logTime(f.attorney, m.ID, "2026-06-01", 20, nil) // $500
+				inv := f.sent(m.ID)
+				pay, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{
+					ContactID: client, MatterID: m.ID, AmountCents: inv.TotalCents, Destination: DestOperating,
+					Method: "check", ReferenceNumber: "rev-" + tc.name, InvoiceID: inv.ID,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.svc.CreatePaymentRefund(f.ctx, f.attorney, pay.ID, RefundInput{
+					AmountCents: tc.refund, Reason: "refund", Status: RefundCompleted,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.svc.ReversePayment(f.ctx, f.attorney, pay.ID, "reversed after refund"); err != nil {
+					t.Fatal(err)
+				}
+				got, err := f.svc.Invoice(f.ctx, f.attorney, inv.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.AmountPaidCents != 0 || got.BalanceDueCents != inv.TotalCents || got.Status != StatusSent {
+					t.Fatalf("invoice after %s refund + reversal: paid=%d balance=%d status=%s", tc.name, got.AmountPaidCents, got.BalanceDueCents, got.Status)
+				}
+			})
+		}
+	})
+
+	t.Run("pending_refund_completes_after_reversal", func(t *testing.T) {
+		f := newFx(t)
+		m, client := f.matter("Pending After Reverse", billingHourly, 0, 250_00)
+		f.logTime(f.attorney, m.ID, "2026-06-01", 20, nil) // $500
+		inv := f.sent(m.ID)
+		pay, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{
+			ContactID: client, MatterID: m.ID, AmountCents: inv.TotalCents, Destination: DestOperating,
+			Method: "check", ReferenceNumber: "pend-rev", InvoiceID: inv.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending, err := f.svc.CreatePaymentRefund(f.ctx, f.attorney, pay.ID, RefundInput{
+			AmountCents: 150_00, Reason: "pending refund", Status: RefundPending,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		revPay, err := f.svc.ReversePayment(f.ctx, f.attorney, pay.ID, "reversed before refund settled")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(time.Minute)
+		if _, err := f.svc.UpdatePaymentRefundStatus(f.ctx, f.attorney, pay.ID, pending.ID, RefundCompleted, ""); err != nil {
+			t.Fatal(err)
+		}
+		gotPay, err := f.svc.Payment(f.ctx, f.attorney, pay.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotPay.Status != PayReversed || gotPay.RefundedCents != 0 || gotPay.RefundState != RefundNone || !gotPay.UpdatedAt.Equal(revPay.UpdatedAt) {
+			t.Fatalf("reversed payment mutated by pending refund completion: got %+v want unchanged from %+v", gotPay, revPay)
+		}
+		got, err := f.svc.Invoice(f.ctx, f.attorney, inv.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.AmountPaidCents != 0 || got.BalanceDueCents != inv.TotalCents || got.Status != StatusSent {
+			t.Fatalf("invoice after reversal + pending refund completion: paid=%d balance=%d status=%s", got.AmountPaidCents, got.BalanceDueCents, got.Status)
+		}
+	})
 }

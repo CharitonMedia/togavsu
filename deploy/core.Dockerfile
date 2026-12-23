@@ -16,7 +16,8 @@ COPY . .
 ARG TOGAVSU_LOCAL_TEST_VERSION=
 RUN test -f go.mod \
     && test -d cmd/core \
-    && CGO_ENABLED=0 go build -tags "$TOGAVSU_BUILD_TAGS" -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=${TOGAVSU_LOCAL_TEST_VERSION:-$TOGAVSU_VERSION}" -o /out/core ./cmd/core
+    && CGO_ENABLED=0 go build -tags "$TOGAVSU_BUILD_TAGS" -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=${TOGAVSU_LOCAL_TEST_VERSION:-$TOGAVSU_VERSION}" -o /out/core ./cmd/core \
+    && go version -m /out/core > /out/sbom-go.txt
 
 # The LawCraft pin alone. defaults.go changes often for other reasons; the editor stage
 # copies only this one-line file, and BuildKit caches a copy by its content, so LawCraft
@@ -69,11 +70,14 @@ RUN apt-get update \
 # owner, so the non-root core can write upload staging and the local-disk file store.
 RUN install -d -o 65532 -g 65532 -m 0700 /var/lib/togavsu-core
 COPY --from=build /out/core /usr/local/bin/core
+COPY --from=build /out/sbom-go.txt /usr/share/licenses/togavsu/sbom-go.txt
 COPY LICENSE NOTICE LICENSE-SUMMARY.md /usr/share/licenses/togavsu/
 COPY third-party/ /usr/share/licenses/togavsu/third-party/
 COPY --from=build /usr/local/go/LICENSE /usr/local/go/PATENTS /usr/share/licenses/togavsu/go/
 COPY web/static/thirdparty/*-LICENSE.txt /usr/share/licenses/togavsu/web/
-COPY --from=editor /lawcraft/LICENSE-MIT /lawcraft/LICENSE-APACHE /lawcraft/NOTICE /usr/share/licenses/togavsu/third-party/lawcraft/
+COPY --from=editor /lawcraft/LICENSE-MIT /lawcraft/LICENSE-APACHE /lawcraft/NOTICE /lawcraft/ATTRIBUTION.md /out/Cargo.lock /out/sbom-wordcraft-cli.txt /out/sbom-togavsu-editor.txt /usr/share/licenses/togavsu/third-party/lawcraft/
+COPY --from=editor /lawcraft/assets/fonts/OFL-SourceSans3.txt /lawcraft/assets/fonts/OFL-SourceSerif4.txt /lawcraft/assets/fonts/OFL-Inter.txt /lawcraft/assets/fonts/OFL-JetBrainsMono.txt /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/
+RUN dpkg-query -W -f='${binary:Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' > /usr/share/licenses/togavsu/sbom-debian.txt
 # The core binary embeds the Noto fonts invoice and report PDFs print with
 # (internal/pdffont). The SIL Open Font License asks every copy to carry its terms and
 # the fonts' copyright notice, so the image ships the full text beside the binary.

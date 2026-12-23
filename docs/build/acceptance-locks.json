@@ -332,6 +332,46 @@
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "December 23, 2026: Owner directed 'Let's go on 1-5' and expressly approved 'Approve all five as one batch' for the five-item release acceptance lock. This PR covers approved item 4 (clear binary distribution hold with SBOM/notices/source-delivery evidence); no additional acceptance requirements."
+    },
+    "pr:403": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Only native API/service/import contract paths for payment dates, matter numbers and closed dates, related-party conflict records and unknown-field handling, including generated API outputs and focused regressions. No new matter walls, transaction redesign, source-specific schema or export.",
+      "criteria": {
+        "IMPORT-01": "Authorized API import preserves supplied payment received_on, unique nonblank matter number and valid closed_on for closed matters; omitted values retain normal behavior only when explicitly chosen, duplicates/invalid dates return a row-specific error without a write.",
+        "IMPORT-02": "Authorized imports accept related_party conflict records and refuse unknown input fields for contacts, matters and notes instead of silently discarding them. Existing role and scope checks and ordinary create/close behavior remain unchanged."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 23, 2026: Owner directed that the migration gap list be fixed before release, approved the four bounded implementation assignments with \"lets do it\", and directed read-only source discovery before a custom one-off migration. No live import, abandoned migration branch, deployment, export or additional requirements."
+    },
+    "pr:404": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Only historical invoice/payment and trust import fields, existing service actions, contract outputs and directly affected regression tests. Depends on IMPORT-01 and the approved #400 accounting corrections. No new accounting model, processor integration, revision of old ledgers, automated adjustment or export.",
+      "criteria": {
+        "IMPORT-03": "Authorized historical import retains original invoice number, issued/due and known sent/paid dates, line items and time/expense links; replay linked payments exactly once using the actual received dates and preserve the original source status when an explicit supported-status mapping is required. Source invoice totals, paid amounts and balances reconcile to integer cents.",
+        "IMPORT-04": "Authorized historical trust import preserves effective dates, valid invoice links and reversal relationships using existing append-only posting/reversal services. Trust payments and linked deposits are imported once, not twice; per-account and per-matter totals reconcile to integer cents. Existing negative-balance warnings/controls remain intact and no unexplained balance is auto-adjusted."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 23, 2026: Owner directed that the migration gap list be fixed before release, approved the four bounded implementation assignments with \"lets do it\", and directed read-only source discovery before a custom one-off migration. No live import, abandoned migration branch, deployment, export or additional requirements."
+    },
+    "pr:405": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Only historical note and file metadata, existing upload/publish path, configurable upload size, API contract and directly affected tests. Reuse existing metadata and custom fields where applicable; preserve actor, audit and immutable records. No new Doc Tender pipeline, document indexing, external storage, client-facing permissions or export.",
+      "criteria": {
+        "IMPORT-05": "An authorized import preserves original note date and original author identity or source author text, keeping the real importing actor and import timestamp in the audit record. Missing original values are reported rather than fabricated. Normal notes and permissions remain unchanged.",
+        "IMPORT-06": "Authorized staged file imports retain original source date, category, document type and summary alongside the native immutable file/version and audit provenance; missing values and unavailable sources are explicit. Verify that the existing configured upload limit supports the required file size without weakening access control, with one focused synthetic metadata/upload case."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 23, 2026: Owner directed that the migration gap list be fixed before release, approved the four bounded implementation assignments with \"lets do it\", and directed read-only source discovery before a custom one-off migration. No live import, abandoned migration branch, deployment, export or additional requirements."
+    },
+    "pr:406": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Only a minimal local API transfer/reconciliation utility, a synthetic fixture and runbook. Source-specific schema discovery, data adapter and any private reconciliation outputs stay on the owner-controlled local machine; no live database connection during development, automatic mapping engine, new generic migration/export platform, source archive import, production deployment or release publication. Depends on IMPORT-01–06.",
+      "criteria": {
+        "IMPORT-07": "A small local-only API transfer utility accepts an explicitly mapped source bundle, uses the supported native APIs in dependency order, performs a no-write dry run and reports unknown fields, missing required inputs, duplicates and ambiguous mappings; rerunning a completed synthetic bundle does not duplicate authoritative records or payments. The source-specific adapter is separate, kept local and uses no private data in public fixtures or prompts.",
+        "IMPORT-08": "One isolated synthetic end-to-end rehearsal verifies readback of supplied dates, identifiers, relationships, note/file metadata, file hashes, record counts and invoice/payment/trust totals in cents by matter/account; unresolved rows and unsupported history are listed in an exception report. Source profiling is read-only and per-source mappings/custom fields are chosen explicitly. Keep unsupported activity, modules and legacy archives available through a separately controlled read-only lookup; no real data transfer or production execution."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 23, 2026: Owner directed that the migration gap list be fixed before release, approved the four bounded implementation assignments with \"lets do it\", and directed read-only source discovery before a custom one-off migration. No live import, abandoned migration branch, deployment, export or additional requirements."
     }
   },
   "task_contracts": {

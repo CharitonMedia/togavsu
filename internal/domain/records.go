@@ -474,6 +474,11 @@ type Note struct {
 	Body      string `db:"body"`
 	Pinned    bool   `db:"pinned"`
 	Status    string `db:"status"`
+	// Historical import provenance is stored in practice_records JSON, outside db.Embedded.
+	Imported         bool   `db:"-" json:",omitempty"`
+	OriginalDate     string `db:"-" json:",omitempty"`
+	OriginalAuthorID ID     `db:"-" json:",omitempty"`
+	SourceAuthor     string `db:"-" json:",omitempty"`
 }
 
 func (Note) TableName() string { return "notes" }

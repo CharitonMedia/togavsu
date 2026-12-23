@@ -82,9 +82,13 @@ type CloseRecord struct {
 
 // CloseInput closes a matter. Acknowledge records that the warning was shown.
 type CloseInput struct {
-	Reason         string
-	Acknowledge    bool
-	IdempotencyKey string
+	Reason          string
+	Acknowledge     bool
+	ClosedOn        string `json:",omitempty"`
+	ClosedOnSet     bool   `json:",omitempty"`
+	Imported        bool   `json:",omitempty"`
+	DefaultClosedOn bool   `json:",omitempty"`
+	IdempotencyKey  string
 }
 
 // FieldDef is one custom field. An empty PracticeAreaIDs list applies to every area.
@@ -200,6 +204,10 @@ type MatterInput struct {
 	OpposingParty         **string
 	SituationBrief        **string
 	IntakeFlags           []string
+	Number                string `json:",omitempty"`
+	NumberSet             bool   `json:",omitempty"`
+	Imported              bool   `json:",omitempty"`
+	DefaultNumber         bool   `json:",omitempty"`
 	Name                  string
 	PracticeAreaID        domain.ID
 	Status                string
@@ -209,6 +217,8 @@ type MatterInput struct {
 	CountyID              domain.ID
 	ClientPosition        string
 	OpenedOn              string
+	ClosedOn              string `json:",omitempty"`
+	ClosedOnSet           bool   `json:",omitempty"`
 	StatuteOfLimitations  string
 	BillingType           string
 	FlatFeeCents          domain.Cents
@@ -232,13 +242,17 @@ type PartyInput struct {
 
 // NoteInput is a matter or contact note. At least one parent is required.
 type NoteInput struct {
-	MatterID  domain.ID
-	ContactID domain.ID
-	Title     string
-	Body      string
-	Pinned    bool
-	Tags      []string
-	Status    string
+	MatterID         domain.ID
+	ContactID        domain.ID
+	Title            string
+	Body             string
+	Pinned           bool
+	Tags             []string
+	Status           string
+	Imported         *bool
+	OriginalDate     string
+	OriginalAuthorID domain.ID
+	SourceAuthor     string
 }
 
 // NoteFilter is the firm-wide notes query.

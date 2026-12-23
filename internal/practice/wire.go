@@ -26,27 +26,73 @@ func (n nullableIntake) patch() **string {
 	return &n.value
 }
 
+type customFieldWrite struct {
+	DefinitionID *domain.ID `json:"definition_id"`
+	Key          *string    `json:"key"`
+	Text         *string    `json:"text"`
+	LongText     *string    `json:"long_text"`
+	Number       *float64   `json:"number"`
+	MoneyCents   *int64     `json:"money_cents"`
+	Date         *string    `json:"date"`
+	Boolean      *bool      `json:"boolean"`
+	Pick         *string    `json:"pick"`
+	ContactID    *domain.ID `json:"contact_id"`
+}
+
 type matterWrite struct {
-	IntakeDOB             nullableIntake `json:"intake_dob"`
-	OpposingParty         nullableIntake `json:"opposing_party"`
-	SituationBrief        nullableIntake `json:"situation_brief"`
-	IntakeFlags           []string       `json:"intake_flags"`
-	Name                  *string        `json:"name"`
-	PracticeAreaID        *domain.ID     `json:"practice_area_id"`
-	Status                *string        `json:"status"`
-	Stage                 *string        `json:"stage"`
-	CaseNumber            *string        `json:"case_number"`
-	Court                 *string        `json:"court"`
-	CountyID              *domain.ID     `json:"county_id"`
-	ClientPosition        *string        `json:"client_position"`
-	OpenedOn              *string        `json:"opened_on"`
-	StatuteOfLimitations  *string        `json:"statute_of_limitations_on"`
-	BillingType           *string        `json:"billing_type"`
-	FlatFeeCents          *int64         `json:"flat_fee_cents"`
-	MatterRateCents       *int64         `json:"matter_rate_cents"`
-	ResponsibleAttorneyID *domain.ID     `json:"responsible_attorney_user_id"`
-	AssignedStaffUserIDs  []domain.ID    `json:"assigned_staff_user_ids"`
-	ReferralSourceID      *domain.ID     `json:"referral_source_id"`
+	IntakeDOB             nullableIntake     `json:"intake_dob"`
+	OpposingParty         nullableIntake     `json:"opposing_party"`
+	SituationBrief        nullableIntake     `json:"situation_brief"`
+	IntakeFlags           []string           `json:"intake_flags"`
+	Name                  *string            `json:"name"`
+	PracticeAreaID        *domain.ID         `json:"practice_area_id"`
+	Status                *string            `json:"status"`
+	Stage                 *string            `json:"stage"`
+	CaseNumber            *string            `json:"case_number"`
+	StateCaseNumber       *string            `json:"state_case_number"`
+	Court                 *string            `json:"court"`
+	CountyID              *domain.ID         `json:"county_id"`
+	ClientPosition        *string            `json:"client_position"`
+	OpenedOn              *string            `json:"opened_on"`
+	StatuteOfLimitations  *string            `json:"statute_of_limitations_on"`
+	BillingType           *string            `json:"billing_type"`
+	FlatFeeCents          *int64             `json:"flat_fee_cents"`
+	MatterRateCents       *int64             `json:"matter_rate_cents"`
+	ResponsibleAttorneyID *domain.ID         `json:"responsible_attorney_user_id"`
+	AssignedStaffUserIDs  []domain.ID        `json:"assigned_staff_user_ids"`
+	ReferralSourceID      *domain.ID         `json:"referral_source_id"`
+	EvergreenMinimumCents *int64             `json:"evergreen_minimum_cents"`
+	ProBono               *bool              `json:"pro_bono"`
+	ZeroFee               *bool              `json:"zero_fee"`
+	AlsoAskedAboutAreaID  *domain.ID         `json:"also_asked_about_practice_area_id"`
+	CustomFields          []customFieldWrite `json:"custom_fields"`
+}
+
+type matterCreateWrite struct {
+	matterWrite
+	Number        nullableIntake `json:"number"`
+	ClosedOn      nullableIntake `json:"closed_on"`
+	Imported      bool           `json:"imported"`
+	DefaultNumber bool           `json:"default_number"`
+}
+
+func (w matterCreateWrite) input() MatterInput {
+	in := w.matterWrite.input()
+	in.Imported = w.Imported
+	in.DefaultNumber = w.DefaultNumber
+	if w.Number.present {
+		in.NumberSet = true
+		if w.Number.value != nil {
+			in.Number = *w.Number.value
+		}
+	}
+	if w.ClosedOn.present {
+		in.ClosedOnSet = true
+		if w.ClosedOn.value != nil {
+			in.ClosedOn = *w.ClosedOn.value
+		}
+	}
+	return in
 }
 
 func (w matterWrite) input() MatterInput {
@@ -131,22 +177,24 @@ func (w matterWrite) patch() MatterPatch {
 }
 
 type contactWrite struct {
-	Kind             *string  `json:"kind"`
-	Prefix           *string  `json:"prefix"`
-	GivenName        *string  `json:"given_name"`
-	MiddleName       *string  `json:"middle_name"`
-	FamilyName       *string  `json:"family_name"`
-	Suffix           *string  `json:"suffix"`
-	OrganizationName *string  `json:"organization_name"`
-	PreferredName    *string  `json:"preferred_name"`
-	AlsoKnownAs      []string `json:"also_known_as"`
-	DateOfBirth      *string  `json:"date_of_birth"`
-	DateOfDeath      *string  `json:"date_of_death"`
-	Identifier       *string  `json:"identifier"`
-	EntityType       *string  `json:"entity_type"`
-	FormationState   *string  `json:"formation_state"`
-	FormationDate    *string  `json:"formation_date"`
-	Source           *string  `json:"source"`
+	Kind             *string            `json:"kind"`
+	Prefix           *string            `json:"prefix"`
+	GivenName        *string            `json:"given_name"`
+	MiddleName       *string            `json:"middle_name"`
+	FamilyName       *string            `json:"family_name"`
+	Suffix           *string            `json:"suffix"`
+	OrganizationName *string            `json:"organization_name"`
+	PreferredName    *string            `json:"preferred_name"`
+	AlsoKnownAs      []string           `json:"also_known_as"`
+	DateOfBirth      *string            `json:"date_of_birth"`
+	DateOfDeath      *string            `json:"date_of_death"`
+	Identifier       *string            `json:"identifier"`
+	IdentifierKind   *string            `json:"identifier_kind"`
+	EntityType       *string            `json:"entity_type"`
+	FormationState   *string            `json:"formation_state"`
+	FormationDate    *string            `json:"formation_date"`
+	Source           *string            `json:"source"`
+	CustomFields     []customFieldWrite `json:"custom_fields"`
 }
 
 func (w contactWrite) input() ContactInput {
@@ -256,17 +304,21 @@ func (w partyWrite) patch() PartyPatch {
 }
 
 type noteWrite struct {
-	MatterID  domain.ID `json:"matter_id"`
-	ContactID domain.ID `json:"contact_id"`
-	Title     *string   `json:"title"`
-	Body      *string   `json:"body"`
-	Pinned    *bool     `json:"pinned"`
-	Tags      []string  `json:"tags"`
-	Status    *string   `json:"status"`
+	MatterID         domain.ID  `json:"matter_id"`
+	ContactID        domain.ID  `json:"contact_id"`
+	Title            *string    `json:"title"`
+	Body             *string    `json:"body"`
+	Pinned           *bool      `json:"pinned"`
+	Tags             []string   `json:"tags"`
+	Status           *string    `json:"status"`
+	Imported         *bool      `json:"imported"`
+	OriginalDate     *string    `json:"original_date"`
+	OriginalAuthorID *domain.ID `json:"original_author_id"`
+	SourceAuthor     *string    `json:"source_author"`
 }
 
 func (w noteWrite) input() NoteInput {
-	in := NoteInput{MatterID: w.MatterID, ContactID: w.ContactID, Tags: w.Tags}
+	in := NoteInput{MatterID: w.MatterID, ContactID: w.ContactID, Tags: w.Tags, Imported: w.Imported}
 	if w.Title != nil {
 		in.Title = *w.Title
 	}
@@ -279,11 +331,23 @@ func (w noteWrite) input() NoteInput {
 	if w.Status != nil {
 		in.Status = *w.Status
 	}
+	if w.OriginalDate != nil {
+		in.OriginalDate = *w.OriginalDate
+	}
+	if w.OriginalAuthorID != nil {
+		in.OriginalAuthorID = *w.OriginalAuthorID
+	}
+	if w.SourceAuthor != nil {
+		in.SourceAuthor = *w.SourceAuthor
+	}
 	return in
 }
 
 func (w noteWrite) patch() NotePatch {
-	return NotePatch{Title: w.Title, Body: w.Body, Pinned: w.Pinned, Status: w.Status, Tags: w.Tags, HasTags: w.Tags != nil}
+	return NotePatch{
+		Title: w.Title, Body: w.Body, Pinned: w.Pinned, Status: w.Status, Tags: w.Tags, HasTags: w.Tags != nil,
+		HasProvenance: w.Imported != nil || w.OriginalDate != nil || w.OriginalAuthorID != nil || w.SourceAuthor != nil,
+	}
 }
 
 type conflictWrite struct {
@@ -346,6 +410,13 @@ func idOrNil(id domain.ID) any {
 		return nil
 	}
 	return id
+}
+
+func stringOrNil(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func splitAKA(raw string) []string {
@@ -454,11 +525,19 @@ func noteDocument(row domain.Note, tags []string) map[string]any {
 	if tags == nil {
 		tags = []string{}
 	}
-	return map[string]any{
+	doc := map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
 		"matter_id": idOrNil(row.MatterID), "contact_id": idOrNil(row.ContactID), "author_id": row.AuthorID,
 		"title": row.Title, "body": row.Body, "pinned": row.Pinned, "tags": tags, "status": row.Status,
 	}
+	if row.Imported {
+		doc["imported"] = true
+		doc["original_date"] = stringOrNil(row.OriginalDate)
+		doc["original_author_id"] = idOrNil(row.OriginalAuthorID)
+		doc["source_author"] = stringOrNil(row.SourceAuthor)
+		doc["missing_original_fields"] = noteMissingOriginalFields(row)
+	}
+	return doc
 }
 
 func conflictDoc(row domain.ConflictRecord) map[string]any {
