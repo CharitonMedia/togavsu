@@ -305,9 +305,9 @@ func (s *Service) Propose(ctx context.Context, p domain.Principal, in ProposeInp
 		}
 	}
 	drafts := in.Stages
+	pinned := in.InputFileID != nil || in.InputVersionID != nil
 	if len(drafts) == 0 {
 		kinds := planKinds(objective)
-		pinned := in.InputFileID != nil || in.InputVersionID != nil
 		if pinned && !slices.Contains(kinds, DocumentSummary) {
 			kinds = append([]StageKind{DocumentSummary}, kinds...)
 		}
@@ -321,6 +321,23 @@ func (s *Service) Propose(ctx context.Context, p domain.Principal, in ProposeInp
 				d.InputFileID, d.InputVersionID = in.InputFileID, in.InputVersionID
 			}
 			drafts = append(drafts, d)
+		}
+	} else if pinned {
+		drafts = slices.Clone(drafts)
+		assigned := false
+		for i := range drafts {
+			if drafts[i].Kind == DocumentSummary && drafts[i].InputFileID == nil && drafts[i].InputVersionID == nil {
+				drafts[i].InputFileID, drafts[i].InputVersionID = in.InputFileID, in.InputVersionID
+				assigned = true
+			}
+		}
+		if !assigned {
+			for i := range drafts {
+				if drafts[i].InputFileID == nil && drafts[i].InputVersionID == nil {
+					drafts[i].InputFileID, drafts[i].InputVersionID = in.InputFileID, in.InputVersionID
+					break
+				}
+			}
 		}
 	}
 	stages, err := s.normalizeStages(ctx, p, matter, drafts)

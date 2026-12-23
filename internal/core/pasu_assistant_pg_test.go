@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,6 +37,7 @@ type pasuAssistantFixture struct {
 	connID      string
 	providerURL string
 	provider    *atomic.Int32
+	lastBody    *atomic.Value
 }
 
 // pasuAssistantSetup installs the registry and pins the input file. The fake
@@ -44,12 +46,15 @@ type pasuAssistantFixture struct {
 func pasuAssistantSetup(t *testing.T) *pasuAssistantFixture {
 	t.Helper()
 	var calls atomic.Int32
+	var lastBody atomic.Value
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
 			// The assistant never discovers; the projection stays unknown.
 			_, _ = w.Write([]byte(`{"data":[]}`))
 			return
 		}
+		raw, _ := io.ReadAll(r.Body)
+		lastBody.Store(string(raw))
 		n := calls.Add(1)
 		fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"Synthetic assistant answer %d for the pinned stage."}}]}`, n)
 	}))
@@ -60,7 +65,7 @@ func pasuAssistantSetup(t *testing.T) *pasuAssistantFixture {
 		[]byte("Q1 results were filed on March 3. The hearing is set for April 14."), nil)
 	f := &pasuAssistantFixture{
 		d: d, matterID: matter, fileID: str(t, file, "id"), versionID: str(t, file, "current_version_id"),
-		connID: "assistant-conn", providerURL: provider.URL + "/v1", provider: &calls,
+		connID: "assistant-conn", providerURL: provider.URL + "/v1", provider: &calls, lastBody: &lastBody,
 	}
 	f.installRegistry(t)
 	return f
@@ -351,6 +356,9 @@ func TestPGPasuAssistantStageExecutionPauseResume(t *testing.T) {
 		st := item.(map[string]any)
 		if st["position"] == float64(1) {
 			summaryStage = str(t, st, "id")
+			if str(t, st, "input_file_id") != f.fileID || str(t, st, "input_version_id") != f.versionID {
+				t.Fatalf("pinned input lost on explicit stage: %v", st)
+			}
 		}
 	}
 
@@ -386,6 +394,9 @@ func TestPGPasuAssistantStageExecutionPauseResume(t *testing.T) {
 	}
 	if executed.json["state"] != "review" || executed.json["attempt"] != float64(2) {
 		t.Fatalf("executed stage: %v", executed.json)
+	}
+	if got, _ := f.lastBody.Load().(string); !strings.Contains(got, "Q1 results were filed on March 3.") {
+		t.Fatalf("specialist dispatch omitted pinned document content: %q", got)
 	}
 	artifact, _ := executed.json["artifact"].(map[string]any)
 	fileID := str(t, artifact, "file_id")
