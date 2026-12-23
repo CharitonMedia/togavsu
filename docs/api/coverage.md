@@ -622,5 +622,18 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/resume` | `resumePasuBotRun` | required:resumePasuBotRun | admin, attorney, staff | pasu_bots:write |
 | pasu-bots | `GET` | `/api/v1/pasu/bots/icm` | `listPasuBotICM` | required:listPasuBotICM | admin, attorney, staff | pasu_bots:read |
 | pasu-bots | `PUT` | `/api/v1/pasu/bots/icm` | `putPasuBotICM` | required:putPasuBotICM | admin, attorney, staff | pasu_bots:write |
+| pasu-projects | `GET` | `/api/v1/pasu/projects` | `listPasuProjects` | required:listPasuProjects | admin, attorney, staff | pasu_projects:read |
+| pasu-projects | `POST` | `/api/v1/pasu/projects` | `createPasuProject` | required:createPasuProject | admin, attorney, staff | pasu_projects:write |
+| pasu-projects | `GET` | `/api/v1/pasu/projects/{project_id}` | `getPasuProject` | required:getPasuProject | admin, attorney, staff | pasu_projects:read |
+| pasu-projects | `PATCH` | `/api/v1/pasu/projects/{project_id}` | `updatePasuProject` | required:updatePasuProject | admin, attorney, staff | pasu_projects:write |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/entities` | `addPasuProjectEntity` | required:addPasuProjectEntity | admin, attorney, staff | pasu_projects:write |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/related-matters` | `linkPasuProjectRelatedMatter` | required:linkPasuProjectRelatedMatter | admin, attorney, staff | pasu_projects:write |
+| pasu-projects | `DELETE` | `/api/v1/pasu/projects/{project_id}/related-matters/{matter_id}` | `unlinkPasuProjectRelatedMatter` | required:unlinkPasuProjectRelatedMatter | admin, attorney, staff | pasu_projects:write |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/sources` | `linkPasuProjectSource` | required:linkPasuProjectSource | admin, attorney, staff | pasu_projects:write, files:read |
+| pasu-projects | `DELETE` | `/api/v1/pasu/projects/{project_id}/sources/{source_id}` | `removePasuProjectSource` | required:removePasuProjectSource | admin, attorney, staff | pasu_projects:write |
+| pasu-projects | `GET` | `/api/v1/pasu/projects/{project_id}/messages` | `listPasuProjectMessages` | required:listPasuProjectMessages | admin, attorney, staff | pasu_projects:read |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/messages` | `postPasuProjectMessage` | required:postPasuProjectMessage | admin, attorney, staff | pasu_projects:write |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/tasks` | `linkPasuProjectTask` | required:linkPasuProjectTask | admin, attorney, staff | pasu_projects:write, pasu_tasks:write |
+| pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/tasks/{task_id}/handoff` | `handoffPasuProjectTask` | required:handoffPasuProjectTask | admin, attorney, staff | pasu_projects:write, pasu_inbox:write |
 
-Operations: 617.
+Operations: 630.

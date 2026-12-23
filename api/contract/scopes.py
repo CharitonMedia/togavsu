@@ -55,6 +55,8 @@ SCOPES = {
     "pasu_chat:write": "Start, edit and send Pasu chat messages, share and file conversations, and cancel or retry replies.",
     "pasu_bots:read": "Read your personal assistants, published firm workers, bot runs, checkpoints, runtime footprint, authorized ICM documents, and approved BotStage picker options.",
     "pasu_bots:write": "Create, configure, and archive personal assistants, save per-user picker selections, submit/cancel/approve/resume bot runs, and write authorized ICM documents.",
+    "pasu_projects:read": "Read firm-owned Pasu shared project workspaces, instructions, selected native source versions, shared messages, and linked canonical tasks.",
+    "pasu_projects:write": "Create and update firm-owned Pasu shared project workspaces, instructions, entity groups, related-matter links, selected native source versions, shared messages, and linked canonical task handoffs.",
     "files:read": "Read file metadata, versions, and renditions.",
     "files:write": "Upload, rename, move, and trash files.",
     "files:share": "Get a short-lived link that serves one file's current version once, with no sign-in, to hand to an outside service.",
