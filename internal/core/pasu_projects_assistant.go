@@ -1308,7 +1308,10 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 			}
-			if !linked && len(rec.Sources) < domain.PasuProjectMaxSources {
+			if !linked {
+				if len(rec.Sources) >= domain.PasuProjectMaxSources {
+					return domain.Invalid("sources", "project source limit reached")
+				}
 				srcID, err := domain.NewID()
 				if err != nil {
 					return err

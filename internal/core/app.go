@@ -444,6 +444,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		pasuBots: newPasuBotRuntime(),
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
+	reg.OnChange = func(ctx context.Context, c settings.Change) {
+		app.onSettingChanged(ctx, c.Key)
+	}
 	if err := app.startSetupCode(ctx, cfg.SetupLog); err != nil {
 		return fail(err)
 	}

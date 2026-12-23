@@ -158,6 +158,7 @@ type Registry struct {
 	now                      func() time.Time
 	byKey                    map[string]Definition
 	ValidatePaymentProcessor func(context.Context, string) error
+	OnChange                 func(context.Context, Change)
 }
 
 // New builds a registry. audit and store are required.
@@ -330,7 +331,14 @@ func (r *Registry) Set(ctx context.Context, key, value string, who domain.Princi
 	if key == keyCaseExamples {
 		return r.setCaseExamples(ctx, def, value, who)
 	}
-	return r.persist(ctx, def, value, who)
+	ch, err := r.persist(ctx, def, value, who)
+	if err != nil {
+		return Change{}, err
+	}
+	if r.OnChange != nil {
+		r.OnChange(ctx, ch)
+	}
+	return ch, nil
 }
 
 // checkValue runs every check a new value must pass before it is written.
@@ -495,6 +503,11 @@ func (r *Registry) SetMany(ctx context.Context, updates []Update, who domain.Pri
 	for _, c := range changes {
 		if err := r.audit.SettingChanged(ctx, c); err != nil {
 			return nil, err
+		}
+	}
+	if r.OnChange != nil {
+		for _, c := range changes {
+			r.OnChange(ctx, c)
 		}
 	}
 	return changes, nil

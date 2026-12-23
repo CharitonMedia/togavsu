@@ -498,7 +498,7 @@ func (a *App) pasuBotCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tools := in.AllowedTools
-	if len(tools) == 0 {
+	if tools == nil {
 		tools = slices.Clone(pol.AllowedTools)
 	}
 	validTools, err := pasuBotValidateTools(tools, pol.AllowedTools, isAdmin)
@@ -507,7 +507,7 @@ func (a *App) pasuBotCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scopes := in.AllowedScopes
-	if len(scopes) == 0 {
+	if scopes == nil {
 		if kind == "firm" {
 			scopes = []string{"firm", "matter"}
 		} else {
