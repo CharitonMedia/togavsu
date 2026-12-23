@@ -616,9 +616,6 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if !create && (in.ClosedOnSet || in.ClosedOn != "") {
 		return domain.Matter{}, domain.Invalid("closed_on", "use closeMatter to set closed_on")
 	}
-	if !create && strings.TrimSpace(in.CloseReason) != "" {
-		return domain.Matter{}, domain.Invalid("close_reason", "use closeMatter to set close_reason")
-	}
 	if prev.Status == StatusClosed {
 		status = StatusClosed
 	}
