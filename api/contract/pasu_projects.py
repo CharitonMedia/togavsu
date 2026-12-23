@@ -108,6 +108,57 @@ _MESSAGE = _obj({
     "created_at": _STAMP,
 }, ["id", "author_id", "body", "source_ids", "instruction_revision", "created_at"])
 
+_MANIFEST_SOURCE = _obj({
+    "source_id": _ID,
+    "file_id": _ID,
+    "version_id": _ID,
+    "file_name": {"type": "string"},
+    "sha256": {"type": "string"},
+}, ["source_id", "file_id", "version_id", "file_name", "sha256"])
+
+_MANIFEST = _obj({
+    "project_id": _ID,
+    "project_version": {"type": "integer", "minimum": 1},
+    "instruction_revision": {"type": "integer", "minimum": 0},
+    "instruction_sha256": {"type": "string"},
+    "sources": {"type": "array", "items": _MANIFEST_SOURCE},
+    "captured_at": _STAMP,
+}, ["project_id", "project_version", "instruction_revision", "sources", "captured_at"])
+
+_DRAFT_VERSION = _obj({
+    "version": {"type": "integer", "minimum": 1},
+    "content": {"type": "string"},
+    "sha256": {"type": "string"},
+    "author_id": _ID,
+    "bot_id": _ID,
+    "connection_id": {"type": "string"},
+    "connection_revision": {"type": "integer", "minimum": 1},
+    "model": {"type": "string"},
+    "effort": {"type": "string"},
+    "provider": {"type": "string"},
+    "marker": {"type": "string"},
+    "manifest": _MANIFEST,
+    "created_at": _STAMP,
+}, ["version", "content", "sha256", "author_id", "connection_id", "connection_revision", "model", "manifest", "created_at"])
+
+_DRAFT = _obj({
+    "id": _ID,
+    "title": {"type": "string", "maxLength": 160},
+    "output_name": {"type": "string", "maxLength": 160},
+    "entity_group_id": _ID,
+    "task_id": _ID,
+    "state": {"type": "string", "enum": ["draft", "promoted"]},
+    "current_version": {"type": "integer", "minimum": 1},
+    "versions": {"type": "array", "items": _DRAFT_VERSION},
+    "promoted_file_id": _ID,
+    "promoted_version_id": _ID,
+    "promoted_by": _ID,
+    "promoted_at": _STAMP,
+    "created_by": _ID,
+    "created_at": _STAMP,
+    "updated_at": _STAMP,
+}, ["id", "title", "output_name", "state", "current_version", "versions", "created_by", "created_at", "updated_at"])
+
 _PROJECT = _obj({
     "id": _ID,
     "version": {"type": "integer", "minimum": 1},
@@ -125,6 +176,7 @@ _PROJECT = _obj({
     "related_matters": {"type": "array", "items": _RELATED_MATTER},
     "sources": {"type": "array", "items": _SOURCE},
     "tasks": {"type": "array", "items": _TASK_LINK},
+    "drafts": {"type": "array", "items": _DRAFT},
     "message_count": {"type": "integer", "minimum": 0},
     "archived": {"type": "boolean"},
     "created_by": _ID,
@@ -134,7 +186,7 @@ _PROJECT = _obj({
 }, [
     "id", "version", "scope_kind", "title", "entity_groups", "instructions",
     "instruction_revision", "instruction_history", "related_matters",
-    "sources", "tasks", "message_count", "archived",
+    "sources", "tasks", "drafts", "message_count", "archived",
     "created_by", "updated_by", "created_at", "updated_at",
 ])
 
@@ -283,3 +335,77 @@ def add_pasu_projects_routes(api) -> None:
             response="PasuInboxItem", success="201",
             extra_responses={"200": {"description": "Idempotent replay of an already sent handoff.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PasuInboxItem"}}}}},
             **{**write, "scopes": ["pasu_projects:write", "pasu_inbox:write"]})
+
+    api.add("post", "/api/v1/pasu/projects/{project_id}/chats", operation_id="launchPasuProjectChat",
+            summary="Launch a new native Pasu chat bound to authorized shared project context",
+            description="Creates a new private-by-default Pasu chat owned by the caller that inherits only authorized shared project instructions and selected permitted source versions — never unrelated private conversations.",
+            body_schema=_obj({
+                "source_ids": {"type": "array", "items": _ID},
+            }),
+            response_schema=_obj({
+                "conversation": {"type": "object"},
+                "manifest": _MANIFEST,
+            }, ["conversation", "manifest"]),
+            success="201",
+            **{**write, "scopes": ["pasu_projects:read", "pasu_chat:write", "files:read"]})
+
+    api.add("post", "/api/v1/pasu/projects/{project_id}/runs", operation_id="runPasuProjectAssistant",
+            summary="Run an authorized assistant against selected shared project sources",
+            description="Executes one authorized BotStage inference call against selected permitted project source versions and instructions through the caller's active bot grant and exact approved route, producing a separately attributable versioned draft with an exact consumed manifest without altering originals.",
+            body_schema=_obj({
+                "bot_id": _ID,
+                "title": {"type": "string", "maxLength": 160},
+                "output_name": {"type": "string", "maxLength": 160},
+                "prompt": {"type": "string", "maxLength": 16000},
+                "entity_group_id": _ID,
+                "task_id": _ID,
+                "source_ids": {"type": "array", "items": _ID},
+                "connection_id": {"type": "string"},
+                "connection_revision": {"type": "integer", "minimum": 1},
+                "model": {"type": "string"},
+                "effort": {"type": "string"},
+            }, ["title", "prompt"]),
+            response_schema=_DRAFT, success="201",
+            **{**write, "scopes": ["pasu_projects:write", "pasu_bots:write", "files:read"]})
+
+    api.add("get", "/api/v1/pasu/projects/{project_id}/drafts", operation_id="listPasuProjectDrafts",
+            summary="List separately attributable assistant drafts for a shared project",
+            description="Lists generated assistant drafts, their immutable version histories, exact consumed manifests, and promotion records.",
+            response_schema=_obj({"drafts": {"type": "array", "items": _DRAFT}, "page": _PAGE}, ["drafts", "page"]),
+            query=["limit"], extra_parameters=[_CURSOR], **read)
+
+    api.add("post", "/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume", operation_id="resumePasuProjectDraft",
+            summary="Resume or regenerate a project draft with current context or an approved model switch",
+            description="Revalidates current project, source, bot grant, and exact approved route authorization, appends a new immutable draft version with its consumed manifest, and preserves all prior draft versions intact.",
+            body_schema=_obj({
+                "bot_id": _ID,
+                "prompt": {"type": "string", "maxLength": 16000},
+                "entity_group_id": _ID,
+                "task_id": _ID,
+                "source_ids": {"type": "array", "items": _ID},
+                "connection_id": {"type": "string"},
+                "connection_revision": {"type": "integer", "minimum": 1},
+                "model": {"type": "string"},
+                "effort": {"type": "string"},
+            }),
+            response_schema=_DRAFT,
+            **{**write, "scopes": ["pasu_projects:write", "pasu_bots:write", "files:read"]})
+
+    api.add("post", "/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote", operation_id="promotePasuProjectDraft",
+            summary="Promote an assistant draft version into canonical shared files through human action",
+            description="Requires an authorized human user and current optimistic project version. Creates a new immutable native file (or appends a version to this draft's previously promoted file) without overwriting original sources, links it into canonical project sources, and records actor-attributed audit_log rows.",
+            body_schema=_obj({
+                "version": {"type": "integer", "minimum": 1},
+                "draft_version": {"type": "integer", "minimum": 1},
+                "folder_id": _ID,
+                "file_name": {"type": "string", "maxLength": 160},
+                "note": {"type": "string", "maxLength": 500},
+                "link_task_artifact": {"type": "boolean"},
+            }, ["version"]),
+            response_schema=_obj({
+                "project": _PROJECT,
+                "draft": _DRAFT,
+                "promoted_file_id": _ID,
+                "promoted_version_id": _ID,
+            }, ["project", "draft", "promoted_file_id", "promoted_version_id"]),
+            **{**write, "scopes": ["pasu_projects:write", "files:write"]})

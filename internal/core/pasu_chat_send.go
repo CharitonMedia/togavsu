@@ -308,6 +308,16 @@ func (a *App) pasuChatMessageSend(w http.ResponseWriter, r *http.Request) {
 	if rec.MatterID != "" {
 		class = inference.Protected
 	}
+	if rec.ProjectID != "" {
+		ctxBundle, err := a.pasuProjectBuildContext(r.Context(), p, rec.ProjectID, rec.ProjectSourceIDs)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if ctxBundle.class == inference.Protected {
+			class = inference.Protected
+		}
+	}
 	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
 		writeErr(w, err)
 		return
@@ -553,6 +563,16 @@ func (a *App) pasuChatRetry(w http.ResponseWriter, r *http.Request) {
 	if rec.MatterID != "" {
 		class = inference.Protected
 	}
+	if rec.ProjectID != "" {
+		ctxBundle, err := a.pasuProjectBuildContext(r.Context(), p, rec.ProjectID, rec.ProjectSourceIDs)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if ctxBundle.class == inference.Protected {
+			class = inference.Protected
+		}
+	}
 	if err := a.pasuChatCheckSelection(r.Context(), p, class, in); err != nil {
 		writeErr(w, err)
 		return
@@ -653,8 +673,15 @@ func (a *App) pasuChatRunActor(ctx context.Context, p domain.Principal, id domai
 		return domain.Principal{}, inference.ErrDenied
 	}
 	rec, kind, err := a.pasuChatLoadRecord(ctx, current, id)
-	if err != nil || kind != pasuChatOwner || (rec.MatterID != "") != (class == inference.Protected) ||
-		a.pasuChatValidateAttachments(ctx, current, rec, refs) != nil {
+	if err != nil || kind != pasuChatOwner || a.pasuChatValidateAttachments(ctx, current, rec, refs) != nil {
+		return domain.Principal{}, inference.ErrDenied
+	}
+	if rec.ProjectID != "" {
+		ctxBundle, bErr := a.pasuProjectBuildContext(ctx, current, rec.ProjectID, rec.ProjectSourceIDs)
+		if bErr != nil || ctxBundle.class != class {
+			return domain.Principal{}, inference.ErrDenied
+		}
+	} else if (rec.MatterID != "") != (class == inference.Protected) {
 		return domain.Principal{}, inference.ErrDenied
 	}
 	return current, nil
@@ -670,10 +697,27 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 		}()
 		var resp doctender.Response
 		var attempts []inference.Attempt
+		var projectManifest *pasuProjectContextManifest
 		actor, err := a.pasuChatRunActor(runCtx, p, convID, class, refs)
 		if err == nil {
+			var projectPrompt string
+			if rec, _, loadErr := a.pasuChatLoadRecord(runCtx, actor, convID); loadErr == nil && rec.ProjectID != "" {
+				ctxBundle, bErr := a.pasuProjectBuildContext(runCtx, actor, rec.ProjectID, rec.ProjectSourceIDs)
+				if bErr != nil {
+					err = bErr
+				} else {
+					projectPrompt = ctxBundle.prompt
+					mCopy := ctxBundle.manifest
+					projectManifest = &mCopy
+				}
+			}
 			var prompt doctender.Request
-			prompt, err = a.pasuChatPrompt(runCtx, actor, history, text, effort, refs)
+			if err == nil {
+				prompt, err = a.pasuChatPrompt(runCtx, actor, history, text, effort, refs)
+			}
+			if err == nil && projectPrompt != "" {
+				prompt.Parts = append([]doctender.Part{{Text: projectPrompt}}, prompt.Parts...)
+			}
 			if err == nil {
 				resp, attempts, err = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
 					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
@@ -737,6 +781,7 @@ func (a *App) startPasuChatRun(ctx context.Context, p domain.Principal, convID d
 					c.Messages[i].Body = body
 					c.Messages[i].Provider = provider
 					c.Messages[i].Marker = marker
+					c.Messages[i].ProjectManifest = projectManifest
 					c.Messages[i].UpdatedAt = domain.UnixMicroUTC(a.now())
 					return nil, nil
 				}

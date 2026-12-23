@@ -189,6 +189,10 @@ const (
 	PasuProjectMaxMessages          = 500
 	PasuProjectDefaultPageLimit     = 50
 	PasuProjectMaxPageLimit         = 200
+	PasuProjectDraftNameMaxChars    = 160
+	PasuProjectMaxDrafts            = 128
+	PasuProjectMaxDraftVersions     = 50
+	PasuProjectSourceMaxBytes       = 1 << 18
 )
 
 // Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.

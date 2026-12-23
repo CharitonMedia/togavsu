@@ -1222,6 +1222,21 @@ EVENT_EXEMPTIONS = {
         "Handing off a project-linked canonical task delegates directly to native Pasu Inbox (pasu_inbox.received) "
         "and emits no separate project activity-stream event."
     ),
+    "launchPasuProjectChat": (
+        "Launching a project-bound Pasu chat creates a private-by-default conversation and records the launch "
+        "in audit_log only without emitting an activity-stream event."
+    ),
+    "runPasuProjectAssistant": (
+        "Running a project assistant produces a separately attributable workspace draft with its version manifest "
+        "and records actor-attributed audit_log rows only without modifying canonical files."
+    ),
+    "resumePasuProjectDraft": (
+        "Resuming a project draft appends a new immutable draft version and records actor-attributed audit_log rows only."
+    ),
+    "promotePasuProjectDraft": (
+        "Human promotion of a draft creates or versions an immutable native file (which emits its own native file "
+        "events) and records the project promotion link in audit_log only."
+    ),
 }
 
 TRUSTED_KEY_DESCRIPTION = (
