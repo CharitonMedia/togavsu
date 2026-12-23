@@ -1,21 +1,15 @@
 {
   "max_implementation_agents": 4,
-  "worker_backend": "cursor-tag",
+  "worker_backend": "free-first",
   "worker_shares": {
-    "cursor-tag": 3,
-    "claude": 1
+    "local": 4
   },
-  "codex_model": "gpt-6.2-sol",
-  "cursor_model": "auto",
   "worker_rollover": [
-    "cursor-tag",
-    "go",
+    "local",
     "zen",
     "openrouter",
-    "claude"
-  ],
-  "go_models": [
-    "glm-5.4"
+    "cheaper-free",
+    "cheaper-paid"
   ],
   "zen_models": [
     "deepseek-v4.1-flash-free"
@@ -408,5 +402,18 @@
         "6"
       ]
     }
+  ],
+  "local_models": [
+    "qwen4-xenithium-b70-1",
+    "qwen4-xenithium-b70-2"
+  ],
+  "cheaper_free_models": [
+    "beam-contributor",
+    "nemotron-3.5-lightning-free",
+    "glyph-cluster",
+    "flint-v1.1"
+  ],
+  "cheaper_paid_models": [
+    "deepseek-v4.1-flash-1214"
   ]
 }

@@ -71,11 +71,11 @@ def validate_evidence(evidence, current):
     if json.loads(context.read_text(encoding="utf-8")) != current:
         raise SystemExit("The pull request changed after the review started")
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-    from check_review import validate
+    from check_review import locked_contract, validate
 
     try:
         report = json.loads((evidence / "review-result.json").read_text(encoding="utf-8"))
-        verdict = validate(report, current["base"], current["head"], current["task_id"])
+        verdict = validate(report, current["base"], current["head"], current["task_id"], locked_contract(current))
     except (OSError, ValueError) as error:
         raise SystemExit(f"Review evidence rejected: {error}") from error
     return 0 if verdict == "pass" else 1

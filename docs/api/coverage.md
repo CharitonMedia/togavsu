@@ -314,6 +314,30 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | ical | `GET` | `/api/v1/ical-feeds/{feed_id}` | `getIcalFeed` | required:getIcalFeed | admin, attorney, staff | calendar:read |
 | ical | `POST` | `/api/v1/ical-feeds/{feed_id}/revoke` | `revokeIcalFeed` | required:revokeIcalFeed | admin, attorney, staff | calendar:write |
 | ical | `GET` | `/ical/{secret}.ics` | `downloadIcal` | required:downloadIcal | public | none |
+| pasu-tasks | `GET` | `/api/v1/pasu/notices` | `listPasuNoticeHistory` | required:listPasuNoticeHistory | admin, attorney, staff, accountant | notifications:read |
+| pasu-tasks | `GET` | `/api/v1/pasu/notices/{notification_id}` | `getPasuNoticeHistory` | required:getPasuNoticeHistory | admin, attorney, staff, accountant | notifications:read |
+| pasu-tasks | `GET` | `/api/v1/pasu/tasks` | `listPasuTasks` | required:listPasuTasks | admin, attorney, staff | pasu_tasks:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/tasks` | `createPasuTask` | required:createPasuTask | admin, attorney, staff | pasu_tasks:write |
+| pasu-tasks | `GET` | `/api/v1/pasu/tasks/{task_id}` | `getPasuTask` | required:getPasuTask | admin, attorney, staff | pasu_tasks:read |
+| pasu-tasks | `PATCH` | `/api/v1/pasu/tasks/{task_id}` | `updatePasuTask` | required:updatePasuTask | admin, attorney, staff | pasu_tasks:write, pasu_tasks:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/tasks/{task_id}/assignment` | `assignPasuTask` | required:assignPasuTask | admin, attorney, staff | pasu_tasks:write, pasu_tasks:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/tasks/{task_id}/artifact` | `linkPasuTaskArtifact` | required:linkPasuTaskArtifact | admin, attorney, staff | pasu_tasks:write, pasu_tasks:read, files:read |
+| pasu-tasks | `GET` | `/api/v1/pasu/tasks/{task_id}/comments` | `listPasuTaskComments` | required:listPasuTaskComments | admin, attorney, staff | pasu_tasks:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/tasks/{task_id}/comments` | `commentOnPasuTask` | required:commentOnPasuTask | admin, attorney, staff | pasu_tasks:write |
+| pasu-tasks | `GET` | `/api/v1/pasu/inbox` | `listPasuInbox` | required:listPasuInbox | admin, attorney, staff | pasu_inbox:read |
+| pasu-tasks | `POST` | `/api/v1/pasu/inbox` | `sendPasuInboxHandoff` | required:sendPasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
+| pasu-tasks | `POST` | `/api/v1/pasu/inbox/{inbox_id}/delegate` | `delegatePasuInboxHandoff` | required:delegatePasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
+| pasu-tasks | `POST` | `/api/v1/pasu/inbox/{inbox_id}/accept` | `acceptPasuInboxHandoff` | required:acceptPasuInboxHandoff | admin, attorney, staff | pasu_inbox:write |
+| pasu-assistant | `GET` | `/api/v1/pasu/assistant/plans` | `listPasuAssistantPlans` | required:listPasuAssistantPlans | admin, attorney, staff | pasu_assistant:read |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/plans` | `proposePasuAssistantPlan` | required:proposePasuAssistantPlan | admin, attorney, staff | pasu_assistant:write, files:read |
+| pasu-assistant | `GET` | `/api/v1/pasu/assistant/plans/{plan_id}` | `getPasuAssistantPlan` | required:getPasuAssistantPlan | admin, attorney, staff | pasu_assistant:read |
+| pasu-assistant | `PATCH` | `/api/v1/pasu/assistant/plans/{plan_id}` | `editPasuAssistantPlan` | required:editPasuAssistantPlan | admin, attorney, staff | pasu_assistant:write, files:read |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/plans/{plan_id}/decision` | `decidePasuAssistantPlan` | required:decidePasuAssistantPlan | admin, attorney, staff | pasu_assistant:write, pasu_tasks:write |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/plans/{plan_id}/runs` | `startPasuAssistantRun` | required:startPasuAssistantRun | admin, attorney, staff | pasu_assistant:write |
+| pasu-assistant | `GET` | `/api/v1/pasu/assistant/runs/{run_id}` | `getPasuAssistantRun` | required:getPasuAssistantRun | admin, attorney, staff | pasu_assistant:read |
+| pasu-assistant | `GET` | `/api/v1/pasu/assistant/runs/{run_id}/stages/{stage_id}/orientation` | `getPasuAssistantOrientation` | required:getPasuAssistantOrientation | admin, attorney, staff | pasu_assistant:read |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/execute` | `executePasuAssistantStage` | required:executePasuAssistantStage | admin, attorney, staff | pasu_assistant:write, pasu_assistant:read, pasu_tasks:read, pasu_tasks:write, files:read, files:write |
+| pasu-assistant | `POST` | `/api/v1/pasu/assistant/stages/{stage_id}/review` | `reviewPasuAssistantStage` | required:reviewPasuAssistantStage | admin, attorney | pasu_assistant:write, pasu_tasks:read, pasu_tasks:write |
 | files | `GET` | `/api/v1/files` | `listFile` | required:listFile | admin, attorney, staff, accountant, client | files:read |
 | files, file-uploads | `POST` | `/api/v1/files` | `publishFile` | required:publishFile | admin, attorney, staff, client | files:write |
 | files | `GET` | `/api/v1/files/{file_id}` | `getFile` | required:getFile | admin, attorney, staff, accountant, client | files:read |
@@ -566,5 +590,37 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/method` | `updatePaymentPlanMethod` | required:updatePaymentPlanMethod | client | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/take-installment` | `takePaymentPlanInstallment` | required:takePaymentPlanInstallment | admin, attorney, staff | payments:write |
 | payment-plans | `POST` | `/api/v1/payment-plans/{plan_id}/checked` | `markPaymentPlanChecked` | required:markPaymentPlanChecked | admin, attorney, staff | payments:write |
+| ai | `GET` | `/api/v1/ai/connections` | `getPasuAiRegistry` | required:getPasuAiRegistry | admin | ai:admin |
+| ai | `PUT` | `/api/v1/ai/connections` | `putPasuAiConnections` | required:putPasuAiConnections | admin | ai:admin |
+| ai | `POST` | `/api/v1/ai/connections/check` | `checkPasuAiConnection` | required:checkPasuAiConnection | admin | ai:admin |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/conversations` | `listPasuChatConversations` | required:listPasuChatConversations | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations` | `createPasuChatConversation` | required:createPasuChatConversation | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/conversations/{conversation_id}` | `getPasuChatConversation` | required:getPasuChatConversation | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `PATCH` | `/api/v1/pasu/chat/conversations/{conversation_id}` | `editPasuChatConversation` | required:editPasuChatConversation | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/messages` | `sendPasuChatMessage` | required:sendPasuChatMessage | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/models` | `listPasuChatModels` | required:listPasuChatModels | admin, attorney, staff | pasu_chat:read |
+| pasu-chat | `GET` | `/api/v1/pasu/chat/oversight` | `listPasuChatOversight` | required:listPasuChatOversight | admin | pasu_chat:read |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/shares` | `sharePasuChatConversation` | required:sharePasuChatConversation | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `DELETE` | `/api/v1/pasu/chat/shares/{share_id}` | `revokePasuChatShare` | required:revokePasuChatShare | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/filing` | `filePasuChatTranscript` | required:filePasuChatTranscript | admin, attorney, staff | pasu_chat:write, pasu_chat:read, files:write |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/conversations/{conversation_id}/task-links` | `linkPasuChatTask` | required:linkPasuChatTask | admin, attorney, staff | pasu_chat:write, pasu_tasks:read |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/cancel` | `cancelPasuChatMessage` | required:cancelPasuChatMessage | admin, attorney, staff | pasu_chat:write |
+| pasu-chat | `POST` | `/api/v1/pasu/chat/messages/{message_id}/retry` | `retryPasuChatMessage` | required:retryPasuChatMessage | admin, attorney, staff | pasu_chat:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots` | `listPasuBots` | required:listPasuBots | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `POST` | `/api/v1/pasu/bots` | `createPasuBot` | required:createPasuBot | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/{bot_id}` | `getPasuBot` | required:getPasuBot | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `PATCH` | `/api/v1/pasu/bots/{bot_id}` | `updatePasuBot` | required:updatePasuBot | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `PUT` | `/api/v1/pasu/bots/{bot_id}/selection` | `setPasuBotSelection` | required:setPasuBotSelection | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/models` | `listPasuBotModels` | required:listPasuBotModels | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/runtime` | `getPasuBotRuntime` | required:getPasuBotRuntime | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `PUT` | `/api/v1/pasu/bots/policy` | `updatePasuBotPolicy` | required:updatePasuBotPolicy | admin | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/runs` | `listPasuBotRuns` | required:listPasuBotRuns | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `POST` | `/api/v1/pasu/bots/{bot_id}/runs` | `startPasuBotRun` | required:startPasuBotRun | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/runs/{run_id}` | `getPasuBotRun` | required:getPasuBotRun | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/cancel` | `cancelPasuBotRun` | required:cancelPasuBotRun | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/approve` | `decidePasuBotApproval` | required:decidePasuBotApproval | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `POST` | `/api/v1/pasu/bots/runs/{run_id}/resume` | `resumePasuBotRun` | required:resumePasuBotRun | admin, attorney, staff | pasu_bots:write |
+| pasu-bots | `GET` | `/api/v1/pasu/bots/icm` | `listPasuBotICM` | required:listPasuBotICM | admin, attorney, staff | pasu_bots:read |
+| pasu-bots | `PUT` | `/api/v1/pasu/bots/icm` | `putPasuBotICM` | required:putPasuBotICM | admin, attorney, staff | pasu_bots:write |
 
-Operations: 561.
+Operations: 617.

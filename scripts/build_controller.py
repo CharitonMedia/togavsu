@@ -28,7 +28,7 @@ import zlib
 REPO = "CharitonMedia/togavsu"
 # A plan may name another base_branch, such as an integration branch built beside main. Lane workflows are
 # always dispatched from main, where the protected Lane agent workflow lives.
-BASE_BRANCH_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]{0,40}"
+BASE_BRANCH_PATTERN = r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,40}|build/pasu)"
 
 
 def base_branch(plan):
@@ -60,12 +60,50 @@ CHECK_WORKFLOWS = {"Codex checkpoint": ".github/workflows/codex-checkpoint.yml",
                    "release-checks": ".github/workflows/release-checks.yml"}
 for _name in ("Core tests", "API contract tests", "QA harness tests", "Supervisor tests", "Backup integration", "Supervisor image", "Full acceptance"):
     CHECK_WORKFLOWS[_name] = ".github/workflows/product-ci.yml"
+# Only these exact jobs may be omitted by a verified routing decision.
+FOCUSED_OMISSIONS = {
+    "Supervisor tests", "QA harness tests", "Supervisor image", "Supervisor suite",
+    "Supervisor checks and UI QC", "Supervisor update under load",
+    "Core strict database run", "Core image cases", "Core first run and demo build",
+}
+RACE_JOB = "Core race tests ${{ matrix.shard }}/${{ matrix.total }}"
+PRODUCT_ROUTED_JOBS = FOCUSED_OMISSIONS | {
+    "Core tests", "API contract tests", "Backup integration", "Core image build",
+    "Core format and vet", "Core go tests ${{ matrix.shard }}/${{ matrix.total }}", RACE_JOB,
+}
+
+
+def routed_omissions(plan):
+    flags = ("review_only", "focused", "api", "backup", "certify")
+    if any(type(plan.get(key)) is not bool for key in flags):
+        return set()
+    if plan["certify"]:
+        return set()
+    if plan["review_only"]:
+        return PRODUCT_ROUTED_JOBS if not plan["focused"] else set()
+    omitted = {RACE_JOB}
+    if plan["focused"]:
+        omitted |= FOCUSED_OMISSIONS
+        if not plan["api"]:
+            omitted.add("API contract tests")
+        if not plan["backup"]:
+            omitted.add("Backup integration")
+    return omitted
+
+
+def check_satisfied(check):
+    return (check.get("status") == "completed"
+            and (check.get("conclusion") == "success"
+                 or (check.get("conclusion") == "skipped" and check.get("not_selected") is True)))
+
+
 PROTECTED = {
     "AGENTS.md", "docs/build/AGENTS.md", "togavsu-core-prd.md",
     ".github/workflows/codex-checkpoint.yml", ".github/workflows/setup-checks.yml", ".github/workflows/lane-agent.yml",
-    "scripts/build_controller.py", "scripts/test_build_controller.py", "scripts/cursor_agents.py",
+    "scripts/build_controller.py", "scripts/scoped_pr_intake.py", "scripts/test_scoped_pr_intake.py", "scripts/test_build_controller.py", "scripts/test_build_inference.py", "scripts/cursor_agents.py",
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
     "docs/build/controller-plan.json", "docs/build/tasks.json", "docs/build/review.schema.json",
+    "docs/build/acceptance-locks.json", "scripts/ci/review-pr-scope.py", "scripts/test_review_pr_scope.py",
     "docs/build/batch2-plan.json", "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/decisions/2026-12-03-lawpay-in-core.md",
     "docs/build/acceptance-release.json", "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/decisions/2026-12-08-doc-tender-rebuild.md",
     "docs/build/prompts/codex-review.md", "togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
@@ -330,7 +368,7 @@ def validate_review(report, context, pr, main, expected_task=None):
     if context.get("body") != pr.get("body") or (context.get("title") or "") != (pr.get("title") or ""):
         raise ReviewSuperseded("PR evidence changed after the reviewed event")
     if expected_task is not None and [label["name"] for label in pr.get("labels", [])
-            if label["name"].startswith("togavsu-task:")] != ["togavsu-task:" + expected_task]:
+            if label["name"].startswith("togavsu-task:")] != ([] if expected_task == "unassigned" else ["togavsu-task:" + expected_task]):
         raise ReviewSuperseded("PR task identity changed after review")
     if context.get("head") != pr["head"]["sha"] or context.get("base") != main:
         raise ValueError("Stale review context")
@@ -495,6 +533,7 @@ class Remote:
             raise
 
     def checks(self, head):
+        self._product_routes = {}  # Revalidate the route on each fresh check inventory.
         checks = list(github_rows(lambda page: self.gh(
             f"commits/{head}/check-runs?per_page=100&page={page}")["check_runs"]))
         native = [self.native_check(c) for c in checks]
@@ -502,6 +541,58 @@ class Remote:
 
     def authentic_checkpoint(self, check):
         return check.get("name") == "Codex checkpoint" and self.native_check(check) is not None
+
+    def product_omissions(self, run, run_id):
+        """Read the exact receipt from the genuine routing job, never candidate prose."""
+        cache = getattr(self, "_product_routes", None)
+        if cache is None:
+            cache = self._product_routes = {}
+        key = (run_id, run.get("run_attempt"), run.get("head_sha"))
+        if key in cache:
+            return cache[key]
+        cache[key] = set()  # Any unverifiable evidence is a hold, not a pass.
+        try:
+            attempt = run["run_attempt"]
+            if type(attempt) is not int or attempt < 1:
+                return set()
+            jobs = self.gh(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+            if jobs["total_count"] != len(jobs["jobs"]):
+                return set()
+            scope = [j for j in jobs["jobs"] if j["name"] == "Product test routing"]
+            if len(scope) != 1:
+                return set()
+            source = scope[0]
+            if (source["run_id"] != run_id or source["run_attempt"] != attempt
+                    or source["head_sha"] != run["head_sha"] or source["conclusion"] != "success"
+                    or source["status"] != "completed"):
+                return set()
+            raw = self.gh(f"actions/jobs/{source['id']}/logs", binary=True).decode("utf-8")
+            receipts = re.findall(r"(?m)^\S+Z TOGAVSU_PRODUCT_PLAN=(\{[^\r\n]+\})\r?$", raw)
+            if len(receipts) != 1:
+                return set()
+            plan = json.loads(receipts[0])
+            base, head, number = plan["base"], plan["head"], plan["pr"]
+            if (type(number) is not int or number <= 0 or head != run["head_sha"]
+                    or not all(re.fullmatch(r"[0-9a-f]{40}", rev) for rev in (base, head))):
+                return set()
+            pr = self.gh(f"pulls/{number}")
+            if (pr["state"] != "open" or pr["base"]["sha"] != base or pr["head"]["sha"] != head
+                    or pr["head"]["ref"] != run["head_branch"]
+                    or any(pr[side]["repo"]["full_name"] != REPO for side in ("base", "head"))):
+                return set()
+            # A candidate workflow can invent a receipt; only unchanged trusted base
+            # workflow code can certify omissions. Its classifiers run at the base SHA.
+            path = "contents/.github/workflows/product-ci.yml?ref="
+            trusted = self.gh(path + base)
+            candidate = self.gh(path + head)
+            if (trusted.get("type") != "file" or candidate.get("type") != "file"
+                    or not re.fullmatch(r"[0-9a-f]{40}", trusted.get("sha", ""))
+                    or trusted["sha"] != candidate.get("sha")):
+                return set()
+            cache[key] = routed_omissions(plan)
+        except (RuntimeError, KeyError, TypeError, ValueError, OSError, subprocess.TimeoutExpired):
+            return set()
+        return cache[key]
 
     def native_check(self, check):
         if check.get("app", {}).get("id") != APP_ID:
@@ -528,6 +619,13 @@ class Remote:
         if job.get("status") not in {"queued", "in_progress", "completed", "waiting", "pending", "requested"}:
             return None
         native = dict(check, status=job["status"], conclusion=job.get("conclusion"))
+        native.pop("not_selected", None)
+        if (native["conclusion"] == "skipped" and run.get("path") == ".github/workflows/product-ci.yml"
+                and run.get("event") == "pull_request" and run.get("status") == "completed"
+                and run.get("conclusion") == "success" and check["name"] in PRODUCT_ROUTED_JOBS
+                and job.get("run_attempt") == run.get("run_attempt")
+                and check["name"] in self.product_omissions(run, run_id)):
+            native["not_selected"] = True
         if run.get("status") and run["status"] != "completed" and native["status"] == "completed":
             native.update(status="in_progress", conclusion=None)
         if run.get("status") == "completed" and run.get("conclusion") != "success" and native["conclusion"] == "success":
@@ -548,7 +646,7 @@ class Remote:
 
     def test_failures(self, checks):
         return [{"name": c["name"], "conclusion": c.get("conclusion"), "url": c.get("details_url")}
-                for c in checks.values() if c["status"] == "completed" and c.get("conclusion") != "success"]
+                for c in checks.values() if c["status"] == "completed" and not check_satisfied(c)]
 
     def infrastructure_failures(self, failures):
         # {check name: (run id, first matching log line)} for failures whose job log shows CI could not
@@ -577,8 +675,10 @@ LANE_WORKFLOW = ".github/workflows/lane-agent.yml"
 # NVIDIA_API_KEY. Each takes an ordered model list from the plan (zen_models, nvidia_models) and uses the first
 # model that answers.
 # go runs OpenCode Go on Patrick's Go plan with OPENCODE_API_KEY, openrouter runs OpenRouter with OPENROUTER_API_KEY.
-LANE_WORKERS = ("claude", "cursor", "codex", "zen", "go", "openrouter", "nvidia")
-OPENCODE_WORKERS = {"zen": "zen_models", "go": "go_models", "openrouter": "openrouter_models", "nvidia": "nvidia_models"}
+LANE_WORKERS = ("claude", "cursor", "codex", "zen", "go", "openrouter", "nvidia", "local", "cheaper-free", "cheaper-paid")
+FREE_FIRST_WORKERS = {"local", "zen", "openrouter", "cheaper-free", "cheaper-paid"}
+OPENCODE_WORKERS = {"zen": "zen_models", "go": "go_models", "openrouter": "openrouter_models", "nvidia": "nvidia_models", "local": "local_models",
+                    "cheaper-free": "cheaper_free_models", "cheaper-paid": "cheaper_paid_models"}
 OPENCODE_MODEL_LIMIT = 8  # Models one OpenCode lane may try, in order.
 LANE_MODEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,80}"  # Mirrors the Lane agent workflow's dispatch check.
 LANE_MODELS_PATTERN = LANE_MODEL_PATTERN + "(?:," + LANE_MODEL_PATTERN + "){0,%d}" % (OPENCODE_MODEL_LIMIT - 1)
@@ -700,7 +800,7 @@ class ActionsRemote(Remote):
 
     def __init__(self, state_dir, repo_dir, dry=False, new_on_cursor=False, worker="claude", model=None, base="main",
                  shares=None, codex_model=None, models=None, rollover=None, limit_retry=None, worker_retry=None,
-                 lane_limits=None, shared_dir=None):
+                 lane_limits=None, shared_dir=None, free_first=False):
         shares = dict(shares or {worker: 1})
         for name, weight in shares.items():
             if name not in WORKERS:
@@ -715,6 +815,9 @@ class ActionsRemote(Remote):
         if len(set(rollover)) != len(rollover) or any(name not in WORKERS for name in rollover):
             raise ValueError("worker_rollover must list known lane workers once each: " + str(rollover))
         used = set(shares) | set(rollover)
+        self.free_first = free_first
+        if free_first and (not used <= FREE_FIRST_WORKERS or "cheaper-paid" in shares):
+            raise ValueError("Free-first plans allow paid DeepSeek only as rollover, never as a share")
         if "cursor" in used and not re.fullmatch(LANE_MODEL_PATTERN, model or ""):
             raise ValueError("Cursor lanes need a valid cursor_model")
         if "codex" in used and not re.fullmatch(LANE_MODEL_PATTERN, codex_model or ""):
@@ -834,6 +937,8 @@ class ActionsRemote(Remote):
             return None
         start = self.rollover.index(current) + 1 if current in self.rollover else 0
         ranked = [w for w in self.rollover[start:] + self.rollover[:start] if w in order and w != current]
+        if self.free_first:
+            ranked.sort(key=lambda w: w == "cheaper-paid")
         return next((w for w in ranked if not self.limited(w, clock) and not self.full(w, registry)), None)
 
     def load(self):
@@ -899,6 +1004,8 @@ class ActionsRemote(Remote):
             if self.limited(name, clock) or self.full(name, registry):
                 at = self.rollover.index(name) + 1 if name in self.rollover else 0
                 order = self.rollover[at:] + self.rollover[:at]  # Wraps, as next_worker does.
+                if self.free_first:
+                    order = sorted(order, key=lambda w: w == "cheaper-paid")
                 name = next((w for w in order if w != name and not self.limited(w, clock)
                              and not self.full(w, registry)), None)
                 if name is None:
@@ -990,6 +1097,8 @@ class ActionsRemote(Remote):
         # sent, when no worker it could move to is free.
         agent = registry[agent_id]
         current = agent.get("worker", "claude")  # Lanes from before the field ran Claude.
+        if self.free_first and current not in FREE_FIRST_WORKERS:
+            raise DispatchRefused("Legacy worker remains held; owner disposition required", halt=True)
         if not self.limited(current):
             if self.full(current, {k: v for k, v in registry.items() if k != agent_id}):
                 # Another lane holds the worker's only slot (OpenRouter's one lane, say): wait a minute for it.
@@ -1055,6 +1164,8 @@ class ActionsRemote(Remote):
 
     def dispatch_on(self, registry, agent_id, prompt, checked_head=None):
         agent = registry[agent_id]
+        if self.free_first and agent.get("worker") not in FREE_FIRST_WORKERS:
+            raise DispatchRefused("Legacy worker remains held; owner disposition required", halt=True)
         if agent.get("worker") == TAG_WORKER:
             return self.tag_dispatch(registry, agent_id, prompt)
         packed = base64.b64encode(zlib.compress(prompt.encode(), 9)).decode()
@@ -2070,6 +2181,11 @@ class Controller:
             self.save()
 
     def followup(self, task, record, snapshot, key, prompt, repair=True, problem=None):
+        spec = next(spec for spec in self.plan["tasks"] if spec["id"] == task)
+        if not self.approved_assignment(spec, record):
+            record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+            self.save()
+            return
         # Persist intent BEFORE non-idempotent POST; ambiguous replies never cause a replay.
         if record.get("intent"):
             self.halt(task, record, "Unreconciled delivery intent; refusing duplicate agent prompt")
@@ -2140,7 +2256,7 @@ class Controller:
             + "Use synthetic data in the isolated lane. Do not merge, push " + self.base
             + ", force-push or change the controller, gates or acceptance criteria. "
             "Keep the original PR body current with actual tests and revisions.\n\n## Current assignment\n\n"
-            + json.dumps(spec) + "\n\n## Correction\n\n" + prompt
+            + json.dumps(spec) + ("\n\nPreserve the exact PR, locked criterion IDs and actual tested SHA." if spec.get("existing_pr") else "") + "\n\n## Correction\n\n" + prompt
         )
         prompt = with_operator_notes(record, prompt, public_only=self.tag_lane(record))
         if self.dry:
@@ -2437,6 +2553,10 @@ class Controller:
         validate_snapshot(snapshot)  # Direct callers cannot bypass the observation boundary.
         observe_dispatch(record, snapshot)
         task = spec["id"]
+        if not self.approved_assignment(spec, record):
+            record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+            self.save()
+            return False
         if record.get("halted") == LEGACY_REPAIR_HALT:
             record.setdefault("recovered_halts", []).append({"reason": record.pop("halted"), "time": now()})
             self.event(task, "Recovered obsolete lifetime correction cap; history retained, bounded recovery policy applies")
@@ -2552,10 +2672,11 @@ class Controller:
             return False
         expected_label = "togavsu-task:" + task
         task_labels = [label["name"] for label in pr.get("labels", []) if label["name"].startswith("togavsu-task:")]
-        if task_labels and task_labels != [expected_label]:
+        review_task = "unassigned" if spec.get("existing_pr") else task
+        if task_labels and (review_task == "unassigned" or task_labels != [expected_label]):
             self.halt(task, record, "PR assignment label contradicts pinned task identity")
             return False
-        if not task_labels:
+        if not task_labels and review_task != "unassigned":
             def bind_label():
                 try:
                     self.remote.gh("labels/" + urllib.parse.quote(expected_label, safe=""))
@@ -2631,6 +2752,9 @@ class Controller:
             elapsed = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(record["check_wait"]["since"])).total_seconds()
             missing = sorted(required - checks.keys())
             if missing and elapsed > 900 and checks and all(c["status"] == "completed" for c in checks.values()):
+                if getattr(self, "enforce_acceptance_locks", False):
+                    self.hold_review(record, head, "Missing CI contexts require integration-lead attribution; no automatic correction")
+                    return False
                 self.followup(task, record, snapshot, "missing-checks:" + head,
                     "Your PR is missing required executable CI jobs: " + ", ".join(missing) + ". Wire the actual tests into CI, "
                     "run them and push on the same branch. Do not add placeholder success jobs or weaken required checks.",
@@ -2645,7 +2769,7 @@ class Controller:
         codex = checks["Codex checkpoint"]
         try:
             report, context = self.remote.review(codex)
-            validate_review(report, context, pr, main, task)
+            validate_review(report, context, pr, main, review_task)
         except ReviewPending:
             record["waiting"] = "Codex workflow attempt queued or running"
             return False
@@ -2657,7 +2781,26 @@ class Controller:
             return False
         record.pop("review_hold", None)
         record.pop("evidence_wait", None)
+        locked = getattr(self, "enforce_acceptance_locks", False)
+        if locked and (not re.fullmatch(r"[0-9a-f]{64}", report.get("contract_digest", ""))
+                       or report["contract_digest"] != context.get("contract_digest")
+                       or (spec.get("existing_pr") and report["contract_digest"] != spec.get("contract_digest"))):
+            self.hold_review(record, head, "HOLD: review does not attest to an approved acceptance lock")
+            return False
         if report["verdict"] == "fail":
+            if locked and any(f.get("kind") == "regression" for f in report["findings"]):
+                self.hold_review(record, head, "New regression evidence requires owner disposition; no automatic correction")
+                return False
+            if locked:
+                if any(f.get("kind") == "scope" for f in report["findings"]):
+                    instruction = "Remove or split only the unauthorized scope identified below. Do not repair or add tests for removed features."
+                else:
+                    instruction = "Resolve only the failed locked acceptance criteria below. Do not add requirements, tests outside the approved contract, or unrelated fixes."
+                self.followup(task, record, snapshot, "review:" + head,
+                    "Independent checkpoint returned your existing PR #" + str(number) + ". " + instruction +
+                    " Keep the assignment and approved tests fixed, report actual results, and do not merge.\n\n" + json.dumps(report),
+                    problem=review_problem(report["findings"]))
+                return False
             self.followup(task, record, snapshot, "review:" + head,
                 "Independent Codex checkpoint failed for your existing PR #" + str(number) + ". Resolve ALL findings below "
                 "with regression tests on the SAME branch. Preserve PRD scope. Do not merge or weaken gates. "
@@ -2675,6 +2818,9 @@ class Controller:
             record.pop("stalled")
             self.event(task, "Infrastructure hold cleared on " + head)
         if failures:
+            if locked:
+                self.hold_review(record, head, "CI failed: integration lead must attribute failure to a locked criterion or concrete regression; no automatic correction")
+                return False
             code = [f for f in failures if f["name"] not in infra]
             aside = ("" if not infra else " These checks also failed because CI could not reach a server; they are not "
                      "yours to fix and will rerun: " + ", ".join(sorted(infra)) + ".")
@@ -2724,7 +2870,7 @@ class Controller:
                     self.halt(task, record, "GitHub did not enforce task-required product checks")
                     return False
         current_checks = self.remote.checks(head)
-        if (not required <= current_checks.keys() or any(c["status"] != "completed" or c.get("conclusion") != "success"
+        if (not required <= current_checks.keys() or any(not check_satisfied(c)
                 for c in current_checks.values()) or current_checks["Codex checkpoint"]["id"] != codex["id"]):
             record["waiting"] = "Checks changed during final refresh; await current results"
             return False
@@ -2738,7 +2884,7 @@ class Controller:
         if fresh["head"]["sha"] != head or current_main != main:
             return False
         try:
-            validate_review(report, context, fresh, main, task)
+            validate_review(report, context, fresh, main, review_task)
         except ReviewSuperseded as error:
             self.wait_for_review(record, fresh, str(error))
             return False
@@ -2909,12 +3055,46 @@ class Controller:
                     or (f.get("previous_filename") and not f["previous_filename"].startswith("docs/build/reports/")) for f in files)):
                 raise ValueError("Tested revision is stale: code changed after the tests")
 
+    def approved_assignment(self, spec, record):
+        if not getattr(self, "enforce_acceptance_locks", False):
+            return True
+        try:
+            data = self.remote.gh("contents/docs/build/acceptance-locks.json?ref=main")
+            registry = json.loads(base64.b64decode(data["content"]))
+            task = spec["id"]
+            number = record.get("pr")
+            held_prs = {223, 269, 313, 318, 362, 363, 364, 365, 366}
+            entry = registry["contracts"].get("pr:" + str(number))
+            if number in held_prs and not entry:
+                return False
+            if record.get("submitted") and not number and not record.get("acceptance_authorized"):
+                return False
+            entry = entry or registry["contracts"].get("task:" + task, {})
+            actual = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":"),
+                                               ensure_ascii=False).encode()).hexdigest()
+            expected = entry.get("assignment_digest") if entry else registry["task_digests"].get(task)
+            if registry["version"] != 1 or expected != actual:
+                return False
+            if entry:
+                return (entry.get("repo") == REPO and entry.get("approved_by") == "Patrick Nolan"
+                        and bool(entry.get("approval_ref")) and bool(entry.get("criteria")))
+            return bool(registry.get("task_contracts", {}).get(task, {}).get("criteria"))
+        except (ValueError, KeyError, RuntimeError, TypeError, subprocess.TimeoutExpired):
+            return False
+
     def launch(self, spec, main):
         task = spec["id"]
         if self.occupied >= self.plan["max_implementation_agents"]:
             return
-        self.occupied += 1
         record = self.tasks.setdefault(task, {"agent_id": "bc-" + str(uuid.uuid4()), "starting_sha": main, "repair_count": 0})
+        if not self.approved_assignment(spec, record):
+            record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+            record["launch_unsent"] = True
+            self.save()
+            return
+        if getattr(self, "enforce_acceptance_locks", False):
+            record["acceptance_authorized"] = True
+        self.occupied += 1
         # This attempt may reach a worker even if its answer is lost, so it is no longer known unsent.
         record.pop("launch_unsent", None)
         self.save()
@@ -2927,6 +3107,15 @@ class Controller:
             "Commit/push explicit paths and open a ready PR when your bounded assignment is complete. "
             "Keep original PR body current with tested code revision and results.\n\n" + json.dumps(spec)
             + "\n\n" + CI_OWNERSHIP)
+        if spec.get("existing_pr"):
+            prompt = ("Existing approved Togavsu PR #" + str(spec["existing_pr"]) + " only. Read the trusted build rules "
+                      "and apply the exact frozen numbered contract below. Evaluate the existing implementation first; "
+                      "reuse exact-revision evidence and run only the smallest relevant tests. No new requirements, "
+                      "private source, real client data, deployment, publication, direct push, new PR or control-file changes. "
+                      "Report each locked ID, actual test commands/results and exact final commit SHA in the existing PR body. "
+                      "Add READY FOR INDEPENDENT REVIEW only if all locked criteria are satisfied; otherwise report the blocker. "
+                      "Commit bounded changes on local lane; the controller handles GitHub. Synthetic data only.\n\n"
+                      + json.dumps(spec) + "\n\n" + CI_OWNERSHIP)
         try:
             result = self.effect("launch " + task, lambda: self.remote.cursor("POST", "/agents", {
                 "agentId": record["agent_id"], "name": "Togavsu " + task, "prompt": {"text": prompt},
@@ -3017,6 +3206,10 @@ class Controller:
                 continue
             if record.get("launch_unsent") and not record.get("submitted"):
                 continue  # Its launch found every worker limited and sent nothing; the launch step retries it.
+            if not self.approved_assignment(specs[task], record):
+                record["waiting"] = "HOLD: missing or changed approved acceptance contract"
+                self.occupied += 1  # Do not assume an unapproved prior worker is idle.
+                continue
             try:
                 snapshot = self.remote.agent(record)
                 validate_snapshot(snapshot)
@@ -3549,7 +3742,8 @@ def select_remote(plan, state, dry=False):
     # new lanes by weight across "cursor-tag", "cursor", "claude" and "codex"; the backend's own worker must have a
     # share. Codex lanes run on the LawLab Codex runner on Patrick's ChatGPT sign-in, with the plan's codex_model.
     backend = plan.get("worker_backend", "cursor")
-    lane = {"cursor": "cursor", "claude-actions": "claude", TAG_WORKER: TAG_WORKER}.get(backend)
+    lane = {"cursor": "cursor", "claude-actions": "claude", TAG_WORKER: TAG_WORKER,
+            "free-first": "local"}.get(backend)
     if lane:
         retry = plan.get("worker_limit_retry_minutes", 60)
         if isinstance(retry, bool) or not isinstance(retry, int) or retry < 1:
@@ -3559,7 +3753,7 @@ def select_remote(plan, state, dry=False):
                              models={name: plan.get(setting) for name, setting in OPENCODE_WORKERS.items()},
                              rollover=plan.get("worker_rollover"), limit_retry=dt.timedelta(minutes=retry),
                              worker_retry=plan.get("worker_limit_retry"), lane_limits=plan.get("worker_lane_limits"),
-                             shared_dir=state.resolve().parent)
+                             shared_dir=state.resolve().parent, free_first=backend == "free-first")
     if plan.get("worker_shares") or plan.get("worker_rollover"):
         raise ValueError("worker_shares and worker_rollover need a lane worker_backend (cursor-tag, cursor or claude-actions)")
     if backend != "cursor-cloud":
@@ -3619,6 +3813,7 @@ def main():
             fcntl.flock(shared, fcntl.LOCK_EX)
         remote = select_remote(plan, state, args.dry_run)
         controller = Controller(remote, plan, state, args.dry_run, Mailer())
+        controller.enforce_acceptance_locks = True
         if args.test_alert:
             if args.dry_run:
                 print("WOULD email a test alert to " + to, flush=True)

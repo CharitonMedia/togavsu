@@ -1,8 +1,11 @@
 package domain
 
 import (
-	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
+	"encoding/json"
+	"slices"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
 )
 
 // Named product defaults. Settings and seed read these so the literal lives in one place.
@@ -49,6 +52,9 @@ const (
 	ActivityPageSize            = 100
 	NotesPageSize               = 25
 	APIMaxPageSize              = 200
+	APIPageSizeDefault          = 50
+	APIPageSizeMin              = 1
+	APIPageSizeCeiling          = 10000
 )
 
 // Matter page panels: how many rows each area panel shows, and the calendar window it
@@ -94,6 +100,76 @@ const (
 const (
 	IdempotencyKeyMaxChars = 200
 	KeyHintMinChars        = 8
+)
+
+// Pasu task and handoff wire bounds, not firm settings.
+const (
+	PasuTaskInitialVersion = 1
+	PasuTaskTitleMaxChars  = 250
+	PasuTaskTextMaxChars   = 16000
+	PasuTaskLaneMaxChars   = 80
+	PasuInboxKeyMaxChars   = 100
+	PasuTaskFirstDateYear  = 1
+)
+
+// Pasu assistant plan and stage-run bounds (PASU-08), not firm settings.
+const (
+	PasuAssistantTitleMaxChars  = 250
+	PasuAssistantTextMaxChars   = 4000
+	PasuAssistantNameMaxChars   = 160
+	PasuAssistantMaxStages      = 6
+	PasuAssistantInputMaxBytes  = 1 << 18
+	PasuAssistantOutputMaxChars = 64000
+	PasuAssistantStageLease     = 10 * time.Minute
+	PasuAssistantStageLinkCount = 2
+)
+
+// Pasu native chat wire bounds (PASU-06). Contract ceilings, not firm settings.
+const (
+	// PasuChatTextMaxChars bounds one message body and the saved draft.
+	PasuChatTextMaxChars = 16000
+	// PasuChatAttachmentsMax caps the file references one message may carry.
+	PasuChatAttachmentsMax = 8
+	// PasuChatContextMaxChars bounds how much conversation history one send
+	// places in the model prompt.
+	PasuChatContextMaxChars = 60000
+	// PasuChatHistoryMessages caps how many recent messages the prompt may span.
+	PasuChatHistoryMessages = 40
+)
+
+// Pasu assistant and worker runtime bounds and default budgets (PASU-07).
+const (
+	PasuBotNameMaxChars          = 120
+	PasuBotRoleMaxChars          = 120
+	PasuBotDescMaxChars          = 1000
+	PasuBotInstructionsMaxChars  = 8000
+	PasuBotInputMaxChars         = 16000
+	PasuBotICMPathMaxChars       = 180
+	PasuBotICMContentMaxChars    = 32000
+	PasuBotICMHistoryMax         = 25
+	PasuBotDefaultConcurrentJobs = 2
+	PasuBotMaxConcurrentJobs     = 16
+	PasuBotMinConcurrentJobs     = 1
+	PasuBotDefaultCPUPercent     = 80
+	PasuBotMinCPUPercent         = 10
+	PasuBotMaxCPUPercent         = 100
+	PasuBotDefaultMemoryMB       = 2048
+	PasuBotDefaultMemoryWarnMB   = 1024
+	PasuBotMinMemoryMB           = 64
+	PasuBotMaxMemoryMB           = 65536
+	PasuBotDefaultVRAMMB         = 4096
+	PasuBotMaxVRAMMB             = 131072
+	PasuBotDefaultMaxTokens      = 8000
+	PasuBotMinMaxTokens          = 256
+	PasuBotMaxTokensCeiling      = 128000
+	PasuBotDefaultRunSeconds     = 120
+	PasuBotMinRunSeconds         = 5
+	PasuBotMaxRunSeconds         = 3600
+	PasuBotDefaultSoftTarget     = 10
+	PasuBotMaxSoftTarget         = 500
+	PasuBotBytesPerMiB           = 1024 * 1024
+	PasuBotVersionInitial        = 1
+	PasuBotSecond                = time.Second
 )
 
 // Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.
@@ -184,9 +260,12 @@ func DefaultMarkers() []string {
 // last, on the fallback model, after 1 hour.
 const DefaultRetrySchedule = `["0s","1m0s","10m0s","1h0m0s"]`
 
+// PasuTaskNoticeKind is a native in-app-only workspace notification.
+const PasuTaskNoticeKind = "pasu_task"
+
 // DefaultNotificationPrefs is the firm channel grid: every kind in-app, and email for the named kinds.
 // The trust-flag email cannot be turned off.
-const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","court_calendar","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","court_calendar","replenishment","matter_assignment","update_failure","module_alert","module_egress_denied"]}`
+const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","court_calendar","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","court_calendar","replenishment","matter_assignment","pasu_task","update_failure","module_alert","module_egress_denied"]}`
 
 // HighTierCategories are the categories that need two agreeing models.
 func HighTierCategories() []string {
@@ -294,3 +373,46 @@ const (
 	ModuleLayoutIDMaxLen  = 32
 	ModuleLayoutTitleMax  = 80
 )
+
+// Pasu inference protocol bounds, not firm preferences. Connection names leave
+// room for a revision suffix in the sealed credential reference. The wire cap
+// bounds provider-controlled replies before decoding, and credential length
+// bounds what the core will place in an HTTP header.
+const (
+	PasuConnectionNameMaxBytes             = 96
+	PasuInferenceReferenceMaxBytes         = 128
+	PasuInferenceModelMaxBytes             = 256
+	PasuInferenceCredentialMaxBytes        = 8192
+	PasuInferenceReplyMaxBytes             = 1 << 20
+	PasuInferenceCatalogMaxModels          = 4096
+	PasuInferenceCatalogMaxPages           = 8
+	PasuInferenceMaxEfforts                = 16
+	PasuChatCursorMaxBytes                 = 4096
+	PasuInferenceAuditGrace                = 5 * time.Second
+	PasuEmptyRegistryRevision       uint64 = 1
+)
+
+// NotificationChannels represents firm defaults, including an explicit Pasu
+// opt-out that old stored channel lists could not express.
+type NotificationChannels struct {
+	Email             []string `json:"email"`
+	EmailLocked       []string `json:"email_locked"`
+	InApp             []string `json:"in_app"`
+	PasuInAppDisabled bool     `json:"pasu_in_app_disabled,omitempty"`
+}
+
+func ParseNotificationChannels(value string) NotificationChannels {
+	var channels NotificationChannels
+	if err := json.Unmarshal([]byte(value), &channels); err != nil {
+		channels = NotificationChannels{}
+		_ = json.Unmarshal([]byte(DefaultNotificationPrefs), &channels)
+	}
+	return channels
+}
+
+func (c NotificationChannels) InAppEnabled(kind string) bool {
+	if kind == PasuTaskNoticeKind {
+		return !c.PasuInAppDisabled
+	}
+	return slices.Contains(c.InApp, kind)
+}

@@ -29,12 +29,17 @@ type Service struct {
 	// ponytail: ceiling: when New is called without a key, each process generates its own AES-256-GCM key. A restart cannot open identifiers sealed by the previous key, and redactContact then returns an empty value. Upgrade path: identity calls NewWithKey with the installer Docker secret. Trigger: a persistent Store is constructed.
 	key []byte
 	// moduleOn is the module runtime's installed-and-enabled check (SetModuleCheck).
-	moduleOn        func(ctx context.Context, module string) (bool, error)
-	paymentReadable func(context.Context, domain.Principal, domain.Event) bool
+	moduleOn           func(ctx context.Context, module string) (bool, error)
+	paymentReadable    func(context.Context, domain.Principal, domain.Event) bool
+	pasuNoticeReadable func(context.Context, domain.Principal, domain.Event) bool
+	pasuNoticeAudit    func(context.Context, domain.Principal, domain.ID) bool
+	pasuAudit          func(context.Context, domain.Principal, string, domain.ID) bool
+	pasuArtifactAudit  func(context.Context, domain.Principal, domain.ID, string) bool
 	// recordMatter names the matter of another service's audit row (SetAuditMatter).
-	recordMatter func(ctx context.Context, entity string, id domain.ID) (domain.ID, bool)
-	fileSearch   func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
-	mailFiling   func(ctx context.Context, p domain.Principal, matter domain.ID) error
+	recordMatter   func(ctx context.Context, entity string, id domain.ID) (domain.ID, bool)
+	fileSearch     func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
+	fileEventCheck func(context.Context, domain.Principal, domain.ID) (bool, error)
+	mailFiling     func(ctx context.Context, p domain.Principal, matter domain.ID) error
 	// runningPlans names the matter's active or past due payment plans (SetPlanWarnings).
 	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
 }
@@ -100,6 +105,12 @@ func (s *Service) clock() time.Time {
 
 // SetClockForTest sets the service's clock, for tests in other packages.
 func (s *Service) SetClockForTest(now func() time.Time) { s.now = now }
+
+// SetFileEventCheck registers an optional per-file audience guard applied to
+// file events before role-based shortcuts (used for Pasu office transcripts).
+func (s *Service) SetFileEventCheck(fn func(context.Context, domain.Principal, domain.ID) (bool, error)) {
+	s.fileEventCheck = fn
+}
 
 func (s *Service) id() (domain.ID, error) {
 	if s.newID == nil {
