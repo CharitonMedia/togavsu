@@ -285,6 +285,7 @@ func (a *App) pasuBotRunsList(w http.ResponseWriter, r *http.Request) {
 	botFilter := domain.ID(q.Get("bot_id"))
 	stateFilter := q.Get("state")
 	matterFilter := q.Get("matter_id")
+	cursorID := domain.ID(q.Get("cursor"))
 	size, err := a.pasuLimit(r)
 	if err != nil {
 		writeErr(w, err)
@@ -300,8 +301,15 @@ func (a *App) pasuBotRunsList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	pastCursor := cursorID == ""
 	out := make([]pasuBotRunView, 0, len(entries))
 	for _, e := range entries {
+		if !pastCursor {
+			if e.ID == cursorID {
+				pastCursor = true
+			}
+			continue
+		}
 		if botFilter != "" && e.BotID != botFilter {
 			continue
 		}
@@ -994,7 +1002,7 @@ func (a *App) kickPasuBotQueue(ctx context.Context) {
 			})
 			return
 		}
-		runCtx, cancel := context.WithTimeout(context.Background(), time.Duration(claimed.MaxRunSeconds)*time.Second)
+		runCtx, cancel := context.WithTimeout(context.Background(), time.Duration(claimed.MaxRunSeconds)*domain.PasuBotSecond)
 		a.pasuBots.active[claimed.ID] = cancel
 		a.pasuBots.wg.Add(oneTask)
 		a.pasuBots.mu.Unlock()

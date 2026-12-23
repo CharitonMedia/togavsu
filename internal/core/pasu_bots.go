@@ -250,7 +250,14 @@ func (a *App) pasuBotsList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	includeArchived := r.URL.Query().Get("include_archived") == "true"
+	q := r.URL.Query()
+	includeArchived := q.Get("include_archived") == "true"
+	cursorID := domain.ID(q.Get("cursor"))
+	size, err := a.pasuLimit(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	rows, err := a.pasuBotRows()
 	if err != nil {
 		writeErr(w, err)
@@ -271,8 +278,15 @@ func (a *App) pasuBotsList(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	pastCursor := cursorID == ""
 	out := make([]pasuBotView, 0, len(entries))
 	for _, e := range entries {
+		if !pastCursor {
+			if e.ID == cursorID {
+				pastCursor = true
+			}
+			continue
+		}
 		if e.Archived && !includeArchived {
 			continue
 		}
@@ -285,6 +299,9 @@ func (a *App) pasuBotsList(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		out = append(out, a.pasuBotViewOf(r.Context(), p, rows, rec, true))
+		if len(out) == size {
+			break
+		}
 	}
 	pasuResult(w, map[string]any{"bots": out}, nil)
 }

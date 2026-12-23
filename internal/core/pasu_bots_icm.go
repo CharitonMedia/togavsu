@@ -157,6 +157,12 @@ func (a *App) pasuBotICMList(w http.ResponseWriter, r *http.Request) {
 	namespace := q.Get("namespace")
 	scopeID := q.Get("scope_id")
 	pathFilter := q.Get("path")
+	cursor := q.Get("cursor")
+	size, err := a.pasuLimit(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	if pathFilter != "" {
 		pathFilter, err = validatePasuICMPath(pathFilter)
 		if err != nil {
@@ -188,11 +194,17 @@ func (a *App) pasuBotICMList(w http.ResponseWriter, r *http.Request) {
 		if pathFilter != "" && d.Path != pathFilter {
 			continue
 		}
+		if cursor != "" && d.Path <= cursor {
+			continue
+		}
 		docs = append(docs, pasuICMDocViewOf(namespace, resolvedScope, d))
 	}
 	slices.SortFunc(docs, func(x, y pasuICMDocView) int {
 		return strings.Compare(x.Path, y.Path)
 	})
+	if len(docs) > size {
+		docs = docs[:size]
+	}
 	pasuResult(w, map[string]any{"namespace": namespace, "scope_id": resolvedScope, "documents": docs}, nil)
 }
 

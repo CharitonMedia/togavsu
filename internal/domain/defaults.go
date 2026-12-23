@@ -157,6 +157,7 @@ const (
 	PasuBotMaxSoftTarget         = 500
 	PasuBotBytesPerMiB           = 1024 * 1024
 	PasuBotVersionInitial        = 1
+	PasuBotSecond                = time.Second
 )
 
 // Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.

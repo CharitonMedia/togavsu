@@ -37,10 +37,13 @@ const (
 var errPasuBotSkip = errors.New("pasu bots: skip persist")
 
 func pasuBotKey(id domain.ID) string { return pasuBotsBotKeyPrefix + string(id) }
+
 func pasuBotPrefKey(userID, botID domain.ID) string {
 	return pasuBotsPrefKeyPrefix + string(userID) + "." + string(botID)
 }
+
 func pasuBotRunKey(id domain.ID) string { return pasuBotsRunKeyPrefix + string(id) }
+
 func pasuBotICMKey(scopeKey string) string { return pasuBotsICMKeyPrefix + scopeKey }
 func pasuBotIdemKey(actor, bot domain.ID, key string) string {
 	sum := sha256.Sum256([]byte(string(actor) + "\x00" + string(bot) + "\x00" + key))
@@ -198,7 +201,7 @@ type pasuBotRunRecord struct {
 	BotName            string                    `json:"bot_name"`
 	ActorID            domain.ID                 `json:"actor_id"`
 	ActorRoles         []domain.Role             `json:"actor_roles,omitempty"`
-	ActorSource        domain.Source             `json:"actor_source,omitempty"`
+	ActorSource        domain.ActorSource        `json:"actor_source,omitempty"`
 	ActorTokenID       domain.ID                 `json:"actor_token_id,omitempty"`
 	ActorScopes        []string                  `json:"actor_scopes,omitempty"`
 	InitiatorSource    string                    `json:"initiator_source"`

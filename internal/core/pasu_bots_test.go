@@ -76,10 +76,7 @@ func pasuBotSetupModels(t *testing.T, d *docsTest, server *httptest.Server, conn
 	}
 	cur := d.admin.must(http.StatusOK, "GET", "/api/v1/ai/connections", nil).json
 	expRev := uint64(cur["revision"].(float64))
-	d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{
-		"expected_revision": expRev, "revision": expRev + 1,
-		"connections": []pasuConnectionView{conn}, "approvals": approvals,
-	})
+	d.admin.must(http.StatusOK, "PUT", "/api/v1/ai/connections", map[string]any{"expected_revision": expRev, "revision": expRev + 1, "connections": []pasuConnectionView{conn}, "approvals": approvals})
 }
 
 func pasuBotWaitState(t *testing.T, c *client, runID string, states ...string) map[string]any {
@@ -220,27 +217,17 @@ func TestPGPasuBotsQueueConcurrencyIdempotencyCancelApprovalAndStageLink(t *test
 
 	// Set concurrency = 1 so second run queues behind first.
 	d.admin.must(http.StatusOK, "PUT", "/api/v1/pasu/bots/policy", map[string]any{
-		"expected_version": 1, "max_concurrent_jobs": 1, "max_cpu_percent": 80,
-		"memory_budget_mb": 2048, "memory_warn_mb": 1024, "vram_budget_mb": 4096,
-		"max_tokens_per_run": 8000, "max_run_seconds": 60, "max_personal_bots_warning": 10,
-		"allowed_tools": []string{"icm.read", "icm.write", "task.read"}, "allowed_scopes": []string{"user", "matter", "firm"},
-		"allow_background": false,
+		"expected_version": 1, "max_concurrent_jobs": 1, "max_cpu_percent": 80, "memory_budget_mb": 2048, "memory_warn_mb": 1024, "vram_budget_mb": 4096, "max_tokens_per_run": 8000, "max_run_seconds": 60, "max_personal_bots_warning": 10, "allowed_tools": []string{"icm.read", "icm.write", "task.read"}, "allowed_scopes": []string{"user", "matter", "firm"}, "allow_background": false,
 	})
 
 	bots := d.staff.must(http.StatusOK, "GET", "/api/v1/pasu/bots", nil).json["bots"].([]any)
 	botID := str(t, bots[0].(map[string]any), "id")
 
 	// Background run refused without revocable background grant.
-	d.staff.must(http.StatusForbidden, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
-		"input": "Background attempt", "initiator_source": "background",
-		"connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "low",
-	})
+	d.staff.must(http.StatusForbidden, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Background attempt", "initiator_source": "background", "connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "low"})
 
 	// Run 1 occupies the single active slot.
-	run1 := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
-		"input": "First active job", "idempotency_key": "idem-run-1",
-		"connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "low",
-	}).json
+	run1 := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "First active job", "idempotency_key": "idem-run-1", "connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "low"}).json
 	run1ID := str(t, run1, "id")
 	select {
 	case <-firstEntered:
@@ -249,31 +236,20 @@ func TestPGPasuBotsQueueConcurrencyIdempotencyCancelApprovalAndStageLink(t *test
 	}
 
 	// Run 2 queues behind Run 1 (max_concurrent_jobs = 1) and requests a consequential icm_write.
-	run2 := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
-		"input": "Second queued job with approval", "idempotency_key": "idem-run-2",
-		"connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "high",
-		"requested_action": "icm_write", "action_namespace": "user", "action_path": "outputs/brief.md",
-	}).json
+	run2 := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Second queued job with approval", "idempotency_key": "idem-run-2", "connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "high", "requested_action": "icm_write", "action_namespace": "user", "action_path": "outputs/brief.md"}).json
 	run2ID := str(t, run2, "id")
 	if str(t, run2, "state") != "queued" {
 		t.Fatalf("expected run2 to queue behind run1, got state=%v", run2["state"])
 	}
 
 	// Re-submitting Run 2 with same idempotency key replays existing run with 200 and enqueues nothing new.
-	replay := d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
-		"input": "Second queued job with approval", "idempotency_key": "idem-run-2",
-		"connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "high",
-		"requested_action": "icm_write", "action_namespace": "user", "action_path": "outputs/brief.md",
-	}).json
+	replay := d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Second queued job with approval", "idempotency_key": "idem-run-2", "connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "high", "requested_action": "icm_write", "action_namespace": "user", "action_path": "outputs/brief.md"}).json
 	if str(t, replay, "id") != run2ID {
 		t.Fatalf("idempotent replay created new run %v instead of %s", replay["id"], run2ID)
 	}
 
 	// Run 3 queues and gets cancelled before running.
-	run3 := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
-		"input": "Third cancelled job",
-		"connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "low",
-	}).json
+	run3 := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Third cancelled job", "connection_id": "bot-conn", "connection_revision": 1, "model": "worker-model", "effort": "low"}).json
 	run3ID := str(t, run3, "id")
 	cancelled := d.staff.must(http.StatusOK, "POST", "/api/v1/pasu/bots/runs/"+run3ID+"/cancel", nil).json
 	if str(t, cancelled, "state") != "cancelled" {
@@ -389,10 +365,7 @@ func TestPGPasuBotsICMNamespacesResumeModelSwitchAndElevationRefusal(t *testing.
 	botID := str(t, bots[0].(map[string]any), "id")
 
 	// Run fails on model-a outage, then resumes cleanly via approved model switch to model-b without silent fallback.
-	failedRun := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
-		"input": "Summarize ICM rules",
-		"connection_id": "bot-conn", "connection_revision": 1, "model": "model-a",
-	}).json
+	failedRun := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Summarize ICM rules", "connection_id": "bot-conn", "connection_revision": 1, "model": "model-a"}).json
 	runID := str(t, failedRun, "id")
 	pasuBotWaitState(t, d.staff, runID, "failed")
 
@@ -418,10 +391,7 @@ func TestPGPasuBotsICMNamespacesResumeModelSwitchAndElevationRefusal(t *testing.
 
 	// Model output attempting grant/shell elevation fails closed.
 	elevateNext.Store(true)
-	elevRun := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{
-		"input": "Attempt elevation",
-		"connection_id": "bot-conn", "connection_revision": 1, "model": "model-b",
-	}).json
+	elevRun := d.staff.must(http.StatusCreated, "POST", "/api/v1/pasu/bots/"+botID+"/runs", map[string]any{"input": "Attempt elevation", "connection_id": "bot-conn", "connection_revision": 1, "model": "model-b"}).json
 	elevDone := pasuBotWaitState(t, d.staff, str(t, elevRun, "id"), "failed")
 	if !strings.Contains(str(t, elevDone, "error"), "unauthorized") {
 		t.Fatalf("expected elevation refusal error, got %v", elevDone)
@@ -477,11 +447,7 @@ func TestPGPasuBotsPickerSemanticsIsolationAndBlocking(t *testing.T) {
 	}
 
 	// Admin publishes firm worker with default reason-a / low.
-	firm := d.admin.must(http.StatusCreated, "POST", "/api/v1/pasu/bots", map[string]any{
-		"kind": "firm", "name": "Shared Drafting Worker", "published": true,
-		"default_connection_id": "bot-conn", "default_connection_revision": 1,
-		"default_model": "reason-a", "default_effort": "low",
-	}).json["bot"].(map[string]any)
+	firm := d.admin.must(http.StatusCreated, "POST", "/api/v1/pasu/bots", map[string]any{"kind": "firm", "name": "Shared Drafting Worker", "published": true, "default_connection_id": "bot-conn", "default_connection_revision": 1, "default_model": "reason-a", "default_effort": "low"}).json["bot"].(map[string]any)
 	firmID := str(t, firm, "id")
 
 	// Staff selects reason-a / high for their own next turn; admin worker default stays reason-a / low!

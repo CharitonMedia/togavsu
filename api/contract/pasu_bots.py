@@ -170,6 +170,12 @@ _ICM_DOC = _obj({
 }, ["namespace", "path", "version", "sha256", "content", "updated_by", "updated_at"])
 
 
+_CURSOR = {
+    "in": "query", "name": "cursor", "required": False, "schema": {"type": "string"},
+    "description": "Opaque cursor returned by the previous page.",
+}
+
+
 def add_pasu_bots_routes(api) -> None:
     common = dict(tag="Pasu", features=["pasu-bots"], roles=["admin", "attorney", "staff"])
     read = {**common, "scopes": ["pasu_bots:read"], "writes": False}
@@ -179,7 +185,7 @@ def add_pasu_bots_routes(api) -> None:
             summary="List personal assistants and published firm workers",
             description="Auto-provisions one default personal assistant for the caller and lists the caller's personal assistants plus published firm workers (administrators also see unpublished firm workers).",
             response_schema=_obj({"bots": {"type": "array", "items": _BOT}}, ["bots"]),
-            extra_parameters=[{
+            query=["limit"], extra_parameters=[_CURSOR, {
                 "in": "query", "name": "include_archived", "required": False,
                 "schema": {"type": "boolean"},
                 "description": "Include archived bot identities whose history is preserved.",
@@ -310,6 +316,7 @@ def add_pasu_bots_routes(api) -> None:
             description="Lists runs visible to the caller (own runs plus firm worker runs for administrators), newest first.",
             response_schema=_obj({"runs": {"type": "array", "items": _RUN}}, ["runs"]),
             query=["limit"], extra_parameters=[
+                _CURSOR,
                 {"in": "query", "name": "bot_id", "required": False, "schema": _ID},
                 {"in": "query", "name": "state", "required": False, "schema": {"type": "string", "enum": ["queued", "running", "awaiting_approval", "complete", "cancelled", "failed"]}},
                 {"in": "query", "name": "matter_id", "required": False, "schema": _ID},
@@ -373,7 +380,8 @@ def add_pasu_bots_routes(api) -> None:
                 "scope_id": {"type": "string"},
                 "documents": {"type": "array", "items": _ICM_DOC},
             }, ["namespace", "documents"]),
-            extra_parameters=[
+            query=["limit"], extra_parameters=[
+                _CURSOR,
                 {"in": "query", "name": "namespace", "required": True, "schema": {"type": "string", "enum": ["firm", "user", "matter", "run"]}},
                 {"in": "query", "name": "scope_id", "required": False, "schema": {"type": "string"}},
                 {"in": "query", "name": "path", "required": False, "schema": {"type": "string", "maxLength": 180}},
