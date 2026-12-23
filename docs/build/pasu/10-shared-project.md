@@ -1,19 +1,35 @@
 # PASU-10: Shared project workspace
 
-Planning brief, December 22, 2026. No product implementation or release authorization in this commit. Target: build/pasu. Start only after protected merge of #366 and the trusted main acceptance lock.
+Status: implemented on `pasu/10-shared-project` targeting `build/pasu` after protected merge of `#366` (`8bd6b73e`) and trusted-main acceptance lock `#397`.
 
 ## Problem and goal
 
-An attorney and staff need to work on the same engagement without creating individual copies of AI project folders. A matter has a firm-owned Pasu workspace; general office work can have one too. Humans maintain one canonical context that survives chat closure and restarts.
+An attorney and staff need to work on the same engagement without creating individual copies of AI project folders. A matter has one firm-owned Pasu workspace; general office work can have shared office workspaces too. Humans maintain one canonical context that survives chat closure and restarts.
 
-## Scope
+## Implementation summary
 
-Use native matter, document/version, task, chat, audit and policy services. Entity-specific subfolders and tasks within a matter organize multi-entity work. Related-matter references require explicit links and existing authorization; no automatic aggregation. No new matter walls. Maintain client, accountant and attorney-only restrictions and private unfiled drafts/threads. Firm administration retains its authorized oversight. Each private chat, personal inbox, and My Board remains separate. A project task is the same canonical task when it appears on My Board, Firm Board or in an Inbox handoff.
+- **Sealed transactional persistence (`internal/core/pasu_projects_store.go`)**: stores firm-owned shared projects under `pasu.private.projects.*` using Togavsu's native `settings.SealingStore` with deterministic index-before-record lock ordering inside `audit.WithTx`, zero new database migrations, and atomic `core.audit_log` (`entity='pasu_project'`) actor attribution.
+- **Shared project API (`internal/core/pasu_projects.go`, `api/contract/pasu_projects.py`)**:
+  - `GET /api/v1/pasu/projects`, `POST /api/v1/pasu/projects` (enforces at most one active canonical workspace per matter; supports `scope_kind: "office"` for general office work)
+  - `GET /api/v1/pasu/projects/{project_id}`, `PATCH /api/v1/pasu/projects/{project_id}` (optimistic `version` lock returning `409 Conflict` on stale concurrent writes; versioned `instructions` with immutable `instruction_history`)
+  - `POST /api/v1/pasu/projects/{project_id}/entities` (entity organization groups optionally bound to verified native matter folders)
+  - `POST /api/v1/pasu/projects/{project_id}/related-matters`, `DELETE /api/v1/pasu/projects/{project_id}/related-matters/{matter_id}?version=<n>` (explicit, authorized related-matter links; no automatic cross-matter aggregation)
+  - `POST /api/v1/pasu/projects/{project_id}/sources`, `DELETE /api/v1/pasu/projects/{project_id}/sources/{source_id}?version=<n>` (selected native file/version references with per-source version history and authors; live authorization revalidated on every read; unlinked cross-matter files denied `403`; attorney-only files stay hidden from non-attorneys)
+  - `GET /api/v1/pasu/projects/{project_id}/messages`, `POST /api/v1/pasu/projects/{project_id}/messages` (cursor-paginated shared workspace conversation completely isolated from private `pasu.private.chat.*` threads)
+  - `POST /api/v1/pasu/projects/{project_id}/tasks`, `POST /api/v1/pasu/projects/{project_id}/tasks/{task_id}/handoff` (creates/links canonical `pasu_tasks` records and delegates handoffs directly to native `pasu_inbox` while keeping personal Inbox and My Board independent)
+- **Bearer scopes (`internal/identity/scopes.go`, `api/contract/scopes.py`)**: `pasu_projects:read` and `pasu_projects:write` granted to Admin, Attorney, and Staff only (denied to Client and Accountant).
 
-## Acceptance
+## Acceptance mapping
 
-- COLLAB-01: Two authorized internal staff accounts open the same firm-owned matter workspace; each can add/link an authorized native document and update shared project instructions; both see the same current references, authors and version history. Exercise general office scope and entity organization; project context persists across closure/restart.
-- COLLAB-02: Staff contribute to the shared project conversation and hand off linked canonical tasks. The recipient continues from the shared document/context versions without duplicate sources or exposing unrelated private conversations. My Board and personal Inbox remain independent views of canonical tasks and recipients' receipts.
-- COLLAB-04A: Simultaneous writes cannot silently overwrite one another; use existing optimistic version handling and audit attribution. Existing role restrictions and private thread boundaries remain intact. Exercise one focused two-user synthetic workflow and negative authorization/concurrent-write cases with existing native CI. Deny unauthorized cross-matter attachments/references and access from client/accountant roles.
+- **COLLAB-01**: Verified by `TestPGPasu10SharedMatterAndOfficeWorkspacePersistence` — two authorized staff accounts open the same canonical matter workspace, add/update native documents with full version history and authors, update shared instructions, organize multi-entity work with native folders, exercise general-office scope, and persist cleanly across restart.
+- **COLLAB-02**: Verified by `TestPGPasu10SharedConversationCanonicalTaskHandoffAndPrivateIsolation` — staff contribute to the shared project conversation, create/link and hand off a canonical task to a colleague's independent Inbox and My Board without duplicating tasks/sources or exposing unrelated private chats.
+- **COLLAB-04A**: Verified by `TestPGPasu10ConcurrencyAuditRelatedMattersAndNegativeAuth` — stale concurrent writes return `409 Conflict`, every mutation records actor-attributed `core.audit_log` rows, unlinked cross-matter attachments/folders are denied, explicit related-matter links grant and revoke cleanly, attorney-only documents stay hidden from staff, and client/accountant roles and under-scoped tokens are denied.
 
-No real-time editing, independent document store, external connector, provider changes, RAG rollout, unrelated feature, migration/export branch work, promotion or deployment. Any minimal native schema work follows existing migration allocation and backup/upgrade discipline in the isolated build; no production migration. Assistant-specific execution is PASU-11.
+## Scope boundaries
+
+No real-time editing, independent document store, external connector, provider changes, RAG rollout, new matter walls, migration/export branch work, `main` promotion, or deployment. Assistant context inheritance and execution are implemented next in PASU-11 (`#395`).
+
+## Validation
+
+- Python contract build & stage-1 parity: `PYTHONPATH=api python -m contract.build --write` and `PYTHONPATH=api python -m contract.stage1_check`.
+- Executable Go/Postgres tests (via native CI `Core tests`, `Core settings checks`, `API contract tests`, `Backup integration`, `Supervisor tests`, `QA harness tests`, `Setup checks`): `go test ./internal/core -run 'TestPGPasu10'`.
