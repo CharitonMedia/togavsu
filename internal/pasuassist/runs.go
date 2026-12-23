@@ -643,7 +643,7 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 			if err != nil {
 				return domain.NotFound("run")
 			}
-			if depState != "completed" && depState != "review" {
+			if depState != "completed" {
 				return domain.Conflict("a dependency stage is not finished")
 			}
 		}
@@ -831,7 +831,8 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		outcome, stageFinal = "review", "review"
 	}
 	var artifactErr error
-	err = audit.WithTx(ctx, s.Pool, func(ctx context.Context) error {
+	txCtx, finishFiles := files.AfterCommit(ctx)
+	err = audit.WithTx(txCtx, s.Pool, func(ctx context.Context) error {
 		curRun, err := scanRun(s.q(ctx).QueryRowContext(ctx, `SELECT `+runColumns+` FROM pasu_assistant_runs WHERE plan_id=$1 FOR UPDATE`, planID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.NotFound("run")
@@ -882,6 +883,7 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		}
 		return s.record(ctx, p, "pasu_assistant_stage", stageID, "state", "running", stageFinal)
 	})
+	finishFiles(err)
 	if err != nil {
 		if artifactErr != nil {
 			if ferr := fail(checks, "artifact_failed"); ferr != nil {

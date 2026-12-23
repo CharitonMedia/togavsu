@@ -13,6 +13,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -22,12 +23,17 @@ import (
 // workspace state and audit_log rows commit atomically with zero extra tables.
 
 const (
-	pasuProjectsKeyPrefix  = "pasu.private.projects."
-	pasuProjectsIndexKey   = "pasu.private.projects.index"
-	pasuProjectsItemPrefix = "pasu.private.projects.project."
+	pasuProjectsKeyPrefix           = "pasu.private.projects."
+	pasuProjectsIndexKey            = "pasu.private.projects.index"
+	pasuProjectsItemPrefix          = "pasu.private.projects.project."
+	pasuProjectsProtectedFilePrefix = "pasu.private.projects.protected_file."
 )
 
 func pasuProjectKey(id domain.ID) string { return pasuProjectsItemPrefix + string(id) }
+
+func pasuProjectProtectedFileKey(fileID domain.ID) string {
+	return pasuProjectsProtectedFilePrefix + string(fileID)
+}
 
 func pasuProjectSHA256(text string) string {
 	sum := sha256.Sum256([]byte(text))
@@ -130,6 +136,7 @@ type pasuProjectDraftVersion struct {
 	Effort             string                     `json:"effort,omitempty"`
 	Provider           string                     `json:"provider,omitempty"`
 	Marker             string                     `json:"marker,omitempty"`
+	DataClass          string                     `json:"data_class,omitempty"`
 	Manifest           pasuProjectContextManifest `json:"manifest"`
 	CreatedAt          int64                      `json:"created_at"`
 }
@@ -231,6 +238,26 @@ func (a *App) pasuProjectRowsForContext(ctx context.Context) (*pasuProjectStore,
 		return newPasuProjectStore(db.SettingsInTx(tx, "postgres"), a.setupKey, a.now)
 	}
 	return newPasuProjectStore(db.SettingsStore{DB: a.Pool, Dialect: "postgres"}, a.setupKey, a.now)
+}
+
+func (a *App) pasuProjectReadRows(ctx context.Context) (context.Context, *pasuProjectStore, error) {
+	if tx := audit.Tx(ctx, a.Pool); tx != nil {
+		ctx = db.SettingsReadInTx(ctx, a.Pool, tx)
+	}
+	rows, err := newPasuProjectStore(db.SettingsStore{DB: a.Pool, Dialect: "postgres"}, a.setupKey, a.now)
+	return ctx, rows, err
+}
+
+func (s *pasuProjectStore) markProtectedFile(ctx context.Context, actor, fileID domain.ID) error {
+	return s.rows.Put(ctx, pasuProjectProtectedFileKey(fileID), string(inference.Protected), s.now(), actor)
+}
+
+func (s *pasuProjectStore) isProtectedFile(ctx context.Context, fileID domain.ID) (bool, error) {
+	raw, found, err := s.rows.Get(ctx, pasuProjectProtectedFileKey(fileID))
+	if err != nil || !found {
+		return false, err
+	}
+	return raw == string(inference.Protected), nil
 }
 
 func pasuProjectReadIndexTx(ctx context.Context, tx settings.Store) ([]pasuProjectIndexEntry, error) {

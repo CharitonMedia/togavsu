@@ -463,6 +463,30 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 			connID, connRev, model, effort = bot.DefaultConnectionID, bot.DefaultConnectionRevision, bot.DefaultModel, bot.DefaultEffort
 		}
 	}
+	// Effective grants/budgets captured at admission (re-intersected with live
+	// policy and bot grants on execution and resume).
+	effTools := pasuBotIntersect(bot.AllowedTools, pol.AllowedTools)
+	effScopes := pasuBotIntersect(bot.AllowedScopes, pol.AllowedScopes)
+	// Preserve Protected classification whenever any ICM document that this run
+	// will load carries matter-derived provenance.
+	probe := pasuBotRunRecord{
+		ActorID:       p.UserID,
+		MatterID:      matterID,
+		AllowedTools:  effTools,
+		AllowedScopes: effScopes,
+	}
+	_, icmClass, err := a.pasuBotICMContext(r.Context(), p, bot, pol, probe)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if icmClass == inference.Protected {
+		if !slices.Contains(effScopes, "matter") {
+			writeErr(w, domain.Forbidden("this bot is not granted matter scope"))
+			return
+		}
+		class = inference.Protected
+	}
 	// Block unavailable/revoked/stale choices BEFORE enqueueing or calling any
 	// provider; preserve unsent input and never fall back.
 	if err := a.pasuBotCheckRoute(r.Context(), p, class, connID, connRev, model, effort); err != nil {
@@ -510,10 +534,6 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		}
 		actionPath = cleanPath
 	}
-	// Effective grants/budgets captured at admission (re-intersected with live
-	// policy and bot grants on execution and resume).
-	effTools := pasuBotIntersect(bot.AllowedTools, pol.AllowedTools)
-	effScopes := pasuBotIntersect(bot.AllowedScopes, pol.AllowedScopes)
 	maxTokens := bot.MaxTokens
 	if maxTokens <= none || maxTokens > pol.MaxTokensPerRun {
 		maxTokens = pol.MaxTokensPerRun
@@ -563,6 +583,7 @@ func (a *App) pasuBotRunStart(w http.ResponseWriter, r *http.Request) {
 		ActorScopes:        slices.Clone(p.Scopes),
 		InitiatorSource:    source,
 		MatterID:           matterID,
+		DataClass:          string(class),
 		IdempotencyKey:     idemKey,
 		State:              "queued",
 		Input:              in.Input,
@@ -844,7 +865,20 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	class := inference.General
-	if rec.MatterID != "" {
+	if rec.MatterID != "" || rec.DataClass == string(inference.Protected) {
+		class = inference.Protected
+	}
+	_, icmClass, err := a.pasuBotICMContext(r.Context(), p, bot, pol, rec)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if icmClass == inference.Protected {
+		effScopes := pasuBotIntersect(pasuBotIntersect(rec.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes)
+		if !slices.Contains(effScopes, "matter") {
+			writeErr(w, domain.Forbidden("cannot resume: matter scope grant was revoked"))
+			return
+		}
 		class = inference.Protected
 	}
 	connID, connRev, model, effort := rec.ConnectionID, rec.ConnectionRevision, rec.Model, rec.Effort
@@ -865,6 +899,9 @@ func (a *App) pasuBotRunResume(w http.ResponseWriter, r *http.Request) {
 		}
 		if cur.State == "awaiting_approval" {
 			return domain.Conflict("this run is awaiting human approval")
+		}
+		if class == inference.Protected {
+			cur.DataClass = string(inference.Protected)
 		}
 		// If a checkpoint already completed inference and only approval
 		// remains, move directly to awaiting_approval without repeating inference.
@@ -920,6 +957,59 @@ func pasuBotIntersect(a, b []string) []string {
 		}
 	}
 	return out
+}
+
+// acquirePasuBotSlot reserves one active slot in the shared bot runtime up to
+// pol.MaxConcurrentJobs and bounds ctx by maxSeconds so synchronous callers
+// (such as shared-project assistant runs and resumes) obey the same concurrency
+// and run-time ceilings as queued bot workers.
+func (a *App) acquirePasuBotSlot(ctx context.Context, pol pasuBotPolicy, maxSeconds int) (context.Context, func(), error) {
+	if maxSeconds <= none {
+		maxSeconds = pol.MaxRunSeconds
+	}
+	if maxSeconds <= none {
+		maxSeconds = domain.PasuBotDefaultRunSeconds
+	}
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(maxSeconds)*domain.PasuBotSecond)
+	if a.pasuBots == nil {
+		return runCtx, cancel, nil
+	}
+	maxJobs := pol.MaxConcurrentJobs
+	if maxJobs < domain.PasuBotMinConcurrentJobs {
+		maxJobs = domain.PasuBotDefaultConcurrentJobs
+	}
+	slotID, err := domain.NewID()
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	a.pasuBots.mu.Lock()
+	if a.pasuBots.closed {
+		a.pasuBots.mu.Unlock()
+		cancel()
+		return nil, nil, domain.Conflict("bot runtime is shutting down")
+	}
+	if len(a.pasuBots.active) >= maxJobs {
+		a.pasuBots.mu.Unlock()
+		cancel()
+		return nil, nil, domain.Conflict("bot concurrency budget reached; retry after an active run finishes")
+	}
+	a.pasuBots.active[slotID] = cancel
+	a.pasuBots.wg.Add(oneTask)
+	a.pasuBots.mu.Unlock()
+
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			cancel()
+			a.pasuBots.mu.Lock()
+			delete(a.pasuBots.active, slotID)
+			a.pasuBots.mu.Unlock()
+			a.pasuBots.wg.Done()
+			a.kickPasuBotQueue(context.Background())
+		})
+	}
+	return runCtx, release, nil
 }
 
 // kickPasuBotQueue claims queued runs up to the configured MaxConcurrentJobs
@@ -1058,7 +1148,7 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 		Operation:          inference.BotStage,
 	}
 	class := inference.General
-	if run.MatterID != "" {
+	if run.MatterID != "" || run.DataClass == string(inference.Protected) {
 		class = inference.Protected
 	}
 
@@ -1071,44 +1161,63 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 		if authErr != nil {
 			runErr = authErr
 		} else {
-			icmContext := a.pasuBotICMContext(runCtx, actor, bot, pol, run)
-			parts := make([]doctender.Part, none, len([]int{oneTask, oneTask}))
-			if icmContext != "" {
-				parts = append(parts, doctender.Part{Text: icmContext})
-			}
-			parts = append(parts, doctender.Part{Text: run.Input})
-			maxTokens := run.MaxTokens
-			if bot.MaxTokens > none && (maxTokens <= none || bot.MaxTokens < maxTokens) {
-				maxTokens = bot.MaxTokens
-			}
-			if pol.MaxTokensPerRun > none && (maxTokens <= none || pol.MaxTokensPerRun < maxTokens) {
-				maxTokens = pol.MaxTokensPerRun
-			}
-			prompt := doctender.Request{
-				Task:      "pasu_bot_stage",
-				System:    pasuBotSystemPrompt,
-				Parts:     parts,
-				Effort:    run.Effort,
-				MaxTokens: maxTokens,
-			}
-			resp, attempts, runErr = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
-				func(ctx context.Context, k inference.Key, c inference.DataClass) error {
-					if k != selected || c != class {
-						return inference.ErrDenied
-					}
-					if run.Effort != "" {
-						store, storeErr := a.inferenceStoreForContext(ctx)
-						if storeErr != nil {
+			icmContext, icmClass, icmErr := a.pasuBotICMContext(runCtx, actor, bot, pol, run)
+			if icmErr != nil {
+				runErr = icmErr
+			} else if icmClass == inference.Protected && !slices.Contains(pasuBotIntersect(pasuBotIntersect(run.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes), "matter") {
+				runErr = inference.ErrDenied
+			} else {
+				if icmClass == inference.Protected {
+					class = inference.Protected
+				}
+				parts := make([]doctender.Part, none, len([]int{oneTask, oneTask}))
+				if icmContext != "" {
+					parts = append(parts, doctender.Part{Text: icmContext})
+				}
+				parts = append(parts, doctender.Part{Text: run.Input})
+				maxTokens := run.MaxTokens
+				if bot.MaxTokens > none && (maxTokens <= none || bot.MaxTokens < maxTokens) {
+					maxTokens = bot.MaxTokens
+				}
+				if pol.MaxTokensPerRun > none && (maxTokens <= none || pol.MaxTokensPerRun < maxTokens) {
+					maxTokens = pol.MaxTokensPerRun
+				}
+				prompt := doctender.Request{
+					Task:      "pasu_bot_stage",
+					System:    pasuBotSystemPrompt,
+					Parts:     parts,
+					Effort:    run.Effort,
+					MaxTokens: maxTokens,
+				}
+				resp, attempts, runErr = a.callPasuInference(runCtx, actor, inference.Request{Primary: selected, Class: class}, prompt,
+					func(ctx context.Context, k inference.Key, c inference.DataClass) error {
+						if k != selected || c != class {
 							return inference.ErrDenied
 						}
-						meta, metaErr := store.CatalogMetadata(ctx, []inference.Key{k})
-						if metaErr != nil || !slices.Contains(meta[k].Efforts, run.Effort) {
+						if run.Effort != "" {
+							store, storeErr := a.inferenceStoreForContext(ctx)
+							if storeErr != nil {
+								return inference.ErrDenied
+							}
+							meta, metaErr := store.CatalogMetadata(ctx, []inference.Key{k})
+							if metaErr != nil || !slices.Contains(meta[k].Efforts, run.Effort) {
+								return inference.ErrDenied
+							}
+						}
+						liveActor, liveBot, livePol, err := a.pasuBotRunActor(ctx, run)
+						if err != nil {
+							return err
+						}
+						_, liveICMClass, icmErr := a.pasuBotICMContext(ctx, liveActor, liveBot, livePol, run)
+						if icmErr != nil {
 							return inference.ErrDenied
 						}
-					}
-					_, _, _, err := a.pasuBotRunActor(ctx, run)
-					return err
-				})
+						if liveICMClass == inference.Protected && c != inference.Protected {
+							return inference.ErrDenied
+						}
+						return nil
+					})
+			}
 		}
 	}
 
@@ -1146,6 +1255,9 @@ func (a *App) executePasuBotRun(runCtx context.Context, cancel context.CancelFun
 			return errPasuBotSkip
 		}
 		at := domain.UnixMicroUTC(a.now())
+		if class == inference.Protected {
+			cur.DataClass = string(inference.Protected)
+		}
 		cur.Provider = provider
 		cur.Marker = marker
 		cur.Metrics.DurationMs = elapsedMs

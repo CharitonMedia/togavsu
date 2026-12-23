@@ -210,18 +210,30 @@ type pasuProjectContextBundle struct {
 	writeScope bool
 }
 
-// pasuFileIsProtectedTranscript reports whether fileID is a filed Pasu office
-// transcript originating from a matter or protected conversation. Lookup
-// errors fail closed so protected transcripts are never downgraded to General.
-func (a *App) pasuFileIsProtectedTranscript(ctx context.Context, p domain.Principal, fileID domain.ID) (bool, error) {
-	return a.pasuFileIsProtectedTranscriptVisited(ctx, p, fileID, make(map[domain.ID]bool))
+// pasuFileIsProtected reports whether fileID is a library file carrying
+// protected provenance: either a promoted protected office-project draft or a
+// filed Pasu office transcript originating from a matter/protected chat.
+// Lookup errors fail closed so protected files are never downgraded to General.
+func (a *App) pasuFileIsProtected(ctx context.Context, p domain.Principal, fileID domain.ID) (bool, error) {
+	return a.pasuFileIsProtectedVisited(ctx, p, fileID, make(map[domain.ID]bool))
 }
 
-func (a *App) pasuFileIsProtectedTranscriptVisited(ctx context.Context, p domain.Principal, fileID domain.ID, visited map[domain.ID]bool) (bool, error) {
+func (a *App) pasuFileIsProtectedVisited(ctx context.Context, p domain.Principal, fileID domain.ID, visited map[domain.ID]bool) (bool, error) {
 	if visited[fileID] {
 		return false, nil
 	}
 	visited[fileID] = true
+	projReadCtx, projRows, err := a.pasuProjectReadRows(ctx)
+	if err != nil {
+		return false, err
+	}
+	marked, err := projRows.isProtectedFile(projReadCtx, fileID)
+	if err != nil {
+		return false, err
+	}
+	if marked {
+		return true, nil
+	}
 	readCtx, chatRows, err := a.pasuChatReadRows(ctx)
 	if err != nil {
 		return false, err
@@ -328,11 +340,11 @@ func (a *App) pasuProjectBuildContextWithScope(ctx context.Context, p domain.Pri
 		if live.MatterID != "" {
 			class = inference.Protected
 		} else if class != inference.Protected {
-			protectedTranscript, err := a.pasuFileIsProtectedTranscript(ctx, p, src.FileID)
+			protectedFile, err := a.pasuFileIsProtected(ctx, p, src.FileID)
 			if err != nil {
 				return pasuProjectContextBundle{}, err
 			}
-			if protectedTranscript {
+			if protectedFile {
 				class = inference.Protected
 			}
 		}
@@ -575,6 +587,15 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 	if maxTokens <= none || (pol.MaxTokensPerRun > none && maxTokens > pol.MaxTokensPerRun) {
 		maxTokens = pol.MaxTokensPerRun
 	}
+	maxSeconds := bot.MaxRunSeconds
+	if maxSeconds <= none || (pol.MaxRunSeconds > none && maxSeconds > pol.MaxRunSeconds) {
+		maxSeconds = pol.MaxRunSeconds
+	}
+	runCtx, release, err := a.acquirePasuBotSlot(ctx, pol, maxSeconds)
+	if err != nil {
+		return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, err
+	}
+	defer release()
 	selected := inference.Key{
 		ConnectionID:       connID,
 		ConnectionRevision: uint64(connRev),
@@ -594,18 +615,12 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 	if bundle.project.MatterID != "" {
 		req.MatterID = domain.ID(bundle.project.MatterID)
 	}
-	resp, attempts, err := a.callPasuInference(ctx, p, inference.Request{Primary: selected, Class: bundle.class}, req,
+	resp, attempts, err := a.callPasuInference(runCtx, p, inference.Request{Primary: selected, Class: bundle.class}, req,
 		func(authCtx context.Context, k inference.Key, c inference.DataClass) error {
 			if k != selected || c != bundle.class {
 				return inference.ErrDenied
 			}
-			if err := a.pasuBotGuard(authCtx, p, true); err != nil {
-				return inference.ErrDenied
-			}
-			if err := a.pasuProjectRevalidateBundle(authCtx, p, bundle); err != nil {
-				return inference.ErrDenied
-			}
-			return nil
+			return a.pasuProjectRevalidateActorAndBot(authCtx, p, bot.ID, bundle)
 		})
 	if err != nil {
 		return pasuProjectDraftVersion{}, pasuProjectContextBundle{}, pasuInferenceErr(err)
@@ -630,10 +645,84 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 		Effort:             effort,
 		Provider:           provider,
 		Marker:             marker,
+		DataClass:          string(bundle.class),
 		Manifest:           bundle.manifest,
 		CreatedAt:          domain.UnixMicroUTC(a.now()),
 	}
 	return ver, bundle, nil
+}
+
+// pasuProjectRevalidateActorAndBot reloads the live user, token scopes, firm
+// bot policy, selected bot grants, and project context right before dispatch
+// so revocations committed after admission fail closed.
+func (a *App) pasuProjectRevalidateActorAndBot(ctx context.Context, p domain.Principal, botID domain.ID, bundle pasuProjectContextBundle) error {
+	user, err := a.Users.Get(ctx, p.UserID)
+	if err != nil || !user.Active || user.MustChangePassword {
+		return inference.ErrDenied
+	}
+	liveRoles, err := domain.ParseRoles(user.Roles)
+	if err != nil {
+		return inference.ErrDenied
+	}
+	roles := make([]domain.Role, none, len(p.Roles))
+	for _, role := range p.Roles {
+		if slices.Contains(liveRoles, role) {
+			roles = append(roles, role)
+		}
+	}
+	current := domain.Principal{
+		UserID:  p.UserID,
+		Roles:   roles,
+		Source:  p.Source,
+		TokenID: p.TokenID,
+		Scopes:  slices.Clone(p.Scopes),
+	}
+	if current.Source == domain.SourceAPIToken {
+		projScope := "pasu_projects:read"
+		if bundle.writeScope {
+			projScope = "pasu_projects:write"
+		}
+		needed := []string{"pasu_bots:write", projScope}
+		if len(bundle.manifest.Sources) > none {
+			needed = append(needed, "files:read")
+		}
+		for _, scope := range needed {
+			held := false
+			for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff} {
+				if current.HasRole(role) && a.Identity.StillHolds(ctx, current, role, scope) == nil {
+					held = true
+					break
+				}
+			}
+			if !held {
+				return inference.ErrDenied
+			}
+		}
+	}
+	if err := a.pasuBotGuard(ctx, current, true); err != nil {
+		return inference.ErrDenied
+	}
+	readCtx, botRows, err := a.pasuBotReadRows(ctx)
+	if err != nil {
+		return inference.ErrDenied
+	}
+	pol, err := botRows.getPolicy(readCtx)
+	if err != nil {
+		return inference.ErrDenied
+	}
+	bot, found, err := botRows.getBot(readCtx, botID)
+	if err != nil || !found || !a.pasuBotVisible(current, bot) || !bot.Enabled || bot.Archived {
+		return inference.ErrDenied
+	}
+	if bundle.class == inference.Protected {
+		if !slices.Contains(bot.AllowedScopes, "matter") || !slices.Contains(pol.AllowedScopes, "matter") {
+			return inference.ErrDenied
+		}
+	}
+	if err := a.pasuProjectRevalidateBundle(ctx, current, bundle); err != nil {
+		return inference.ErrDenied
+	}
+	return nil
 }
 
 func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
@@ -963,15 +1052,18 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		savedProj  pasuProjectRecord
-		savedDraft pasuProjectDraftRecord
-		promotedF  domain.ID
-		promotedV  domain.ID
+		savedProj         pasuProjectRecord
+		savedDraft        pasuProjectDraftRecord
+		promotedF         domain.ID
+		promotedV         domain.ID
+		markOfficeProtect bool
 	)
 	// Perform project version lock, destination validation, native file write,
 	// project promotion update, and optional task artifact link atomically in
-	// one transaction so stale versions or scope violations leave no orphans.
-	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
+	// one transaction. files.AfterCommit defers version callbacks until commit
+	// and drops stored bytes if any later check rolls back the transaction.
+	txCtx, finishFiles := files.AfterCommit(r.Context())
+	err = audit.WithTx(txCtx, a.Pool, func(ctx context.Context) error {
 		store, err := a.pasuProjectRowsForContext(ctx)
 		if err != nil {
 			return err
@@ -1139,6 +1231,25 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
+			isProtected := rec.ScopeKind == "matter" || chosenVer.DataClass == string(inference.Protected)
+			if !isProtected {
+				for _, src := range chosenVer.Manifest.Sources {
+					f, fErr := a.Files.Get(ctx, p, src.FileID)
+					if fErr != nil || f.MatterID != nil {
+						isProtected = true
+						break
+					}
+					prot, pErr := a.pasuFileIsProtected(ctx, p, src.FileID)
+					if pErr != nil || prot {
+						isProtected = true
+						break
+					}
+				}
+			}
+			if isProtected && rec.ScopeKind != "matter" {
+				markOfficeProtect = true
+			}
+
 			at := domain.UnixMicroUTC(a.now())
 			dr.State = "promoted"
 			dr.PromotedFileID = promotedF
@@ -1202,6 +1313,11 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if markOfficeProtect {
+			if err := store.markProtectedFile(ctx, p.UserID, promotedF); err != nil {
+				return err
+			}
+		}
 		_, err = a.Audit.Record(ctx, p, audit.Change{
 			Entity:   "pasu_project",
 			EntityID: projectID,
@@ -1212,6 +1328,7 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 		})
 		return err
 	})
+	finishFiles(err)
 	if err != nil {
 		writeErr(w, err)
 		return

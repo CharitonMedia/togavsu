@@ -740,7 +740,7 @@ func (a *App) pasuChatHistoryProtectedVisited(ctx context.Context, p domain.Prin
 				if err != nil || f.MatterID != nil {
 					return true
 				}
-				protected, tErr := a.pasuFileIsProtectedTranscriptVisited(ctx, p, src.FileID, visited)
+				protected, tErr := a.pasuFileIsProtectedVisited(ctx, p, src.FileID, visited)
 				if tErr != nil || protected {
 					return true
 				}
@@ -754,7 +754,7 @@ func (a *App) pasuChatHistoryProtectedVisited(ctx context.Context, p domain.Prin
 			if err != nil || f.MatterID != nil {
 				return true
 			}
-			protected, tErr := a.pasuFileIsProtectedTranscriptVisited(ctx, p, att.FileID, visited)
+			protected, tErr := a.pasuFileIsProtectedVisited(ctx, p, att.FileID, visited)
 			if tErr != nil || protected {
 				return true
 			}

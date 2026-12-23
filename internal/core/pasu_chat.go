@@ -966,7 +966,8 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 	pasuChatFilingMu.Lock()
 	defer pasuChatFilingMu.Unlock()
 	var result any
-	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
+	txCtx, finishFiles := files.AfterCommit(r.Context())
+	err = audit.WithTx(txCtx, a.Pool, func(ctx context.Context) error {
 		rows, err := a.pasuChatRowsForContext(ctx)
 		if err != nil {
 			return err
@@ -990,6 +991,7 @@ func (a *App) pasuChatFiling(w http.ResponseWriter, r *http.Request) {
 		result, err = a.pasuChatSaveFiling(r.WithContext(ctx), p, rec, in.Destination, matterID, in.FolderID, transcript, pasuChatSHA256(transcript))
 		return err
 	})
+	finishFiles(err)
 	if err != nil {
 		writeErr(w, err)
 		return

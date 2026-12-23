@@ -498,6 +498,14 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 		s.dropObject(ctx, loc)
 		return VersionView{}, err
 	}
+	if b := batchOf(ctx); b != nil {
+		savedFile, getErr := s.st.getFile(ctx, fileID)
+		b.rollback = append(b.rollback, func(after context.Context) { s.dropObject(context.WithoutCancel(after), loc) })
+		if getErr == nil {
+			b.commit = append(b.commit, func(after context.Context) { s.versionCreated(after, savedFile, v) })
+		}
+		return s.versionView(ctx, v)
+	}
 	f, err = s.st.getFile(ctx, fileID)
 	if err == nil {
 		s.versionCreated(ctx, f, v)

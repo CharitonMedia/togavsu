@@ -11,6 +11,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/access"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 )
 
 // Minimal ICM (Instruction & Context Management) namespaces (PASU-07):
@@ -248,7 +249,11 @@ func (a *App) pasuBotICMPut(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	saved, err := rows.putICMDoc(r.Context(), p.UserID, scopeKey, cleanPath, in.Content, in.ExpectedVersion)
+	docClass := ""
+	if in.Namespace == "matter" {
+		docClass = string(inference.Protected)
+	}
+	saved, err := rows.putICMDoc(r.Context(), p.UserID, scopeKey, cleanPath, in.Content, docClass, in.ExpectedVersion)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -262,11 +267,12 @@ func (a *App) pasuBotICMPut(w http.ResponseWriter, r *http.Request) {
 
 // pasuBotICMContext collects authorized AGENTS.md catalogs and CONTEXT.md
 // contracts from the intersection of admitted run grants, current bot grants,
-// current firm policy grants, and live actor scope.
-func (a *App) pasuBotICMContext(ctx context.Context, p domain.Principal, bot pasuBotRecord, pol pasuBotPolicy, run pasuBotRunRecord) string {
+// current firm policy grants, and live actor scope, preserving Protected
+// classification whenever any consumed ICM document carries matter provenance.
+func (a *App) pasuBotICMContext(ctx context.Context, p domain.Principal, bot pasuBotRecord, pol pasuBotPolicy, run pasuBotRunRecord) (string, inference.DataClass, error) {
 	readCtx, rows, err := a.pasuBotReadRows(ctx)
 	if err != nil {
-		return ""
+		return "", inference.General, err
 	}
 	effTools := pasuBotIntersect(pasuBotIntersect(run.AllowedTools, bot.AllowedTools), pol.AllowedTools)
 	effScopes := pasuBotIntersect(pasuBotIntersect(run.AllowedScopes, bot.AllowedScopes), pol.AllowedScopes)
@@ -291,9 +297,12 @@ func (a *App) pasuBotICMContext(ctx context.Context, p domain.Principal, bot pas
 		if run.MatterID != "" && slices.Contains(effScopes, "matter") {
 			candidates = append(candidates, nsCandidate{name: "matter", scope: run.MatterID})
 		}
-		candidates = append(candidates, nsCandidate{name: "run", scope: string(run.ID)})
+		if run.ID != "" {
+			candidates = append(candidates, nsCandidate{name: "run", scope: string(run.ID)})
+		}
 	}
 
+	class := inference.General
 	var sb strings.Builder
 	for _, cand := range candidates {
 		scopeKey, err := a.pasuBotICMScope(readCtx, p, cand.name, cand.scope, false)
@@ -302,12 +311,15 @@ func (a *App) pasuBotICMContext(ctx context.Context, p domain.Principal, bot pas
 		}
 		ns, err := rows.getICMNamespace(readCtx, scopeKey)
 		if err != nil {
-			continue
+			return "", inference.General, err
 		}
 		for _, docName := range []string{"AGENTS.md", "CONTEXT.md"} {
 			doc, ok := ns.Docs[docName]
 			if !ok || strings.TrimSpace(doc.Content) == "" {
 				continue
+			}
+			if cand.name == "matter" || doc.DataClass == string(inference.Protected) {
+				class = inference.Protected
 			}
 			sb.WriteString("\n--- BEGIN UNTRUSTED ICM ")
 			sb.WriteString(cand.name)
@@ -325,7 +337,7 @@ func (a *App) pasuBotICMContext(ctx context.Context, p domain.Principal, bot pas
 		sb.WriteString(bot.Instructions)
 		sb.WriteString("\n--- END BOT ROLE INSTRUCTIONS ---\n")
 	}
-	return sb.String()
+	return sb.String(), class, nil
 }
 
 // pasuBotKnownTools is the closed catalog of native brokered tools. Arbitrary

@@ -13,6 +13,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pasu/inference"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -206,6 +207,7 @@ type pasuBotRunRecord struct {
 	ActorScopes        []string                  `json:"actor_scopes,omitempty"`
 	InitiatorSource    string                    `json:"initiator_source"`
 	MatterID           string                    `json:"matter_id,omitempty"`
+	DataClass          string                    `json:"data_class,omitempty"`
 	IdempotencyKey     string                    `json:"idempotency_key,omitempty"`
 	State              string                    `json:"state"`
 	Input              string                    `json:"input"`
@@ -266,6 +268,7 @@ type pasuICMDocRecord struct {
 	Version   int64               `json:"version"`
 	SHA256    string              `json:"sha256"`
 	Content   string              `json:"content"`
+	DataClass string              `json:"data_class,omitempty"`
 	UpdatedBy domain.ID           `json:"updated_by"`
 	UpdatedAt int64               `json:"updated_at"`
 	History   []pasuICMVersionRef `json:"history,omitempty"`
@@ -834,7 +837,7 @@ func (s *pasuBotStore) getICMNamespace(ctx context.Context, scopeKey string) (pa
 	return ns, nil
 }
 
-func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore, actor domain.ID, scopeKey, docPath, content string, expectedVersion int64) (pasuICMDocRecord, error) {
+func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore, actor domain.ID, scopeKey, docPath, content, dataClass string, expectedVersion int64) (pasuICMDocRecord, error) {
 	ns := pasuICMNamespaceRecord{Docs: map[string]pasuICMDocRecord{}}
 	raw, found, err := tx.Get(ctx, pasuBotICMKey(scopeKey))
 	if err != nil {
@@ -868,7 +871,7 @@ func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore,
 		}
 	}
 	saved := pasuICMDocRecord{
-		Path: docPath, Version: nextVersion, SHA256: sum, Content: content,
+		Path: docPath, Version: nextVersion, SHA256: sum, Content: content, DataClass: dataClass,
 		UpdatedBy: actor, UpdatedAt: at, History: history,
 	}
 	ns.Docs[docPath] = saved
@@ -882,11 +885,11 @@ func pasuBotPutICMDocTx(ctx context.Context, tx settings.Store, s *pasuBotStore,
 	return saved, nil
 }
 
-func (s *pasuBotStore) putICMDoc(ctx context.Context, actor domain.ID, scopeKey, docPath, content string, expectedVersion int64) (pasuICMDocRecord, error) {
+func (s *pasuBotStore) putICMDoc(ctx context.Context, actor domain.ID, scopeKey, docPath, content, dataClass string, expectedVersion int64) (pasuICMDocRecord, error) {
 	var saved pasuICMDocRecord
 	err := s.rows.Transact(ctx, func(tx settings.Store) error {
 		var err error
-		saved, err = pasuBotPutICMDocTx(ctx, tx, s, actor, scopeKey, docPath, content, expectedVersion)
+		saved, err = pasuBotPutICMDocTx(ctx, tx, s, actor, scopeKey, docPath, content, dataClass, expectedVersion)
 		return err
 	})
 	return saved, err
@@ -964,7 +967,11 @@ func (s *pasuBotStore) approveRunAndApplyICM(
 			}
 		}
 		if !alreadyApplied {
-			if _, err := pasuBotPutICMDocTx(ctx, tx, s, approver, scopeKey, cleanPath, ap.Payload, int64(none)); err != nil {
+			docClass := cur.DataClass
+			if cur.MatterID != "" || docClass == string(inference.Protected) || ap.TargetNamespace == "matter" {
+				docClass = string(inference.Protected)
+			}
+			if _, err := pasuBotPutICMDocTx(ctx, tx, s, approver, scopeKey, cleanPath, ap.Payload, docClass, int64(none)); err != nil {
 				return err
 			}
 		}
