@@ -154,7 +154,7 @@ func fileMissingImportFields(f fileRow) []string {
 	if f.SourceDate == "" {
 		missing = append(missing, "source_date")
 	}
-	if f.Category == "" {
+	if f.SourceCategory == "" {
 		missing = append(missing, "category_id")
 	}
 	if f.DocumentType == "" {
@@ -176,7 +176,7 @@ func fileImportMetadata(f fileRow) *ImportMetadata {
 	}
 	return &ImportMetadata{
 		SourceDate:              optString(f.SourceDate),
-		CategoryID:              optString(f.Category),
+		CategoryID:              optString(f.SourceCategory),
 		DocumentType:            optString(f.DocumentType),
 		Summary:                 optString(f.ImportSummary),
 		SourceStatus:            status,
@@ -194,7 +194,7 @@ func fileImportAuditSummary(f fileRow) string {
 	if date == "" {
 		date = "missing"
 	}
-	cat := f.Category
+	cat := f.SourceCategory
 	if cat == "" {
 		cat = "missing"
 	}
@@ -230,8 +230,8 @@ func parseSourceDate(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	if len(raw) == 10 {
-		if _, err := time.Parse("2006-01-02", raw); err == nil {
+	if len(raw) == len(time.DateOnly) {
+		if _, err := time.Parse(time.DateOnly, raw); err == nil {
 			return raw, nil
 		}
 		return "", domain.Invalid("source_date", "source_date must be YYYY-MM-DD or an RFC3339 timestamp")
@@ -505,13 +505,17 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	if status == "" && nf.Origin == "received" {
 		status = "received"
 	}
+	sourceCat := ""
+	if nf.Imported {
+		sourceCat = nf.Category
+	}
 	f := fileRow{File: domain.File{
 		Meta: fm, Name: nf.Name, Extension: extensionOf(nf.Name), MatterID: nf.MatterID, ContactID: nf.ContactID,
 		Folder: string(nf.FolderID), Category: nf.Category, Status: status, Origin: nf.Origin, AttorneyOnly: nf.AttorneyOnly,
 		SharedWithClient: nf.SharedWithClient, Library: nf.Library, Source: nf.Source, ArrivedName: nf.Name,
 		LockedFields: "[]", CurrentVersionID: vm.ID,
 	}, FinancialClass: class, Record: nf.Record,
-		Imported: nf.Imported, SourceDate: nf.SourceDate, DocumentType: nf.DocumentType,
+		Imported: nf.Imported, SourceDate: nf.SourceDate, SourceCategory: sourceCat, DocumentType: nf.DocumentType,
 		ImportSummary: nf.ImportSummary, SourceStatus: nf.SourceStatus, SourceUnavailableReason: nf.SourceUnavailableReason}
 	if f.Category != "" {
 		lock(&f, "category")
@@ -1458,13 +1462,14 @@ func (s *Service) History(ctx context.Context, p domain.Principal, id domain.ID)
 // of the flag itself, and blanks the old value of each field's first change after an
 // attorney-only stretch, since that value was set while the file was hidden.
 func (s *Service) historyFor(ctx context.Context, p domain.Principal, f fileRow, rows []domain.AuditEntry) ([]domain.AuditEntry, error) {
+	isClient := clientOnly(p)
 	hidden := f
 	hidden.AttorneyOnly = true
 	d, err := s.decide(ctx, p, hidden, domain.ActionRead, nil)
 	if err != nil {
 		return nil, err
 	}
-	if d.Allow && !d.Redact {
+	if d.Allow && !d.Redact && !isClient {
 		return rows, nil
 	}
 	restricted := f.AttorneyOnly
@@ -1486,6 +1491,9 @@ func (s *Service) historyFor(ctx context.Context, p domain.Principal, f fileRow,
 			continue
 		}
 		if restricted {
+			continue
+		}
+		if isClient && a.Field == "import_metadata" {
 			continue
 		}
 		if after && !fresh[a.Field] {

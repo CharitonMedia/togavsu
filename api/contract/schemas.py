@@ -290,6 +290,9 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
             patch.pop("required", None)
             note = " Patch: every field is optional."
             patch["description"] = (patch.get("description") or name) + note
+            if name == "NoteWrite":
+                for field in ("imported", "original_date", "original_author_id", "source_author"):
+                    patch["properties"].pop(field, None)
             if name == "CalendarEventWrite":
                 patch["properties"]["video"] = _null(_ref("CalendarVideoPatch"))
             generated[name + "Patch"] = patch
@@ -2413,6 +2416,22 @@ SCHEMAS = _register(
             },
             ["upload_id"],
             "Publishes one staged upload. upload_id is unique in the batch. A repeated id rejects the batch. Publishing an upload that already has a file replays that file and emits no new version event. library true requires matter_id and contact_id null.",
+        ),
+        "FileVersionWrite": _obj(
+            {
+                "upload_id": _uuid(),
+                "matter_id": _null(_uuid()),
+                "contact_id": _null(_uuid()),
+                "name": {"type": "string"},
+                "status": _enum(["draft", "final", "executed", "filed", "received"]),
+                "on_behalf_of_user_id": _uuid("Optional file author."),
+                "attorney_only": {"type": "boolean"},
+                "shared_with_client": {"type": "boolean"},
+                "library": {"type": "boolean"},
+                "record": {"type": "boolean"},
+            },
+            ["upload_id"],
+            "Attaches one staged upload as a new version on an existing file. Historical file-creation import metadata fields are not accepted here.",
         ),
         "BackgroundFileGrantRequest": {
             "description": "Matter publication names one authorized matter. Unassigned ingestion names no matter. The body can't name a module id, a role, or an expiry.",

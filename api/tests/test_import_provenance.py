@@ -78,6 +78,11 @@ class ImportProvenanceContractTest(unittest.TestCase):
             "missing_original_fields": ["original_date", "original_author"],
         })
 
+        # NoteWritePatch omits create-only provenance fields.
+        note_patch = self.spec["components"]["schemas"]["NoteWritePatch"]
+        for field in ("imported", "original_date", "original_author_id", "source_author"):
+            self.assertNotIn(field, note_patch["properties"])
+
         # Unknown missing field name is rejected.
         with self.assertRaises(ValidationError):
             note_read.validate({
@@ -158,6 +163,17 @@ class ImportProvenanceContractTest(unittest.TestCase):
                 "missing_fields": ["source_date", "category_id", "document_type", "summary"],
             },
         })
+
+        # addFileVersion uses FileVersionWrite without import metadata fields.
+        ver_op = self.spec["paths"]["/api/v1/files/{file_id}/versions"]["post"]
+        self.assertEqual(
+            ver_op["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/FileVersionWrite",
+        )
+        ver_write = _validator(self.spec, "FileVersionWrite")
+        ver_write.validate({"upload_id": uid})
+        with self.assertRaises(ValidationError):
+            ver_write.validate({"upload_id": uid, "imported": True, "source_date": "2021-08-19"})
 
         # Verify files.max_upload_bytes setting exists in the published catalog.
         settings_by_key = {row["key"]: row for row in self.spec["x-togavsu-settings"]}

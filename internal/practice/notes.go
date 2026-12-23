@@ -354,8 +354,8 @@ func parseHistoricalDate(field, raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	if len(raw) == 10 {
-		if _, err := time.Parse("2006-01-02", raw); err == nil {
+	if len(raw) == len(time.DateOnly) {
+		if _, err := time.Parse(time.DateOnly, raw); err == nil {
 			return raw, nil
 		}
 		return "", domain.Invalid(field, field+" must be YYYY-MM-DD or an RFC3339 timestamp")
@@ -368,16 +368,16 @@ func parseHistoricalDate(field, raw string) (string, error) {
 }
 
 func noteEffectiveDate(row *domain.Note) string {
-	if row.Imported && len(row.OriginalDate) >= 10 {
-		return row.OriginalDate[:10]
+	if row.Imported && len(row.OriginalDate) >= len(time.DateOnly) {
+		return row.OriginalDate[:len(time.DateOnly)]
 	}
-	return row.CreatedAt.Format("2006-01-02")
+	return row.CreatedAt.Format(time.DateOnly)
 }
 
 func noteEffectiveTime(row *domain.Note) time.Time {
 	if row.Imported && row.OriginalDate != "" {
-		if len(row.OriginalDate) == 10 {
-			if t, err := time.Parse("2006-01-02", row.OriginalDate); err == nil {
+		if len(row.OriginalDate) == len(time.DateOnly) {
+			if t, err := time.Parse(time.DateOnly, row.OriginalDate); err == nil {
 				return t.UTC()
 			}
 		}

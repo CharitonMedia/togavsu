@@ -108,6 +108,25 @@ func TestPGIMPORT06StagedFileImportMetadata(t *testing.T) {
 	if err != nil || !slices.Contains(tender.Skipped, "category") || *tender.File.CategoryID != "discovery" {
 		t.Fatalf("Doc Tender overwrote imported category: %+v (%v)", tender, err)
 	}
+	// Ordinary category edit changes mutable files.category without altering historical import_metadata.category_id.
+	editedCat := "correspondence"
+	edited, err := e.svc.UpdateMetadata(ctx, e.staff, pub.ID, Metadata{CategoryID: &editedCat})
+	if err != nil || edited.CategoryID == nil || *edited.CategoryID != "correspondence" {
+		t.Fatalf("UpdateMetadata category = %+v (%v)", edited, err)
+	}
+	if edited.ImportMetadata == nil || edited.ImportMetadata.CategoryID == nil || *edited.ImportMetadata.CategoryID != "discovery" || len(edited.ImportMetadata.MissingFields) != 0 {
+		t.Fatalf("UpdateMetadata mutated historical import_metadata.category_id: %+v", edited.ImportMetadata)
+	}
+	// Adding a version must reject import metadata fields before consuming the staged upload.
+	verUp := stageUpload(t, c, e.open, "v2.txt", "second version bytes\n")
+	if code, _ := c.json("POST", "/api/v1/files/"+string(pub.ID)+"/versions", map[string]any{
+		"upload_id": verUp, "imported": true, "source_date": "2022-02-02",
+	}, nil); code != http.StatusBadRequest {
+		t.Fatalf("addFileVersion with import metadata: got status %d, want 400", code)
+	}
+	if st := e.uploadStatus(verUp); st != "staged" {
+		t.Fatalf("rejected addFileVersion consumed upload: status=%q", st)
+	}
 
 	// 2. Bulk staged import: partial missing values and explicit unavailable source.
 	upPartial := stageUpload(t, c, e.open, "partial-legacy.txt", "partial legacy file\n")
@@ -145,6 +164,16 @@ func TestPGIMPORT06StagedFileImportMetadata(t *testing.T) {
 		!slices.Equal(partial.ImportMetadata.MissingFields, []string{"category_id", "document_type", "summary"}) {
 		t.Fatalf("partial import_metadata = %+v", partial.ImportMetadata)
 	}
+	// Later Doc Tender classification on an imported file with missing source category
+	// updates native category_id but keeps import_metadata.category_id nil and missing.
+	partialTender, err := e.svc.ApplyTender(ctx, sys, partial.ID, TenderUpdate{Category: "correspondence"})
+	if err != nil || partialTender.File.CategoryID == nil || *partialTender.File.CategoryID != "correspondence" {
+		t.Fatalf("ApplyTender on missing-category import = %+v (%v)", partialTender, err)
+	}
+	if partialTender.File.ImportMetadata == nil || partialTender.File.ImportMetadata.CategoryID != nil ||
+		!slices.Equal(partialTender.File.ImportMetadata.MissingFields, []string{"category_id", "document_type", "summary"}) {
+		t.Fatalf("ApplyTender overwrote missing historical category provenance: %+v", partialTender.File.ImportMetadata)
+	}
 	unavail := batch.Data[1]
 	if unavail.ImportMetadata == nil ||
 		unavail.ImportMetadata.SourceStatus != "unavailable" ||
@@ -176,6 +205,28 @@ func TestPGIMPORT06StagedFileImportMetadata(t *testing.T) {
 	}
 	if clientView.ImportMetadata != nil {
 		t.Fatalf("client read exposed internal import_metadata: %+v", clientView.ImportMetadata)
+	}
+	clientHist, err := e.svc.History(ctx, e.client, shared.ID)
+	if err != nil {
+		t.Fatalf("client reading shared file history: %v", err)
+	}
+	for _, row := range clientHist {
+		if row.Field == "import_metadata" {
+			t.Fatalf("client history exposed internal import_metadata audit row: %+v", row)
+		}
+	}
+	staffSharedHist, err := e.svc.History(ctx, e.staff, shared.ID)
+	if err != nil {
+		t.Fatalf("staff reading shared file history: %v", err)
+	}
+	var sawSharedImportMeta bool
+	for _, row := range staffSharedHist {
+		if row.Field == "import_metadata" {
+			sawSharedImportMeta = true
+		}
+	}
+	if !sawSharedImportMeta {
+		t.Fatalf("staff history missing import_metadata audit row: %+v", staffSharedHist)
 	}
 
 	e.modules(map[string]bool{"client-portal": true})
@@ -327,8 +378,8 @@ func TestPGIMPORT06ConfiguredUploadLimitAndAccessControl(t *testing.T) {
 	}
 	if _, err := e.svc.CreateUpload(ctx, e.client, UploadRequest{
 		FileName: "other-matter.bin", MatterID: e.second, SizeBytes: 16,
-	}); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("client upload to unrelated matter = %v, want not_found", err)
+	}); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("client upload to unrelated matter = %v, want forbidden", err)
 	}
 	if _, err := e.svc.GetUpload(ctx, e.attorney, bigUp.ID); !isCode(err, domain.CodeNotFound) {
 		t.Fatalf("another user reading staff upload = %v, want not_found", err)
