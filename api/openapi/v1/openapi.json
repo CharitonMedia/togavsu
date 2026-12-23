@@ -109871,10 +109871,6 @@
             "format": "date",
             "description": "Optional close date, YYYY-MM-DD. Allowed and required only when creating a matter with status closed, on or after opened_on."
           },
-          "close_reason": {
-            "type": "string",
-            "description": "Optional close reason when creating a matter with status closed."
-          },
           "statute_of_limitations_on": {
             "anyOf": [
               {

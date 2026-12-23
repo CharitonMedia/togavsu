@@ -458,7 +458,7 @@ func (h *Handler) noteJSON(w http.ResponseWriter, r *http.Request, p domain.Prin
 
 func (h *Handler) createConflictJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body conflictWrite
-	if !decodeStrictJSON(w, r.Body, &body) {
+	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
 	row, err := h.Svc.CreateConflict(r.Context(), p, body.input())

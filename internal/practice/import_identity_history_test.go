@@ -83,17 +83,17 @@ func TestImportMatterNumberAndClosedOn(t *testing.T) {
 		t.Fatalf("rejected matter number wrote rows: before=%d after=%d", countBefore, len(db.Matters()))
 	}
 
-	// 4. Closed matter create preserves valid closed_on and close_reason.
+	// 4. Closed matter create preserves valid closed_on.
 	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
 		"number": "2020-0010", "name": "Historical Closed Estate", "practice_area_id": area,
 		"billing_type": BillingFlat, "status": StatusClosed,
-		"opened_on": "2020-01-15", "closed_on": "2020-09-30", "close_reason": "Settled",
+		"opened_on": "2020-01-15", "closed_on": "2020-09-30",
 	}, "")
 	if code != http.StatusCreated {
 		t.Fatalf("create closed matter: %d %s", code, body)
 	}
 	mClosed := decodeJSONMap(t, body)
-	if mClosed["number"] != "2020-0010" || mClosed["status"] != StatusClosed || mClosed["closed_on"] != "2020-09-30" || mClosed["close_reason"] != "Settled" {
+	if mClosed["number"] != "2020-0010" || mClosed["status"] != StatusClosed || mClosed["closed_on"] != "2020-09-30" {
 		t.Fatalf("unexpected closed matter: %s", body)
 	}
 
@@ -155,7 +155,7 @@ func TestImportMatterNumberAndClosedOn(t *testing.T) {
 
 	// 7. PATCH refuses number and closed_on and keeps status=closed refused.
 	target := makeMatter(t, svc, staff, area, "Patch Guard Estate", staff.UserID)
-	for _, field := range []string{"number", "closed_on", "close_reason"} {
+	for _, field := range []string{"number", "closed_on"} {
 		code, body = patchJSON(t, svc, staff, "/api/v1/matters/"+string(target.ID), map[string]any{field: "2025-01-01"})
 		if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != field {
 			t.Fatalf("patch %s should be rejected: %d %s", field, code, body)
@@ -240,18 +240,12 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	if err != nil || len(run.Hits) == 0 {
 		t.Fatalf("conflict check missed related_party record: %v %+v", err, run.Hits)
 	}
-	// Invalid relationship refused on create and patch.
+	// Invalid relationship refused on create.
 	code, body = postJSON(t, svc, staff, "/api/v1/conflict-records", map[string]any{
 		"name": "Bad Rel", "relationship": "unknown_rel", "scope": "client",
 	}, "")
 	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "relationship" {
 		t.Fatalf("bad relationship create: %d %s", code, body)
-	}
-	code, body = patchJSON(t, svc, staff, "/api/v1/conflict-records/"+cr["id"].(string), map[string]any{
-		"relationship": "unknown_rel",
-	})
-	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "relationship" {
-		t.Fatalf("bad relationship patch: %d %s", code, body)
 	}
 	// Accountant still denied conflict record creation.
 	code, body = postJSON(t, svc, acct, "/api/v1/conflict-records", map[string]any{

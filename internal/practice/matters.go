@@ -688,7 +688,6 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	}
 	number := prev.Number
 	closedOn := prev.ClosedOn
-	closeReason := prev.CloseReason
 	if create {
 		number = in.Number
 		if status == StatusClosed {
@@ -702,20 +701,16 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 				return domain.Matter{}, domain.Invalid("closed_on", "closed_on cannot be before opened_on")
 			}
 			closedOn = in.ClosedOn
-			closeReason = strings.TrimSpace(in.CloseReason)
 		} else {
 			if in.ClosedOnSet || in.ClosedOn != "" {
 				return domain.Matter{}, domain.Invalid("closed_on", "closed_on is only allowed for a closed matter")
-			}
-			if strings.TrimSpace(in.CloseReason) != "" {
-				return domain.Matter{}, domain.Invalid("close_reason", "close_reason is only allowed for a closed matter")
 			}
 		}
 	}
 	row := domain.Matter{
 		Meta: meta, Number: number, Name: name, PracticeAreaID: in.PracticeAreaID, Status: status,
 		Stage: in.Stage, CaseNumber: in.CaseNumber, Court: in.Court, CountyID: in.CountyID,
-		ClientPosition: in.ClientPosition, OpenedOn: opened, ClosedOn: closedOn, CloseReason: closeReason,
+		ClientPosition: in.ClientPosition, OpenedOn: opened, ClosedOn: closedOn, CloseReason: prev.CloseReason,
 		StatuteOfLimitations: in.StatuteOfLimitations, BillingType: billing, FlatFeeCents: in.FlatFeeCents,
 		MatterRateCents: in.MatterRateCents, ResponsibleAttorneyID: in.ResponsibleAttorneyID,
 		AssignedStaffID: in.AssignedStaffID, ReferralSourceID: in.ReferralSourceID, Archived: prev.Archived,

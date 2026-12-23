@@ -274,7 +274,7 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
         if name == "MatterWrite":
             patch = copy.deepcopy(schema)
             patch.pop("required", None)
-            for field in ("number", "closed_on", "close_reason"):
+            for field in ("number", "closed_on"):
                 patch["properties"].pop(field, None)
             patch["properties"]["status"] = _enum(
                 ["prospect", "open", "on_hold"],
@@ -653,7 +653,6 @@ SCHEMAS = _register(
                 "client_position": {"type": "string"},
                 "opened_on": _date(),
                 "closed_on": _date("Optional close date, YYYY-MM-DD. Allowed and required only when creating a matter with status closed, on or after opened_on."),
-                "close_reason": {"type": "string", "description": "Optional close reason when creating a matter with status closed."},
                 "statute_of_limitations_on": _null(_date()),
                 "billing_type": _BILLING,
                 "flat_fee_cents": _null(_cents()),

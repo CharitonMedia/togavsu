@@ -32,14 +32,14 @@ class ImportIdentityHistoryContractTest(unittest.TestCase):
     def test_matter_create_patch_and_close_schemas(self):
         create = self.schemas["MatterWrite"]
         self.assertFalse(create["additionalProperties"])
-        for field in ("number", "closed_on", "close_reason"):
+        for field in ("number", "closed_on"):
             self.assertIn(field, create["properties"])
             self.assertNotIn(field, create["required"])
         self.assertEqual(create["properties"]["closed_on"]["format"], "date")
 
         patch = self.schemas["MatterWritePatch"]
         self.assertFalse(patch["additionalProperties"])
-        for field in ("number", "closed_on", "close_reason"):
+        for field in ("number", "closed_on"):
             self.assertNotIn(field, patch["properties"])
         self.assertEqual(set(patch["properties"]["status"]["enum"]), {"prospect", "open", "on_hold"})
 

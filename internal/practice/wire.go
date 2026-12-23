@@ -51,9 +51,8 @@ type matterWrite struct {
 
 type matterCreateWrite struct {
 	matterWrite
-	Number      nullableIntake `json:"number"`
-	ClosedOn    nullableIntake `json:"closed_on"`
-	CloseReason *string        `json:"close_reason"`
+	Number   nullableIntake `json:"number"`
+	ClosedOn nullableIntake `json:"closed_on"`
 }
 
 func (w matterCreateWrite) input() MatterInput {
@@ -69,9 +68,6 @@ func (w matterCreateWrite) input() MatterInput {
 		if w.ClosedOn.value != nil {
 			in.ClosedOn = *w.ClosedOn.value
 		}
-	}
-	if w.CloseReason != nil {
-		in.CloseReason = *w.CloseReason
 	}
 	return in
 }

@@ -31,7 +31,7 @@ func TestImportIdentityHistoryOnCore(t *testing.T) {
 			map[string]any{
 				"number": "2022-0102", "name": "Historical Closed Matter", "practice_area_id": area,
 				"billing_type": "flat", "status": "closed", "opened_on": "2022-03-01",
-				"closed_on": "2022-11-18", "close_reason": "Completed before migration",
+				"closed_on": "2022-11-18",
 			},
 		},
 	})

@@ -215,7 +215,6 @@ type MatterInput struct {
 	OpenedOn              string
 	ClosedOn              string
 	ClosedOnSet           bool
-	CloseReason           string
 	StatuteOfLimitations  string
 	BillingType           string
 	FlatFeeCents          domain.Cents
