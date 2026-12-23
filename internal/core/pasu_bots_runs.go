@@ -752,6 +752,24 @@ func (a *App) pasuBotRunApprove(w http.ResponseWriter, r *http.Request) {
 			if !bot.Enabled || bot.Archived {
 				return "", "", domain.Conflict("the bot was disabled or archived before approval")
 			}
+			if !a.pasuBotVisible(p, bot) {
+				return "", "", domain.Conflict("the bot is no longer available before approval")
+			}
+			actorUser, uErr := a.Users.Get(r.Context(), cur.ActorID)
+			if uErr != nil || !actorUser.Active || actorUser.MustChangePassword {
+				return "", "", domain.Forbidden("the run actor is no longer active")
+			}
+			actorRoles, rErr := domain.ParseRoles(actorUser.Roles)
+			if rErr != nil {
+				return "", "", domain.Forbidden("the run actor roles could not be verified")
+			}
+			actorLive := domain.Principal{UserID: cur.ActorID, Roles: actorRoles}
+			if !a.pasuBotVisible(actorLive, bot) {
+				return "", "", domain.Conflict("the bot is no longer published or available to the run actor")
+			}
+			if cur.InitiatorSource == "background" && (!pol.AllowBackground || !bot.BackgroundGrant) {
+				return "", "", domain.Forbidden("background grant was revoked before approval")
+			}
 			effTools := pasuBotIntersect(pasuBotIntersect(cur.AllowedTools, bot.AllowedTools), pol.AllowedTools)
 			if !slices.Contains(effTools, "icm.write") {
 				return "", "", domain.Forbidden("icm.write grant was revoked")

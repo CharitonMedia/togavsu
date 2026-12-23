@@ -165,15 +165,25 @@ type pasuProjectDraftView struct {
 }
 
 func (a *App) pasuProjectDraftViewFor(ctx context.Context, p domain.Principal, rec *pasuProjectRecord, dr pasuProjectDraftRecord) pasuProjectDraftView {
-	return a.pasuProjectDraftViewWithContent(ctx, p, rec, dr, true)
+	return a.pasuProjectDraftViewWithContent(ctx, p, rec, dr, int64(none), true)
 }
 
-func (a *App) pasuProjectDraftViewWithContent(ctx context.Context, p domain.Principal, rec *pasuProjectRecord, dr pasuProjectDraftRecord, includeContent bool) pasuProjectDraftView {
+func (a *App) pasuProjectDraftViewWithContent(ctx context.Context, p domain.Principal, rec *pasuProjectRecord, dr pasuProjectDraftRecord, visibleVersion int64, includeAll bool) pasuProjectDraftView {
 	vers := make([]pasuProjectDraftVersionView, none, len(dr.Versions))
 	for _, v := range dr.Versions {
+		show := includeAll || (visibleVersion > int64(none) && v.Version == visibleVersion)
 		content := ""
-		if includeContent {
+		manifest := pasuProjectContextManifestView{
+			ProjectID:           v.Manifest.ProjectID,
+			ProjectVersion:      v.Manifest.ProjectVersion,
+			InstructionRevision: v.Manifest.InstructionRevision,
+			InstructionSHA256:   v.Manifest.InstructionSHA256,
+			Sources:             []pasuProjectManifestSource{},
+			CapturedAt:          pasuProjectFormatTime(v.Manifest.CapturedAt),
+		}
+		if show {
 			content = v.Content
+			manifest = a.pasuProjectAuthorizeManifest(ctx, p, rec, v.Manifest)
 		}
 		vers = append(vers, pasuProjectDraftVersionView{
 			Version:            v.Version,
@@ -187,7 +197,7 @@ func (a *App) pasuProjectDraftViewWithContent(ctx context.Context, p domain.Prin
 			Effort:             v.Effort,
 			Provider:           v.Provider,
 			Marker:             v.Marker,
-			Manifest:           a.pasuProjectAuthorizeManifest(ctx, p, rec, v.Manifest),
+			Manifest:           manifest,
 			CreatedAt:          pasuProjectFormatTime(v.CreatedAt),
 		})
 	}
@@ -478,7 +488,7 @@ func (a *App) pasuProjectLaunchChat(w http.ResponseWriter, r *http.Request) {
 			Entity:   "pasu_project",
 			EntityID: bundle.project.ID,
 			Field:    "chat_launch",
-			New:      string(convID),
+			New:      "private",
 		})
 		return err
 	})
@@ -1004,7 +1014,8 @@ func (a *App) pasuProjectResumeDraft(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, a.pasuProjectDraftViewFor(r.Context(), p, &savedProj, savedDraft))
+	canReadDraft := p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "pasu_projects:read")
+	writeJSON(w, http.StatusOK, a.pasuProjectDraftViewWithContent(r.Context(), p, &savedProj, savedDraft, ver.Version, canReadDraft))
 }
 
 // pasuProjectPromoteDraft promotes a separately attributable generated draft
@@ -1346,7 +1357,7 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 	canReadDraft := p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "pasu_projects:read")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project":             a.pasuProjectHydrate(r.Context(), p, savedProj),
-		"draft":               a.pasuProjectDraftViewWithContent(r.Context(), p, &savedProj, savedDraft, canReadDraft),
+		"draft":               a.pasuProjectDraftViewWithContent(r.Context(), p, &savedProj, savedDraft, int64(none), canReadDraft),
 		"promoted_file_id":    promotedF,
 		"promoted_version_id": promotedV,
 	})

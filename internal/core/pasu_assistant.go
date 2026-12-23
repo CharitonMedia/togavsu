@@ -67,6 +67,19 @@ func (a *App) openPasuAssistant() {
 		// stage attempt. The authorize callback rebinds the exact selected key
 		// to this attempt; a drifted key is refused, never re-routed.
 		Dispatch: func(ctx context.Context, p domain.Principal, in pasuassist.DispatchInput) (string, error) {
+			readCtx, botRows, err := a.pasuBotReadRows(ctx)
+			if err != nil {
+				return "", err
+			}
+			pol, err := botRows.getPolicy(readCtx)
+			if err != nil {
+				return "", err
+			}
+			runCtx, release, err := a.acquirePasuBotSlot(ctx, pol, pol.MaxRunSeconds)
+			if err != nil {
+				return "", err
+			}
+			defer release()
 			key := inference.Key{
 				ConnectionID:       in.ConnectionID,
 				ConnectionRevision: in.ConnectionRevision,
@@ -74,14 +87,15 @@ func (a *App) openPasuAssistant() {
 				Operation:          inference.BotStage,
 			}
 			prompt := doctender.Request{
-				Task:   "pasu_assistant",
-				System: assistantWorkerSystem,
-				Parts:  []doctender.Part{{Text: assistantStagePrompt(in)}},
+				Task:      "pasu_assistant",
+				System:    assistantWorkerSystem,
+				Parts:     []doctender.Part{{Text: assistantStagePrompt(in)}},
+				MaxTokens: pol.MaxTokensPerRun,
 			}
 			if in.MatterID != nil {
 				prompt.MatterID = *in.MatterID
 			}
-			res, _, err := a.callPasuInference(ctx, p, inference.Request{Primary: key, Class: in.Class}, prompt,
+			res, _, err := a.callPasuInference(runCtx, p, inference.Request{Primary: key, Class: in.Class}, prompt,
 				func(authCtx context.Context, k inference.Key, c inference.DataClass) error {
 					if k != key || c != in.Class {
 						return inference.ErrDenied
