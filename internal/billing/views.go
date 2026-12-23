@@ -157,9 +157,7 @@ type invoiceClientJSON struct {
 	MatterID                  domain.ID  `json:"matter_id"`
 	Number                    string     `json:"number"`
 	IssuedOn                  string     `json:"issued_on"`
-	DueOn                     string     `json:"due_on,omitempty"`
 	Status                    string     `json:"status"`
-	SourceStatus              string     `json:"source_status,omitempty"`
 	Lines                     []lineJSON `json:"lines"`
 	SubtotalCents             int64      `json:"subtotal_cents"`
 	AdjustmentCents           int64      `json:"adjustment_cents"`

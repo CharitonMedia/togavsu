@@ -53,7 +53,7 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 			map[string]any{
 				"matter_id": m1, "number": "LEG-2023-002", "issued_on": "2023-04-01", "due_on": "2023-04-30",
 				"sent_at": "2023-04-02T09:00:00Z",
-				"status":  "sent", "source_status": "awaiting_trust",
+				"status": "sent", "source_status": "awaiting_trust",
 				"lines": []any{
 					map[string]any{"kind": "flat_fee", "description": "Retainer draw", "amount_cents": 300_00},
 				},

@@ -160,7 +160,7 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 			"payments sum mismatch",
 			map[string]any{
 				"matter_id": m.ID, "number": "BAD-1", "issued_on": "2023-05-01", "status": StatusPaid,
-				"lines":    []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
+				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
 				"payments": []any{map[string]any{"amount_cents": 90_00, "method": "check", "received_on": "2023-05-05"}},
 				"subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 100_00, "amount_paid_cents": 100_00, "balance_due_cents": 0, "write_off_cents": 0,
@@ -182,7 +182,7 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 			map[string]any{
 				"matter_id": m.ID, "number": "BAD-3", "issued_on": "2023-05-01", "sent_at": "2023-05-10", "paid_at": "2023-05-09",
 				"status": StatusPaid,
-				"lines":  []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
+				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
 				"subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 100_00, "amount_paid_cents": 100_00, "balance_due_cents": 0, "write_off_cents": 0,
 			},
@@ -192,7 +192,7 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 			"internal_transfer refused in invoice payments",
 			map[string]any{
 				"matter_id": m.ID, "number": "BAD-4", "issued_on": "2023-05-01", "status": StatusPaid,
-				"lines":    []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
+				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Fee", "amount_cents": 100_00}},
 				"payments": []any{map[string]any{"amount_cents": 100_00, "method": MethodInternal, "received_on": "2023-05-05"}},
 				"subtotal_cents": 100_00, "adjustment_cents": 0, "interest_cents": 0,
 				"total_cents": 100_00, "amount_paid_cents": 100_00, "balance_due_cents": 0, "write_off_cents": 0,
