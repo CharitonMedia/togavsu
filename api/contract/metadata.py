@@ -1186,6 +1186,42 @@ EVENT_EXEMPTIONS = {
         "Versioned ICM namespace documents (firm, user, matter, run) stay in access-checked sealed storage and "
         "emit no activity-stream event."
     ),
+    "createPasuProject": (
+        "Shared project workspace metadata and versioned instructions live in sealed project storage and "
+        "record actor-attributed rows in audit_log without emitting an activity-stream event."
+    ),
+    "updatePasuProject": (
+        "Optimistic-locked shared project metadata, instruction revision, and archive edits land in sealed "
+        "project storage and audit_log only."
+    ),
+    "addPasuProjectEntity": (
+        "Entity organization groups inside a shared project land in sealed project storage and audit_log only."
+    ),
+    "linkPasuProjectRelatedMatter": (
+        "Explicit related-matter links land in sealed project storage and audit_log only."
+    ),
+    "unlinkPasuProjectRelatedMatter": (
+        "Removing a related-matter link updates sealed project storage and audit_log only."
+    ),
+    "linkPasuProjectSource": (
+        "Pinning or updating a native document version reference lands in sealed project storage and audit_log "
+        "only without modifying the native file."
+    ),
+    "removePasuProjectSource": (
+        "Unlinking a source reference updates sealed project storage and audit_log only."
+    ),
+    "postPasuProjectMessage": (
+        "Shared project conversation messages live inside the workspace and audit_log without emitting a "
+        "firm-wide activity-stream event."
+    ),
+    "linkPasuProjectTask": (
+        "Linking a canonical Pasu task to a shared project lands in sealed project storage and audit_log; "
+        "creating a new canonical task emits its own pasu_task.created event through PasuTasks."
+    ),
+    "handoffPasuProjectTask": (
+        "Handing off a project-linked canonical task delegates directly to native Pasu Inbox (pasu_inbox.received) "
+        "and emits no separate project activity-stream event."
+    ),
 }
 
 TRUSTED_KEY_DESCRIPTION = (

@@ -172,6 +172,25 @@ const (
 	PasuBotSecond                = time.Second
 )
 
+// Pasu shared project workspace bounds (PASU-10).
+const (
+	PasuProjectVersionInitial       = 1
+	PasuProjectTitleMaxChars        = 160
+	PasuProjectDescMaxChars         = 2000
+	PasuProjectInstructionsMaxChars = 16000
+	PasuProjectNoteMaxChars         = 500
+	PasuProjectEntityNameMaxChars   = 120
+	PasuProjectMessageMaxChars      = 16000
+	PasuProjectHistoryMax           = 50
+	PasuProjectMaxEntities          = 64
+	PasuProjectMaxRelatedMatters    = 32
+	PasuProjectMaxSources           = 128
+	PasuProjectMaxTasks             = 256
+	PasuProjectMaxMessages          = 500
+	PasuProjectDefaultPageLimit     = 50
+	PasuProjectMaxPageLimit         = 200
+)
+
 // Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.
 const (
 	NotificationTitleMaxChars = 200
