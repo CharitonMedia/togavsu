@@ -304,6 +304,16 @@
       },
       "approved_by": "Patrick Nolan",
       "approval_ref": "December 22, 2026: owner directed building out the Pasu shared project workspace PRs and adding them to the workflow following the collaboration addendum and refinements. Proposed exact lock, subject to owner digest approval in this registry PR."
+    },
+    "pr:398": {
+      "repo": "CharitonMedia/togavsu",
+      "scope": "Core-only alpha release integration of completed build/pasu into current main, preserving both branches' approved product behavior, and reconcile core-side signed packaging roster for all 18 public modules. Existing locks remain intact. Release-aligned module workflow pins handled in separately locked module PRs. Keep the binary distribution hold, global controller holds, migration lock, branch protections, and release acceptance gates intact. No extra feature, export/migration, deployment, model weight redistribution or release publication.",
+      "criteria": {
+        "REL-CYCLE-01": "Integrate exact Pasu contracts without losing current main behavior.",
+        "REL-CYCLE-03": "Package all 18 public modules with release-aligned pins."
+      },
+      "approved_by": "Patrick Nolan",
+      "approval_ref": "December 23, 2026: Owner directed 'Let's go on 1-5' and expressly approved 'Approve all five as one batch' for the five-item release acceptance lock. This PR covers the core portions of approved items 1 and 3; no additional acceptance requirements."
     }
   },
   "task_contracts": {
