@@ -60,7 +60,7 @@ func TestPasuBotICMPathAndElevationGuards(t *testing.T) {
 	}
 }
 
-func pasuBotSetupModels(t *testing.T, d *docsTest, server *httptest.Server, connID string, rev uint64, models ...string) {
+func pasuBotSetupModels(t *testing.T, d *docs, server *httptest.Server, connID string, rev uint64, models ...string) {
 	t.Helper()
 	conn := pasuConnectionView{
 		ID: connID, Revision: rev, Provider: inference.Local, EndpointID: "bot-local-endpoint",
