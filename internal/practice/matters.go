@@ -708,6 +708,9 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 				return domain.Matter{}, domain.Invalid("closed_on", "closed_on cannot be before opened_on")
 			}
 			closedOn = in.ClosedOn
+			if number == "" && !in.DefaultNumber {
+				return domain.Matter{}, domain.Invalid("number", "number is required when creating a closed matter unless default_number is true")
+			}
 		} else {
 			if in.ClosedOnSet || in.ClosedOn != "" {
 				return domain.Matter{}, domain.Invalid("closed_on", "closed_on is only allowed for a closed matter")

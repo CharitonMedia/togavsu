@@ -637,9 +637,9 @@ SCHEMAS = _register(
         ),
         "MatterWrite": _obj(
             {
-                "number": {"type": "string", "minLength": 1, "description": "Optional unique nonblank matter number for import. Omit on ordinary creates to let the server assign the next number from firm.matter_number_format; imported creates require number unless default_number is explicitly true."},
+                "number": {"type": "string", "minLength": 1, "description": "Optional unique nonblank matter number for import. Omit on ordinary open creates to let the server assign the next number from firm.matter_number_format; imported or closed-status creates require number unless default_number is explicitly true."},
                 "imported": {"type": "boolean", "description": "Marks a historical import create. Requires number unless default_number is explicitly true."},
-                "default_number": {"type": "boolean", "description": "Explicitly opts into normal auto-numbering when omitting number on an imported matter create. Cannot be combined with number."},
+                "default_number": {"type": "boolean", "description": "Explicitly opts into normal auto-numbering when omitting number on an imported or closed-status matter create. Cannot be combined with number."},
                 "name": {"type": "string", "minLength": 1},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,

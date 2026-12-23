@@ -109,7 +109,23 @@ func TestImportMatterNumberAndClosedOn(t *testing.T) {
 		t.Fatalf("rejected matter number wrote rows: before=%d after=%d", countBefore, len(db.Matters()))
 	}
 
-	// 4. Closed matter create preserves valid closed_on.
+	// 4. Closed matter create preserves valid closed_on and requires number unless default_number is explicitly true.
+	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
+		"name": "Closed Without Number", "practice_area_id": area,
+		"billing_type": BillingFlat, "status": StatusClosed,
+		"opened_on": "2020-01-15", "closed_on": "2020-09-30",
+	}, "")
+	if code != http.StatusBadRequest || decodeJSONMap(t, body)["field"] != "number" {
+		t.Fatalf("closed matter without number or default_number: %d %s", code, body)
+	}
+	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
+		"default_number": true, "name": "Closed With Explicit Default Number", "practice_area_id": area,
+		"billing_type": BillingFlat, "status": StatusClosed,
+		"opened_on": "2020-01-15", "closed_on": "2020-09-30",
+	}, "")
+	if code != http.StatusCreated || decodeJSONMap(t, body)["number"] != "2026-0003" || decodeJSONMap(t, body)["closed_on"] != "2020-09-30" {
+		t.Fatalf("closed matter with explicit default_number: %d %s", code, body)
+	}
 	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
 		"number": "2020-0010", "name": "Historical Closed Estate", "practice_area_id": area,
 		"billing_type": BillingFlat, "status": StatusClosed,
