@@ -645,7 +645,7 @@ func TestPGPasuTaskMigrationOrdinaryCoreUpgrade(t *testing.T) {
 	}
 	before := make([]db.Migration, 0, len(all))
 	for _, m := range all {
-		if m.Version < 2450 {
+		if m.Version < 2470 {
 			before = append(before, m)
 		}
 	}
@@ -692,7 +692,7 @@ func tryPasuDown(t *testing.T, a *App) error {
 	}
 	defer conn.Close()
 	spec := db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: all, OneTransaction: true}
-	return db.RevertConn(ctx, conn, spec, []int{2450})
+	return db.RevertConn(ctx, conn, spec, []int{2470, 2480})
 }
 
 func isPasuCode(err error, code string) bool {

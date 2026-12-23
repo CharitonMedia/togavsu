@@ -45,6 +45,91 @@ func pasuProjectManifestViewOf(m pasuProjectContextManifest) pasuProjectContextM
 	}
 }
 
+func pasuProjectManifestsMatch(a, b pasuProjectContextManifest) bool {
+	if a.ProjectID != b.ProjectID || a.ProjectVersion != b.ProjectVersion ||
+		a.InstructionRevision != b.InstructionRevision || a.InstructionSHA256 != b.InstructionSHA256 ||
+		len(a.Sources) != len(b.Sources) {
+		return false
+	}
+	for i := range a.Sources {
+		if a.Sources[i] != b.Sources[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) pasuProjectAuthorizeManifest(ctx context.Context, p domain.Principal, rec *pasuProjectRecord, m pasuProjectContextManifest) pasuProjectContextManifestView {
+	out := pasuProjectContextManifestView{
+		ProjectID:           m.ProjectID,
+		ProjectVersion:      m.ProjectVersion,
+		InstructionRevision: m.InstructionRevision,
+		InstructionSHA256:   m.InstructionSHA256,
+		Sources:             []pasuProjectManifestSource{},
+		CapturedAt:          pasuProjectFormatTime(m.CapturedAt),
+	}
+	if len(m.Sources) == none || a.Files == nil || (p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "files:read")) {
+		return out
+	}
+	if rec == nil {
+		if m.ProjectID == "" {
+			return out
+		}
+		store, err := a.pasuProjectRowsForContext(ctx)
+		if err != nil {
+			return out
+		}
+		loaded, found, err := store.getProject(ctx, m.ProjectID)
+		if err != nil || !found || a.pasuProjectCheckAccess(ctx, p, &loaded) != nil {
+			return out
+		}
+		rec = &loaded
+	}
+	for _, src := range m.Sources {
+		if _, err := a.pasuProjectAuthorizeFile(ctx, p, rec, src.FileID, src.VersionID); err == nil {
+			out.Sources = append(out.Sources, src)
+		}
+	}
+	return out
+}
+
+func (a *App) pasuProjectRevalidateBundle(ctx context.Context, p domain.Principal, bundle pasuProjectContextBundle) error {
+	if err := a.pasuProjectGuard(p, false); err != nil {
+		return err
+	}
+	if len(bundle.manifest.Sources) > none {
+		ids := make([]domain.ID, none, len(bundle.manifest.Sources))
+		for _, s := range bundle.manifest.Sources {
+			ids = append(ids, s.SourceID)
+		}
+		rebuilt, err := a.pasuProjectBuildContext(ctx, p, bundle.manifest.ProjectID, ids)
+		if err != nil {
+			return err
+		}
+		if rebuilt.class != bundle.class || !pasuProjectManifestsMatch(rebuilt.manifest, bundle.manifest) {
+			return inference.ErrDenied
+		}
+		return nil
+	}
+	store, err := a.pasuProjectRowsForContext(ctx)
+	if err != nil {
+		return err
+	}
+	rec, found, err := store.getProject(ctx, bundle.manifest.ProjectID)
+	if err != nil || !found {
+		return inference.ErrDenied
+	}
+	if err := a.pasuProjectCheckAccess(ctx, p, &rec); err != nil {
+		return err
+	}
+	if rec.Version != bundle.manifest.ProjectVersion ||
+		rec.InstructionRevision != bundle.manifest.InstructionRevision ||
+		rec.InstructionSHA256 != bundle.manifest.InstructionSHA256 {
+		return inference.ErrDenied
+	}
+	return nil
+}
+
 type pasuProjectDraftVersionView struct {
 	Version            int64                          `json:"version"`
 	Content            string                         `json:"content"`
@@ -79,7 +164,7 @@ type pasuProjectDraftView struct {
 	UpdatedAt         string                        `json:"updated_at"`
 }
 
-func pasuProjectDraftViewOf(dr pasuProjectDraftRecord) pasuProjectDraftView {
+func (a *App) pasuProjectDraftViewFor(ctx context.Context, p domain.Principal, rec *pasuProjectRecord, dr pasuProjectDraftRecord) pasuProjectDraftView {
 	vers := make([]pasuProjectDraftVersionView, none, len(dr.Versions))
 	for _, v := range dr.Versions {
 		vers = append(vers, pasuProjectDraftVersionView{
@@ -94,7 +179,7 @@ func pasuProjectDraftViewOf(dr pasuProjectDraftRecord) pasuProjectDraftView {
 			Effort:             v.Effort,
 			Provider:           v.Provider,
 			Marker:             v.Marker,
-			Manifest:           pasuProjectManifestViewOf(v.Manifest),
+			Manifest:           a.pasuProjectAuthorizeManifest(ctx, p, rec, v.Manifest),
 			CreatedAt:          pasuProjectFormatTime(v.CreatedAt),
 		})
 	}
@@ -458,7 +543,7 @@ func (a *App) pasuProjectExecuteAssistant(ctx context.Context, p domain.Principa
 			if err := a.pasuBotGuard(authCtx, p, true); err != nil {
 				return inference.ErrDenied
 			}
-			if _, err := a.pasuProjectBuildContext(authCtx, p, projectID, in.SourceIDs); err != nil {
+			if err := a.pasuProjectRevalidateBundle(authCtx, p, bundle); err != nil {
 				return inference.ErrDenied
 			}
 			return nil
@@ -535,6 +620,7 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	var savedProj pasuProjectRecord
 	var savedDraft pasuProjectDraftRecord
 	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
 		store, err := a.pasuProjectRowsForContext(ctx)
@@ -542,7 +628,7 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var noVersion int64
-		_, err = store.modifyProject(ctx, p.UserID, projectID, noVersion, false, func(rec *pasuProjectRecord) error {
+		savedProj, err = store.modifyProject(ctx, p.UserID, projectID, noVersion, false, func(rec *pasuProjectRecord) error {
 			if err := a.pasuProjectCheckAccess(ctx, p, rec); err != nil {
 				return err
 			}
@@ -581,7 +667,7 @@ func (a *App) pasuProjectRunAssistant(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, pasuProjectDraftViewOf(savedDraft))
+	writeJSON(w, http.StatusCreated, a.pasuProjectDraftViewFor(r.Context(), p, &savedProj, savedDraft))
 }
 
 func (a *App) pasuProjectListDrafts(w http.ResponseWriter, r *http.Request) {
@@ -638,7 +724,7 @@ func (a *App) pasuProjectListDrafts(w http.ResponseWriter, r *http.Request) {
 			nextCursor = &c
 			break
 		}
-		list = append(list, pasuProjectDraftViewOf(dr))
+		list = append(list, a.pasuProjectDraftViewFor(r.Context(), p, &rec, dr))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"drafts": list,
@@ -716,6 +802,7 @@ func (a *App) pasuProjectResumeDraft(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	var savedProj pasuProjectRecord
 	var savedDraft pasuProjectDraftRecord
 	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
 		txStore, err := a.pasuProjectRowsForContext(ctx)
@@ -723,7 +810,7 @@ func (a *App) pasuProjectResumeDraft(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var noVersion int64
-		_, err = txStore.modifyProject(ctx, p.UserID, projectID, noVersion, false, func(rec *pasuProjectRecord) error {
+		savedProj, err = txStore.modifyProject(ctx, p.UserID, projectID, noVersion, false, func(rec *pasuProjectRecord) error {
 			if err := a.pasuProjectCheckAccess(ctx, p, rec); err != nil {
 				return err
 			}
@@ -759,7 +846,7 @@ func (a *App) pasuProjectResumeDraft(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pasuProjectDraftViewOf(savedDraft))
+	writeJSON(w, http.StatusOK, a.pasuProjectDraftViewFor(r.Context(), p, &savedProj, savedDraft))
 }
 
 // pasuProjectPromoteDraft promotes a separately attributable generated draft
@@ -816,140 +903,15 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("note", "promotion note exceeds maximum length"))
 		return
 	}
-	// Preflight project version, draft, version, and folder authorization BEFORE
-	// writing immutable file bytes so stale or unauthorized requests write nothing.
-	readStore, err := a.pasuProjectRowsForContext(r.Context())
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	preRec, found, err := readStore.getProject(r.Context(), projectID)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	if !found {
-		writeErr(w, domain.NotFound("project"))
-		return
-	}
-	if err := a.pasuProjectCheckAccess(r.Context(), p, &preRec); err != nil {
-		writeErr(w, err)
-		return
-	}
-	if preRec.Version != in.Version {
-		writeErr(w, domain.Conflict("project changed; read the current version and retry"))
-		return
-	}
-	var preDraft pasuProjectDraftRecord
-	foundPreDraft := false
-	for _, dr := range preRec.Drafts {
-		if dr.ID == draftID {
-			preDraft = dr
-			foundPreDraft = true
-			break
-		}
-	}
-	if !foundPreDraft {
-		writeErr(w, domain.NotFound("draft"))
-		return
-	}
-	if len(preDraft.Versions) == none {
-		writeErr(w, domain.Conflict("draft has no generated version to promote"))
-		return
-	}
-	targetVerNum := in.DraftVersion
-	if targetVerNum < int64(domain.PasuProjectVersionInitial) {
-		targetVerNum = preDraft.CurrentVersion
-	}
-	var chosenVer pasuProjectDraftVersion
-	foundVer := false
-	for _, v := range preDraft.Versions {
-		if v.Version == targetVerNum {
-			chosenVer = v
-			foundVer = true
-			break
-		}
-	}
-	if !foundVer {
-		writeErr(w, domain.NotFound("draft_version"))
-		return
-	}
-	if in.FolderID != "" {
-		if preRec.ScopeKind != "matter" {
-			writeErr(w, domain.Invalid("folder_id", "an office workspace has no matter folder"))
-			return
-		}
-		folder, err := a.Files.GetFolder(r.Context(), p, in.FolderID)
-		if err != nil || string(folder.MatterID) != preRec.MatterID {
-			writeErr(w, domain.NotFound("folder"))
-			return
-		}
-	}
-
 	var (
 		savedProj  pasuProjectRecord
 		savedDraft pasuProjectDraftRecord
 		promotedF  domain.ID
 		promotedV  domain.ID
 	)
-	body := chosenVer.Content
-	if preDraft.PromotedFileID != "" {
-		// Re-promoting an already promoted draft appends a new immutable
-		// version to its own promoted file, never touching original sources.
-		ver, err := a.Files.SaveVersion(r.Context(), p, preDraft.PromotedFileID, strings.NewReader(body), int64(len(body)), files.SaveOptions{
-			How: "editor_run", MediaType: "text/markdown", Note: "Human promotion of Pasu project draft",
-		})
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		promotedF = preDraft.PromotedFileID
-		promotedV = ver.ID
-	} else {
-		name := strings.TrimSpace(in.FileName)
-		if name == "" {
-			name = preDraft.OutputName
-		}
-		if utf8.RuneCountInString(name) > domain.PasuProjectDraftNameMaxChars || strings.ContainsAny(name, `/\`) {
-			writeErr(w, domain.Invalid("file_name", "provide a safe file name without path separators"))
-			return
-		}
-		nf := files.NewFile{
-			Name:      name,
-			MediaType: "text/markdown",
-			Source:    "editor",
-			How:       "editor_run",
-			Note:      "Human promotion of Pasu project draft",
-		}
-		if preRec.ScopeKind == "matter" {
-			mid, err := domain.ParseID(preRec.MatterID)
-			if err != nil {
-				writeErr(w, err)
-				return
-			}
-			unique, err := a.Files.UniqueName(r.Context(), mid, name)
-			if err != nil {
-				writeErr(w, err)
-				return
-			}
-			nf.Name = unique
-			nf.MatterID = mid
-			nf.FolderID = in.FolderID
-		} else {
-			nf.Library = true
-		}
-		created, err := a.Files.Create(r.Context(), p, nf, strings.NewReader(body), int64(len(body)))
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		if created.CurrentVersionID == nil {
-			writeErr(w, domain.Invalid("draft", "promoted file has no version"))
-			return
-		}
-		promotedF = created.ID
-		promotedV = *created.CurrentVersionID
-	}
+	// Perform project version lock, destination validation, native file write,
+	// project promotion update, and optional task artifact link atomically in
+	// one transaction so stale versions or scope violations leave no orphans.
 	err = audit.WithTx(r.Context(), a.Pool, func(ctx context.Context) error {
 		store, err := a.pasuProjectRowsForContext(ctx)
 		if err != nil {
@@ -972,6 +934,152 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 				return domain.NotFound("draft")
 			}
 			dr := &rec.Drafts[draftIdx]
+			if len(dr.Versions) == none {
+				return domain.Conflict("draft has no generated version to promote")
+			}
+			targetVerNum := in.DraftVersion
+			if targetVerNum < int64(domain.PasuProjectVersionInitial) {
+				targetVerNum = dr.CurrentVersion
+			}
+			var chosenVer pasuProjectDraftVersion
+			foundVer := false
+			for _, v := range dr.Versions {
+				if v.Version == targetVerNum {
+					chosenVer = v
+					foundVer = true
+					break
+				}
+			}
+			if !foundVer {
+				return domain.NotFound("draft_version")
+			}
+			if in.FolderID != "" {
+				if rec.ScopeKind != "matter" {
+					return domain.Invalid("folder_id", "an office workspace has no matter folder")
+				}
+				if p.Source != domain.SourceAPIToken || slices.Contains(p.Scopes, "files:read") {
+					folder, err := a.Files.GetFolder(ctx, p, in.FolderID)
+					if err != nil || string(folder.MatterID) != rec.MatterID {
+						return domain.NotFound("folder")
+					}
+				}
+			}
+			var taskView pasutasks.TaskView
+			if in.LinkTaskArtifact && dr.TaskID != "" {
+				taskView, err = a.PasuTasks.Get(ctx, p, dr.TaskID)
+				if err != nil {
+					return err
+				}
+			}
+
+			body := chosenVer.Content
+			var verified pasuProjectSourceRef
+			if dr.PromotedFileID != "" {
+				// Re-promoting appends a new immutable version only after
+				// verifying under the file lock that the target file still sits
+				// inside this project's authorized scope.
+				var lockedFile files.FileView
+				ver, err := a.Files.SaveVersion(ctx, p, dr.PromotedFileID, strings.NewReader(body), int64(len(body)), files.SaveOptions{
+					How: "editor_run", MediaType: "text/markdown", Note: "Human promotion of Pasu project draft",
+					CheckLocked: func(fv files.FileView) error {
+						if fv.TrashedAt != nil {
+							return domain.NotFound("file")
+						}
+						if fv.MatterID != nil {
+							allowed := rec.ScopeKind == "matter" && string(*fv.MatterID) == rec.MatterID
+							if !allowed && pasuProjectHasRelatedMatter(rec, *fv.MatterID) {
+								if a.pasuProjectCanSeeMatter(ctx, p, *fv.MatterID) == nil {
+									allowed = true
+								}
+							}
+							if !allowed {
+								return domain.Forbidden("promoted file is outside this project's authorized matter scope")
+							}
+						} else if !fv.Library {
+							return domain.Forbidden("promoted file is outside authorized matter or firm library scope")
+						}
+						lockedFile = fv
+						return nil
+					},
+				})
+				if err != nil {
+					return err
+				}
+				promotedF = dr.PromotedFileID
+				promotedV = ver.ID
+				matterStr := ""
+				if lockedFile.MatterID != nil {
+					matterStr = string(*lockedFile.MatterID)
+				}
+				var folderID domain.ID
+				if lockedFile.FolderID != nil {
+					folderID = *lockedFile.FolderID
+				}
+				verified = pasuProjectSourceRef{
+					FileID:    promotedF,
+					VersionID: promotedV,
+					MatterID:  matterStr,
+					FolderID:  folderID,
+					FileName:  lockedFile.Name,
+					MediaType: ver.MediaType,
+				}
+			} else {
+				name := strings.TrimSpace(in.FileName)
+				if name == "" {
+					name = dr.OutputName
+				}
+				if utf8.RuneCountInString(name) > domain.PasuProjectDraftNameMaxChars || strings.ContainsAny(name, `/\`) {
+					return domain.Invalid("file_name", "provide a safe file name without path separators")
+				}
+				nf := files.NewFile{
+					Name:      name,
+					MediaType: "text/markdown",
+					Source:    "editor",
+					How:       "editor_run",
+					Note:      "Human promotion of Pasu project draft",
+				}
+				if rec.ScopeKind == "matter" {
+					mid, err := domain.ParseID(rec.MatterID)
+					if err != nil {
+						return err
+					}
+					unique, err := a.Files.UniqueName(ctx, mid, name)
+					if err != nil {
+						return err
+					}
+					nf.Name = unique
+					nf.MatterID = mid
+					nf.FolderID = in.FolderID
+				} else {
+					nf.Library = true
+				}
+				created, err := a.Files.Create(ctx, p, nf, strings.NewReader(body), int64(len(body)))
+				if err != nil {
+					return err
+				}
+				if created.CurrentVersionID == nil {
+					return domain.Invalid("draft", "promoted file has no version")
+				}
+				promotedF = created.ID
+				promotedV = *created.CurrentVersionID
+				matterStr := ""
+				if created.MatterID != nil {
+					matterStr = string(*created.MatterID)
+				}
+				var folderID domain.ID
+				if created.FolderID != nil {
+					folderID = *created.FolderID
+				}
+				verified = pasuProjectSourceRef{
+					FileID:    promotedF,
+					VersionID: promotedV,
+					MatterID:  matterStr,
+					FolderID:  folderID,
+					FileName:  created.Name,
+					MediaType: "text/markdown",
+				}
+			}
+
 			at := domain.UnixMicroUTC(a.now())
 			dr.State = "promoted"
 			dr.PromotedFileID = promotedF
@@ -981,11 +1089,6 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 			dr.UpdatedAt = at
 			savedDraft = *dr
 
-			// Link or update the promoted canonical file inside the project's sources.
-			verified, err := a.pasuProjectAuthorizeFile(ctx, p, rec, promotedF, promotedV)
-			if err != nil {
-				return err
-			}
 			promoteNote := note
 			if promoteNote == "" {
 				promoteNote = "Promoted from draft " + dr.Title
@@ -1028,11 +1131,7 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 				rec.Sources = append(rec.Sources, verified)
 			}
 			if in.LinkTaskArtifact && dr.TaskID != "" {
-				tView, err := a.PasuTasks.Get(ctx, p, dr.TaskID)
-				if err != nil {
-					return err
-				}
-				if _, err := a.PasuTasks.LinkArtifact(ctx, p, tView.ID, tView.Version, &pasutasks.Artifact{
+				if _, err := a.PasuTasks.LinkArtifact(ctx, p, taskView.ID, taskView.Version, &pasutasks.Artifact{
 					FileID:    promotedF,
 					VersionID: promotedV,
 				}); err != nil {
@@ -1060,7 +1159,7 @@ func (a *App) pasuProjectPromoteDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project":             a.pasuProjectHydrate(r.Context(), p, savedProj),
-		"draft":               pasuProjectDraftViewOf(savedDraft),
+		"draft":               a.pasuProjectDraftViewFor(r.Context(), p, &savedProj, savedDraft),
 		"promoted_file_id":    promotedF,
 		"promoted_version_id": promotedV,
 	})

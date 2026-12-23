@@ -385,7 +385,7 @@ func (a *App) pasuProjectHydrate(ctx context.Context, p domain.Principal, rec pa
 	}
 	drafts := make([]pasuProjectDraftView, 0, len(rec.Drafts))
 	for _, dr := range rec.Drafts {
-		drafts = append(drafts, pasuProjectDraftViewOf(dr))
+		drafts = append(drafts, a.pasuProjectDraftViewFor(ctx, p, &rec, dr))
 	}
 	return pasuProjectView{
 		ID:                   rec.ID,

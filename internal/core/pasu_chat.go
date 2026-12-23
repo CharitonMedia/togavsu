@@ -291,6 +291,10 @@ type pasuChatConversationView struct {
 func (a *App) pasuChatVisibleMessages(ctx context.Context, p domain.Principal, records []pasuChatMessageRecord) []pasuChatMessageView {
 	messages := pasuChatMessageViewsOf(records)
 	for i := range messages {
+		if records[i].ProjectManifest != nil {
+			filtered := a.pasuProjectAuthorizeManifest(ctx, p, nil, *records[i].ProjectManifest)
+			messages[i].ProjectManifest = &filtered
+		}
 		refs := messages[i].Attachments
 		messages[i].Attachments = nil
 		if a.Files == nil || (p.Source == domain.SourceAPIToken && !slices.Contains(p.Scopes, "files:read")) {
@@ -352,8 +356,12 @@ func (a *App) pasuChatDraftBlocked(ctx context.Context, p domain.Principal, rec 
 		return false
 	}
 	class := inference.General
-	if rec.MatterID != "" {
+	if rec.MatterID != "" || a.pasuChatHistoryProtected(ctx, p, rec, int64(none)) {
 		class = inference.Protected
+	} else if rec.ProjectID != "" {
+		if ctxBundle, bErr := a.pasuProjectBuildContext(ctx, p, rec.ProjectID, rec.ProjectSourceIDs); bErr == nil && ctxBundle.class == inference.Protected {
+			class = inference.Protected
+		}
 	}
 	approved, err := a.pasuApprovedModels(ctx, p, inference.Chat, class, pasuChatCatalogAllow)
 	if err != nil {

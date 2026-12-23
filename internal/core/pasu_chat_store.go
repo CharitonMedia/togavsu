@@ -44,6 +44,7 @@ type pasuChatRecord struct {
 	MatterID                string                  `json:"matter_id,omitempty"`
 	ProjectID               domain.ID               `json:"project_id,omitempty"`
 	ProjectSourceIDs        []domain.ID             `json:"project_source_ids,omitempty"`
+	EverProtected           bool                    `json:"ever_protected,omitempty"`
 	Visibility              string                  `json:"visibility"`
 	DraftText               string                  `json:"draft_text,omitempty"`
 	DraftConnectionID       string                  `json:"draft_connection_id,omitempty"`
@@ -75,6 +76,7 @@ type pasuChatMessageRecord struct {
 	Marker             string                      `json:"marker,omitempty"`
 	Attachments        []pasuChatAttachmentRef     `json:"attachments,omitempty"`
 	ProjectManifest    *pasuProjectContextManifest `json:"project_manifest,omitempty"`
+	DataClass          string                      `json:"data_class,omitempty"`
 	CreatedAt          int64                       `json:"created_at"`
 	UpdatedAt          int64                       `json:"updated_at"`
 }

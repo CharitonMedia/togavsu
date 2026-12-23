@@ -360,18 +360,32 @@ func TestPGPasu11DenialsRevocationAndSecurityBoundaries(t *testing.T) {
 	}).json
 	draftID := str(t, draft, "id")
 
-	// 1. Staff cannot launch chat, run assistant, or resume against an attorney-only source (zero provider calls).
+	// 1. A token lacking files:read cannot launch chat, run assistant, or resume against a file source (zero provider calls),
+	// and cannot recover file metadata from stored draft manifests.
 	before := calls.Load()
-	d.staff.must(http.StatusNotFound, "POST", projPath+"/chats", map[string]any{"source_ids": []string{srcAttyID}})
-	d.staff.must(http.StatusNotFound, "POST", projPath+"/runs", map[string]any{
-		"title": "Unauthorized Atty Source", "prompt": "Read secret", "source_ids": []string{srcAttyID},
+	noFilesRead := d.token(map[string]any{
+		"name":   "pasu-proj-no-files-read",
+		"scopes": []string{"pasu_projects:read", "pasu_projects:write", "pasu_chat:write", "pasu_bots:write"},
+	})
+	noFilesRead.must(http.StatusForbidden, "POST", projPath+"/chats", map[string]any{"source_ids": []string{srcAttyID}})
+	noFilesRead.must(http.StatusForbidden, "POST", projPath+"/runs", map[string]any{
+		"title": "Unauthorized Source", "prompt": "Read secret", "source_ids": []string{srcAttyID},
 		"connection_id": "deny-conn", "connection_revision": 1, "model": "deny-model-a",
 	})
-	d.staff.must(http.StatusNotFound, "POST", projPath+"/drafts/"+draftID+"/resume", map[string]any{
+	noFilesRead.must(http.StatusForbidden, "POST", projPath+"/drafts/"+draftID+"/resume", map[string]any{
 		"source_ids": []string{srcAttyID}, "connection_id": "deny-conn", "connection_revision": 1, "model": "deny-model-a",
 	})
 	if calls.Load() != before {
-		t.Fatalf("unauthorized attorney-only source triggered provider call (%d -> %d)", before, calls.Load())
+		t.Fatalf("unauthorized source triggered provider call (%d -> %d)", before, calls.Load())
+	}
+	listedNoRead := noFilesRead.must(http.StatusOK, "GET", projPath+"/drafts", nil).json["drafts"].([]any)
+	if len(listedNoRead) != 1 {
+		t.Fatalf("expected 1 draft, got %v", listedNoRead)
+	}
+	noReadVers := listedNoRead[0].(map[string]any)["versions"].([]any)
+	noReadManifestSrcs := noReadVers[0].(map[string]any)["manifest"].(map[string]any)["sources"].([]any)
+	if len(noReadManifestSrcs) != 0 {
+		t.Fatalf("token without files:read saw stored draft manifest sources: %v", noReadManifestSrcs)
 	}
 
 	// 2. Revoking deny-model-b blocks run & resume with 409, zero provider calls, and zero silent fallback.
@@ -401,10 +415,15 @@ func TestPGPasu11DenialsRevocationAndSecurityBoundaries(t *testing.T) {
 		t.Fatalf("bots-off denial triggered provider call (%d -> %d)", before, calls.Load())
 	}
 
-	// 4. Trashing a previously permitted source revokes resume and project chat send immediately (zero provider calls).
+	// 4. Trashing a previously permitted source revokes resume, project chat send, and stored draft manifest visibility immediately (zero provider calls).
 	launched := d.staff.must(http.StatusCreated, "POST", projPath+"/chats", map[string]any{"source_ids": []string{srcAID}}).json
 	chatID := str(t, launched["conversation"].(map[string]any), "id")
 	d.atty.must(http.StatusOK, "POST", "/api/v1/files/"+fileAID+"/trash", nil)
+	trashedDrafts := d.staff.must(http.StatusOK, "GET", projPath+"/drafts", nil).json["drafts"].([]any)
+	trashedManifestSrcs := trashedDrafts[0].(map[string]any)["versions"].([]any)[0].(map[string]any)["manifest"].(map[string]any)["sources"].([]any)
+	if len(trashedManifestSrcs) != 0 {
+		t.Fatalf("trashed source leaked through stored draft manifest: %v", trashedManifestSrcs)
+	}
 	d.staff.must(http.StatusNotFound, "POST", projPath+"/drafts/"+draftID+"/resume", map[string]any{
 		"source_ids": []string{srcAID}, "connection_id": "deny-conn", "connection_revision": 2, "model": "deny-model-a",
 	})
@@ -425,17 +444,27 @@ func TestPGPasu11DenialsRevocationAndSecurityBoundaries(t *testing.T) {
 		t.Fatalf("elevated run persisted a draft: %v", drafts)
 	}
 
-	// 6. Cross-matter folder promotion is refused, and client/accountant/under-scoped tokens are denied.
+	// 6. Cross-matter folder promotion is refused, stale version writes no orphan file,
+	// documented write-only promotion scopes succeed atomically, and client/accountant/under-scoped tokens are denied.
 	curVer := num(t, d.staff.must(http.StatusOK, "GET", projPath, nil).json, "version")
 	d.staff.must(http.StatusNotFound, "POST", projPath+"/drafts/"+draftID+"/promote", map[string]any{
 		"version": curVer, "folder_id": folderB,
 	})
+	filesBeforeStale := d.count(`SELECT count(*) FROM core.files WHERE matter_id = $1`, matterA)
+	d.staff.must(http.StatusConflict, "POST", projPath+"/drafts/"+draftID+"/promote", map[string]any{
+		"version": curVer - 1,
+	})
+	if filesAfterStale := d.count(`SELECT count(*) FROM core.files WHERE matter_id = $1`, matterA); filesAfterStale != filesBeforeStale {
+		t.Fatalf("stale-version promote left orphan file rows (%d -> %d)", filesBeforeStale, filesAfterStale)
+	}
 	noFileWriteTok := d.token(map[string]any{"name": "proj-no-files-write", "scopes": []string{"pasu_projects:write"}})
 	noFileWriteTok.must(http.StatusForbidden, "POST", projPath+"/drafts/"+draftID+"/promote", map[string]any{"version": curVer})
+	writeOnlyPromoteTok := d.token(map[string]any{"name": "proj-promote-write-only", "scopes": []string{"pasu_projects:write", "files:write"}})
+	writeOnlyPromoteTok.must(http.StatusOK, "POST", projPath+"/drafts/"+draftID+"/promote", map[string]any{"version": curVer})
 	for _, denied := range []*client{d.acct, clientUser} {
 		denied.must(http.StatusForbidden, "POST", projPath+"/chats", map[string]any{})
 		denied.must(http.StatusForbidden, "POST", projPath+"/runs", map[string]any{"title": "Denied", "prompt": "Denied"})
 		denied.must(http.StatusForbidden, "GET", projPath+"/drafts", nil)
-		denied.must(http.StatusForbidden, "POST", projPath+"/drafts/"+draftID+"/promote", map[string]any{"version": curVer})
+		denied.must(http.StatusForbidden, "POST", projPath+"/drafts/"+draftID+"/promote", map[string]any{"version": curVer + 1})
 	}
 }

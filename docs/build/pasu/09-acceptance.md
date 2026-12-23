@@ -8,12 +8,12 @@ Target: `build/pasu` in Togavsu core.
 PASU-01 through PASU-08 (all merged into `build/pasu`):
 - PASU-01: Contracts and shared Pasu architecture (`docs/build/pasu/01-contracts.md`)
 - PASU-02: Independent per-surface feature switches (`pasu.kanban_inbox_enabled`, `pasu.bots_enabled`, `pasu.chat_enabled`) (`docs/build/pasu/02-settings.md`)
-- PASU-03: Canonical task core and inbox handoffs (`docs/build/pasu/03-task-core.md`, migration `2450_pasu_tasks.sql`)
+- PASU-03: Canonical task core and inbox handoffs (`docs/build/pasu/03-task-core.md`, migration `2470_pasu_tasks.sql`)
 - PASU-04: Kanban board, inbox UI, centralized per-user layouts/presets, and near-top Pasu navigation (`docs/build/pasu/04-kanban.md`)
 - PASU-05: Inference registry, route approvals, attested evidence, and catalog discovery (`docs/build/pasu/05-inference.md`)
 - PASU-06: Native Pasu chat, effort picker, keyset pagination, and private/matter filing (`docs/build/pasu/06-chat.md`)
 - PASU-07: Resource-light assistant & worker runtime, virtual ICM namespaces, bounded queue, human approval gates, and checkpoints (`docs/build/pasu/07-bot-runtime.md`)
-- PASU-08: Objective-driven assistant plans, specialist stage execution, review gates, and versioned artifacts (`docs/build/pasu/08-assistant-ui.md`, migration `2470_pasu_assistant.sql`)
+- PASU-08: Objective-driven assistant plans, specialist stage execution, review gates, and versioned artifacts (`docs/build/pasu/08-assistant-ui.md`, migration `2480_pasu_assistant.sql`)
 
 ## Scope and Integrated Acceptance Matrix
 
@@ -26,7 +26,7 @@ Executable Postgres integration coverage on the exact `build/pasu` revision live
 | Modest-host bot scale, governance, queue pressure & archive | `TestPGPasu09IntegratedBotScalePermissionsAndNegativeSecurity` | Auto-provisioned default personal assistants; staff blocked from firm workers, policy edits, and tool/scope elevation; 12+ logical bots with `idle_bot_workers == 0`, sizing warning, and simulated memory pressure warning; `max_concurrent_jobs = 1` queueing; archive preserves bot definition and run history while refusing new runs. |
 | Negative security, isolation & privacy regressions | `TestPGPasu09IntegratedBotScalePermissionsAndNegativeSecurity` | Non-staff (`accountant`) denied on every Pasu surface; private personal bots, private user ICM, private chat threads, and private office transcripts hidden from peers and admins (including `/api/v1/events` and `/api/v1/audit-log`); cross-matter artifact pinning refused; ICM traversal/symlink/encoded-slash paths rejected; untrusted elevation output fails closed; revoked routes block with zero inference and zero silent fallback. |
 | End-to-end fresh-mind walk, checkpoints & failed review gate | `TestPGPasu09IntegratedFreshMindWalkCheckpointsAndReviewGate` | Synthetic matter workflow spanning Chat (send with effort + idempotent matter folder filing) -> Bot runtime (versioned `firm/AGENTS.md` + `user/CONTEXT.md`, outage checkpoint, explicit model-switch resume, human approval gate before `icm_write`) -> Objective-driven Assistant Plan (propose -> edit -> one-time accept creating canonical Kanban tasks -> fresh-mind stage orientation -> attorney review rejection pausing run -> model-switch resume creating artifact v2 while preserving v1 and original source file -> approval completing linked Kanban task and unlocking dependent stage). |
-| Schema, upgrade, backup/restore & API/UI contracts | `Product CI` (`Core tests`, `Core settings checks`, `API contract tests`, `Backup integration`, `QA harness tests`, `Supervisor tests`, `Supervisor image`), `Setup checks` | Fresh install and existing-firm upgrade across migrations `2450` and `2470`; `TOGAVBK1` backup/restore integration; OpenAPI, MCP tool, and Stage-1 inventory parity; UI QC checks. |
+| Schema, upgrade, backup/restore & API/UI contracts | `Product CI` (`Core tests`, `Core settings checks`, `API contract tests`, `Backup integration`, `QA harness tests`, `Supervisor tests`, `Supervisor image`), `Setup checks` | Fresh install and existing-firm upgrade across migrations `2470` and `2480`; `TOGAVBK1` backup/restore integration; OpenAPI, MCP tool, and Stage-1 inventory parity; UI QC checks. |
 
 ## Backup, Restore, and Rollback Procedure
 
@@ -40,7 +40,7 @@ Executable Postgres integration coverage on the exact `build/pasu` revision live
    - Administrators can disable any combination of `pasu.kanban_inbox_enabled`, `pasu.bots_enabled`, and `pasu.chat_enabled` via `PATCH /api/v1/settings/{key}` (`{"value": false}`) or the Administrative > AI tab.
    - Disabled surfaces fail closed (`403`) immediately while preserving existing canonical tasks, chat threads, bot definitions, assistant plans, filed documents, and audit logs.
 2. **Failed fresh-install schema rollback (empty Pasu tables only):**
-   - Both `internal/db/migrations/2450_pasu_tasks.sql` and `internal/db/migrations/2470_pasu_assistant.sql` enforce `ACCESS EXCLUSIVE` empty-table checks in their `-- +goose Down` blocks. Down-migration succeeds only when no Pasu task or assistant plan records exist; if any firm records exist, down-migration aborts intentionally to protect firm data and audit ledgers.
+   - Both `internal/db/migrations/2470_pasu_tasks.sql` and `internal/db/migrations/2480_pasu_assistant.sql` enforce `ACCESS EXCLUSIVE` empty-table checks in their `-- +goose Down` blocks. Down-migration succeeds only when no Pasu task or assistant plan records exist; if any firm records exist, down-migration aborts intentionally to protect firm data and audit ledgers.
 3. **Full image/schema rollback for an active firm:**
    - Do **not** run destructive down-migrations on a firm with live records.
    - Restore the pre-upgrade encrypted `TOGAVBK1` snapshot using Togavsu's verified supervisor restore flow (which takes an automatic safety backup before swapping the database and restores `core.core_field_key` alongside the database), then pin the prior signed core image tag.

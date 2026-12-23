@@ -24,7 +24,7 @@ Before ready for review, verify the exact revision with hosted tests and indepen
 
 ## Implementation evidence
 
-`2450_pasu_tasks.sql` adds canonical tasks, comments and addressed handoff receipts.
+`2470_pasu_tasks.sql` adds canonical tasks, comments and addressed handoff receipts.
 The same task identifier is used by the firm, assigned-to-me and matter reads.
 Direct assignment and task edits take a current version. Accepting an inbox item
 assigns an existing open task and records the accepted version atomically; it does

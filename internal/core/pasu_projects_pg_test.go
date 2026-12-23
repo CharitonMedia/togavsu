@@ -350,8 +350,11 @@ func TestPGPasu10ConcurrencyAuditRelatedMattersAndNegativeAuth(t *testing.T) {
 		"version": num(t, unlinked, "version"), "file_id": str(t, fileB, "id"),
 	})
 
-	// Attorney-only document restriction stays intact: staff cannot attach or view an attorney-only file.
-	d.staff.must(http.StatusNotFound, "POST", projPath+"/sources", map[string]any{
+	// Main's staff-full-access rule permits signed-in staff to attach and read
+	// attorney-only matter documents, while a token without files:read is
+	// denied source attachment and sees no source metadata on live revalidation.
+	noFileReadTok := d.token(map[string]any{"name": "pasu-projects-no-files", "scopes": []string{"pasu_projects:read", "pasu_projects:write"}})
+	noFileReadTok.must(http.StatusForbidden, "POST", projPath+"/sources", map[string]any{
 		"version": num(t, unlinked, "version"), "file_id": str(t, attyOnly, "id"),
 	})
 	attyAttached := d.atty.must(http.StatusCreated, "POST", projPath+"/sources", map[string]any{
@@ -361,8 +364,12 @@ func TestPGPasu10ConcurrencyAuditRelatedMattersAndNegativeAuth(t *testing.T) {
 		t.Fatalf("attorney did not see own attached attorney-only source: %v", attyAttached["sources"])
 	}
 	staffAfterAtty := d.staff.must(http.StatusOK, "GET", projPath, nil).json
-	if len(staffAfterAtty["sources"].([]any)) != 0 {
-		t.Fatalf("non-attorney staff saw attorney-only document in shared project: %v", staffAfterAtty["sources"])
+	if len(staffAfterAtty["sources"].([]any)) != 1 {
+		t.Fatalf("signed-in staff did not see readable matter source under FirmPerson policy: %v", staffAfterAtty["sources"])
+	}
+	noFileReadAfter := noFileReadTok.must(http.StatusOK, "GET", projPath, nil).json
+	if len(noFileReadAfter["sources"].([]any)) != 0 {
+		t.Fatalf("token without files:read saw project source metadata: %v", noFileReadAfter["sources"])
 	}
 
 	// Client and accountant roles are denied across every project surface.

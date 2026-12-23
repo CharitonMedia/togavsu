@@ -167,7 +167,6 @@ func TestMigrateDownCommand(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	resetOneWayMarker()
 
 	// Undo the newest migrations until one removes a schema object. Data-only
 	// migrations (such as SMTP setting preservation) are reversible too, but
@@ -227,7 +226,11 @@ func TestMigrateDownCommand(t *testing.T) {
 	if _, err := admin.ExecContext(ctx, block); err != nil {
 		t.Fatalf("%s: %v", block, err)
 	}
-	pending := withOneWay(all[blockedIndex-1:])
+	pending := slices.Clone(all[blockedIndex-1:])
+	if all[blockedIndex-1] < dropMatterWalls {
+		resetOneWayMarker()
+		pending = withOneWay(pending)
+	}
 	beforeBlock, found := slices.BinarySearch(pending, all[blockedIndex])
 	if !found {
 		t.Fatalf("blocked migration %d not among %v", all[blockedIndex], pending)
@@ -257,7 +260,6 @@ func TestMigrateDownCommand(t *testing.T) {
 	// Undoing the migrations from the one that created an append-only table (2300, the
 	// trust reconciliation sign-offs) to the newest drops that table. That is a good
 	// undo: it exits 0, and every append-only table still there stays sealed.
-	resetOneWayMarker()
 	const signoffs = 2300
 	start, found := slices.BinarySearch(all, signoffs)
 	if !found {
@@ -268,6 +270,7 @@ func TestMigrateDownCommand(t *testing.T) {
 	if code, out, errs := down(list); code != 0 || outValue(out, "reverted") == "" {
 		t.Fatalf("migrate-down %s: exit %d stdout %q stderr %q", list, code, out, errs)
 	}
+	resetOneWayMarker()
 	if slices.Contains(coreObjects(t, admin), "table:trust_reconciliation_signoffs") {
 		t.Fatal("migrate-down left trust_reconciliation_signoffs")
 	}
