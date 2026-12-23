@@ -1,12 +1,13 @@
-# Third-party material and distribution limits
+# Third-party material and distribution provenance
 
-The Apache grant covers Chariton Media's original core and SDK code only. Dependencies and vendored material are not relicensed.
+The Apache-2.0 grant covers Chariton Media's original core, supervisor, SDK, setup skill, and Laya runtime wrapper code only. Dependencies and vendored material are not relicensed.
 
-- Go: exact go.mod versions and license texts under go/.
-- LawCraft: pinned upstream dual MIT/Apache-2.0 license and NOTICE under lawcraft/. The wrapper carries its existing dual-license declaration; the patched upstream web source is built from the pinned checkout, not regranted by Togavsu.
-- HTMX 2.0.11 (0BSD), Gridstack 12.3.3 (MIT): original notices under web/static/thirdparty/.
-- Noto fonts: OFL-1.1, notices under internal/pdffont/fonts/OFL.txt.
-- Runtime Debian/Postgres packages, FFmpeg, Tesseract and English trained data, cosign, and LawCraft Rust dependencies have separate obligations. The image must retain required notices and satisfy any corresponding-source obligations, including exact package versions and build configurations.
-- Laya sidecar Python dependencies and staged ModernBERT-family model/tokenizer files have separate licenses. The staged model's upstream identity, weight and training-data redistribution authority have not been proven by the hash manifest or encoder config. No grant for those weights is made here.
+- **Go (`third-party/go/`):** Exact `go.mod` versions and license texts for all 17 Go dependencies, plus Go standard library `LICENSE` and `PATENTS` embedded in `togavsu-core` and `togavsu-supervisor`, accompanied by build-time `go version -m` manifests (`/usr/share/licenses/togavsu/sbom-go.txt`).
+- **LawCraft (`third-party/lawcraft/`):** Pinned upstream dual MIT/Apache-2.0 license, `NOTICE`, and exact `Cargo.lock` copied from pinned commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94` into `/usr/share/licenses/togavsu/third-party/lawcraft/` in `togavsu-core`.
+- **Cosign (`third-party/cosign/`):** Pinned Sigstore `cosign v2.4.1` Apache-2.0 license and digest provenance copied into `/usr/share/licenses/togavsu/third-party/cosign/` in `togavsu-supervisor`.
+- **Web assets (`web/static/thirdparty/`):** HTMX 2.0.11 (0BSD) and Gridstack 12.3.3 (MIT) original notices copied into `/usr/share/licenses/togavsu/web/` in `togavsu-core`.
+- **Noto fonts (`internal/pdffont/fonts/OFL.txt`):** SIL OFL-1.1 notice copied into `/usr/share/licenses/togavsu/noto-fonts/OFL.txt` in `togavsu-core`.
+- **OS runtime packages and corresponding source (`third-party/SOURCE-OFFER.md`):** `togavsu-core`, `togavsu-supervisor`, and `togavsu-laya` retain Debian `/usr/share/doc/*/copyright` notices, embed exact build-time `dpkg-query` package/source-package inventories (`/usr/share/licenses/togavsu/sbom-debian.txt`), and include the written corresponding-source offer (`SOURCE-OFFER.md`) covering Debian/Postgres/FFmpeg/Tesseract packages.
+- **Laya runtime (`deploy/laya/THIRD-PARTY-NOTICES.md`):** `togavsu-laya` embeds exact Python wheel metadata (`/usr/share/licenses/togavsu/sbom-python.json`), Debian package inventory (`sbom-debian.txt`), and third-party notices. **Zero trained model weights or tokenizers are distributed** in `togavsu-laya` or any other release artifact; `deploy/laya/.dockerignore` excludes all model files and CI verifies `/opt/laya/model` is empty at build time. Operators supply authorized models separately at runtime via bind mount.
 
-This source inventory does not certify redistribution of a particular container or model. New binary releases after the Apache transition are held until exact-image SBOM, notices, source-delivery obligations and model provenance are verified and the hold is removed by a separately reviewed change. Existing tags and independent module licenses are not altered.
+Exact-image SBOM and notice presence are verified automatically in CI across `togavsu-core`, `togavsu-supervisor`, and `togavsu-laya`. Existing tags and independent module licenses (including GPLv3 `togavsu-pdf`) are not altered.

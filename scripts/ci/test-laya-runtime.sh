@@ -19,6 +19,22 @@ mkdir -p "$work/context/model"
 printf 'synthetic build-context sentinel\n' > "$work/context/model/model.safetensors"
 docker build -t "$image" "$work/context"
 
+# Verify embedded exact-image SBOM, notices, and zero staged model weights.
+docker run --rm --network none --entrypoint python "$image" - <<'PY'
+import json
+from pathlib import Path
+
+lic = Path("/usr/share/licenses/togavsu")
+for name in ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md", "sbom-debian.txt", "sbom-python.json"):
+    p = lic / name
+    assert p.is_file() and p.stat().st_size > 0, f"missing or empty {p}"
+pkgs = {row["name"].lower(): row["version"] for row in json.loads((lic / "sbom-python.json").read_text())}
+for req in ("torch", "laya", "transformers", "tokenizers", "safetensors"):
+    assert req in pkgs, f"missing {req} in sbom-python.json"
+model_dir = Path("/opt/laya/model")
+assert list(model_dir.iterdir()) == [], f"unexpected files in /opt/laya/model: {list(model_dir.iterdir())}"
+PY
+
 check() {
   docker exec -i "$name" python - "$1" <<'PY'
 import json
