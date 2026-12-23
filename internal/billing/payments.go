@@ -533,8 +533,10 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 			row.ReversalEntry = t.trusted(posted).EntryID
 		}
 		if !row.InvoiceID.IsZero() {
-			if err := s.applyToInvoice(t, row.InvoiceID, -row.AmountCents); err != nil {
-				return err
+			if unrefunded := row.AmountCents - row.RefundedCents; positive(int64(unrefunded)) {
+				if err := s.applyToInvoice(t, row.InvoiceID, -unrefunded); err != nil {
+					return err
+				}
 			}
 		} else if err := s.unapplyPlanPayment(t, row, row.RefundedCents, row.AmountCents-row.RefundedCents); err != nil {
 			// An operating plan payment gives back what refunds haven't already.

@@ -366,8 +366,10 @@ func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
 		}
 		row.TrustEntryID = t.trusted(posted).EntryID
 	} else if !pay.InvoiceID.IsZero() {
-		if err := s.applyToInvoice(t, pay.InvoiceID, -row.AmountCents); err != nil {
-			return err
+		if pay.Status != PayReversed {
+			if err := s.applyToInvoice(t, pay.InvoiceID, -row.AmountCents); err != nil {
+				return err
+			}
 		}
 	} else if pay.Status != PayReversed {
 		// An operating plan payment paid the plan's invoices; a reversal already gave

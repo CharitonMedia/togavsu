@@ -398,3 +398,43 @@ func TestRealTrustWrittenOffFeeIsNotCollected(t *testing.T) {
 		t.Fatalf("pages disagree or claim a written-off fee was collected: billing %s trust %s", got.Status, st.Status)
 	}
 }
+
+// Reversing a trust flat-fee application after a partial or full operating refund takes
+// back only the unrefunded portion from the invoice balance (issue #371).
+func TestRealTrustFeeReversalAfterRefund(t *testing.T) {
+	cases := []struct {
+		name   string
+		refund domain.Cents
+	}{
+		{name: "partial", refund: 200_00},
+		{name: "full", refund: 500_00},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := realTrustFx(t)
+			m, c := r.matter("Refunded flat will "+tc.name, "flat", 500_00, 0)
+			r.deposit(m.ID, c, 1000_00)
+			inv := r.sent(m.ID)
+			res, err := r.trustApply(m.ID, c, 500_00)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pays, err := r.svc.Payments(r.ctx, r.accountant, PaymentFilter{InvoiceID: inv.ID})
+			if err != nil || len(pays) != 1 {
+				t.Fatalf("synced fee payment: %+v %v", pays, err)
+			}
+			if _, err := r.svc.CreatePaymentRefund(r.ctx, r.attorney, pays[0].ID, RefundInput{
+				AmountCents: tc.refund, Reason: "fee refund", Status: RefundCompleted,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.tr.Reverse(r.ctx, r.attorney, res.Entry.ID, trust.ReverseInput{Reason: "reversed after refund"}, ""); err != nil {
+				t.Fatal(err)
+			}
+			got := r.inv(inv.ID)
+			if got.AmountPaidCents != 0 || got.BalanceDueCents != 500_00 || got.Status != StatusSent {
+				t.Fatalf("invoice after %s refund + reversal: paid=%d balance=%d status=%s", tc.name, got.AmountPaidCents, got.BalanceDueCents, got.Status)
+			}
+		})
+	}
+}
