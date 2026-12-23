@@ -201,6 +201,11 @@ window.PasuPicker = (function () {
         var badOpt = new Option(effortLabel(missingEffort) + " (unavailable)", missingEffort);
         badOpt.dataset.unavailable = "true";
         effortSelect.add(badOpt);
+      } else if (!effort && efforts.length) {
+        var placeholder = new Option("Effort…", "");
+        placeholder.disabled = true;
+        placeholder.hidden = true;
+        effortSelect.add(placeholder);
       }
       efforts.forEach(function (e) {
         effortSelect.add(new Option(effortLabel(e), e));
@@ -220,8 +225,7 @@ window.PasuPicker = (function () {
       } else if (effort && efforts.indexOf(effort) !== -1) {
         effortSelect.value = effort;
       } else {
-        effort = efforts[0];
-        effortSelect.value = effort;
+        effortSelect.value = "";
       }
     }
 
@@ -300,8 +304,9 @@ window.PasuPicker = (function () {
           if (effort) {
             missingEffort = efforts.indexOf(effort) === -1 ? effort : "";
           } else {
+            // Preserve an unset effort across refreshes: browsing or
+            // catalog discovery must never silently select efforts[0].
             missingEffort = "";
-            effort = efforts.length ? efforts[0] : "";
           }
         } else {
           missingModel = true;
@@ -426,9 +431,6 @@ window.PasuPicker = (function () {
         effort = saved.effort || "";
         if (effort && efforts.indexOf(effort) === -1) {
           missingEffort = effort;
-        } else if (!effort && efforts.length) {
-          effort = efforts[0];
-          missingEffort = "";
         } else {
           missingEffort = "";
         }

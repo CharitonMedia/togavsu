@@ -1135,6 +1135,37 @@ EVENT_EXEMPTIONS = {
         "Links a board task to a conversation. The link lands in the audit log only; no activity-stream "
         "event names the conversation."
     ),
+    "createPasuBot": (
+        "Bot definitions and personal assistant settings live in sealed bot storage and the audit log only; "
+        "no activity-stream event names a personal assistant or its instructions."
+    ),
+    "updatePasuBot": (
+        "Bot configuration, publish, disable, and archive edits land in sealed bot storage and the audit log only; "
+        "no activity-stream event is emitted."
+    ),
+    "setPasuBotSelection": (
+        "Per-user bot Model·Effort picker preferences stay private to the user and emit no activity-stream event."
+    ),
+    "updatePasuBotPolicy": (
+        "Firm bot runtime budget and grant ceiling updates land in sealed bot storage and the audit log only."
+    ),
+    "startPasuBotRun": (
+        "Bot runs may carry private personal or matter prompts; queue admission lands in sealed run storage and "
+        "the audit log only without emitting an activity-stream event."
+    ),
+    "cancelPasuBotRun": (
+        "Cancelling a bot run updates the durable run record and audit log only without emitting an activity-stream event."
+    ),
+    "decidePasuBotApproval": (
+        "Recording a human approval or denial updates the durable checkpoint record and audit log only."
+    ),
+    "resumePasuBotRun": (
+        "Resuming a bot run from its checkpoint updates durable run state and audit log only."
+    ),
+    "putPasuBotICM": (
+        "Versioned ICM namespace documents (firm, user, matter, run) stay in access-checked sealed storage and "
+        "emit no activity-stream event."
+    ),
 }
 
 TRUSTED_KEY_DESCRIPTION = (

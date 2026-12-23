@@ -73,6 +73,7 @@ func (a *App) routes() {
 	a.eventRoutes(m)
 	a.pasuTaskRoutes(m)
 	a.pasuChatRoutes(m)
+	a.pasuBotRoutes(m)
 	a.fileShareRoutes(m)
 	a.aiProviderRoutes(m)
 	a.pasuInferenceRoutes(m)
