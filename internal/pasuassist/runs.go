@@ -709,7 +709,7 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 			if err != nil {
 				return err
 			}
-			if n != 1 {
+			if n != int64(domain.PasuTaskInitialVersion) {
 				return domain.Conflict("this stage attempt is no longer active")
 			}
 			if _, err := s.q(ctx).ExecContext(ctx, `UPDATE pasu_assistant_runs
@@ -869,7 +869,7 @@ func (s *Service) ExecuteStage(ctx context.Context, p domain.Principal, rawStage
 		if err != nil {
 			return err
 		}
-		if n != 1 {
+		if n != int64(domain.PasuTaskInitialVersion) {
 			return domain.Conflict("this stage attempt is no longer active")
 		}
 		if st.TaskID != nil {

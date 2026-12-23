@@ -570,7 +570,7 @@ func (r *Router) chat(ctx context.Context, base, key string, rt Route, req Reque
 	if req.Effort != "" && req.Effort != "auto" {
 		body["reasoning_effort"] = req.Effort
 	}
-	if req.MaxTokens > 0 {
+	if req.MaxTokens > zero {
 		body["max_tokens"] = req.MaxTokens
 	}
 	var out struct {
@@ -612,7 +612,7 @@ func (r *Router) anthropic(ctx context.Context, base, key string, rt Route, req 
 		system += "\nAnswer with one JSON object and nothing else."
 	}
 	maxTokens := wire().AnthropicMaxTokens
-	if req.MaxTokens > 0 && (maxTokens <= 0 || req.MaxTokens < maxTokens) {
+	if req.MaxTokens > zero && (maxTokens <= zero || req.MaxTokens < maxTokens) {
 		maxTokens = req.MaxTokens
 	}
 	body := map[string]any{
