@@ -28,8 +28,9 @@ FIXTURE_BUNDLE = SCRIPTS_DIR / "fixtures" / "import_rehearsal" / "bundle.json"
 class FakeTogavsuState:
     """In-memory mock of the subset of native Togavsu HTTP endpoints used by import_rehearsal."""
 
-    def __init__(self) -> None:
+    def __init__(self, page_size: int = 0) -> None:
         self.seq = 0
+        self.page_size = page_size
         self.writes: list[tuple[str, str]] = []
         self.collections: dict[str, list[dict]] = {
             "practice_areas": [],
@@ -109,7 +110,14 @@ def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, 
                 rows = list(state.collections[list_map[path]])
                 if "matter_id" in qs:
                     rows = [r for r in rows if r.get("matter_id") == qs["matter_id"][0]]
-                self._send(200, {"data": rows})
+                page_size = state.page_size
+                if page_size > 0:
+                    start = int(qs.get("cursor", ["0"])[0])
+                    chunk = rows[start : start + page_size]
+                    nxt = str(start + page_size) if start + page_size < len(rows) else ""
+                    self._send(200, {"data": chunk, "page": {"limit": page_size, "next_cursor": nxt}})
+                else:
+                    self._send(200, {"data": rows, "page": {"limit": len(rows), "next_cursor": ""}})
                 return
 
             if path == "/api/v1/trust/balances":
@@ -400,14 +408,27 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
         self.assertEqual(imported & forbidden, set())
 
     def test_local_only_url_guard(self):
-        ir.check_local_url("http://127.0.0.1:8080", False)
-        ir.check_local_url("http://localhost:8080", False)
+        ir.check_local_url("http://127.0.0.1:8080")
+        ir.check_local_url("http://localhost:8080")
         with self.assertRaises(ValueError):
-            ir.check_local_url("https://firm.example.com", False)
-        ir.check_local_url("https://staging.example.com", True)
+            ir.check_local_url("https://firm.example.com")
+
+    def test_list_all_follows_native_page_next_cursor(self):
+        fake = FakeTogavsuState(page_size=1)
+        fake.collections["contacts"] = [
+            {"id": "c1", "kind": "person", "given_name": "One"},
+            {"id": "c2", "kind": "person", "given_name": "Two"},
+            {"id": "c3", "kind": "person", "given_name": "Three"},
+        ]
+        srv, base_url = start_fake_server(fake)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        client = ir.ApiClient(base_url, "synthetic-token", read_only=True)
+        rows = client.list_all("/api/v1/contacts")
+        self.assertEqual([r["id"] for r in rows], ["c1", "c2", "c3"])
 
     def test_synthetic_fixture_dry_run_apply_rerun_and_reconcile(self):
-        fake = FakeTogavsuState()
+        fake = FakeTogavsuState(page_size=1)
         srv, base_url = start_fake_server(fake)
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
@@ -418,8 +439,6 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             dry_report = tmp_dir / "dry.json"
             apply_report = tmp_dir / "apply.json"
             rerun_report = tmp_dir / "rerun.json"
-            rerun_fresh_state = tmp_dir / "state2.json"
-            rerun2_report = tmp_dir / "rerun2.json"
 
             # 1. Dry run makes zero writes and reports explicit exceptions.
             rc = ir.main([
@@ -467,16 +486,6 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             for sec, c in rerun["apply"]["counts"].items():
                 self.assertEqual(c["created"], 0, sec)
 
-            # 4. Rerun with empty state + --reuse-existing also creates ZERO duplicates.
-            rc = ir.main([
-                "apply", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
-                "--token", "synthetic-token", "--state", str(rerun_fresh_state),
-                "--reuse-existing", "--report", str(rerun2_report),
-            ])
-            self.assertEqual(rc, 0)
-            self.assertEqual(len(fake.writes), writes_after_first)
-            self.assertEqual({k: len(v) for k, v in fake.collections.items()}, snapshot_counts)
-
     def test_dry_run_reports_unknown_missing_duplicate_and_ambiguous_with_zero_writes(self):
         fake = FakeTogavsuState()
         # Seed two practice areas with the same name to trigger an ambiguous mapping!
@@ -501,6 +510,7 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             "opened_on": "2023-01-20",
         })
         bad_bundle["invoices"][0]["status"] = "overdue"  # unmapped status
+        del bad_bundle["invoices"][0]["lines"][0]["description"]  # missing required line description
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = pathlib.Path(tmp)
@@ -524,6 +534,7 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertFalse(rep["validation"]["ok"])
             self.assertGreaterEqual(len(findings["unknown_fields"]), 2)
             self.assertTrue(any(f["field"] == "closed_on" for f in findings["missing_required"]))
+            self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "description" for f in findings["missing_required"]))
             self.assertTrue(any(f["field"] == "number" and f["value"] == "SYN-2023-001" for f in findings["duplicates"]))
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["field"] == "status" and f["value"] == "overdue" for f in findings["invalid_values"]))

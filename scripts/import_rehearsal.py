@@ -44,6 +44,7 @@ SUPPORTED_CONFLICT_RELATIONSHIPS = {
 SUPPORTED_CONFLICT_SCOPES = {"firm", "matter"}
 SUPPORTED_PAYMENT_METHODS = {"cash", "check", "card", "ach", "other"}
 SUPPORTED_TRUST_ENTRY_TYPES = {"deposit", "withdrawal", "transfer_to_operating"}
+SUPPORTED_INVOICE_LINE_KINDS = {"time", "expense", "flat_fee", "adjustment"}
 SUPPORTED_FILE_SOURCE_STATUSES = {"available", "unavailable"}
 
 ALLOWED_TOP_KEYS = {
@@ -407,7 +408,8 @@ class ApiClient:
             doc = self.request_json("GET", path + qs)
             rows = doc.get("data") or []
             out.extend(rows)
-            nxt = doc.get("next_cursor")
+            page = doc.get("page")
+            nxt = (page.get("next_cursor") if isinstance(page, dict) else None) or doc.get("next_cursor")
             if not nxt or nxt in seen_cursors:
                 break
             seen_cursors.add(nxt)
@@ -415,14 +417,14 @@ class ApiClient:
         return out
 
 
-def check_local_url(base_url: str, allow_remote: bool) -> None:
+def check_local_url(base_url: str) -> None:
     parsed = urllib.parse.urlparse(base_url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"Invalid --base-url: {base_url!r}")
-    if not allow_remote and parsed.hostname.lower() not in LOOPBACK_HOSTS:
+    if parsed.hostname.lower() not in LOOPBACK_HOSTS:
         raise ValueError(
-            f"Refusing non-loopback host {parsed.hostname!r} for local-only utility; "
-            "pass --allow-remote only for an explicitly authorized non-production target."
+            f"Refusing non-loopback host {parsed.hostname!r}: "
+            "this local-only rehearsal utility accepts loopback targets only (localhost, 127.0.0.1, ::1)."
         )
 
 
@@ -603,8 +605,6 @@ def validate_bundle(
     bundle_dir: pathlib.Path,
     target: dict[str, list[dict[str, Any]]],
     state: dict[str, dict[str, dict[str, Any]]],
-    *,
-    reuse_existing: bool = False,
 ) -> dict[str, Any]:
     findings: dict[str, list[dict[str, Any]]] = {
         "unknown_fields": [],
@@ -641,6 +641,9 @@ def validate_bundle(
     ta_ids, _ = _check_setup_lookup(
         "setup.trust_accounts", setup.get("trust_accounts") or [], target.get("trust_accounts") or [], match_field="name", findings=findings
     )
+    for idx, row in enumerate(setup.get("trust_accounts") or []):
+        if row.get("create_if_missing") and not row.get("target_id"):
+            _require_fields("setup.trust_accounts", row, idx, ["bank", "last_four"], findings)
 
     # Custom field definitions (matched by record_type + key).
     cf_defs_by_key: dict[tuple[str, str], str] = {}
@@ -739,7 +742,7 @@ def validate_bundle(
             if num in matter_numbers:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "number", "value": num})
             matter_numbers.add(num)
-            if num in target_matter_nums and sid not in (state.get("matters") or {}) and not reuse_existing:
+            if num in target_matter_nums and sid not in (state.get("matters") or {}):
                 findings["duplicates"].append(
                     {"section": sec, "index": idx, "field": "number", "value": num, "reason": "already exists on target"}
                 )
@@ -884,7 +887,7 @@ def validate_bundle(
             if num in invoice_numbers:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "number", "value": num})
             invoice_numbers.add(num)
-            if num in target_inv_nums and sid not in (state.get("invoices") or {}) and not reuse_existing:
+            if num in target_inv_nums and sid not in (state.get("invoices") or {}):
                 findings["duplicates"].append(
                     {"section": sec, "index": idx, "field": "number", "value": num, "reason": "already exists on target"}
                 )
@@ -904,8 +907,20 @@ def validate_bundle(
             if row.get(tf) and not valid_date_or_timestamp(row[tf]):
                 findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": tf, "value": row[tf]})
         lines = row.get("lines") or []
+        if not isinstance(lines, list) or len(lines) == 0:
+            findings["missing_required"].append({"section": sec, "index": idx, "source_id": sid, "field": "lines"})
+            lines = []
         for lidx, line in enumerate(lines):
             _check_unknown("invoice_lines", line, lidx, ALLOWED_FIELDS["invoice_lines"], findings)
+            _require_fields("invoice_lines", line, lidx, ["kind", "description", "amount_cents"], findings)
+            if line.get("kind") and line["kind"] not in SUPPORTED_INVOICE_LINE_KINDS:
+                findings["invalid_values"].append(
+                    {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "kind", "value": line["kind"]}
+                )
+            if "amount_cents" in line and line["amount_cents"] is not None and not isinstance(line["amount_cents"], int):
+                findings["invalid_values"].append(
+                    {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "amount_cents", "value": line["amount_cents"]}
+                )
             if line.get("time_entry_source_id") and line["time_entry_source_id"] not in time_ids:
                 findings["ambiguous_mappings"].append({"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "time_entry_source_id", "value": line["time_entry_source_id"], "reason": "unknown time_entry_source_id"})
             if line.get("expense_source_id") and line["expense_source_id"] not in expense_ids:
@@ -1161,8 +1176,6 @@ def apply_bundle(
     bundle_dir: pathlib.Path,
     state: dict[str, dict[str, dict[str, Any]]],
     state_path: pathlib.Path | None,
-    *,
-    reuse_existing: bool = False,
 ) -> dict[str, Any]:
     bundle_id = bundle["bundle_id"]
     target = fetch_target_snapshot(client)
@@ -1242,20 +1255,10 @@ def apply_bundle(
     sec_state = state.setdefault("contacts", {})
     existing_contacts = client.list_all("/api/v1/contacts")
     existing_contacts_by_id = {str(c["id"]): c for c in existing_contacts}
-    existing_contacts_by_key = {
-        (c.get("kind"), c.get("given_name") or "", c.get("family_name") or "", c.get("organization_name") or "", c.get("date_of_birth") or ""): str(c["id"])
-        for c in existing_contacts
-    }
     created = reused = 0
     for row in bundle.get("contacts") or []:
         sid = row["source_id"]
         if sid in sec_state and sec_state[sid]["target_id"] in existing_contacts_by_id:
-            reused += 1
-            continue
-        ckey = (row.get("kind"), row.get("given_name") or "", row.get("family_name") or "", row.get("organization_name") or "", row.get("date_of_birth") or "")
-        if reuse_existing and ckey in existing_contacts_by_key:
-            sec_state[sid] = {"target_id": existing_contacts_by_key[ckey]}
-            save_state(state_path, bundle_id, state)
             reused += 1
             continue
         payload = {k: v for k, v in row.items() if k not in ("source_id", "custom_fields")}
@@ -1271,17 +1274,10 @@ def apply_bundle(
     sec_state = state.setdefault("matters", {})
     existing_matters = client.list_all("/api/v1/matters")
     existing_matters_by_id = {str(m["id"]): m for m in existing_matters}
-    existing_matters_by_num = {str(m.get("number", "")).strip(): str(m["id"]) for m in existing_matters if m.get("number")}
     created = reused = 0
     for row in bundle.get("matters") or []:
         sid = row["source_id"]
         if sid in sec_state and sec_state[sid]["target_id"] in existing_matters_by_id:
-            reused += 1
-            continue
-        num = str(row.get("number", "")).strip()
-        if reuse_existing and num and num in existing_matters_by_num:
-            sec_state[sid] = {"target_id": existing_matters_by_num[num]}
-            save_state(state_path, bundle_id, state)
             reused += 1
             continue
         payload = {
@@ -1313,12 +1309,6 @@ def apply_bundle(
         if sid in sec_state and sec_state[sid]["target_id"] in by_id:
             reused += 1
             continue
-        match = next((p for p in parties_cache[mid] if str(p.get("contact_id")) == cid and p.get("role") == row["role"]), None)
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"])}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload = {"matter_id": mid, "contact_id": cid, "role": row["role"]}
         if "primary" in row:
             payload["primary"] = bool(row["primary"])
@@ -1342,15 +1332,6 @@ def apply_bundle(
             reused += 1
             continue
         mid = tid("matters", row["matter_source_id"]) if row.get("matter_source_id") else None
-        match = next(
-            (c for c in existing_conflicts if c.get("name") == row["name"] and c.get("relationship") == row["relationship"] and (c.get("matter_id") or None) == mid),
-            None,
-        )
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"])}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload = {k: v for k, v in row.items() if k not in ("source_id", "matter_source_id")}
         if mid:
             payload["matter_id"] = mid
@@ -1371,15 +1352,6 @@ def apply_bundle(
             time_cache[mid] = client.list_all("/api/v1/time-entries", {"matter_id": mid})
         by_id = {str(t["id"]): t for t in time_cache[mid]}
         if sid in sec_state and sec_state[sid]["target_id"] in by_id:
-            reused += 1
-            continue
-        match = next(
-            (t for t in time_cache[mid] if t.get("worked_on") == row["worked_on"] and t.get("increments") == row["increments"] and t.get("description") == row["description"]),
-            None,
-        )
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"])}
-            save_state(state_path, bundle_id, state)
             reused += 1
             continue
         payload = {
@@ -1409,15 +1381,6 @@ def apply_bundle(
         if sid in sec_state and sec_state[sid]["target_id"] in by_id:
             reused += 1
             continue
-        match = next(
-            (e for e in exp_cache[mid] if e.get("incurred_on") == row["incurred_on"] and e.get("amount_cents") == row["amount_cents"] and e.get("description") == row["description"]),
-            None,
-        )
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"])}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload = {
             k: v
             for k, v in row.items()
@@ -1436,8 +1399,6 @@ def apply_bundle(
     sec_state = state.setdefault("invoices", {})
     existing_invs = client.list_all("/api/v1/invoices")
     existing_invs_by_id = {str(i["id"]): i for i in existing_invs}
-    existing_invs_by_num = {str(i.get("number", "")).strip(): str(i["id"]) for i in existing_invs if i.get("number")}
-    existing_invs_by_ext = {str(i.get("external_ref", "")).strip(): str(i["id"]) for i in existing_invs if i.get("external_ref")}
     created = reused = 0
     for row in bundle.get("invoices") or []:
         sid = row["source_id"]
@@ -1445,13 +1406,6 @@ def apply_bundle(
             reused += 1
             continue
         ext = str(row.get("external_ref") or f"{bundle_id}:{sid}").strip()
-        num = str(row.get("number", "")).strip()
-        if reuse_existing and (ext in existing_invs_by_ext or num in existing_invs_by_num):
-            found_id = existing_invs_by_ext.get(ext) or existing_invs_by_num[num]
-            sec_state[sid] = {"target_id": found_id}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         lines_out = []
         for line in row.get("lines") or []:
             ln = {k: v for k, v in line.items() if k not in ("time_entry_source_id", "expense_source_id")}
@@ -1487,7 +1441,6 @@ def apply_bundle(
             save_state(state_path, bundle_id, state)
             created += 1
         else:
-            # Already existed by external_ref and skipped natively.
             refreshed = {str(i.get("external_ref", "")): str(i["id"]) for i in client.list_all("/api/v1/invoices")}
             sec_state[sid] = {"target_id": refreshed[ext]}
             save_state(state_path, bundle_id, state)
@@ -1507,24 +1460,6 @@ def apply_bundle(
         mid = tid("matters", row["matter_source_id"])
         cid = tid("contacts", row["contact_source_id"])
         ta_id = resolve_ref(row, "trust_accounts", "trust_account_source_id", "trust_account_name", "trust_account_id", ref_ta)
-        match = next(
-            (
-                p
-                for p in existing_pays
-                if p.get("destination") == "trust"
-                and str(p.get("matter_id")) == mid
-                and str(p.get("trust_account_id")) == ta_id
-                and p.get("amount_cents") == row["amount_cents"]
-                and p.get("received_on") == row["received_on"]
-                and (p.get("reference_number") or "") == (row.get("reference_number") or "")
-            ),
-            None,
-        )
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"]), "trust_entry_id": str(match.get("trust_entry_id", ""))}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload = {
             "contact_id": cid,
             "matter_id": mid,
@@ -1557,23 +1492,6 @@ def apply_bundle(
         inv_id = tid("invoices", row["invoice_source_id"])
         cid = tid("contacts", row["contact_source_id"])
         ta_id = resolve_ref(row, "trust_accounts", "trust_account_source_id", "trust_account_name", "trust_account_id", ref_ta)
-        match = next(
-            (
-                p
-                for p in existing_pays
-                if str(p.get("invoice_id")) == inv_id
-                and p.get("method") == "internal_transfer"
-                and str(p.get("trust_account_id")) == ta_id
-                and p.get("amount_cents") == row["amount_cents"]
-                and p.get("received_on") == row["effective_on"]
-            ),
-            None,
-        )
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"]), "trust_entry_id": str(match.get("trust_entry_id", ""))}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload = {
             "client_id": cid,
             "trust_account_id": ta_id,
@@ -1608,26 +1526,6 @@ def apply_bundle(
         cid = tid("contacts", row["contact_source_id"])
         ta_id = resolve_ref(row, "trust_accounts", "trust_account_source_id", "trust_account_name", "trust_account_id", ref_ta)
         inv_id = tid("invoices", row["invoice_source_id"]) if row.get("invoice_source_id") else None
-        signed_amt = row["amount_cents"] if row["entry_type"] == "deposit" else -row["amount_cents"]
-        match = next(
-            (
-                e
-                for e in existing_ledger
-                if str(e.get("trust_account_id")) == ta_id
-                and str(e.get("matter_id")) == mid
-                and e.get("entry_type") == row["entry_type"]
-                and abs(int(e.get("amount_cents", 0))) == abs(signed_amt)
-                and e.get("effective_on") == row["effective_on"]
-                and (e.get("check_number") or "") == (row.get("check_number") or "")
-                and e.get("description") == row["description"]
-            ),
-            None,
-        )
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"])}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload: dict[str, Any] = {
             "trust_account_id": ta_id,
             "client_id": cid,
@@ -1669,12 +1567,6 @@ def apply_bundle(
             reused += 1
             continue
         orig_id = trust_entry_id_for(row["reverses_source_id"])
-        match = next((e for e in existing_ledger if e.get("reverses_entry_id") == orig_id), None)
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"]), "reverses_entry_id": orig_id}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload = {"reason": row["reason"], "effective_on": row["effective_on"]}
         resp = client.request_json(
             "POST",
@@ -1702,24 +1594,6 @@ def apply_bundle(
         mid = tid("matters", row["matter_source_id"])
         cid = tid("contacts", row["contact_source_id"])
         inv_id = tid("invoices", row["invoice_source_id"]) if row.get("invoice_source_id") else None
-        match = next(
-            (
-                p
-                for p in existing_pays
-                if p.get("destination") == "operating"
-                and str(p.get("matter_id")) == mid
-                and (p.get("invoice_id") or None) == inv_id
-                and p.get("amount_cents") == row["amount_cents"]
-                and p.get("received_on") == row["received_on"]
-                and (p.get("reference_number") or "") == (row.get("reference_number") or "")
-            ),
-            None,
-        )
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"])}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload = {
             "contact_id": cid,
             "matter_id": mid,
@@ -1752,12 +1626,6 @@ def apply_bundle(
         if sid in sec_state and sec_state[sid]["target_id"] == pay_id:
             reused += 1
             continue
-        cur = client.request_json("GET", f"/api/v1/payments/{pay_id}")
-        if reuse_existing and cur.get("status") == "reversed":
-            sec_state[sid] = {"target_id": pay_id}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload = {"reason": row["reason"]}
         if row.get("effective_on"):
             payload["effective_on"] = row["effective_on"]
@@ -1779,22 +1647,6 @@ def apply_bundle(
             continue
         mid = tid("matters", row["matter_source_id"]) if row.get("matter_source_id") else None
         cid = tid("contacts", row["contact_source_id"]) if row.get("contact_source_id") else None
-        match = next(
-            (
-                n
-                for n in existing_notes
-                if (n.get("matter_id") or None) == mid
-                and (n.get("contact_id") or None) == cid
-                and n.get("title") == row["title"]
-                and n.get("body") == row["body"]
-            ),
-            None,
-        )
-        if reuse_existing and match is not None:
-            sec_state[sid] = {"target_id": str(match["id"])}
-            save_state(state_path, bundle_id, state)
-            reused += 1
-            continue
         payload = {k: v for k, v in row.items() if k not in ("source_id", "matter_source_id", "contact_source_id")}
         payload["imported"] = True
         if mid:
@@ -1825,19 +1677,6 @@ def apply_bundle(
         if sid in sec_state and sec_state[sid]["target_id"] in existing_files_by_id:
             reused += 1
             continue
-        if reuse_existing:
-            match = None
-            for ef in existing_files:
-                if (ef.get("matter_id") or None) == mid and ef.get("name") == fname:
-                    vers = client.list_all(f"/api/v1/files/{ef['id']}/versions")
-                    if any(v.get("sha256") == expected_sha for v in vers):
-                        match = ef
-                        break
-            if match is not None:
-                sec_state[sid] = {"target_id": str(match["id"]), "sha256": expected_sha}
-                save_state(state_path, bundle_id, state)
-                reused += 1
-                continue
         up_payload: dict[str, Any] = {
             "file_name": fname,
             "size_bytes": len(raw_bytes),
@@ -2356,18 +2195,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Minimal local-only Togavsu API transfer and reconciliation utility.")
     parser.add_argument("command", choices=["dry-run", "apply", "reconcile"])
     parser.add_argument("--bundle", required=True, help="Path to explicitly mapped bundle JSON file.")
-    parser.add_argument("--base-url", required=True, help="Base URL of local isolated Togavsu instance (loopback by default).")
+    parser.add_argument("--base-url", required=True, help="Base URL of local isolated Togavsu instance (loopback only).")
     parser.add_argument("--token", default="", help="Bearer API token (prefer --token-env for interactive use).")
     parser.add_argument("--token-env", default="TOGAVSU_IMPORT_TOKEN", help="Environment variable holding bearer token.")
     parser.add_argument("--state", default="", help="Path to local idempotency mapping state JSON file.")
     parser.add_argument("--report", default="", help="Optional output path for structured JSON report (defaults to stdout).")
-    parser.add_argument("--reuse-existing", action="store_true", help="Match existing target records by natural key when state file is empty.")
     parser.add_argument("--no-reconcile", action="store_true", help="Skip automatic post-apply readback reconciliation.")
-    parser.add_argument("--allow-remote", action="store_true", help="Allow non-loopback target URL.")
     args = parser.parse_args(argv)
 
     try:
-        check_local_url(args.base_url, args.allow_remote)
+        check_local_url(args.base_url)
     except ValueError as exc:
         sys.stderr.write(str(exc) + "\n")
         return 2
@@ -2383,7 +2220,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "dry-run":
         ro_client = ApiClient(args.base_url, token, read_only=True)
         target = fetch_target_snapshot(ro_client)
-        validation = validate_bundle(bundle, bundle_dir, target, state, reuse_existing=args.reuse_existing)
+        validation = validate_bundle(bundle, bundle_dir, target, state)
         report = {
             "command": "dry-run",
             "bundle_id": bundle.get("bundle_id"),
@@ -2408,7 +2245,7 @@ def main(argv: list[str] | None = None) -> int:
     # apply: validate with read-only client first, then apply in dependency order, then reconcile.
     ro_client = ApiClient(args.base_url, token, read_only=True)
     target = fetch_target_snapshot(ro_client)
-    validation = validate_bundle(bundle, bundle_dir, target, state, reuse_existing=args.reuse_existing)
+    validation = validate_bundle(bundle, bundle_dir, target, state)
     if not validation["ok"]:
         report = {
             "command": "apply",
@@ -2421,7 +2258,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     rw_client = ApiClient(args.base_url, token, read_only=False)
-    applied = apply_bundle(rw_client, bundle, bundle_dir, state, state_path, reuse_existing=args.reuse_existing)
+    applied = apply_bundle(rw_client, bundle, bundle_dir, state, state_path)
     recon = None
     if not args.no_reconcile:
         recon_client = ApiClient(args.base_url, token, read_only=True)

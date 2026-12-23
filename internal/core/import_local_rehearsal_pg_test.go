@@ -56,7 +56,6 @@ func TestImportLocalRehearsalEndToEnd(t *testing.T) {
 
 	tmpDir := t.TempDir()
 	statePath := filepath.Join(tmpDir, "state.json")
-	stateFreshPath := filepath.Join(tmpDir, "state-fresh.json")
 
 	runTool := func(args ...string) (int, []byte) {
 		t.Helper()
@@ -189,49 +188,35 @@ func TestImportLocalRehearsalEndToEnd(t *testing.T) {
 	notesBefore := len(admin.must(http.StatusOK, "GET", "/api/v1/notes", nil).json["data"].([]any))
 	filesBefore := len(admin.must(http.StatusOK, "GET", "/api/v1/files", nil).json["data"].([]any))
 
-	// 4. Idempotent rerun #1 (with saved state file): zero writes, zero duplicates.
+	// 4. Idempotent rerun with saved state file: zero writes, zero duplicates.
 	rerun1Path := filepath.Join(tmpDir, "rerun1-report.json")
 	code, out = runTool("apply", "--bundle", bundlePath, "--base-url", srv.URL, "--state", statePath, "--report", rerun1Path)
 	if code != 0 {
-		t.Fatalf("rerun #1 exited %d: %s", code, out)
+		t.Fatalf("rerun exited %d: %s", code, out)
 	}
 	var rerun1 map[string]any
 	if b, err := os.ReadFile(rerun1Path); err != nil || json.Unmarshal(b, &rerun1) != nil {
-		t.Fatalf("read rerun1 report: %v", err)
+		t.Fatalf("read rerun report: %v", err)
 	}
 	if int(rerun1["apply"].(map[string]any)["api_writes"].(float64)) != 0 || rerun1["reconciliation"].(map[string]any)["ok"] != true {
-		t.Fatalf("rerun #1 was not idempotent: %v", rerun1)
+		t.Fatalf("rerun was not idempotent: %v", rerun1)
 	}
 
-	// 5. Idempotent rerun #2 (with fresh empty state + --reuse-existing): zero writes, zero duplicates.
-	rerun2Path := filepath.Join(tmpDir, "rerun2-report.json")
-	code, out = runTool("apply", "--bundle", bundlePath, "--base-url", srv.URL, "--state", stateFreshPath, "--reuse-existing", "--report", rerun2Path)
-	if code != 0 {
-		t.Fatalf("rerun #2 exited %d: %s", code, out)
-	}
-	var rerun2 map[string]any
-	if b, err := os.ReadFile(rerun2Path); err != nil || json.Unmarshal(b, &rerun2) != nil {
-		t.Fatalf("read rerun2 report: %v", err)
-	}
-	if int(rerun2["apply"].(map[string]any)["api_writes"].(float64)) != 0 || rerun2["reconciliation"].(map[string]any)["ok"] != true {
-		t.Fatalf("rerun #2 was not idempotent: %v", rerun2)
-	}
-
-	// Authoritative counts remain strictly unchanged after both reruns.
+	// Authoritative counts remain strictly unchanged after rerun.
 	if pgCount("core.matters") != mattersAfter || pgCount("trust_ledger") != ledgerAfter {
-		t.Fatalf("reruns duplicated matters or trust_ledger rows")
+		t.Fatalf("rerun duplicated matters or trust_ledger rows")
 	}
 	if got := len(admin.must(http.StatusOK, "GET", "/api/v1/payments", nil).json["data"].([]any)); got != paymentsBefore {
-		t.Fatalf("reruns duplicated payments: before=%d after=%d", paymentsBefore, got)
+		t.Fatalf("rerun duplicated payments: before=%d after=%d", paymentsBefore, got)
 	}
 	if got := len(admin.must(http.StatusOK, "GET", "/api/v1/notes", nil).json["data"].([]any)); got != notesBefore {
-		t.Fatalf("reruns duplicated notes: before=%d after=%d", notesBefore, got)
+		t.Fatalf("rerun duplicated notes: before=%d after=%d", notesBefore, got)
 	}
 	if got := len(admin.must(http.StatusOK, "GET", "/api/v1/files", nil).json["data"].([]any)); got != filesBefore {
-		t.Fatalf("reruns duplicated files: before=%d after=%d", filesBefore, got)
+		t.Fatalf("rerun duplicated files: before=%d after=%d", filesBefore, got)
 	}
 
-	// 6. Standalone read-only reconcile exits 0 with zero writes.
+	// 5. Standalone read-only reconcile exits 0 with zero writes.
 	recPath := filepath.Join(tmpDir, "reconcile-report.json")
 	code, out = runTool("reconcile", "--bundle", bundlePath, "--base-url", srv.URL, "--state", statePath, "--report", recPath)
 	if code != 0 {

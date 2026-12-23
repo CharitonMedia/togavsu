@@ -56,7 +56,7 @@ export TOGAVSU_IMPORT_TOKEN="<local-rehearsal-token>"
 
 ## Isolated synthetic rehearsal procedure
 
-By default, `scripts/import_rehearsal.py` refuses non-loopback target URLs
+`scripts/import_rehearsal.py` strictly enforces loopback-only target URLs
 (`localhost`, `127.0.0.1`, `::1`).
 
 ### 1. No-write dry run
