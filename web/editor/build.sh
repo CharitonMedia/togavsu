@@ -34,7 +34,9 @@ app="$lawcraft/apps/togavsu-editor"
 rm -rf "$app"
 (cd "$lawcraft" && cargo build --release --locked -p wordcraft-cli)
 install -m 0755 "$lawcraft/target/release/wordcraft-cli" "$out/wordcraft-cli"
-(cd "$lawcraft" && cargo tree --locked -p wordcraft-cli --prefix none --no-dedupe -f '{p} ({l})' | sort -u) > "$out/sbom-wordcraft-cli.txt"
+(cd "$lawcraft" && cargo tree --locked -p wordcraft-cli --prefix none --no-dedupe -f '{p} ({l})') > "$out/.sbom-wordcraft-cli.raw"
+sort -u "$out/.sbom-wordcraft-cli.raw" > "$out/sbom-wordcraft-cli.txt"
+rm -f "$out/.sbom-wordcraft-cli.raw"
 
 mkdir -p "$app/src"
 cp "$here/Cargo.toml" "$here/Trunk.toml" "$here/index.html" "$app/"
@@ -47,7 +49,9 @@ patch --forward --batch --no-backup-if-mismatch -p1 -d "$app/src" < "$here/web.p
 # LawCraft's lock names. Cargo adds only the wrapper's own package entry to the lock.
 (cd "$app" && trunk build --release)
 cp "$lawcraft/Cargo.lock" "$out/Cargo.lock"
-(cd "$lawcraft" && cargo tree --locked -p togavsu-editor --target wasm32-unknown-unknown --prefix none --no-dedupe -f '{p} ({l})' | sort -u) > "$out/sbom-togavsu-editor.txt"
+(cd "$lawcraft" && cargo tree --locked -p togavsu-editor --target wasm32-unknown-unknown --prefix none --no-dedupe -f '{p} ({l})') > "$out/.sbom-togavsu-editor.raw"
+sort -u "$out/.sbom-togavsu-editor.raw" > "$out/sbom-togavsu-editor.txt"
+rm -f "$out/.sbom-togavsu-editor.raw"
 git -C "$lawcraft" checkout -- Cargo.lock
 rm -rf "$out/editor"
 cp -R "$lawcraft/dist/togavsu-editor" "$out/editor"

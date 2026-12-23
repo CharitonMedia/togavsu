@@ -34,7 +34,12 @@ fi
     /usr/share/licenses/togavsu/third-party/lawcraft/sbom-togavsu-editor.txt \
     /usr/share/licenses/togavsu/third-party/lawcraft/LICENSE-MIT \
     /usr/share/licenses/togavsu/third-party/lawcraft/LICENSE-APACHE \
-    /usr/share/licenses/togavsu/third-party/lawcraft/NOTICE
+    /usr/share/licenses/togavsu/third-party/lawcraft/NOTICE \
+    /usr/share/licenses/togavsu/third-party/lawcraft/ATTRIBUTION.md \
+    /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/OFL-SourceSans3.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/OFL-SourceSerif4.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/OFL-Inter.txt \
+    /usr/share/licenses/togavsu/third-party/lawcraft/assets/fonts/OFL-JetBrainsMono.txt
   do
     test -s "$f" || { echo "missing core license/SBOM file: $f" >&2; exit 1; }
   done

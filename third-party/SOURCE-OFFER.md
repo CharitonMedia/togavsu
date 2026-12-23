@@ -15,7 +15,7 @@ Each released image embeds its exact installed package inventory at build time u
 - **`togavsu-core`**:
   - `sbom-go.txt`: exact `go version -m` Go toolchain and module dependency build manifest for `/usr/local/bin/core`
   - `sbom-debian.txt`: exact `dpkg-query` Debian package, binary version, architecture, and source-package version inventory (including `ffmpeg`, `tesseract-ocr=5.3.0-2`, `libtesseract5=5.3.0-2`, `tesseract-ocr-eng=1:4.1.0-2`, and all transitive OS packages; per-package copyright notices remain in `/usr/share/doc/*/copyright`)
-  - `third-party/lawcraft/Cargo.lock`, `sbom-wordcraft-cli.txt`, `sbom-togavsu-editor.txt`, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`: exact post-wrapper Rust lockfile, per-build `cargo tree` dependency/license inventories for `wordcraft-cli` and the `wasm32-unknown-unknown` `togavsu-editor` browser wrapper, and upstream notices from pinned LawCraft commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94` (`https://github.com/CharitonMedia/LawCraft`)
+  - `third-party/lawcraft/Cargo.lock`, `sbom-wordcraft-cli.txt`, `sbom-togavsu-editor.txt`, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, and `assets/fonts/OFL-{SourceSans3,SourceSerif4,Inter,JetBrainsMono}.txt`: exact post-wrapper Rust lockfile, per-build `cargo tree` dependency/license inventories for `wordcraft-cli` and the `wasm32-unknown-unknown` `togavsu-editor` browser wrapper, and upstream attribution/font notices from pinned LawCraft commit `3b0d76e06eb780ea6c1b70fe42f8a818380a6f94` (`https://github.com/CharitonMedia/LawCraft`)
   - `third-party/go/`: exact license texts for all 17 `go.mod` dependencies
   - `go/LICENSE`, `go/PATENTS`: Go standard library license and patent grant
   - `web/`: HTMX 2.0.11 (0BSD) and Gridstack 12.3.3 (MIT) notices
