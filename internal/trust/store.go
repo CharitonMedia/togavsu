@@ -196,8 +196,8 @@ func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID dom
 		var raw string
 		if berr := s.q(ctx).QueryRowContext(ctx, `SELECT body FROM billing_records WHERE kind = 'invoice' AND id = $1`, string(id)).Scan(&raw); berr == nil {
 			var doc struct {
-				MatterID domain.ID `json:"matter_id"`
-				Status   string    `json:"status"`
+				MatterID domain.ID
+				Status   string
 			}
 			if json.Unmarshal([]byte(raw), &doc) == nil && !doc.MatterID.IsZero() {
 				return doc.MatterID, doc.Status, nil

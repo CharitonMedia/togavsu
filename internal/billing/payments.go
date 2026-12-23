@@ -441,8 +441,16 @@ func (s *Service) applyToInvoiceOn(t *txn, id domain.ID, amount domain.Cents, re
 		return err
 	}
 	var paidAt int64
-	if receivedOn != "" {
-		if ts, err := parseImportTime("received_on", receivedOn); err == nil {
+	if !positive(int64(inv.BalanceDueCents)) && inv.Status != StatusPaid && receivedOn != "" {
+		latest := receivedOn
+		if existing, _, lerr := findOf[Payment](t.ctx, s.d.Store, kindPayment, Where{InvoiceID: id}); lerr == nil {
+			for _, p := range existing {
+				if p.InvoiceID == id && p.Status == PayCompleted && p.ReceivedOn > latest {
+					latest = p.ReceivedOn
+				}
+			}
+		}
+		if ts, err := parseImportTime("received_on", latest); err == nil {
 			paidAt = ts
 		}
 	}

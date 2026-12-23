@@ -333,9 +333,9 @@ func (s *Service) ApplyFlatFee(ctx context.Context, p domain.Principal, matter, 
 		if m.BillingType != billingFlat {
 			// The trust service's flat-fee record covers flat matters only; a mixed matter's
 			// fee is applied here alone, as a transfer marked as the fee's.
-			_, posted, err = s.transfer(t, inv, client, account, amount, desc, true)
+			_, posted, err = s.transfer(t, inv, client, account, amount, desc, true, "")
 		} else {
-			_, posted, err = s.applyFlatFee(t, inv, client, account, amount, desc)
+			_, posted, err = s.applyFlatFee(t, inv, client, account, amount, desc, "")
 		}
 		if err != nil {
 			return err

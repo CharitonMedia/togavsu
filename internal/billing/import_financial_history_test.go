@@ -148,6 +148,42 @@ func TestImportFinancialHistoryInvoices(t *testing.T) {
 		t.Fatalf("settled invoice mismatch: %s", body)
 	}
 
+	// 2b. Reverse-chronological payment replay derives paid_at from the latest payment date.
+	code, body, _ = a.do(f.attorney, http.MethodPost, "/api/v1/invoices:bulk", map[string]any{
+		"items": []any{
+			map[string]any{
+				"matter_id": m.ID, "number": "HIST-2023-102B", "issued_on": "2023-01-01", "due_on": "2023-01-31",
+				"sent_at": "2023-01-02", "status": StatusSent,
+				"lines": []any{map[string]any{"kind": LineFlatFee, "description": "Reverse-order replay fee", "amount_cents": 200_00}},
+				"subtotal_cents": 200_00, "adjustment_cents": 0, "interest_cents": 0,
+				"total_cents": 200_00, "amount_paid_cents": 0, "balance_due_cents": 200_00, "write_off_cents": 0,
+			},
+		},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("reverse-order invoice import: %d %s", code, body)
+	}
+	inv2bID := domain.ID(decodeMap(t, body)["data"].([]any)[0].(map[string]any)["id"].(string))
+	code, body, _ = a.do(f.staff, http.MethodPost, "/api/v1/payments:bulk", map[string]any{
+		"items": []any{
+			map[string]any{
+				"contact_id": client, "matter_id": m.ID, "invoice_id": inv2bID, "amount_cents": 100_00,
+				"destination": DestOperating, "method": "check", "reference_number": "REV-LATE", "received_on": "2023-01-20",
+			},
+			map[string]any{
+				"contact_id": client, "matter_id": m.ID, "invoice_id": inv2bID, "amount_cents": 100_00,
+				"destination": DestOperating, "method": "check", "reference_number": "REV-EARLY", "received_on": "2023-01-10",
+			},
+		},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("reverse-chronological bulk payments: %d %s", code, body)
+	}
+	code, body, _ = a.do(f.attorney, http.MethodGet, "/api/v1/invoices/"+string(inv2bID), nil)
+	if code != http.StatusOK || decodeMap(t, body)["paid_at"] != "2023-01-20T00:00:00Z" {
+		t.Fatalf("reverse-chronological replay paid_at want 2023-01-20T00:00:00Z, got %d %s", code, body)
+	}
+
 	// 3. Refusals: payment total mismatch, unmapped status, paid_at before sent_at,
 	// internal_transfer payment method — none write rows.
 	beforeInvs, _ := f.svc.Invoices(f.ctx, f.attorney, InvoiceFilter{MatterID: m.ID})
