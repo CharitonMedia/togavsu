@@ -275,14 +275,18 @@ func (s *Service) SetPaymentRefundStatus(ctx context.Context, p domain.Principal
 				return err
 			}
 		}
-		if err := t.put(kindPayment, pay.ID, pay); err != nil {
-			return err
+		if pay.Status != PayReversed {
+			if err := t.put(kindPayment, pay.ID, pay); err != nil {
+				return err
+			}
 		}
 		if err := t.put(kindRefund, row.ID, row); err != nil {
 			return err
 		}
-		if err := s.syncCorePaymentRefund(t.ctx, pay); err != nil {
-			return err
+		if pay.Status != PayReversed {
+			if err := s.syncCorePaymentRefund(t.ctx, pay); err != nil {
+				return err
+			}
 		}
 		if err := s.upsertCoreRefund(t.ctx, row); err != nil {
 			return err
@@ -365,16 +369,21 @@ func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
 			return err
 		}
 		row.TrustEntryID = t.trusted(posted).EntryID
-	} else if !pay.InvoiceID.IsZero() {
-		if err := s.applyToInvoice(t, pay.InvoiceID, -row.AmountCents); err != nil {
-			return err
-		}
 	} else if pay.Status != PayReversed {
-		// An operating plan payment paid the plan's invoices; a reversal already gave
-		// back all of it that refunds hadn't.
-		if err := s.unapplyPlanPayment(t, *pay, pay.RefundedCents, row.AmountCents); err != nil {
-			return err
+		if !pay.InvoiceID.IsZero() {
+			if err := s.applyToInvoice(t, pay.InvoiceID, -row.AmountCents); err != nil {
+				return err
+			}
+		} else {
+			// An operating plan payment paid the plan's invoices; a reversal already gave
+			// back all of it that refunds hadn't.
+			if err := s.unapplyPlanPayment(t, *pay, pay.RefundedCents, row.AmountCents); err != nil {
+				return err
+			}
 		}
+	}
+	if pay.Status == PayReversed {
+		return nil
 	}
 	pay.RefundedCents += row.AmountCents
 	switch {
