@@ -53,6 +53,7 @@ func (a *App) openPasuTasks() {
 		RequireFreshInbox: a.requireCommittedPasuBoard,
 		RequireNewMatter:  a.requireNewPasuMatter,
 		VerifyArtifact:    a.verifyPasuArtifact,
+		VerifyStage:       a.verifyPasuBotStage,
 	}
 	a.Practice.SetPasuAudit(a.PasuTasks.CanReadAudit, a.PasuTasks.CanReadArtifactAudit)
 	a.Practice.SetPasuNoticeEventReadable(a.pasuNoticeEventReadable)

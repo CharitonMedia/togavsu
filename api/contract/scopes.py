@@ -51,6 +51,8 @@ SCOPES = {
     "pasu_inbox:write": "Send a Pasu handoff or accept a handoff addressed to the caller.",
     "pasu_chat:read": "Read your Pasu chat conversations, an explicitly shared conversation, or, for an admin, shared conversations, and the approved Model·Effort picker options.",
     "pasu_chat:write": "Start, edit and send Pasu chat messages, share and file conversations, and cancel or retry replies.",
+    "pasu_bots:read": "Read your personal assistants, published firm workers, bot runs, checkpoints, runtime footprint, authorized ICM documents, and approved BotStage picker options.",
+    "pasu_bots:write": "Create, configure, and archive personal assistants, save per-user picker selections, submit/cancel/approve/resume bot runs, and write authorized ICM documents.",
     "files:read": "Read file metadata, versions, and renditions.",
     "files:write": "Upload, rename, move, and trash files.",
     "files:share": "Get a short-lived link that serves one file's current version once, with no sign-in, to hand to an outside service.",

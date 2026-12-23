@@ -132,6 +132,7 @@ type App struct {
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
 	Calendar          *calendar.Service
 	PasuTasks         *pasutasks.Service
+	pasuBots          *pasuBotRuntime
 	pasuModelCatalog  inference.Catalog
 	pasuTLSRoots      *x509.CertPool
 	pasuCatalogChecks sync.Map
@@ -438,6 +439,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
+		pasuBots: newPasuBotRuntime(),
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
 	if err := app.startSetupCode(ctx, cfg.SetupLog); err != nil {
@@ -782,6 +784,9 @@ func (a *App) Close() error {
 	if a.stopMail != nil {
 		a.stopMail()
 		<-a.mailDone
+	}
+	if a.pasuBots != nil {
+		a.pasuBots.close()
 	}
 	return a.Pool.Close()
 }
