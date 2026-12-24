@@ -70,20 +70,6 @@ type ImportMetadata struct {
 	MissingFields           []string `json:"missing_fields"`
 }
 
-// SourceDay is the source date as the file page shows it, or "" when the source had none.
-func (m *ImportMetadata) SourceDay() string {
-	if m.SourceDate == nil {
-		return ""
-	}
-	if t, err := time.Parse(time.DateOnly, *m.SourceDate); err == nil {
-		return t.Format("Jan 2, 2006")
-	}
-	if t, err := time.Parse(time.RFC3339, *m.SourceDate); err == nil {
-		return t.UTC().Format("Jan 2, 2006 3:04 PM MST")
-	}
-	return *m.SourceDate
-}
-
 // FileView is the File contract shape after access checks.
 type FileView struct {
 	ID               domain.ID  `json:"id"`

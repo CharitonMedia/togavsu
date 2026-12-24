@@ -928,3 +928,21 @@ VALUES ('mail-reread',1,1700000000000000,'system','trust_flag','synthetic','one@
 		t.Fatalf("sender saw %+v, want the row as the other drain left it", s.seen)
 	}
 }
+
+// TestPGReconciliationReminderUsesTheFirmDay: the reminder day starts at midnight at the
+// firm, not at midnight UTC.
+func TestPGReconciliationReminderUsesTheFirmDay(t *testing.T) {
+	e := newEnv(t)
+	for key, value := range map[string]string{"firm.time_zone": "America/Chicago", "trust.reconciliation_reminder_day": "10"} {
+		if _, err := e.reg.Set(e.ctx, key, value, e.admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tenth := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC) // 9 PM on the 9th in Chicago
+	if n, err := e.svc.RemindReconciliations(e.ctx, tenth); err != nil || n != 0 {
+		t.Fatalf("reminded on the firm's 9th: %d %v", n, err)
+	}
+	if n, err := e.svc.RemindReconciliations(e.ctx, tenth.Add(4*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("not reminded on the firm's 10th: %d %v", n, err)
+	}
+}

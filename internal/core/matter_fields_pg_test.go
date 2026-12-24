@@ -217,7 +217,11 @@ func TestNoteAndFileProvenanceShown(t *testing.T) {
 		note["matter_id"] = matter
 		f.staff.must(http.StatusCreated, "POST", "/api/v1/notes", note)
 	}
-	today := time.Now().UTC().Format("Jan 2, 2006")
+	chicago, err := time.LoadLocation("America/Chicago") // the zone firstRun sets
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().In(chicago).Format("Jan 2, 2006")
 	for _, path := range []string{"/practice/matters/" + matter + "?tab=notes", "/practice/notes"} {
 		page := f.staff.must(http.StatusOK, "GET", path, nil).body
 		line := func(title string) string {
@@ -321,7 +325,7 @@ func TestCloseDateOnWeb(t *testing.T) {
 			t.Fatalf("close on %q: %d %s", want, r.code, r.body)
 		}
 		if want == "" {
-			want = time.Now().UTC().Format(time.DateOnly)
+			want = domain.FirmDate(time.Now(), "America/Chicago")
 		}
 		wantMatter(t, f.staff, id, map[string]any{"status": "closed", "closed_on": want})
 		day, _ := time.Parse(time.DateOnly, want)

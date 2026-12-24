@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -164,6 +165,24 @@ func addressGiven(a domain.ContactAddress) bool {
 // evening is stamped with the firm's date, not the UTC date.
 func (s *Service) today(ctx context.Context) string {
 	return domain.FirmDate(s.clock(), s.setting(ctx, "firm.time_zone", ""))
+}
+
+// todayDate is today as the calendar date other stored dates parse to, for counting days
+// and years between them.
+func (s *Service) todayDate(ctx context.Context) time.Time {
+	day, err := time.Parse(time.DateOnly, s.today(ctx))
+	if err != nil {
+		return s.clock()
+	}
+	return day
+}
+
+// firmZone is the firm's time zone. Unreadable is UTC.
+func (s *Service) firmZone(ctx context.Context) *time.Location {
+	if loc, err := domain.LoadZone(s.setting(ctx, "firm.time_zone", "UTC")); err == nil {
+		return loc
+	}
+	return time.UTC
 }
 
 // A US number typed without +: ten digits, or eleven starting with the country code 1.

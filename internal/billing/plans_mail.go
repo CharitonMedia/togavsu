@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -131,7 +130,7 @@ func (s *Service) sendPlanSetupEmail(ctx context.Context, plan PaymentPlan, tran
 	who := fmt.Sprintf("Client: %s\nMatter: %s, %s\n", plan.PayerName, plan.MatterNumber, plan.MatterName)
 	rest := fmt.Sprintf("Plan total: %s\nDown payment: %s, LawPay transaction id %s\nInstallments: %s, LawPay recurring charge id %s\nTime: %s\n",
 		planMoney(plan.TotalCents), planMoney(plan.DownPaymentCents), transaction,
-		planMoney(plan.InstallmentCents)+" x "+fmt.Sprint(plan.InstallmentCount), recurring, s.now().UTC().Format(time.RFC3339))
+		planMoney(plan.InstallmentCents)+" x "+fmt.Sprint(plan.InstallmentCount), recurring, s.shownNow(ctx))
 	s.mailPlanStaff(ctx, plan, settings.PlanNotifyAttorneyAndAdmins, subject, text+"\n\n"+who+rest)
 }
 
@@ -141,7 +140,7 @@ func (s *Service) sendPlanMissedCharge(ctx context.Context, plan PaymentPlan, am
 	plan = s.viewPlan(ctx, plan, nil)
 	text := "LawPay approved this payment plan charge, but Togavsu couldn't record it, and nothing retries it. Before you record anything by hand, compare the transaction in the LawPay console with this client's payments in Togavsu, so the money isn't entered twice."
 	who := fmt.Sprintf("Client: %s\nMatter: %s, %s\n", plan.PayerName, plan.MatterNumber, plan.MatterName)
-	rest := fmt.Sprintf("Amount: %s\nGoes to: %s\nLawPay transaction id: %s\nTime: %s\n", planMoney(amount), plan.Destination, transaction, s.now().UTC().Format(time.RFC3339))
+	rest := fmt.Sprintf("Amount: %s\nGoes to: %s\nLawPay transaction id: %s\nTime: %s\n", planMoney(amount), plan.Destination, transaction, s.shownNow(ctx))
 	s.mailPlanStaff(ctx, plan, settings.PlanNotifyAttorneyAndAdmins, "LawPay charge could not be recorded", text+"\n\n"+who+rest)
 }
 

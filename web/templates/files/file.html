@@ -33,7 +33,7 @@
   {{with .ImportMetadata}}
   <h3 id="file-source-h">From the source system</h3>
   <dl class="file-facts" id="file-source" aria-labelledby="file-source-h">
-    <dt>Source date</dt><dd>{{with .SourceDay}}{{.}}{{else}}Unknown{{end}}</dd>
+    <dt>Source date</dt><dd>{{with $.File.SourceDay}}{{.}}{{else}}Unknown{{end}}</dd>
     <dt>Source category</dt><dd>{{with .CategoryID}}{{.}}{{else}}Unknown{{end}}</dd>
     <dt>Source document type</dt><dd>{{with .DocumentType}}{{.}}{{else}}Unknown{{end}}</dd>
     <dt>Source summary</dt><dd>{{with .Summary}}{{.}}{{else}}Unknown{{end}}</dd>

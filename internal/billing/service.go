@@ -293,6 +293,11 @@ func (s *Service) firmTime(ctx context.Context, t time.Time) time.Time {
 	return t
 }
 
+// shownNow is the current time as a staff email or alert shows it.
+func (s *Service) shownNow(ctx context.Context) string {
+	return s.firmTime(ctx, s.now()).Format(domain.ShownTime)
+}
+
 const dateLayout = "2006-01-02"
 
 func parseDate(field, v string) (time.Time, error) {

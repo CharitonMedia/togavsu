@@ -812,12 +812,7 @@ func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // firmZone is the firm's time zone for times a page shows. Unreadable is UTC.
-func (h *Handler) firmZone(ctx context.Context) *time.Location {
-	if loc, err := domain.LoadZone(h.Svc.setting(ctx, "firm.time_zone", "UTC")); err == nil {
-		return loc
-	}
-	return time.UTC
-}
+func (h *Handler) firmZone(ctx context.Context) *time.Location { return h.Svc.firmZone(ctx) }
 
 func (h *Handler) needsCasePage(w http.ResponseWriter, r *http.Request) {
 	p, err := h.principal(r)

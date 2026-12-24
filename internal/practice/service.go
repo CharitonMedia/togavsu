@@ -235,7 +235,7 @@ func (s *Service) clientAccessOpen(ctx context.Context, matterID domain.ID) bool
 		return false
 	}
 	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
-	return domain.ClientAccessActive(row.Status, row.ClosedOn, days, s.clock())
+	return domain.ClientAccessActive(row.Status, row.ClosedOn, days, s.todayDate(ctx))
 }
 
 // ClientOnly reports a principal whose only firm-facing role is client.

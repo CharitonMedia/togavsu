@@ -763,7 +763,7 @@ func (a *App) staffPlanPage(w http.ResponseWriter, r *http.Request) {
 		Running: plan.Status == billing.PlanActive || plan.Status == billing.PlanPastDue, PhoneOn: phone == "true",
 		Module: plan.Processor != billing.BuiltinLawPay, CheckedKey: pageKey(), Checkable: plan.AttentionCode != ""}
 	if plan.AuthorizedAt != nil {
-		view.AuthorizedAt = plan.AuthorizedAt.UTC().Format("Jan 2, 2006 at 15:04 UTC")
+		view.AuthorizedAt = a.firmTime(r.Context(), *plan.AuthorizedAt).Format(domain.ShownTime)
 	}
 	var buf bytes.Buffer
 	err = staffPlanPage.ExecuteTemplate(&buf, "attention", view)

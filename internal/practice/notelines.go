@@ -22,10 +22,7 @@ type NoteLine struct {
 }
 
 func (h *Handler) noteLines(ctx context.Context, rows []domain.Note) []NoteLine {
-	loc, err := domain.LoadZone(h.Svc.setting(ctx, "firm.time_zone", "UTC"))
-	if err != nil {
-		loc = time.UTC
-	}
+	loc := h.firmZone(ctx)
 	names := map[domain.ID]string{}
 	name := func(id domain.ID) string {
 		if _, ok := names[id]; !ok {

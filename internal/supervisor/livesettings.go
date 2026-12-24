@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -224,12 +225,26 @@ type LiveSettings struct {
 	mu   sync.Mutex
 	env  ScheduleSettings
 	last ScheduleSettings
+	// zone is last's time zone, readable while Current holds mu, since a read can log.
+	zone atomic.Pointer[time.Location]
 }
 
 // NewLiveSettings starts from fallback, the environment values the server
 // was installed with.
 func NewLiveSettings(fallback ScheduleSettings, read SettingsReader) *LiveSettings {
-	return &LiveSettings{read: read, env: fallback, last: fallback}
+	l := &LiveSettings{read: read, env: fallback, last: fallback}
+	l.zone.Store(fallback.Schedule.Location)
+	return l
+}
+
+// Zone is the firm's time zone as last read, for log lines. Unset is UTC.
+func (l *LiveSettings) Zone() *time.Location {
+	if l != nil {
+		if loc := l.zone.Load(); loc != nil {
+			return loc
+		}
+	}
+	return time.UTC
 }
 
 // Current returns the settings to use now. The error is the read failure,
@@ -257,6 +272,7 @@ func (l *LiveSettings) Current(ctx context.Context) (ScheduleSettings, error) {
 		base = applySettings(l.env, l.env, settingDefaults)
 	}
 	l.last = applySettings(base, l.last, saved)
+	l.zone.Store(l.last.Schedule.Location)
 	if seedErr != nil {
 		return l.last, fmt.Errorf("saving the install values as settings: %w", seedErr)
 	}

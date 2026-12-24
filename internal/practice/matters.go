@@ -33,7 +33,7 @@ func (s *Service) CreateMatter(ctx context.Context, p domain.Principal, in Matte
 		return domain.Matter{}, err
 	}
 	format := s.setting(ctx, "firm.matter_number_format", domain.MatterNumberFormat)
-	year := s.clock().Year()
+	year := s.todayDate(ctx).Year()
 	stored, err := s.db.InsertMatter(ctx, row, func(existing []string) (string, error) {
 		return nextNumber(format, year, existing)
 	})
@@ -234,7 +234,7 @@ func (s *Service) CountAccessEndedMatters(ctx context.Context, p domain.Principa
 		return 0, nil
 	}
 	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
-	now := s.clock()
+	now := s.todayDate(ctx)
 	var n int
 	for _, party := range s.db.Parties(domain.ID(""), user.ContactID) {
 		if party.Role != "client" {
@@ -311,7 +311,7 @@ func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain
 	if (in.ClosedOnSet || in.ClosedOn != "") && in.DefaultClosedOn {
 		return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "choose either closed_on or default_closed_on")
 	}
-	closedOn := s.clock().Format("2006-01-02")
+	closedOn := s.today(ctx)
 	if in.ClosedOnSet || in.ClosedOn != "" {
 		if in.ClosedOn == "" || !validDate(in.ClosedOn) {
 			return domain.Matter{}, CloseRecord{}, domain.Invalid("closed_on", "use YYYY-MM-DD")
@@ -712,7 +712,7 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 		if prev.OpenedOn != "" {
 			opened = prev.OpenedOn
 		} else {
-			opened = s.clock().Format("2006-01-02")
+			opened = s.today(ctx)
 		}
 	}
 	number := prev.Number
@@ -907,7 +907,7 @@ func (s *Service) glance(ctx context.Context, row domain.Matter) Glance {
 	if row.OpenedOn != "" {
 		opened, err := time.Parse("2006-01-02", row.OpenedOn)
 		if err == nil {
-			end := s.clock()
+			end := s.todayDate(ctx)
 			if row.Status == StatusClosed && row.ClosedOn != "" {
 				if closed, err := time.Parse("2006-01-02", row.ClosedOn); err == nil {
 					end = closed
