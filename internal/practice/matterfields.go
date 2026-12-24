@@ -225,7 +225,7 @@ func (s *Service) fillEvergreen(ctx context.Context, views []MatterView) error {
 	return nil
 }
 
-// customInputsFrom reads the custom_fields a matter write sent. Each entry sets exactly
+// customInputsFrom reads the custom_fields a matter or contact write sent. Each entry sets exactly
 // one value; the service then checks it against the field's type.
 func customInputsFrom(rows []customFieldWrite) ([]CustomInput, error) {
 	var out []CustomInput
