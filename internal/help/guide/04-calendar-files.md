@@ -8,7 +8,11 @@ Panels make up each calendar page: the calendar, an event, Deadlines, a deadline
 
 ## Event {#calendar-event}
 <!-- template: calendar/event.html | path: /calendar/events/{id} | where: Calendar > an event | keywords: attendees, travel, location -->
-Shows one event: its kind and time, where it is, who's attending, and any notes. If it's tied to a matter, **Open matter** takes you there. **Delete event** removes it.
+Shows one event: its kind and time, where it is, who's attending, and any notes. If it's tied to a matter, **Open matter** takes you there.
+
+Click **Edit event** to change it. The times are in the firm's time zone. For an all-day event, **Ends** is its last day. If the event is on a connected outside calendar, your change goes there too. An event on someone else's own outside calendar can't be edited. **Delete event** removes it.
+
+If someone else changes the event while you're editing, Togavsu doesn't save over them. Your entries stay in the form, and what's saved now shows beside each one that differs. Check them, then save again.
 
 ## Deadlines {#calendar-deadlines}
 <!-- template: calendar/deadlines.html | path: /calendar/deadlines | where: Sidebar > Calendar > Deadlines | keywords: upcoming deadlines, overdue, done, waived, date range -->
@@ -19,6 +23,10 @@ Click **New deadline** to add one. Pick its matter by name (closed, archived, an
 ## Deadline {#calendar-deadline}
 <!-- template: calendar/deadline.html | path: /calendar/deadlines/{id} | where: Deadlines > a deadline | keywords: reminders, responsible -->
 Shows the due date, the status, who's responsible, and how many days ahead the reminders go out. Click **Mark done** or **Waive** to close it. A done deadline shows who marked it and when. **Reopen** puts it back on the open list.
+
+Click **Edit deadline** to change its title, due date, matter, responsible person, or reminder days. Leave the reminder days blank for no reminders. If someone else changes it while you're editing, it works as it does for an [event](/help/topics/calendar-event).
+
+**Delete deadline** is for a deadline entered by mistake; use **Waive** if it no longer applies. No more reminders go out, and the audit log keeps what it said. If a module uses the deadline, Togavsu names the module and doesn't delete it.
 
 ## Available dates {#calendar-available}
 <!-- template: calendar/available.html | path: /calendar/available-dates | where: Sidebar > Calendar > Available dates | keywords: hearing, pleading, letter, half days -->

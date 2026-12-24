@@ -95,6 +95,9 @@ type Deps struct {
 // Service is the calendar application service.
 type Service struct {
 	d Deps
+	// DeadlineHolders names the modules whose rows point at a deadline, which then can't be
+	// deleted. The core sets it once modules are running; nil means none.
+	DeadlineHolders func(ctx context.Context, id domain.ID) ([]string, error)
 	// wmu serializes calendar writes in commit, so an undo never overwrites a later write.
 	wmu sync.Mutex
 }

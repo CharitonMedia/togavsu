@@ -149,6 +149,7 @@
     "deleteCalendarEvent",
     "deleteCalendarLink",
     "deleteCarryover",
+    "deleteDeadline",
     "deleteExpenseType",
     "deleteFolder",
     "deleteHelpItem",

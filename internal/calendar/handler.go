@@ -59,6 +59,7 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("POST /api/v1/deadlines:bulk", h.bulkDeadlines)
 	m.HandleFunc("GET /api/v1/deadlines/{deadline_id}", h.getDeadline)
 	m.HandleFunc("PATCH /api/v1/deadlines/{deadline_id}", h.patchDeadline)
+	m.HandleFunc("DELETE /api/v1/deadlines/{deadline_id}", h.deleteDeadline)
 	m.HandleFunc("POST /api/v1/calendar/available-dates", h.availableJSON)
 	m.HandleFunc("GET /api/v1/ical-feeds", h.listFeeds)
 	m.HandleFunc("POST /api/v1/ical-feeds", h.createFeed)
@@ -424,6 +425,19 @@ func (h *Handler) patchDeadline(w http.ResponseWriter, r *http.Request) {
 		}
 		return http.StatusOK, deadlineJSON(d), nil
 	})
+}
+
+func (h *Handler) deleteDeadline(w http.ResponseWriter, r *http.Request) {
+	p, err := h.writeCaller(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := h.Svc.DeleteDeadline(r.Context(), p, domain.ID(r.PathValue("deadline_id"))); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) availableJSON(w http.ResponseWriter, r *http.Request) {

@@ -78,11 +78,15 @@ type eventRow struct {
 	// External is an event brought in from an outside calendar; Mine is set when the
 	// viewer may change it (an event from another user's own calendar is only busy).
 	External, Mine bool
+	// Edit is the event page's Edit form; nil when the viewer can't change the event.
+	Edit *eventForm
 }
 
 type deadlineRow struct {
 	ID, Title, DueOn, Status, MatterID, Responsible, Offsets, DoneBy, DoneAt string
 	Overdue                                                                  bool
+	// Edit is the deadline page's Edit form; nil when the viewer can't change it.
+	Edit *deadlineForm
 }
 
 type dayCell struct {
@@ -114,11 +118,14 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /calendar", h.calendarPage)
 	m.HandleFunc("POST /calendar/events", h.createEventPost)
 	m.HandleFunc("GET /calendar/events/{id}", h.eventPage)
+	m.HandleFunc("POST /calendar/events/{id}/edit", h.editEventPost)
 	m.HandleFunc("POST /calendar/events/{id}/delete", h.deleteEventPost)
 	m.HandleFunc("GET /calendar/deadlines", h.deadlinesPage)
 	m.HandleFunc("POST /calendar/deadlines", h.createDeadlinePost)
 	m.HandleFunc("GET /calendar/deadlines/{id}", h.deadlinePage)
+	m.HandleFunc("POST /calendar/deadlines/{id}/edit", h.editDeadlinePost)
 	m.HandleFunc("POST /calendar/deadlines/{id}/status", h.deadlineStatusPost)
+	m.HandleFunc("POST /calendar/deadlines/{id}/delete", h.deleteDeadlinePost)
 	m.HandleFunc("GET /calendar/available-dates", h.availablePage)
 	m.HandleFunc("POST /calendar/available-dates", h.availablePost)
 	m.HandleFunc("POST /calendar/available-dates/download", h.availableDownload)
@@ -449,24 +456,9 @@ func splitIDs(v string) []domain.ID {
 	return out
 }
 
-func (h *Handler) createEventPost(w http.ResponseWriter, r *http.Request) {
-	p, err := h.formCaller(r)
-	if err != nil {
-		h.pageErr(w, r, err)
-		return
-	}
-	allDay := r.FormValue("all_day") == "on"
-	start, err := h.formTime(r, "starts_at", allDay)
-	if err != nil {
-		h.pageErr(w, r, err)
-		return
-	}
-	end, err := h.formTime(r, "ends_at", allDay)
-	if err != nil {
-		h.pageErr(w, r, err)
-		return
-	}
-	// The picker posts one value per attendee; the older field posts ids with commas.
+// postedAttendees reads an event form's attendees, the viewer first. The picker posts one
+// value per attendee; the older field posts ids with commas.
+func postedAttendees(r *http.Request, p domain.Principal) []domain.ID {
 	var att []domain.ID
 	for _, v := range r.Form["attendee_user_ids"] {
 		att = append(att, splitIDs(v)...)
@@ -474,11 +466,40 @@ func (h *Handler) createEventPost(w http.ResponseWriter, r *http.Request) {
 	if r.FormValue("attend_me") == "on" {
 		att = append([]domain.ID{p.UserID}, att...)
 	}
-	e, err := h.Svc.CreateEvent(r.Context(), p, EventInput{
+	return att
+}
+
+// eventInput reads the fields the New event and Edit event forms share. All-day times are
+// the dates as written.
+func (h *Handler) eventInput(r *http.Request, p domain.Principal) (EventInput, error) {
+	allDay := r.FormValue("all_day") == "on"
+	start, err := h.formTime(r, "starts_at", allDay)
+	if err != nil {
+		return EventInput{}, err
+	}
+	end, err := h.formTime(r, "ends_at", allDay)
+	if err != nil {
+		return EventInput{}, err
+	}
+	return EventInput{
 		Title: r.FormValue("title"), Kind: r.FormValue("kind"), StartsAt: start, EndsAt: end, AllDay: allDay,
 		MatterID: domain.ID(strings.TrimSpace(r.FormValue("matter_id"))), Location: r.FormValue("location"),
-		Notes: r.FormValue("notes"), Attendees: att,
-	})
+		Notes: r.FormValue("notes"), Attendees: postedAttendees(r, p),
+	}, nil
+}
+
+func (h *Handler) createEventPost(w http.ResponseWriter, r *http.Request) {
+	p, err := h.formCaller(r)
+	if err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
+	in, err := h.eventInput(r, p)
+	if err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
+	e, err := h.Svc.CreateEvent(r.Context(), p, in)
 	if err != nil {
 		h.pageErr(w, r, err)
 		return
@@ -497,15 +518,7 @@ func (h *Handler) eventPage(w http.ResponseWriter, r *http.Request) {
 		h.pageErr(w, r, err)
 		return
 	}
-	row := h.eventRow(r, e)
-	row.Mine = !e.BusyOnly || e.ExternalOwner == p.UserID
-	v := view{Title: e.Title, Data: row}
-	h.chrome(r, p, &v)
-	if err := h.arrange(r, p, &v, PageEvent); err != nil {
-		h.pageErr(w, r, err)
-		return
-	}
-	h.render(w, r, http.StatusOK, "event.html", v)
+	h.showEvent(w, r, p, e, nil, http.StatusOK, "")
 }
 
 func (h *Handler) deleteEventPost(w http.ResponseWriter, r *http.Request) {
@@ -602,13 +615,7 @@ func (h *Handler) deadlinePage(w http.ResponseWriter, r *http.Request) {
 		h.pageErr(w, r, err)
 		return
 	}
-	v := view{Title: d.Title, Data: h.deadlineRow(r, d)}
-	h.chrome(r, p, &v)
-	if err := h.arrange(r, p, &v, PageDeadline); err != nil {
-		h.pageErr(w, r, err)
-		return
-	}
-	h.render(w, r, http.StatusOK, "deadline.html", v)
+	h.showDeadline(w, r, p, d, nil, http.StatusOK, "")
 }
 
 func (h *Handler) deadlineStatusPost(w http.ResponseWriter, r *http.Request) {

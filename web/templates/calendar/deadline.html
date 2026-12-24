@@ -19,4 +19,27 @@
   <form method="post" action="/calendar/deadlines/{{.ID}}/status"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="status" value="open"><button type="submit">Reopen</button></form>
   {{end}}
 </div>
+{{with .Edit}}<details class="new"{{if $.V.Error}} open{{end}}>
+  <summary class="button">Edit deadline</summary>
+  <form method="post" action="/calendar/deadlines/{{.ID}}/edit">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="updated_at" value="{{.Seen}}">
+    {{if $.V.HasMatters}}<label>Matter {{$.V.Matters.Pickable.Field "matter_id" "deadline-edit-matter" "Select matter" true .MatterID}}{{template "saved-now" (index .Now "matter_id")}}</label>
+    {{else}}<label>Matter id <input name="matter_id" value="{{.MatterID}}" size="38" required>{{template "saved-now" (index .Now "matter_id")}}</label>{{end}}
+    <label>Title <input name="title" value="{{.Title}}" required>{{template "saved-now" (index .Now "title")}}</label>
+    <label>Due <input type="date" name="due_on" value="{{.DueOn}}" required>{{template "saved-now" (index .Now "due_on")}}</label>
+    {{if .HasRoster}}<label>Responsible
+      <select name="responsible_user_id" required>
+        {{range .People}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>{{template "saved-now" (index .Now "responsible_user_id")}}
+    </label>
+    {{else}}<label>Responsible user id <input name="responsible_user_id" value="{{.Responsible}}" size="38" required>{{template "saved-now" (index .Now "responsible_user_id")}}</label>{{end}}
+    <label>Reminder days before, such as 7,1 (blank means no reminders) <input name="reminder_offsets_days" value="{{.Reminders}}">{{template "saved-now" (index .Now "reminder_offsets_days")}}</label>
+    <button type="submit">Save changes</button>
+  </form>
+</details>
+<form method="post" action="/calendar/deadlines/{{.ID}}/delete" data-confirm="Delete only a deadline entered by mistake. Use Waive if it no longer applies.">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <button type="submit" class="danger">Delete deadline</button>
+</form>{{end}}
 {{end}}{{end}}{{end}}
