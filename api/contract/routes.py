@@ -2568,7 +2568,8 @@ def _billing(api: Contract) -> None:
             "payment, one with no trust entry, needs payments:write. A trust-linked payment also needs "
             "trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the "
             "wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust "
-            "handler appends exactly one reversal, and a time module never posts another. A reversal that leaves "
+            "handler appends exactly one reversal, and a time module never posts another. When the trust entry was "
+            "already reversed in the trust ledger, the payment takes that reversal and no second one posts. A reversal that leaves "
             "a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit "
             "nothing."
         ),
@@ -2856,7 +2857,9 @@ def _trust(api: Contract) -> None:
             "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing "
             "a deposit subtracts its amount and can leave a negative balance. The reversal still posts, and "
             "raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit "
-            "nothing."
+            "nothing. An entry that belongs to a completed payment or refund returns 409 conflict with "
+            "details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee "
+            "application still reverses here."
         ),
         tag="Trust",
         features=["trust-ledger"],

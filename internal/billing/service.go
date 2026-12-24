@@ -120,6 +120,8 @@ type Trust interface {
 	Reverse(ctx context.Context, p domain.Principal, entryID domain.ID, reason string) (TrustPosted, error)
 	// Reversal returns the entry that reverses entryID on the matter, or zero when none does.
 	Reversal(ctx context.Context, matterID, entryID domain.ID) (domain.ID, error)
+	// Reversals maps every reversed entry to the entry that reverses it.
+	Reversals(ctx context.Context) (map[domain.ID]domain.ID, error)
 	// Lock takes trust's write lock in the transaction ctx carries, until it ends: the lock
 	// every trust refund and reversal takes before it posts.
 	Lock(ctx context.Context) error
@@ -546,6 +548,9 @@ func (s *Service) commit(ctx context.Context, p domain.Principal, fn func(t *txn
 	err := s.d.Store.Atomic(ctx, func(ctx context.Context) error {
 		return s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 			t.ctx = ctx
+			if err := t.claimForm(); err != nil {
+				return err
+			}
 			if err := fn(t); err != nil {
 				return err
 			}

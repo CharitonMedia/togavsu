@@ -150,7 +150,7 @@
 {{end}}
 
 {{define "bp-invoice-payments"}}<div class="scroll"><table><thead><tr><th>Received</th><th>Method</th><th>Reference</th><th>Status</th><th class="num">Amount</th></tr></thead>
-<tbody>{{range .Payments}}<tr><td data-label="Received">{{.ReceivedOn}}</td><td data-label="Method">{{.Method}}</td><td data-label="Reference">{{.ReferenceNumber}}</td><td data-label="Status">{{.Status}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td></tr>{{end}}</tbody></table></div>
+<tbody>{{range .Payments}}<tr><td data-label="Received"><a href="/billing/payments/{{.ID}}">{{.ReceivedOn}}</a></td><td data-label="Method">{{.Method}}</td><td data-label="Reference">{{.ReferenceNumber}}</td><td data-label="Status">{{.Status}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td></tr>{{end}}</tbody></table></div>
 {{end}}
 
 {{define "bp-invoice-void"}}{{$inv := .Invoice}}<form method="post" action="/billing/invoices/{{$inv.ID}}/void">

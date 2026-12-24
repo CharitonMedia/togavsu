@@ -177,6 +177,11 @@ func (l *TrustLink) Reversal(ctx context.Context, matter, entry domain.ID) (doma
 	}
 }
 
+// Reversals maps every reversed ledger entry to its reversal.
+func (l *TrustLink) Reversals(ctx context.Context) (map[domain.ID]domain.ID, error) {
+	return l.Svc.Reversals(ctx)
+}
+
 // TrustEvents is the trust service's commit-event publisher (trust.Deps.Events). On each
 // committed ledger entry it brings billing's fee invoice in line with trust's flat-fee
 // record (Service.SyncFlatFee), so an Apply flat fee or reversal made on the trust page

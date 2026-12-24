@@ -115,6 +115,8 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 	}
 	bs.SetAutopayStore(pool)
 	events.Bind(bs)
+	// A trust entry that belongs to a payment or refund is reversed in billing, not trust.
+	tr.EntryOwners = bs.PaymentForTrustEntry
 	// Signed reconciliation reports print with the invoice PDF writer and are kept on the
 	// files as trust records (PRD batch 3 section 7.8).
 	reports, err := trust.NewFileReports(fsvc)
@@ -133,6 +135,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 	if err := bs.Resync(ctx); err != nil {
 		return nil, fmt.Errorf("core: billing resync: %w", err)
 	}
+	bs.WarnSplitPayments(ctx)
 	// A new install gets the starter activity and expense types once.
 	if err := bs.SeedStarterTypes(ctx); err != nil {
 		return nil, fmt.Errorf("core: starter billing types: %w", err)

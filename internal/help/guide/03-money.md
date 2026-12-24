@@ -28,7 +28,7 @@ The Collections panel handles the balance with Apply trust, Apply late interest,
 - Apply late interest charges the firm's late interest for days past the grace period. It shows only when the firm turns late interest on.
 - Write off takes an amount off the balance. It needs a reason.
 
-To void an invoice, reverse any payments on it first; the [Payments](/help/topics/billing-payments) topic says how. Then click **Void this invoice** near the bottom of the page to open the form. Type a reason and click **Void invoice**. Its time and expenses go back to unbilled.
+To void an invoice, reverse any payments on it first; the [Payment](/help/topics/billing-payment) topic says how. Then click **Void this invoice** near the bottom of the page to open the form. Type a reason and click **Void invoice**. Its time and expenses go back to unbilled.
 
 ## Time Entries {#billing-time}
 <!-- template: billing/time.html | path: /billing/time | where: Money > Time Entries | keywords: log time, timers, filters, unbilled wip, delete time, bulk entry, increments -->
@@ -110,11 +110,21 @@ To arrange this screen, click **Customize** and use the buttons on each panel to
 
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->
-Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), method, reference, status, amount, and invoice. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
+Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), method, reference, status, amount, and invoice. Click a payment's date to open it. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
 
-A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. Reverse a payment through the API and give a reason. Refund a card payment made through LawPay in the LawPay console.
+A notice at the top lists any payment whose trust entry was reversed in the trust ledger while billing still counts it as paid. Open each one and click **Reverse** to finish it. Togavsu uses the reversal already in the ledger and posts no second one.
 
-Refunds also go through the API. A refund on a trust payment made by check needs the refund check's number as its reference number. Give it when you create the refund, or when you mark a pending refund completed.
+## Payment {#billing-payment}
+<!-- template: billing/payment.html | path: /billing/payments/{payment_id} | where: Money > Payments > a payment | keywords: refund, reverse, pending payment, completed, failed, refund check number -->
+Open a payment from Money > Payments or from its invoice. The page shows the payer, matter, amount, refunds, invoice, and trust entry, and the date and reason if it was reversed. A button shows only when you can use it.
+
+**Reverse** undoes a payment and keeps its row, with the status changed to reversed. Type a reason. The part not already refunded goes back on the invoice. A payment with a trust entry also gets a reversal entry in the trust ledger, for the entry's full amount, and you can give that entry a date.
+
+**Refund** returns part or all of a payment. The amount starts at what is left. Pick **Already paid out** or **Pending**. A trust payment made by check needs the refund check's number once the refund is paid out. Finish a pending refund under Refunds, as completed or failed.
+
+A pending payment has **Completed** and **Failed** buttons.
+
+Refund or reverse a LawPay payment in the LawPay console.
 
 ## Payment plans {#billing-plans}
 <!-- path: /billing/plans/{id}, /billing/plans/{id}/edit, /billing/plans/{id}/phone, /billing/plans/{id}/take, /billing/take-payment | where: Matter screen > Billing > Payment plans | keywords: payment plan, installments, down payment, recurring, past due, authorize, phone enrollment, cancel plan -->
@@ -193,7 +203,7 @@ Set **Starting invoice number** on the Time and billing tab before you import. I
 
 ## Trust overview {#trust-ledger}
 <!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal, customize, panels, page setups -->
-The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one.
+The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one. An entry that belongs to a payment or a refund shows **Open payment** in place of Reverse. Reverse the [payment](/help/topics/billing-payment) there, so billing and trust stay the same. A flat fee application still reverses here.
 
 To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Attorneys, staff and admins post deposits, withdrawals, transfers to operating, refunds, and adjustments. An adjustment also needs a direction, credit or debit.
 

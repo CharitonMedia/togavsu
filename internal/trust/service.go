@@ -116,6 +116,10 @@ type Service struct {
 	// (CORE-04). Nil leaves the row for DeliverMail. CORE-05 systemMailer implements
 	// Sender (and OutboxSender) when wired.
 	MailSender Sender
+	// EntryOwners names the billing payment each of these entries belongs to; an entry with
+	// none is left out. The two ways to start a reversal in trust refuse an owned entry
+	// (reversible). The core sets it to billing's PaymentForTrustEntry. Nil means no billing.
+	EntryOwners func(ctx context.Context, entries ...domain.ID) (map[domain.ID]EntryOwner, error)
 	// Reports and RenderPDF are the sign-off report hooks (PRD batch 3 section 7.8): the
 	// core's files store for the saved PDF and the core's PDF writer. Sign-off needs both.
 	Reports   ReportFiles

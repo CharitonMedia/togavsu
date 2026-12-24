@@ -13,6 +13,19 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
+// A payment's page draws its panels with the setup bar, and the Payments list links to it.
+func TestPaymentScreenDrawsPanels(t *testing.T) {
+	e := newEnv(t)
+	id, _, clientID := e.matter("Estate of Quarry", nil)
+	pay := str(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{"contact_id": clientID, "matter_id": id,
+		"amount_cents": 50_00, "destination": "operating", "method": "check"}).json, "id")
+	has(t, e.atty.must(http.StatusOK, "GET", "/billing/payments", nil).body, `href="/billing/payments/`+pay+`"`)
+	page := e.atty.must(http.StatusOK, "GET", "/billing/payments/"+pay, nil).body
+	has(t, page, `data-page="billing-payment"`, `id="page-setups"`, `data-panel="summary"`, `data-panel="refund"`, `data-panel="reverse"`, "Estate of Quarry")
+	lacks(t, page, `data-panel="finish"`, `data-panel="refunds"`)
+	has(t, layoutPages(t, e.staff), `"id":"billing-payment"`)
+}
+
 // Every billing screen draws its panels on the page layout, with the setup bar and, in
 // Customize, each panel's buttons, in the order the screen had before it had panels.
 func TestBillingScreensDrawPanels(t *testing.T) {

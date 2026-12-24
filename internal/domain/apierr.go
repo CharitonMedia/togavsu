@@ -39,6 +39,8 @@ type APIError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Field   string `json:"field,omitempty"`
+	// Details names other records the refusal is about, such as payment_id.
+	Details map[string]any `json:"details,omitempty"`
 }
 
 // IdemRefusal carries the recorded refusal of an idempotent layout write: the change

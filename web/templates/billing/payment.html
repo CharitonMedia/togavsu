@@ -1,0 +1,66 @@
+{{template "subnav" .}}
+{{template "billing-panels" .}}
+
+{{define "bp-payment-summary"}}{{with .Pay}}
+<dl class="facts">
+  <dt>Received</dt><dd>{{.ReceivedOn}}</dd>
+  <dt>Payer</dt><dd>{{.Payer}}</dd>
+  {{if .MatterID}}<dt>Matter</dt><dd><a href="/practice/matters/{{.MatterID}}">{{index $.MatterNames .MatterID}}</a></dd>{{end}}
+  <dt>Amount</dt><dd>{{money .AmountCents}}</dd>
+  <dt>Refunded</dt><dd>{{money .RefundedCents}}</dd>
+  <dt>Status</dt><dd>{{.Status}}</dd>
+  <dt>Destination</dt><dd>{{.Destination}}</dd>
+  <dt>Method</dt><dd>{{.Method}}</dd>
+  {{if .ReferenceNumber}}<dt>Reference</dt><dd>{{.ReferenceNumber}}</dd>{{end}}
+  {{if .InvoiceID}}<dt>Invoice</dt><dd><a href="/billing/invoices/{{.InvoiceID}}">{{or .InvoiceNum "Open invoice"}}</a></dd>{{end}}
+  {{if .TrustEntryID}}<dt>Trust entry</dt><dd><a href="/trust/matters/{{.MatterID}}">{{.TrustEntryID}}</a></dd>{{end}}
+  {{if eq .Status "reversed"}}<dt>Reversed</dt><dd>{{.Reversed}}</dd>
+  <dt>Reversal reason</dt><dd>{{.ReverseReason}}</dd>
+  {{if .ReversalEntry}}<dt>Reversal entry</dt><dd><a href="/trust/matters/{{.MatterID}}">{{.ReversalEntry}}</a></dd>{{end}}{{end}}
+</dl>
+{{if .Console}}<p>Handle LawPay refunds in the LawPay console.</p>{{end}}
+{{if .Split}}<p class="error" role="status">This payment's trust entry was already reversed in the trust ledger, but billing still counts the payment as paid. Click Reverse to finish it. No second trust entry posts.</p>{{end}}
+{{if .TrustSynced}}<p class="muted">This payment records a flat fee applied on the trust page. Reverse that entry in the trust ledger.</p>{{end}}
+{{end}}{{end}}
+
+{{define "bp-payment-key"}}{{template "csrf" .CSRF}}<input type="hidden" name="idempotency_key" value="{{.Pay.Key}}">{{end}}
+
+{{define "bp-payment-finish"}}
+<p class="muted">This payment is pending. Mark it completed once the money has arrived.</p>
+{{if .Pay.CanComplete}}<form method="post" action="/billing/payments/{{.Pay.ID}}/status" class="inline">{{template "bp-payment-key" .}}<input type="hidden" name="status" value="completed"><button type="submit">Completed</button></form>{{end}}
+{{if .Pay.CanFail}}<form method="post" action="/billing/payments/{{.Pay.ID}}/status" class="inline">{{template "bp-payment-key" .}}<input type="hidden" name="status" value="failed"><button type="submit">Failed</button></form>{{end}}
+{{end}}
+
+{{define "bp-payment-refunds"}}{{$v := .Pay}}
+<div class="scroll"><table>
+<thead><tr><th>Recorded</th><th>Reason</th><th>Reference</th><th>Status</th><th class="num">Amount</th><th>Finish</th></tr></thead>
+<tbody>{{range $v.Refunds}}<tr><td data-label="Recorded">{{.Day}}</td><td data-label="Reason">{{.Reason}}</td><td data-label="Reference">{{.ReferenceNumber}}</td><td data-label="Status">{{.Status}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td>
+<td data-label="Finish">{{if and .Pending (or $v.CanPayRefund $v.CanFailRefund)}}
+{{if $v.CanPayRefund}}<form method="post" action="/billing/payments/{{$v.ID}}/refunds/{{.ID}}/status" class="inline">{{template "bp-payment-key" $}}<input type="hidden" name="status" value="completed">
+<label>{{if $v.CheckRefund}}Check number{{else}}Reference number{{end}} <input name="reference_number" size="10" value="{{.ReferenceNumber}}"{{if $v.CheckRefund}} required{{end}}></label>
+<button type="submit">Completed</button></form>{{end}}
+{{if $v.CanFailRefund}}<form method="post" action="/billing/payments/{{$v.ID}}/refunds/{{.ID}}/status" class="inline">{{template "bp-payment-key" $}}<input type="hidden" name="status" value="failed"><button type="submit">Failed</button></form>{{end}}
+{{end}}</td></tr>{{end}}</tbody>
+</table></div>
+{{end}}
+
+{{define "bp-payment-refund"}}{{$v := .Pay}}
+<form method="post" action="/billing/payments/{{$v.ID}}/refund" class="grid" aria-label="Refund this payment">
+  {{template "bp-payment-key" .}}
+  <label>Amount <input name="amount" value="{{money $v.Left}}" inputmode="decimal" size="9" required></label>
+  <label>Reason <input name="reason" required></label>
+  <label>Status <select name="status"><option value="completed">Already paid out</option><option value="pending">Pending</option></select></label>
+  <label>{{if $v.CheckRefund}}Refund check number <input name="reference_number" size="10"><span class="field-hint">Needed when the refund is already paid out.</span>{{else}}Reference number <input name="reference_number" size="10">{{end}}</label>
+  <button type="submit">Record refund</button>
+</form>
+{{end}}
+
+{{define "bp-payment-reverse"}}{{$v := .Pay}}
+<form method="post" action="/billing/payments/{{$v.ID}}/reverse" class="grid" aria-label="Reverse this payment">
+  {{template "bp-payment-key" .}}
+  <p class="muted wide">The payment stays on record as reversed.{{if $v.InvoiceID}} What wasn't refunded goes back on the invoice.{{end}}{{if and $v.TrustEntryID (not $v.Split)}} The trust ledger gets a reversal entry for the full {{money $v.AmountCents}}{{if $v.RefundedCents}}, though {{money $v.RefundedCents}} was already refunded. Check the trust balance afterward{{end}}.{{end}}</p>
+  <label class="wide">Reason <input name="reason" required></label>
+  {{if and $v.TrustEntryID (not $v.Split)}}<label>Trust entry date <input type="date" name="effective_on"><span class="field-hint">Optional. Blank is today.</span></label>{{end}}
+  <button type="submit" class="danger">Reverse payment</button>
+</form>
+{{end}}

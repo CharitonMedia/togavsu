@@ -286,10 +286,16 @@ func (t *txn) claimIdempotency(row ProcessorInit) error {
 	if row.Checkout != nil {
 		rec.Checkout = row.ID
 	}
+	return t.bindKey(claim.ID, rec)
+}
+
+// bindKey stores rec under the idempotency key id, inserting the key's row only when no
+// other request holds it. errIdemClaimed means another request does.
+func (t *txn) bindKey(id string, rec idemRecord) error {
 	if pg, ok := t.s.d.Store.(*Postgres); ok {
 		// Waits on another transaction inserting the same key, then inserts nothing if it
 		// committed.
-		res, err := audit.Conn(t.ctx, pg.pool).ExecContext(t.ctx, `INSERT INTO billing_records (kind, id, body) VALUES ($1, $2, '{}') ON CONFLICT (kind, id) DO NOTHING`, kindIdem, claim.ID)
+		res, err := audit.Conn(t.ctx, pg.pool).ExecContext(t.ctx, `INSERT INTO billing_records (kind, id, body) VALUES ($1, $2, '{}') ON CONFLICT (kind, id) DO NOTHING`, kindIdem, id)
 		if err != nil {
 			return err
 		}
@@ -300,13 +306,13 @@ func (t *txn) claimIdempotency(row ProcessorInit) error {
 		}
 	} else {
 		var held idemRecord
-		if err := t.s.d.Store.Get(t.ctx, kindIdem, claim.ID, &held); err == nil {
+		if err := t.s.d.Store.Get(t.ctx, kindIdem, id, &held); err == nil {
 			return errIdemClaimed
 		} else if !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}
-	return t.s.d.Store.Put(t.ctx, kindIdem, claim.ID, rec)
+	return t.s.d.Store.Put(t.ctx, kindIdem, id, rec)
 }
 
 // write decodes the body into dst and runs fn once per Idempotency-Key: a replay with the same
