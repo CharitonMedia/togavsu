@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"strconv"
 	"strings"
@@ -422,5 +423,83 @@ func TestRefundLocksTheInvoiceBeforeTrust(t *testing.T) {
 				t.Fatalf("the refund held trust while it waited for the invoice: %v", trustErr)
 			}
 		})
+	}
+}
+
+// Reversing a payment made from trust locks its invoice before trust, the order a trust
+// application takes them in, and so does a batch that deposits to trust and then pays an
+// invoice. Once the reversal has the invoice it reads the payment again.
+func TestReversalAndBatchLockTheInvoiceBeforeTrust(t *testing.T) {
+	x := newExt(t)
+	matter, clientID := x.matter("Reversal lock order", "revlock@client.example", nil)
+	x.post(x.admin, matter, clientID, "deposit", 500_00)
+	x.timeEntry(matter, 40, 100_00)
+	inv := items(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": matter}))[0]["id"].(string)
+	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/approve", nil)
+	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/send", map[string]any{"deliver": "file"})
+	apply := func() string {
+		t.Helper()
+		x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/apply-trust", map[string]any{"client_id": clientID, "trust_account_id": x.account, "amount_cents": 100_00})
+		for _, p := range items(t, x.atty.must(http.StatusOK, "GET", "/api/v1/payments?invoice_id="+inv, nil)) {
+			if p["status"] == "completed" && p["trust_entry_id"] != nil {
+				return str(t, p, "id")
+			}
+		}
+		t.Fatal("no payment from trust")
+		return ""
+	}
+	su := x.superuser()
+	defer su.Close()
+	// held runs one request while another session holds the invoice, reports whether that
+	// session could take trust meanwhile, and lets change edit rows before it lets go.
+	held := func(path string, body map[string]any, change func(*sql.Tx)) (resp, error) {
+		t.Helper()
+		tx, err := su.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`SELECT id FROM core.billing_records WHERE kind = 'invoice' AND id = $1 FOR UPDATE`, inv); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan resp, 1)
+		go func() { done <- x.atty.do("POST", path, body) }()
+		waitingOn(t, x.fin, 1)
+		if change != nil {
+			change(tx)
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			return <-done, nil
+		}
+		_, trustErr := tx.Exec(`SELECT id FROM core.trust_accounts FOR UPDATE NOWAIT`)
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		return <-done, trustErr
+	}
+
+	r, trustErr := held("/api/v1/payments/"+apply()+"/reverse", map[string]any{"reason": "Wrong invoice"}, nil)
+	if r.code != http.StatusOK || trustErr != nil {
+		t.Fatalf("reversal = %d %s; trust while it waited: %v", r.code, r.body, trustErr)
+	}
+	r, trustErr = held("/api/v1/payments:bulk", map[string]any{"items": []map[string]any{
+		{"contact_id": clientID, "matter_id": matter, "amount_cents": 20_00, "destination": "trust", "trust_account_id": x.account, "method": "cash"},
+		{"contact_id": clientID, "matter_id": matter, "amount_cents": 30_00, "destination": "operating", "method": "cash", "invoice_id": inv},
+	}}, nil)
+	if r.code != http.StatusCreated || trustErr != nil {
+		t.Fatalf("batch = %d %s; trust while it waited: %v", r.code, r.body, trustErr)
+	}
+
+	// Another core reversed the payment while this reversal waited for the invoice.
+	pay := apply()
+	entries := x.count(`SELECT count(*) FROM core.trust_ledger WHERE matter_id = $1`, matter)
+	r, _ = held("/api/v1/payments/"+pay+"/reverse", map[string]any{"reason": "Wrong invoice"}, func(tx *sql.Tx) {
+		if _, err := tx.Exec(`UPDATE core.billing_records SET body = jsonb_set(body::jsonb, '{status}', '"reversed"')::text WHERE kind = 'payment' AND id = $1`, pay); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if r.code != http.StatusConflict || x.count(`SELECT count(*) FROM core.trust_ledger WHERE matter_id = $1`, matter) != entries {
+		t.Fatalf("a payment already reversed was reversed again: %d %s", r.code, r.body)
 	}
 }
