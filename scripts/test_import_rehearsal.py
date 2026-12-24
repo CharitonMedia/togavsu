@@ -583,9 +583,23 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
         bad_bundle["invoices"][0]["lines"][0]["source_id"] = "te-native-conflict"  # conflicts with time_entry_source_id
         del bad_bundle["invoices"][0]["lines"][0]["description"]  # missing required line description
         bad_bundle["invoices"][0]["payments"][1]["source_id"] = "inv-1-pay-1"  # duplicate linked payment source_id
-        # Multi-client matter with omitted payer on linked payment triggers ambiguous payer mapping.
+        # Multi-client matter with competing primary flag & omitted payer on linked payment.
         bad_bundle["matter_parties"].append({
-            "source_id": "mp-extra-client", "matter_source_id": "m-open-1", "contact_source_id": "c-jordan", "role": "client", "primary": False,
+            "source_id": "mp-extra-client", "matter_source_id": "m-open-1", "contact_source_id": "c-jordan", "role": "client", "primary": True,
+        })
+        # Opening invoice with positive amount_paid_cents and no itemized payments must be rejected.
+        bad_bundle["invoices"].append({
+            "source_id": "inv-opening-no-pays",
+            "matter_source_id": "m-open-1",
+            "number": "SYN-OPEN-999",
+            "issued_on": "2023-05-01",
+            "status": "sent",
+            "source": "api",
+            "lines": [{"kind": "flat_fee", "description": "Opening balance", "amount_cents": 10000}],
+            "subtotal_cents": 10000,
+            "total_cents": 10000,
+            "amount_paid_cents": 4000,
+            "balance_due_cents": 6000,
         })
         del bad_bundle["invoices"][0]["payments"][0]["contact_source_id"]
         # Duplicate operating payment across invoice-linked and standalone payments.
@@ -697,6 +711,7 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "options" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "description" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoices" and f["field"] == "void_reason" for f in findings["missing_required"]))
+            self.assertTrue(any(f["section"] == "invoices" and f["field"] == "payments" and f.get("source_id") == "inv-opening-no-pays" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoices" and f["field"] == "write_off_reason" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "trust_ledger_entries" and f["field"] == "check_number" for f in findings["missing_required"]))
             self.assertTrue(any(f["field"] == "number" and f["value"] == "SYN-2023-001" for f in findings["duplicates"]))
@@ -707,6 +722,7 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["section"] == "payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" and f["value"] == "tp-2" for f in findings["duplicates"]))
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "matter_parties" and f["field"] == "primary" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "target_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "field_type" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "invoice_lines" and "source_id" in f["field"] and "time_entry_source_id" in f["field"] for f in findings["ambiguous_mappings"]))

@@ -27,7 +27,7 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 SUPPORTED_INVOICE_STATUSES = {"draft", "sent", "viewed", "paid", "void"}
-SUPPORTED_MATTER_STATUSES = {"prospect", "open", "on_hold", "closed", "conflict_no_go"}
+SUPPORTED_MATTER_STATUSES = {"prospect", "open", "on_hold", "closed"}
 SUPPORTED_BILLING_TYPES = {"hourly", "flat", "mixed", "contingency"}
 SUPPORTED_CONTACT_KINDS = {"person", "organization"}
 SUPPORTED_CONFLICT_RELATIONSHIPS = {
@@ -1046,6 +1046,7 @@ def validate_bundle(
     # Matter parties
     party_ids: set[str] = set()
     party_pairs: set[tuple[str, str, str]] = set()
+    primary_by_matter_role: set[tuple[str, str]] = set()
     matter_all_parties: dict[str, set[str]] = {}
     matter_client_parties: dict[str, list[str]] = {}
     for idx, row in enumerate(bundle.get("matter_parties") or []):
@@ -1067,6 +1068,13 @@ def validate_bundle(
             if key in party_pairs:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "matter_party", "value": list(key)})
             party_pairs.add(key)
+            if row.get("primary") is True:
+                pr_key = (msid, role)
+                if pr_key in primary_by_matter_role:
+                    findings["ambiguous_mappings"].append(
+                        {"section": sec, "index": idx, "source_id": sid, "field": "primary", "value": list(pr_key), "reason": "multiple primary parties mapped for the same matter and role"}
+                    )
+                primary_by_matter_role.add(pr_key)
             matter_all_parties.setdefault(msid, set()).add(csid)
             if role == "client":
                 matter_client_parties.setdefault(msid, []).append(csid)
@@ -1392,6 +1400,16 @@ def validate_bundle(
             if linked_pays and pay_sum != paid:
                 findings["invalid_values"].append(
                     {"section": sec, "index": idx, "source_id": sid, "field": "payments", "reason": f"sum(payments)={pay_sum} != amount_paid_cents={paid}"}
+                )
+            if paid > 0 and not linked_pays:
+                findings["missing_required"].append(
+                    {
+                        "section": sec,
+                        "index": idx,
+                        "source_id": sid,
+                        "field": "payments",
+                        "reason": "invoices with positive amount_paid_cents require explicit itemized payments",
+                    }
                 )
 
     # Trust payments, trust applications, trust ledger entries, trust reversals
