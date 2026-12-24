@@ -112,6 +112,13 @@ func (s *Service) PreviewPlan(ctx context.Context, p domain.Principal, in PlanIn
 	return s.viewPlan(ctx, plan, nil), nil
 }
 
+// errPlanPayer refuses a payer who isn't on the matter. It is checked again in the write
+// that saves the plan, under the lock HoldMoney takes, since the payer may have been taken
+// off the matter meanwhile.
+func errPlanPayer() error {
+	return domain.Invalid("payer_contact_id", "Pick a payer who is a contact on this matter.")
+}
+
 // buildPlan checks a plan's terms. processor is payments.processor for a new plan, or the
 // module recorded on a plan being changed; changing the setting never moves a plan.
 func (s *Service) buildPlan(ctx context.Context, in PlanInput, processor string) (PaymentPlan, error) {
@@ -134,7 +141,7 @@ func (s *Service) buildPlan(ctx context.Context, in PlanInput, processor string)
 		}
 	}
 	if in.PayerContactID.IsZero() || !s.isParty(m.ID, in.PayerContactID) {
-		return PaymentPlan{}, domain.Invalid("payer_contact_id", "Pick a payer who is a contact on this matter.")
+		return PaymentPlan{}, errPlanPayer()
 	}
 	if s.contactEmail(ctx, in.PayerContactID) == "" {
 		return PaymentPlan{}, domain.Invalid("payer_contact_id", "The payer needs an email address on their contact, so the plan can be sent.")
@@ -211,6 +218,9 @@ func (s *Service) CreatePlan(ctx context.Context, p domain.Principal, in PlanInp
 	}
 	plan.ID, plan.CreatedBy, plan.CreatedAt, plan.UpdatedAt = meta.ID, actor(p), meta.CreatedAt, meta.CreatedAt
 	err = s.write(ctx, p, func(t *txn) error {
+		if !s.isParty(plan.MatterID, plan.PayerContactID) {
+			return errPlanPayer()
+		}
 		if err := t.insertPlan(plan); err != nil {
 			return err
 		}
@@ -256,6 +266,9 @@ func (s *Service) UpdatePlan(ctx context.Context, p domain.Principal, id domain.
 	next.ID, next.CreatedBy, next.CreatedAt, next.Processor = before.ID, before.CreatedBy, before.CreatedAt, before.Processor
 	next.AttentionCode = keptAttention(before.AttentionCode)
 	err = s.write(ctx, p, func(t *txn) error {
+		if !s.isParty(next.MatterID, next.PayerContactID) {
+			return errPlanPayer()
+		}
 		if err := t.updatePlan(next); err != nil {
 			return err
 		}
@@ -445,8 +458,8 @@ func (s *Service) RunningPlanNames(ctx context.Context, matter domain.ID) ([]str
 	return out, nil
 }
 
-// autopayHolds names each invoice charge a processor still holds for contact's autopay on
-// matter. It would run on their card after they left the matter or the client role, so
+// autopayHolds names each invoice charge a processor still holds, or was asked for and
+// hasn't answered, for contact's autopay on matter. It would run on their card after they left the matter or the client role, so
 // it keeps them there until the autopay is stopped, which cancels it.
 func (s *Service) autopayHolds(ctx context.Context, matter, contact domain.ID) ([]string, error) {
 	if !s.autopayOn() {
@@ -461,17 +474,35 @@ func (s *Service) autopayHolds(ctx context.Context, matter, contact domain.ID) (
 	for _, c := range charges {
 		out = append(out, "an autopay charge of "+planMoney(c.AmountCents)+" scheduled for "+c.ScheduledFor+" (stop the autopay first)")
 	}
-	return out, nil
+	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT c.amount_cents, to_char(c.scheduled_for, 'YYYY-MM-DD') FROM invoice_autopay_module_calls c JOIN invoice_autopay a ON a.id = c.autopay_id
+ WHERE a.matter_id = $1 AND a.contact_id = $2 AND c.operation = 'schedule_invoice' AND c.status = 'waiting' ORDER BY c.scheduled_for, c.request_id`, string(matter), string(contact))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var amount int64
+		var on string
+		if err := rows.Scan(&amount, &on); err != nil {
+			return nil, err
+		}
+		out = append(out, "an autopay charge of "+planMoney(domain.Cents(amount))+" being scheduled for "+on+" (stop the autopay first)")
+	}
+	return out, rows.Err()
 }
 
-// PartyHolds names the pending payments, scheduled autopay charges and running plans that
-// keep contact on matter. It checks no access: the caller already checked the matter.
+// PartyHolds names the pending payments, scheduled autopay charges, running plans and any
+// charge being made right now that keep contact on matter. A plan the client is setting up
+// on a payment module's page counts too: the module can start it at any moment. It checks no access: the caller already checked the matter.
 func (s *Service) PartyHolds(ctx context.Context, matter, contact domain.ID) ([]string, error) {
 	pays, _, err := findOf[Payment](ctx, s.d.Store, kindPayment, Where{MatterID: matter, Status: []string{PayPending}})
 	if err != nil {
 		return nil, err
 	}
 	var out []string
+	if s.isCharging(matter, contact) {
+		out = append(out, "a payment being made right now")
+	}
 	for _, pay := range pays {
 		if pay.ContactID == contact {
 			out = append(out, "a pending payment of "+planMoney(pay.AmountCents))
@@ -485,12 +516,12 @@ func (s *Service) PartyHolds(ctx context.Context, matter, contact domain.ID) ([]
 	if _, err := s.planDB(); err != nil {
 		return out, nil
 	}
-	plans, err := s.planRows(ctx, PlanFilter{MatterID: matter, Status: []string{PlanActive, PlanPastDue}})
+	plans, err := s.planRows(ctx, PlanFilter{MatterID: matter, Status: []string{PlanActive, PlanPastDue, PlanOffered}})
 	if err != nil {
 		return nil, err
 	}
 	for _, plan := range plans {
-		if plan.PayerContactID == contact {
+		if plan.PayerContactID == contact && (plan.Status != PlanOffered || onModule(plan) && plan.AuthorizedAt != nil) {
 			out = append(out, planName(plan, s.contactName(ctx, contact)))
 		}
 	}

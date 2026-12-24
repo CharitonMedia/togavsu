@@ -632,7 +632,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		}
 		billing, err := app.Billing.PartyHolds(ctx, matter, contact)
 		return append(trust, billing...), err
-	})
+	}, app.Billing.HoldMoney)
 	ph.Panels = app.matterPanels
 	ph.PhoneItems = app.contactPhoneRows
 	// The matter page keeps each user's arrangement and named setups in the dashboard's

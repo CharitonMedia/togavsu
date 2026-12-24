@@ -649,6 +649,9 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 		if gone && row.Status != PayCompleted {
 			return errCheckoutClientGone()
 		}
+		if err := s.payerOnMatter(row.MatterID, row.ContactID); err != nil {
+			return err
+		}
 		out = row
 		if gone {
 			// Money already collected: kept where the module sent it, applied to nothing.

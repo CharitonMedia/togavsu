@@ -63,6 +63,25 @@ func TestScheduledAutopayIsAPartyHold(t *testing.T) {
 		t.Fatalf("another contact's holds: %v", got)
 	}
 
+	// A charge the module was asked to schedule and hasn't answered for holds them too: the
+	// module may hold it already.
+	if _, err := pool.Exec(`UPDATE invoice_autopay_charges SET status = 'cancelled' WHERE id = $1`, string(charge.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(`UPDATE invoice_autopay_module_calls SET status = 'waiting' WHERE invoice_id = $1 AND operation = 'schedule_invoice'`, string(inv.ID)); err != nil {
+		t.Fatal(err)
+	}
+	asked := "an autopay charge of $500.00 being scheduled for " + charge.ScheduledFor + " (stop the autopay first)"
+	if got := holds(contact); len(got) != 1 || got[0] != asked {
+		t.Fatalf("holds with an unanswered schedule call = %q, want %q", got, asked)
+	}
+	if _, err := pool.Exec(`UPDATE invoice_autopay_module_calls SET status = 'answered' WHERE invoice_id = $1 AND operation = 'schedule_invoice'`, string(inv.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(`UPDATE invoice_autopay_charges SET status = 'scheduled' WHERE id = $1`, string(charge.ID)); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := f.svc.StopAutopay(f.ctx, f.attorney, rows[0].ID); err != nil {
 		t.Fatal(err)
 	}

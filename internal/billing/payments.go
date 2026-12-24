@@ -147,6 +147,16 @@ func (s *Service) Payments(ctx context.Context, p domain.Principal, f PaymentFil
 	return out, nil
 }
 
+// payerOnMatter refuses a payer who is no party on the matter. A write that saves a payment
+// built before it began checks again, under the lock HoldMoney takes: the payer may have
+// been taken off the matter meanwhile.
+func (s *Service) payerOnMatter(matter, contact domain.ID) error {
+	if contact.IsZero() || !s.isParty(matter, contact) {
+		return domain.Invalid("contact_id", "The payer must be a party on the matter.")
+	}
+	return nil
+}
+
 func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in PaymentInput) (Payment, error) {
 	if strings.EqualFold(strings.TrimSpace(sourceOf(p, in.Source)), BuiltinLawPay) {
 		return Payment{}, domain.Invalid("source", "lawpay is reserved for the built-in payment flow")
@@ -177,8 +187,8 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	if _, err := s.matter(ctx, in.MatterID); err != nil {
 		return Payment{}, err
 	}
-	if in.ContactID.IsZero() || !s.isParty(in.MatterID, in.ContactID) {
-		return Payment{}, domain.Invalid("contact_id", "The payer must be a party on the matter.")
+	if err := s.payerOnMatter(in.MatterID, in.ContactID); err != nil {
+		return Payment{}, err
 	}
 	switch in.Destination {
 	case DestOperating:
@@ -276,7 +286,11 @@ func (s *Service) createPayments(ctx context.Context, p domain.Principal, items 
 	}
 	err := s.write(ctx, p, func(t *txn) error {
 		for i := range rows {
-			if err := s.insertPayment(t, &rows[i]); err != nil {
+			err := s.payerOnMatter(rows[i].MatterID, rows[i].ContactID)
+			if err == nil {
+				err = s.insertPayment(t, &rows[i])
+			}
+			if err != nil {
 				return paymentItemErr(batch, i, err)
 			}
 		}

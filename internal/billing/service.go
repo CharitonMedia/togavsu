@@ -241,6 +241,10 @@ type Service struct {
 	d    Deps
 	gate access.Gate
 	mu   sync.Mutex
+	// charging counts, by matter and contact, the charges a processor is making right now
+	// for money that isn't recorded yet (beginCharge).
+	charging   map[[2]domain.ID]int
+	chargingMu sync.Mutex
 	// processors is the module runtime's payment processor seam (processor.go).
 	processors Processors
 	// timeHolders names the modules whose rows point at a time entry (SetTimeHolders).
@@ -586,6 +590,67 @@ func (s *Service) commit(ctx context.Context, p domain.Principal, fn func(t *txn
 	}
 	s.mirrorInvoices(context.WithoutCancel(ctx), t.mirror)
 	return t, nil
+}
+
+// HoldMoney runs fn while no payment, plan, autopay charge or trust entry can be saved. It
+// takes the locks those saves take, billing's then trust's, in the order they do, and
+// keeps them until fn returns. Practice takes its own lock inside fn, after both, as the
+// invoice mirror and the trust balance sink do. fn gets no transaction: what it reads is
+// already committed, and it commits its own work before the locks go.
+func (s *Service) HoldMoney(ctx context.Context, fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.d.Trust == nil {
+		return fn()
+	}
+	ran := false
+	var result error
+	err := s.d.Store.Atomic(ctx, func(ctx context.Context) error {
+		if err := s.d.Trust.Lock(ctx); err != nil {
+			return err
+		}
+		ran, result = true, fn()
+		return nil
+	})
+	if ran {
+		// The transaction only held the lock, so how it ended changes nothing.
+		return result
+	}
+	return err
+}
+
+// beginCharge marks a charge a processor is about to make for contact on matter, which
+// Togavsu records only once the processor answers. Until end is called, PartyHolds keeps
+// the contact on the matter, since no lock is held across the call. It reports false,
+// and marks nothing, when the contact is no longer a party.
+func (s *Service) beginCharge(matter, contact domain.ID) (end func(), ok bool) {
+	key := [2]domain.ID{matter, contact}
+	// Under billing's lock, so this comes before HoldMoney looks or after it is done.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.isParty(matter, contact) {
+		return nil, false
+	}
+	s.chargingMu.Lock()
+	defer s.chargingMu.Unlock()
+	if s.charging == nil {
+		s.charging = map[[2]domain.ID]int{}
+	}
+	s.charging[key]++
+	return func() {
+		s.chargingMu.Lock()
+		defer s.chargingMu.Unlock()
+		if s.charging[key]--; s.charging[key] <= 0 {
+			delete(s.charging, key)
+		}
+	}, true
+}
+
+// isCharging reports whether beginCharge marks contact on matter.
+func (s *Service) isCharging(matter, contact domain.ID) bool {
+	s.chargingMu.Lock()
+	defer s.chargingMu.Unlock()
+	return s.charging[[2]domain.ID{matter, contact}] > 0
 }
 
 // trusted keeps a trust result whose after-commit effects wait for billing's commit.
