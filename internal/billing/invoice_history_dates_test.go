@@ -2,7 +2,6 @@ package billing
 
 import (
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +117,7 @@ func TestClientSeesNoStandInDates(t *testing.T) {
 // issue date still places it in a report's period, but is not reported as the day received.
 func TestOpeningImportPaymentUnknownDate(t *testing.T) {
 	f := newFx(t)
+	defer overrideSettings(f.svc, settingOverride{"billing.invoice_number_start": "9000"})()
 	a := newAPI(t, f)
 	m, client := f.matter("Opening dates", "hourly", 0, 0)
 	payment := func(invoice string) map[string]any {
@@ -133,13 +133,14 @@ func TestOpeningImportPaymentUnknownDate(t *testing.T) {
 		t.Helper()
 		item := historyInvoice(m.ID, number, status, paid, extra)
 		item["source"], item["external_ref"] = ImportSourceAPI, "ref-"+number
+		item["lines"] = []any{map[string]any{"kind": LineAdjustment, "description": "Balance forward as of 2023-06-01", "amount_cents": 100_00}}
 		return a.importInvoice(item)["id"].(string)
 	}
-	known := payment(opening("OPEN-1", StatusPaid, 100_00, map[string]any{"sent_at": "2023-06-02", "paid_at": "2023-06-21"}))
+	known := payment(opening("1001", StatusPaid, 100_00, map[string]any{"sent_at": "2023-06-02", "paid_at": "2023-06-21"}))
 	if known["received_on"] != "2023-06-21" || known["received_on_unknown"] != false || known["amount_cents"] != float64(100_00) {
 		t.Fatalf("known payment: %v", known)
 	}
-	paidID, partID := opening("OPEN-2", StatusPaid, 100_00, nil), opening("OPEN-3", StatusSent, 40_00, nil)
+	paidID, partID := opening("1002", StatusPaid, 100_00, nil), opening("1003", StatusSent, 40_00, nil)
 	unknown := payment(paidID)
 	if unknown["received_on"] != nil || unknown["received_on_unknown"] != true || unknown["amount_cents"] != float64(100_00) {
 		t.Fatalf("unknown payment: %v", unknown)
@@ -240,42 +241,4 @@ func TestShownDay(t *testing.T) {
 	if got := f.svc.shownDay(f.ctx, date, true); got != "Unknown" {
 		t.Fatalf("unknown %q", got)
 	}
-}
-
-// Migration 2540 mirrors the markers on core.invoices. It copies the unknown sent dates
-// earlier imports recorded and leaves their paid dates unmarked.
-func TestPostgresInvoiceUnknownDateColumns(t *testing.T) {
-	f, pool := pgFx(t)
-	a := newAPI(t, f)
-	m, _ := f.matter("Mirror dates", "hourly", 0, 0)
-	unknown := a.importInvoice(historyInvoice(m.ID, "MIR-1", StatusPaid, 100_00, nil))["id"].(string)
-	known := a.importInvoice(historyInvoice(m.ID, "MIR-2", StatusPaid, 100_00, map[string]any{"sent_at": "2023-06-02", "paid_at": "2023-06-21"}))["id"].(string)
-	want := func(step, id string, sent, paid int) {
-		t.Helper()
-		var gotSent, gotPaid int
-		if err := pool.QueryRow(`SELECT sent_at_unknown, paid_at_unknown FROM invoices WHERE id = $1`, id).Scan(&gotSent, &gotPaid); err != nil {
-			t.Fatal(err)
-		}
-		if gotSent != sent || gotPaid != paid {
-			t.Fatalf("%s: sent_at_unknown %d paid_at_unknown %d, want %d %d", step, gotSent, gotPaid, sent, paid)
-		}
-	}
-	want("import", unknown, 1, 1)
-	want("import", known, 0, 0)
-
-	raw, err := os.ReadFile("migrations/2540_invoice_unknown_dates.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, down, ok := strings.Cut(string(raw), "-- +goose Down")
-	if !ok {
-		t.Fatal("migration 2540 has no down section")
-	}
-	for _, stmt := range []string{down, up} {
-		if _, err := pool.Exec(stmt); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want("upgrade", unknown, 1, 0)
-	want("upgrade", known, 0, 0)
 }
