@@ -1019,6 +1019,19 @@ def _identity(api: Contract) -> None:
         events=["user.updated"],
     )
     api.add(
+        "post",
+        "/api/v1/users/{user_id}/reactivate",
+        operation_id="reactivateUser",
+        summary="Reactivate a user",
+        description="Turns a deactivated user back on with the password and two-step sign-in they had. Every session, API token, and connected module device from before stays off. A user who is already active is returned unchanged.",
+        tag="Identity",
+        features=["users"],
+        roles=ADMIN,
+        scopes=["users:write"],
+        response="User",
+        events=["user.updated"],
+    )
+    api.add(
         "get",
         "/api/v1/firm-profile",
         operation_id="getFirmProfile",

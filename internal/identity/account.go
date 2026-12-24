@@ -484,6 +484,29 @@ func (s *Service) revokeOtherSessions(ctx context.Context, userID, keep domain.I
 	return nil
 }
 
+// EndAccess revokes every session and API token userID holds, each with its audit row.
+// Reactivating a user calls it, so nothing issued before the deactivation works again.
+func (s *Service) EndAccess(ctx context.Context, actor domain.Principal, userID domain.ID) error {
+	return s.audit.Atomic(ctx, func(ctx context.Context) error {
+		if err := s.revokeOtherSessions(ctx, userID, "", actor); err != nil {
+			return err
+		}
+		page, err := s.tokens.List(ctx, repository.Filter{UserID: userID})
+		if err != nil {
+			return err
+		}
+		for _, row := range page.Items {
+			if row.UserID != userID || row.RevokedAt != nil {
+				continue
+			}
+			if err := s.revokeToken(ctx, row, actor); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // RequestPasswordReset stores a token for a known user and gives it to the mailer.
 // An unknown email returns the same nil error.
 func (s *Service) RequestPasswordReset(ctx context.Context, email string) error {

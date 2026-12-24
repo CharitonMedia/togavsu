@@ -160,6 +160,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		Audit: app.Audit, Profiles: dashboard.PG{DB: app.Pool}, Now: now,
 	}
 	dh.Accounts.EmailChange, dh.Accounts.ConfirmEmail = app.emailChangeTx()
+	dh.Accounts.RevokeDevices = app.revokeUserDevices
 	u.Accounts = dh.Accounts
 	dh.Migration = &migrationAdmin{app: app}
 	dh.Backups = &backupsAdmin{app: app}

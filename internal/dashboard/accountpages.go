@@ -46,6 +46,7 @@ func (h *Handler) accountRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /admin/users/{user_id}", h.screen(h.userPage))
 	m.HandleFunc("POST /admin/users/{user_id}", h.form(h.updateUserPost))
 	m.HandleFunc("POST /admin/users/{user_id}/deactivate", h.form(h.deactivateUserPost))
+	m.HandleFunc("POST /admin/users/{user_id}/reactivate", h.form(h.reactivateUserPost))
 	m.HandleFunc("POST /admin/api-tokens", h.screen(h.adminIssueTokenPost))
 	m.HandleFunc("POST /admin/api-tokens/{token_id}/revoke", h.form(h.adminRevokeTokenPost))
 	m.HandleFunc("POST /me/profile", h.form(h.profilePost))
@@ -215,7 +216,20 @@ func (h *Handler) deactivateUserPost(r *http.Request, p domain.Principal) (strin
 	if err := a.DeactivateUser(r.Context(), p, id); err != nil {
 		return back, "", err
 	}
-	return back, "Deactivated. Their sessions and API tokens stop working now.", nil
+	return back, "Deactivated. Their sessions, API tokens, and connected devices stop working now.", nil
+}
+
+func (h *Handler) reactivateUserPost(r *http.Request, p domain.Principal) (string, string, error) {
+	id := domain.ID(r.PathValue("user_id"))
+	back := "/admin/users/" + url.PathEscape(string(id))
+	a, err := h.accounts()
+	if err != nil {
+		return back, "", err
+	}
+	if err := a.ReactivateUser(r.Context(), p, id); err != nil {
+		return back, "", err
+	}
+	return back, "Reactivated. They can sign in again.", nil
 }
 
 // IssuedView is a token just issued: the secret is on this one response only.

@@ -169,6 +169,10 @@ func (s *Service) RevokeToken(ctx context.Context, caller Caller, id domain.ID) 
 	if row.RevokedAt != nil {
 		return nil
 	}
+	return s.revokeToken(ctx, row, caller.Principal)
+}
+
+func (s *Service) revokeToken(ctx context.Context, row domain.APIToken, who domain.Principal) error {
 	now := s.now().UTC()
 	row.RevokedAt = &now
 	row.UpdatedAt = now
@@ -176,7 +180,7 @@ func (s *Service) RevokeToken(ctx context.Context, caller Caller, id domain.ID) 
 		if err := s.tokens.Update(ctx, row); err != nil {
 			return err
 		}
-		return s.record(ctx, caller.Principal, audit.Change{
+		return s.record(ctx, who, audit.Change{
 			Entity: "api_token", EntityID: row.ID, Field: "revoked_at", New: "revoked",
 		})
 	})
