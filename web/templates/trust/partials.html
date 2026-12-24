@@ -19,7 +19,7 @@
   <td>{{.EffectiveOn}}</td>
   <td>{{.Description}}</td>
   <td>{{$invoice := .InvoiceID}}{{with index $.InvoiceNumbers .ID}}<a href="/billing/invoices/{{deref $invoice}}">{{.}}</a>{{end}}</td>
-  {{if $.CanWithdraw}}<td>{{if not .ReversesEntryID}}
+  {{if $.CanWithdraw}}<td>{{$owner := index $.Owners .ID}}{{if $owner.PaymentID}}<a href="/billing/payments/{{$owner.PaymentID}}">Open payment</a>{{else if not .ReversesEntryID}}
     <form method="post" action="/trust/ledger/{{.ID}}/reverse" class="inline">
       <input type="hidden" name="csrf" value="{{$.CSRF}}">
       <label class="sr" for="r-{{.ID}}">Reason</label>
@@ -75,7 +75,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
   </div>
   <div class="panel-body">
   {{if eq $id "new-entry"}}{{template "panel-new-entry" $v}}
-  {{else if eq $id "entries"}}<div class="table-wrap">{{template "entries" $v}}</div>{{if $v.OlderEntries}}<p class="panel-foot"><a href="{{$v.OlderEntries}}">Older entries</a></p>{{end}}
+  {{else if eq $id "entries"}}{{with $v.OwnerPayment}}<p><a href="/billing/payments/{{.}}">Open the payment this entry belongs to</a></p>{{end}}<div class="table-wrap">{{template "entries" $v}}</div>{{if $v.OlderEntries}}<p class="panel-foot"><a href="{{$v.OlderEntries}}">Older entries</a></p>{{end}}
   {{else if or (eq $id "balance-filter") (eq $id "recon-filter")}}{{template "report-filter" $v}}
   {{else if eq $id "balances"}}{{template "panel-balances" $v}}
   {{else if eq $id "request-filter"}}<p class="filters"><a href="/trust/replenishment?status=active">Active</a> · <a href="/trust/replenishment">All</a></p>

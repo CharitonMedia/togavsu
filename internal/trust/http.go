@@ -346,6 +346,10 @@ func (h *Handler) reverseEntry(w http.ResponseWriter, r *http.Request, p domain.
 	if !decode(w, r, &in) {
 		return
 	}
+	if err := h.Svc.reversible(r.Context(), p, pathID(r, "trust_entry_id")); err != nil {
+		writeErr(w, err)
+		return
+	}
 	res, err := h.Svc.Reverse(r.Context(), p, pathID(r, "trust_entry_id"), in, idKey(r))
 	writeResult(w, http.StatusCreated, res, err)
 }

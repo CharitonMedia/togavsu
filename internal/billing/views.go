@@ -223,6 +223,10 @@ type paymentJSON struct {
 	PlanID           *domain.ID        `json:"payment_plan_id,omitempty"`
 	PlanApplications []PlanApplication `json:"plan_applications,omitempty"`
 	UnappliedCents   int64             `json:"unapplied_cents,omitempty"`
+	// The reversal's time, reason and trust entry; null while the payment isn't reversed.
+	ReversedAt      *string    `json:"reversed_at"`
+	ReverseReason   *string    `json:"reverse_reason"`
+	ReversalEntryID *domain.ID `json:"reversal_entry_id"`
 }
 
 func paymentView(p Payment) paymentJSON {
@@ -238,10 +242,18 @@ func paymentView(p Payment) paymentJSON {
 	if p.ReceivedOnUnknown {
 		received = nil
 	}
+	var reversedAt, reason *string
+	if p.Status == PayReversed {
+		reason = &p.ReverseReason
+		if p.ReversedAt != nil {
+			at := p.ReversedAt.UTC().Format(time.RFC3339Nano)
+			reversedAt = &at
+		}
+	}
 	return paymentJSON{p.FeeType, p.IsProBono, metaOf(p.Meta), p.ContactID, idOrNil(p.MatterID), int64(p.AmountCents), p.Destination, p.Method, p.ReferenceNumber,
 		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source, received, p.ReceivedOnUnknown,
 		int64(p.RefundedCents), state, idOrNil(p.ReplenishmentRequestID), p.Imported,
-		idOrNil(p.PlanID), p.PlanApplications, int64(p.UnappliedCents)}
+		idOrNil(p.PlanID), p.PlanApplications, int64(p.UnappliedCents), reversedAt, reason, idOrNil(p.ReversalEntry)}
 }
 
 type feeItemJSON struct {

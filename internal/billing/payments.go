@@ -614,7 +614,18 @@ func (s *Service) ReversePaymentOn(ctx context.Context, p domain.Principal, id d
 			return domain.Conflict("this payment records a flat fee applied on the trust page; reverse that application on the trust page")
 		}
 		before := row
-		if !row.TrustEntryID.IsZero() {
+		var reversal domain.ID
+		if !row.TrustEntryID.IsZero() && !row.MatterFee {
+			// The entry may already be reversed on the trust side, from before that was
+			// refused. Then only billing's half is left: it takes that reversal, and no second
+			// one posts.
+			if reversal, err = s.d.Trust.Reversal(t.ctx, row.MatterID, row.TrustEntryID); err != nil {
+				return err
+			}
+		}
+		if !reversal.IsZero() {
+			row.ReversalEntry = reversal
+		} else if !row.TrustEntryID.IsZero() {
 			var posted TrustPosted
 			if r, ok := s.d.Trust.(datedTrustReverser); ok && effectiveOn != "" {
 				posted, err = r.ReverseOn(t.ctx, p, row.TrustEntryID, reason, effectiveOn)

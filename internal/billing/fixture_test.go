@@ -167,6 +167,16 @@ func (f *fakeTrust) Reversal(ctx context.Context, matter, entry domain.ID) (doma
 	return "", nil
 }
 
+func (f *fakeTrust) Reversals(ctx context.Context) (map[domain.ID]domain.ID, error) {
+	out := map[domain.ID]domain.ID{}
+	for _, e := range f.entries(ctx) {
+		if !e.Reverses.IsZero() {
+			out[e.Reverses] = e.ID
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeTrust) RequestReplenishment(ctx context.Context, p domain.Principal, in ReplenishmentInput) (TrustPosted, error) {
 	id, _ := domain.NewID()
 	row := map[string]any{"id": id, "matter_id": in.MatterID, "client_id": in.ClientID, "amount_requested_cents": int64(in.AmountCents), "invoice_id": in.InvoiceID, "message": in.Message, "status": "active"}

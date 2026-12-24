@@ -3,6 +3,7 @@ package trust
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -89,6 +90,10 @@ type view struct {
 	// InvoiceNumbers is each entry's invoice number, by entry id, where the entry is linked
 	// to an invoice the viewer can read.
 	InvoiceNumbers map[domain.ID]string
+	// Owners names the billing payment an entry belongs to; its row links to the payment in
+	// place of Reverse. OwnerPayment is the payment a refused reversal points to.
+	Owners       map[domain.ID]EntryOwner
+	OwnerPayment string
 	// OlderEntries and MoreBalances link the ledger and balances screens' next pages.
 	OlderEntries, MoreBalances string
 	Balances                   []map[string]string
@@ -282,6 +287,11 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
+	if err := h.owners(ctx, v); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v.OwnerPayment = r.URL.Query().Get("payment")
 	v.Accounts = h.activeAccounts(ctx)
 	h.pickers(ctx, p, v)
 	var refused string
@@ -292,6 +302,21 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render(w, r, "ledger.html", v)
+}
+
+// owners finds the billing payments v's entries belong to, for a viewer who gets the
+// Correction column.
+func (h *Handler) owners(ctx context.Context, v *view) error {
+	if h.Svc.EntryOwners == nil || !v.CanWithdraw || len(v.Entries) == 0 {
+		return nil
+	}
+	ids := make([]domain.ID, len(v.Entries))
+	for i, e := range v.Entries {
+		ids[i] = e.ID
+	}
+	var err error
+	v.Owners, err = h.Svc.EntryOwners(ctx, ids...)
+	return err
 }
 
 // newestFirst reverses posting order for the screen.
@@ -368,6 +393,17 @@ func (h *Handler) reversePost(w http.ResponseWriter, r *http.Request) {
 	p, err := h.Principal(r)
 	if err != nil {
 		h.fail(w, r, err)
+		return
+	}
+	if err := h.Svc.reversible(r.Context(), p, pathID(r, "trust_entry_id")); err != nil {
+		to := "/trust/ledger"
+		var api *domain.APIError
+		if errors.As(err, &api) {
+			if id, ok := api.Details["payment_id"].(domain.ID); ok {
+				to += "?" + url.Values{"payment": {string(id)}}.Encode()
+			}
+		}
+		back(w, r, to, err, "")
 		return
 	}
 	res, err := h.Svc.Reverse(r.Context(), p, pathID(r, "trust_entry_id"), ReverseInput{Reason: r.FormValue("reason")}, "")
@@ -452,6 +488,10 @@ func (h *Handler) flagPage(w http.ResponseWriter, r *http.Request) {
 		v.Entries = []Entry{e}
 	}
 	if v.InvoiceNumbers, err = h.Svc.invoiceNumbers(r.Context(), p, v.Entries); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if err := h.owners(r.Context(), v); err != nil {
 		h.fail(w, r, err)
 		return
 	}
@@ -592,6 +632,10 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Entries = newestFirst(entries)
 	if v.InvoiceNumbers, err = h.Svc.invoiceNumbers(ctx, p, v.Entries); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	if err := h.owners(ctx, v); err != nil {
 		h.fail(w, r, err)
 		return
 	}

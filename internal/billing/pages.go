@@ -128,10 +128,14 @@ type page struct {
 	Collections Collections
 	Clients     map[domain.ID]string
 	Payments    []Payment
-	History     []historyRow
-	Staff       bool
-	Time        []TimeEntry
-	Timers      []Timer
+	// Pay is the payment page's payment and actions, and SplitPays the listed payments whose
+	// trust entry is reversed though they are still completed.
+	Pay       paymentScreen
+	SplitPays []Payment
+	History   []historyRow
+	Staff     bool
+	Time      []TimeEntry
+	Timers    []Timer
 	// Matters feeds the matter pickers: Readable for filters, Pickable for forms that
 	// create. Lists that couldn't be read stay empty, and each picker is a matter id box.
 	Matters practice.MatterLists
@@ -261,6 +265,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	screen("GET /billing/expenses", h.expensesPage)
 	screen("GET /billing/expenses/{expense_id}", h.expensePage)
 	screen("GET /billing/payments", h.paymentsPage)
+	screen("GET /billing/payments/{payment_id}", h.paymentPage)
 	screen("GET /billing/reports/{report}", h.reportPage)
 	screen("GET /billing/types", h.typesPage)
 	mux.HandleFunc("GET /billing/invoices/{invoice_id}/pdf", func(w http.ResponseWriter, r *http.Request) {
@@ -303,6 +308,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 		return "/billing/invoices", strconv.Itoa(len(invs)) + " draft invoices created.", nil
 	})
 	post("POST /billing/invoices/{invoice_id}/{action}", h.invoiceAction)
+	h.paymentRoutes(post)
 	h.recordRoutes(post)
 	h.typeRoutes(post)
 	h.timeRoutes(mux, screen, post)
@@ -487,6 +493,9 @@ func (h *Handler) paymentsPage(_ http.ResponseWriter, r *http.Request, p domain.
 	}
 	sort.SliceStable(pays, func(i, j int) bool { return pays[i].ID > pays[j].ID })
 	pg.Title, pg.Payments = "Payments", pays
+	if pg.SplitPays, err = h.Svc.splitAmong(r.Context(), pays); err != nil {
+		return "", err
+	}
 	for _, pay := range pays {
 		h.names(r, pg, pay.MatterID)
 	}

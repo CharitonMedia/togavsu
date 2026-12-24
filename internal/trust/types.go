@@ -83,6 +83,13 @@ type AccountPatch struct {
 	Active   *bool   `json:"active,omitempty"`
 }
 
+// EntryOwner is the billing payment a ledger entry belongs to. Refund is set when the entry
+// paid out one of the payment's refunds.
+type EntryOwner struct {
+	PaymentID domain.ID
+	Refund    bool
+}
+
 // Entry is one ledger row as the API shows it. AmountCents follows the contract: a
 // magnitude for deposit, withdrawal, transfer and refund; signed for an adjustment and a
 // reversal. Signed is the effect on the client balance in every case.
