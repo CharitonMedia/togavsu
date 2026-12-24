@@ -623,6 +623,14 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		minutes, entries, err := app.Billing.MatterTime(ctx, p, matter)
 		return billing.Hours(minutes), entries, err
 	})
+	app.Practice.SetPartyHolds(func(ctx context.Context, matter, contact domain.ID) ([]string, error) {
+		trust, err := app.Trust.PartyHolds(ctx, matter, contact)
+		if err != nil {
+			return nil, err
+		}
+		billing, err := app.Billing.PartyHolds(ctx, matter, contact)
+		return append(trust, billing...), err
+	})
 	ph.Panels = app.matterPanels
 	ph.PhoneItems = app.contactPhoneRows
 	// The matter page keeps each user's arrangement and named setups in the dashboard's

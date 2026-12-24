@@ -375,6 +375,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/matters/{matter_id}", h.editMatterPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/field", h.matterFieldPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/parties", h.partyPost)
+	mux.HandleFunc("POST /practice/matters/{matter_id}/parties/{party_id}", h.partyEditPost)
+	mux.HandleFunc("POST /practice/matters/{matter_id}/parties/{party_id}/remove", h.partyRemovePost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/notes", h.matterNotePost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/conflict-checks", h.checkPost)
 	mux.HandleFunc("POST /practice/conflict-checks/{conflict_check_id}/decisions", h.decisionPost)

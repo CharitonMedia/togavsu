@@ -469,6 +469,10 @@ func (d *Durable) UpdateParty(ctx context.Context, row domain.MatterParty) error
 	return simple(ctx, d, func() error { return d.Memory.UpdateParty(ctx, row) }, put("party", row.ID, row))
 }
 
+func (d *Durable) DeleteParty(ctx context.Context, id domain.ID) error {
+	return simple(ctx, d, func() error { return d.Memory.DeleteParty(ctx, id) }, drop("party", id))
+}
+
 func (d *Durable) InsertArea(ctx context.Context, row domain.PracticeArea) error {
 	return simple(ctx, d, func() error { return d.Memory.InsertArea(ctx, row) }, put("area", row.ID, row))
 }

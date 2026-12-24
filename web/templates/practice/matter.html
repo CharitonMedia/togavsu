@@ -126,7 +126,7 @@
   {{else}}<p class="muted">No activity yet.</p>{{end}}
 
   {{else if eq $id "people"}}
-  {{if .M.People}}<ul class="rows people">{{range .M.People}}<li><a href="/practice/contacts/{{.ContactID}}">{{.Name}}</a> <span class="muted">{{.Role}}{{if .Primary}}, primary{{end}}</span></li>{{end}}</ul>
+  {{if .M.People}}<ul class="rows people">{{range .M.People}}{{template "party-row" ($.Party . "overview")}}{{end}}</ul>
   {{else}}<p class="muted">No one is on this matter yet.</p>{{end}}
 
   {{else if eq $id "trust-balance"}}
@@ -169,7 +169,7 @@
 
   {{else if eq $id "parties"}}
   <ul class="rows people">
-  {{range .Pg.Matter.PartyLines}}<li><a href="/practice/contacts/{{.ContactID}}">{{.Name}}</a> <span class="muted">{{.Role}}{{if .Primary}}, primary{{end}}</span></li>{{else}}<li class="muted">No parties yet.</li>{{end}}
+  {{range .Pg.Matter.PartyLines}}{{template "party-row" ($.Party . "people")}}{{else}}<li class="muted">No parties yet.</li>{{end}}
   </ul>
   <h3>Add a party</h3>
   <form method="get" action="/practice/matters/{{$m.ID}}" class="inline find-person">
@@ -309,3 +309,25 @@
   {{end}}
   {{end}}{{end}}
 </section>{{end}}
+
+{{/* One person on the matter, with Edit and Remove. */}}
+{{define "party-row"}}{{$bad := ""}}{{if .Error}}{{$bad = printf "perr-%s" .ID}}{{end}}
+<li id="party-{{.ID}}"><a href="/practice/contacts/{{.ContactID}}">{{.Name}}</a> <span class="muted">{{.Role}}{{if .Primary}}, primary{{end}}</span>
+  <details class="field-edit"><summary aria-label="Edit {{.Name}}">Edit</summary>
+    <form method="post" action="/practice/matters/{{.Matter}}/parties/{{.ID}}" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="tab" value="{{.Tab}}">
+      <label>Role <select name="role">{{range .Roles}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+      <label class="check"><input type="checkbox" name="primary" value="1"{{if .Primary}} checked{{end}}> Primary</label>
+      <button type="submit">Save</button>
+    </form>
+  </details>
+  <details class="field-edit"><summary aria-label="Remove {{.Name}}">Remove</summary>
+    <p>This takes {{.Name}} off the matter. The contact stays. If {{.Name}} is a client, their portal access to this matter ends.</p>
+    <form method="post" action="/practice/matters/{{.Matter}}/parties/{{.ID}}/remove" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="tab" value="{{.Tab}}">
+      <label>Reason (optional) <input name="reason"></label>
+      <button type="submit" class="danger">Remove from matter</button>
+    </form>
+  </details>
+  {{if .Error}}<p class="setting-error" id="{{$bad}}" role="alert">{{.Error}}</p>{{end}}
+</li>{{end}}

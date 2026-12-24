@@ -36,6 +36,7 @@ type Store interface {
 	Matters() []domain.Matter
 	InsertParty(ctx context.Context, row domain.MatterParty) error
 	UpdateParty(ctx context.Context, row domain.MatterParty) error
+	DeleteParty(ctx context.Context, id domain.ID) error
 	Party(_ context.Context, id domain.ID) (domain.MatterParty, error)
 	Parties(matter, contact domain.ID) []domain.MatterParty
 	InsertArea(ctx context.Context, row domain.PracticeArea) error

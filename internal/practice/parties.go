@@ -83,6 +83,81 @@ func (s *Service) UpdateParty(ctx context.Context, p domain.Principal, id domain
 	return next, nil
 }
 
+// SetPartyHolds connects trust and billing: fn names each reason money keeps contact on
+// matter, such as a trust balance. Until it is set, no money is checked.
+func (s *Service) SetPartyHolds(fn func(ctx context.Context, matter, contact domain.ID) ([]string, error)) {
+	s.partyHolds = fn
+}
+
+// RemoveParty takes a party off its matter. The contact stays, and so do conflict checks
+// already run. It is refused while money on the matter depends on the party.
+// ponytail: ceiling: a deposit or payment that passed its own party check just before the
+// removal commits is not seen here. Upgrade path: take the trust and billing write locks
+// around the removal. Trigger: a balance is found on a matter its client has left.
+func (s *Service) RemoveParty(ctx context.Context, p domain.Principal, id domain.ID, reason string) (err error) {
+	ctx, done := s.unit(ctx)
+	defer func() { err = done(err) }()
+	row, err := s.db.Party(ctx, id)
+	if err != nil {
+		return missing(err, "party")
+	}
+	if err := s.gateMatter(ctx, p, row.MatterID, domain.ActionWrite); err != nil {
+		return err
+	}
+	name := "This person"
+	if contact, err := s.db.Contact(ctx, row.ContactID); err == nil && contact.FullName != "" {
+		name = contact.FullName
+	}
+	holds, err := s.removalHolds(ctx, row)
+	if err != nil {
+		return err
+	}
+	if len(holds) > 0 {
+		return domain.Conflict(name + " can't be taken off this matter because of " + strings.Join(holds, "; ") + ". Settle that first.")
+	}
+	if err := s.db.DeleteParty(ctx, id); err != nil {
+		return missing(err, "party")
+	}
+	reason = strings.TrimSpace(reason)
+	return s.record(ctx, p, []change{
+		{MatterID: row.MatterID, Entity: "matter_party", EntityID: id, Field: "role", Old: row.Role, Reason: reason, Kind: "delete",
+			Action: "matter.party_removed", Summary: "Removed " + name + " as " + row.Role},
+		{MatterID: row.MatterID, Entity: "matter_party", EntityID: id, Field: "contact_id", Old: string(row.ContactID), Reason: reason,
+			Kind: "delete", SkipEvent: true},
+	})
+}
+
+// removalHolds names each reason row can't be removed. Billing and trust find a person by
+// their party link, and trust only by a client link, so another link that does the same
+// job lifts the money reasons.
+func (s *Service) removalHolds(ctx context.Context, row domain.MatterParty) ([]string, error) {
+	linked, otherClient := false, false
+	for _, party := range s.db.Parties(row.MatterID, domain.ID("")) {
+		if party.ID == row.ID {
+			continue
+		}
+		otherClient = otherClient || party.Role == partyClient
+		linked = linked || party.ContactID == row.ContactID && (party.Role == partyClient || row.Role != partyClient)
+	}
+	var holds []string
+	if !linked && s.partyHolds != nil {
+		found, err := s.partyHolds(ctx, row.MatterID, row.ContactID)
+		if err != nil {
+			return nil, err
+		}
+		holds = found
+	}
+	if row.Role == partyClient && !otherClient {
+		for _, invoice := range s.db.Invoices() {
+			if invoice.MatterID == row.MatterID && invoice.Status != "void" && invoice.Status != "paid" && invoice.BalanceDueCents > domain.Cents(none) {
+				holds = append(holds, "an unpaid invoice on this matter, which has no other client")
+				break
+			}
+		}
+	}
+	return holds, nil
+}
+
 func (s *Service) demotePrimary(ctx context.Context, p domain.Principal, matter domain.ID, role string, keep domain.ID) error {
 	for _, existing := range s.db.Parties(matter, domain.ID("")) {
 		if existing.ID == keep || existing.Role != role || !existing.Primary {

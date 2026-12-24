@@ -411,6 +411,7 @@ type AgingRow struct {
 
 // PartyLine is a party shown with the contact's name.
 type PartyLine struct {
+	ID        domain.ID
 	ContactID domain.ID
 	Role      string
 	Name      string
