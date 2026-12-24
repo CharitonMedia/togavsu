@@ -640,7 +640,7 @@ func (s *Service) beginCharge(matter, contact domain.ID) (end func(), ok bool) {
 	return func() {
 		s.chargingMu.Lock()
 		defer s.chargingMu.Unlock()
-		if s.charging[key]--; s.charging[key] <= 0 {
+		if s.charging[key]--; !positive(int64(s.charging[key])) {
 			delete(s.charging, key)
 		}
 	}, true
@@ -650,7 +650,7 @@ func (s *Service) beginCharge(matter, contact domain.ID) (end func(), ok bool) {
 func (s *Service) isCharging(matter, contact domain.ID) bool {
 	s.chargingMu.Lock()
 	defer s.chargingMu.Unlock()
-	return s.charging[[2]domain.ID{matter, contact}] > 0
+	return positive(int64(s.charging[[2]domain.ID{matter, contact}]))
 }
 
 // trusted keeps a trust result whose after-commit effects wait for billing's commit.
