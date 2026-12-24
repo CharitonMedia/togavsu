@@ -144,7 +144,8 @@
 
   function fmtTime(value) {
     var d = new Date(value);
-    return Number.isFinite(d.getTime()) ? d.toLocaleString() : value;
+    var zone = document.documentElement.getAttribute("data-time-zone") || undefined; // the firm's
+    return Number.isFinite(d.getTime()) ? d.toLocaleString([], {timeZone: zone}) : value;
   }
 
   function selection() {

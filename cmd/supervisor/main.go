@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -45,11 +46,17 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	log := slog.New(supervisor.ScrubHandler{Next: slog.NewJSONHandler(os.Stdout, nil)})
+	// Log lines carry the firm's time zone, as set on the admin page. Lines written before
+	// the settings are read are in UTC.
+	var current atomic.Pointer[supervisor.LiveSettings]
+	zone := func() *time.Location { return current.Load().Zone() }
+	log := slog.New(supervisor.ScrubHandler{Next: slog.NewJSONHandler(os.Stdout, nil), Zone: zone})
+	slog.SetDefault(slog.New(supervisor.ScrubHandler{Next: slog.NewTextHandler(os.Stderr, nil), Zone: zone}))
 	ops, live, err := wire(cfg)
 	if err != nil {
 		return err
 	}
+	current.Store(live)
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           supervisor.NewMux(cfg.Token, ops, log),

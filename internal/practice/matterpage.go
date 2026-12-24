@@ -449,7 +449,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	m.Paralegal = h.userName(ctx, view.Matter.AssignedStaffID)
 	attorney := h.userName(ctx, view.Matter.ResponsibleAttorneyID)
 	if m.Tab == TabOverview {
-		m.Fields = h.detailFields(ctx, p, view.Matter, m, attorney)
+		m.Fields = h.detailFields(ctx, p, view, m, attorney)
 		m.Recent = timeline[:min(len(timeline), domain.MatterRecentRows)]
 		m.People = view.PartyLines[:min(len(view.PartyLines), domain.MatterPeopleRows)]
 		m.Upcoming = extras.Upcoming
@@ -473,7 +473,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	}
 	h.renderMatter(w, r, page{
 		Title: view.Matter.Number + " " + view.Matter.Name, CSRF: h.csrf(w, r),
-		Matter: view, History: history, Timeline: timeline, MatterNotes: notes, Checks: checks,
+		Matter: view, History: history, Timeline: timeline, MatterNotes: h.noteLines(ctx, notes), Checks: checks,
 		CanFiles:      filesErr == nil,
 		CanReopen:     reopenErr == nil && view.Matter.Status == StatusClosed,
 		MarkerChoices: h.Svc.markerChoices(ctx),
@@ -576,7 +576,8 @@ func (h *Handler) staffChoices(ctx context.Context) []StaffChoice {
 }
 
 // detailFields are the Details card's rows, grouped by section.
-func (h *Handler) detailFields(ctx context.Context, p domain.Principal, mt domain.Matter, m *MatterScreen, attorney string) []DetailField {
+func (h *Handler) detailFields(ctx context.Context, p domain.Principal, view MatterView, m *MatterScreen, attorney string) []DetailField {
+	mt := view.Matter
 	str := func(s *string) string {
 		if s == nil {
 			return ""
@@ -671,6 +672,11 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, mt domai
 		return d
 	}
 	billing := billingTypes
+	// Zero is a real choice here, none for this matter, so it shows; unset is the firm default.
+	evergreen := ""
+	if view.EvergreenMinimumCents != nil {
+		evergreen = view.EvergreenMinimumCents.String()
+	}
 	return []DetailField{
 		f("Matter", "name", "Name", "text", mt.Name, nil),
 		f("Matter", "practice_area", "Practice area", "select", string(mt.PracticeAreaID), areas),
@@ -681,12 +687,14 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, mt domai
 		f("Matter", "referral", "Referral source", "select", string(mt.ReferralSourceID), referrals),
 		f("Court", "court", "Court", "text", mt.Court, nil),
 		f("Court", "case_number", "Case number", "text", mt.CaseNumber, nil),
+		f("Court", "state_case_number", "State case number", "text", mt.StateCaseNumber, nil),
 		f("Court", "county", "County", "select", string(mt.CountyID), counties),
 		f("Court", "client_position", "Client position", "text", mt.ClientPosition, nil),
 		f("Court", "statute_of_limitations", "Statute of limitations", "date", mt.StatuteOfLimitations, nil),
 		f("Billing", "billing_type", "Billing type", "select", mt.BillingType, billing),
 		f("Billing", "flat_fee", "Flat fee", "money", money(mt.FlatFeeCents), nil),
 		f("Billing", "matter_rate", "Matter rate", "money", money(mt.MatterRateCents), nil),
+		f("Billing", "evergreen_minimum", "Evergreen minimum", "money", evergreen, nil),
 		f("Team", "attorney", "Lead attorney", "select", string(mt.ResponsibleAttorneyID), attorneys),
 		f("Team", "paralegal", "Paralegal", "select", string(mt.AssignedStaffID), staff),
 	}
@@ -735,6 +743,8 @@ func fieldPatch(key, value string) (MatterPatch, string, error) {
 		p.Court, label = &v, "Court"
 	case "case_number":
 		p.CaseNumber, label = &v, "Case number"
+	case "state_case_number":
+		p.StateCaseNumber, label = &v, "State case number"
 	case "county":
 		p.CountyID, label = &id, "County"
 	case "client_position":
@@ -753,6 +763,17 @@ func fieldPatch(key, value string) (MatterPatch, string, error) {
 		} else {
 			p.MatterRateCents, label = c, "Matter rate"
 		}
+	case "evergreen_minimum":
+		// Blank goes back to the firm default; 0 means none for this matter.
+		var minimum *domain.Cents
+		if v != "" {
+			c, err := cents()
+			if err != nil {
+				return p, "", err
+			}
+			minimum = c
+		}
+		p.EvergreenMinimumCents, label = &minimum, "Evergreen minimum"
 	case "attorney":
 		p.ResponsibleAttorneyID, label = &id, "Lead attorney"
 	case "paralegal":

@@ -77,7 +77,7 @@ type AuditRow struct {
 // dashboard and admin). Every fs must hold *.html at its root.
 func NewHandler(svc *Service, hs *help.Service, principal func(*http.Request) (domain.Principal, error), csrf func(*http.Request) string, static fs.FS, templates ...fs.FS) (*Handler, error) {
 	h := &Handler{Svc: svc, Help: hs, Principal: principal, CSRF: csrf, Static: static}
-	t := template.New("ui").Funcs(funcs).Funcs(template.FuncMap{"when": whenIn(time.UTC)})
+	t := template.New("ui").Funcs(funcs).Funcs(zoneFuncs(time.UTC))
 	for _, f := range templates {
 		var err error
 		if t, err = t.ParseFS(f, "*.html"); err != nil {

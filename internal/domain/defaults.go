@@ -57,6 +57,9 @@ const (
 	APIPageSizeCeiling          = 10000
 )
 
+// StateCaseNumberMax is the longest state case number a matter takes, in characters.
+const StateCaseNumberMax = 200
+
 // Matter page panels: how many rows each area panel shows, and the calendar window it
 // reads (months back and years ahead of today). Fixed display bounds, not firm settings.
 const (

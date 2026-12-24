@@ -42,6 +42,8 @@ type Service struct {
 	mailFiling     func(ctx context.Context, p domain.Principal, matter domain.ID) error
 	// runningPlans names the matter's active or past due payment plans (SetPlanWarnings).
 	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
+	// evergreen is trust's per-matter evergreen minimum (SetEvergreenStore).
+	evergreen EvergreenStore
 }
 
 // matterSource resolves client scope for the policy from this service's store.
@@ -233,7 +235,7 @@ func (s *Service) clientAccessOpen(ctx context.Context, matterID domain.ID) bool
 		return false
 	}
 	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
-	return domain.ClientAccessActive(row.Status, row.ClosedOn, days, s.clock())
+	return domain.ClientAccessActive(row.Status, row.ClosedOn, days, s.todayDate(ctx))
 }
 
 // ClientOnly reports a principal whose only firm-facing role is client.

@@ -115,6 +115,12 @@ func whenIn(loc *time.Location) func(time.Time) string {
 	}
 }
 
+// zoneFuncs are the template functions that depend on the firm's time zone. The shell puts
+// zoneName on the page for scripts that show a time.
+func zoneFuncs(loc *time.Location) template.FuncMap {
+	return template.FuncMap{"when": whenIn(loc), "zoneName": loc.String}
+}
+
 // execute runs the named template with "when" in the firm's time zone for r. The zone
 // comes from r alone; each zone has its own clone of the template set.
 func (h *Handler) execute(r *http.Request, w io.Writer, name string, v any) error {
@@ -128,7 +134,7 @@ func (h *Handler) execute(r *http.Request, w io.Writer, name string, v any) erro
 		if err != nil {
 			return err
 		}
-		c.Funcs(template.FuncMap{"when": whenIn(loc)})
+		c.Funcs(zoneFuncs(loc))
 		t, _ = h.zoned.LoadOrStore(loc.String(), c)
 	}
 	return t.(*template.Template).ExecuteTemplate(w, name, v)

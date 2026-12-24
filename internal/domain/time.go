@@ -45,6 +45,9 @@ func FromUnixMicro(v int64) time.Time {
 	return time.UnixMicro(v).UTC()
 }
 
+// ShownTime shows a moment to a person, in the firm's time zone, with the zone's name.
+const ShownTime = "Jan 2, 2006 3:04 PM MST"
+
 // LoadZone loads an IANA time zone. The empty name is UTC.
 func LoadZone(name string) (*time.Location, error) {
 	if name == "" || name == "UTC" {
@@ -64,6 +67,14 @@ func InZone(t time.Time, zone string) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return t.In(loc), nil
+}
+
+// ShownIn is t as a person reads it in zone, or in UTC when the zone is empty or doesn't load.
+func ShownIn(t time.Time, zone string) string {
+	if in, err := InZone(t, zone); err == nil {
+		return in.Format(ShownTime)
+	}
+	return t.UTC().Format(ShownTime)
 }
 
 // FirmDate is t's date (YYYY-MM-DD) in the firm's time zone, or its UTC date when the

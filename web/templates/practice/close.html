@@ -25,6 +25,7 @@
   </section>
   {{end}}
   <input type="hidden" name="acknowledge" value="1">
-  <p><label>Close reason (optional)<br><input name="reason"></label></p>
+  <p><label>Close reason (optional)<br><input name="reason" value="{{.CloseReason}}"></label></p>
+  <p><label>Close date (optional; blank means today)<br><input type="date" name="closed_on" value="{{.CloseDate}}"></label></p>
   <button type="submit">Close matter</button>
 </form>{{end}}
