@@ -3273,14 +3273,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:9665-9802",
+      "source": "api/tests/test_contract.py:9670-9807",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 19,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 9783,
+          "line": 9788,
           "literal_rows": 6,
           "rows": [
             [
@@ -3367,7 +3367,7 @@
           "is_scenario": false
         },
         {
-          "line": 9761,
+          "line": 9766,
           "literal_rows": 12,
           "rows": [
             [
@@ -8760,11 +8760,11 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:9071-9371",
+      "source": "api/tests/test_contract.py:9071-9376",
       "source_line_basis": "current_worktree",
       "kind": "both",
-      "assertion_call_sites": 60,
-      "loop_count": 6,
+      "assertion_call_sites": 61,
+      "loop_count": 7,
       "literal_rows": [
         {
           "line": 9128,
@@ -8870,12 +8870,12 @@
               }
             ]
           ],
-          "text": "for tool, scopes, arguments in ( (\"getFile\", [\"files:read\"], {\"path\": {\"file_id\": file_id}}), (\"downloadFileVersion\", [\"files:read\"], {\"path\": {\"file_id\": file_id, \"version_id\": version_id}, \"query\": {\"confirm_quarantine\": True}}), (\"downloadFileRendition\", [\"files:read\"], {\"path\": {\"file_id\": file_id, \"rendition_id\": version_id}, \"query\": {\"confirm_quarantine\": True}}), (\"historyFile\", [\"files:read\"], {\"path\": {\"file_id\": file_id}}), (\"listFileVersions\", [\"files:read\"], {\"path\": {\"file_id\": file_id}}), (\"updateFileMetadata\", [\"files:write\"], {\"path\": {\"file_id\": file_id}, \"body\": {\"attorney_only\": False}}), ): if tool != \"updateFileMetadata\": client_hidden = quiet(call(tool, \"client\", scopes, arguments, stored_file=unshared, client_matter_ids=[matter], shared=True, owner=\"self\")) self.assertEqual(client_hidden[\"result\"], \"not_found\", tool) # The stored row decides. A caller flag can't lower it. client_forced = quiet(call(tool, \"client\", scopes, arguments, stored_file=unshared, client_matter_ids=[matter], shared=True, owner=\"self\", attorney_only=False)) self.assertEqual(client_forced[\"result\"], \"not_found\", tool) # Sharing is the client's one control: attorney_only doesn't override it. client_shared = call(tool, \"client\", scopes, arguments, stored_file=hidden, client_matter_ids=[matter], shared=True, owner=\"self\") self.assertEqual(client_shared[\"result\"], \"allowed\", tool) # Attorneys, staff and admins read an attorney-only file. for firm_role in (\"attorney\", \"staff\", \"admin\"): firm = call(tool, firm_role, scopes, arguments, stored_file=hidden, attorney_only=False) self.assertEqual(firm[\"result\"], \"allowed\", f\"{tool} {firm_role}\") self.assertTrue(firm[\"effects\"], f\"{tool} {firm_role}\")",
+          "text": "for tool, scopes, arguments in ( (\"getFile\", [\"files:read\"], {\"path\": {\"file_id\": file_id}}), (\"downloadFileVersion\", [\"files:read\"], {\"path\": {\"file_id\": file_id, \"version_id\": version_id}, \"query\": {\"confirm_quarantine\": True}}), (\"downloadFileRendition\", [\"files:read\"], {\"path\": {\"file_id\": file_id, \"rendition_id\": version_id}, \"query\": {\"confirm_quarantine\": True}}), (\"historyFile\", [\"files:read\"], {\"path\": {\"file_id\": file_id}}), (\"listFileVersions\", [\"files:read\"], {\"path\": {\"file_id\": file_id}}), (\"updateFileMetadata\", [\"files:write\"], {\"path\": {\"file_id\": file_id}, \"body\": {\"attorney_only\": False}}), ): if tool == \"historyFile\": # A file's history is the firm's, whether or not the file is shared. for stored in (unshared, hidden): client_history = quiet(call(tool, \"client\", scopes, arguments, stored_file=stored, client_matter_ids=[matter], shared=True, owner=\"self\")) self.assertEqual(client_history[\"result\"], \"forbidden\", tool) elif tool != \"updateFileMetadata\": client_hidden = quiet(call(tool, \"client\", scopes, arguments, stored_file=unshared, client_matter_ids=[matter], shared=True, owner=\"self\")) self.assertEqual(client_hidden[\"result\"], \"not_found\", tool) # The stored row decides. A caller flag can't lower it. client_forced = quiet(call(tool, \"client\", scopes, arguments, stored_file=unshared, client_matter_ids=[matter], shared=True, owner=\"self\", attorney_only=False)) self.assertEqual(client_forced[\"result\"], \"not_found\", tool) # Sharing is the client's one control: attorney_only doesn't override it. client_shared = call(tool, \"client\", scopes, arguments, stored_file=hidden, client_matter_ids=[matter], shared=True, owner=\"self\") self.assertEqual(client_shared[\"result\"], \"allowed\", tool) # Attorneys, staff and admins read an attorney-only file. for firm_role in (\"attorney\", \"staff\", \"admin\"): firm = call(tool, firm_role, scopes, arguments, stored_file=hidden, attorney_only=False) self.assertEqual(firm[\"result\"], \"allowed\", f\"{tool} {firm_role}\") self.assertTrue(firm[\"effects\"], f\"{tool} {firm_role}\")",
           "complete": false,
           "is_scenario": false
         },
         {
-          "line": 9239,
+          "line": 9244,
           "literal_rows": 3,
           "rows": [
             [
@@ -8933,7 +8933,7 @@
           "is_scenario": false
         },
         {
-          "line": 9296,
+          "line": 9301,
           "literal_rows": 2,
           "rows": [
             [
@@ -8962,7 +8962,7 @@
           "is_scenario": false
         },
         {
-          "line": 9354,
+          "line": 9359,
           "literal_rows": 5,
           "rows": [
             [
@@ -9107,11 +9107,12 @@
         "self.assertEqual(denied_parent[\"result\"], \"not_found\", tool)",
         "self.assertEqual(allowed_parent[\"result\"], \"allowed\", tool)",
         "self.assertTrue(allowed_parent[\"effects\"], tool)",
+        "self.assertEqual(firm[\"result\"], \"allowed\", f\"{tool} {firm_role}\")",
+        "self.assertTrue(firm[\"effects\"], f\"{tool} {firm_role}\")",
+        "self.assertEqual(client_history[\"result\"], \"forbidden\", tool)",
         "self.assertEqual(client_hidden[\"result\"], \"not_found\", tool)",
         "self.assertEqual(client_forced[\"result\"], \"not_found\", tool)",
-        "self.assertEqual(client_shared[\"result\"], \"allowed\", tool)",
-        "self.assertEqual(firm[\"result\"], \"allowed\", f\"{tool} {firm_role}\")",
-        "self.assertTrue(firm[\"effects\"], f\"{tool} {firm_role}\")"
+        "self.assertEqual(client_shared[\"result\"], \"allowed\", tool)"
       ],
       "runtime_status": "runtime_pending",
       "complete": false,
@@ -9133,14 +9134,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:9373-9663",
+      "source": "api/tests/test_contract.py:9378-9668",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 41,
       "loop_count": 5,
       "literal_rows": [
         {
-          "line": 9419,
+          "line": 9424,
           "literal_rows": 5,
           "rows": [
             [
@@ -9231,7 +9232,7 @@
           "is_scenario": false
         },
         {
-          "line": 9514,
+          "line": 9519,
           "literal_rows": 3,
           "rows": [
             [
@@ -9280,7 +9281,7 @@
           "is_scenario": false
         },
         {
-          "line": 9554,
+          "line": 9559,
           "literal_rows": 8,
           "rows": [
             [
@@ -9394,7 +9395,7 @@
           "is_scenario": false
         },
         {
-          "line": 9576,
+          "line": 9581,
           "literal_rows": 2,
           "rows": [
             [
@@ -11019,7 +11020,7 @@
     "multiple": {
       "go_owner": "multiple",
       "methods": 17,
-      "assertion_call_sites": 559,
+      "assertion_call_sites": 560,
       "literal_rows": 120,
       "method_names": [
         "test_mcp_dispatch_reuses_the_operation_policy",

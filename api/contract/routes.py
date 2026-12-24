@@ -2603,7 +2603,9 @@ def _billing(api: Contract) -> None:
             "trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the "
             "wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust "
             "handler appends exactly one reversal, and a time module never posts another. When the trust entry was "
-            "already reversed in the trust ledger, the payment takes that reversal and no second one posts. A reversal that leaves "
+            "already reversed in the trust ledger, the payment takes that reversal and no second one posts. A payment "
+            "made from trust to pay an invoice returns 409 conflict while a refund on it is completed or pending; a "
+            "failed refund doesn't count, and a trust deposit still reverses. A reversal that leaves "
             "a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit "
             "nothing."
         ),
@@ -2896,7 +2898,8 @@ def _trust(api: Contract) -> None:
             "raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit "
             "nothing. An entry that belongs to a completed payment or refund returns 409 conflict with "
             "details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee "
-            "application and a built-in LawPay deposit still reverse here."
+            "application and a built-in LawPay deposit still reverse here, but a flat fee application returns 409 "
+            "conflict while a refund on its payment is completed or pending."
         ),
         tag="Trust",
         features=["trust-ledger"],

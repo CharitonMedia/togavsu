@@ -20,7 +20,7 @@
 </dl>
 {{if .Console}}<p>Handle LawPay refunds in the LawPay console.</p>{{end}}
 {{if .Split}}<p class="error" role="status">This payment's trust entry was already reversed in the trust ledger, but billing still counts the payment as paid. Click Reverse to finish it. No second trust entry posts.</p>{{end}}
-{{if .TrustSynced}}<p class="muted">This payment records a flat fee applied on the trust page. Reverse that entry in the trust ledger.</p>{{end}}
+{{if .Held}}<p class="muted">{{.Held}}</p>{{else if .TrustSynced}}<p class="muted">This payment records a flat fee applied on the trust page. Reverse that entry in the trust ledger.</p>{{end}}
 {{end}}{{end}}
 
 {{define "bp-payment-key"}}{{template "csrf" .CSRF}}<input type="hidden" name="idempotency_key" value="{{.Pay.Key}}">{{end}}

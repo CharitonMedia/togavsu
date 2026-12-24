@@ -101,6 +101,9 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 				return ErrTrustUnavailable
 			}
 		}
+		if err := s.refundable(t.ctx, pay); err != nil {
+			return err
+		}
 		remaining := pay.AmountCents - pay.RefundedCents
 		// Count pending refunds against the remaining balance.
 		pending, err := s.refundedPending(t.ctx, pay.ID)
@@ -280,6 +283,9 @@ func (s *Service) SetPaymentRefundStatus(ctx context.Context, p domain.Principal
 					return domain.Conflict(RefundAfterReversal)
 				}
 			}
+			if err := s.refundable(t.ctx, pay); err != nil {
+				return err
+			}
 			if err := s.completeRefund(t, &pay, &row); err != nil {
 				return err
 			}
@@ -349,6 +355,118 @@ func (s *Service) depositReversed(ctx context.Context, pay Payment) (bool, error
 	}
 	reversal, err := s.d.Trust.Reversal(ctx, pay.MatterID, pay.TrustEntryID)
 	return !reversal.IsZero(), err
+}
+
+// fromTrust reports whether p moved money out of trust to pay an invoice: billing's own
+// transfer, or a flat fee applied on the trust page. A trust deposit is not one.
+func (p Payment) fromTrust() bool {
+	return p.Destination == DestOperating && (!p.TrustEntryID.IsZero() || p.TrustSynced)
+}
+
+// refundable refuses a refund of a payment made from trust whose money is back in trust:
+// the client would get it twice. It takes trust's write lock and holds it to the commit,
+// so a reversal in the trust ledger commits before this looks, or waits and then finds
+// the refund (ReversibleEntry).
+func (s *Service) refundable(ctx context.Context, pay Payment) error {
+	if !pay.fromTrust() {
+		return nil
+	}
+	gone := pay.Status == PayReversed
+	if !gone && s.d.Trust != nil {
+		if err := s.d.Trust.Lock(ctx); err != nil {
+			return err
+		}
+		if pay.TrustSynced {
+			// The credit names no entry; trust's record of the matter's fee does.
+			m, err := s.matter(ctx, pay.MatterID)
+			if err != nil {
+				return err
+			}
+			if m.BillingType == billingFlat {
+				applied, err := s.d.Trust.FlatFeeCollected(ctx, m.ID)
+				if err != nil {
+					return err
+				}
+				own, synced, err := s.feePayments(ctx, m.ID)
+				if err != nil {
+					return err
+				}
+				credited, err := sumPaid(append(own, synced...))
+				if err != nil {
+					return err
+				}
+				gone = applied < credited
+			}
+		} else {
+			reversal, err := s.d.Trust.Reversal(ctx, pay.MatterID, pay.TrustEntryID)
+			if err != nil {
+				return err
+			}
+			gone = !reversal.IsZero()
+		}
+	}
+	if gone {
+		return domain.Conflict("This payment was reversed and its money is back in trust, so there is nothing to refund. Mark a pending refund Failed.")
+	}
+	return nil
+}
+
+// notRefunded refuses to put a payment's money back in trust while a refund on it is
+// completed or pending: the client would get the refunded part twice. A failed refund
+// doesn't count. Money deposited to trust is left alone, since the firm has to be able to
+// record a deposit the bank took back.
+func (s *Service) notRefunded(ctx context.Context, pay Payment) error {
+	held, err := s.refundHold(ctx, pay)
+	if err == nil && held != "" {
+		err = domain.Conflict(held)
+	}
+	return err
+}
+
+// refundHold is why notRefunded refuses, or "".
+func (s *Service) refundHold(ctx context.Context, pay Payment) (string, error) {
+	if !pay.fromTrust() {
+		return "", nil
+	}
+	pending, err := s.refundedPending(ctx, pay.ID)
+	switch {
+	case err != nil:
+		return "", err
+	case positive(int64(pending)):
+		return "This payment has a pending refund, so it can't be reversed. Mark the refund Failed first.", nil
+	case positive(int64(pay.RefundedCents)):
+		return "This payment has a completed refund, so it can't be reversed. The client would get the refunded money twice.", nil
+	}
+	return "", nil
+}
+
+// ReversibleEntry is the trust ledger's check before it reverses an entry (notRefunded).
+// flatFee marks a flat-fee application: one made on the trust page is credited to the
+// invoice by payments that name no entry, so a refund on any of the matter's such credits
+// refuses it. An entry no payment was made from is left alone.
+func (s *Service) ReversibleEntry(ctx context.Context, matter, entry domain.ID, flatFee bool) error {
+	pays, err := listOf[Payment](ctx, s.d.Store, kindPayment)
+	if err != nil {
+		return err
+	}
+	var credits []Payment
+	for _, p := range pays {
+		if p.Status != PayCompleted {
+			continue
+		}
+		if p.TrustEntryID == entry {
+			return s.notRefunded(ctx, p)
+		}
+		if flatFee && p.TrustSynced && p.MatterID == matter {
+			credits = append(credits, p)
+		}
+	}
+	for _, p := range credits {
+		if err := s.notRefunded(ctx, p); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) refund(ctx context.Context, id domain.ID) (Refund, error) {

@@ -180,7 +180,8 @@ func (s *Service) Reversals(ctx context.Context) (map[domain.ID]domain.ID, error
 
 // Reverse appends the compensating entry for id. The original row never changes. A
 // reversal cannot itself be reversed, and an entry is reversed at most once. Reversing a
-// deposit can leave a negative balance: it still posts and flags.
+// deposit can leave a negative balance: it still posts and flags. An entry that paid an
+// invoice isn't reversed once its payment has a refund (Reversible).
 func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.ID, in ReverseInput, key string) (PostResult, error) {
 	if trimmed(in.Reason) == "" {
 		return PostResult{}, domain.Invalid("reason", "Type a reason for the reversal.")
@@ -221,6 +222,15 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 			}
 			if reversed {
 				return PostResult{}, domain.Conflict("This entry is already reversed.")
+			}
+			if s.Reversible != nil {
+				var fee bool
+				if err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM trust_flat_fee_applications WHERE trust_entry_id = $1)`, string(id)).Scan(&fee); err != nil {
+					return PostResult{}, err
+				}
+				if err := s.Reversible(ctx, orig.MatterID, id, fee); err != nil {
+					return PostResult{}, err
+				}
 			}
 			back := -orig.Signed
 			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, orig.StoredType, back, orig.Method, trimmed(in.Reason))

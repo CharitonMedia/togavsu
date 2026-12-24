@@ -569,7 +569,8 @@ func (s *Service) updatePaymentStatusIn(t *txn, p domain.Principal, id domain.ID
 
 // ReversePayment reverses a completed payment. The payment row keeps its amount; its status
 // becomes reversed, the invoice balance returns, and a trust-linked payment gets exactly one
-// reversal entry from the trust service.
+// reversal entry from the trust service. A payment made from trust isn't reversed while a
+// refund on it is completed or pending (notRefunded).
 func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id domain.ID, reason string) (Payment, error) {
 	return s.ReversePaymentOn(ctx, p, id, reason, "")
 }
@@ -611,6 +612,9 @@ func (s *Service) ReversePaymentOn(ctx context.Context, p domain.Principal, id d
 			return domain.Conflict("only a completed payment can be reversed")
 		}
 		if row.TrustSynced {
+			if err := s.notRefunded(t.ctx, row); err != nil {
+				return err
+			}
 			return domain.Conflict("this payment records a flat fee applied on the trust page; reverse that application on the trust page")
 		}
 		before := row
@@ -624,8 +628,12 @@ func (s *Service) ReversePaymentOn(ctx context.Context, p domain.Principal, id d
 			}
 		}
 		if !reversal.IsZero() {
+			// The money is already back in trust, so a completed refund stops nothing here.
 			row.ReversalEntry = reversal
 		} else if !row.TrustEntryID.IsZero() {
+			if err := s.notRefunded(t.ctx, row); err != nil {
+				return err
+			}
 			var posted TrustPosted
 			if r, ok := s.d.Trust.(datedTrustReverser); ok && effectiveOn != "" {
 				posted, err = r.ReverseOn(t.ctx, p, row.TrustEntryID, reason, effectiveOn)

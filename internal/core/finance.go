@@ -120,6 +120,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 	events.Bind(bs)
 	// A trust entry that belongs to a payment or refund is reversed in billing, not trust.
 	tr.EntryOwners = bs.PaymentForTrustEntry
+	tr.Reversible = bs.ReversibleEntry
 	// Signed reconciliation reports print with the invoice PDF writer and are kept on the
 	// files as trust records (PRD batch 3 section 7.8).
 	reports, err := trust.NewFileReports(fsvc)
