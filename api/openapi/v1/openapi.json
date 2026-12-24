@@ -51234,7 +51234,7 @@
       "get": {
         "operationId": "listFileVersions",
         "summary": "List file versions",
-        "description": "The file's versions, highest number last. Versions are never updated or deleted.",
+        "description": "The file's versions, highest number last. Versions are never updated or deleted. A client gets the current version alone, with an empty note.",
         "tags": [
           "Files"
         ],
@@ -51609,7 +51609,7 @@
       "get": {
         "operationId": "historyFile",
         "summary": "File edit and version history",
-        "description": "Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only file.",
+        "description": "Field edits and version saves for this file, newest first. Anyone at the firm who can read the file can read its history; a client is refused with forbidden. The admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only file.",
         "tags": [
           "Files"
         ],
@@ -51702,16 +51702,14 @@
             "admin",
             "attorney",
             "staff",
-            "accountant",
-            "client"
+            "accountant"
           ],
           "scopes": [
             "files:read"
           ],
           "public": false,
-          "client": "shared",
+          "client": "deny",
           "access_inherits": "file",
-          "accountant": "receipts-and-invoice-pdfs",
           "attorney_only_files": "not_found",
           "access_cases": [
             {
@@ -51725,6 +51723,7 @@
               "result": "allowed"
             }
           ],
+          "accountant": "receipts-and-invoice-pdfs",
           "module_delegation": "delegated_viewer",
           "inherited_record_access": {
             "unreadable_row": "omitted",
@@ -52200,7 +52199,7 @@
       "get": {
         "operationId": "downloadFileVersion",
         "summary": "Download a file version",
-        "description": "Checks the SHA-256 before the bytes leave the core; a mismatch fails the read and emails the admins. A quarantined version needs confirm=true. The download is written to the audit log and the case timeline, and a client download is highlighted.",
+        "description": "Checks the SHA-256 before the bytes leave the core; a mismatch fails the read and emails the admins. A quarantined version needs confirm=true. The download is written to the audit log and the case timeline, and a client download is highlighted. For a client, any version but the current one is not_found.",
         "tags": [
           "Files"
         ],
@@ -52968,7 +52967,7 @@
       "get": {
         "operationId": "listFileRenditions",
         "summary": "List renditions",
-        "description": "Markdown copies, PDF previews, and grouped PDFs for the file.",
+        "description": "Markdown copies, PDF previews, and grouped PDFs for the file. A client gets only those made from the current version.",
         "tags": [
           "Files"
         ],
@@ -53163,7 +53162,7 @@
       "get": {
         "operationId": "downloadFileRendition",
         "summary": "Download a rendition",
-        "description": "Returns the rendition bytes: the Markdown copy, the PDF preview, or the grouped PDF. The Markdown copy is named after the file with .md. The download is written to the audit log and the case timeline, and a client download is highlighted. The file's role rules and the attorney-only flag apply. A rendition of a quarantined version needs confirm=true.",
+        "description": "Returns the rendition bytes: the Markdown copy, the PDF preview, or the grouped PDF. The Markdown copy is named after the file with .md. The download is written to the audit log and the case timeline, and a client download is highlighted. The file's role rules and the attorney-only flag apply. A rendition of a quarantined version needs confirm=true. For a client, one made from an older version is not_found.",
         "tags": [
           "Files"
         ],
@@ -77605,7 +77604,6 @@
               "listFile",
               "getFile",
               "listFileVersions",
-              "historyFile",
               "listFileLinks",
               "downloadFileVersion",
               "listFileRenditions",

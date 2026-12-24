@@ -15523,8 +15523,7 @@
         "admin",
         "attorney",
         "staff",
-        "accountant",
-        "client"
+        "accountant"
       ],
       "module_delegation": "delegated_viewer",
       "limit": {

@@ -9133,7 +9133,12 @@ class ContractTest(unittest.TestCase):
             ("listFileVersions", ["files:read"], {"path": {"file_id": file_id}}),
             ("updateFileMetadata", ["files:write"], {"path": {"file_id": file_id}, "body": {"attorney_only": False}}),
         ):
-            if tool != "updateFileMetadata":
+            if tool == "historyFile":
+                # A file's history is the firm's, whether or not the file is shared.
+                for stored in (unshared, hidden):
+                    client_history = quiet(call(tool, "client", scopes, arguments, stored_file=stored, client_matter_ids=[matter], shared=True, owner="self"))
+                    self.assertEqual(client_history["result"], "forbidden", tool)
+            elif tool != "updateFileMetadata":
                 client_hidden = quiet(call(tool, "client", scopes, arguments, stored_file=unshared, client_matter_ids=[matter], shared=True, owner="self"))
                 self.assertEqual(client_hidden["result"], "not_found", tool)
                 # The stored row decides. A caller flag can't lower it.

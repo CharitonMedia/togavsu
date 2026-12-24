@@ -3689,7 +3689,10 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/versions",
         operation_id="listFileVersions",
         summary="List file versions",
-        description="The file's versions, highest number last. Versions are never updated or deleted.",
+        description=(
+            "The file's versions, highest number last. Versions are never updated or deleted. A client gets the "
+            "current version alone, with an empty note."
+        ),
         tag="Files",
         features=["file-versions"],
         roles=BILLING + ["client"],
@@ -3725,14 +3728,14 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/history",
         operation_id="historyFile",
         summary="File edit and version history",
-        description="Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only file.",
+        description="Field edits and version saves for this file, newest first. Anyone at the firm who can read the file can read its history; a client is refused with forbidden. The admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only file.",
         tag="Files",
         features=["files", "edit-history"],
-        roles=BILLING + ["client"],
+        roles=BILLING,
         scopes=["files:read"],
         response_schema=_page("FileHistoryEntry"),
         paginate=True,
-        extra_access=SHARED,
+        extra_access={**FILE_ACCESS, "accountant": SHARED["accountant"]},
     )
     api.add(
         "get",
@@ -3795,7 +3798,8 @@ def _files(api: Contract) -> None:
         description=(
             "Checks the SHA-256 before the bytes leave the core; a mismatch fails the read and emails the admins. "
             "A quarantined version needs confirm=true. The download is written to the audit log and the case "
-            "timeline, and a client download is highlighted."
+            "timeline, and a client download is highlighted. For a client, any version but the current one is "
+            "not_found."
         ),
         tag="Files",
         features=["file-versions", "quarantine"],
@@ -3895,7 +3899,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/renditions",
         operation_id="listFileRenditions",
         summary="List renditions",
-        description="Markdown copies, PDF previews, and grouped PDFs for the file.",
+        description="Markdown copies, PDF previews, and grouped PDFs for the file. A client gets only those made from the current version.",
         tag="Files",
         features=["file-renditions"],
         roles=BILLING + ["client"],
@@ -3915,7 +3919,8 @@ def _files(api: Contract) -> None:
             "Returns the rendition bytes: the Markdown copy, the PDF preview, or the grouped PDF. The Markdown "
             "copy is named after the file with .md. The download is written to the audit log and the case "
             "timeline, and a client download is highlighted. The file's role rules and the attorney-only flag apply. A "
-            "rendition of a quarantined version needs confirm=true."
+            "rendition of a quarantined version needs confirm=true. For a client, one made from an older version "
+            "is not_found."
         ),
         tag="Files",
         features=["file-renditions"],

@@ -356,7 +356,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | files | `POST` | `/api/v1/files/{file_id}/purge` | `purgeFile` | required:purgeFile | admin | files:write |
 | file-versions | `GET` | `/api/v1/files/{file_id}/versions` | `listFileVersions` | required:listFileVersions | admin, attorney, staff, accountant, client | files:read |
 | file-versions, file-uploads | `POST` | `/api/v1/files/{file_id}/versions` | `addFileVersion` | required:addFileVersion | admin, attorney, staff | files:write |
-| files, edit-history | `GET` | `/api/v1/files/{file_id}/history` | `historyFile` | required:historyFile | admin, attorney, staff, accountant, client | files:read |
+| files, edit-history | `GET` | `/api/v1/files/{file_id}/history` | `historyFile` | required:historyFile | admin, attorney, staff, accountant | files:read |
 | files, conversions | `GET` | `/api/v1/files/{file_id}/links` | `listFileLinks` | required:listFileLinks | admin, attorney, staff, accountant, client | files:read |
 | files | `POST` | `/api/v1/files/{file_id}/links` | `createFileLink` | required:createFileLink | admin, attorney, staff, client | files:write |
 | file-versions, quarantine | `GET` | `/api/v1/files/{file_id}/versions/{version_id}/download` | `downloadFileVersion` | required:downloadFileVersion | admin, attorney, staff, accountant, client | files:read |

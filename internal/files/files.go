@@ -1474,8 +1474,12 @@ type HistoryEntry struct {
 }
 
 // History is the file's history card: field edits and version saves together, from
-// the audit log, oldest first.
+// the audit log, oldest first. It names earlier versions and what staff changed, so a
+// client is refused.
 func (s *Service) History(ctx context.Context, p domain.Principal, id domain.ID) ([]HistoryEntry, error) {
+	if clientOnly(p) {
+		return nil, domain.Forbidden("a file's history is for the firm")
+	}
 	f, err := s.loadFile(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1514,14 +1518,13 @@ func (s *Service) History(ctx context.Context, p domain.Principal, id domain.ID)
 // of the flag itself, and blanks the old value of each field's first change after an
 // attorney-only stretch, since that value was set while the file was hidden.
 func (s *Service) historyFor(ctx context.Context, p domain.Principal, f fileRow, rows []domain.AuditEntry) ([]domain.AuditEntry, error) {
-	isClient := clientOnly(p)
 	hidden := f
 	hidden.AttorneyOnly = true
 	d, err := s.decide(ctx, p, hidden, domain.ActionRead, nil)
 	if err != nil {
 		return nil, err
 	}
-	if d.Allow && !d.Redact && !isClient {
+	if d.Allow && !d.Redact {
 		return rows, nil
 	}
 	restricted := f.AttorneyOnly
@@ -1543,9 +1546,6 @@ func (s *Service) historyFor(ctx context.Context, p domain.Principal, f fileRow,
 			continue
 		}
 		if restricted {
-			continue
-		}
-		if isClient && a.Field == "import_metadata" {
 			continue
 		}
 		if after && !fresh[a.Field] {
