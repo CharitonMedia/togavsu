@@ -20,10 +20,10 @@ The table lists every user with phone and roles. The Seats box counts active adm
 To add someone, fill in **Add a user** with a name, an email, their roles, and a starting password of at least 12 characters, then click **Add user**. The other fields can wait. A new user sets up two-factor at first sign-in only when the Security tab requires it for one of their roles. Click **Edit** on a row to change a user.
 
 ## Edit a user {#admin-user}
-<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | keywords: roles, hourly rate, bar number, bar state, linked contact, deactivate -->
+<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | keywords: roles, hourly rate, bar number, bar state, linked contact, deactivate, reactivate -->
 Change the user's name, email, phone, roles, and default hourly rate here, plus the bar number and state for an attorney or the linked contact for a client user. Click **Save**. Every changed field goes in the audit log with its old and new value.
 
-**Deactivate** ends the user's sessions and stops their API tokens. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin.
+**Deactivate** ends the user's sessions and stops their API tokens and connected devices. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin. **Reactivate** turns a deactivated user back on. They sign in with their old password; old sessions, API tokens, and connected devices stay off.
 
 You can move or hide the Account and Deactivate panels with **Customize**, as on the [Administrative page](/help/topics/admin). One set of setups covers this page for every user you edit.
 

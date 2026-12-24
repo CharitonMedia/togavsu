@@ -197,8 +197,8 @@ type App struct {
 	bgMu     sync.Mutex
 	bgClosed bool
 
-	// revokeDevicesForUser, when set, overrides Modules.RevokeDevicesForUser after
-	// deactivate (tests inject a failure to assert the error reaches the client).
+	// revokeDevicesForUser, when set, overrides Modules.RevokeDevicesForUser in
+	// revokeUserDevices (tests inject a failure to assert the error reaches the client).
 	revokeDevicesForUser func(context.Context, domain.Principal, domain.ID) error
 
 	// now is the core's clock (Config.Now), for CORE-44 share link expiry.

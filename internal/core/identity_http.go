@@ -35,7 +35,8 @@ func (a *App) identityRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/users", a.createUserJSON)
 	m.HandleFunc("GET /api/v1/users/{user_id}", a.userJSON)
 	m.HandleFunc("PATCH /api/v1/users/{user_id}", a.updateUserJSON)
-	m.HandleFunc("POST /api/v1/users/{user_id}/deactivate", a.deactivateUserJSON)
+	m.HandleFunc("POST /api/v1/users/{user_id}/deactivate", a.setUserActiveJSON((*dashboard.Accounts).DeactivateUser))
+	m.HandleFunc("POST /api/v1/users/{user_id}/reactivate", a.setUserActiveJSON((*dashboard.Accounts).ReactivateUser))
 }
 
 // accounts is the admin page's user service, set when the ui mounts.
@@ -215,37 +216,36 @@ func (a *App) writeUser(w http.ResponseWriter, r *http.Request, id domain.ID) {
 	writeJSON(w, code, userRowJSON(row))
 }
 
-func (a *App) deactivateUserJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.principal(r)
-	if err != nil {
-		writeErr(w, err)
-		return
+// setUserActiveJSON turns a user off or on with change and returns the user.
+func (a *App) setUserActiveJSON(change func(*dashboard.Accounts, context.Context, domain.Principal, domain.ID) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, err := a.principal(r)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		acc, err := a.accounts()
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		id := domain.ID(r.PathValue("user_id"))
+		if err := change(acc, r.Context(), p, id); err != nil {
+			writeErr(w, err)
+			return
+		}
+		row, err := acc.User(r.Context(), p, id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, userRowJSON(row))
 	}
-	acc, err := a.accounts()
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("user_id"))
-	if err := acc.DeactivateUser(r.Context(), p, id); err != nil {
-		writeErr(w, err)
-		return
-	}
-	// CORE-28: device grants lapse when the user is deactivated. Surface revoke errors
-	// so the admin can retry; RevokeDevicesForUser is idempotent for that retry.
-	if err := a.revokeDevicesAfterDeactivate(r.Context(), p, id); err != nil {
-		writeErr(w, err)
-		return
-	}
-	row, err := acc.User(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, userRowJSON(row))
 }
 
-func (a *App) revokeDevicesAfterDeactivate(ctx context.Context, p domain.Principal, userID domain.ID) error {
+// revokeUserDevices ends a user's module device grants (CORE-28) for Accounts, when the
+// user is deactivated or reactivated.
+func (a *App) revokeUserDevices(ctx context.Context, p domain.Principal, userID domain.ID) error {
 	if a.revokeDevicesForUser != nil {
 		return a.revokeDevicesForUser(ctx, p, userID)
 	}

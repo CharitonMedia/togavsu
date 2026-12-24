@@ -492,6 +492,7 @@
     "putTimeEntryCustomFields",
     "quarantineFileVersion",
     "reactivateClientAccess",
+    "reactivateUser",
     "receiveLawPayWebhook",
     "regenerateRecoveryCodes",
     "releaseEditLock",

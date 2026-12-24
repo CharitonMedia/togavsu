@@ -422,6 +422,8 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 </form>
 {{else if eq $id "user-deactivate"}}{{$u := .Row.User}}
 {{if not $u.Active}}<p>This user is deactivated. They can't sign in and their API tokens don't work.</p>
+<p>They can sign in again with their old password. Old sessions, API tokens, and connected devices stay off.</p>
+<form method="post" action="/admin/users/{{$u.ID}}/reactivate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Reactivate {{$u.Name}}</button></form>
 {{else if .Self}}<p class="hint">You can't deactivate yourself.</p>
 {{else}}<p>Deactivating ends this user's sessions and stops their API tokens. They can't sign in after that. Their records and audit history stay.</p>
 <form method="post" action="/admin/users/{{$u.ID}}/deactivate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Deactivate {{$u.Name}}</button></form>{{end}}
