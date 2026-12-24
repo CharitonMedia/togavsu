@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -119,7 +120,7 @@ func (p *Postgres) RebuildTimeRows(ctx context.Context) error {
 				return err
 			}
 		}
-		_, err = conn.ExecContext(ctx, `INSERT INTO billing_time_rows_backfill (done_at) VALUES (now())`)
+		_, err = conn.ExecContext(ctx, `INSERT INTO billing_time_rows_backfill (done_at) VALUES ($1)`, time.Now().UnixMicro())
 		return err
 	})
 }
