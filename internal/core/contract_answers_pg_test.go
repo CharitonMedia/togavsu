@@ -74,3 +74,38 @@ func TestUserActivePublishesUserUpdatedPG(t *testing.T) {
 		}
 	}
 }
+
+// Editing a user publishes user.updated once per save that changes something, in the
+// save's own transaction: a save that changes nothing or fails publishes nothing, and an
+// event that can't be written undoes the save.
+func TestUpdateUserPublishesUserUpdatedPG(t *testing.T) {
+	x := newExt(t)
+	_, id := enrollUser(t, x.app, x.srv.URL, x.admin, "Edited User", "edited@firm.example", "staff")
+	enrollUser(t, x.app, x.srv.URL, x.admin, "Taken Email", "taken@firm.example", "staff")
+	path := "/api/v1/users/" + string(id)
+	save := func(body map[string]any, code, want int) {
+		t.Helper()
+		if r := x.admin.do("PATCH", path, body); r.code != code {
+			t.Fatalf("save %v = %d %s, want %d", body, r.code, r.body, code)
+		}
+		if got := x.count(`SELECT COUNT(*) FROM core.events WHERE action = 'user.updated' AND record_type = 'user' AND record_id = $1 AND actor_id = $2`, string(id), x.adminID); got != want {
+			t.Fatalf("after %v: %d user.updated events, want %d", body, got, want)
+		}
+	}
+	save(map[string]any{"name": "Edited Twice", "default_hourly_rate_cents": 25000}, http.StatusOK, 1)
+	save(map[string]any{"name": "Edited Twice"}, http.StatusOK, 1)
+	save(map[string]any{"email": "taken@firm.example"}, http.StatusConflict, 1)
+	save(map[string]any{"name": ""}, http.StatusBadRequest, 1)
+	// A field kept on the user's profile, not the users row, counts too.
+	save(map[string]any{"initials": "ET"}, http.StatusOK, 2)
+
+	su := x.superuser()
+	defer su.Close()
+	if _, err := su.Exec(`ALTER TABLE core.events ADD CONSTRAINT synthetic_no_user_updated CHECK (action <> 'user.updated') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	save(map[string]any{"name": "Never Saved"}, http.StatusInternalServerError, 2)
+	if got := str(t, x.admin.must(http.StatusOK, "GET", path, nil).json, "name"); got != "Edited Twice" {
+		t.Fatalf("the save stayed without its event: %s", got)
+	}
+}

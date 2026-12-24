@@ -467,7 +467,7 @@ func (a *Accounts) updateUser(ctx context.Context, p domain.Principal, id domain
 				return err
 			}
 		}
-		return nil
+		return a.updated(ctx, p, id, "Updated "+next.Name)
 	})
 	if err != nil {
 		return domain.User{}, err
