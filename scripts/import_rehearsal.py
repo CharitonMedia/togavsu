@@ -532,6 +532,8 @@ def fetch_target_snapshot(client: ApiClient) -> dict[str, list[dict[str, Any]]]:
         "trust_accounts": client.list_all("/api/v1/trust-accounts"),
         "custom_field_definitions": client.list_all("/api/v1/custom-field-definitions"),
         "matters": client.list_all("/api/v1/matters"),
+        "time_entries": client.list_all("/api/v1/time-entries"),
+        "expenses": client.list_all("/api/v1/expenses"),
         "invoices": client.list_all("/api/v1/invoices"),
     }
 
@@ -881,6 +883,13 @@ def validate_bundle(
             return next(iter(unique_ids))
         return None
 
+    def canonical_cf_val(v: Any) -> str | None:
+        if v is None:
+            return None
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        return str(v)
+
     # Contacts
     contact_ids: set[str] = set()
     for idx, row in enumerate(bundle.get("contacts") or []):
@@ -1101,6 +1110,9 @@ def validate_bundle(
     invoice_ext_refs: set[str] = set()
     billed_time_sources: set[str] = set()
     billed_expense_sources: set[str] = set()
+    billed_native_sources: set[str] = set()
+    target_time_by_id = {str(r.get("id", "")): r for r in (target.get("time_entries") or []) if r.get("id")}
+    target_expense_by_id = {str(r.get("id", "")): r for r in (target.get("expenses") or []) if r.get("id")}
     linked_pay_ids: set[str] = set()
     all_payment_ids: set[str] = set()
     all_payment_sigs: set[tuple[Any, ...]] = set()
@@ -1177,10 +1189,50 @@ def validate_bundle(
                 findings["invalid_values"].append(
                     {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "amount_cents", "value": line["amount_cents"]}
                 )
-            if line.get("time_entry_source_id") and line.get("expense_source_id"):
+            line_source_selectors = [
+                k for k in ("time_entry_source_id", "expense_source_id", "source_id") if line.get(k)
+            ]
+            if len(line_source_selectors) > 1:
                 findings["ambiguous_mappings"].append(
-                    {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "time_entry_source_id,expense_source_id", "reason": "line cannot reference both a time entry and an expense"}
+                    {
+                        "section": "invoice_lines",
+                        "index": lidx,
+                        "source_id": sid,
+                        "field": ",".join(line_source_selectors),
+                        "reason": "conflicting billing source selectors on invoice line",
+                    }
                 )
+            if line.get("source_id"):
+                nat_sid = str(line["source_id"])
+                if line.get("kind") and line["kind"] not in ("time", "expense"):
+                    findings["invalid_values"].append(
+                        {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "source_id", "value": nat_sid, "reason": "only kind='time' or kind='expense' lines may name a source_id"}
+                    )
+                if nat_sid in billed_native_sources:
+                    findings["duplicates"].append(
+                        {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "source_id", "value": nat_sid, "reason": "target billing source is billed on multiple invoice lines"}
+                    )
+                billed_native_sources.add(nat_sid)
+                if line.get("kind") == "time":
+                    trow = target_time_by_id.get(nat_sid)
+                    if trow is None:
+                        findings["ambiguous_mappings"].append(
+                            {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "source_id", "value": nat_sid, "reason": "unknown target time entry source_id"}
+                        )
+                    elif trow.get("invoice_id") and sid not in (state.get("invoices") or {}):
+                        findings["duplicates"].append(
+                            {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "source_id", "value": nat_sid, "reason": "target time entry is already billed"}
+                        )
+                elif line.get("kind") == "expense":
+                    erow = target_expense_by_id.get(nat_sid)
+                    if erow is None:
+                        findings["ambiguous_mappings"].append(
+                            {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "source_id", "value": nat_sid, "reason": "unknown target expense source_id"}
+                        )
+                    elif erow.get("invoice_id") and sid not in (state.get("invoices") or {}):
+                        findings["duplicates"].append(
+                            {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "source_id", "value": nat_sid, "reason": "target expense is already billed"}
+                        )
             if line.get("time_entry_source_id"):
                 te_sid = str(line["time_entry_source_id"])
                 if line.get("kind") and line["kind"] != "time":
@@ -1625,6 +1677,8 @@ def apply_bundle(
     state: dict[str, dict[str, dict[str, Any]]],
     state_path: pathlib.Path | None,
 ) -> dict[str, Any]:
+    if state_path is None:
+        raise ValueError("apply requires a persistent --state path to guarantee rerun idempotency")
     bundle_id = bundle["bundle_id"]
     target = fetch_target_snapshot(client)
     counts: dict[str, dict[str, int]] = {}
@@ -2274,6 +2328,13 @@ def reconcile_bundle(
             return by_name.get(str(row[name_key]).strip().lower(), "")
         return ""
 
+    def canonical_cf_val(v: Any) -> str | None:
+        if v is None:
+            return None
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        return str(v)
+
     # Contacts
     all_contacts = client.list_all("/api/v1/contacts")
     contacts = bundle.get("contacts") or []
@@ -2294,7 +2355,7 @@ def reconcile_bundle(
             got_cf = {cf.get("key"): cf for cf in (got.get("custom_fields") or [])}
             for k, v in row["custom_fields"].items():
                 got_item = got_cf.get(k) or {}
-                check("contact", row["source_id"], f"custom_fields.{k}", v, got_item.get("value"))
+                check("contact", row["source_id"], f"custom_fields.{k}", canonical_cf_val(v), canonical_cf_val(got_item.get("value")))
                 exp_def = expected_cf_def_id.get(("contact", k))
                 if exp_def:
                     check("contact", row["source_id"], f"custom_fields.{k}.definition_id", exp_def, got_item.get("definition_id"))
@@ -2327,7 +2388,7 @@ def reconcile_bundle(
             got_cf = {cf.get("key"): cf for cf in (got.get("custom_fields") or [])}
             for k, v in row["custom_fields"].items():
                 got_item = got_cf.get(k) or {}
-                check("matter", row["source_id"], f"custom_fields.{k}", v, got_item.get("value"))
+                check("matter", row["source_id"], f"custom_fields.{k}", canonical_cf_val(v), canonical_cf_val(got_item.get("value")))
                 exp_def = expected_cf_def_id.get(("matter", k))
                 if exp_def:
                     check("matter", row["source_id"], f"custom_fields.{k}.definition_id", exp_def, got_item.get("definition_id"))
@@ -2377,15 +2438,26 @@ def reconcile_bundle(
     # Time entries & expenses (dates + matter & invoice links)
     expected_te_invoice: dict[str, str] = {}
     expected_ex_invoice: dict[str, str] = {}
+    expected_native_te_invoice: dict[str, str] = {}
+    expected_native_ex_invoice: dict[str, str] = {}
     for inv in bundle.get("invoices") or []:
         inv_id = tid("invoices", inv["source_id"])
         for ln in inv.get("lines") or []:
             if ln.get("time_entry_source_id"):
                 expected_te_invoice[ln["time_entry_source_id"]] = inv_id
-            if ln.get("expense_source_id"):
+            elif ln.get("expense_source_id"):
                 expected_ex_invoice[ln["expense_source_id"]] = inv_id
+            elif ln.get("source_id"):
+                if ln.get("kind") == "time":
+                    expected_native_te_invoice[str(ln["source_id"])] = inv_id
+                elif ln.get("kind") == "expense":
+                    expected_native_ex_invoice[str(ln["source_id"])] = inv_id
 
     all_time_rows = client.list_all("/api/v1/time-entries")
+    all_time_by_id = {str(r["id"]): r for r in all_time_rows if r.get("id")}
+    for nat_id, exp_inv in expected_native_te_invoice.items():
+        got = all_time_by_id.get(nat_id) or {}
+        check("time_entry_native", nat_id, "invoice_id", exp_inv, got.get("invoice_id"))
     time_entries = bundle.get("time_entries") or []
     verified_time = 0
     for row in time_entries:
@@ -2406,6 +2478,10 @@ def reconcile_bundle(
     check("record_counts", "time_entries", "count", len(time_entries), len(all_time_rows))
 
     all_expense_rows = client.list_all("/api/v1/expenses")
+    all_expense_by_id = {str(r["id"]): r for r in all_expense_rows if r.get("id")}
+    for nat_id, exp_inv in expected_native_ex_invoice.items():
+        got = all_expense_by_id.get(nat_id) or {}
+        check("expense_native", nat_id, "invoice_id", exp_inv, got.get("invoice_id"))
     expenses = bundle.get("expenses") or []
     verified_expenses = 0
     for row in expenses:
@@ -2890,6 +2966,9 @@ def main(argv: list[str] | None = None) -> int:
     bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
     state_path = pathlib.Path(args.state).resolve() if args.state else None
     report_path = pathlib.Path(args.report).resolve() if args.report else None
+    if args.command in ("apply", "reconcile") and state_path is None:
+        sys.stderr.write(f"Command {args.command!r} requires --state to preserve bundle mappings and guarantee rerun idempotency.\n")
+        return 2
     try:
         state = load_state(state_path, bundle.get("bundle_id"))
     except ValueError as exc:

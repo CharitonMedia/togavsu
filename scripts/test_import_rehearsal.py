@@ -473,6 +473,14 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             apply_report = tmp_dir / "apply.json"
             rerun_report = tmp_dir / "rerun.json"
 
+            # apply without --state must be refused with zero writes to guarantee rerun idempotency.
+            rc_no_state = ir.main([
+                "apply", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
+                "--token", "synthetic-token",
+            ])
+            self.assertEqual(rc_no_state, 2)
+            self.assertEqual(fake.writes, [])
+
             # 1. Dry run makes zero writes and reports explicit exceptions.
             rc = ir.main([
                 "dry-run", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
@@ -560,6 +568,7 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
         bad_bundle["invoices"][0]["status"] = "overdue"  # unmapped status
         bad_bundle["invoices"][0]["external_ref"] = "colliding-ext-ref"  # collides on target & lacks opening source
         bad_bundle["invoices"][0]["lines"][0]["quantity"] = 2  # unsupported line field
+        bad_bundle["invoices"][0]["lines"][0]["source_id"] = "te-native-conflict"  # conflicts with time_entry_source_id
         del bad_bundle["invoices"][0]["lines"][0]["description"]  # missing required line description
         bad_bundle["invoices"][0]["payments"][1]["source_id"] = "inv-1-pay-1"  # duplicate linked payment source_id
         # Multi-client matter with omitted payer on linked payment triggers ambiguous payer mapping.
@@ -679,6 +688,7 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "target_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "field_type" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "invoice_lines" and "source_id" in f["field"] and "time_entry_source_id" in f["field"] for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "invoice_payments" and f["field"] == "contact_source_id" and f.get("value") == "c-outsider" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "trust_applications" and f["field"] == "contact_source_id" and f.get("value") == "c-northstar" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "trust_payments" and "trust_account_id" in f["field"] for f in findings["ambiguous_mappings"]))
