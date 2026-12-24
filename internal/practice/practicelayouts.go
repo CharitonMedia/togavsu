@@ -190,7 +190,7 @@ func (h *Handler) renderArranged(w http.ResponseWriter, r *http.Request, p domai
 	}
 	data.Arranged = a
 	a.pg = &data
-	h.render(w, r, name, data)
+	h.renderFramed(w, r, name, data, data.Scripts, false)
 }
 
 // searchPanel is one search scope's hits and the query, for a search screen panel.

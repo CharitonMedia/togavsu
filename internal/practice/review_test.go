@@ -234,7 +234,7 @@ func TestEveryMatterFieldIsAuditedBeforeWrite(t *testing.T) {
 		Name: "Editable", PracticeAreaID: criminal.ID, Stage: "", CaseNumber: "23AR-CV00825", Court: "Circuit",
 		CountyID: county.ID, ClientPosition: "Petitioner", OpenedOn: "2026-01-02", StatuteOfLimitations: "2027-01-02",
 		BillingType: BillingHourly, MatterRateCents: 15000, ResponsibleAttorneyID: attorney.UserID,
-		AssignedStaffID: staff.UserID, ReferralSourceID: referral.ID,
+		AssignedStaffIDs: []domain.ID{staff.UserID}, ReferralSourceID: referral.ID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +245,7 @@ func TestEveryMatterFieldIsAuditedBeforeWrite(t *testing.T) {
 	}
 	for _, field := range []string{
 		"practice_area_id", "case_number", "court", "county_id", "client_position", "opened_on",
-		"statute_of_limitations", "matter_rate_cents", "responsible_attorney_id", "assigned_staff_id", "referral_source_id",
+		"statute_of_limitations", "matter_rate_cents", "responsible_attorney_id", "assigned_staff_ids", "referral_source_id",
 	} {
 		if !historyField(history, field) {
 			t.Fatalf("history missing %s: %+v", field, history)

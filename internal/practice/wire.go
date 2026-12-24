@@ -143,11 +143,7 @@ func (w matterWrite) input() MatterInput {
 	if w.ResponsibleAttorneyID != nil {
 		in.ResponsibleAttorneyID = *w.ResponsibleAttorneyID
 	}
-	if w.AssignedStaffUserIDs != nil {
-		if len(w.AssignedStaffUserIDs) > 0 {
-			in.AssignedStaffID = w.AssignedStaffUserIDs[0]
-		}
-	}
+	in.AssignedStaffIDs = w.AssignedStaffUserIDs
 	if w.ReferralSourceID != nil {
 		in.ReferralSourceID = *w.ReferralSourceID
 	}
@@ -160,7 +156,7 @@ func (w matterWrite) patch() MatterPatch {
 		Name: w.Name, PracticeAreaID: w.PracticeAreaID, Status: w.Status, Stage: w.Stage,
 		CaseNumber: w.CaseNumber, Court: w.Court, CountyID: w.CountyID, ClientPosition: w.ClientPosition,
 		OpenedOn: w.OpenedOn, StatuteOfLimitations: w.StatuteOfLimitations, BillingType: w.BillingType,
-		ResponsibleAttorneyID: w.ResponsibleAttorneyID, ReferralSourceID: w.ReferralSourceID,
+		ResponsibleAttorneyID: w.ResponsibleAttorneyID, AssignedStaffIDs: w.AssignedStaffUserIDs, ReferralSourceID: w.ReferralSourceID,
 		StateCaseNumber: w.StateCaseNumber, ProBono: w.ProBono, ZeroFee: w.ZeroFee,
 		AlsoAskedAboutAreaID: w.AlsoAskedAboutAreaID.patch(), EvergreenMinimumCents: w.EvergreenMinimumCents.patch(),
 	}
@@ -171,13 +167,6 @@ func (w matterWrite) patch() MatterPatch {
 	if w.MatterRateCents != nil {
 		cents := domain.Cents(*w.MatterRateCents)
 		patch.MatterRateCents = &cents
-	}
-	if w.AssignedStaffUserIDs != nil {
-		id := domain.ID("")
-		if len(w.AssignedStaffUserIDs) > 0 {
-			id = w.AssignedStaffUserIDs[0]
-		}
-		patch.AssignedStaffID = &id
 	}
 	return patch
 }

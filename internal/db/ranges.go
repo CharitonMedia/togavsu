@@ -71,6 +71,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "matter-fields", Min: 2520, Max: 2529},
 		{Task: "core-document-types", Min: 2530, Max: 2539},
 		{Task: "invoice-history-dates", Min: 2540, Max: 2549},
+		{Task: "people-matters", Min: 2550, Max: 2559},
 	}
 }
 

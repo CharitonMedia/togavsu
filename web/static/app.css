@@ -319,6 +319,8 @@ td.nowrap{white-space:nowrap}
 .field-edit[open]{grid-column:1/-1}
 .field-edit form{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
 .field-edit textarea{width:100%}
+.field-edit fieldset{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;width:100%;min-width:0;max-height:260px;overflow:auto}
+fieldset.plain{border:0;margin:0 0 1em;padding:0;min-width:0}
 .panel-foot{margin:10px 0 0;font-size:.8rem}
 .big-figure{font-family:var(--font-head);font-size:1.5rem;font-weight:600;margin:0 0 8px}
 /* Scoped to the practice area: Home widgets use .rows too and keep their own spacing. */

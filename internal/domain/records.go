@@ -128,14 +128,26 @@ type Matter struct {
 	FlatFeeCents          Cents    `db:"flat_fee_cents"`
 	MatterRateCents       Cents    `db:"matter_rate_cents"`
 	ResponsibleAttorneyID ID       `db:"responsible_attorney_id"`
-	AssignedStaffID       ID       `db:"assigned_staff_id"`
-	ReferralSourceID      ID       `db:"referral_source_id"`
+	// AssignedStaffID is the first person on AssignedStaffIDs, set by the practice service.
+	// Read the whole list with AssignedStaff.
+	AssignedStaffID  ID   `db:"assigned_staff_id"`
+	AssignedStaffIDs []ID `db:"assigned_staff_ids"`
+	ReferralSourceID ID   `db:"referral_source_id"`
 	// Archived is set by archiveMatter (core migration 1244, internal/core/migrations). It is not closed: an archived
 	// matter stays readable and drops out of default lists.
 	Archived bool `db:"-"`
 }
 
 func (Matter) TableName() string { return "matters" }
+
+// AssignedStaff is everyone assigned to the matter, in the order they were named. A matter
+// saved before the list existed has one person at most. The caller must not modify it.
+func (m Matter) AssignedStaff() []ID {
+	if len(m.AssignedStaffIDs) == 0 && !m.AssignedStaffID.IsZero() {
+		return []ID{m.AssignedStaffID}
+	}
+	return m.AssignedStaffIDs
+}
 
 // MatterParty links a contact to a matter in a role.
 type MatterParty struct {

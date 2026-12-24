@@ -27,7 +27,8 @@ type MatterPatch struct {
 	FlatFeeCents          *domain.Cents
 	MatterRateCents       *domain.Cents
 	ResponsibleAttorneyID *domain.ID
-	AssignedStaffID       *domain.ID
+	// AssignedStaffIDs replaces the whole list. Nil leaves it; an empty list clears it.
+	AssignedStaffIDs      []domain.ID
 	ReferralSourceID      *domain.ID
 	StateCaseNumber       *string
 	ProBono               *bool
@@ -50,7 +51,7 @@ func (s *Service) PatchMatter(ctx context.Context, p domain.Principal, id domain
 		CaseNumber: prev.CaseNumber, Court: prev.Court, CountyID: prev.CountyID, ClientPosition: prev.ClientPosition,
 		OpenedOn: prev.OpenedOn, StatuteOfLimitations: prev.StatuteOfLimitations, BillingType: prev.BillingType,
 		FlatFeeCents: prev.FlatFeeCents, MatterRateCents: prev.MatterRateCents,
-		ResponsibleAttorneyID: prev.ResponsibleAttorneyID, AssignedStaffID: prev.AssignedStaffID,
+		ResponsibleAttorneyID: prev.ResponsibleAttorneyID, AssignedStaffIDs: prev.AssignedStaff(),
 		ReferralSourceID: prev.ReferralSourceID,
 	}
 	if patch.Name != nil {
@@ -95,8 +96,8 @@ func (s *Service) PatchMatter(ctx context.Context, p domain.Principal, id domain
 	if patch.ResponsibleAttorneyID != nil {
 		in.ResponsibleAttorneyID = *patch.ResponsibleAttorneyID
 	}
-	if patch.AssignedStaffID != nil {
-		in.AssignedStaffID = *patch.AssignedStaffID
+	if patch.AssignedStaffIDs != nil {
+		in.AssignedStaffIDs = patch.AssignedStaffIDs
 	}
 	if patch.ReferralSourceID != nil {
 		in.ReferralSourceID = *patch.ReferralSourceID

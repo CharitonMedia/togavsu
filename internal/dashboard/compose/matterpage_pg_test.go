@@ -55,9 +55,9 @@ func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
 	e.atty.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Hearing on accounts", "kind": "court_date", "matter_id": id,
 		"starts_at": start.Format(time.RFC3339), "ends_at": start.Add(time.Hour).Format(time.RFC3339), "all_day": false, "attendee_user_ids": []string{e.atty.id}})
 
-	// Inline edit: the paralegal is chosen by name and saved on its own, audited like the
+	// Inline edit: assigned staff is chosen by name and saved on its own, audited like the
 	// full edit form.
-	r := e.atty.form(path+"/field", url.Values{"field": {"paralegal"}, "value": {e.staff.id}})
+	r := e.atty.form(path+"/field", url.Values{"field": {"assigned_staff"}, "value": {e.staff.id}})
 	if !strings.Contains(r.loc, "tab=overview") || !strings.Contains(r.loc, "notice=") {
 		t.Fatalf("field save went to %s", r.loc)
 	}
@@ -90,8 +90,8 @@ func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
 		t.Fatalf("trust balance shows %d times", n)
 	}
 	has(t, page,
-		// Header: number, name, type, billing, opened, lead attorney and paralegal.
-		"Matter "+number, "Estate of Penrose", "<b>Probate</b>", "Hourly", "Opened <b>", "Lead attorney <b>Ada Attorney</b>", "Paralegal <b>Sam Staff</b>",
+		// Header: number, name, type, billing, opened, lead attorney and assigned staff.
+		"Matter "+number, "Estate of Penrose", "<b>Probate</b>", "Hourly", "Opened <b>", "Lead attorney <b>Ada Attorney</b>", "Assigned staff <b>Sam Staff</b>",
 		// Actions, each to an existing page.
 		`href="/calendar?matter_id=`+id+`" id="act-event"`, `href="/practice/matters/`+id+`/files" id="act-document"`,
 		`href="/practice/matters/`+id+`?tab=notes#note-form" id="act-note"`, `href="/billing/time/log?matter_id=`+id+`" data-popout="/billing/ui/log-time?matter_id=`+id+`" id="act-time"`,

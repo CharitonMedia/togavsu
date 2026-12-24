@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -200,6 +201,6 @@ func (s *Service) sendMethodUnknown(ctx context.Context, plan PaymentPlan) {
 
 // assignedStaffGets reports whether an active firm person is assigned to the matter.
 func (s *Service) assignedStaffGets(m domain.Matter, user domain.ID, roles []domain.Role, active bool) bool {
-	return active && !m.AssignedStaffID.IsZero() && user == m.AssignedStaffID &&
+	return active && slices.Contains(m.AssignedStaff(), user) &&
 		domain.FirmPerson(domain.Principal{UserID: user, Roles: roles})
 }

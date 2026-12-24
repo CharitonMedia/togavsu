@@ -26,22 +26,6 @@ func (h *Handler) form(w http.ResponseWriter, r *http.Request) (domain.Principal
 	return p, true
 }
 
-func (h *Handler) createMatterPost(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.form(w, r)
-	if !ok {
-		return
-	}
-	row, err := h.Svc.CreateMatter(r.Context(), p, MatterInput{
-		Name: r.FormValue("name"), PracticeAreaID: domain.ID(r.FormValue("practice_area_id")),
-		BillingType: r.FormValue("billing_type"),
-	})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	http.Redirect(w, r, "/practice/matters/"+string(row.ID), http.StatusSeeOther)
-}
-
 func (h *Handler) editMatterPost(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.form(w, r)
 	if !ok {

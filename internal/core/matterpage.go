@@ -127,7 +127,7 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 }
 
 // matterStaff is practice.Handler.Staff: the active firm users a matter can name as
-// lead attorney or paralegal, by name.
+// lead attorney or assigned staff, by name.
 func (app *App) matterStaff(ctx context.Context) ([]practice.StaffChoice, error) {
 	users, err := ListUsers(ctx, app)
 	if err != nil {

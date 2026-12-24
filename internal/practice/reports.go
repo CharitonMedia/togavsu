@@ -3,6 +3,7 @@ package practice
 import (
 	"container/heap"
 	"context"
+	"slices"
 	"strconv"
 	"time"
 
@@ -26,7 +27,7 @@ func (s *Service) OpenMattersWidgetTop(ctx context.Context, p domain.Principal, 
 		Query: map[string]string{"status": StatusOpen}, Rows: []WidgetRow{},
 	}
 	s.eachMatterInOrder(func(k *MatterKey) bool {
-		if k.Status != StatusOpen || k.ResponsibleAttorneyID != p.UserID && k.AssignedStaffID != p.UserID || !s.visibleMatter(ctx, p, k.ID) {
+		if k.Status != StatusOpen || k.ResponsibleAttorneyID != p.UserID && !slices.Contains(k.AssignedStaffIDs, p.UserID) || !s.visibleMatter(ctx, p, k.ID) {
 			return true
 		}
 		row, err := s.db.Matter(ctx, k.ID)

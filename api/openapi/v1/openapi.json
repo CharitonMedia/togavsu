@@ -110158,7 +110158,8 @@
               "type": "string",
               "format": "uuid",
               "description": "UUIDv7."
-            }
+            },
+            "description": "Everyone assigned to the matter, in the order they were named."
           },
           "referral_source_id": {
             "anyOf": [
@@ -110481,7 +110482,8 @@
               "type": "string",
               "format": "uuid",
               "description": "UUIDv7."
-            }
+            },
+            "description": "Everyone assigned to the matter. The whole list is saved in the order sent, without repeats, and an empty list clears it. Someone newly added must be an active firm user, not a client."
           },
           "referral_source_id": {
             "anyOf": [
@@ -130462,7 +130464,8 @@
               "type": "string",
               "format": "uuid",
               "description": "UUIDv7."
-            }
+            },
+            "description": "Everyone assigned to the matter. The whole list is saved in the order sent, without repeats, and an empty list clears it. Someone newly added must be an active firm user, not a client."
           },
           "referral_source_id": {
             "anyOf": [

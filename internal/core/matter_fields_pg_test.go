@@ -339,3 +339,30 @@ func TestCloseDateOnWeb(t *testing.T) {
 		t.Fatal("a reopened matter does not show its last close date")
 	}
 }
+
+// TestAssignedStaffPersists keeps every assigned person in core.matters and through a
+// restart, and reads a matter stored before the list existed as one person.
+func TestAssignedStaffPersists(t *testing.T) {
+	f := newFin(t)
+	staffID := str(t, f.staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "id")
+	team := []any{staffID, f.attyID, f.adminID}
+	id := str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{
+		"name": "Estate of Three", "practice_area_id": f.area, "assigned_staff_user_ids": team}).json, "id")
+	old := str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{
+		"name": "Estate of One", "practice_area_id": f.area, "assigned_staff_user_ids": []any{staffID}}).json, "id")
+	list := fmt.Sprintf(`["%s","%s","%s"]`, staffID, f.attyID, f.adminID)
+	if n := f.count(`SELECT COUNT(*) FROM core.matters WHERE id = $1 AND assigned_staff_id = $2 AND assigned_staff_ids = $3`, id, staffID, list); n != 1 {
+		t.Fatal("the assigned staff list is not in core.matters")
+	}
+	if _, err := f.app.Pool.ExecContext(t.Context(), `UPDATE practice_records SET body = (body::jsonb - 'AssignedStaffIDs')::text WHERE kind = 'matter' AND id = $1`, old); err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	wantMatter(t, f.staff, id, map[string]any{"assigned_staff_user_ids": team})
+	wantMatter(t, f.staff, old, map[string]any{"assigned_staff_user_ids": []any{staffID}})
+	for _, c := range []*client{f.staff, f.atty, f.admin} {
+		if body := c.must(http.StatusOK, "GET", "/api/v1/widgets/my-open-matters", nil).body; !strings.Contains(body, id) {
+			t.Fatalf("My open matters lacks the matter: %s", body)
+		}
+	}
+}
