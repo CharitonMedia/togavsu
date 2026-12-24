@@ -577,10 +577,42 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             "field_type": "pick_list",
             "create_if_missing": True,
         })
+        bad_bundle["setup"]["custom_field_definitions"].append({
+            "source_id": "cf-wrong-tid",
+            "record_type": "matter",
+            "key": "wrong_target_cf",
+            "label": "Wrong Target CF",
+            "field_type": "text",
+            "target_id": "cf-req-1",  # actually belongs to record_type='contact', key='required_bar_id'
+        })
         # Conflicting trust_account_name and trust_account_id selectors must be flagged as ambiguous.
         bad_bundle["trust_payments"][0].pop("trust_account_source_id", None)
         bad_bundle["trust_payments"][0]["trust_account_name"] = "Synthetic Rehearsal IOLTA"
         bad_bundle["trust_payments"][0]["trust_account_id"] = "ta-other"
+        # Non-client contact on trust application and non-party contact on invoice payment.
+        bad_bundle["contacts"].append({
+            "source_id": "c-outsider",
+            "kind": "person",
+            "given_name": "Outside",
+            "family_name": "Contact",
+        })
+        bad_bundle["invoices"][0]["payments"][1]["contact_source_id"] = "c-outsider"  # not a party on m-open-1
+        bad_bundle["trust_applications"][0]["contact_source_id"] = "c-northstar"  # opposing party, not client on m-open-1
+        # Duplicate reversal of the same trust entry with distinct reversal source_ids.
+        bad_bundle["trust_reversals"].extend([
+            {
+                "source_id": "tr-rev-2",
+                "reverses_source_id": "tp-2",
+                "reason": "First reversal of tp-2",
+                "effective_on": "2023-04-21",
+            },
+            {
+                "source_id": "tr-rev-3",
+                "reverses_source_id": "tp-2",
+                "reason": "Duplicate reversal of tp-2",
+                "effective_on": "2023-04-22",
+            },
+        ])
         # Duplicate billing of the same time entry across invoice lines.
         bad_bundle["invoices"][1]["lines"].append({
             "kind": "time",
@@ -628,8 +660,11 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "time_entry_source_id" and f["value"] == "te-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "invoice_payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
+            self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" and f["value"] == "tp-2" for f in findings["duplicates"]))
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
-            self.assertTrue(any(f["section"] == "invoice_payments" and f["field"] == "contact_source_id" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "target_id" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "invoice_payments" and f["field"] == "contact_source_id" and f.get("value") == "c-outsider" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "trust_applications" and f["field"] == "contact_source_id" and f.get("value") == "c-northstar" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "trust_payments" and "trust_account_id" in f["field"] for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.trust_accounts" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" for f in findings["ambiguous_mappings"]))
