@@ -527,6 +527,9 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
         fake.collections["trust_accounts"].append({
             "id": "ta-existing", "name": "Synthetic Rehearsal IOLTA", "bank": "Different Bank", "last_four": "9999",
         })
+        fake.collections["trust_accounts"].append({
+            "id": "ta-other", "name": "Other Trust Account", "bank": "Other Bank", "last_four": "1111",
+        })
         fake.collections["invoices"].append({
             "id": "inv-existing", "number": "OTHER-99", "external_ref": "colliding-ext-ref",
         })
@@ -566,6 +569,25 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             "source_id": "inv-1-pay-1", "contact_source_id": "c-avery", "matter_source_id": "m-open-1",
             "amount_cents": 15000, "method": "check", "reference_number": "SYN-CHK-101", "received_on": "2023-03-10",
         }]
+        bad_bundle["setup"]["custom_field_definitions"].append({
+            "source_id": "cf-empty-pick",
+            "record_type": "matter",
+            "key": "empty_pick",
+            "label": "Empty Pick List",
+            "field_type": "pick_list",
+            "create_if_missing": True,
+        })
+        # Conflicting trust_account_name and trust_account_id selectors must be flagged as ambiguous.
+        bad_bundle["trust_payments"][0].pop("trust_account_source_id", None)
+        bad_bundle["trust_payments"][0]["trust_account_name"] = "Synthetic Rehearsal IOLTA"
+        bad_bundle["trust_payments"][0]["trust_account_id"] = "ta-other"
+        # Duplicate billing of the same time entry across invoice lines.
+        bad_bundle["invoices"][1]["lines"].append({
+            "kind": "time",
+            "time_entry_source_id": "te-1",
+            "description": "Duplicate billed time entry",
+            "amount_cents": 10000,
+        })
         bad_bundle["invoices"][1]["status"] = "void"  # missing void_reason
         bad_bundle["invoices"][1]["write_off_cents"] = 500  # missing write_off_reason
         bad_bundle["trust_ledger_entries"][0]["source_id"] = "tp-1"  # collides with trust_payments
@@ -596,16 +618,19 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "quantity" for f in findings["unknown_fields"]))
             self.assertTrue(any(f["field"] == "closed_on" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "contacts" and f["field"] == "custom_fields.required_bar_id" for f in findings["missing_required"]))
+            self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "options" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "description" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoices" and f["field"] == "void_reason" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoices" and f["field"] == "write_off_reason" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "trust_ledger_entries" and f["field"] == "check_number" for f in findings["missing_required"]))
             self.assertTrue(any(f["field"] == "number" and f["value"] == "SYN-2023-001" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "invoices" and f["field"] == "external_ref" for f in findings["duplicates"]))
+            self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "time_entry_source_id" and f["value"] == "te-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "invoice_payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "invoice_payments" and f["field"] == "contact_source_id" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "trust_payments" and "trust_account_id" in f["field"] for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.trust_accounts" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["field"] == "status" and f["value"] == "overdue" for f in findings["invalid_values"]))

@@ -658,15 +658,19 @@ def validate_bundle(
     pa_ids, pa_resolved = _check_setup_lookup(
         "setup.practice_areas", setup.get("practice_areas") or [], target.get("practice_areas") or [], match_field="name", findings=findings
     )
-    act_ids, _ = _check_setup_lookup(
+    act_ids, act_resolved = _check_setup_lookup(
         "setup.activity_types", setup.get("activity_types") or [], target.get("activity_types") or [], match_field="name", findings=findings
     )
-    exp_type_ids, _ = _check_setup_lookup(
+    exp_type_ids, exp_type_resolved = _check_setup_lookup(
         "setup.expense_types", setup.get("expense_types") or [], target.get("expense_types") or [], match_field="name", findings=findings
     )
     ta_ids, ta_resolved = _check_setup_lookup(
         "setup.trust_accounts", setup.get("trust_accounts") or [], target.get("trust_accounts") or [], match_field="name", findings=findings
     )
+    pa_setup_names = {str(r["source_id"]): str(r.get("name", "")).strip().lower() for r in (setup.get("practice_areas") or []) if r.get("source_id")}
+    act_setup_names = {str(r["source_id"]): str(r.get("name", "")).strip().lower() for r in (setup.get("activity_types") or []) if r.get("source_id")}
+    exp_type_setup_names = {str(r["source_id"]): str(r.get("name", "")).strip().lower() for r in (setup.get("expense_types") or []) if r.get("source_id")}
+    ta_setup_names = {str(r["source_id"]): str(r.get("name", "")).strip().lower() for r in (setup.get("trust_accounts") or []) if r.get("source_id")}
     target_ta_by_id = {str(r.get("id", "")): r for r in (target.get("trust_accounts") or [])}
     for idx, row in enumerate(setup.get("trust_accounts") or []):
         sid = row.get("source_id")
@@ -713,6 +717,14 @@ def validate_bundle(
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "source_id", "value": sid})
             cf_setup_ids.add(sid)
         rk = (str(row.get("record_type", "")), str(row.get("key", "")))
+        if row.get("record_type") and row["record_type"] not in ("matter", "contact", "time_entry", "expense"):
+            findings["invalid_values"].append(
+                {"section": sec, "index": idx, "source_id": sid, "field": "record_type", "value": row["record_type"]}
+            )
+        if row.get("field_type") and row["field_type"] not in CUSTOM_FIELD_INLINE_KEYS:
+            findings["invalid_values"].append(
+                {"section": sec, "index": idx, "source_id": sid, "field": "field_type", "value": row["field_type"]}
+            )
         if rk[0] and rk[1]:
             cf_defs_by_key[rk] = str(sid or rk[1])
             if row.get("required") and rk[0] in required_cf_defs:
@@ -727,27 +739,104 @@ def validate_bundle(
                 findings["ambiguous_mappings"].append(
                     {"section": sec, "index": idx, "source_id": sid, "field": "key", "value": rk[1], "reason": "no matching target custom field definition"}
                 )
+            elif len(matches) == 0 and row.get("create_if_missing") and not row.get("target_id") and row.get("field_type") == "pick_list":
+                opts = row.get("options")
+                if not isinstance(opts, list) or len(opts) == 0:
+                    findings["missing_required"].append(
+                        {"section": sec, "index": idx, "source_id": sid, "field": "options"}
+                    )
+                elif any(not isinstance(o, str) or not o.strip() for o in opts):
+                    findings["invalid_values"].append(
+                        {"section": sec, "index": idx, "source_id": sid, "field": "options", "reason": "pick_list options must be non-empty strings"}
+                    )
     for rk, rows in target_cf_by_rk.items():
         if len(rows) == 1 and rk not in cf_defs_by_key:
             cf_defs_by_key[rk] = str(rows[0]["id"])
 
-    def _check_unique_name_lookup(
+    def _validate_ref_selector(
         section: str,
         idx: int,
         sid: Any,
-        field_name: str,
-        name_val: str,
+        row: dict[str, Any],
+        *,
+        source_id_key: str,
+        name_key: str,
+        id_key: str,
+        setup_ids: set[str],
+        setup_resolved: dict[str, str],
+        setup_names: dict[str, str],
         target_rows: list[dict[str, Any]],
-    ) -> None:
-        matches = [r for r in target_rows if str(r.get("name", "")).strip().lower() == name_val.strip().lower()]
-        if len(matches) > 1:
+    ) -> str | None:
+        has_sid = bool(row.get(source_id_key))
+        has_name = bool(row.get(name_key))
+        has_id = bool(row.get(id_key))
+        if not (has_sid or has_name or has_id):
+            findings["missing_required"].append({"section": section, "index": idx, "source_id": sid, "field": source_id_key})
+            return None
+
+        target_by_id = {str(r.get("id", "")): r for r in target_rows}
+        resolved_by_selector: dict[str, str] = {}
+        new_setup_name: str | None = None
+
+        if has_sid:
+            sval = str(row[source_id_key])
+            if sval not in setup_ids:
+                findings["ambiguous_mappings"].append(
+                    {"section": section, "index": idx, "source_id": sid, "field": source_id_key, "value": sval, "reason": f"unknown {source_id_key}"}
+                )
+            elif sval in setup_resolved:
+                resolved_by_selector[source_id_key] = str(setup_resolved[sval])
+            else:
+                new_setup_name = setup_names.get(sval, "")
+
+        if has_name:
+            nval = str(row[name_key]).strip()
+            matches = [r for r in target_rows if str(r.get("name", "")).strip().lower() == nval.lower()]
+            if len(matches) > 1:
+                findings["ambiguous_mappings"].append(
+                    {"section": section, "index": idx, "source_id": sid, "field": name_key, "value": nval, "reason": f"matches {len(matches)} target records"}
+                )
+            elif len(matches) == 0:
+                findings["ambiguous_mappings"].append(
+                    {"section": section, "index": idx, "source_id": sid, "field": name_key, "value": nval, "reason": "no matching target record"}
+                )
+            else:
+                resolved_by_selector[name_key] = str(matches[0]["id"])
+
+        if has_id:
+            ival = str(row[id_key]).strip()
+            if ival not in target_by_id:
+                findings["ambiguous_mappings"].append(
+                    {"section": section, "index": idx, "source_id": sid, "field": id_key, "value": ival, "reason": "no matching target record id"}
+                )
+            else:
+                resolved_by_selector[id_key] = ival
+
+        unique_ids = set(resolved_by_selector.values())
+        if len(unique_ids) > 1:
             findings["ambiguous_mappings"].append(
-                {"section": section, "index": idx, "source_id": sid, "field": field_name, "value": name_val, "reason": f"matches {len(matches)} target records"}
+                {
+                    "section": section,
+                    "index": idx,
+                    "source_id": sid,
+                    "field": ",".join(sorted(resolved_by_selector.keys())),
+                    "reason": f"conflicting selectors resolve to different target records: {resolved_by_selector}",
+                }
             )
-        elif len(matches) == 0:
+        elif new_setup_name is not None and (has_id or has_name):
             findings["ambiguous_mappings"].append(
-                {"section": section, "index": idx, "source_id": sid, "field": field_name, "value": name_val, "reason": "no matching target record"}
+                {
+                    "section": section,
+                    "index": idx,
+                    "source_id": sid,
+                    "field": source_id_key,
+                    "reason": f"conflicting selectors: {source_id_key} creates a new record while explicit target selector was also provided",
+                }
             )
+
+        if len(unique_ids) == 1:
+            return next(iter(unique_ids))
+        return None
 
     # Contacts
     contact_ids: set[str] = set()
@@ -822,22 +911,25 @@ def validate_bundle(
                 findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "closed_on", "value": row["closed_on"]})
             elif row.get("opened_on") and valid_date(row["opened_on"]) and row["closed_on"] < row["opened_on"]:
                 findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "closed_on", "reason": "closed_on before opened_on"})
-        if row.get("practice_area_source_id"):
-            if row["practice_area_source_id"] not in pa_ids:
-                findings["ambiguous_mappings"].append(
-                    {"section": sec, "index": idx, "source_id": sid, "field": "practice_area_source_id", "value": row["practice_area_source_id"], "reason": "unknown practice_area_source_id"}
-                )
-        elif row.get("practice_area_name"):
-            _check_unique_name_lookup(sec, idx, sid, "practice_area_name", row["practice_area_name"], target.get("practice_areas") or [])
-        elif not row.get("practice_area_id"):
-            findings["missing_required"].append({"section": sec, "index": idx, "source_id": sid, "field": "practice_area_source_id"})
+        resolved_pa_id = _validate_ref_selector(
+            sec,
+            idx,
+            sid,
+            row,
+            source_id_key="practice_area_source_id",
+            name_key="practice_area_name",
+            id_key="practice_area_id",
+            setup_ids=pa_ids,
+            setup_resolved=pa_resolved,
+            setup_names=pa_setup_names,
+            target_rows=target.get("practice_areas") or [],
+        )
         cf_map = row.get("custom_fields") or {}
         for cf_key in cf_map.keys():
             if ("matter", cf_key) not in cf_defs_by_key:
                 findings["ambiguous_mappings"].append(
                     {"section": sec, "index": idx, "source_id": sid, "field": f"custom_fields.{cf_key}", "reason": "unmapped custom field key"}
                 )
-        resolved_pa_id = row.get("practice_area_id") or pa_resolved.get(row.get("practice_area_source_id") or "")
         for req_cf in required_cf_defs["matter"]:
             scoped_areas = req_cf["practice_area_ids"]
             if scoped_areas and resolved_pa_id and resolved_pa_id not in scoped_areas:
@@ -895,6 +987,7 @@ def validate_bundle(
 
     # Time entries
     time_ids: set[str] = set()
+    time_entry_matters: dict[str, str] = {}
     for idx, row in enumerate(bundle.get("time_entries") or []):
         sec = "time_entries"
         _check_unknown(sec, row, idx, ALLOWED_FIELDS[sec], findings)
@@ -904,20 +997,29 @@ def validate_bundle(
             if sid in time_ids:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "source_id", "value": sid})
             time_ids.add(sid)
+            if row.get("matter_source_id"):
+                time_entry_matters[sid] = str(row["matter_source_id"])
         if row.get("matter_source_id") and row["matter_source_id"] not in matter_ids:
             findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "matter_source_id", "value": row["matter_source_id"], "reason": "unknown matter_source_id"})
         if row.get("worked_on") and not valid_date(row["worked_on"]):
             findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "worked_on", "value": row["worked_on"]})
-        if row.get("activity_type_source_id"):
-            if row["activity_type_source_id"] not in act_ids:
-                findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "activity_type_source_id", "value": row["activity_type_source_id"], "reason": "unknown activity_type_source_id"})
-        elif row.get("activity_type_name"):
-            _check_unique_name_lookup(sec, idx, sid, "activity_type_name", row["activity_type_name"], target.get("activity_types") or [])
-        elif not row.get("activity_type_id"):
-            findings["missing_required"].append({"section": sec, "index": idx, "source_id": sid, "field": "activity_type_source_id"})
+        _validate_ref_selector(
+            sec,
+            idx,
+            sid,
+            row,
+            source_id_key="activity_type_source_id",
+            name_key="activity_type_name",
+            id_key="activity_type_id",
+            setup_ids=act_ids,
+            setup_resolved=act_resolved,
+            setup_names=act_setup_names,
+            target_rows=target.get("activity_types") or [],
+        )
 
     # Expenses
     expense_ids: set[str] = set()
+    expense_matters: dict[str, str] = {}
     for idx, row in enumerate(bundle.get("expenses") or []):
         sec = "expenses"
         _check_unknown(sec, row, idx, ALLOWED_FIELDS[sec], findings)
@@ -927,22 +1029,32 @@ def validate_bundle(
             if sid in expense_ids:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "source_id", "value": sid})
             expense_ids.add(sid)
+            if row.get("matter_source_id"):
+                expense_matters[sid] = str(row["matter_source_id"])
         if row.get("matter_source_id") and row["matter_source_id"] not in matter_ids:
             findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "matter_source_id", "value": row["matter_source_id"], "reason": "unknown matter_source_id"})
         if row.get("incurred_on") and not valid_date(row["incurred_on"]):
             findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "incurred_on", "value": row["incurred_on"]})
-        if row.get("expense_type_source_id"):
-            if row["expense_type_source_id"] not in exp_type_ids:
-                findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "expense_type_source_id", "value": row["expense_type_source_id"], "reason": "unknown expense_type_source_id"})
-        elif row.get("expense_type_name"):
-            _check_unique_name_lookup(sec, idx, sid, "expense_type_name", row["expense_type_name"], target.get("expense_types") or [])
-        elif not row.get("expense_type_id"):
-            findings["missing_required"].append({"section": sec, "index": idx, "source_id": sid, "field": "expense_type_source_id"})
+        _validate_ref_selector(
+            sec,
+            idx,
+            sid,
+            row,
+            source_id_key="expense_type_source_id",
+            name_key="expense_type_name",
+            id_key="expense_type_id",
+            setup_ids=exp_type_ids,
+            setup_resolved=exp_type_resolved,
+            setup_names=exp_type_setup_names,
+            target_rows=target.get("expense_types") or [],
+        )
 
     # Invoices
     invoice_ids: set[str] = set()
     invoice_numbers: set[str] = set()
     invoice_ext_refs: set[str] = set()
+    billed_time_sources: set[str] = set()
+    billed_expense_sources: set[str] = set()
     linked_pay_ids: set[str] = set()
     linked_pay_sigs: set[tuple[Any, ...]] = set()
     target_inv_nums = {str(i.get("number", "")).strip(): str(i.get("id", "")) for i in (target.get("invoices") or []) if i.get("number")}
@@ -1016,10 +1128,46 @@ def validate_bundle(
                 findings["invalid_values"].append(
                     {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "amount_cents", "value": line["amount_cents"]}
                 )
-            if line.get("time_entry_source_id") and line["time_entry_source_id"] not in time_ids:
-                findings["ambiguous_mappings"].append({"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "time_entry_source_id", "value": line["time_entry_source_id"], "reason": "unknown time_entry_source_id"})
-            if line.get("expense_source_id") and line["expense_source_id"] not in expense_ids:
-                findings["ambiguous_mappings"].append({"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "expense_source_id", "value": line["expense_source_id"], "reason": "unknown expense_source_id"})
+            if line.get("time_entry_source_id") and line.get("expense_source_id"):
+                findings["ambiguous_mappings"].append(
+                    {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "time_entry_source_id,expense_source_id", "reason": "line cannot reference both a time entry and an expense"}
+                )
+            if line.get("time_entry_source_id"):
+                te_sid = str(line["time_entry_source_id"])
+                if line.get("kind") and line["kind"] != "time":
+                    findings["invalid_values"].append(
+                        {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "time_entry_source_id", "value": te_sid, "reason": "only kind='time' lines may reference a time entry"}
+                    )
+                if te_sid not in time_ids:
+                    findings["ambiguous_mappings"].append({"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "time_entry_source_id", "value": te_sid, "reason": "unknown time_entry_source_id"})
+                else:
+                    if row.get("matter_source_id") and time_entry_matters.get(te_sid) and time_entry_matters[te_sid] != row["matter_source_id"]:
+                        findings["invalid_values"].append(
+                            {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "time_entry_source_id", "value": te_sid, "reason": "time entry belongs to a different matter"}
+                        )
+                    if te_sid in billed_time_sources:
+                        findings["duplicates"].append(
+                            {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "time_entry_source_id", "value": te_sid, "reason": "time entry is billed on multiple invoice lines"}
+                        )
+                    billed_time_sources.add(te_sid)
+            if line.get("expense_source_id"):
+                ex_sid = str(line["expense_source_id"])
+                if line.get("kind") and line["kind"] != "expense":
+                    findings["invalid_values"].append(
+                        {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "expense_source_id", "value": ex_sid, "reason": "only kind='expense' lines may reference an expense"}
+                    )
+                if ex_sid not in expense_ids:
+                    findings["ambiguous_mappings"].append({"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "expense_source_id", "value": ex_sid, "reason": "unknown expense_source_id"})
+                else:
+                    if row.get("matter_source_id") and expense_matters.get(ex_sid) and expense_matters[ex_sid] != row["matter_source_id"]:
+                        findings["invalid_values"].append(
+                            {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "expense_source_id", "value": ex_sid, "reason": "expense belongs to a different matter"}
+                        )
+                    if ex_sid in billed_expense_sources:
+                        findings["duplicates"].append(
+                            {"section": "invoice_lines", "index": lidx, "source_id": sid, "field": "expense_source_id", "value": ex_sid, "reason": "expense is billed on multiple invoice lines"}
+                        )
+                    billed_expense_sources.add(ex_sid)
         linked_pays = row.get("payments") or []
         pay_sum = 0
         for pidx, pay in enumerate(linked_pays):
@@ -1121,13 +1269,19 @@ def validate_bundle(
                 findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "matter_source_id", "value": row["matter_source_id"], "reason": "unknown matter_source_id"})
             if row.get("invoice_source_id") and row["invoice_source_id"] not in invoice_ids:
                 findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "invoice_source_id", "value": row["invoice_source_id"], "reason": "unknown invoice_source_id"})
-            if row.get("trust_account_source_id"):
-                if row["trust_account_source_id"] not in ta_ids:
-                    findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "trust_account_source_id", "value": row["trust_account_source_id"], "reason": "unknown trust_account_source_id"})
-            elif row.get("trust_account_name"):
-                _check_unique_name_lookup(sec, idx, sid, "trust_account_name", row["trust_account_name"], target.get("trust_accounts") or [])
-            elif not row.get("trust_account_id"):
-                findings["missing_required"].append({"section": sec, "index": idx, "source_id": sid, "field": "trust_account_source_id"})
+            _validate_ref_selector(
+                sec,
+                idx,
+                sid,
+                row,
+                source_id_key="trust_account_source_id",
+                name_key="trust_account_name",
+                id_key="trust_account_id",
+                setup_ids=ta_ids,
+                setup_resolved=ta_resolved,
+                setup_names=ta_setup_names,
+                target_rows=target.get("trust_accounts") or [],
+            )
             if sec == "trust_ledger_entries" and row.get("entry_type") and row["entry_type"] not in SUPPORTED_TRUST_ENTRY_TYPES:
                 findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "entry_type", "value": row["entry_type"]})
             if sec == "trust_ledger_entries" and row.get("entry_type") == "withdrawal" and row.get("method") == "check":
