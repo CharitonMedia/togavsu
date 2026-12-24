@@ -491,6 +491,25 @@ type Summary struct {
 	UnpaidCents   domain.Cents
 }
 
+// MatterTime is the matter's logged minutes and entry count. Each entry counts at the
+// increment length saved on it, so a later change to the firm's increment leaves it alone.
+func (s *Service) MatterTime(ctx context.Context, p domain.Principal, matter domain.ID) (minutes int64, entries int, err error) {
+	if err := s.readBilling(ctx, p, matter); err != nil {
+		return minutes, entries, err
+	}
+	rows, _, err := findOf[TimeEntry](ctx, s.d.Store, kindTime, Where{MatterID: matter})
+	if err != nil {
+		return minutes, entries, err
+	}
+	for _, e := range rows {
+		if e.MatterID == matter {
+			entries++
+			minutes += e.Minutes()
+		}
+	}
+	return minutes, entries, nil
+}
+
 // MatterSummary returns the matter's billing summary.
 func (s *Service) MatterSummary(ctx context.Context, p domain.Principal, matter domain.ID) (Summary, error) {
 	if err := s.readBilling(ctx, p, matter); err != nil {
@@ -501,15 +520,8 @@ func (s *Service) MatterSummary(ctx context.Context, p domain.Principal, matter 
 		return Summary{}, err
 	}
 	var out Summary
-	times, _, err := findOf[TimeEntry](ctx, s.d.Store, kindTime, Where{MatterID: matter})
-	if err != nil {
+	if out.TimeMinutes, out.TimeEntries, err = s.MatterTime(ctx, p, matter); err != nil {
 		return Summary{}, err
-	}
-	for _, e := range times {
-		if e.MatterID == matter {
-			out.TimeEntries++
-			out.TimeMinutes += e.Minutes()
-		}
 	}
 	lines, _, _, err := s.pending(ctx, m, "", "")
 	if err != nil {

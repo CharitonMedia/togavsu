@@ -68,8 +68,6 @@ type Store interface {
 	Invoices() []domain.Invoice
 	PutTrust(ctx context.Context, row domain.TrustBalance) error
 	TrustBalances() []domain.TrustBalance
-	PutTime(ctx context.Context, row domain.TimeEntry) error
-	TimeEntries() []domain.TimeEntry
 	AppendAudit(ctx context.Context, rows []storedAudit, events []domain.Event) error
 	Audit(_ context.Context, id domain.ID) (storedAudit, error)
 	Audits() []storedAudit

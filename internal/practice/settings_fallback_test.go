@@ -16,7 +16,6 @@ import (
 func TestPracticeLimitsMatchTheRegistry(t *testing.T) {
 	want := map[string]int{
 		"practice.conflict_score_minimum": domain.ConflictScoreMinimum,
-		"billing.time_increment_minutes":  domain.BillingTimeIncrementMinutes,
 		"search.min_chars":                domain.SearchMinChars,
 		"search.hits_all":                 domain.SearchHitsAll,
 		"search.hits_scope":               domain.SearchHitsScope,
@@ -91,17 +90,6 @@ func TestNilRegistryUsesCatalogLimits(t *testing.T) {
 		if len(notes) != domain.NotesPageSize || cursor == "" {
 			t.Fatalf("notes page %d cursor %q", len(notes), cursor)
 		}
-		if err := pair.db.PutTime(ctx, domain.TimeEntry{Meta: domain.Meta{ID: tid(uint64(40 + len(pair.db.times)))}, MatterID: matter.ID, Increments: 10}); err != nil {
-			t.Fatal(err)
-		}
-		view, err := pair.svc.GetMatter(ctx, staff, matter.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if view.Glance.TimeHours != "1.0" {
-			t.Fatalf("time hours %q", view.Glance.TimeHours)
-		}
-
 		if _, err := pair.svc.CreateNote(ctx, staff, NoteInput{MatterID: matter.ID, Title: "old-window"}); err != nil {
 			t.Fatal(err)
 		}

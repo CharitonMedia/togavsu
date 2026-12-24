@@ -44,7 +44,6 @@ type Memory struct {
 	reviews   map[domain.ID]domain.ConflictReview
 	invoices  map[domain.ID]domain.Invoice
 	trust     map[domain.ID]domain.TrustBalance
-	times     map[domain.ID]domain.TimeEntry
 	users     map[domain.ID]domain.User
 
 	audits []storedAudit
@@ -95,7 +94,6 @@ func NewMemory() *Memory {
 		reviews:   map[domain.ID]domain.ConflictReview{},
 		invoices:  map[domain.ID]domain.Invoice{},
 		trust:     map[domain.ID]domain.TrustBalance{},
-		times:     map[domain.ID]domain.TimeEntry{},
 		users:     map[domain.ID]domain.User{},
 		fields:    map[domain.ID]FieldDef{},
 		values:    map[string]FieldValue{},
@@ -866,23 +864,6 @@ func (m *Memory) TrustBalances() []domain.TrustBalance {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return allValues(m.trust)
-}
-
-func (m *Memory) PutTime(ctx context.Context, row domain.TimeEntry) error {
-	if err := ready(ctx); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.times[row.ID] = row
-	m.gidx = nil
-	return nil
-}
-
-func (m *Memory) TimeEntries() []domain.TimeEntry {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return allValues(m.times)
 }
 
 func (m *Memory) AppendAudit(ctx context.Context, rows []storedAudit, events []domain.Event) error {

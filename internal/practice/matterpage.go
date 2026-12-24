@@ -329,6 +329,10 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	if err := h.Svc.fillTime(ctx, p, &view); err != nil {
+		writeErr(w, err)
+		return
+	}
 	history, err := h.Svc.History(ctx, p, "matter", id)
 	if err != nil {
 		writeErr(w, err)

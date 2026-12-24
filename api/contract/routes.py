@@ -2019,6 +2019,10 @@ def _billing(api: Contract) -> None:
         replaceable="time",
         extra_access=MATTER,
     )
+    api.spec["paths"]["/api/v1/time-entries/{time_entry_id}"]["delete"]["description"] += (
+        " An entry on an invoice, or one that a module's records are linked to, returns 409 conflict. "
+        "The message names the modules."
+    )
     api.resource(
         collection="/api/v1/timers",
         schema="Timer",

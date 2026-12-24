@@ -9,6 +9,7 @@ billing_aging
 billing_core_rows_backfill
 billing_projection_versions
 billing_records
+billing_time_rows_backfill
 billing_unbilled
 calendar_accounts
 calendar_event_attendees

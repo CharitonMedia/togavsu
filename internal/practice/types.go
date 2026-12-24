@@ -419,14 +419,15 @@ type PartyLine struct {
 
 // Glance is the matter At a Glance card.
 type Glance struct {
-	Stage          string
-	TrustCents     domain.Cents
-	TimeHours      string
-	TimeEntries    int
-	DaysOpen       int
-	Invoices       int
-	Files          int
-	OpenExceptions int
+	Stage      string
+	TrustCents domain.Cents
+	// HasTime is set on the matter page when the viewer may read billing; TimeHours and
+	// TimeEntries hold the matter's logged time then.
+	HasTime     bool
+	TimeHours   string
+	TimeEntries int
+	DaysOpen    int
+	Invoices    int
 }
 
 // MatterView is a matter plus the practice cards.

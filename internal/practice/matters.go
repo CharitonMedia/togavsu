@@ -906,15 +906,40 @@ func (s *Service) matterView(ctx context.Context, p domain.Principal, row domain
 	return view, nil
 }
 
+// MatterTimeReader reads a matter's logged hours, as billing shows them, and its entry count
+// for p. Billing is the one owner of time entries.
+type MatterTimeReader func(ctx context.Context, p domain.Principal, matter domain.ID) (hours string, entries int, err error)
+
+// SetMatterTime connects billing's time entries. Until it is set the matter page shows no
+// Time logged figure.
+func (s *Service) SetMatterTime(read MatterTimeReader) { s.matterTime = read }
+
+// fillTime puts the matter's logged time on its At a Glance card. A viewer who may not read
+// billing gets no figure rather than a zero. Only the matter page asks, so a matter list
+// doesn't read billing once per row.
+func (s *Service) fillTime(ctx context.Context, p domain.Principal, view *MatterView) error {
+	if s.matterTime == nil {
+		return nil
+	}
+	hours, entries, err := s.matterTime(ctx, p, view.Matter.ID)
+	var api *domain.APIError
+	if errors.As(err, &api) && (api.Code == domain.CodeForbidden || api.Code == domain.CodeNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	view.Glance.HasTime, view.Glance.TimeHours, view.Glance.TimeEntries = true, hours, entries
+	return nil
+}
+
 func (s *Service) glance(ctx context.Context, row domain.Matter) Glance {
-	g := Glance{Stage: row.Stage, Files: 0, OpenExceptions: 0}
-	minutes := s.intSetting(ctx, "billing.time_increment_minutes", domain.BillingTimeIncrementMinutes)
-	increments := 0
+	g := Glance{Stage: row.Stage}
 	if gl, ok := s.db.(interface {
-		MatterGlance(domain.ID) (int, []domain.Cents, int, int)
+		MatterGlance(domain.ID) (int, []domain.Cents)
 	}); ok {
 		var balances []domain.Cents
-		g.Invoices, balances, g.TimeEntries, increments = gl.MatterGlance(row.ID)
+		g.Invoices, balances = gl.MatterGlance(row.ID)
 		for _, b := range balances {
 			if sum, err := g.TrustCents.Add(b); err == nil {
 				g.TrustCents = sum
@@ -935,16 +960,7 @@ func (s *Service) glance(ctx context.Context, row domain.Matter) Glance {
 				g.TrustCents = sum
 			}
 		}
-		for _, entry := range s.db.TimeEntries() {
-			if entry.MatterID != row.ID {
-				continue
-			}
-			g.TimeEntries++
-			increments += entry.Increments
-		}
 	}
-	hours := float64(increments*minutes) / 60
-	g.TimeHours = strconv.FormatFloat(hours, 'f', 1, 64)
 	if row.OpenedOn != "" {
 		opened, err := time.Parse("2006-01-02", row.OpenedOn)
 		if err == nil {
