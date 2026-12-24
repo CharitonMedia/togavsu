@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/ed25519"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +17,7 @@ import (
 func TestDeadlineDeletePG(t *testing.T) {
 	x := newExt(t)
 	ctx := context.Background()
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
 	pkg := x.build(func(files map[string][]byte) {
 		for k, v := range files {
 			if strings.HasPrefix(k, "migrations/") {

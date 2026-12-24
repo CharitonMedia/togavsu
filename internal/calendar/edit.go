@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -25,7 +26,7 @@ func seenCheck(seen *int64, updated time.Time) error {
 }
 
 func seenText(updated time.Time) string {
-	return strconv.FormatInt(domain.UnixMicroUTC(updated), 10)
+	return fmt.Sprint(domain.UnixMicroUTC(updated))
 }
 
 // postedSeen reads the form's updated_at. A missing or bad one matches no record, so the
