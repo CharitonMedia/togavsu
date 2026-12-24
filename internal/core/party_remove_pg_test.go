@@ -184,3 +184,26 @@ func TestRemovePartyProtectsMoney(t *testing.T) {
 	matterParty(t, f, billed, "Cocounsel", "client", nil)
 	f.staff.must(http.StatusNoContent, "DELETE", "/api/v1/matter-parties/"+only, nil)
 }
+
+// TestPartyHeldByScheduledAutopay: an invoice charge scheduled on the client's autopay
+// keeps them on the matter and in the client role, and the refusal says to stop the
+// autopay. Once it is stopped, the charge no longer holds them.
+func TestPartyHeldByScheduledAutopay(t *testing.T) {
+	r := newAutopayRig(t)
+	f := r.f
+	party := partyIDs(t, f, r.matter)
+	_, due := r.invoice(t, r.matter, 25, 300_00) // 2.5 hours at $300 is $750
+	hold := "an autopay charge of $750.00 scheduled for " + due + " (stop the autopay first)"
+	refusedParty(t, f, r.matter, party, hold)
+	if res := f.staff.do("PATCH", "/api/v1/matter-parties/"+party, map[string]any{"role": "witness"}); res.code != http.StatusConflict || !strings.Contains(res.body, hold) {
+		t.Fatalf("client to witness with a scheduled charge: %d %s", res.code, res.body)
+	}
+	f.atty.must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+r.autopayID+"/stop", nil)
+	// The rig's trust deposit and the unpaid invoice still hold the client; the autopay doesn't.
+	for _, res := range []resp{f.staff.do("DELETE", "/api/v1/matter-parties/"+party, nil),
+		f.staff.do("PATCH", "/api/v1/matter-parties/"+party, map[string]any{"role": "witness"})} {
+		if res.code != http.StatusConflict || strings.Contains(res.body, "autopay") || !strings.Contains(res.body, "a trust balance of $100.00") {
+			t.Fatalf("after the autopay is stopped: %d %s", res.code, res.body)
+		}
+	}
+}
