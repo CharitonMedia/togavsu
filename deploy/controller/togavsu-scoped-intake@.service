@@ -1,8 +1,0 @@
-[Unit]
-Description=Togavsu isolated existing-PR intake (%i)
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/python3 %h/togavsu-control/scripts/scoped_pr_intake.py %i tick
-WorkingDirectory=%h/togavsu-control
-UMask=0077
-NoNewPrivileges=yes

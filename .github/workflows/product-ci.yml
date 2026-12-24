@@ -55,9 +55,7 @@ jobs:
         run: |
           if git fetch --no-tags --filter=blob:none origin "refs/pull/$PR_NUMBER/head" &&
              [ "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA" ]; then
-            if [ "$MAIN_BASE" = true ] && [ "$(python3 scripts/ci/review-pr-scope.py "$BASE_SHA" "$HEAD_SHA")" = review-only ]; then
-              echo "review_only=true" >> "$GITHUB_OUTPUT"
-            elif [ -f scripts/ci/product-test-plan.py ]; then
+            if [ -f scripts/ci/product-test-plan.py ]; then
               read -r mode api backup <<< "$(python3 scripts/ci/product-test-plan.py "$BASE_SHA" "$HEAD_SHA" || echo full)"
               if [ "$mode" = focused ] && [[ "$api" =~ ^(true|false)$ && "$backup" =~ ^(true|false)$ ]]; then
                 {
