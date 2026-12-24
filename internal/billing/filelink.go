@@ -297,3 +297,22 @@ func (l *FileLink) Logo(ctx context.Context, fileID domain.ID) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// SentDocument reports whether an invoice on matter that the client got names this exact
+// file version as its document of record, so they can still open it after a newer version
+// (files.SetSentToClient).
+func (s *Service) SentDocument(ctx context.Context, matter, fileID, versionID domain.ID) (bool, error) {
+	if matter.IsZero() {
+		return false, nil
+	}
+	rows, _, err := findOf[Invoice](ctx, s.d.Store, kindInvoice, Where{MatterID: matter})
+	if err != nil {
+		return false, err
+	}
+	for _, inv := range rows {
+		if inv.MatterID == matter && inv.DocumentOfRecordFileID == fileID && inv.DocumentOfRecordVersionID == versionID && sharedWithClient(inv) {
+			return true, nil
+		}
+	}
+	return false, nil
+}

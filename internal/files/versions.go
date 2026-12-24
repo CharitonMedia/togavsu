@@ -93,7 +93,7 @@ func (s *Service) Versions(ctx context.Context, p domain.Principal, fileID domai
 }
 
 // fileVersion loads a version that belongs to a file the caller may read. An older
-// version is not found for a client.
+// version is not found for a client, unless the firm sent them that one (SetSentToClient).
 func (s *Service) fileVersion(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) (fileRow, domain.FileVersion, error) {
 	f, err := s.loadFile(ctx, fileID)
 	if err != nil {
@@ -106,10 +106,24 @@ func (s *Service) fileVersion(ctx context.Context, p domain.Principal, fileID, v
 		return fileRow{}, domain.FileVersion{}, domain.NotFound("version")
 	}
 	v, err := s.st.getVersion(ctx, versionID)
-	if errors.Is(err, repository.ErrNotFound) || (err == nil && (v.FileID != f.ID || olderHidden(p, f, v.ID))) {
+	if errors.Is(err, repository.ErrNotFound) || (err == nil && v.FileID != f.ID) {
 		return fileRow{}, domain.FileVersion{}, domain.NotFound("version")
 	}
-	return f, v, err
+	if err != nil {
+		return fileRow{}, domain.FileVersion{}, err
+	}
+	if olderHidden(p, f, v.ID) {
+		sent := false
+		if s.sentToClient != nil {
+			if sent, err = s.sentToClient(ctx, f.MatterID, f.ID, v.ID); err != nil {
+				return fileRow{}, domain.FileVersion{}, err
+			}
+		}
+		if !sent {
+			return fileRow{}, domain.FileVersion{}, domain.NotFound("version")
+		}
+	}
+	return f, v, nil
 }
 
 // Version reads one version.

@@ -226,6 +226,10 @@ func TestCORE37OpeningInvoiceImport(t *testing.T) {
 		t.Fatalf("IMP-06 client projection: %s", cliInv.body)
 	}
 	assertOriginal(cli)
+	// Only the version the invoice was sent with: another older one stays the firm's.
+	if r := cli.do("GET", "/api/v1/files/"+fileID+"/versions/"+string(replacementVersion.ID)+"/download", nil); r.code != http.StatusNotFound {
+		t.Fatalf("the client opened an older version no invoice names: %d %s", r.code, r.body)
+	}
 
 	// MCP getInvoicePdf must return the document bytes, not a redirect stub.
 	mcp := mcpCall(f.atty, toolName(t, "GET", "/api/v1/invoices/{invoice_id}/pdf"), map[string]any{

@@ -129,6 +129,10 @@ type Service struct {
 	// Pasu office-library transcripts (P06-02). Nil fails closed for non-system callers.
 	pasuFileAccess func(ctx context.Context, p domain.Principal, fileID domain.ID, action domain.Action) (bool, error)
 
+	// sentToClient reports whether the firm sent the client this exact version, as an
+	// invoice's document of record. Nil means none was (SetSentToClient).
+	sentToClient func(ctx context.Context, matter, fileID, versionID domain.ID) (bool, error)
+
 	mu       sync.Mutex
 	adapters map[domain.ID]cached
 	running  map[domain.ID]bool
@@ -302,6 +306,12 @@ func (s *Service) SetFeeSignatureFile(fn func(ctx context.Context, module string
 // on library transcripts created by Pasu chat (P06-02).
 func (s *Service) SetPasuFileAccess(fn func(ctx context.Context, p domain.Principal, fileID domain.ID, action domain.Action) (bool, error)) {
 	s.pasuFileAccess = fn
+}
+
+// SetSentToClient gives the service billing's check for a version an invoice the client
+// got names as its document of record. The client keeps that version after a newer one.
+func (s *Service) SetSentToClient(fn func(ctx context.Context, matter, fileID, versionID domain.ID) (bool, error)) {
+	s.sentToClient = fn
 }
 
 // moduleOnly is a module's own token with no viewer (PRD 9.3): no user and no roles, only

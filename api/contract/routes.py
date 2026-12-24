@@ -3808,7 +3808,7 @@ def _files(api: Contract) -> None:
             "Checks the SHA-256 before the bytes leave the core; a mismatch fails the read and emails the admins. "
             "A quarantined version needs confirm=true. The download is written to the audit log and the case "
             "timeline, and a client download is highlighted. For a client, any version but the current one is "
-            "not_found."
+            "not_found, except the one an invoice sent to them names as its document of record."
         ),
         tag="Files",
         features=["file-versions", "quarantine"],
