@@ -25,7 +25,7 @@ func linkModule(t *testing.T, x *ext, id, name string, provides, many bool) {
 	})
 	perms, tail := "  - scope: contracts:call\n    reason: Call.\n", "consumes:\n  - contract: "+phoneContract+"\n"
 	if provides {
-		perms, tail = "  - scope: contracts:provide\n    reason: Provide.\n", "provides:\n  - contract: "+phoneContract+"\n"
+		perms, tail = "  - scope: contracts:provide\n    reason: Provide.\n    required: false\n", "provides:\n  - contract: "+phoneContract+"\n"
 		if many {
 			tail += "    many: true\n"
 		}
