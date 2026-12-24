@@ -329,7 +329,13 @@ func (h *Handler) createMatterJSON(w http.ResponseWriter, r *http.Request, p dom
 	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
+	custom, err := customInputsFrom(body.CustomFields)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	in := body.input()
+	in.Custom = custom
 	in.IdempotencyKey = r.Header.Get("Idempotency-Key")
 	row, err := h.Svc.CreateMatter(r.Context(), p, in)
 	if err != nil {
@@ -345,13 +351,21 @@ func (h *Handler) updateMatterJSON(w http.ResponseWriter, r *http.Request, p dom
 	if !decodeStrictJSON(w, r.Body, &body) {
 		return
 	}
+	custom, err := customInputsFrom(body.CustomFields)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	id := domain.ID(r.PathValue("matter_id"))
 	var row domain.Matter
-	var err error
 	if r.Method == http.MethodPatch {
-		row, err = h.Svc.PatchMatter(r.Context(), p, id, body.patch())
+		patch := body.patch()
+		patch.Custom = custom
+		row, err = h.Svc.PatchMatter(r.Context(), p, id, patch)
 	} else {
-		row, err = h.Svc.UpdateMatter(r.Context(), p, id, body.input())
+		in := body.input()
+		in.Custom = custom
+		row, err = h.Svc.UpdateMatter(r.Context(), p, id, in)
 	}
 	if err != nil {
 		writeErr(w, err)

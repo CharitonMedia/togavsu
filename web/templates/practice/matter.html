@@ -8,6 +8,7 @@
         {{if $s.AreaName}}<span class="sep" aria-hidden="true">·</span> <b>{{$s.AreaName}}</b>{{end}}
         {{if $m.BillingType}}<span class="sep" aria-hidden="true">·</span> {{billing $m.BillingType}}{{if $m.FlatFeeCents}} {{money $m.FlatFeeCents}}{{end}}{{end}}
         {{if $m.OpenedOn}}<span class="sep" aria-hidden="true">·</span> Opened <b>{{day $m.OpenedOn}}</b>{{end}}
+        {{if $m.ClosedOn}}<span class="sep" aria-hidden="true">·</span> {{if eq $m.Status "closed"}}Closed{{else}}Last closed{{end}} <b>{{day $m.ClosedOn}}</b>{{end}}
         {{if .AttorneyName}}<span class="sep" aria-hidden="true">·</span> Lead attorney <b>{{.AttorneyName}}</b>{{end}}
         {{if $s.Paralegal}}<span class="sep" aria-hidden="true">·</span> Paralegal <b>{{$s.Paralegal}}</b>{{end}}
         {{if .Matter.ClientName}}<span class="sep" aria-hidden="true">·</span> Client <b>{{.Matter.ClientName}}</b>{{end}}
@@ -193,7 +194,7 @@
 
   {{else if eq $id "notes"}}
   <ul class="rows">
-  {{range .Pg.MatterNotes}}<li><strong>{{.Title}}</strong> {{.Body}}</li>{{else}}<li class="muted">No notes yet.</li>{{end}}
+  {{range .Pg.MatterNotes}}<li><strong>{{.Title}}</strong> {{.Body}}{{template "note-source" .}}</li>{{else}}<li class="muted">No notes yet.</li>{{end}}
   </ul>
   <form method="post" action="/practice/matters/{{$m.ID}}/notes" id="note-form">
     <input type="hidden" name="csrf" value="{{.Pg.CSRF}}">

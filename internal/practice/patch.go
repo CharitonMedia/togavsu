@@ -29,6 +29,11 @@ type MatterPatch struct {
 	ResponsibleAttorneyID *domain.ID
 	AssignedStaffID       *domain.ID
 	ReferralSourceID      *domain.ID
+	StateCaseNumber       *string
+	ProBono               *bool
+	ZeroFee               *bool
+	AlsoAskedAboutAreaID  **domain.ID
+	EvergreenMinimumCents **domain.Cents
 	Custom                []CustomInput
 }
 
@@ -97,6 +102,8 @@ func (s *Service) PatchMatter(ctx context.Context, p domain.Principal, id domain
 		in.ReferralSourceID = *patch.ReferralSourceID
 	}
 	in.IntakeDOB, in.OpposingParty, in.SituationBrief, in.IntakeFlags = patch.IntakeDOB, patch.OpposingParty, patch.SituationBrief, patch.IntakeFlags
+	in.StateCaseNumber, in.ProBono, in.ZeroFee = patch.StateCaseNumber, patch.ProBono, patch.ZeroFee
+	in.AlsoAskedAboutAreaID, in.EvergreenMinimumCents = patch.AlsoAskedAboutAreaID, patch.EvergreenMinimumCents
 	in.Custom = patch.Custom
 	return s.UpdateMatter(ctx, p, id, in)
 }

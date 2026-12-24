@@ -411,6 +411,7 @@ func TestConflictRelatedPartyAndUnknownFieldsRefused(t *testing.T) {
 	}
 	// Documented OpenAPI fields (including custom_fields, state_case_number, evergreen_minimum_cents, pro_bono, zero_fee, also_asked_about_practice_area_id) remain accepted,
 	// while unknown properties inside custom_fields entries are rejected.
+	svc.SetEvergreenStore(fakeEvergreen{})
 	code, body = postJSON(t, svc, staff, "/api/v1/matters", map[string]any{
 		"name": "Documented Fields Estate", "practice_area_id": area, "billing_type": BillingHourly,
 		"opened_on": "2024-01-10", "state_case_number": "24-SC-001", "evergreen_minimum_cents": 50000,

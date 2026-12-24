@@ -231,6 +231,9 @@ type unit struct {
 	audits []domain.AuditEntry
 	// pre runs inside the unit's commit transaction before its rows are written (InTx).
 	pre []func(context.Context) error
+	// evergreen holds the evergreen minimums this unit's commit will write, so a read
+	// inside the unit already shows them.
+	evergreen map[domain.ID]*domain.Cents
 }
 
 type unitKey struct{}

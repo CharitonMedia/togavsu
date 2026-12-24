@@ -116,6 +116,7 @@ type Matter struct {
 	IntakeFlags           []string `db:"intake_flags"`
 	IntakeConflictsResult string   `db:"intake_conflicts_result"`
 	CaseNumber            string   `db:"case_number"`
+	StateCaseNumber       string   `db:"state_case_number"`
 	Court                 string   `db:"court"`
 	CountyID              ID       `db:"county_id"`
 	ClientPosition        string   `db:"client_position"`

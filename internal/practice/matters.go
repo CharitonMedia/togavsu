@@ -62,6 +62,9 @@ func (s *Service) CreateMatter(ctx context.Context, p domain.Principal, in Matte
 	if err := s.record(ctx, p, matterChanges(domain.Matter{}, stored, "", "matter.created", "Opened matter "+stored.Number)); err != nil {
 		return domain.Matter{}, err
 	}
+	if err := s.saveLinkedFields(ctx, p, stored.ID, in); err != nil {
+		return domain.Matter{}, err
+	}
 	if err := hold.finish(ctx, stored); err != nil {
 		return domain.Matter{}, err
 	}
@@ -92,6 +95,9 @@ func (s *Service) UpdateMatter(ctx context.Context, p domain.Principal, id domai
 	if err := s.record(ctx, p, matterChanges(prev, row, "", "matter.updated", "Updated matter "+row.Number)); err != nil {
 		return domain.Matter{}, err
 	}
+	if err := s.saveLinkedFields(ctx, p, row.ID, in); err != nil {
+		return domain.Matter{}, err
+	}
 	return row, nil
 }
 
@@ -104,7 +110,15 @@ func (s *Service) GetMatter(ctx context.Context, p domain.Principal, id domain.I
 	if err != nil {
 		return MatterView{}, missing(err, "matter")
 	}
-	return s.matterView(ctx, p, row)
+	view, err := s.matterView(ctx, p, row)
+	if err != nil {
+		return MatterView{}, err
+	}
+	views := []MatterView{view}
+	if err := s.fillEvergreen(ctx, views); err != nil {
+		return MatterView{}, err
+	}
+	return views[0], nil
 }
 
 // ListMatters returns matters the caller can see.
@@ -159,7 +173,8 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 			continue
 		}
 		if q.Max > 0 && len(out) == q.Max {
-			return out, true, nil
+			more = true
+			break
 		}
 		view := MatterView{Matter: row}
 		if !q.Bare {
@@ -169,7 +184,12 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 		}
 		out = append(out, view)
 	}
-	return out, false, nil
+	if !q.Bare {
+		if err := s.fillEvergreen(ctx, out); err != nil {
+			return nil, false, err
+		}
+	}
+	return out, more, nil
 }
 
 // CountMatters counts the matters ListMatters would return, without building their views.
@@ -514,14 +534,7 @@ func (s *Service) RemoveMarkerID(ctx context.Context, p domain.Principal, id dom
 	if err := s.gateMatter(ctx, p, row.MatterID, domain.ActionWrite); err != nil {
 		return err
 	}
-	removed, err := s.db.TakeMatterMarker(ctx, id)
-	if err != nil {
-		return missing(err, "marker")
-	}
-	return s.record(ctx, p, []change{{
-		MatterID: removed.MatterID, Entity: "matter", EntityID: removed.MatterID, Field: "marker",
-		Old: removed.Label, Kind: "delete", Action: "matter.marker_removed", Summary: "Removed marker " + removed.Label,
-	}})
+	return s.unpin(ctx, p, row)
 }
 
 // GetMarker returns one pinned marker the caller can see.
@@ -676,6 +689,15 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if err := s.requireCustom(ctx, p, RecordMatter, in.PracticeAreaID, prev.ID, in.Custom); err != nil {
 		return domain.Matter{}, err
 	}
+	if err := s.checkLinkedFields(ctx, in); err != nil {
+		return domain.Matter{}, err
+	}
+	stateNumber := prev.StateCaseNumber
+	if in.StateCaseNumber != nil {
+		if stateNumber, err = stateCaseNumber(*in.StateCaseNumber); err != nil {
+			return domain.Matter{}, err
+		}
+	}
 	meta := prev.Meta
 	if create {
 		meta, err = s.meta(p)
@@ -719,7 +741,7 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	}
 	row := domain.Matter{
 		Meta: meta, Number: number, Name: name, PracticeAreaID: in.PracticeAreaID, Status: status,
-		Stage: in.Stage, CaseNumber: in.CaseNumber, Court: in.Court, CountyID: in.CountyID,
+		Stage: in.Stage, CaseNumber: in.CaseNumber, StateCaseNumber: stateNumber, Court: in.Court, CountyID: in.CountyID,
 		ClientPosition: in.ClientPosition, OpenedOn: opened, ClosedOn: closedOn, CloseReason: prev.CloseReason,
 		StatuteOfLimitations: in.StatuteOfLimitations, BillingType: billing, FlatFeeCents: in.FlatFeeCents,
 		MatterRateCents: in.MatterRateCents, ResponsibleAttorneyID: in.ResponsibleAttorneyID,
@@ -948,6 +970,7 @@ func matterChanges(prev, next domain.Matter, reason, action, summary string) []c
 		{"intake_flags", intakeList(prev.IntakeFlags), intakeList(next.IntakeFlags)},
 		{"intake_conflicts_result", prev.IntakeConflictsResult, next.IntakeConflictsResult},
 		{"case_number", prev.CaseNumber, next.CaseNumber},
+		{"state_case_number", prev.StateCaseNumber, next.StateCaseNumber},
 		{"court", prev.Court, next.Court},
 		{"county_id", string(prev.CountyID), string(next.CountyID)},
 		{"client_position", prev.ClientPosition, next.ClientPosition},

@@ -448,7 +448,7 @@ type page struct {
 	Timeline    []TimelineEntry
 	Warnings    []Warning
 	Search      SearchResult
-	Notes       []domain.Note
+	Notes       []NoteLine
 	NoteNext    string
 	NoteMatter  string
 	// NoteMatters is the notes filter's matter picker. NoteMatterPick is false when
@@ -470,7 +470,7 @@ type page struct {
 	CanReopen      bool
 	MarkerChoices  []string
 	Areas          []domain.PracticeArea
-	MatterNotes    []domain.Note
+	MatterNotes    []NoteLine
 	Checks         []ConflictRun
 	ContactFields  []ShownField
 	AttorneyName   string
@@ -483,6 +483,9 @@ type page struct {
 	// Error is a refusal to show under the title; Status, when set, is the HTTP status.
 	Error  string
 	Status int
+	// CloseReason and CloseDate refill the close form after a refused close date.
+	CloseReason string
+	CloseDate   string
 }
 
 // render draws the named practice screen inside the app shell.
@@ -580,7 +583,12 @@ func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	id := domain.ID(r.PathValue("matter_id"))
+	h.showClose(w, r, p, domain.ID(r.PathValue("matter_id")), page{})
+}
+
+// showClose draws the close form with what data already carries: nothing, or a refused
+// close's message and typed values.
+func (h *Handler) showClose(w http.ResponseWriter, r *http.Request, p domain.Principal, id domain.ID, data page) {
 	row, warnings, err := h.Svc.PreviewClose(r.Context(), p, id)
 	if err != nil {
 		writeErr(w, err)
@@ -591,7 +599,8 @@ func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.renderArranged(w, r, p, "close.html", page{Title: "Close " + row.Number, CSRF: h.csrf(w, r), Matter: view, Warnings: warnings})
+	data.Title, data.CSRF, data.Matter, data.Warnings = "Close "+row.Number, h.csrf(w, r), view, warnings
+	h.renderArranged(w, r, p, "close.html", data)
 }
 
 func (h *Handler) matterForm(w http.ResponseWriter, r *http.Request) (domain.Principal, domain.ID, bool) {
@@ -651,9 +660,20 @@ func (h *Handler) closePost(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A blank close date is today.
+	closedOn := strings.TrimSpace(r.FormValue("closed_on"))
 	_, _, err := h.Svc.CloseMatter(r.Context(), p, id, CloseInput{
-		Reason: r.FormValue("reason"), Acknowledge: r.FormValue("acknowledge") == "1",
+		Reason: r.FormValue("reason"), Acknowledge: r.FormValue("acknowledge") == "1", ClosedOn: closedOn,
 	})
+	var refused *domain.APIError
+	if errors.As(err, &refused) && refused.Field == "closed_on" {
+		msg := "Enter the close date as a calendar date."
+		if validDate(closedOn) {
+			msg = "The close date can't be before the date the matter was opened."
+		}
+		h.showClose(w, r, p, id, page{Error: msg, Status: refused.HTTPStatus(), CloseReason: r.FormValue("reason"), CloseDate: closedOn})
+		return
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -720,7 +740,7 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := page{
-		Title: "Notes", CSRF: h.csrf(w, r), Notes: notes, Query: q.Get("q"), NoteNext: next,
+		Title: "Notes", CSRF: h.csrf(w, r), Notes: h.noteLines(r.Context(), notes), Query: q.Get("q"), NoteNext: next,
 		NoteMatter: q.Get("matter"), NoteAuthor: q.Get("author"), NoteAuthors: h.noteAuthors(r.Context(), q.Get("author")), NoteTag: q.Get("tag"),
 		NoteFrom: q.Get("from"), NoteTo: q.Get("to"),
 	}
@@ -1246,12 +1266,13 @@ func matterItem(view MatterView) map[string]any {
 		"number": row.Number, "name": row.Name, "practice_area_id": row.PracticeAreaID, "status": row.Status,
 		"intake_dob": row.IntakeDOB, "opposing_party": row.OpposingParty, "situation_brief": row.SituationBrief,
 		"intake_flags": append([]string{}, row.IntakeFlags...), "intake_conflicts_result": row.IntakeConflictsResult,
-		"stage": row.Stage, "case_number": row.CaseNumber, "court": row.Court, "county_id": idOrNil(row.CountyID),
+		"stage": row.Stage, "case_number": row.CaseNumber, "state_case_number": row.StateCaseNumber, "court": row.Court, "county_id": idOrNil(row.CountyID),
 		"client_position": row.ClientPosition, "opened_on": row.OpenedOn, "closed_on": row.ClosedOn,
 		"close_reason": row.CloseReason, "statute_of_limitations_on": row.StatuteOfLimitations,
 		"billing_type": row.BillingType, "flat_fee_cents": row.FlatFeeCents, "matter_rate_cents": row.MatterRateCents,
 		"responsible_attorney_user_id": idOrNil(row.ResponsibleAttorneyID), "assigned_staff_user_ids": staff,
 		"referral_source_id": idOrNil(row.ReferralSourceID), "pro_bono": proBono, "zero_fee": zeroFee,
+		"also_asked_about_practice_area_id": idOrNil(alsoAskedArea(view.Markers)), "evergreen_minimum_cents": view.EvergreenMinimumCents,
 		"unchecked_conflicts": view.Unchecked, "custom_fields": fields, "markers": markers, "archived": row.Archived,
 	}
 }
