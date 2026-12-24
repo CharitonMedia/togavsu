@@ -1,0 +1,76 @@
+package files
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+)
+
+// An install that updates to this release has files marked both firm-only and shared,
+// which the earlier release hid from the client. Migration 2580 turns sharing off on
+// them, trashed ones included, so the update shows the client nothing new. A file that
+// was only shared stays shared, and a firm-only file shared again afterward is visible.
+func TestPGUpgradeKeepsFirmOnlySharedFilesHidden(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	both := e.create(e.attorney, NewFile{Name: "strategy.pdf", MatterID: e.open, AttorneyOnly: true, SharedWithClient: true}, "synthetic strategy")
+	shared := e.create(e.staff, NewFile{Name: "engagement.pdf", MatterID: e.open, SharedWithClient: true}, "synthetic engagement")
+	trashed := e.create(e.attorney, NewFile{Name: "old-notes.pdf", MatterID: e.open, AttorneyOnly: true, SharedWithClient: true}, "synthetic notes")
+	if _, err := e.svc.Trash(ctx, e.attorney, trashed.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := os.ReadFile("migrations/2580_firm_only_files_not_shared.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, down, ok := strings.Cut(string(raw), "-- +goose Down")
+	if !ok {
+		t.Fatal("migration 2580 has no down section")
+	}
+	if _, err := e.pool.ExecContext(ctx, up); err != nil {
+		t.Fatal(err)
+	}
+
+	client := e.as(e.client)
+	clientGets := func(step string, f FileView, want int) {
+		t.Helper()
+		if code, body := e.call(client, "GET", downloadPath(f), ""); code != want {
+			t.Fatalf("%s: client download of %s = %d %s, want %d", step, f.Name, code, body, want)
+		}
+	}
+	flag := func(step string, f FileView, want int) {
+		t.Helper()
+		var got int
+		if err := e.pool.QueryRowContext(ctx, `SELECT shared_with_client FROM files WHERE id = $1`, string(f.ID)).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("%s: %s shared_with_client = %d, want %d", step, f.Name, got, want)
+		}
+	}
+	clientGets("after the update", both, http.StatusNotFound)
+	clientGets("after the update", shared, http.StatusOK)
+	flag("after the update", both, 0)
+	flag("after the update", trashed, 0)
+	flag("after the update", shared, 1)
+	rows, _, err := e.svc.List(ctx, e.client, ListQuery{MatterID: e.open})
+	if got := ids(rows); err != nil || got[both.ID] || got[trashed.ID] || !got[shared.ID] {
+		t.Fatalf("client list after the update = %v %v", rows, err)
+	}
+
+	// A rollback never turns sharing back on.
+	if _, err := e.pool.ExecContext(ctx, down); err != nil {
+		t.Fatal(err)
+	}
+	flag("after a rollback", both, 0)
+	flag("after a rollback", trashed, 0)
+
+	// Someone at the firm shares the firm-only file again on purpose.
+	if code, body := e.call(e.as(e.attorney), "PATCH", "/api/v1/files/"+string(both.ID), `{"shared_with_client":true}`); code != http.StatusOK {
+		t.Fatalf("share again = %d %s", code, body)
+	}
+	clientGets("shared again", both, http.StatusOK)
+}
