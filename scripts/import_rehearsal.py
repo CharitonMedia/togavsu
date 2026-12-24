@@ -717,7 +717,7 @@ def validate_bundle(
         target_cf_by_rk.setdefault(rk, []).append(row)
         if row.get("required") and rk[0] in required_cf_defs:
             required_cf_defs[rk[0]].append(
-                {"key": rk[1], "practice_area_ids": list(row.get("practice_area_ids") or [])}
+                {"key": rk[1], "practice_area_ids": list(row.get("practice_area_ids") or []), "from_target": True}
             )
     for idx, row in enumerate(setup.get("custom_field_definitions") or []):
         sec = "setup.custom_field_definitions"
@@ -761,7 +761,22 @@ def validate_bundle(
             cf_defs_by_key[rk] = str(sid or rk[1])
             if row.get("required") and rk[0] in required_cf_defs:
                 if not any(d["key"] == rk[1] for d in required_cf_defs[rk[0]]):
-                    required_cf_defs[rk[0]].append({"key": rk[1], "practice_area_ids": []})
+                    required_cf_defs[rk[0]].append({"key": rk[1], "practice_area_ids": [], "from_target": False})
+                has_unmapped_records = any(
+                    r.get("source_id") not in (state.get("contacts" if rk[0] == "contact" else "matters") or {})
+                    for r in (bundle.get("contacts" if rk[0] == "contact" else "matters") or [])
+                )
+                if has_unmapped_records:
+                    findings["invalid_values"].append(
+                        {
+                            "section": sec,
+                            "index": idx,
+                            "source_id": sid,
+                            "field": "required",
+                            "value": True,
+                            "reason": "native contact/matter POST discards inline custom_fields; create custom field definitions with required=false during transfer",
+                        }
+                    )
             matches = target_cf_by_rk.get(rk, [])
             if not explicit_tid:
                 if len(matches) > 1:
@@ -924,6 +939,16 @@ def validate_bundle(
                 findings["missing_required"].append(
                     {"section": sec, "index": idx, "source_id": sid, "field": f"custom_fields.{rkey}"}
                 )
+            if req_cf.get("from_target") and sid not in (state.get("contacts") or {}):
+                findings["invalid_values"].append(
+                    {
+                        "section": sec,
+                        "index": idx,
+                        "source_id": sid,
+                        "field": f"custom_fields.{rkey}",
+                        "reason": "target has active required contact custom field; native POST /api/v1/contacts cannot satisfy required custom fields before PUT",
+                    }
+                )
 
     # Matters
     matter_ids: set[str] = set()
@@ -991,6 +1016,16 @@ def validate_bundle(
             if rval is None or (isinstance(rval, str) and not rval.strip()):
                 findings["missing_required"].append(
                     {"section": sec, "index": idx, "source_id": sid, "field": f"custom_fields.{rkey}"}
+                )
+            if req_cf.get("from_target") and sid not in (state.get("matters") or {}):
+                findings["invalid_values"].append(
+                    {
+                        "section": sec,
+                        "index": idx,
+                        "source_id": sid,
+                        "field": f"custom_fields.{rkey}",
+                        "reason": "target has active required matter custom field; native POST /api/v1/matters cannot satisfy required custom fields before PUT",
+                    }
                 )
 
     # Matter parties
@@ -2848,6 +2883,10 @@ def reconcile_bundle(
             mismatches.append({"kind": "note", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
             continue
         verified_notes += 1
+        check("note", row["source_id"], "title", row["title"], got.get("title"))
+        check("note", row["source_id"], "body", row["body"], got.get("body"))
+        if row.get("tags"):
+            check("note", row["source_id"], "tags", list(row["tags"]), list(got.get("tags") or []))
         check("note", row["source_id"], "imported", True, got.get("imported"))
         if row.get("matter_source_id"):
             check("note", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
@@ -2883,6 +2922,8 @@ def reconcile_bundle(
             mismatches.append({"kind": "file", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
             continue
         verified_files += 1
+        expected_name = row.get("name") or fp.name
+        check("file", row["source_id"], "name", expected_name, got.get("name"))
         if row.get("matter_source_id"):
             check("file", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
         if row.get("contact_source_id"):
@@ -2905,6 +2946,8 @@ def reconcile_bundle(
             mismatches.append({"kind": "file", "source_id": row["source_id"], "field": "versions", "expected": ">=1", "actual": 0})
             continue
         ver = versions[-1]
+        expected_media = row.get("media_type") or "application/octet-stream"
+        check("file", row["source_id"], "version.media_type", expected_media, ver.get("media_type"))
         ver_sha = ver.get("sha256")
         _, dl_bytes = client.request_raw("GET", f"/api/v1/files/{fid}/versions/{ver['id']}/download")
         dl_sha = sha256_bytes(dl_bytes)

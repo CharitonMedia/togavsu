@@ -383,7 +383,13 @@ def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, 
                 vid = state.next_id("ver")
                 sha = hashlib.sha256(up["bytes"]).hexdigest()
                 state.file_bytes[vid] = up["bytes"]
-                state.file_versions[fid] = [{"id": vid, "number": 1, "sha256": sha, "size_bytes": len(up["bytes"])}]
+                state.file_versions[fid] = [{
+                    "id": vid,
+                    "number": 1,
+                    "sha256": sha,
+                    "size_bytes": len(up["bytes"]),
+                    "media_type": up["meta"].get("media_type", "application/octet-stream"),
+                }]
                 src_status = body.get("source_status", "available")
                 meta = {
                     "source_date": body.get("source_date"),
@@ -582,6 +588,15 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             "amount_cents": 15000, "method": "check", "reference_number": "SYN-CHK-101", "received_on": "2023-03-10",
         }]
         bad_bundle["setup"]["custom_field_definitions"].append({
+            "source_id": "cf-required-new",
+            "record_type": "matter",
+            "key": "required_before_create",
+            "label": "Required Before Create",
+            "field_type": "text",
+            "required": True,
+            "create_if_missing": True,
+        })
+        bad_bundle["setup"]["custom_field_definitions"].append({
             "source_id": "cf-empty-pick",
             "record_type": "matter",
             "key": "empty_pick",
@@ -696,6 +711,8 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["field"] == "status" and f["value"] == "overdue" for f in findings["invalid_values"]))
             self.assertTrue(any(f["field"] == "external_ref" for f in findings["invalid_values"]))
+            self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "required" for f in findings["invalid_values"]))
+            self.assertTrue(any(f["section"] == "contacts" and f["field"] == "custom_fields.required_bar_id" for f in findings["invalid_values"]))
 
             # Applying the same invalid bundle aborts with zero writes.
             rc_apply = ir.main([
@@ -724,13 +741,17 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             ])
             self.assertEqual(rc, 0)
 
-            # Inject an unexpected extra payment, misdirect an invoice's matter_id, and swap a linked payment's payer.
+            # Inject an unexpected extra payment, misdirect an invoice's matter_id, swap a linked payment's payer,
+            # and tamper with note title, file name, and file version media_type.
             fake.collections["payments"].append({
                 "id": fake.next_id("pay"), "matter_id": fake.collections["matters"][0]["id"],
                 "destination": "operating", "status": "completed", "amount_cents": 100,
             })
             fake.collections["payments"][0]["contact_id"] = fake.collections["contacts"][1]["id"]
             fake.collections["invoices"][0]["matter_id"] = fake.collections["matters"][1]["id"]
+            fake.collections["notes"][0]["title"] = "Tampered Note Title"
+            fake.collections["files"][0]["name"] = "tampered-name.txt"
+            fake.file_versions[fake.collections["files"][0]["id"]][0]["media_type"] = "application/pdf"
 
             rc_recon = ir.main([
                 "reconcile", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
@@ -743,6 +764,9 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(m["kind"] == "invoice_payment" and m["field"] == "readback" for m in rep["mismatches"]))
             self.assertTrue(any(m["kind"] == "invoice" and m["field"] == "matter_id" for m in rep["mismatches"]))
             self.assertTrue(any(m["kind"] == "invoice_totals" for m in rep["mismatches"]))
+            self.assertTrue(any(m["kind"] == "note" and m["field"] == "title" for m in rep["mismatches"]))
+            self.assertTrue(any(m["kind"] == "file" and m["field"] == "name" for m in rep["mismatches"]))
+            self.assertTrue(any(m["kind"] == "file" and m["field"] == "version.media_type" for m in rep["mismatches"]))
 
             # State file belonging to another bundle_id is refused.
             other_bundle = copy.deepcopy(json.loads(FIXTURE_BUNDLE.read_text(encoding="utf-8")))
