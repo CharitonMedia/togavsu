@@ -98,3 +98,38 @@ func TestAuditLogScopeAndRedaction(t *testing.T) {
 		t.Fatalf("staff didn't receive the conflict reason: %s", s)
 	}
 }
+
+// wholeLog fails the test when something copies the whole audit list.
+type wholeLog struct {
+	Store
+	t *testing.T
+}
+
+func (w wholeLog) Audits() []storedAudit {
+	w.t.Error("a page of the audit log copied the whole list")
+	return w.Store.Audits()
+}
+
+// A page of the audit log looks up its own rows and leaves the rest of the list alone.
+func TestAuditLogReadsOnlyThePage(t *testing.T) {
+	svc, db := newSvc(t)
+	ctx := context.Background()
+	admin := person(tid(1), domain.RoleAdmin)
+	putUser(t, db, admin, "Ines First")
+	area := makeArea(t, svc, admin, "Probate")
+	m := makeMatter(t, svc, admin, area, "Quist estate", "")
+	if _, err := svc.CreateNote(ctx, admin, NoteInput{MatterID: m.ID, Title: "Quist memo title", Body: "Quist memo body"}); err != nil {
+		t.Fatal(err)
+	}
+	var page []domain.AuditEntry
+	for _, row := range db.Audits() {
+		if row.Entry.Entity == "note" {
+			page = append(page, row.Entry)
+		}
+	}
+	svc.db = wholeLog{svc.db, t}
+	// A note row shows only when practice's own copy of it names the matter.
+	if got := svc.AuditLog(ctx, admin, page); len(page) == 0 || len(got) != len(page) {
+		t.Fatalf("%d of %d note rows", len(got), len(page))
+	}
+}

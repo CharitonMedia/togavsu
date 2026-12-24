@@ -910,6 +910,24 @@ func (m *Memory) Audits() []storedAudit {
 	return out
 }
 
+// AuditsByID returns the rows with these ids, copying no others. It reads newest first and
+// stops once it has them all, since a page of the log is usually recent.
+func (m *Memory) AuditsByID(ids []domain.ID) map[domain.ID]storedAudit {
+	want := make(map[domain.ID]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	out := make(map[domain.ID]storedAudit, len(want))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := len(m.audits) - 1; i >= 0 && len(out) < len(want); i-- {
+		if id := m.audits[i].Entry.ID; want[id] {
+			out[id] = m.audits[i]
+		}
+	}
+	return out
+}
+
 // UpdateAudit refuses the change. The stored row stays byte for byte.
 func (m *Memory) UpdateAudit(context.Context, domain.AuditEntry) error {
 	return ErrAppendOnly

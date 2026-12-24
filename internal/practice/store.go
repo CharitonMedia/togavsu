@@ -72,6 +72,7 @@ type Store interface {
 	AppendAudit(ctx context.Context, rows []storedAudit, events []domain.Event) error
 	Audit(_ context.Context, id domain.ID) (storedAudit, error)
 	Audits() []storedAudit
+	AuditsByID(ids []domain.ID) map[domain.ID]storedAudit
 	UpdateAudit(context.Context, domain.AuditEntry) error
 	DeleteAudit(context.Context, domain.ID) error
 	Events() []domain.Event
