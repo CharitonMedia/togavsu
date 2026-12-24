@@ -12957,6 +12957,49 @@
       }
     },
     {
+      "name": "deleteDeadline",
+      "method": "DELETE",
+      "path": "/api/v1/deadlines/{deadline_id}",
+      "features": [
+        "deadlines"
+      ],
+      "scopes": [
+        "deadlines:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      },
+      "description": "Deletes a deadline entered by mistake. To close one that no longer applies, set its status to waived instead. The audit log keeps every value it had, and no more reminders go out. A deadline a module's record points at returns conflict, and the message names the module."
+    },
+    {
       "name": "bulkDeadline",
       "method": "POST",
       "path": "/api/v1/deadlines:bulk",

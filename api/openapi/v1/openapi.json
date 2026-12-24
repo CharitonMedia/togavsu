@@ -43133,6 +43133,130 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteDeadline",
+        "summary": "Delete a deadline",
+        "description": "Deletes a deadline entered by mistake. To close one that no longer applies, set its status to waived instead. The audit log keeps every value it had, and no more reminders go out. A deadline a module's record points at returns conflict, and the message names the module.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "deadline_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter deadline_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "deadlines"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "deadlines:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "access_inherits": "matter",
+          "include_scope_pattern": "views:{module_id}.{view}:read",
+          "module_delegation": "delegated_viewer",
+          "extension_include": {
+            "declared_table": "owner_module_or_viewer",
+            "published_view": "views:{module}.{view}:read",
+            "other_module_unpublished_table": "forbidden"
+          },
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "deadline.deleted"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deleteDeadline",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          },
+          "description": "Deletes a deadline entered by mistake. To close one that no longer applies, set its status to waived instead. The audit log keeps every value it had, and no more reminders go out. A deadline a module's record points at returns conflict, and the message names the module."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar"
       }
     },
     "/api/v1/deadlines:bulk": {
@@ -135674,6 +135798,9 @@
     "deadline.updated": [
       "deadlines:read"
     ],
+    "deadline.deleted": [
+      "deadlines:read"
+    ],
     "calendar_event.linked": [
       "calendar:read"
     ],
@@ -139239,6 +139366,7 @@
     "custom_field.retired",
     "custom_field.updated",
     "deadline.created",
+    "deadline.deleted",
     "deadline.updated",
     "doc_tender.category_updated",
     "doc_tender.document_type_updated",

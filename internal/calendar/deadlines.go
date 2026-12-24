@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -142,6 +143,9 @@ func (s *Service) UpdateDeadline(ctx context.Context, p domain.Principal, id dom
 	if err := s.gate(ctx, p, domain.ActionWrite, prev.MatterID); err != nil {
 		return Deadline{}, err
 	}
+	if err := seenCheck(patch.Seen, prev.UpdatedAt); err != nil {
+		return Deadline{}, err
+	}
 	in := DeadlineInput{MatterID: prev.MatterID, Title: prev.Title, DueOn: prev.DueOn, ResponsibleUserID: prev.ResponsibleUserID, Status: prev.Status, Offsets: prev.Offsets}
 	if patch.MatterID != nil {
 		in.MatterID = *patch.MatterID
@@ -190,6 +194,59 @@ func (s *Service) UpdateDeadline(ctx context.Context, p domain.Principal, id dom
 		return Deadline{}, err
 	}
 	return next, nil
+}
+
+// DeleteDeadline removes a deadline entered by mistake. The audit log keeps every value it
+// had, and its unsent reminders stop, because the reminder job reads live deadlines. A
+// deadline a module's row points at is refused, naming the module.
+func (s *Service) DeleteDeadline(ctx context.Context, p domain.Principal, id domain.ID) error {
+	prev, err := s.GetDeadline(ctx, p, id)
+	if err != nil {
+		return err
+	}
+	if err := s.gate(ctx, p, domain.ActionWrite, prev.MatterID); err != nil {
+		return err
+	}
+	if err := s.deadlineHeld(ctx, id); err != nil {
+		return err
+	}
+	changes := deadlineChanges(prev, Deadline{})
+	changes = append(changes, change{"deleted", "false", "true"})
+	var before Deadline
+	err = s.commit(ctx, p,
+		func(ctx context.Context) error {
+			var err error
+			if before, err = s.d.Store.Deadline(ctx, id); err != nil {
+				return missing(err, "deadline")
+			}
+			if err := stale(prev, before, "the deadline"); err != nil {
+				return err
+			}
+			return missing(s.d.Store.DeleteDeadline(ctx, id), "deadline")
+		},
+		func(ctx context.Context) error { return s.d.Store.PutDeadline(ctx, before) },
+		"deadline", prev.ID, prev.MatterID, "deadline.deleted", prev.Title, changes)
+	if err != nil {
+		// A module can point at the deadline after the check above; the database then
+		// refuses the delete, and this names the module.
+		var held *domain.APIError
+		if errors.As(s.deadlineHeld(ctx, id), &held) {
+			return held
+		}
+	}
+	return err
+}
+
+// deadlineHeld is a conflict naming the modules whose rows point at the deadline.
+func (s *Service) deadlineHeld(ctx context.Context, id domain.ID) error {
+	if s.DeadlineHolders == nil {
+		return nil
+	}
+	names, err := s.DeadlineHolders(ctx, id)
+	if err != nil || len(names) == 0 {
+		return err
+	}
+	return domain.Conflict("This deadline can't be deleted because a module uses it: " + strings.Join(names, ", ") + ". Remove it there first, or use Waive")
 }
 
 // ListDeadlines returns visible deadlines by due date.

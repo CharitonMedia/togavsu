@@ -296,6 +296,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | deadlines | `POST` | `/api/v1/deadlines` | `createDeadline` | required:createDeadline | admin, attorney, staff | deadlines:write |
 | deadlines | `GET` | `/api/v1/deadlines/{deadline_id}` | `getDeadline` | required:getDeadline | admin, attorney, staff | deadlines:read |
 | deadlines | `PATCH` | `/api/v1/deadlines/{deadline_id}` | `updateDeadline` | required:updateDeadline | admin, attorney, staff | deadlines:write |
+| deadlines | `DELETE` | `/api/v1/deadlines/{deadline_id}` | `deleteDeadline` | required:deleteDeadline | admin, attorney, staff | deadlines:write |
 | deadlines, bulk | `POST` | `/api/v1/deadlines:bulk` | `bulkDeadline` | required:bulkDeadline | admin, attorney, staff | deadlines:write |
 | available-dates | `POST` | `/api/v1/calendar/available-dates` | `previewAvailableDates` | required:previewAvailableDates | admin, attorney, staff | calendar:read |
 | calendar-sync | `GET` | `/api/v1/calendar/accounts` | `listCalendarAccounts` | required:listCalendarAccounts | admin | calendar:read |
@@ -645,4 +646,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 639.
+Operations: 640.

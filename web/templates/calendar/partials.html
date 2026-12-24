@@ -66,3 +66,6 @@ then is left out. In Customize it is a card with its title and buttons. */}}
   <ul>{{range .Remind}}<li><a href="{{.Path}}">{{.Title}}</a> <span class="muted">{{.Body}}</span></li>{{end}}</ul>
 </section>
 {{else}}<p class="muted">No reminders. Outside Customize, this panel shows only when a reminder is due.</p>{{end}}{{end}}{{end}}
+
+{{/* saved-now is the note beside a field of a refused edit whose saved value differs. */}}
+{{define "saved-now"}}{{with .}} <span class="muted">Saved now: {{.}}</span>{{end}}{{end}}

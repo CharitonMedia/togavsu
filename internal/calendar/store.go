@@ -29,7 +29,7 @@ type Store interface {
 	EventsAfter(ctx context.Context, from, to time.Time, matter domain.ID, after Event, limit int) ([]Event, error)
 
 	PutDeadline(ctx context.Context, row Deadline) error
-	// DeleteDeadline removes a deadline. It only undoes a create whose audit failed.
+	// DeleteDeadline removes a deadline.
 	DeleteDeadline(ctx context.Context, id domain.ID) error
 	Deadline(ctx context.Context, id domain.ID) (Deadline, error)
 	Deadlines(ctx context.Context) ([]Deadline, error)

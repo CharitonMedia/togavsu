@@ -3383,10 +3383,18 @@ def _calendar(api: Contract) -> None:
         bulk=True,
         include=True,
         filters=["matter_id", "responsible_user_id", "status", "from_date", "to_date"],
-        events={"created": "deadline.created", "updated": "deadline.updated"},
+        events={"created": "deadline.created", "updated": "deadline.updated", "deleted": "deadline.deleted"},
+        delete=True,
         replaceable="calendar",
         extra_access=MATTER,
     )
+    deadline_delete = api.spec["paths"]["/api/v1/deadlines/{deadline_id}"]["delete"]
+    deadline_delete["description"] = (
+        "Deletes a deadline entered by mistake. To close one that no longer applies, set its status to waived "
+        "instead. The audit log keeps every value it had, and no more reminders go out. A deadline a module's "
+        "record points at returns conflict, and the message names the module."
+    )
+    deadline_delete["x-togavsu-mcp"]["description"] = deadline_delete["description"]
     api.add(
         "post",
         "/api/v1/calendar/available-dates",

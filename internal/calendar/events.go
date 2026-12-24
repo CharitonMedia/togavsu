@@ -236,6 +236,9 @@ func (s *Service) updateEvent(ctx context.Context, p domain.Principal, id domain
 			return Event{}, err
 		}
 	}
+	if err := seenCheck(patch.Seen, prev.UpdatedAt); err != nil {
+		return Event{}, err
+	}
 	in := EventInput{
 		Title: prev.Title, Kind: prev.Kind, StartsAt: prev.Start(), EndsAt: prev.End(), AllDay: prev.AllDay,
 		MatterID: prev.MatterID, Location: prev.Location, TravelMinutes: prev.TravelMinutes, Notes: prev.Notes, Attendees: prev.Attendees, Video: prev.Video,

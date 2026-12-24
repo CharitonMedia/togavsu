@@ -672,6 +672,22 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.Billing.SetTimeHolders(func(ctx context.Context, id domain.ID) ([]string, error) {
 		return ext.Modules.Schemas().Holders(ctx, "time_entries", id)
 	})
+	app.Calendar.DeadlineHolders = func(ctx context.Context, id domain.ID) ([]string, error) {
+		ids, err := ext.Modules.Schemas().Holders(ctx, "deadlines", id)
+		if err != nil || len(ids) == 0 {
+			return nil, err
+		}
+		names, err := ext.Modules.Names(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i, id := range ids {
+			if names[id] != "" {
+				ids[i] = names[id]
+			}
+		}
+		return ids, nil
+	}
 	modMux, ok := ext.modH.Routes().(*http.ServeMux)
 	if !ok {
 		return fail(errors.New("core: the module handler is not a ServeMux"))
