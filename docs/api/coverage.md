@@ -411,6 +411,10 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | doc-tender | `POST` | `/api/v1/doc-tender/categories` | `createDocCategory` | required:createDocCategory | admin | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/categories/{category_id}` | `getDocCategory` | required:getDocCategory | admin, attorney, staff | doc_tender:read |
 | doc-tender | `PATCH` | `/api/v1/doc-tender/categories/{category_id}` | `updateDocCategory` | required:updateDocCategory | admin | doc_tender:write |
+| doc-tender | `GET` | `/api/v1/doc-tender/document-types` | `listDocumentType` | required:listDocumentType | admin, attorney, staff | doc_tender:read |
+| doc-tender | `POST` | `/api/v1/doc-tender/document-types` | `createDocumentType` | required:createDocumentType | admin | doc_tender:write |
+| doc-tender | `GET` | `/api/v1/doc-tender/document-types/{document_type_id}` | `getDocumentType` | required:getDocumentType | admin, attorney, staff | doc_tender:read |
+| doc-tender | `PATCH` | `/api/v1/doc-tender/document-types/{document_type_id}` | `updateDocumentType` | required:updateDocumentType | admin | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/naming` | `getDocTenderNaming` | required:getDocTenderNaming | admin, attorney, staff | doc_tender:read |
 | doc-tender | `PUT` | `/api/v1/doc-tender/naming` | `putDocTenderNaming` | required:putDocTenderNaming | admin | doc_tender:write |
 | search | `GET` | `/api/v1/search` | `search` | required:search | admin, attorney, staff | search:use |
@@ -641,4 +645,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 635.
+Operations: 639.

@@ -49,6 +49,7 @@ doc_tender_mail
 doc_tender_providers
 doc_tender_results
 doc_tender_units
+document_types
 drop_takes
 edit_locks
 events

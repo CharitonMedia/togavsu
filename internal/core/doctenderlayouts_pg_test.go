@@ -129,7 +129,7 @@ func TestDocTenderScreensArrange(t *testing.T) {
 	// The admin settings page: admins only.
 	settings := "/admin/doc-tender"
 	page = d.admin.must(http.StatusOK, "GET", settings, nil).body
-	dtHas(t, page, `data-page="doctender-admin"`, `action="/admin/doc-tender/naming"`, `action="/admin/doc-tender/categories"`)
+	dtHas(t, page, `data-page="doctender-admin"`, `action="/admin/doc-tender/naming"`, `action="/admin/doc-tender/categories"`, `action="/admin/doc-tender/document-types"`)
 	rejected := d.admin.do("POST", "/admin/doc-tender/naming", url.Values{"csrf": {d.admin.csrf}, "pattern": {"<status>.txt"}})
 	if rejected.code != http.StatusUnprocessableEntity || !strings.Contains(rejected.body, `href="/admin/doc-tender?edit=1"`) {
 		t.Fatalf("rejected naming form returns Customize to the POST path: %d", rejected.code)
@@ -137,7 +137,7 @@ func TestDocTenderScreensArrange(t *testing.T) {
 	if followed := d.admin.must(http.StatusOK, "GET", "/admin/doc-tender?edit=1", nil).body; !strings.Contains(followed, `data-page="doctender-admin"`) || !strings.Contains(followed, "Naming pattern") {
 		t.Fatal("Customize after a rejected naming form did not open the admin page")
 	}
-	dtOrder(t, page, "status", "naming", "categories", "spend")
+	dtOrder(t, page, "status", "naming", "categories", "document-types", "spend")
 	d.admin.must(http.StatusOK, "PUT", "/api/v1/me/layout?page=doctender-admin", map[string]any{"widgets": []any{
 		dtMain("spend", 0, false), dtMain("status", 1, false), dtMain("naming", 2, false), dtSide("categories", 0)}})
 	page = d.admin.must(http.StatusOK, "GET", settings, nil).body

@@ -22,6 +22,9 @@ Doc Tender labels each file with what it is, its date, and a summary. The label 
 ### How a category is picked
 Two rules come first. A Zoom recording is a call or meeting. An email from one of the firm's court email domains is a court notice. The list starts empty; an admin adds domains, such as courts.mo.gov for Missouri state courts, under Administrative > Doc Tender. For other files, the **Categorizing model** on the AI tab picks a category. If your firm configures an optional category service, it gets the file's name and up to 6,000 characters first. Its pick stands if it meets **Category model confidence** (0.955 by default) and matches a firm category. If it can't decide or the service is down, the AI tab's categorizing model decides. If it slips, see [Retraining the category model](/help/topics/doc-tender-category-model).
 
+### Document types are your firm's own list
+A document type is separate from the category, and Doc Tender never sets it. An admin adds the firm's types on the Doc Tender settings page, one to a line, and retires the ones it stops using. Staff pick a type under **Document type** on a file's page. The page shows what Doc Tender read from the document separately, under **Doc Tender output**.
+
 ### Doc Tender names a file once
 Names come from the naming pattern. The default is client last name, matter number, what the file is, and the document's own date, in lowercase with hyphens: smith-2026-0042-motion-to-withdraw-2026-10-15.docx. A document with no date gets no date in its name. If the matter already has that name, Doc Tender adds -2, then -3. Status never goes in a name.
 
@@ -50,7 +53,7 @@ To clear an item, click **Review**, pick one of these, and click **Save decision
 Doc Tender never moves a file to another matter on its own.
 
 ### Admins set it up on two pages and the AI tab
-The [Doc Tender settings](/admin/doc-tender) page (admins only) holds the naming pattern, the categories, and the training file for retraining the category model. The same page shows AI spend, day by day, for each matter and file type.
+The [Doc Tender settings](/admin/doc-tender) page (admins only) holds the naming pattern, the categories, the document types, and the training file for retraining the category model. The same page shows AI spend, day by day, for each matter and file type.
 
 [Administrative > Doc Tender](/admin?tab=doc_tender) has the **Doc Tender on** switch and sets the category model's address and confidence, the court email domains, how long photos wait before grouping, the retry schedule, who gets the daily email, and when it goes out. Doc Tender's models are on the AI tab. A matter's files page, under Documents > Open files, shows each file's Doc Tender status.
 

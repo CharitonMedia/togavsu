@@ -504,7 +504,8 @@ var carryTables = map[string]string{
 	"referral_sources": "referral source", "bank_statement_imports": "bank statement import",
 	"bank_statement_lines": "bank statement line", "doc_tender_results": "Doc Tender result",
 	"doc_tender_exceptions": "Doc Tender exception", "court_profiles": "court profile", "doc_categories": "document category",
-	"notifications": "notification", "home_layouts": "home layout", "role_layouts": "role layout",
+	"document_types": "document type",
+	"notifications":  "notification", "home_layouts": "home layout", "role_layouts": "role layout",
 }
 
 // CarryLabel is a plain noun for a carried record: its document kind in the core's JSON

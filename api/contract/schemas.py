@@ -2303,6 +2303,7 @@ SCHEMAS = _register(
                 "contact_id": _null(_uuid()),
                 "folder_id": _null(_uuid()),
                 "category_id": _null(_uuid()),
+                "document_type_id": _null({"type": "string", "description": "Key of the document type staff set, from listDocumentType. Null when none is set. Imported source text stays in import_metadata.document_type."}),
                 "status": _null(_FILE_STATUS),
                 "origin": _enum(["firm", "received"]),
                 "financial_classification": _null(
@@ -2330,6 +2331,7 @@ SCHEMAS = _register(
                 "trashed_by": _null(_uuid()),
                 "warnings": _arr(_obj({"code": {"type": "string"}, "detail": {"type": "string"}}, ["code", "detail"])),
                 "import_metadata": _ref("FileImportMetadata"),
+                "doc_tender_labels": _ref("DocTenderLabels"),
                 "included": _ref("Included"),
             },
             ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "record", "source", "locked_fields", "warnings"],
@@ -2564,6 +2566,7 @@ SCHEMAS = _register(
                 "attorney_only": {"type": "boolean"},
                 "shared_with_client": {"type": "boolean"},
                 "category_id": _null(_uuid()),
+                "document_type_id": _null({"type": "string", "description": "Key of an active document type from listDocumentType. An empty string clears it; null leaves it alone."}),
                 "matter_id": _null(_uuid()),
                 "contact_id": _null(_uuid()),
             },
@@ -2905,9 +2908,26 @@ SCHEMAS = _register(
                 "fields": _arr(_ref("CitedField")),
                 "matter_id": _null(_uuid()),
                 "markdown_rendition_id": _null(_uuid()),
+                "labels": _ref("DocTenderLabels"),
             },
             ["id", "file_id", "file_version_id", "summary", "name_parts", "fields"],
             "Published Doc Tender labels for one file version. fields are the cited critical values.",
+        ),
+        "DocTenderLabels": _obj(
+            {
+                "status": {"type": "string", "description": "draft, approved, final, or filed. This is what the document says, not the file's status."},
+                "provenance": {"type": "string", "description": "client_upload, court, opposing_counsel, government_agency, firm_generated, third_party, or unknown."},
+                "parties": _arr({"type": "string"}),
+                "doc_type": {"type": "string", "description": "Doc Tender's own wording for the document's type. Staff set document_type_id separately."},
+                "discovery": _null(
+                    _obj(
+                        {"role": {"type": "string"}, "phase": {"type": "string"}, "kind": {"type": "string"}},
+                        ["role", "phase", "kind"],
+                    )
+                ),
+            },
+            ["status", "provenance", "parties", "doc_type", "discovery"],
+            "What Doc Tender's published label says about the document beyond its name, summary, and category. An empty string means the label didn't say. On a file, these are on getFile, listFile, and updateFileMetadata for firm staff once Doc Tender has published the file. A token without doc_tender:read doesn't get them.",
         ),
         "DocTenderFileStatus": _obj(
             {
@@ -2949,6 +2969,23 @@ SCHEMAS = _register(
                 "active": {"type": "boolean"},
             },
             ["key", "description", "tier", "folder_name"],
+        ),
+        "DocumentType": _meta(
+            {
+                "key": {"type": "string"},
+                "description": {"type": "string"},
+                "active": {"type": "boolean"},
+            },
+            ["key", "description", "active"],
+            "A document type from the firm's own list, which staff set on files. Retiring sets active false and leaves the type on files that have it. A key files use can't be renamed.",
+        ),
+        "DocumentTypeWrite": _obj(
+            {
+                "key": {"type": "string", "minLength": 1, "description": "Lowercase letters, digits, and underscores."},
+                "description": {"type": "string", "minLength": 1},
+                "active": {"type": "boolean"},
+            },
+            ["key", "description"],
         ),
         "NamingPattern": _obj(
             {
@@ -5259,6 +5296,7 @@ QUERY = {
     "entity_id": _query("entity_id", {"type": "string"}, "Audit entity id."),
     "folder_id": _query("folder_id", _ref("Uuid"), "Folder filter."),
     "category_id": _query("category_id", _ref("Uuid"), "Category filter."),
+    "document_type_id": _query("document_type_id", {"type": "string"}, "Document type filter: a type's key, as files return it, or its id."),
     "trashed": _query("trashed", {"type": "boolean"}, "Trash filter. Default is false."),
     "attorney_only": _query("attorney_only", {"type": "boolean"}, "Attorney-only file filter."),
     "library": _query("library", {"type": "boolean"}, "Library file filter. When true, only firm library files; when false, only non-library files."),
