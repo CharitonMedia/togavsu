@@ -53,7 +53,9 @@ func refusedParty(t *testing.T, f *fin, matter, party string, words ...string) {
 func TestRemoveParty(t *testing.T) {
 	f := newFin(t)
 	matter, clientID := f.matter("Estate of Removal", "", nil)
-	party, contact := matterParty(t, f, matter, "Opposed", "opposing party", map[string]any{"notes": "Synthetic note", "service_address": "1 Synthetic Way"})
+	address := string(mustID(t))
+	party, contact := matterParty(t, f, matter, "Opposed", "opposing party", map[string]any{"notes": "Synthetic note", "service_address_id": address,
+		"role_attributes": map[string]any{"bar_number": "SYN-1"}})
 
 	// Editing the role on the page keeps what the form doesn't show.
 	f.staff.must(http.StatusOK, "GET", "/practice/matters/"+matter+"?tab=people", nil)
@@ -65,7 +67,8 @@ func TestRemoveParty(t *testing.T) {
 		t.Fatalf("edit: %d %s", r.code, r.loc)
 	}
 	got := f.staff.must(http.StatusOK, "GET", "/api/v1/matter-parties/"+party, nil).json
-	wantFields(t, "edited party", got, map[string]any{"role": "witness", "primary": true, "notes": "Synthetic note", "service_address": "1 Synthetic Way"})
+	wantFields(t, "edited party", got, map[string]any{"role": "witness", "primary": true, "notes": "Synthetic note", "service_address_id": address,
+		"role_attributes": map[string]any{"bar_number": "SYN-1"}})
 
 	// Someone who can't edit the matter gets the same refusal for both.
 	edit, remove := f.acct.do("PATCH", "/api/v1/matter-parties/"+party, map[string]any{"role": "witness"}), f.acct.do("DELETE", "/api/v1/matter-parties/"+party, nil)
