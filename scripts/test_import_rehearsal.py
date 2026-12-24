@@ -700,9 +700,10 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             # Applying the same invalid bundle aborts with zero writes.
             rc_apply = ir.main([
                 "apply", "--bundle", str(bpath), "--base-url", base_url,
-                "--token", "synthetic-token", "--report", str(rpath),
+                "--token", "synthetic-token", "--state", str(tmp_dir / "bad-state.json"), "--report", str(rpath),
             ])
             self.assertEqual(rc_apply, 2)
+            self.assertTrue(json.loads(rpath.read_text(encoding="utf-8")).get("aborted"))
             self.assertEqual(fake.writes, [])
 
     def test_reconcile_detects_extra_records_and_mismatched_state_bundle_id(self):
