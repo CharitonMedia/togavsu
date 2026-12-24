@@ -18,7 +18,7 @@
         <option value="other" selected>Other</option>
       </select>
     </label>
-    <label><input type="checkbox" name="all_day"> All day (only the dates in Starts and Ends count)</label>
+    <label><input type="checkbox" name="all_day"> All day (only the dates in Starts and Ends count, and Ends is the last day)</label>
     <label>Starts <input type="datetime-local" name="starts_at" required></label>
     <label>Ends <input type="datetime-local" name="ends_at" required></label>
     {{$matter := ""}}{{with .V.Data}}{{$matter = .MatterID}}{{end}}

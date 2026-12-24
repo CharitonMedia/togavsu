@@ -470,7 +470,7 @@ func postedAttendees(r *http.Request, p domain.Principal) []domain.ID {
 }
 
 // eventInput reads the fields the New event and Edit event forms share. All-day times are
-// the dates as written.
+// the dates as written, and the form's end is the last day.
 func (h *Handler) eventInput(r *http.Request, p domain.Principal) (EventInput, error) {
 	allDay := r.FormValue("all_day") == "on"
 	start, err := h.formTime(r, "starts_at", allDay)
@@ -480,6 +480,13 @@ func (h *Handler) eventInput(r *http.Request, p domain.Principal) (EventInput, e
 	end, err := h.formTime(r, "ends_at", allDay)
 	if err != nil {
 		return EventInput{}, err
+	}
+	if allDay {
+		if end.Before(start) {
+			return EventInput{}, domain.Invalid("ends_at", "end is before start")
+		}
+		// The service takes the day after the last one.
+		end = nextDay(end)
 	}
 	return EventInput{
 		Title: r.FormValue("title"), Kind: r.FormValue("kind"), StartsAt: start, EndsAt: end, AllDay: allDay,
