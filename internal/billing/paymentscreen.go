@@ -190,7 +190,8 @@ func (h *Handler) paymentActions(ctx context.Context, p domain.Principal, v *pay
 		(pay.TrustEntryID.IsZero() || trustOK(domain.ActionTrustWithdraw))
 	// A deposit already reversed in trust holds nothing to refund; Reverse finishes it.
 	v.CanRefund = payOut && pay.Status == PayCompleted && positive(int64(v.Left)) && !v.Split
-	v.CanPayRefund, v.CanFailRefund = payOut, refunds
+	// A pending refund of a deposit that was reversed can only fail (depositReversed).
+	v.CanPayRefund, v.CanFailRefund = payOut && !(inTrust && (pay.Status == PayReversed || v.Split)), refunds
 	v.CanFail = write && pay.Status == PayPending
 	v.CanComplete = v.CanFail && (!inTrust || trustOK(domain.ActionTrustDeposit))
 }

@@ -317,3 +317,65 @@ func TestSplitPaymentFinishes(t *testing.T) {
 		t.Fatal("the notice stayed")
 	}
 }
+
+// A pending refund of a trust deposit can't be completed once the deposit is reversed, by
+// the payment's Reverse or in the trust ledger: the refund would take the money out of
+// trust a second time and leave the client below zero. The page offers only Failed.
+func TestPendingTrustRefundAfterReversal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		reverse func(f *fx, pay Payment) error
+	}{
+		{"payment reversed", func(f *fx, pay Payment) error {
+			_, err := f.svc.ReversePayment(f.ctx, f.attorney, pay.ID, "Bounced")
+			return err
+		}},
+		{"entry reversed in the trust ledger", func(f *fx, pay Payment) error {
+			_, err := f.trust.Reverse(f.ctx, f.attorney, pay.TrustEntryID, "trust side")
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFx(t)
+			m, client := f.matter("Refund after reversal", billingHourly, 0, 0)
+			pay := f.deposit(m.ID, client, 100_00)
+			pending, err := f.svc.CreatePaymentRefund(f.ctx, f.attorney, pay.ID, RefundInput{AmountCents: 40_00, Reason: "Overpaid"})
+			if err != nil || !pending.Pending() {
+				t.Fatalf("pending refund %+v %v", pending, err)
+			}
+			pg := payPage{newAPI(t, f), pay.ID}
+			finish := `action="` + pg.path() + `/refunds/` + string(pending.ID) + `/status"`
+			if page := pg.html(f.attorney); strings.Count(page, finish) != 2 {
+				t.Fatalf("before the reversal the refund has Completed and Failed:\n%s", page)
+			}
+			if err := tc.reverse(f, pay); err != nil {
+				t.Fatal(err)
+			}
+			entries := len(f.trust.entries(f.ctx))
+			done := RefundStatusInput{Status: RefundCompleted, ReferenceNumber: "2001"}
+			err = mustErr(f.svc.SetPaymentRefundStatus(f.ctx, f.attorney, pay.ID, pending.ID, done, ""))
+			wantCode(t, err, domain.CodeConflict)
+			if !strings.Contains(err.Error(), RefundAfterReversal) {
+				t.Fatalf("refusal: %v", err)
+			}
+			if b := f.trust.balance(f.ctx, m.ID, client); b != noCents || len(f.trust.entries(f.ctx)) != entries {
+				t.Fatalf("a refused refund posted to trust: balance %s", b)
+			}
+			page := pg.html(f.attorney)
+			if strings.Count(page, finish) != 1 || strings.Contains(page, `name="reference_number"`) {
+				t.Fatalf("the page still offers Completed:\n%s", page)
+			}
+			status := "refunds/" + string(pending.ID) + "/status"
+			if e, _ := pg.send(f.attorney, status, "k-1", url.Values{"status": {"completed"}, "reference_number": {"2001"}}); e != RefundAfterReversal {
+				t.Fatalf("the page's refusal: %q", e)
+			}
+			if e, _ := pg.send(f.attorney, status, "k-2", url.Values{"status": {"failed"}}); e != "" {
+				t.Fatal(e)
+			}
+			rows, err := f.svc.ListPaymentRefunds(f.ctx, f.attorney, pay.ID)
+			if err != nil || len(rows) != 1 || rows[0].Status != RefundFailed || f.trust.balance(f.ctx, m.ID, client) != noCents {
+				t.Fatalf("failed refund %+v %v", rows, err)
+			}
+		})
+	}
+}
