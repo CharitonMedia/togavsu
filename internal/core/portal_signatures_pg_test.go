@@ -300,10 +300,14 @@ func TestCORE42SignatureLink(t *testing.T) {
 		}
 	}
 	// A request the client isn't a signer on, and one they can't see.
-	for _, k := range []string{"third", "unknown", "unshared", "attorney"} {
+	for _, k := range []string{"third", "unknown", "unshared"} {
 		if got := averyClient.raw("GET", pathOf(k), nil); got.code != http.StatusNotFound || !strings.Contains(got.body, "for your account") {
 			t.Errorf("%s request for Avery Sample: %d location=%q %s", k, got.code, got.loc, got.body)
 		}
+	}
+	// Shared is the one client switch: an attorney-only file the firm shared opens.
+	if got := averyClient.raw("GET", pathOf("attorney"), nil); got.code != http.StatusSeeOther || got.loc != "/portal/lawpay-docuseal/sign?signing_request_id="+ids["attorney"] {
+		t.Errorf("shared attorney-only request for Avery Sample: %d location=%q %s", got.code, got.loc, got.body)
 	}
 	if got := averyClient.raw("GET", "/portal/signatures/not-an-id", nil); got.code != http.StatusNotFound || got.loc != "" {
 		t.Errorf("bad id: %d location=%q", got.code, got.loc)

@@ -514,6 +514,7 @@ td.nowrap{white-space:nowrap}
 .area-files .folders [aria-current]{font-weight:600}
 .area-files table.files .name{overflow-wrap:anywhere}
 .area-files table.files .acts{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.area-files .share-switch{display:inline-flex;align-items:center;gap:.4rem;white-space:nowrap;cursor:pointer}
 .area-files #progress li.failed{color:var(--danger)}
 .area-files .doc-tender{margin-top:.25rem;font-size:.85rem}
 .area-files .doc-tender .flag-detail{color:var(--muted)}

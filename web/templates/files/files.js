@@ -85,6 +85,20 @@
     api("POST", post.dataset.post, {}).then(function () { window.location.reload(); }, function (err) { window.alert(err.message); });
   });
 
+  // The Share with Client switch. A refused change puts the switch back.
+  document.addEventListener("change", function (e) {
+    var sw = e.target.closest("[data-share]");
+    if (!sw) { return; }
+    var shared = sw.checked;
+    sw.disabled = true;
+    api("PATCH", sw.dataset.share, {shared_with_client: shared}).then(function (f) {
+      sw.checked = f.shared_with_client;
+    }, function (err) {
+      sw.checked = !shared;
+      window.alert(err.message);
+    }).then(function () { sw.disabled = false; });
+  });
+
   var move = document.getElementById("move-form");
   if (move) {
     move.addEventListener("submit", function (e) {

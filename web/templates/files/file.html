@@ -30,7 +30,8 @@
     {{else}}{{with .DocumentTypeID}}<dt>Document type</dt><dd>{{.}}</dd>{{end}}{{end}}
     <dt>Size</dt><dd>{{bytes .Size}}</dd>
     <dt>Versions</dt><dd>{{.Versions}}</dd>
-    {{if .AttorneyOnly}}<dt>Access</dt><dd>Firm only; clients can't see it</dd>{{end}}
+    {{if .AttorneyOnly}}<dt>Access</dt><dd>Restricted; accountants and modules can't see it</dd>{{end}}
+    {{if $.CanShare}}<dt>Client</dt><dd>{{template "share-switch" .}}</dd>{{end}}
     {{if .Record}}<dt>Record</dt><dd><span class="tag record">Kept as record</span> Nobody can replace its contents, move it to another matter or delete it.</dd>{{end}}
   </dl>
   {{with .DocTenderLabels}}

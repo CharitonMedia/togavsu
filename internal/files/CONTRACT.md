@@ -18,7 +18,7 @@ the user id is written to `saved_by`/`made_by`, which reference `users`).
   `file.version_created`, `file.updated`, `file.trashed`, `file.downloaded` (client downloads have
   `actor_kind = client` and `client_visible = 1` for the highlight), `file.purged`.
   `client_visible` is 1 for a client's own action, or for a file that is shared with the
-  client and not attorney-only; an attorney-only file's events are never client-visible.
+  client; an unshared file's events are never client-visible.
 - The OpenAPI contract names more events than these: `file.linked`, `file.quarantine_changed`, `file_upload.*`, `folder.*`,
   `storage_backend.*` and `storage_move.*`. They are pending, listed per operation in
   `events_test.go` (`TestFilesEventsFollowTheContract`), and proposed to the integration

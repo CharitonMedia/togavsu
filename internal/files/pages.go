@@ -68,6 +68,9 @@ type pageData struct {
 	DocumentTypes []DocumentTypeOption
 	CanType       bool
 	Editable      bool
+	// CanShare is true for a person at the firm, who may edit any file these pages show:
+	// they get the Share with Client switch.
+	CanShare bool
 }
 
 // IsType reports whether key is the document type set on the page's file.
@@ -190,7 +193,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	data := pageData{
 		Title: "Files", CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), MatterID: matterID, MatterNumber: m.Number,
-		MatterStatus: m.Status, Folders: folders, Trashed: q.Get("trashed") == "true", Query: q.Get("q"),
+		MatterStatus: m.Status, CanShare: domain.FirmPerson(p), Folders: folders, Trashed: q.Get("trashed") == "true", Query: q.Get("q"),
 	}
 	lq := ListQuery{MatterID: matterID, Trashed: data.Trashed, Text: data.Query}
 	if id := domain.ID(q.Get("folder_id")); id != "" {
@@ -346,7 +349,8 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	data := pageData{Title: f.Name, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Notice: q.Get("notice"), Error: q.Get("error"),
-		Editable: editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil && !f.Record}
+		Editable: editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil && !f.Record,
+		CanShare: domain.FirmPerson(p) && !f.Library}
 	if f.MatterID != nil {
 		data.MatterID = *f.MatterID
 		if m, err := h.Svc.dir.Matter(ctx, *f.MatterID); err == nil {

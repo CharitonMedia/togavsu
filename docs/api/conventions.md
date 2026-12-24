@@ -62,7 +62,7 @@ An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays
 
 Search doesn't match a field the caller would see redacted. Attorney-only audit values and summaries are redacted the same way. History rows and file summaries show withheld text as `{ "redacted": true }`, the OpenAPI `RedactedText` object.
 
-An attorney-only file is different: the whole record is hidden from anyone who can't read it. Attorneys, staff and admins read it. Clients, accountants and a module reading as itself get `not_found` on read, metadata, history, version list, download, archive, and link. Search, activity, widgets, history, and exports leave out its id, title, link, count, and cursor.
+An attorney-only file is different: the whole record is hidden from anyone who can't read it. Attorneys, staff and admins read it. The flag doesn't affect a client: `shared_with_client` alone decides whether the client on the file's matter reads it. Accountants, a module reading as itself, and a client it isn't shared with get `not_found` on read, metadata, history, version list, download, archive, and link. Search, activity, widgets, history, and exports leave out its id, title, link, count, and cursor.
 
 The stored file row decides `attorney_only`, `shared_with_client`, and the file's matter. A flag in the request can't change or skip it.
 
@@ -90,7 +90,7 @@ A module token with no context token runs as the module's service principal. [Th
 
 `createModuleContextToken` creates a context token for a module. `matter_id` in the body is optional; when it's set, the caller must be able to see that matter.
 
-A client context token covers the client's own shared matter. It allows the upload sequence (including `getFileUpload` for that client's upload) and every published client read: shared files, their downloads, and the client's own invoices. Another client's records, an unshared file, or an attorney-only file return `not_found`. The module still needs the operation's scopes, and the token grants no firm role.
+A client context token covers the client's own shared matter. It allows the upload sequence (including `getFileUpload` for that client's upload) and every published client read: shared files, their downloads, and the client's own invoices. Another client's records and an unshared file return `not_found`. The module still needs the operation's scopes, and the token grants no firm role.
 
 ### Task grants
 
@@ -211,7 +211,7 @@ Storage keys never appear in the API. Every download checks the SHA-256; a misma
 
 `createPleading` (`POST /api/v1/matters/{matter_id}/pleadings`, `editor:run`) does what New pleading on a matter does: it takes `type` (motion, notice, answer, or petition) and `title`, and returns the new DOCX file with 201.
 
-`updateFileMetadata` changes `attorney_only`, `shared_with_client`, category, document type, and matter on an existing file without adding a version.
+`updateFileMetadata` changes `attorney_only`, `shared_with_client`, category, document type, and matter on an existing file without adding a version. Moving a file to another matter sets `shared_with_client` to false, even when the same request sets it to true.
 
 `document_type_id` is a key from the firm's own document type list (`listDocumentType`). Staff set it; an empty string clears it, and a retired or unknown key is refused. The text an importer brought in stays in `import_metadata.document_type`. `doc_tender_labels` on `getFile`, `listFile`, and `updateFileMetadata` is Doc Tender's own output, for firm staff; a token needs `doc_tender:read` as well as `files:read`.
 
