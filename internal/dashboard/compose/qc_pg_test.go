@@ -512,6 +512,54 @@ func TestRestoreOutageInBrowser(t *testing.T) {
 	}
 }
 
+// TestNewMatterFieldsInBrowser runs qc/new-matter.mjs in headless Chrome: changing the
+// practice area on New matter swaps the custom fields, and the matter saves with the
+// chosen area's. It runs only with TOGAVSU_UI_QC_NODE_MODULES set (tests/ui/run.sh).
+func TestNewMatterFieldsInBrowser(t *testing.T) {
+	mods := os.Getenv("TOGAVSU_UI_QC_NODE_MODULES")
+	if mods == "" {
+		t.Skip("TOGAVSU_UI_QC_NODE_MODULES is not set")
+	}
+	e := newEnv(t)
+	area := func(name string) string {
+		return e.admin.must(http.StatusCreated, "POST", "/api/v1/practice-areas", map[string]any{"name": name, "active": true}).json["id"].(string)
+	}
+	field := func(label string, areas ...string) string {
+		return e.admin.must(http.StatusCreated, "POST", "/api/v1/custom-field-definitions", map[string]any{"record_type": "matter", "label": label,
+			"field_type": "text", "required": true, "active": true, "practice_area_ids": areas}).json["id"].(string)
+	}
+	first, second := area("Browser probate"), area("Browser family")
+	both, decedent, child := field("Referral note", first, second), field("Decedent", first), field("Child", second)
+
+	target, _ := url.Parse(e.srv.URL)
+	var cookies []map[string]string
+	for _, ck := range e.staff.http.Jar.Cookies(target) {
+		if ck.Name == identity.SessionCookie("").Name || ck.Name == practice.CSRFCookie {
+			cookies = append(cookies, map[string]string{"name": ck.Name, "value": ck.Value})
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"base": e.srv.URL, "cookies": cookies, "both": both,
+		"first": map[string]string{"area": first, "field": decedent}, "second": map[string]string{"area": second, "field": child}})
+	planFile := filepath.Join(t.TempDir(), "plan.json")
+	if err := os.WriteFile(planFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "qc/new-matter.mjs", planFile)
+	cmd.Env = append(os.Environ(), "QC_NODE_MODULES="+mods)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("new matter browser case failed: %v", err)
+	}
+	var id string
+	if err := e.app.Pool.QueryRow(`SELECT id FROM matters WHERE name = 'Browser matter' AND practice_area_id = $1`, second).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	page := e.staff.must(http.StatusOK, "GET", "/practice/matters/"+id, nil).body
+	if !strings.Contains(page, "Both areas") || !strings.Contains(page, "Second area") {
+		t.Fatalf("the matter lacks what was typed in its custom fields:\n%s", page)
+	}
+}
+
 // TestLayoutRepairVisualQC opens the close-matter and new-plan screens in Chrome and
 // checks the warning and the schedule stay on the page, with no console errors.
 func TestLayoutRepairVisualQC(t *testing.T) {
