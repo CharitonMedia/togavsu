@@ -77,7 +77,7 @@ func (s *Service) CreateMatter(ctx context.Context, p domain.Principal, in Matte
 // upgrade still matches.
 func createMatterKey(in MatterInput) MatterInput {
 	in.AssignedStaffID = ""
-	if len(in.AssignedStaffIDs) == 1 {
+	if len(in.AssignedStaffIDs) == k1 {
 		in.AssignedStaffID, in.AssignedStaffIDs = in.AssignedStaffIDs[0], nil
 	}
 	return in
