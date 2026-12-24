@@ -30,6 +30,11 @@ func TestPGUpgradeKeepsFirmOnlySharedFilesHidden(t *testing.T) {
 	if !ok {
 		t.Fatal("migration 2580 has no down section")
 	}
+	// The test database is already at this release, so step back to before 2580 and
+	// run it over the files above, as an update does.
+	if _, err := e.pool.ExecContext(ctx, down); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.pool.ExecContext(ctx, up); err != nil {
 		t.Fatal(err)
 	}
@@ -61,12 +66,42 @@ func TestPGUpgradeKeepsFirmOnlySharedFilesHidden(t *testing.T) {
 		t.Fatalf("client list after the update = %v %v", rows, err)
 	}
 
-	// A rollback never turns sharing back on.
+	// A failed update puts the marks back, but only on files that are still firm-only:
+	// the earlier release hides those from the client either way. A file the firm stopped
+	// keeping to itself in between stays unshared.
+	opened := e.create(e.attorney, NewFile{Name: "draft.pdf", MatterID: e.open, AttorneyOnly: true, SharedWithClient: true}, "synthetic draft")
+	if _, err := e.pool.ExecContext(ctx, up); err == nil {
+		t.Fatal("the update ran twice without its rollback")
+	}
 	if _, err := e.pool.ExecContext(ctx, down); err != nil {
 		t.Fatal(err)
 	}
-	flag("after a rollback", both, 0)
-	flag("after a rollback", trashed, 0)
+	if _, err := e.pool.ExecContext(ctx, up); err != nil {
+		t.Fatal(err)
+	}
+	flag("after the update again", opened, 0)
+	if _, err := e.pool.ExecContext(ctx, `UPDATE files SET attorney_only = 0 WHERE id = $1`, string(opened.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.ExecContext(ctx, down); err != nil {
+		t.Fatal(err)
+	}
+	flag("after a rollback", both, 1)
+	flag("after a rollback", trashed, 1)
+	flag("after a rollback", shared, 1)
+	flag("after a rollback", opened, 0)
+	var left int
+	if err := e.pool.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_name = 'files_unshared_2580'`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("the rollback left its table: %d %v", left, err)
+	}
+
+	// The update runs again and hides them again.
+	if _, err := e.pool.ExecContext(ctx, up); err != nil {
+		t.Fatal(err)
+	}
+	flag("updated again", both, 0)
+	flag("updated again", trashed, 0)
+	clientGets("updated again", both, http.StatusNotFound)
 
 	// Someone at the firm shares the firm-only file again on purpose.
 	if code, body := e.call(e.as(e.attorney), "PATCH", "/api/v1/files/"+string(both.ID), `{"shared_with_client":true}`); code != http.StatusOK {

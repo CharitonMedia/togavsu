@@ -403,6 +403,7 @@ var carrySkip = map[string]bool{
 	"billing_projection_versions": true,
 	"billing_core_rows_backfill":  true,
 	"billing_time_rows_backfill":  true,
+	"files_unshared_2580":         true,
 	"file_search_text":            true,
 	"mail_outbox":                 true,
 	"module_egress_mail_batches":  true,
