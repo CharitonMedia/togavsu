@@ -117,6 +117,7 @@ SERVICE_PRINCIPAL_OPERATIONS = BACKGROUND_READ_OPERATIONS | frozenset(
         "updateContactEmail",
         "getContactEmail",
         "listContactEmail",
+        "createContactAddress",
         "createContactPhone",
         "updateContactPhone",
         "getContactPhone",

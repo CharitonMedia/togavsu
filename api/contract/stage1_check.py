@@ -517,6 +517,11 @@ def write_stage1_documents() -> None:
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "IMPORT-03 and IMPORT-04: Invoice adds due_on and source_status (staff-only); InvoiceWrite adds optional sent_at, paid_at, source_status, and payments (InvoicePaymentImport); ApplyTrust adds optional effective_on; reversePayment uses PaymentReversalRequest (optional effective_on); TrustEntry and TrustEntryWrite add optional invoice_id for transfer_to_operating links; reverseTrustEntry uses TrustReversalRequest (optional effective_on).",
             },
+            {
+                "id": "contact-address-service-writes",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json"],
+                "change": "createContactAddress takes a module service principal with contacts:write, and settings add modules.service_call_limit.createContactAddress.",
+            },
         ],
         "intentional_corrections": [
             {

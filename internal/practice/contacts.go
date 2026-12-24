@@ -282,7 +282,14 @@ func (s *Service) AddEmail(ctx context.Context, p domain.Principal, contact doma
 }
 
 // AddAddress stores an address without overwriting an earlier one.
-func (s *Service) AddAddress(ctx context.Context, p domain.Principal, row domain.ContactAddress) (_ domain.ContactAddress, err error) {
+func (s *Service) AddAddress(ctx context.Context, p domain.Principal, row domain.ContactAddress) (domain.ContactAddress, error) {
+	return s.AddAddressOnce(ctx, p, row, "")
+}
+
+// AddAddressOnce is AddAddress for a request with an Idempotency-Key: the same key and
+// address answer the first row, and a different address conflicts. Module tokens share one
+// actor, so the key is also bound to the module.
+func (s *Service) AddAddressOnce(ctx context.Context, p domain.Principal, row domain.ContactAddress, key string) (_ domain.ContactAddress, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	if err := s.readableContact(ctx, p, row.ContactID); err != nil {
@@ -290,6 +297,15 @@ func (s *Service) AddAddress(ctx context.Context, p domain.Principal, row domain
 	}
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return domain.ContactAddress{}, err
+	}
+	var replay domain.ContactAddress
+	hit, hold, err := s.idemBegin(ctx, p, key, "create_contact_address", p.ModuleID, row, &replay)
+	if err != nil {
+		return domain.ContactAddress{}, err
+	}
+	defer hold.abort()
+	if hit {
+		return replay, nil
 	}
 	meta, err := s.meta(p)
 	if err != nil {
@@ -308,6 +324,9 @@ func (s *Service) AddAddress(ctx context.Context, p domain.Principal, row domain
 		ContactID: row.ContactID, Entity: "contact_address", EntityID: row.ID, Field: "line1", New: row.Line1, Kind: "create",
 		Action: "contact.address_added", Summary: "Added an address",
 	}}); err != nil {
+		return domain.ContactAddress{}, err
+	}
+	if err := hold.finish(ctx, row); err != nil {
 		return domain.ContactAddress{}, err
 	}
 	return row, nil

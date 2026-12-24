@@ -318,11 +318,11 @@ func (h *Handler) createAddressJSON(w http.ResponseWriter, r *http.Request, p do
 	if !decodeJSON(w, r.Body, &body) {
 		return
 	}
-	row, err := h.Svc.AddAddress(r.Context(), p, domain.ContactAddress{
+	row, err := h.Svc.AddAddressOnce(r.Context(), p, domain.ContactAddress{
 		ContactID: body.ContactID, Label: body.Label, Primary: body.Primary, Line1: body.Line1, Line2: body.Line2,
 		City: body.City, Region: body.Region, PostalCode: body.Postal, Country: body.Country,
 		EffectiveFrom: body.From, EffectiveTo: body.To,
-	})
+	}, r.Header.Get("Idempotency-Key"))
 	writeDoc(w, http.StatusCreated, row, err, addressDoc)
 }
 

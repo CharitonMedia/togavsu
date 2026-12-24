@@ -1001,6 +1001,57 @@ func TestCSVNeutralizesFormulas(t *testing.T) {
 	}
 }
 
+// TestCreateAddressIdempotencyKey: a retried POST creates one address and answers the
+// same row; the key refuses a different body and another module.
+func TestCreateAddressIdempotencyKey(t *testing.T) {
+	svc, _ := newSvc(t)
+	staff := person(tid(3), domain.RoleStaff)
+	contact, err := svc.CreateContact(context.Background(), staff, ContactInput{Kind: KindPerson, GivenName: "Pat", FamilyName: "Lee"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(line1, key string) (int, string) {
+		t.Helper()
+		return postJSON(t, svc, staff, "/api/v1/contact-addresses", map[string]any{
+			"contact_id": contact.ID, "line1": line1, "city": "Kirksville", "effective_from": "2026-01-01",
+		}, key)
+	}
+	want := func(what string, n int) {
+		t.Helper()
+		if got := len(svc.db.Addresses(contact.ID)); got != n {
+			t.Fatalf("%s: %d addresses, want %d", what, got, n)
+		}
+	}
+	code, first := post("1 Main St", "address-key")
+	if code != http.StatusCreated {
+		t.Fatalf("create: %d %s", code, first)
+	}
+	if code, again := post("1 Main St", "address-key"); code != http.StatusCreated || again != first {
+		t.Fatalf("retry: %d %s, first %s", code, again, first)
+	}
+	want("after a retry", 1)
+	if code, body := post("2 Main St", "address-key"); code != http.StatusConflict {
+		t.Fatalf("different body: %d %s", code, body)
+	}
+	// Module tokens share one actor, so the key is also bound to the module.
+	row := domain.ContactAddress{ContactID: contact.ID, Line1: "4 Main St", City: "Kirksville"}
+	module := domain.Principal{Source: domain.SourceService, ModuleID: "intake-a", Roles: []domain.Role{domain.RoleStaff}}
+	if _, err := svc.AddAddressOnce(context.Background(), module, row, "module-key"); err != nil {
+		t.Fatal(err)
+	}
+	module.ModuleID = "intake-b"
+	if _, err := svc.AddAddressOnce(context.Background(), module, row, "module-key"); !isCode(err, domain.CodeConflict) {
+		t.Fatalf("another module: %v", err)
+	}
+	want("after conflicts", 2)
+	for range 2 {
+		if code, body := post("3 Main St", ""); code != http.StatusCreated {
+			t.Fatalf("no key: %d %s", code, body)
+		}
+	}
+	want("without a key", 4)
+}
+
 func TestIdempotencyReserveIsAtomic(t *testing.T) {
 	svc, _ := newSvc(t)
 	ctx := context.Background()
