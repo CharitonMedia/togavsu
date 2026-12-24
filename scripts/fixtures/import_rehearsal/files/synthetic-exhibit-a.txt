@@ -1,0 +1,6 @@
+SYNTHETIC EXHIBIT A (REHEARSAL FIXTURE ONLY)
+Matter: SYN-2023-001
+Reference: LEG-CASE-881
+
+Synthetic exhibit bytes used to verify staged file upload, unavailable-metadata
+provenance tracking, and SHA-256 download verification during local rehearsal.
