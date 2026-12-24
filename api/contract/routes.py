@@ -6336,6 +6336,7 @@ def _modules(api: Contract) -> None:
         roles=ADMIN,
         scopes=["modules:read"],
         response_schema=_page("ModuleContractLinkOption"),
+        paginate=True,
     )
     api.add(
         "post",
