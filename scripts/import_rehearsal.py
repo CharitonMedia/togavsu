@@ -136,9 +136,6 @@ ALLOWED_FIELDS: dict[str, set[str]] = {
         "opposing_party",
         "matter_rate_cents",
         "flat_fee_cents",
-        "evergreen_minimum_cents",
-        "pro_bono",
-        "zero_fee",
         "imported",
         "default_number",
         "custom_fields",
@@ -978,9 +975,13 @@ def validate_bundle(
             if sid in matter_ids:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "source_id", "value": sid})
             matter_ids.add(sid)
-        if not row.get("number") and not row.get("default_number"):
+        num = str(row.get("number") or "").strip()
+        if not num and not row.get("default_number"):
             findings["missing_required"].append({"section": sec, "index": idx, "source_id": sid, "field": "number"})
-        num = str(row.get("number", "")).strip()
+        elif num and row.get("default_number"):
+            findings["ambiguous_mappings"].append(
+                {"section": sec, "index": idx, "source_id": sid, "field": "number,default_number", "value": num, "reason": "cannot supply both explicit number and default_number=true"}
+            )
         if num:
             if num in matter_numbers:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "number", "value": num})
@@ -996,13 +997,16 @@ def validate_bundle(
             findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "status", "value": status})
         if row.get("opened_on") and not valid_date(row["opened_on"]):
             findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "opened_on", "value": row["opened_on"]})
+        closed_val = str(row.get("closed_on") or "").strip()
         if status == "closed":
-            if not row.get("closed_on"):
+            if not closed_val:
                 findings["missing_required"].append({"section": sec, "index": idx, "source_id": sid, "field": "closed_on"})
-            elif not valid_date(row["closed_on"]):
+            elif not valid_date(closed_val):
                 findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "closed_on", "value": row["closed_on"]})
-            elif row.get("opened_on") and valid_date(row["opened_on"]) and row["closed_on"] < row["opened_on"]:
+            elif row.get("opened_on") and valid_date(row["opened_on"]) and closed_val < row["opened_on"]:
                 findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "closed_on", "reason": "closed_on before opened_on"})
+        elif closed_val:
+            findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "closed_on", "value": row["closed_on"], "reason": "closed_on is only allowed when status is closed"})
         resolved_pa_id = _validate_ref_selector(
             sec,
             idx,
@@ -1478,6 +1482,16 @@ def validate_bundle(
                     findings["ambiguous_mappings"].append(
                         {"section": sec, "index": idx, "source_id": sid, "field": "contact_source_id", "value": csid_t, "reason": "contact is not a client party on the matter"}
                     )
+                if sec == "trust_ledger_entries" and row.get("invoice_source_id"):
+                    inv_sid_t = row["invoice_source_id"]
+                    if row.get("entry_type") and row["entry_type"] != "transfer_to_operating":
+                        findings["invalid_values"].append(
+                            {"section": sec, "index": idx, "source_id": sid, "field": "invoice_source_id", "value": inv_sid_t, "reason": "invoice_source_id is only allowed on transfer_to_operating entries"}
+                        )
+                    elif inv_sid_t in invoice_matters and msid_t and invoice_matters[inv_sid_t] != msid_t:
+                        findings["ambiguous_mappings"].append(
+                            {"section": sec, "index": idx, "source_id": sid, "field": "invoice_source_id", "value": inv_sid_t, "reason": "invoice belongs to a different matter"}
+                        )
             elif sec == "trust_applications":
                 csid_t = row.get("contact_source_id")
                 inv_msid = invoice_matters.get(row.get("invoice_source_id") or "")

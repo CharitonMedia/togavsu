@@ -571,6 +571,37 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             "status": "closed",  # missing closed_on
             "opened_on": "2023-01-20",
         })
+        bad_bundle["matters"].append({
+            "source_id": "m-whitespace-num",
+            "number": "   ",
+            "name": "Whitespace Number Matter",
+            "practice_area_source_id": "pa-civil",
+            "billing_type": "hourly",
+            "status": "open",
+            "opened_on": "2023-01-20",
+        })
+        bad_bundle["matters"].append({
+            "source_id": "m-both-num",
+            "number": "SYN-BOTH-1",
+            "default_number": True,
+            "name": "Conflicting Number Matter",
+            "practice_area_source_id": "pa-civil",
+            "billing_type": "hourly",
+            "status": "open",
+            "opened_on": "2023-01-20",
+        })
+        bad_bundle["trust_ledger_entries"].append({
+            "source_id": "tl-cross-matter-inv",
+            "trust_account_source_id": "ta-iolta",
+            "contact_source_id": "c-jordan",
+            "matter_source_id": "m-open-2",
+            "invoice_source_id": "inv-2",  # inv-2 belongs to m-open-1, not m-open-2
+            "entry_type": "transfer_to_operating",
+            "amount_cents": 1000,
+            "method": "other",
+            "effective_on": "2023-04-25",
+            "description": "Cross-matter trust transfer",
+        })
         bad_bundle["conflict_records"].append({
             "source_id": 123,  # non-string source_id must be rejected
             "name": "Numeric ID Conflict",
@@ -708,6 +739,7 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "quantity" for f in findings["unknown_fields"]))
             self.assertTrue(any(f["field"] == "closed_on" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "contacts" and f["field"] == "custom_fields.required_bar_id" for f in findings["missing_required"]))
+            self.assertTrue(any(f["section"] == "matters" and f.get("source_id") == "m-whitespace-num" and f["field"] == "number" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "options" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "description" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoices" and f["field"] == "void_reason" for f in findings["missing_required"]))
@@ -722,6 +754,8 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["section"] == "payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" and f["value"] == "tp-2" for f in findings["duplicates"]))
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "matters" and f.get("source_id") == "m-both-num" and f["field"] == "number,default_number" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "trust_ledger_entries" and f.get("source_id") == "tl-cross-matter-inv" and f["field"] == "invoice_source_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "matter_parties" and f["field"] == "primary" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "target_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "field_type" for f in findings["ambiguous_mappings"]))
