@@ -69,6 +69,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "import-record-provenance", Min: 2500, Max: 2509},
 		{Task: "import-financial-history", Min: 2510, Max: 2519},
 		{Task: "matter-fields", Min: 2520, Max: 2529},
+		{Task: "billing-time-rows", Min: 2560, Max: 2569},
 	}
 }
 

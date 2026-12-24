@@ -402,6 +402,7 @@ var carrySkip = map[string]bool{
 	"billing_unbilled":            true,
 	"billing_projection_versions": true,
 	"billing_core_rows_backfill":  true,
+	"billing_time_rows_backfill":  true,
 	"file_search_text":            true,
 	"mail_outbox":                 true,
 	"module_egress_mail_batches":  true,
@@ -433,8 +434,8 @@ func CarryHistory(table string) bool {
 // carryMirrors are the core tables that copy practice and billing records, by table: the
 // column that holds the id of the record each row copies. The practice store writes
 // core.matters, contacts, notes, practice_areas, counties and referral_sources under
-// the record's id; the billing store writes invoices, payments and expenses the same way,
-// and invoice_lines under the invoice's id. Listed apart, each record would show twice,
+// the record's id; the billing store writes invoices, payments, expenses and time entries
+// the same way, and invoice_lines under the invoice's id. Listed apart, each record would show twice,
 // and bringing back one without the other would leave the copy behind (an added matter
 // with no core.matters row has nothing for its trust entries to point at).
 var carryMirrors = map[string]string{
@@ -447,6 +448,7 @@ var carryMirrors = map[string]string{
 	"core.invoices":         "id",
 	"core.payments":         "id",
 	"core.expenses":         "id",
+	"core.time_entries":     "id",
 	"core.invoice_lines":    "invoice_id",
 }
 

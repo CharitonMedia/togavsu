@@ -359,6 +359,9 @@ func (s *Service) nextNumber(ctx context.Context, issuedOn string) (string, erro
 	}
 }
 
+// Hours is minutes as every billing screen shows time: hours to two decimals.
+func Hours(minutes int64) string { return hours(minutes) }
+
 func hours(minutes int64) string { return string(appendHours(nil, minutes)) }
 
 // appendHours appends hours(minutes) to b: whole hours, a point, then two digits of the

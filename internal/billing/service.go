@@ -240,6 +240,8 @@ type Service struct {
 	mu   sync.Mutex
 	// processors is the module runtime's payment processor seam (processor.go).
 	processors Processors
+	// timeHolders names the modules whose rows point at a time entry (SetTimeHolders).
+	timeHolders func(context.Context, domain.ID) ([]string, error)
 	// plans is payment plans' wiring from the core (plans_service.go).
 	plans  PlanDeps
 	lawpay LawPayDeps
@@ -270,6 +272,12 @@ func New(d Deps) (*Service, error) {
 		d.NewID = domain.NewID
 	}
 	return &Service{d: d, gate: access.New(d.Matters)}, nil
+}
+
+// SetTimeHolders connects the module runtime's check for rows that point at a time entry.
+// DeleteTime refuses an entry a module holds.
+func (s *Service) SetTimeHolders(holders func(context.Context, domain.ID) ([]string, error)) {
+	s.timeHolders = holders
 }
 
 func (s *Service) now() time.Time { return s.d.Now().UTC() }

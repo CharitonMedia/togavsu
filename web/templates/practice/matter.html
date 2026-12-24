@@ -83,7 +83,7 @@
   {{if eq $id "glance"}}{{with .Pg.Matter.Glance}}
   <div class="glance-grid">
     <div><span class="label">Stage</span><span class="value">{{if .Stage}}{{.Stage}}{{else}}Not set{{end}}</span></div>
-    <div><span class="label">Time logged</span><span class="value">{{.TimeHours}} h</span><span class="sub">{{.TimeEntries}} entries</span></div>
+    {{if .HasTime}}<div><span class="label">Time logged</span><span class="value">{{.TimeHours}} h</span><span class="sub">{{.TimeEntries}} {{if eq .TimeEntries 1}}entry{{else}}entries{{end}}</span></div>{{end}}
     <div><span class="label">Days open</span><span class="value">{{.DaysOpen}}</span></div>
     <div><span class="label">Invoices</span><span class="value">{{.Invoices}}</span></div>
     {{with $.M.Extras}}{{if .HasFiles}}<div><span class="label">Documents</span><span class="value">{{.Files}}{{if .FilesMore}}+{{end}}</span></div>{{end}}{{end}}

@@ -25357,7 +25357,7 @@
       "delete": {
         "operationId": "deleteTimeEntry",
         "summary": "Delete a time entry",
-        "description": "Deletes the time entry.",
+        "description": "Deletes the time entry. An entry on an invoice, or one that a module's records are linked to, returns 409 conflict. The message names the modules.",
         "tags": [
           "Billing"
         ],

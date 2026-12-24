@@ -621,6 +621,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.openLawPay(cfg.LawPayGateway, cfg.Key)
 	app.openPlans()
 	app.Practice.SetEvergreenStore(app.Trust)
+	app.Practice.SetMatterTime(func(ctx context.Context, p domain.Principal, matter domain.ID) (string, int, error) {
+		minutes, entries, err := app.Billing.MatterTime(ctx, p, matter)
+		return billing.Hours(minutes), entries, err
+	})
 	ph.Panels = app.matterPanels
 	ph.PhoneItems = app.contactPhoneRows
 	// The matter page keeps each user's arrangement and named setups in the dashboard's
@@ -667,6 +671,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.Files.PurgeHolders = func(ctx context.Context, id domain.ID) ([]string, error) {
 		return ext.Modules.Schemas().Holders(ctx, "files", id)
 	}
+	app.Billing.SetTimeHolders(func(ctx context.Context, id domain.ID) ([]string, error) {
+		return ext.Modules.Schemas().Holders(ctx, "time_entries", id)
+	})
 	modMux, ok := ext.modH.Routes().(*http.ServeMux)
 	if !ok {
 		return fail(errors.New("core: the module handler is not a ServeMux"))
