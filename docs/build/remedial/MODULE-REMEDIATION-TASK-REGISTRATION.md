@@ -12,3 +12,4 @@ The task IDs are:
 - `b3-remedial-client-portal-share` -> Client Portal single-switch attachment behavior.
 
 Each assignment has a separate owner-locked `task:<id>` contract. The existing module tasks and scopes are unchanged. These tasks are not dispatched until the registry lock and this registration PR are merged through normal branch protection.
+- `b3-remedial-intake` -> Intake: safe cross-user workflow recovery after partial writes, pro_bono matter flag propagation, public contact-address write, and removal of the three resolved pending limitations.
