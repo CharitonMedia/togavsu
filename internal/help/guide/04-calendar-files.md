@@ -40,6 +40,8 @@ Drag files onto the upload box, or click it to pick them. Files go up in pieces,
 
 Under **Folders**, click a folder to see only its files, **All files** to see everything, or **Trash** for what's been thrown out. Each file has **Open** and **Download** buttons, plus **Move to trash**. In Trash, that last button is **Restore**. When Doc Tender has made a Markdown copy, its name shows as a link beside the file. If a scanner quarantined a version, you have to confirm before it opens.
 
+The **Share with Client** switch, in the list and on the file's own page, decides whether the matter's client can see and download the file in the portal. New files start with it off, and turning it off takes the file away at once. Moving a file to another matter turns it off too.
+
 Check **Keep as a record** before you upload to keep the new files as records, for example a text message saved in full. A record shows **Kept as record**. Nobody, admins included, can replace its contents, put it in the trash or move it to another matter, so it has no **Move to trash** button. You can still rename it or move it to another folder.
 
 Each file also shows its Doc Tender status. Doc Tender names new files and records a category on each. Anything it can't settle goes to its review queue; the file itself stays in this list. See [Doc Tender](/help/topics/doc-tender) for what it does with each file type and how it builds names.
