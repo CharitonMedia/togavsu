@@ -17,5 +17,8 @@
   // Taken out, not hidden: a hidden first submit button would still answer the Enter key.
   if (button) button.remove();
   area.addEventListener("change", show);
+  // Coming back to the page, the browser puts the chosen area back after this script has
+  // run, with no change event.
+  window.addEventListener("pageshow", show);
   show();
 })();

@@ -49,7 +49,23 @@ func (s *Service) versionView(ctx context.Context, v domain.FileVersion) (Versio
 	}, nil
 }
 
-// Versions lists every version of a visible file, oldest first.
+// olderHidden reports whether versionID is a version p may not see: a client reads the
+// current version of a shared file, never an earlier draft or anything made from one.
+func olderHidden(p domain.Principal, f fileRow, versionID domain.ID) bool {
+	return clientOnly(p) && versionID != f.CurrentVersionID
+}
+
+// versionFor is versionView as p sees it. A version's note is the firm's own.
+func (s *Service) versionFor(ctx context.Context, p domain.Principal, v domain.FileVersion) (VersionView, error) {
+	vv, err := s.versionView(ctx, v)
+	if clientOnly(p) {
+		vv.Note = ""
+	}
+	return vv, err
+}
+
+// Versions lists every version of a visible file, oldest first. A client gets the current
+// version alone, without its note.
 func (s *Service) Versions(ctx context.Context, p domain.Principal, fileID domain.ID) ([]VersionView, error) {
 	f, err := s.loadFile(ctx, fileID)
 	if err != nil {
@@ -64,7 +80,10 @@ func (s *Service) Versions(ctx context.Context, p domain.Principal, fileID domai
 	}
 	out := make([]VersionView, 0, len(vs))
 	for _, v := range vs {
-		vv, err := s.versionView(ctx, v)
+		if olderHidden(p, f, v.ID) {
+			continue
+		}
+		vv, err := s.versionFor(ctx, p, v)
 		if err != nil {
 			return nil, err
 		}
@@ -73,7 +92,8 @@ func (s *Service) Versions(ctx context.Context, p domain.Principal, fileID domai
 	return out, nil
 }
 
-// fileVersion loads a version that belongs to a file the caller may read.
+// fileVersion loads a version that belongs to a file the caller may read. An older
+// version is not found for a client, unless the firm sent them that one (SetSentToClient).
 func (s *Service) fileVersion(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) (fileRow, domain.FileVersion, error) {
 	f, err := s.loadFile(ctx, fileID)
 	if err != nil {
@@ -89,7 +109,21 @@ func (s *Service) fileVersion(ctx context.Context, p domain.Principal, fileID, v
 	if errors.Is(err, repository.ErrNotFound) || (err == nil && v.FileID != f.ID) {
 		return fileRow{}, domain.FileVersion{}, domain.NotFound("version")
 	}
-	return f, v, err
+	if err != nil {
+		return fileRow{}, domain.FileVersion{}, err
+	}
+	if olderHidden(p, f, v.ID) {
+		sent := false
+		if s.sentToClient != nil {
+			if sent, err = s.sentToClient(ctx, f.MatterID, f.ID, v.ID); err != nil {
+				return fileRow{}, domain.FileVersion{}, err
+			}
+		}
+		if !sent {
+			return fileRow{}, domain.FileVersion{}, domain.NotFound("version")
+		}
+	}
+	return f, v, nil
 }
 
 // Version reads one version.
@@ -98,7 +132,7 @@ func (s *Service) Version(ctx context.Context, p domain.Principal, fileID, versi
 	if err != nil {
 		return VersionView{}, err
 	}
-	return s.versionView(ctx, v)
+	return s.versionFor(ctx, p, v)
 }
 
 // ErrQuarantined means a quarantined version needs the user's confirmation.
@@ -327,7 +361,8 @@ func (s *Service) AddRendition(ctx context.Context, p domain.Principal, fileID, 
 	return renditionView(f, row), nil
 }
 
-// Renditions lists a visible file's renditions, oldest first.
+// Renditions lists a visible file's renditions, oldest first. A client sees only those
+// made from the current version.
 // CORE-30: a module service principal sees only the markdown kind.
 func (s *Service) Renditions(ctx context.Context, p domain.Principal, fileID domain.ID) ([]RenditionView, error) {
 	f, err := s.loadFile(ctx, fileID)
@@ -343,7 +378,7 @@ func (s *Service) Renditions(ctx context.Context, p domain.Principal, fileID dom
 	}
 	out := make([]RenditionView, 0, len(rs))
 	for _, r := range rs {
-		if moduleOnly(p) && r.Kind != "markdown" {
+		if moduleOnly(p) && r.Kind != "markdown" || olderHidden(p, f, r.FileVersionID) {
 			continue
 		}
 		out = append(out, renditionView(f, r))
@@ -373,7 +408,7 @@ func (s *Service) OpenRendition(ctx context.Context, p domain.Principal, fileID,
 		return nil, err
 	}
 	v, err := s.st.getVersion(ctx, r.FileVersionID)
-	if err != nil || v.FileID != f.ID {
+	if err != nil || v.FileID != f.ID || olderHidden(p, f, v.ID) {
 		return nil, domain.NotFound("rendition")
 	}
 	if moduleOnly(p) && r.Kind != "markdown" {
@@ -417,7 +452,7 @@ func (s *Service) MarkdownCopy(ctx context.Context, p domain.Principal, fileID d
 	}
 	skippedQuarantine := false
 	for i := len(rs) - 1; i >= 0; i-- {
-		if rs[i].Kind != "markdown" {
+		if rs[i].Kind != "markdown" || olderHidden(p, f, rs[i].FileVersionID) {
 			continue
 		}
 		v, err := s.st.getVersion(ctx, rs[i].FileVersionID)
@@ -746,7 +781,7 @@ func (s *Service) resolveArchiveEntries(ctx context.Context, p domain.Principal,
 				return nil, err
 			}
 			ver, err = s.st.getVersion(ctx, r.FileVersionID)
-			if err != nil || ver.FileID != f.ID {
+			if err != nil || ver.FileID != f.ID || olderHidden(p, f, ver.ID) {
 				return nil, domain.NotFound("rendition")
 			}
 			obj = renditionObject(r, f.ID)

@@ -38,8 +38,12 @@ var historyFields = map[string]string{
 var actorKinds = map[string]string{"staff": "Someone at the firm", "client": "The client", "agent": "An agent", "module": "A module", "system": "Togavsu"}
 
 // fileControls fills the file page's Actions, Versions and History panels for p. A
-// reader who may not change the file gets the two lists and no control.
+// reader who may not change the file gets the two lists and no control. A client gets
+// none of it.
 func (h *Handler) fileControls(ctx context.Context, p domain.Principal, f FileView, vs []VersionView, data *pageData) error {
+	if clientOnly(p) {
+		return nil
+	}
 	can, err := h.Svc.CanChange(ctx, p, f.ID)
 	if err != nil {
 		return err

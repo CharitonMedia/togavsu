@@ -152,8 +152,8 @@ func TestPGDropFolderRefusedDeleteThenPurgedIsTakenAgain(t *testing.T) {
 
 // TestPGUnsharedEventsAreNotClientVisible is checkpoint 3 finding 2 under the one client
 // visibility control: an attorney-only file that isn't shared never produces
-// client-visible timeline rows, while a shared file and a client's own download do,
-// whether or not the file is also attorney-only.
+// client-visible timeline rows, while adding a shared file and a client's own download do.
+// Staff changes to a shared file, such as a rename, stay the firm's.
 func TestPGUnsharedEventsAreNotClientVisible(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -222,7 +222,7 @@ func TestPGUnsharedEventsAreNotClientVisible(t *testing.T) {
 	if _, err := e.svc.Rename(ctx, e.attorney, shared.ID, "engagement letter (attorney notes).pdf"); err != nil {
 		t.Fatal(err)
 	}
-	if shown, hidden := visible(shared.ID); shown != 4 || hidden != 0 {
+	if shown, hidden := visible(shared.ID); shown != 2 || hidden != 2 {
 		t.Fatalf("after attorney-only: %d client-visible, %d hidden", shown, hidden)
 	}
 }

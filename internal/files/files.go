@@ -590,7 +590,7 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 				return err
 			}
 		}
-		if err := s.event(ctx, p, f, "file.version_created", "Added "+f.Name); err != nil {
+		if err := s.event(ctx, p, f, "file.version_created", domain.FileAddedSummary+f.Name); err != nil {
 			return err
 		}
 		if extra != nil {
@@ -813,7 +813,7 @@ type ListQuery struct {
 // List returns the files the caller may see, in id order, with the next cursor.
 // Every row passes the same role, client-scope and attorney-only check as a direct read.
 func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]FileView, domain.ID, error) {
-	fq := fileQuery{MatterID: q.MatterID, ContactID: q.ContactID, Trashed: q.Trashed, Library: q.Library, Text: q.Text, After: q.Cursor,
+	fq := fileQuery{MatterID: q.MatterID, ContactID: q.ContactID, Trashed: q.Trashed, Library: q.Library, Text: q.Text, CurrentText: clientOnly(p), After: q.Cursor,
 		Category: q.CategoryID, DocumentType: q.DocumentTypeID, AttorneyOnly: q.AttorneyOnly}
 	if q.FolderID != nil {
 		folder := string(*q.FolderID)
@@ -859,7 +859,9 @@ func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]
 	}
 }
 
-// Search is Files search: the name and the Markdown copy, inside the caller's access.
+// Search is Files search: the name and the Markdown copy, inside the caller's access. A
+// client's search skips a copy made from an older version, so until a new version is
+// processed it matches on the name alone.
 func (s *Service) Search(ctx context.Context, p domain.Principal, text string, limit int) ([]FileView, error) {
 	if strings.TrimSpace(text) == "" {
 		return []FileView{}, nil
@@ -1088,6 +1090,9 @@ func (s *Service) Rename(ctx context.Context, p domain.Principal, id domain.ID, 
 			}
 			next += "." + f.Extension
 		}
+		if strings.TrimSpace(strings.TrimSuffix(next, "."+f.Extension)) == "" {
+			return "", "", domain.Invalid("name", "Type a name for the file.")
+		}
 		if err := validName(next); err != nil {
 			return "", "", err
 		}
@@ -1305,7 +1310,11 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 				return err
 			}
 		}
-		if err := s.event(ctx, p, next, "file.updated", "Changed "+next.Name); err != nil {
+		summary := "Changed " + next.Name
+		if next.SharedWithClient && !f.SharedWithClient {
+			summary = domain.FileSharedSummary + next.Name + " with the client"
+		}
+		if err := s.event(ctx, p, next, "file.updated", summary); err != nil {
 			return err
 		}
 		out = viewFor(p, next, nil)
@@ -1474,8 +1483,12 @@ type HistoryEntry struct {
 }
 
 // History is the file's history card: field edits and version saves together, from
-// the audit log, oldest first.
+// the audit log, oldest first. It names earlier versions and what staff changed, so a
+// client is refused.
 func (s *Service) History(ctx context.Context, p domain.Principal, id domain.ID) ([]HistoryEntry, error) {
+	if clientOnly(p) {
+		return nil, domain.Forbidden("a file's history is for the firm")
+	}
 	f, err := s.loadFile(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1514,14 +1527,13 @@ func (s *Service) History(ctx context.Context, p domain.Principal, id domain.ID)
 // of the flag itself, and blanks the old value of each field's first change after an
 // attorney-only stretch, since that value was set while the file was hidden.
 func (s *Service) historyFor(ctx context.Context, p domain.Principal, f fileRow, rows []domain.AuditEntry) ([]domain.AuditEntry, error) {
-	isClient := clientOnly(p)
 	hidden := f
 	hidden.AttorneyOnly = true
 	d, err := s.decide(ctx, p, hidden, domain.ActionRead, nil)
 	if err != nil {
 		return nil, err
 	}
-	if d.Allow && !d.Redact && !isClient {
+	if d.Allow && !d.Redact {
 		return rows, nil
 	}
 	restricted := f.AttorneyOnly
@@ -1543,9 +1555,6 @@ func (s *Service) historyFor(ctx context.Context, p domain.Principal, f fileRow,
 			continue
 		}
 		if restricted {
-			continue
-		}
-		if isClient && a.Field == "import_metadata" {
 			continue
 		}
 		if after && !fresh[a.Field] {

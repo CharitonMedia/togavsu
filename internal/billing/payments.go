@@ -147,6 +147,16 @@ func (s *Service) Payments(ctx context.Context, p domain.Principal, f PaymentFil
 	return out, nil
 }
 
+// payerOnMatter refuses a payer who is no party on the matter. A write that saves a payment
+// built before it began checks again, under the lock HoldMoney takes: the payer may have
+// been taken off the matter meanwhile.
+func (s *Service) payerOnMatter(matter, contact domain.ID) error {
+	if contact.IsZero() || !s.isParty(matter, contact) {
+		return domain.Invalid("contact_id", "The payer must be a party on the matter.")
+	}
+	return nil
+}
+
 func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in PaymentInput) (Payment, error) {
 	if strings.EqualFold(strings.TrimSpace(sourceOf(p, in.Source)), BuiltinLawPay) {
 		return Payment{}, domain.Invalid("source", "lawpay is reserved for the built-in payment flow")
@@ -177,8 +187,8 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	if _, err := s.matter(ctx, in.MatterID); err != nil {
 		return Payment{}, err
 	}
-	if in.ContactID.IsZero() || !s.isParty(in.MatterID, in.ContactID) {
-		return Payment{}, domain.Invalid("contact_id", "The payer must be a party on the matter.")
+	if err := s.payerOnMatter(in.MatterID, in.ContactID); err != nil {
+		return Payment{}, err
 	}
 	switch in.Destination {
 	case DestOperating:
@@ -276,7 +286,11 @@ func (s *Service) createPayments(ctx context.Context, p domain.Principal, items 
 	}
 	err := s.write(ctx, p, func(t *txn) error {
 		for i := range rows {
-			if err := s.insertPayment(t, &rows[i]); err != nil {
+			err := s.payerOnMatter(rows[i].MatterID, rows[i].ContactID)
+			if err == nil {
+				err = s.insertPayment(t, &rows[i])
+			}
+			if err != nil {
 				return paymentItemErr(batch, i, err)
 			}
 		}
@@ -569,7 +583,8 @@ func (s *Service) updatePaymentStatusIn(t *txn, p domain.Principal, id domain.ID
 
 // ReversePayment reverses a completed payment. The payment row keeps its amount; its status
 // becomes reversed, the invoice balance returns, and a trust-linked payment gets exactly one
-// reversal entry from the trust service.
+// reversal entry from the trust service. A payment made from trust isn't reversed while a
+// refund on it is completed or pending (notRefunded).
 func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id domain.ID, reason string) (Payment, error) {
 	return s.ReversePaymentOn(ctx, p, id, reason, "")
 }
@@ -611,6 +626,9 @@ func (s *Service) ReversePaymentOn(ctx context.Context, p domain.Principal, id d
 			return domain.Conflict("only a completed payment can be reversed")
 		}
 		if row.TrustSynced {
+			if err := s.notRefunded(t.ctx, row); err != nil {
+				return err
+			}
 			return domain.Conflict("this payment records a flat fee applied on the trust page; reverse that application on the trust page")
 		}
 		before := row
@@ -624,8 +642,12 @@ func (s *Service) ReversePaymentOn(ctx context.Context, p domain.Principal, id d
 			}
 		}
 		if !reversal.IsZero() {
+			// The money is already back in trust, so a completed refund stops nothing here.
 			row.ReversalEntry = reversal
 		} else if !row.TrustEntryID.IsZero() {
+			if err := s.notRefunded(t.ctx, row); err != nil {
+				return err
+			}
 			var posted TrustPosted
 			if r, ok := s.d.Trust.(datedTrustReverser); ok && effectiveOn != "" {
 				posted, err = r.ReverseOn(t.ctx, p, row.TrustEntryID, reason, effectiveOn)

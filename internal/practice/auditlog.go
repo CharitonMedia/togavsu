@@ -82,10 +82,11 @@ func (s *Service) auditRecordAllows(ctx context.Context, p domain.Principal, row
 // are redacted exactly as History redacts them. Other rows from other services (settings,
 // users, tokens) pass through.
 func (s *Service) AuditLog(ctx context.Context, p domain.Principal, entries []domain.AuditEntry) []HistoryRow {
-	stored := map[domain.ID]storedAudit{}
-	for _, row := range s.db.Audits() {
-		stored[row.Entry.ID] = row
+	ids := make([]domain.ID, len(entries))
+	for i, e := range entries {
+		ids[i] = e.ID
 	}
+	stored := s.db.AuditsByID(ids)
 	matters := map[domain.ID]bool{}
 	contacts := map[domain.ID]bool{}
 	canMatter := func(id domain.ID) bool {

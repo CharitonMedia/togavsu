@@ -29,6 +29,8 @@ type paymentScreen struct {
 	Left domain.Cents
 	// Split is set when the trust entry is already reversed though the payment is completed.
 	Split bool
+	// Held says why a payment made from trust can't be reversed: it has a refund.
+	Held string
 	// Console is set on a LawPay payment, which LawPay's own console refunds.
 	Console bool
 	// CheckRefund is set when a paid out refund needs the refund check's number.
@@ -161,6 +163,11 @@ func (h *Handler) paymentPage(_ http.ResponseWriter, r *http.Request, p domain.P
 		return "", err
 	}
 	v.Split = len(split) > 0
+	if pay.Status == PayCompleted && !v.Split {
+		if v.Held, err = s.refundHold(ctx, pay); err != nil {
+			return "", err
+		}
+	}
 	key, err := s.d.NewID()
 	if err != nil {
 		return "", err
@@ -188,10 +195,11 @@ func (h *Handler) paymentActions(ctx context.Context, p domain.Principal, v *pay
 	payOut := refunds && (!inTrust || trustOK(domain.ActionTrustWithdraw))
 	v.CanReverse = pay.Status == PayCompleted && !pay.TrustSynced && s.allowPayment(ctx, p, domain.ActionApproveInvoice, pay) == nil &&
 		(pay.TrustEntryID.IsZero() || trustOK(domain.ActionTrustWithdraw))
+	v.CanReverse = v.CanReverse && v.Held == ""
 	// A deposit already reversed in trust holds nothing to refund; Reverse finishes it.
 	v.CanRefund = payOut && pay.Status == PayCompleted && positive(int64(v.Left)) && !v.Split
 	// A pending refund of a deposit that was reversed can only fail (depositReversed).
-	v.CanPayRefund, v.CanFailRefund = payOut && !(inTrust && (pay.Status == PayReversed || v.Split)), refunds
+	v.CanPayRefund, v.CanFailRefund = payOut && !((inTrust || pay.fromTrust()) && (pay.Status == PayReversed || v.Split)), refunds
 	v.CanFail = write && pay.Status == PayPending
 	v.CanComplete = v.CanFail && (!inTrust || trustOK(domain.ActionTrustDeposit))
 }

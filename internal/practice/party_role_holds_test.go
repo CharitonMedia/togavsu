@@ -56,7 +56,7 @@ func TestUpdatePartyOutOfClientRoleChecksMoney(t *testing.T) {
 			return []string{"a trust balance of $500.00"}, nil
 		}
 		return nil, nil
-	})
+	}, nil)
 	trusted := makeMatter(t, svc, staff, area, "Trusted", "").ID
 	holder := client("Holder")
 	party := link(trusted, holder, "client")

@@ -48,6 +48,8 @@ type Service struct {
 	matterTime MatterTimeReader
 	// partyHolds names the money that keeps a contact on a matter (SetPartyHolds).
 	partyHolds func(ctx context.Context, matter, contact domain.ID) ([]string, error)
+	// holdMoney runs fn while no money can be saved (SetPartyHolds).
+	holdMoney func(ctx context.Context, fn func() error) error
 }
 
 // matterSource resolves client scope for the policy from this service's store.

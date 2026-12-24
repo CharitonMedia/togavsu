@@ -120,6 +120,10 @@ type Service struct {
 	// none is left out. The two ways to start a reversal in trust refuse an owned entry
 	// (reversible). The core sets it to billing's PaymentForTrustEntry. Nil means no billing.
 	EntryOwners func(ctx context.Context, entries ...domain.ID) (map[domain.ID]EntryOwner, error)
+	// Reversible refuses to reverse an entry whose money was already refunded to the client,
+	// or is about to be. Reverse asks it under the trust write lock; flatFee marks a flat-fee
+	// application. The core sets it to billing's ReversibleEntry. Nil means no billing.
+	Reversible func(ctx context.Context, matter, entry domain.ID, flatFee bool) error
 	// Reports and RenderPDF are the sign-off report hooks (PRD batch 3 section 7.8): the
 	// core's files store for the saved PDF and the core's PDF writer. Sign-off needs both.
 	Reports   ReportFiles

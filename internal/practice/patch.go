@@ -258,7 +258,18 @@ type PartyPatch struct {
 }
 
 // PatchParty changes the fields that were sent and leaves the rest.
-func (s *Service) PatchParty(ctx context.Context, p domain.Principal, id domain.ID, patch PartyPatch) (_ domain.MatterParty, err error) {
+func (s *Service) PatchParty(ctx context.Context, p domain.Principal, id domain.ID, patch PartyPatch) (row domain.MatterParty, err error) {
+	if patch.Role == nil || *patch.Role == partyClient {
+		return s.patchParty(ctx, p, id, patch)
+	}
+	err = s.withoutMoney(ctx, func() error {
+		row, err = s.patchParty(ctx, p, id, patch)
+		return err
+	})
+	return row, err
+}
+
+func (s *Service) patchParty(ctx context.Context, p domain.Principal, id domain.ID, patch PartyPatch) (_ domain.MatterParty, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	prev, err := s.db.Party(ctx, id)
@@ -284,7 +295,7 @@ func (s *Service) PatchParty(ctx context.Context, p domain.Principal, id domain.
 	if patch.Notes != nil {
 		in.Notes = *patch.Notes
 	}
-	return s.UpdateParty(ctx, p, id, in)
+	return s.updateParty(ctx, p, id, in)
 }
 
 func joinAKA(parts []string) string {

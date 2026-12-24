@@ -62,7 +62,7 @@ An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays
 
 Search doesn't match a field the caller would see redacted. Attorney-only audit values and summaries are redacted the same way. History rows and file summaries show withheld text as `{ "redacted": true }`, the OpenAPI `RedactedText` object.
 
-An attorney-only file is different: the whole record is hidden from anyone who can't read it. Attorneys, staff and admins read it. The flag doesn't affect a client: `shared_with_client` alone decides whether the client on the file's matter reads it. Accountants, a module reading as itself, and a client it isn't shared with get `not_found` on read, metadata, history, version list, download, archive, and link. Search, activity, widgets, history, and exports leave out its id, title, link, count, and cursor.
+An attorney-only file is different: the whole record is hidden from anyone who can't read it. Attorneys, staff and admins read it. The flag doesn't affect a client: `shared_with_client` alone decides whether the client on the file's matter reads it. That client reads the current version only: older versions, renditions made from them, version notes and the file's history stay with the firm. Accountants, a module reading as itself, and a client it isn't shared with get `not_found` on read, metadata, history, version list, download, archive, and link. Search, activity, widgets, history, and exports leave out its id, title, link, count, and cursor.
 
 The stored file row decides `attorney_only`, `shared_with_client`, and the file's matter. A flag in the request can't change or skip it.
 

@@ -172,13 +172,6 @@ func (h *Handler) eventPatch(r *http.Request, p domain.Principal, e Event, saved
 	if err != nil {
 		return patch, err
 	}
-	if in.AllDay {
-		if in.EndsAt.Before(in.StartsAt) {
-			return patch, domain.Invalid("ends_at", "end is before start")
-		}
-		// The form's last day; the service takes the day after it.
-		in.EndsAt = nextDay(in.EndsAt)
-	}
 	travel, err := strconv.Atoi(typed.Travel)
 	if err != nil {
 		return patch, domain.Invalid("travel_minutes", "must be a whole number of minutes")

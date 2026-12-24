@@ -317,6 +317,12 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 		a.AuthorizedAt = s.now()
 		ask = &a
 	}
+	// The client stays on the matter until the charge is recorded.
+	end, ok := s.beginCharge(v.MatterID, v.ContactID)
+	if !ok {
+		return PayResult{}, domain.NotFound("matter")
+	}
+	defer end()
 	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.trust, TokenID: in.TokenID, AmountCents: int64(amount)})
 	if err = s.chargeError(ctx, tx, err, amount, v.MatterID); err != nil {
 		return PayResult{}, err

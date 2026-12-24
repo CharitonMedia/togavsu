@@ -273,8 +273,10 @@ func (s *Service) feedAllows(ctx context.Context, p domain.Principal, row domain
 }
 
 // fileEventAllows applies the same file rule to timelines, Activities and listEvents.
-// Resolve the current flag on every read, including events written before a file
-// became attorney-only. A lookup failure must not expose a file's summary.
+// Resolve the current flags on every read, including events written before a file
+// became attorney-only. A lookup failure must not expose a file's summary. For a client
+// sharing alone decides: a shared file shows that it was shared, firm-only mark or not,
+// and nothing of its versions or changes (domain.ClientSeesFileEvent).
 func (s *Service) fileEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
 	// An upload isn't a file yet: only its owner sees its events.
 	if row.RecordType == "file_upload" {
@@ -293,13 +295,23 @@ func (s *Service) fileEventAllows(ctx context.Context, p domain.Principal, row d
 		return true
 	}
 	reader, ok := s.db.(interface {
-		FileAttorneyOnly(context.Context, domain.ID) (bool, error)
+		FileFlags(context.Context, domain.ID) (attorneyOnly, shared bool, err error)
 	})
 	if !ok {
 		return false
 	}
-	only, err := reader.FileAttorneyOnly(ctx, row.RecordID)
-	return err == nil && !only
+	only, shared, err := reader.FileFlags(ctx, row.RecordID)
+	if err != nil {
+		return false
+	}
+	if !p.HasRole(domain.RoleClient) {
+		return !only
+	}
+	own := !p.UserID.IsZero() && row.ActorID == p.UserID
+	if !shared {
+		return own && !only
+	}
+	return own || row.ClientVisible && domain.ClientSeesFileEvent(row.Action, row.Summary)
 }
 
 func (s *Service) eventContact(ctx context.Context, row domain.Event) (domain.ID, bool) {

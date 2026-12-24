@@ -1613,6 +1613,12 @@ def _practice(api: Contract) -> None:
         filters=["matter_id"],
         events={"created": "matter.updated", "updated": "matter.updated", "deleted": "matter.updated"},
         delete=True,
+        delete_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["removed"],
+            "properties": {"removed": {"type": "boolean", "const": True}},
+        },
         bulk=True,
         include=True,
         extra_access=MATTER,
@@ -2603,7 +2609,9 @@ def _billing(api: Contract) -> None:
             "trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the "
             "wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust "
             "handler appends exactly one reversal, and a time module never posts another. When the trust entry was "
-            "already reversed in the trust ledger, the payment takes that reversal and no second one posts. A reversal that leaves "
+            "already reversed in the trust ledger, the payment takes that reversal and no second one posts. A payment "
+            "made from trust to pay an invoice returns 409 conflict while a refund on it is completed or pending; a "
+            "failed refund doesn't count, and a trust deposit still reverses. A reversal that leaves "
             "a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit "
             "nothing."
         ),
@@ -2896,7 +2904,8 @@ def _trust(api: Contract) -> None:
             "raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit "
             "nothing. An entry that belongs to a completed payment or refund returns 409 conflict with "
             "details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee "
-            "application and a built-in LawPay deposit still reverse here."
+            "application and a built-in LawPay deposit still reverse here, but a flat fee application returns 409 "
+            "conflict while a refund on its payment is completed or pending."
         ),
         tag="Trust",
         features=["trust-ledger"],
@@ -3689,7 +3698,10 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/versions",
         operation_id="listFileVersions",
         summary="List file versions",
-        description="The file's versions, highest number last. Versions are never updated or deleted.",
+        description=(
+            "The file's versions, highest number last. Versions are never updated or deleted. A client gets the "
+            "current version alone, with an empty note."
+        ),
         tag="Files",
         features=["file-versions"],
         roles=BILLING + ["client"],
@@ -3725,14 +3737,14 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/history",
         operation_id="historyFile",
         summary="File edit and version history",
-        description="Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only file.",
+        description="Field edits and version saves for this file, newest first. Anyone at the firm who can read the file can read its history; a client is refused with forbidden. The admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only file.",
         tag="Files",
         features=["files", "edit-history"],
-        roles=BILLING + ["client"],
+        roles=BILLING,
         scopes=["files:read"],
         response_schema=_page("FileHistoryEntry"),
         paginate=True,
-        extra_access=SHARED,
+        extra_access={**FILE_ACCESS, "accountant": SHARED["accountant"]},
     )
     api.add(
         "get",
@@ -3795,7 +3807,8 @@ def _files(api: Contract) -> None:
         description=(
             "Checks the SHA-256 before the bytes leave the core; a mismatch fails the read and emails the admins. "
             "A quarantined version needs confirm=true. The download is written to the audit log and the case "
-            "timeline, and a client download is highlighted."
+            "timeline, and a client download is highlighted. For a client, any version but the current one is "
+            "not_found, except the one an invoice sent to them names as its document of record."
         ),
         tag="Files",
         features=["file-versions", "quarantine"],
@@ -3895,7 +3908,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/renditions",
         operation_id="listFileRenditions",
         summary="List renditions",
-        description="Markdown copies, PDF previews, and grouped PDFs for the file.",
+        description="Markdown copies, PDF previews, and grouped PDFs for the file. A client gets only those made from the current version.",
         tag="Files",
         features=["file-renditions"],
         roles=BILLING + ["client"],
@@ -3915,7 +3928,8 @@ def _files(api: Contract) -> None:
             "Returns the rendition bytes: the Markdown copy, the PDF preview, or the grouped PDF. The Markdown "
             "copy is named after the file with .md. The download is written to the audit log and the case "
             "timeline, and a client download is highlighted. The file's role rules and the attorney-only flag apply. A "
-            "rendition of a quarantined version needs confirm=true."
+            "rendition of a quarantined version needs confirm=true. For a client, one made from an older version "
+            "is not_found."
         ),
         tag="Files",
         features=["file-renditions"],
@@ -5260,7 +5274,7 @@ def _shell(api: Contract) -> None:
         features=["audit"],
         roles=ADMIN,
         scopes=["audit:read"],
-        query=["entity_type", "entity_id", "actor_id", "from_time", "to_time"],
+        query=["entity_type", "entity_id", "audit_actor_id", "from_time", "to_time"],
         response_schema=_page("AuditEntry"),
         paginate=True,
     )
@@ -6384,7 +6398,7 @@ def _modules(api: Contract) -> None:
         features=["modules"],
         roles=ADMIN,
         scopes=["modules:read"],
-        response="ModuleContractLink",
+        response_schema=_page("ModuleContractLink"),
         paginate=True,
     )
     api.add(

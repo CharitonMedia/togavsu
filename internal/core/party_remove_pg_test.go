@@ -176,6 +176,29 @@ func TestRemovePartyProtectsMoney(t *testing.T) {
 	authorized(t, f, pmsClient(t, f, contact, "planned@example.test"), planned, nil)
 	refusedParty(t, f, planned, partyIDs(t, f, planned), "payment plan for Client Planned (active)")
 
+	// An offered plan holds no one until the client is setting it up with a payment module,
+	// which can start it at any moment.
+	offered, payer2 := f.matter("Estate of Offered", "offered@example.test", nil)
+	plan := str(t, f.staff.must(http.StatusCreated, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": offered, "payer_contact_id": payer2, "total_cents": 90000,
+		"installment_count": 3, "interval": "month", "first_on": planDay(2), "destination": "trust"}).json, "id")
+	holds := func() string {
+		t.Helper()
+		out, err := f.app.Billing.PartyHolds(t.Context(), domain.ID(offered), domain.ID(payer2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(out, "; ")
+	}
+	if got := holds(); got != "" {
+		t.Fatalf("an offered plan holds its payer: %s", got)
+	}
+	if _, err := f.app.Pool.Exec(`UPDATE core.payment_plans SET processor = 'synthetic-plans', authorized_at = now() WHERE id = $1`, plan); err != nil {
+		t.Fatal(err)
+	}
+	if got := holds(); !strings.Contains(got, "payment plan for Client Offered") {
+		t.Fatalf("a plan being set up with a module holds no one: %q", got)
+	}
+
 	billed, _ := f.matter("Estate of Billed", "", nil)
 	only := partyIDs(t, f, billed)
 	f.sentInvoice(billed, 2)

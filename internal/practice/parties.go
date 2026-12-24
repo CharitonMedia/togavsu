@@ -50,7 +50,18 @@ func (s *Service) AddParty(ctx context.Context, p domain.Principal, matter domai
 // UpdateParty edits a party. Taking someone out of the client role is refused for the
 // same money reasons as RemoveParty: trust pays out only to a client link, and an unpaid
 // invoice needs a client to owe it.
-func (s *Service) UpdateParty(ctx context.Context, p domain.Principal, id domain.ID, in PartyInput) (_ domain.MatterParty, err error) {
+func (s *Service) UpdateParty(ctx context.Context, p domain.Principal, id domain.ID, in PartyInput) (row domain.MatterParty, err error) {
+	if in.Role == partyClient {
+		return s.updateParty(ctx, p, id, in)
+	}
+	err = s.withoutMoney(ctx, func() error {
+		row, err = s.updateParty(ctx, p, id, in)
+		return err
+	})
+	return row, err
+}
+
+func (s *Service) updateParty(ctx context.Context, p domain.Principal, id domain.ID, in PartyInput) (_ domain.MatterParty, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	prev, err := s.db.Party(ctx, id)
@@ -95,17 +106,30 @@ func (s *Service) UpdateParty(ctx context.Context, p domain.Principal, id domain
 }
 
 // SetPartyHolds connects trust and billing: fn names each reason money keeps contact on
-// matter, such as a trust balance. Until it is set, no money is checked.
-func (s *Service) SetPartyHolds(fn func(ctx context.Context, matter, contact domain.ID) ([]string, error)) {
-	s.partyHolds = fn
+// matter, such as a trust balance. Until it is set, no money is checked. hold runs a func
+// while no money can be saved, by taking the locks trust and billing save under, so a
+// party can't leave between fn's answer and the change. It runs before the practice
+// store's lock is taken, the order trust and billing take the locks in.
+func (s *Service) SetPartyHolds(fn func(ctx context.Context, matter, contact domain.ID) ([]string, error), hold func(ctx context.Context, fn func() error) error) {
+	s.partyHolds, s.holdMoney = fn, hold
+}
+
+// withoutMoney runs fn while no money can be saved (SetPartyHolds).
+func (s *Service) withoutMoney(ctx context.Context, fn func() error) error {
+	if s.holdMoney == nil {
+		return fn()
+	}
+	return s.holdMoney(ctx, fn)
 }
 
 // RemoveParty takes a party off its matter. The contact stays, and so do conflict checks
-// already run. It is refused while money on the matter depends on the party.
-// ponytail: ceiling: a deposit or payment that passed its own party check just before the
-// removal commits is not seen here. Upgrade path: take the trust and billing write locks
-// around the removal. Trigger: a balance is found on a matter its client has left.
-func (s *Service) RemoveParty(ctx context.Context, p domain.Principal, id domain.ID, reason string) (err error) {
+// already run. It is refused while money on the matter depends on the party. The check and
+// the removal happen while no money can be saved (withoutMoney).
+func (s *Service) RemoveParty(ctx context.Context, p domain.Principal, id domain.ID, reason string) error {
+	return s.withoutMoney(ctx, func() error { return s.removeParty(ctx, p, id, reason) })
+}
+
+func (s *Service) removeParty(ctx context.Context, p domain.Principal, id domain.ID, reason string) (err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	row, err := s.db.Party(ctx, id)

@@ -129,6 +129,10 @@ type Service struct {
 	// Pasu office-library transcripts (P06-02). Nil fails closed for non-system callers.
 	pasuFileAccess func(ctx context.Context, p domain.Principal, fileID domain.ID, action domain.Action) (bool, error)
 
+	// sentToClient reports whether the firm sent the client this exact version, as an
+	// invoice's document of record. Nil means none was (SetSentToClient).
+	sentToClient func(ctx context.Context, matter, fileID, versionID domain.ID) (bool, error)
+
 	mu       sync.Mutex
 	adapters map[domain.ID]cached
 	running  map[domain.ID]bool
@@ -256,9 +260,9 @@ func (s *Service) record(ctx context.Context, p domain.Principal, entity string,
 	return err
 }
 
-// event appends a timeline row for f. A client sees it only when the client can see the
-// file (it is shared) or when the client did it: an unshared file's name and activity
-// never reach the client timeline.
+// event appends a timeline row for f. A client sees it only when the file is shared and
+// the row says so (domain.ClientSeesFileEvent), or when the client did it: an unshared
+// file's name and activity never reach the client timeline.
 func (s *Service) event(ctx context.Context, p domain.Principal, f fileRow, action, summary string) error {
 	m, err := s.meta(actor(p, f.CreatedBy))
 	if err != nil {
@@ -267,13 +271,8 @@ func (s *Service) event(ctx context.Context, p domain.Principal, f fileRow, acti
 	return s.st.appendEvent(ctx, domain.Event{
 		Meta: m, ActorKind: actorKind(p), ActorID: p.EventActor(), ModuleID: p.ModuleID, Action: action,
 		RecordType: "file", RecordID: f.ID, MatterID: f.MatterID, Summary: summary,
-		ClientVisible: clientSees(p, f),
+		ClientVisible: clientOnly(p) || f.SharedWithClient && domain.ClientSeesFileEvent(action, summary),
 	})
-}
-
-// clientSees is whether a timeline row about f is client-visible.
-func clientSees(p domain.Principal, f fileRow) bool {
-	return clientOnly(p) || f.SharedWithClient
 }
 
 // decide applies roles and client scope to one file. A file with a matter follows
@@ -307,6 +306,12 @@ func (s *Service) SetFeeSignatureFile(fn func(ctx context.Context, module string
 // on library transcripts created by Pasu chat (P06-02).
 func (s *Service) SetPasuFileAccess(fn func(ctx context.Context, p domain.Principal, fileID domain.ID, action domain.Action) (bool, error)) {
 	s.pasuFileAccess = fn
+}
+
+// SetSentToClient gives the service billing's check for a version an invoice the client
+// got names as its document of record. The client keeps that version after a newer one.
+func (s *Service) SetSentToClient(fn func(ctx context.Context, matter, fileID, versionID domain.ID) (bool, error)) {
+	s.sentToClient = fn
 }
 
 // moduleOnly is a module's own token with no viewer (PRD 9.3): no user and no roles, only

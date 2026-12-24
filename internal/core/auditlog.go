@@ -83,8 +83,8 @@ func parseAuditCursor(v string) (*audit.Cursor, error) {
 
 func (a *App) parseAuditQuery(ctx context.Context, q url.Values) (audit.PageQuery, error) {
 	out := audit.PageQuery{Entity: q.Get("entity_type"), EntityID: domain.ID(q.Get("entity_id")), ActorID: domain.ID(q.Get("actor_id"))}
-	if !out.ActorID.IsZero() && !validID(string(out.ActorID)) {
-		return out, domain.Invalid("actor_id", "actor_id is not a UUID")
+	if id := string(out.ActorID); id != "" && !validID(id) && !domain.ValidModuleID(id) {
+		return out, domain.Invalid("actor_id", "actor_id is a user's UUID or a module id")
 	}
 	var err error
 	if out.From, err = queryTime(q, "from_time"); err != nil {
@@ -196,6 +196,19 @@ func (a *App) auditPanel(r *http.Request, p domain.Principal) (*dashboard.AuditP
 			out.RecordPath = path + string(row.EntityID)
 		}
 		v.Rows = append(v.Rows, out)
+	}
+	paths := make([]string, len(v.Rows))
+	for i, row := range v.Rows {
+		paths[i] = row.RecordPath
+	}
+	gone, err := a.deletedPages(ctx, paths)
+	if err != nil {
+		return nil, err
+	}
+	for i := range v.Rows {
+		if gone[v.Rows[i].RecordPath] {
+			v.Rows[i].RecordPath = ""
+		}
 	}
 	return v, nil
 }
@@ -343,4 +356,44 @@ func (a *App) queryLimit(ctx context.Context, q url.Values, def string) (int, er
 		return 0, domain.Invalid("limit", "limit is above api.max_page_size ("+strconv.Itoa(cap)+")")
 	}
 	return n, nil
+}
+
+// deletedPages reports which of these page addresses belong to a record that is gone: a
+// deleted event or deadline, or a file emptied from the trash. No other record with a
+// page can be deleted. An address it doesn't know is left out.
+func (a *App) deletedPages(ctx context.Context, paths []string) (map[string]bool, error) {
+	gone := map[string]bool{}
+	for kind, query := range map[string]string{
+		"calendar_event": `SELECT id FROM calendar_events WHERE id = ANY($1)`,
+		"deadline":       `SELECT id FROM deadlines WHERE id = ANY($1)`,
+		"file":           `SELECT id FROM files WHERE id = ANY($1) AND purged_at = 0`,
+	} {
+		page := auditPages[kind]
+		var ids []string
+		for _, path := range paths {
+			if id, ok := strings.CutPrefix(path, page); ok && validID(id) {
+				ids = append(ids, id)
+				gone[path] = true
+			}
+		}
+		if len(ids) == none {
+			continue
+		}
+		rows, err := audit.Conn(ctx, a.Pool).QueryContext(ctx, query, ids)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			delete(gone, page+id)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	return gone, nil
 }

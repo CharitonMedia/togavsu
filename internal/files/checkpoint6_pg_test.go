@@ -376,14 +376,14 @@ func TestPGResumeWaitsForAMoveOnItsSource(t *testing.T) {
 	}
 }
 
-// TestPGHistoryHidesTheAttorneyOnlyStretchFromClients is checkpoint 11: once an
-// attorney-only file is shared, the client history leaves out what happened while it
-// was attorney-only, including its old name. Attorney-only means firm only, so the
-// attorney and staff still see all of it.
-func TestPGHistoryHidesTheAttorneyOnlyStretchFromClients(t *testing.T) {
+// TestPGHistoryHidesTheAttorneyOnlyStretch is checkpoint 11: once an attorney-only
+// receipt is opened up, the accountant's history leaves out what happened while it was
+// attorney-only, including its old name. Attorney-only means firm only, so the attorney
+// and staff still see all of it. A client gets no file history at all.
+func TestPGHistoryHidesTheAttorneyOnlyStretch(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	f := e.create(e.attorney, NewFile{Name: "Smith - fraud exposure memo.docx", MatterID: e.open, AttorneyOnly: true}, "memo")
+	f := e.create(e.attorney, NewFile{Name: "Smith - fraud exposure memo.docx", MatterID: e.open, AttorneyOnly: true, FinancialClass: "receipt"}, "memo")
 	if _, err := e.svc.OpenVersion(ctx, e.attorney, f.ID, *f.CurrentVersionID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -397,19 +397,22 @@ func TestPGHistoryHidesTheAttorneyOnlyStretchFromClients(t *testing.T) {
 	if _, err := e.svc.Rename(ctx, e.staff, f.ID, "Letter to client.docx"); err != nil {
 		t.Fatal(err)
 	}
-	h, err := e.svc.History(ctx, e.client, f.ID)
+	if _, err := e.svc.History(ctx, e.client, f.ID); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("client history = %v, want forbidden", err)
+	}
+	h, err := e.svc.History(ctx, e.accountant, f.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	renamed := false
 	for _, x := range h {
 		if x.Field == "attorney_only" || strings.Contains(x.OldValue+x.NewValue, "Smith") || x.OldValue == "Letter.docx" {
-			t.Fatalf("the client sees the attorney-only stretch: %+v", x)
+			t.Fatalf("the accountant sees the attorney-only stretch: %+v", x)
 		}
 		renamed = renamed || x.NewValue == "Letter to client.docx"
 	}
 	if !renamed {
-		t.Fatalf("client history lost the later rename: %+v", h)
+		t.Fatalf("accountant history lost the later rename: %+v", h)
 	}
 	for _, who := range []domain.Principal{e.attorney, e.staff} {
 		h, err := e.svc.History(ctx, who, f.ID)

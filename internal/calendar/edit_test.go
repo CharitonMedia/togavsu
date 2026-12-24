@@ -477,3 +477,33 @@ func TestEditEventAllDayOffAsksForTimes(t *testing.T) {
 		}
 	}
 }
+
+// The New event form's Ends is the last day, as on the Edit form: December 1 to
+// December 3 is three days. The API's end stays exclusive.
+func TestNewAllDayEventKeepsItsLastDay(t *testing.T) {
+	f := newFixture(t)
+	srv := f.server()
+	form := func(first, last string) (int, string) {
+		return postForm(t, srv.URL, f.staff, "/calendar/events", url.Values{"title": {"Seminar"}, "kind": {"block"}, "all_day": {"on"},
+			"starts_at": {first + "T09:00"}, "ends_at": {last + "T17:00"}, "attend_me": {"on"}})
+	}
+	for _, c := range []struct{ first, last, after string }{
+		{"2026-12-01", "2026-12-03", "2026-12-04"},
+		{"2026-12-01", "2026-12-01", "2026-12-02"},
+	} {
+		status, loc := form(c.first, c.last)
+		if status != http.StatusSeeOther {
+			t.Fatalf("%s to %s: %d %s", c.first, c.last, status, loc)
+		}
+		got, err := f.svc.GetEvent(f.ctx, f.staff, domain.ID(strings.TrimPrefix(loc, "/calendar/events/")))
+		if err != nil || !got.Start().Equal(at(t, c.first+" 00:00")) || !got.End().Equal(at(t, c.after+" 00:00")) {
+			t.Fatalf("%s to %s saved %s to %s %v", c.first, c.last, got.Start(), got.End(), err)
+		}
+	}
+	if status, _ := form("2026-12-03", "2026-12-01"); status != http.StatusBadRequest {
+		t.Fatalf("end before start: %d", status)
+	}
+	if _, page := get(t, srv.URL, f.staff, "/calendar"); !strings.Contains(page, "All day (only the dates in Starts and Ends count, and Ends is the last day)") {
+		t.Fatal("the New event form doesn't say Ends is the last day")
+	}
+}

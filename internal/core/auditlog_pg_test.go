@@ -81,6 +81,8 @@ func TestAuditLogFiltersPG(t *testing.T) {
 	seed.row(at(9, 12, 0), d.staffID, "setting", "s-2", "c")
 	seed.row(at(9, 23, 59), d.staffID, "matter", matter, "d")
 	seed.row(at(10, 0, 0), d.attyID, "matter", matter, "e")
+	// A module's own change carries its id as the actor.
+	seed.row(at(10, 1, 0), "intake-forms", "setting", "s-3", "m")
 	// No practice record has this note, so nobody's log shows it.
 	seed.row(at(9, 13, 0), d.staffID, "note", other, "hidden")
 
@@ -92,11 +94,12 @@ func TestAuditLogFiltersPG(t *testing.T) {
 		page  url.Values
 		marks string
 	}{
-		{"dates", nil, url.Values{"audit_from": {"2031-03-08"}, "audit_to": {"2031-03-10"}}, "e,d,c,b,a"},
+		{"dates", nil, url.Values{"audit_from": {"2031-03-08"}, "audit_to": {"2031-03-10"}}, "m,e,d,c,b,a"},
 		{"one whole day", url.Values{"from_time": {at(9, 0, 0).Format(time.RFC3339)}, "to_time": {at(10, 0, 0).Format(time.RFC3339)}},
 			url.Values{"audit_from": {"2031-03-09"}, "audit_to": {"2031-03-09"}}, "d,c,b"},
 		{"person", url.Values{"actor_id": {d.staffID}}, url.Values{"audit_who": {"user:" + d.staffID}}, "d,c"},
-		{"type", url.Values{"entity_type": {"setting"}}, url.Values{"audit_type": {"setting"}}, "c,b,a"},
+		{"module", url.Values{"actor_id": {"intake-forms"}}, url.Values{"audit_type": {"setting"}, "audit_record": {"s-3"}}, "m"},
+		{"type", url.Values{"entity_type": {"setting"}}, url.Values{"audit_type": {"setting"}}, "m,c,b,a"},
 		{"record", url.Values{"entity_id": {"s-1"}}, url.Values{"audit_record": {"s-1"}}, "b,a"},
 		{"type and record", url.Values{"entity_type": {"matter"}, "entity_id": {matter}}, url.Values{"audit_type": {"matter"}, "audit_record": {matter}}, "e,d"},
 		{"person and type", url.Values{"actor_id": {d.attyID}, "entity_type": {"matter"}}, url.Values{"audit_who": {"user:" + d.attyID}, "audit_type": {"matter"}}, "e"},
@@ -124,7 +127,7 @@ func TestAuditLogFiltersPG(t *testing.T) {
 	}
 
 	for query, field := range map[string]string{
-		"from_time=yesterday": "from_time", "to_time=2031-03-09": "to_time", "actor_id=nobody": "actor_id", "cursor=garbage": "cursor",
+		"from_time=yesterday": "from_time", "to_time=2031-03-09": "to_time", "actor_id=No+body": "actor_id", "cursor=garbage": "cursor",
 		"limit=0": "limit", "limit=many": "limit", "limit=100000": "limit",
 	} {
 		if r := d.admin.do("GET", "/api/v1/audit-log?"+query, nil); r.code != http.StatusBadRequest || r.json["field"] != field {

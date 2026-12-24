@@ -451,6 +451,11 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
+	if clientOnly(p) {
+		data.Layout.Panels = slices.DeleteFunc(data.Layout.Panels, func(pl pagelayout.Placed) bool {
+			return pl.ID == pagelayout.PanelFileVersions || pl.ID == pagelayout.PanelFileHistory
+		})
+	}
 	h.renderPage(w, r, "file.html", data, data.Notice)
 }
 

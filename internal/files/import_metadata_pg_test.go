@@ -206,14 +206,8 @@ func TestPGIMPORT06StagedFileImportMetadata(t *testing.T) {
 	if clientView.ImportMetadata != nil {
 		t.Fatalf("client read exposed internal import_metadata: %+v", clientView.ImportMetadata)
 	}
-	clientHist, err := e.svc.History(ctx, e.client, shared.ID)
-	if err != nil {
-		t.Fatalf("client reading shared file history: %v", err)
-	}
-	for _, row := range clientHist {
-		if row.Field == "import_metadata" {
-			t.Fatalf("client history exposed internal import_metadata audit row: %+v", row)
-		}
+	if _, err := e.svc.History(ctx, e.client, shared.ID); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("client reading shared file history = %v, want forbidden", err)
 	}
 	staffSharedHist, err := e.svc.History(ctx, e.staff, shared.ID)
 	if err != nil {

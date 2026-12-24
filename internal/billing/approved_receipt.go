@@ -18,6 +18,7 @@ func (s *Service) RecordApprovedOperatingPayment(ctx context.Context, p domain.P
 	if err := amountField("amount_cents", in.AmountCents); err != nil {
 		return nil, err
 	}
+	offMatter := domain.Invalid("contact_id", "must be a party on the bound matter")
 	if _, err := s.d.Practice.Contact(ctx, in.ContactID); err != nil {
 		return nil, domain.NotFound("contact")
 	}
@@ -26,7 +27,7 @@ func (s *Service) RecordApprovedOperatingPayment(ctx context.Context, p domain.P
 			return nil, err
 		}
 		if !s.isParty(in.MatterID, in.ContactID) {
-			return nil, domain.Invalid("contact_id", "must be a party on the bound matter")
+			return nil, offMatter
 		}
 	}
 	meta, err := s.meta(p)
@@ -34,7 +35,13 @@ func (s *Service) RecordApprovedOperatingPayment(ctx context.Context, p domain.P
 		return nil, err
 	}
 	row := Payment{Payment: domain.Payment{Meta: meta, ContactID: in.ContactID, MatterID: in.MatterID, AmountCents: in.AmountCents, Destination: DestOperating, Method: "card", ReferenceNumber: in.ReferenceNumber, Status: PayCompleted, Source: in.Source, RefundState: RefundNone}, ReceivedOn: s.today(ctx)}
-	if err := s.write(ctx, p, func(t *txn) error { return s.insertPayment(t, &row) }); err != nil {
+	if err := s.write(ctx, p, func(t *txn) error {
+		// Again under the lock a party's removal takes (HoldMoney).
+		if !in.MatterID.IsZero() && !s.isParty(in.MatterID, in.ContactID) {
+			return offMatter
+		}
+		return s.insertPayment(t, &row)
+	}); err != nil {
 		return nil, err
 	}
 	return json.Marshal(paymentView(row))

@@ -138,6 +138,12 @@ func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id doma
 	if err != nil {
 		return PaymentPlan{}, err
 	}
+	// The payer stays on the matter until the plan LawPay sets up is recorded.
+	end, ok := s.beginCharge(plan.MatterID, plan.PayerContactID)
+	if !ok {
+		return PaymentPlan{}, errPlanPayer()
+	}
+	defer end()
 	schedule := adapters.Schedule{Start: plan.FirstOn, IntervalUnit: unit, IntervalDelay: delay}
 	rest := plan.TotalCents - plan.DownPaymentCents
 	description := "Payment plan, matter " + m.Number

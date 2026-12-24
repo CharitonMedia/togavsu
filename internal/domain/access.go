@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // Action is the operation a service asks the policy to allow.
@@ -289,4 +290,27 @@ func roleAllowsOne(role Role, in AccessInput) bool {
 	default:
 		return false
 	}
+}
+
+// FileSharedSummary starts the summary of the timeline row written when a file is shared
+// with the client, and FileAddedSummary the row of a new file.
+const (
+	FileSharedSummary = "Shared "
+	FileAddedSummary  = "Added "
+)
+
+// ClientSeesFileEvent reports whether a client may see a timeline row about a file shared
+// with them. They see that it was shared or added. The files service's other rows, about
+// versions, names, statuses, downloads and the trash, are the firm's, as the file's
+// history is. A row another service or a module writes keeps its own client-visible mark.
+func ClientSeesFileEvent(action, summary string) bool {
+	switch action {
+	case "file.updated":
+		return strings.HasPrefix(summary, FileSharedSummary)
+	case "file.version_created":
+		return strings.HasPrefix(summary, FileAddedSummary)
+	case "file.created":
+		return true
+	}
+	return !strings.HasPrefix(action, "file.")
 }

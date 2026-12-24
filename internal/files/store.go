@@ -186,9 +186,11 @@ type fileQuery struct {
 	DocumentType string
 	AttorneyOnly *bool
 	Text         string
-	IDs          []domain.ID
-	After        domain.ID
-	Limit        int
+	// CurrentText matches Text against the copy of the file's current version only.
+	CurrentText bool
+	IDs         []domain.ID
+	After       domain.ID
+	Limit       int
 }
 
 func likePattern(text string) string {
@@ -240,7 +242,11 @@ func (s *store) listFiles(ctx context.Context, fq fileQuery) ([]fileRow, error) 
 	}
 	if fq.Text != "" {
 		p := likePattern(fq.Text)
-		where = append(where, `(LOWER(name) LIKE ? ESCAPE '\' OR id IN (SELECT file_id FROM file_search_text WHERE body LIKE ? ESCAPE '\'))`)
+		held := `SELECT file_id FROM file_search_text WHERE body LIKE ? ESCAPE '\'`
+		if fq.CurrentText {
+			held += ` AND EXISTS (SELECT 1 FROM file_renditions r WHERE r.id = rendition_id AND r.file_version_id = files.current_version_id)`
+		}
+		where = append(where, `(LOWER(name) LIKE ? ESCAPE '\' OR id IN (`+held+`))`)
 		args = append(args, p, p)
 	}
 	query := `SELECT ` + fileCols + ` FROM files WHERE ` + strings.Join(where, " AND ") + ` ORDER BY id`

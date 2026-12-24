@@ -4737,7 +4737,8 @@
           "Host"
         ],
         "result": {
-          "encoding": "empty"
+          "encoding": "json",
+          "media_type": "application/json"
         },
         "arguments": [
           "path",
@@ -15523,8 +15524,7 @@
         "admin",
         "attorney",
         "staff",
-        "accountant",
-        "client"
+        "accountant"
       ],
       "module_delegation": "delegated_viewer",
       "limit": {

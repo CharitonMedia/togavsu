@@ -180,7 +180,8 @@ func (s *Service) Reversals(ctx context.Context) (map[domain.ID]domain.ID, error
 
 // Reverse appends the compensating entry for id. The original row never changes. A
 // reversal cannot itself be reversed, and an entry is reversed at most once. Reversing a
-// deposit can leave a negative balance: it still posts and flags.
+// deposit can leave a negative balance: it still posts and flags. An entry that paid an
+// invoice isn't reversed once its payment has a refund (Reversible).
 func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.ID, in ReverseInput, key string) (PostResult, error) {
 	if trimmed(in.Reason) == "" {
 		return PostResult{}, domain.Invalid("reason", "Type a reason for the reversal.")
@@ -221,6 +222,15 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 			}
 			if reversed {
 				return PostResult{}, domain.Conflict("This entry is already reversed.")
+			}
+			if s.Reversible != nil {
+				var fee bool
+				if err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM trust_flat_fee_applications WHERE trust_entry_id = $1)`, string(id)).Scan(&fee); err != nil {
+					return PostResult{}, err
+				}
+				if err := s.Reversible(ctx, orig.MatterID, id, fee); err != nil {
+					return PostResult{}, err
+				}
 			}
 			back := -orig.Signed
 			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, orig.StoredType, back, orig.Method, trimmed(in.Reason))
@@ -304,8 +314,8 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 		return p, notFound(err, "matter")
 	}
 	p.matter = matter
-	if !s.isClient(in.MatterID, in.ClientID) && !(in.SetAside && in.EntryType == TypeDeposit && s.isParty(in.MatterID, in.ClientID)) {
-		return p, domain.Invalid("client_id", "the client must be a client party on the matter")
+	if err := s.onMatter(in); err != nil {
+		return p, err
 	}
 	// After the access check, so a caller without the right gets forbidden or not_found,
 	// not a hint about the entry.
@@ -332,6 +342,14 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 		p.invoiceID = *in.InvoiceID
 	}
 	return p, nil
+}
+
+// onMatter refuses an entry whose client isn't a client party on the matter.
+func (s *Service) onMatter(in PostInput) error {
+	if !s.isClient(in.MatterID, in.ClientID) && !(in.SetAside && in.EntryType == TypeDeposit && s.isParty(in.MatterID, in.ClientID)) {
+		return domain.Invalid("client_id", "the client must be a client party on the matter")
+	}
+	return nil
 }
 
 // checkDetails validates the check number and effective date (TRC-01, PRD batch 3
@@ -391,8 +409,12 @@ func (s *Service) newEntry(who domain.Principal, account, client, matter domain.
 	return e, nil
 }
 
-// post runs inside the locked transaction.
+// post runs inside the locked transaction. It checks the client again: taking someone off
+// a matter holds the same lock, and may have happened since prepare.
 func (s *Service) post(ctx context.Context, who domain.Principal, p posting) (PostResult, error) {
+	if err := s.onMatter(p.in); err != nil {
+		return PostResult{}, err
+	}
 	e, err := s.newEntry(who, p.in.TrustAccountID, p.in.ClientID, p.in.MatterID, p.in.EntryType, p.signed, p.in.Method, trimmed(p.in.Description))
 	if err != nil {
 		return PostResult{}, err
