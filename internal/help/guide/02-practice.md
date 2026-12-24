@@ -22,7 +22,7 @@ Details groups the matter's fields under Matter, Court, Billing, and Team. To ch
 
 - Custom fields. The practice area decides which ones show. Fill them in and click **Save custom fields**.
 - Markers. Pick one from the list and click **Set marker**. To take one off, click the **Remove** button with its name.
-- People tab. Type part of a name under Find a person and click **Find**. Pick the person and a role, tick Primary for the main party, and click **Add party**. The list leaves out people already on the matter and shows 50 names at most. For someone who isn't a contact yet, click **Not listed? Add a new person**.
+- People tab. Type part of a name under Find a person and click **Find**. Pick the person and a role, tick Primary for the main party, and click **Add party**. The list leaves out people already on the matter and shows 50 names at most. For someone who isn't a contact yet, click **Not listed? Add a new person**. **Edit** beside a person changes their role or Primary. **Remove** takes them off the matter and asks you to confirm; the contact stays, and a client loses portal access to the matter. Togavsu refuses while that person has a trust balance, a pending payment, or a running payment plan on the matter, or is the only client and an invoice is unpaid.
 - Notes tab. Type a title and body and click **Add note**.
 - Documents tab. Shows how many files the matter has. **Open files** opens them.
 - Time and billing tab. The 25 newest time entries and the 25 newest invoices. **Log time** works the same as the button at the top.

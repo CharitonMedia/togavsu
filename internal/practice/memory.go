@@ -528,6 +528,20 @@ func (m *Memory) UpdateParty(ctx context.Context, row domain.MatterParty) error 
 	return nil
 }
 
+func (m *Memory) DeleteParty(ctx context.Context, id domain.ID) error {
+	if err := ready(ctx); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.parties[id]; !ok {
+		return repository.ErrNotFound
+	}
+	delete(m.parties, id)
+	m.idx = nil
+	return nil
+}
+
 func (m *Memory) Party(_ context.Context, id domain.ID) (domain.MatterParty, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

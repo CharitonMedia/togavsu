@@ -1569,6 +1569,23 @@ def _practice(api: Contract) -> None:
         include=True,
         extra_access=MATTER,
     )
+    api.add(
+        "delete",
+        "/api/v1/matter-parties/{party_id}",
+        operation_id="deleteMatterParty",
+        summary="Remove a matter party",
+        description="Takes the person off the matter. The contact and past conflict checks stay, and a client loses portal access to the matter. A conflict problem names each reason when it is the person's last link on the matter, or a client's last client link, and they have a trust balance, a pending payment, or an active or past due payment plan there; or when they are the only client and the matter has an unpaid invoice.",
+        tag="Matters",
+        features=["matter-parties"],
+        roles=STAFF,
+        scopes=["matters:write"],
+        success="204",
+        response_content={},
+        events=["matter.party_removed"],
+        extra_parameters=[{"name": "reason", "in": "query", "required": False, "schema": {"type": "string"},
+                           "description": "Why the person was removed. It goes in the matter's edit history."}],
+        extra_access=MATTER,
+    )
     api.resource(
         collection="/api/v1/matter-markers",
         schema="MatterMarker",

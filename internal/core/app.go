@@ -621,6 +621,14 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.openLawPay(cfg.LawPayGateway, cfg.Key)
 	app.openPlans()
 	app.Practice.SetEvergreenStore(app.Trust)
+	app.Practice.SetPartyHolds(func(ctx context.Context, matter, contact domain.ID) ([]string, error) {
+		trust, err := app.Trust.PartyHolds(ctx, matter, contact)
+		if err != nil {
+			return nil, err
+		}
+		billing, err := app.Billing.PartyHolds(ctx, matter, contact)
+		return append(trust, billing...), err
+	})
 	ph.Panels = app.matterPanels
 	ph.PhoneItems = app.contactPhoneRows
 	// The matter page keeps each user's arrangement and named setups in the dashboard's

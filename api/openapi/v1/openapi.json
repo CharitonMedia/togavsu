@@ -14347,6 +14347,131 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteMatterParty",
+        "summary": "Remove a matter party",
+        "description": "Takes the person off the matter. The contact and past conflict checks stay, and a client loses portal access to the matter. A conflict problem names each reason when it is the person's last link on the matter, or a client's last client link, and they have a trust balance, a pending payment, or an active or past due payment plan there; or when they are the only client and the matter has an unpaid invoice.",
+        "tags": [
+          "Matters"
+        ],
+        "parameters": [
+          {
+            "name": "party_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter party_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Why the person was removed. It goes in the matter's edit history."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "matter-parties"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "matters:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "matter.party_removed"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deleteMatterParty",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/matter-parties:bulk": {
@@ -134719,6 +134844,9 @@
     "matter.merged": [
       "matters:read"
     ],
+    "matter.party_removed": [
+      "matters:read"
+    ],
     "marker.created": [
       "settings:read"
     ],
@@ -138512,6 +138640,7 @@
     "matter.marker_set",
     "matter.merged",
     "matter.party_added",
+    "matter.party_removed",
     "matter.party_updated",
     "matter.reopened",
     "matter.updated",

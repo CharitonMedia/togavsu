@@ -1437,7 +1437,7 @@ REQUIRED_BACKGROUND_EVENTS = {
 # wildcard (email: matter.*, contact.*; quickbooks: invoice.*). Each takes its record's
 # read scope. Any other unmapped core event is not delivered to modules.
 SUBSCRIBED_EVENT_SCOPES = {
-    **{f"matter.{name}": ["matters:read"] for name in ("marker_removed", "marker_set", "party_added", "party_updated")},
+    **{f"matter.{name}": ["matters:read"] for name in ("marker_removed", "marker_set", "party_added", "party_removed", "party_updated")},
     **{
         f"contact.{name}": ["contacts:read"]
         for name in (

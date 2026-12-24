@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -257,6 +258,23 @@ func (s *Service) balances(ctx context.Context, account, client, matter domain.I
 // clientMatterCents is the client's balance on a matter across every account.
 func (s *Service) clientMatterCents(ctx context.Context, client, matter domain.ID) (int64, error) {
 	return s.sum(ctx, `client_id = $1 AND matter_id = $2`, string(client), string(matter))
+}
+
+// PartyHolds names each trust account where client holds money on matter. It checks no
+// access: the caller already checked the matter.
+func (s *Service) PartyHolds(ctx context.Context, matter, client domain.ID) ([]string, error) {
+	held, err := s.partsQuery(ctx, `SELECT trust_account_id, SUM(amount_cents) FROM trust_ledger
+		WHERE client_id = $1 AND matter_id = $2 GROUP BY trust_account_id HAVING SUM(amount_cents) <> 0 ORDER BY trust_account_id`,
+		string(client), string(matter))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, cents := range held {
+		out = append(out, "a trust balance of $"+money(cents))
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // cache writes the per-matter balance row. Readers display it; the ledger stays the truth.

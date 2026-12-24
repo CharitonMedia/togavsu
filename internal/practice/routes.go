@@ -53,6 +53,7 @@ func (h *Handler) practiceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/matter-parties/{party_id}", h.readAPI(h.partyJSON))
 	mux.HandleFunc("PATCH /api/v1/matter-parties/{party_id}", h.writeAPI(h.updatePartyJSON))
 	mux.HandleFunc("PUT /api/v1/matter-parties/{party_id}", h.writeAPI(h.updatePartyJSON))
+	mux.HandleFunc("DELETE /api/v1/matter-parties/{party_id}", h.writeAPI(h.removePartyJSON))
 	mux.HandleFunc("GET /api/v1/notes", h.readAPI(h.notesJSON))
 	mux.HandleFunc("POST /api/v1/notes", h.writeAPI(h.createNoteJSON))
 	mux.HandleFunc("GET /api/v1/notes/{note_id}", h.readAPI(h.noteJSON))
@@ -451,6 +452,14 @@ func (h *Handler) updatePartyJSON(w http.ResponseWriter, r *http.Request, p doma
 		row, err = h.Svc.UpdateParty(r.Context(), p, id, body.input())
 	}
 	writeDoc(w, http.StatusOK, row, err, partyDoc)
+}
+
+func (h *Handler) removePartyJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	if err := h.Svc.RemoveParty(r.Context(), p, domain.ID(r.PathValue("party_id")), r.URL.Query().Get("reason")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) notesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

@@ -110,6 +110,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | matter-parties | `POST` | `/api/v1/matter-parties` | `createMatterParty` | required:createMatterParty | admin, attorney, staff | matters:write |
 | matter-parties | `GET` | `/api/v1/matter-parties/{party_id}` | `getMatterParty` | required:getMatterParty | admin, attorney, staff | matters:read |
 | matter-parties | `PATCH` | `/api/v1/matter-parties/{party_id}` | `updateMatterParty` | required:updateMatterParty | admin, attorney, staff | matters:write |
+| matter-parties | `DELETE` | `/api/v1/matter-parties/{party_id}` | `deleteMatterParty` | required:deleteMatterParty | admin, attorney, staff | matters:write |
 | matter-parties, bulk | `POST` | `/api/v1/matter-parties:bulk` | `bulkMatterParty` | required:bulkMatterParty | admin, attorney, staff | matters:write |
 | matter-markers | `GET` | `/api/v1/matter-markers` | `listMatterMarker` | required:listMatterMarker | admin, attorney, staff | matters:read |
 | matter-markers | `POST` | `/api/v1/matter-markers` | `createMatterMarker` | required:createMatterMarker | admin, attorney, staff | matters:write |
@@ -641,4 +642,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 635.
+Operations: 636.
