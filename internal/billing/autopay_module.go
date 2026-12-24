@@ -1880,7 +1880,7 @@ func (s *Service) sendMatterAttention(ctx context.Context, matter, contact domai
 		client = ct.FullName
 	}
 	to, ids := s.planStaff(ctx, matter, settings.PlanNotifyAttorneyAndAdmins)
-	s.mailPlan(ctx, to, title+" on "+m.Number, fmt.Sprintf("%s\n\nClient: %s\nMatter: %s, %s\nTime: %s\n", text, client, m.Number, m.Name, s.now().UTC().Format(time.RFC3339)))
+	s.mailPlan(ctx, to, title+" on "+m.Number, fmt.Sprintf("%s\n\nClient: %s\nMatter: %s, %s\nTime: %s\n", text, client, m.Number, m.Name, s.shownNow(ctx)))
 	if s.plans.Notify != nil && len(ids) > planZero {
 		if err := s.plans.Notify(ctx, ids, "invoice_autopay_attention", title, link, matter); err != nil {
 			logPlan("notice: %v", err)

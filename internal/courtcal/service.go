@@ -125,7 +125,7 @@ func (s *Service) Ingest(ctx context.Context, src Source) ([]Proposal, error) {
 		return s.hold(ctx, src, ResMissing, "The document's text was not available.")
 	}
 	if src.RefYear == 0 {
-		src.RefYear = s.now().Year()
+		src.RefYear = s.now().In(s.d.Zone()).Year()
 	}
 	found := Extract(src.Text, src.RefYear)
 	courtish := src.ExpectCourt || LooksLikeNotice(src.Text)
@@ -1657,7 +1657,7 @@ func (s *Service) RunOnce(ctx context.Context) (ran bool, err error) {
 	}
 	src := Source{
 		FileID: j.FileID, VersionID: j.VersionID, RenditionID: j.RenditionID, MatterID: j.MatterID,
-		MatterStatus: status, Text: text, RefYear: s.now().Year(), ExpectCourt: true,
+		MatterStatus: status, Text: text, RefYear: s.now().In(s.d.Zone()).Year(), ExpectCourt: true,
 	}
 	if s.d.Restricted != nil {
 		only, rerr := s.d.Restricted(ctx, j.FileID)

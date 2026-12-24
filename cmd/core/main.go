@@ -216,7 +216,11 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer app.Close()
-	srv := &http.Server{Addr: listen, Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(stderr, "http: ", 0)}
+	// Log lines carry the firm's time zone, as set on the admin page, not the container's.
+	lines := app.FirmLog(stderr)
+	log.SetFlags(0)
+	log.SetOutput(lines)
+	srv := &http.Server{Addr: listen, Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(lines, "http: ", 0)}
 	proxyListener, err := initializeModuleEgress(ctx, app, moduleProxyListener, stdout)
 	if err != nil {
 		fmt.Fprintln(stderr, err)

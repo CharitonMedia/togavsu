@@ -149,7 +149,7 @@ func (s *Service) ARAging(ctx context.Context, p domain.Principal, asOf string) 
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResBillingReport, Action: domain.ActionRead}); err != nil {
 		return ReportTable{}, err
 	}
-	when := s.clock()
+	when := s.todayDate(ctx)
 	if asOf != "" {
 		parsed, err := time.Parse("2006-01-02", asOf)
 		if err != nil {

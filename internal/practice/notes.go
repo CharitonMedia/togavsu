@@ -153,6 +153,7 @@ func (s *Service) ListNotes(ctx context.Context, p domain.Principal, filter Note
 	// The filters come first and the note gate (role, client scope, contact) runs only on the notes
 	// this page reaches, in list order: every note returned is still checked.
 	rows := s.db.Notes()
+	loc := s.firmZone(ctx)
 	idx := make([]int, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
@@ -165,10 +166,10 @@ func (s *Service) ListNotes(ctx context.Context, p domain.Principal, filter Note
 		if query != "" && !strings.Contains(strings.ToLower(row.Title), query) && !strings.Contains(strings.ToLower(row.Body), query) {
 			continue
 		}
-		if filter.From != "" && noteEffectiveDate(row) < filter.From {
+		if filter.From != "" && noteEffectiveDate(row, loc) < filter.From {
 			continue
 		}
-		if filter.To != "" && noteEffectiveDate(row) > filter.To {
+		if filter.To != "" && noteEffectiveDate(row, loc) > filter.To {
 			continue
 		}
 		if filter.Tag != "" && !s.noteHasTag(row.ID, filter.Tag) {
@@ -367,11 +368,13 @@ func parseHistoricalDate(field, raw string) (string, error) {
 	return t.UTC().Format(time.RFC3339), nil
 }
 
-func noteEffectiveDate(row *domain.Note) string {
-	if row.Imported && len(row.OriginalDate) >= len(time.DateOnly) {
-		return row.OriginalDate[:len(time.DateOnly)]
+// noteEffectiveDate is the day a note belongs to in loc, the firm's time zone: the original
+// date of an imported note, else the day it was written. A plain original date stays as given.
+func noteEffectiveDate(row *domain.Note, loc *time.Location) string {
+	if row.Imported && len(row.OriginalDate) == len(time.DateOnly) {
+		return row.OriginalDate
 	}
-	return row.CreatedAt.Format(time.DateOnly)
+	return noteEffectiveTime(row).In(loc).Format(time.DateOnly)
 }
 
 func noteEffectiveTime(row *domain.Note) time.Time {
