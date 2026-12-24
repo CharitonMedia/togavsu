@@ -86,6 +86,9 @@ type view struct {
 	Matters practice.MatterLists
 	Matter  matterOption
 	Entries []Entry
+	// InvoiceNumbers is each entry's invoice number, by entry id, where the entry is linked
+	// to an invoice the viewer can read.
+	InvoiceNumbers map[domain.ID]string
 	// OlderEntries and MoreBalances link the ledger and balances screens' next pages.
 	OlderEntries, MoreBalances string
 	Balances                   []map[string]string
@@ -275,6 +278,10 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 	for _, e := range v.Entries {
 		h.labels(ctx, v, e.MatterID, e.ClientID)
 	}
+	if v.InvoiceNumbers, err = h.Svc.invoiceNumbers(ctx, p, v.Entries); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	v.Accounts = h.activeAccounts(ctx)
 	h.pickers(ctx, p, v)
 	var refused string
@@ -444,6 +451,10 @@ func (h *Handler) flagPage(w http.ResponseWriter, r *http.Request) {
 	if e, err := h.Svc.Entry(r.Context(), p, f.TrustEntryID); err == nil {
 		v.Entries = []Entry{e}
 	}
+	if v.InvoiceNumbers, err = h.Svc.invoiceNumbers(r.Context(), p, v.Entries); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	if !h.arrange(w, r, p, v, pagelayout.TrustFlag()) {
 		return
 	}
@@ -580,6 +591,10 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.Entries = newestFirst(entries)
+	if v.InvoiceNumbers, err = h.Svc.invoiceNumbers(ctx, p, v.Entries); err != nil {
+		h.fail(w, r, err)
+		return
+	}
 	v.Accounts = h.activeAccounts(ctx)
 	h.labels(ctx, v, v.Matter.Client)
 	drop := dropUnless(v.Fee.Status == FeeReadyToApply && v.CanWithdraw, pagelayout.PanelTrustApplyFee)

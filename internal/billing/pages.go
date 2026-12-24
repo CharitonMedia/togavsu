@@ -2,6 +2,7 @@ package billing
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -85,6 +87,27 @@ func dateOf(micros int64) string {
 	return domain.FromUnixMicro(micros).Format(dateLayout)
 }
 
+// unknownDate is what a screen shows for a date an import did not have.
+const unknownDate = "Unknown"
+
+// shownDay is a stored sent or paid time as a screen shows it: blank when unset, Unknown
+// when it only stands in for a date the import did not have. Imports and received dates
+// store a calendar date as midnight UTC, which keeps its own day; any other time shows as
+// the firm's day.
+func (s *Service) shownDay(ctx context.Context, micros int64, unknown bool) string {
+	if unknown {
+		return unknownDate
+	}
+	if isZero(micros) {
+		return ""
+	}
+	at := domain.FromUnixMicro(micros).UTC()
+	if at.Equal(at.Truncate(24 * time.Hour)) {
+		return at.Format(dateLayout)
+	}
+	return s.firmDate(ctx, at)
+}
+
 // page is the data every billing screen renders from.
 type page struct {
 	Title       string
@@ -133,6 +156,8 @@ type page struct {
 	InterestOn   bool
 	// Autopay is the invoice's scheduled autopay charge ("Autopay on {date}", PRD 5.7).
 	Autopay *AutopayCharge
+	// SentOn and PaidOn are Invoice's dates as shown: blank when it was not sent or paid.
+	SentOn, PaidOn string
 	// MarkupOn is billing.expense_markup_enabled. MarkupColumn shows the expense list's
 	// markup column: markup is on, or a listed expense keeps a stored markup.
 	MarkupOn     bool
@@ -417,6 +442,8 @@ func (h *Handler) invoicePage(_ http.ResponseWriter, r *http.Request, p domain.P
 	if err != nil {
 		return "", err
 	}
+	pg.SentOn = h.Svc.shownDay(ctx, inv.SentAt, inv.SentAtUnknown)
+	pg.PaidOn = h.Svc.shownDay(ctx, inv.PaidAt, inv.PaidAtUnknown)
 	if ClientOnly(p) {
 		// A client sees the allowlisted invoice only: no reasons, notes, payments or history.
 		pg.Title, pg.Invoice = "Invoice "+inv.Number, ClientInvoice(inv)
@@ -478,6 +505,11 @@ func (h *Handler) reportPage(_ http.ResponseWriter, r *http.Request, p domain.Pr
 		rep, err = h.Svc.ARAgingReport(r.Context(), p, f)
 	case "payments-received":
 		rep, err = h.Svc.PaymentsReport(r.Context(), p, f)
+		for _, row := range rep.Rows {
+			if row["received_on"] == nil {
+				row["received_on"] = unknownDate
+			}
+		}
 	case "write-offs":
 		rep, err = h.Svc.WriteOffsReport(r.Context(), p, f)
 	default:

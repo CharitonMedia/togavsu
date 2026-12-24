@@ -182,6 +182,66 @@ func (s *Service) insertEntry(ctx context.Context, e Entry) error {
 	return err
 }
 
+// invoiceNumbers is the number of each entry's linked invoice, by entry id. An entry has
+// none when it is not linked, when its invoice is missing or on another matter, or when who
+// can't read invoices on the matter, so a screen never links it to the wrong invoice.
+func (s *Service) invoiceNumbers(ctx context.Context, who domain.Principal, entries []Entry) (map[domain.ID]string, error) {
+	type invoice struct {
+		matter domain.ID
+		number string
+	}
+	found := map[domain.ID]invoice{}
+	var marks []string
+	var args []any
+	for _, e := range entries {
+		if e.InvoiceID == nil {
+			continue
+		}
+		if _, ok := found[*e.InvoiceID]; !ok {
+			found[*e.InvoiceID] = invoice{}
+			args = append(args, string(*e.InvoiceID))
+			marks = append(marks, "$"+strconv.Itoa(len(args)))
+		}
+	}
+	if len(args) == 0 {
+		return nil, nil
+	}
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, matter_id, number FROM invoices WHERE id IN (`+strings.Join(marks, ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id domain.ID
+		var inv invoice
+		if err := rows.Scan(&id, &inv.matter, &inv.number); err != nil {
+			return nil, err
+		}
+		found[id] = inv
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	readable := map[domain.ID]bool{}
+	out := map[domain.ID]string{}
+	for _, e := range entries {
+		if e.InvoiceID == nil {
+			continue
+		}
+		inv := found[*e.InvoiceID]
+		if inv.number == "" || inv.matter != e.MatterID {
+			continue
+		}
+		if _, ok := readable[e.MatterID]; !ok {
+			readable[e.MatterID] = s.allow(ctx, who, domain.ResInvoice, domain.ActionRead, e.MatterID) == nil
+		}
+		if readable[e.MatterID] {
+			out[e.ID] = inv.number
+		}
+	}
+	return out, nil
+}
+
 func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID domain.ID, status string, err error) {
 	var m string
 	err = s.q(ctx).QueryRowContext(ctx, `SELECT matter_id, status FROM invoices WHERE id = $1`, string(id)).Scan(&m, &status)

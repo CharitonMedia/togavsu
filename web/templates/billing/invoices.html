@@ -13,10 +13,10 @@
 
 {{define "bp-invoices"}}{{if .Invoices}}
 <div class="scroll"><table>
-<thead><tr><th>Number</th><th>Matter</th><th>Date</th><th>Status</th><th class="num">Total</th><th class="num">Balance</th></tr></thead>
+<thead><tr><th>Number</th><th>Matter</th><th>Date</th><th>Due</th><th>Status</th><th class="num">Total</th><th class="num">Balance</th></tr></thead>
 <tbody>
 {{range .Invoices}}
-<tr><td data-label="Number"><a href="/billing/invoices/{{.ID}}">{{.Number}}</a>{{if .Imported}} <span class="tag">Imported</span>{{end}}</td><td data-label="Matter">{{.MatterNum}} {{.MatterName}}</td><td data-label="Date">{{.IssuedOn}}</td>
+<tr><td data-label="Number"><a href="/billing/invoices/{{.ID}}">{{.Number}}</a>{{if .Imported}} <span class="tag">Imported</span>{{end}}</td><td data-label="Matter">{{.MatterNum}} {{.MatterName}}</td><td data-label="Date">{{.IssuedOn}}</td><td data-label="Due">{{.DueOn}}</td>
 <td data-label="Status"><span class="tag tag-{{.Status}}">{{.Status}}{{if and (eq .Status "draft") .Approved}} · approved{{end}}</span></td>
 <td data-label="Total" class="num">{{money .TotalCents}}</td><td data-label="Balance" class="num">{{money .BalanceDueCents}}</td></tr>
 {{end}}

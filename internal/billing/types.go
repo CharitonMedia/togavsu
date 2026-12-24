@@ -195,6 +195,9 @@ type Invoice struct {
 	// SentAtUnknown marks an imported invoice whose SentAt used the import-time fallback
 	// because the source had no known sent date (IMPORT-03).
 	SentAtUnknown bool `json:"sent_at_unknown,omitempty"`
+	// PaidAtUnknown marks an imported paid invoice whose PaidAt is a stand-in (the latest
+	// linked payment's date or the import time) because the source had no known paid date.
+	PaidAtUnknown bool `json:"paid_at_unknown,omitempty"`
 }
 
 // Open reports whether the invoice is sent or viewed and still owes money.
@@ -254,6 +257,10 @@ type Payment struct {
 	// ReceivedOnExplicit marks a payment whose received_on was supplied explicitly rather
 	// than defaulted to the creation day, so completion preserves that historical date.
 	ReceivedOnExplicit bool `json:"received_on_explicit,omitempty"`
+	// ReceivedOnUnknown marks an opening import's payment whose ReceivedOn is the invoice's
+	// issue date because the source had no known paid date. Reports still use ReceivedOn to
+	// place the payment in a period.
+	ReceivedOnUnknown bool `json:"received_on_unknown,omitempty"`
 	// PlanID is the payment plan a LawPay plan charge paid (PRD 5.6).
 	PlanID domain.ID `json:"payment_plan_id,omitempty"`
 	// PlanApplications is an operating plan payment applied to the plan's invoices, oldest

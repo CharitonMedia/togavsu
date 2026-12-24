@@ -288,6 +288,7 @@ func (s *Service) settleAt(inv *Invoice, paidAt int64) {
 	if !positive(int64(inv.BalanceDueCents)) {
 		if inv.Status != StatusPaid {
 			inv.Status = StatusPaid
+			inv.PaidAtUnknown = false
 			if !isZero(paidAt) {
 				inv.PaidAt = paidAt
 			} else {
@@ -296,7 +297,7 @@ func (s *Service) settleAt(inv *Invoice, paidAt int64) {
 		}
 		return
 	}
-	inv.PaidAt = int64(0)
+	inv.PaidAt, inv.PaidAtUnknown = int64(0), false
 	if inv.ViewedAt != nil {
 		inv.Status = StatusViewed
 	} else {
