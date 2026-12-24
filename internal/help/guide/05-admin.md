@@ -157,7 +157,9 @@ Installed modules are checked for marketplace alerts daily by default; hourly an
 
 Under **Replaced domains**, a module can take over time and billing, trust, or calendar from the core. Pick the module beside the domain and click **Switch**; pick Core to hand it back.
 
-**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
+**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So is the order of module banners on staff pages.
+
+Some modules work only when they are linked to another one, such as Phone with Phone Zoom. The links are on this tab, grouped by the module that needs the service. Click **Link** when a pair can be linked; otherwise the row says what to do first. Click **Unlink** to stop one module from using the other. A module's card says **Not linked** when a service it uses has no link. Togavsu never links modules by itself, because a link lets one module send data to another.
 
 ## Reconnect a module {#admin-module-reconnect}
 <!-- where: Administrative > Modules and marketplace | keywords: module paused, paused after a backup, reconnect, can't save, restart module -->

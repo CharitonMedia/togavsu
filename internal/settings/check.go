@@ -804,7 +804,7 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/modules/contracts.go"):
 		// Contract proxy body floor uses modules.contract_call_max_bytes (CORE-31).
 		switch fn {
-		case "CallContract", "PushContractEvent", "LinkContract", "UnlinkContract", "linkedProvider", "ListLinkedProviders", "refuseExtraProvider", "ListContractLinks", "auditContractCall":
+		case "CallContract", "PushContractEvent", "LinkContract", "UnlinkContract", "linkedProvider", "ListLinkedProviders", "ListContractLinks", "auditContractCall":
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/modules/contracts_http.go"):

@@ -9,6 +9,8 @@
 {{if eq .Tab "time_billing"}}<p><a class="button" href="/billing/types">Activity and expense types</a></p>{{end}}
 {{if eq .Tab "doc_tender"}}<p><a class="button" href="/admin/doc-tender">Doc Tender rules and folders</a></p>{{end}}
 
+{{if eq .Tab "modules"}}{{with .Modules}}{{range .Ready}}<div class="notice module-ready" role="status">{{.ProviderName}} is ready. Link it to {{.ConsumerName}} for {{.For}}? {{template "contract-link-form" dict "Option" . "CSRF" $.CSRF}}</div>
+{{end}}{{end}}{{end}}
 {{template "admin-arranged" .}}
 
 {{if or .Settings .Advanced}}

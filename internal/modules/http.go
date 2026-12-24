@@ -94,6 +94,7 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("GET /api/v1/modules/{module_id}/views/{view}", h.scoped("", h.readView))
 	// CORE-31 link admin + CORE-34 banners (literal path segments; safe beside {module_id}).
 	m.HandleFunc("GET /api/v1/modules/contract-links", h.scoped("modules:read", h.listContractLinks))
+	m.HandleFunc("GET /api/v1/modules/contract-link-options", h.scoped("modules:read", h.listContractLinkOptions))
 	m.HandleFunc("POST /api/v1/modules/contract-links", h.write("modules:write", h.linkContract))
 	m.HandleFunc("DELETE /api/v1/modules/contract-links/{link_id}", h.write("modules:write", h.unlinkContract))
 	m.HandleFunc("GET /api/v1/modules/banners", h.scoped("modules:read", h.listBannersJSON))

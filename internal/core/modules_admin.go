@@ -4,8 +4,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
@@ -25,6 +27,14 @@ type adminModule struct {
 	Settings   []modules.SettingValue
 	HasNetwork bool
 	HasBanner  bool
+	// NotLinked names the services the module uses that no linked module provides.
+	NotLinked []string
+}
+
+// linkGroup is one module and the services it can use from others.
+type linkGroup struct {
+	ID, Name string
+	Rows     []modules.ContractLinkOption
 }
 
 // marketListing is one browsable marketplace listing on the tab, with the install /
@@ -49,8 +59,10 @@ type modulesPanel struct {
 	Query       string
 	Listings    []marketListing
 	BrowseError string
-	// Contracts is CORE-31 admin-approved consumer↔provider links.
-	Contracts []modules.ContractLink
+	// Links are the modules that use other modules' services, each with the modules it
+	// uses or could use (CORE-31). Ready are the links the last action made possible.
+	Links []linkGroup
+	Ready []modules.ContractLinkOption
 	// BannerOrder is the current modules.staff_banner_order value for the Modules tab form.
 	BannerOrder []string
 	Banners     []modules.StaffBannerView
@@ -126,9 +138,11 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	if v.Keys, err = m.x.Market.Keys(ctx, p); err != nil {
 		return nil, err
 	}
-	if v.Contracts, err = m.x.Modules.ListContractLinks(ctx, p); err != nil {
+	options, err := m.x.Modules.ContractLinkOptions(ctx, p)
+	if err != nil {
 		return nil, err
 	}
+	v.addLinks(options, r.URL.Query().Get(dashboard.ModulesReadyParam))
 	if v.Banners, err = m.x.Modules.ListStaffBanners(ctx); err != nil {
 		return nil, err
 	}
@@ -179,6 +193,35 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	return v, nil
 }
 
+// addLinks puts the link options on the panel, grouped by the module that uses the
+// service, with the ready ones that involve changed at the top of the tab.
+func (v *modulesPanel) addLinks(options []modules.ContractLinkOption, changed string) {
+	type use struct{ module, contract string }
+	linked := map[use]bool{}
+	for _, o := range options {
+		if o.State == modules.LinkLinked {
+			linked[use{o.ConsumerID, o.Contract}] = true
+		}
+		if o.State == modules.LinkReady && (o.ConsumerID == changed || o.ProviderID == changed) {
+			v.Ready = append(v.Ready, o)
+		}
+		at := slices.IndexFunc(v.Links, func(g linkGroup) bool { return g.ID == o.ConsumerID })
+		if at < none {
+			at = len(v.Links)
+			v.Links = append(v.Links, linkGroup{ID: o.ConsumerID, Name: o.ConsumerName})
+		}
+		v.Links[at].Rows = append(v.Links[at].Rows, o)
+	}
+	for i := range v.Modules {
+		for _, o := range options {
+			phrase := modules.ContractPhrase(o.Contract)
+			if o.ConsumerID == v.Modules[i].ID && !linked[use{o.ConsumerID, o.Contract}] && !slices.Contains(v.Modules[i].NotLinked, phrase) {
+				v.Modules[i].NotLinked = append(v.Modules[i].NotLinked, phrase)
+			}
+		}
+	}
+}
+
 // demoCatalogAddress stands in for the marketplace address on a demo build's tab.
 const demoCatalogAddress = "the public demo's own catalog (no internet)"
 
@@ -203,33 +246,50 @@ func isForbidden(err error) bool {
 	return ok && api.Code == domain.CodeForbidden
 }
 
-// Act runs one tab form.
-func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (string, error) {
-	ctx := r.Context()
-	id := r.FormValue("module_id")
-	svc := m.x.Modules
+// Act runs one tab form. It names the module after an install, an update, a permission
+// decision or turning it on, since that can make it ready to link.
+func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (notice, module string, err error) {
+	module = r.FormValue("module_id")
 	switch action {
-	case "install":
+	case "install", "install-listing":
+		return m.install(r, p, action)
+	case "permissions", "enable", "update":
+	default:
+		module = ""
+	}
+	notice, err = m.act(r, p, action)
+	return notice, module, err
+}
+
+func (m modulesAdmin) install(r *http.Request, p domain.Principal, action string) (notice, module string, err error) {
+	ctx := r.Context()
+	var v modules.View
+	if action == "install" {
 		raw, err := packageFile(r)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		v, err := svc.Install(ctx, p, raw)
-		if err != nil {
-			return "", err
+		if v, err = m.x.Modules.Install(ctx, p, raw); err != nil {
+			return "", "", err
 		}
-		return v.Name + " is installed. Approve or decline its permissions below.", nil
-	case "install-listing":
-		listingID, version := r.FormValue("listing_id"), r.FormValue("version")
+	} else {
+		listingID := r.FormValue("listing_id")
 		name := listingID
 		if l, err := m.x.Market.Listing(ctx, p, listingID); err == nil && l.Name != "" {
 			name = l.Name
 		}
-		v, err := svc.InstallFromMarketplace(ctx, p, listingID, version)
-		if err != nil {
-			return "", installPlain(name, err, false)
+		if v, err = m.x.Modules.InstallFromMarketplace(ctx, p, listingID, r.FormValue("version")); err != nil {
+			return "", "", installPlain(name, err, false)
 		}
-		return v.Name + " is installed. Approve or decline its permissions below.", nil
+	}
+	return v.Name + " is installed. Approve or decline its permissions below.", v.ID, nil
+}
+
+func (m modulesAdmin) act(r *http.Request, p domain.Principal, action string) (string, error) {
+	ctx := r.Context()
+	id := r.FormValue("module_id")
+	svc := m.x.Modules
+	switch action {
 	case "permissions":
 		v, err := svc.Get(ctx, p, id)
 		if err != nil {
@@ -349,12 +409,12 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 		if err != nil {
 			return "", err
 		}
-		return "Linked " + link.Contract + ".", nil
+		return "Linked for " + modules.ContractPhrase(link.Contract) + ".", nil
 	case "contract-unlink":
 		if err := svc.UnlinkContract(ctx, p, r.FormValue("link_id")); err != nil {
 			return "", err
 		}
-		return "Contract unlinked.", nil
+		return "Unlinked.", nil
 	case "banner-order":
 		order := strings.FieldsFunc(r.FormValue("order"), func(r rune) bool { return r == ',' || r == ' ' })
 		if err := svc.SetStaffBannerOrder(ctx, p, order); err != nil {

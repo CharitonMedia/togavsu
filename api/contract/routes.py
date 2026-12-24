@@ -6323,6 +6323,21 @@ def _modules(api: Contract) -> None:
         paginate=True,
     )
     api.add(
+        "get",
+        "/api/v1/modules/contract-link-options",
+        operation_id="listModuleContractLinkOptions",
+        summary="List the module links an admin can make",
+        description=(
+            "For each module and each contract it uses, every installed module that provides it and whether the two "
+            "can be linked now. Pass a ready entry's contract, consumer_id, and provider_id to createModuleContractLink."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:read"],
+        response_schema=_page("ModuleContractLinkOption"),
+    )
+    api.add(
         "post",
         "/api/v1/modules/contract-links",
         operation_id="createModuleContractLink",

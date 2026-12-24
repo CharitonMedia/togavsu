@@ -4121,6 +4121,28 @@ SCHEMAS = _register(
             ["id", "contract", "consumer_id", "provider_id", "created_at"],
             "An admin-approved link between a consumer module and a provider module for one named contract.",
         ),
+        "ModuleContractLinkOption": _obj(
+            {
+                "contract": {"type": "string"},
+                "consumer_id": {"type": "string"},
+                "consumer_name": {"type": "string"},
+                "provider_id": {"type": "string", "description": "Blank in state no_provider."},
+                "provider_name": {"type": "string", "description": "Blank in state no_provider."},
+                "state": {**_enum(["linked", "ready", "needs_approval", "module_off", "provider_taken", "no_provider"]), "description": "ready means createModuleContractLink works now. needs_approval: blocked_by names the module and the permission it still needs. module_off: one of the two is turned off. provider_taken: another provider serves the contract and the two can't both. no_provider: no installed module provides it."},
+                "link_id": {"type": "string", "description": "The link to pass to deleteModuleContractLink. Blank unless state is linked."},
+                "blocked_by": _null(_obj(
+                    {
+                        "module_id": {"type": "string"},
+                        "module_name": {"type": "string"},
+                        "permission": {"type": "string", "description": "The permission an admin still has to approve. Blank for other states."},
+                    },
+                    ["module_id", "module_name", "permission"],
+                    "The module that keeps the two from being linked.",
+                )),
+            },
+            ["contract", "consumer_id", "consumer_name", "provider_id", "provider_name", "state", "link_id", "blocked_by"],
+            "A module, a contract it uses, and one installed module that provides it.",
+        ),
         "ModuleStaffBanner": _obj(
             {
                 "module_id": {"type": "string"},

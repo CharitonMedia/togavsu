@@ -159,6 +159,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{if .Modules}}{{range .Modules}}<article class="module" id="module-{{.ID}}">
 <h3>{{.Name}} <span class="muted">{{.ID}} {{.Version}}</span> <span class="tag">{{.Status}}</span>{{if .Replaces}} <span class="tag">replaces {{.Replaces}}</span>{{end}}</h3>
 {{if .LastError}}<p class="error" role="alert">{{.LastError}}</p>{{end}}
+{{if .NotLinked}}<p class="muted" id="not-linked-{{.ID}}">Not linked: {{range $i, $f := .NotLinked}}{{if $i}}, {{end}}{{$f}}{{end}}. Some features are off. <a href="#links-{{.ID}}">See what it can link to</a></p>{{end}}
 {{if .BackupPaused}}<p class="error" role="alert" id="paused-{{.ID}}">Paused after a backup since {{when .BackupPaused.Since}}: it can't save until it answers. {{if .BackupPaused.Error}}Last answer: {{.BackupPaused.Error}}. {{end}}<a href="/help/topics/admin-module-reconnect">How to reconnect it</a></p>{{end}}
 {{if or .PublicPages .PublicOperations}}<p class="muted" id="public-{{.ID}}">Pages anyone can open without signing in: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Calls a visitor can make with the required core-signed public credential, sent as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>: {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}
 {{if not .HasNetwork}}<p class="muted">This module doesn't connect to the internet.</p>{{end}}
@@ -217,16 +218,18 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{end}}
 {{else if eq $id "contract-links"}}
 {{with .Modules}}
-<p class="muted">Link a module that uses a service to the module that provides it. Every call between them goes through the core, and neither learns the other's address.</p>
-{{if .Contracts}}<table><thead><tr><th>Contract</th><th>Consumer</th><th>Provider</th><th></th></tr></thead><tbody>
-{{range .Contracts}}<tr id="contract-{{.ID}}"><td><code>{{.Contract}}</code></td><td>{{.ConsumerID}}</td><td>{{.ProviderID}}</td>
-<td><form method="post" action="/admin/modules/contract-unlink" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="link_id" value="{{.ID}}"><button type="submit" class="danger">Unlink</button></form></td></tr>{{end}}
-</tbody></table>{{else}}<p class="hint">No contract links yet.</p>{{end}}
-<form method="post" action="/admin/modules/contract-link" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-<label for="cl-contract">Contract</label><input id="cl-contract" name="contract" required placeholder="phone.provider.v1">
-<label for="cl-consumer">Consumer module id</label><input id="cl-consumer" name="consumer_id" required>
-<label for="cl-provider">Provider module id</label><input id="cl-provider" name="provider_id" required>
-<div><button type="submit">Link</button></div></form>
+<p class="muted">Some modules use a service another module provides. Linking two modules lets the first send data to the second, so nothing is linked until you click Link. Every call between them goes through Togavsu.</p>
+{{range .Links}}<section class="module-links" id="links-{{.ID}}"><h3>{{.Name}}</h3><ul class="rows">
+{{range .Rows}}<li data-link-state="{{.State}}">
+{{if eq .State "linked"}}{{.ConsumerName}} uses {{.ProviderName}} for {{.For}}.
+<details class="inline-edit"><summary>Unlink<span class="sr-only"> {{.ProviderName}} from {{.ConsumerName}}</span></summary><p>{{.ConsumerName}} stops using {{.ProviderName}} for {{.For}} until you link them again.</p>
+<form method="post" action="/admin/modules/contract-unlink" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="link_id" value="{{.LinkID}}"><button type="submit" class="danger">Unlink</button></form></details>
+{{else if eq .State "ready"}}{{.ConsumerName}} can use {{.ProviderName}} for {{.For}}. {{template "contract-link-form" dict "Option" . "CSRF" $.CSRF}}
+{{else if eq .State "needs_approval"}}{{.ConsumerName}} can use {{.ProviderName}} for {{.For}}. <a href="#module-{{.BlockedBy.ModuleID}}">Approve {{.BlockedBy.ModuleName}}'s permission to {{if eq .BlockedBy.Permission "contracts:call"}}use other modules{{else}}provide services{{end}} first.</a>
+{{else if eq .State "module_off"}}{{.ConsumerName}} can use {{.ProviderName}} for {{.For}}. <a href="#module-{{.BlockedBy.ModuleID}}">Turn on {{.BlockedBy.ModuleName}} first.</a>
+{{else if eq .State "provider_taken"}}{{.ProviderName}} can't be linked for {{.For}} while {{.BlockedBy.ModuleName}} is. Unlink {{.BlockedBy.ModuleName}} first.
+{{else}}{{.ConsumerName}} needs a module for {{.For}}. None is installed.{{end}}</li>{{end}}
+</ul></section>{{else}}<p class="hint">No installed module uses another module's services.</p>{{end}}
 {{end}}
 {{else if eq $id "banner-order"}}
 {{with .Modules}}
@@ -409,3 +412,5 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{else}}<p>Deactivating ends this user's sessions and stops their API tokens. They can't sign in after that. Their records and audit history stay.</p>
 <form method="post" action="/admin/users/{{$u.ID}}/deactivate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Deactivate {{$u.Name}}</button></form>{{end}}
 {{end}}{{end}}{{end}}
+
+{{define "contract-link-form"}}{{$o := .Option}}<form method="post" action="/admin/modules/contract-link" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="contract" value="{{$o.Contract}}"><input type="hidden" name="consumer_id" value="{{$o.ConsumerID}}"><input type="hidden" name="provider_id" value="{{$o.ProviderID}}"><button type="submit" aria-label="Link {{$o.ProviderName}} to {{$o.ConsumerName}}">Link</button></form>{{end}}
