@@ -334,15 +334,29 @@ class ApiError(RuntimeError):
         self.body = body
 
 
+class _LoopbackRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse any HTTP redirect that leaves loopback hosts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_local_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class ApiClient:
-    """Thin stdlib HTTP client for supported native Togavsu APIs."""
+    """Thin stdlib HTTP client for supported native Togavsu APIs (loopback-only)."""
 
     def __init__(self, base_url: str, token: str, *, read_only: bool = False, timeout: int = 30):
+        check_local_url(base_url)
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.read_only = read_only
         self.timeout = timeout
         self.write_count = 0
+        # Disable environment proxies and enforce loopback on all redirects.
+        self._opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            _LoopbackRedirectHandler(),
+        )
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         h = {"Accept": "application/json"}
@@ -366,9 +380,10 @@ class ApiClient:
         if upper != "GET":
             self.write_count += 1
         url = self.base_url + path
+        check_local_url(url)
         req = urllib.request.Request(url, data=body, headers=self._headers(headers), method=upper)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._opener.open(req, timeout=self.timeout) as resp:
                 return resp.status, resp.read()
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", "replace")
@@ -644,12 +659,30 @@ def validate_bundle(
     exp_type_ids, _ = _check_setup_lookup(
         "setup.expense_types", setup.get("expense_types") or [], target.get("expense_types") or [], match_field="name", findings=findings
     )
-    ta_ids, _ = _check_setup_lookup(
+    ta_ids, ta_resolved = _check_setup_lookup(
         "setup.trust_accounts", setup.get("trust_accounts") or [], target.get("trust_accounts") or [], match_field="name", findings=findings
     )
+    target_ta_by_id = {str(r.get("id", "")): r for r in (target.get("trust_accounts") or [])}
     for idx, row in enumerate(setup.get("trust_accounts") or []):
+        sid = row.get("source_id")
         if row.get("create_if_missing") and not row.get("target_id"):
             _require_fields("setup.trust_accounts", row, idx, ["bank", "last_four"], findings)
+        matched_id = ta_resolved.get(sid) if sid else None
+        if matched_id and matched_id in target_ta_by_id:
+            tr = target_ta_by_id[matched_id]
+            bank_conflict = row.get("bank") and str(tr.get("bank", "")).strip().lower() != str(row["bank"]).strip().lower()
+            last4_conflict = row.get("last_four") and str(tr.get("last_four", "")).strip() != str(row["last_four"]).strip()
+            if bank_conflict or last4_conflict:
+                findings["ambiguous_mappings"].append(
+                    {
+                        "section": "setup.trust_accounts",
+                        "index": idx,
+                        "source_id": sid,
+                        "field": "name",
+                        "value": row.get("name"),
+                        "reason": "existing target trust account with same name has conflicting bank or last_four",
+                    }
+                )
 
     # Custom field definitions (matched by record_type + key).
     cf_defs_by_key: dict[tuple[str, str], str] = {}
@@ -872,6 +905,7 @@ def validate_bundle(
     invoice_ids: set[str] = set()
     invoice_numbers: set[str] = set()
     invoice_ext_refs: set[str] = set()
+    linked_pay_ids: set[str] = set()
     target_inv_nums = {str(i.get("number", "")).strip(): str(i.get("id", "")) for i in (target.get("invoices") or []) if i.get("number")}
     for idx, row in enumerate(bundle.get("invoices") or []):
         sec = "invoices"
@@ -947,6 +981,13 @@ def validate_bundle(
         for pidx, pay in enumerate(linked_pays):
             _check_unknown("invoice_payments", pay, pidx, ALLOWED_FIELDS["invoice_payments"], findings)
             _require_fields("invoice_payments", pay, pidx, ["amount_cents", "method", "received_on"], findings)
+            lpid = pay.get("source_id")
+            if lpid:
+                if lpid in linked_pay_ids:
+                    findings["duplicates"].append(
+                        {"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "source_id", "value": lpid}
+                    )
+                linked_pay_ids.add(lpid)
             if pay.get("contact_source_id") and pay["contact_source_id"] not in contact_ids:
                 findings["ambiguous_mappings"].append({"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "contact_source_id", "value": pay["contact_source_id"], "reason": "unknown contact_source_id"})
             if pay.get("method") and pay["method"] not in SUPPORTED_PAYMENT_METHODS:
@@ -962,8 +1003,17 @@ def validate_bundle(
         paid = row.get("amount_paid_cents", 0)
         bal = row.get("balance_due_cents", 0)
         wo = row.get("write_off_cents", 0)
+        if row.get("status") == "void":
+            _require_fields(sec, row, idx, ["void_reason"], findings)
+            if isinstance(paid, int) and paid > 0:
+                findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "amount_paid_cents", "reason": "a void invoice carries no payment"})
+            if linked_pays:
+                findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "payments", "reason": "a void invoice cannot carry payments"})
+        if isinstance(wo, int) and wo > 0:
+            _require_fields(sec, row, idx, ["write_off_reason"], findings)
         if all(isinstance(x, int) for x in (sub, adj, intr, tot, paid, bal, wo)):
-            if sub + adj + intr != tot or tot - paid - wo != bal:
+            expected_bal = 0 if row.get("status") == "void" else tot - paid - wo
+            if sub + adj + intr != tot or expected_bal != bal:
                 findings["invalid_values"].append(
                     {"section": sec, "index": idx, "source_id": sid, "field": "totals", "reason": "invoice cents do not reconcile"}
                 )
@@ -1016,6 +1066,8 @@ def validate_bundle(
                 findings["missing_required"].append({"section": sec, "index": idx, "source_id": sid, "field": "trust_account_source_id"})
             if sec == "trust_ledger_entries" and row.get("entry_type") and row["entry_type"] not in SUPPORTED_TRUST_ENTRY_TYPES:
                 findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "entry_type", "value": row["entry_type"]})
+            if sec == "trust_ledger_entries" and row.get("entry_type") == "withdrawal" and row.get("method") == "check":
+                _require_fields(sec, row, idx, ["check_number"], findings)
             for df in ("received_on", "effective_on"):
                 if row.get(df) and not valid_date(row[df]):
                     findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": df, "value": row[df]})
@@ -1167,6 +1219,7 @@ def _resolve_or_create_ref(
     match_key_fn,
     build_payload_fn,
     counts: dict[str, dict[str, int]],
+    verify_match_fn=None,
 ) -> None:
     sec_state = state.setdefault(section, {})
     by_id = {str(r["id"]): r for r in existing}
@@ -1179,9 +1232,13 @@ def _resolve_or_create_ref(
     for row in rows:
         sid = row["source_id"]
         if sid in sec_state and sec_state[sid].get("target_id") in by_id:
+            if verify_match_fn is not None:
+                verify_match_fn(row, by_id[sec_state[sid]["target_id"]])
             reused += 1
             continue
         if row.get("target_id") and row["target_id"] in by_id:
+            if verify_match_fn is not None:
+                verify_match_fn(row, by_id[row["target_id"]])
             sec_state[sid] = {"target_id": row["target_id"]}
             save_state(state_path, bundle_id, state)
             reused += 1
@@ -1189,6 +1246,8 @@ def _resolve_or_create_ref(
         k = match_key_fn(row)
         matches = by_key.get(k, [])
         if len(matches) == 1:
+            if verify_match_fn is not None:
+                verify_match_fn(row, matches[0])
             sec_state[sid] = {"target_id": str(matches[0]["id"])}
             save_state(state_path, bundle_id, state)
             reused += 1
@@ -1241,6 +1300,12 @@ def apply_bundle(
         build_payload_fn=lambda r: {"name": r["name"]},
         counts=counts,
     )
+    def _verify_trust_account_match(row: dict[str, Any], target_row: dict[str, Any]) -> None:
+        if row.get("bank") and str(target_row.get("bank", "")).strip().lower() != str(row["bank"]).strip().lower():
+            raise RuntimeError(f"Conflicting bank for trust account {row['source_id']!r}")
+        if row.get("last_four") and str(target_row.get("last_four", "")).strip() != str(row["last_four"]).strip():
+            raise RuntimeError(f"Conflicting last_four for trust account {row['source_id']!r}")
+
     _resolve_or_create_ref(
         client, bundle_id, "trust_accounts", "/api/v1/trust-accounts",
         setup.get("trust_accounts") or [], target["trust_accounts"], state, state_path,
@@ -1249,6 +1314,7 @@ def apply_bundle(
             "bank": r["bank"], "name": r["name"], "last_four": r["last_four"], "iolta": bool(r.get("iolta", True))
         },
         counts=counts,
+        verify_match_fn=_verify_trust_account_match,
     )
     _resolve_or_create_ref(
         client, bundle_id, "custom_field_definitions", "/api/v1/custom-field-definitions",
@@ -2009,17 +2075,21 @@ def reconcile_bundle(
     all_payments = client.list_all("/api/v1/payments")
     pays_by_id = {str(p["id"]): p for p in all_payments}
     verified_payments = 0
+    matched_inv_pay_ids: set[str] = set()
     for inv in invoices:
         inv_id = tid("invoices", inv["source_id"])
         inv_pays = [p for p in all_payments if str(p.get("invoice_id", "")) == inv_id and p.get("method") != "internal_transfer"]
         for lp in inv.get("payments") or []:
+            exp_contact_id = tid("contacts", lp["contact_source_id"]) if lp.get("contact_source_id") else None
             matched = next(
                 (
                     p
                     for p in inv_pays
-                    if int(p.get("amount_cents", 0)) == int(lp["amount_cents"])
+                    if str(p.get("id", "")) not in matched_inv_pay_ids
+                    and int(p.get("amount_cents", 0)) == int(lp["amount_cents"])
                     and p.get("received_on") == lp["received_on"]
                     and (p.get("reference_number") or "") == (lp.get("reference_number") or "")
+                    and (exp_contact_id is None or str(p.get("contact_id", "")) == exp_contact_id)
                 ),
                 None,
             )
@@ -2029,11 +2099,17 @@ def reconcile_bundle(
                         "kind": "invoice_payment",
                         "source_id": lp.get("source_id") or inv["source_id"],
                         "field": "readback",
-                        "expected": {"received_on": lp["received_on"], "amount_cents": lp["amount_cents"], "reference_number": lp.get("reference_number")},
+                        "expected": {
+                            "received_on": lp["received_on"],
+                            "amount_cents": lp["amount_cents"],
+                            "reference_number": lp.get("reference_number"),
+                            "contact_id": exp_contact_id,
+                        },
                         "actual": None,
                     }
                 )
             else:
+                matched_inv_pay_ids.add(str(matched.get("id", "")))
                 verified_payments += 1
     for row in bundle.get("trust_payments") or []:
         pid = tid("trust_payments", row["source_id"])
@@ -2042,6 +2118,7 @@ def reconcile_bundle(
             mismatches.append({"kind": "trust_payment_row", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
         else:
             verified_payments += 1
+            check("trust_payment_row", row["source_id"], "contact_id", tid("contacts", row["contact_source_id"]), got.get("contact_id"))
             check("trust_payment_row", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
             check("trust_payment_row", row["source_id"], "received_on", row["received_on"], got.get("received_on"))
             if row.get("reference_number"):
@@ -2053,6 +2130,7 @@ def reconcile_bundle(
             mismatches.append({"kind": "trust_application_row", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
         else:
             verified_payments += 1
+            check("trust_application_row", row["source_id"], "contact_id", tid("contacts", row["contact_source_id"]), got.get("contact_id"))
             check("trust_application_row", row["source_id"], "invoice_id", tid("invoices", row["invoice_source_id"]), got.get("invoice_id"))
             check("trust_application_row", row["source_id"], "received_on", row["effective_on"], got.get("received_on"))
     for row in bundle.get("payments") or []:
@@ -2062,6 +2140,7 @@ def reconcile_bundle(
             mismatches.append({"kind": "payment", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
         else:
             verified_payments += 1
+            check("payment", row["source_id"], "contact_id", tid("contacts", row["contact_source_id"]), got.get("contact_id"))
             check("payment", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
             check("payment", row["source_id"], "received_on", row["received_on"], got.get("received_on"))
             if row.get("reference_number"):
@@ -2188,6 +2267,16 @@ def reconcile_bundle(
         check("trust_reversal", row["source_id"], "effective_on", row["effective_on"], got.get("effective_on"))
         check("trust_reversal", row["source_id"], "reverses_entry_id", rec.get("reverses_entry_id"), got.get("reverses_entry_id"))
 
+    # Account for native trust reversal ledger entries created by payment_reversals on trust_payments.
+    reversed_trust_payment_count = 0
+    for row in bundle.get("payment_reversals") or []:
+        psid = row["payment_source_id"]
+        if psid in entry_delta_by_source:
+            reversed_trust_payment_count += 1
+            msid, ta_sid, orig_delta = entry_delta_by_source[psid]
+            trust_delta_by_matter[msid] = trust_delta_by_matter.get(msid, 0) - orig_delta
+            trust_delta_by_account[ta_sid] = trust_delta_by_account.get(ta_sid, 0) - orig_delta
+
     # Verify trust balances by matter & account via /api/v1/trust/balances
     actual_trust_by_matter: dict[str, int] = {}
     actual_trust_by_account: dict[str, int] = {}
@@ -2213,6 +2302,7 @@ def reconcile_bundle(
         + len(bundle.get("trust_applications") or [])
         + len(bundle.get("trust_ledger_entries") or [])
         + len(bundle.get("trust_reversals") or [])
+        + reversed_trust_payment_count
     )
     record_counts["trust_ledger"] = {"expected": expected_ledger_count, "actual": len(all_ledger), "verified": verified_ledger}
     check("record_counts", "trust_ledger", "count", expected_ledger_count, len(all_ledger))

@@ -170,6 +170,12 @@ def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, 
                 self.wfile.write(raw)
                 return
 
+            if path == "/redirect-off-loopback":
+                self.send_response(302)
+                self.send_header("Location", "https://remote.example.com/exfiltrate")
+                self.end_headers()
+                return
+
             self._send(404, {"code": "not_found", "path": path})
 
         def do_PUT(self) -> None:
@@ -285,6 +291,7 @@ def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, 
                 state.collections["trust_ledger"].append(te)
                 pay = {
                     "id": state.next_id("pay"),
+                    "contact_id": body["client_id"],
                     "matter_id": inv["matter_id"],
                     "invoice_id": inv["id"],
                     "trust_account_id": body["trust_account_id"],
@@ -386,6 +393,12 @@ def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, 
                 self._send(201, rec)
                 return
 
+            if path == "/redirect-off-loopback":
+                self.send_response(302)
+                self.send_header("Location", "https://remote.example.com/exfiltrate")
+                self.end_headers()
+                return
+
             self._send(404, {"code": "not_found", "path": path})
 
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -412,6 +425,14 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
         ir.check_local_url("http://localhost:8080")
         with self.assertRaises(ValueError):
             ir.check_local_url("https://firm.example.com")
+        # Redirects leaving loopback must also be refused during transport.
+        fake = FakeTogavsuState()
+        srv, base_url = start_fake_server(fake)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        client = ir.ApiClient(base_url, "synthetic-token", read_only=True)
+        with self.assertRaises(ValueError):
+            client.request_raw("GET", "/redirect-off-loopback")
 
     def test_list_all_follows_native_page_next_cursor(self):
         fake = FakeTogavsuState(page_size=1)
@@ -488,9 +509,12 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
 
     def test_dry_run_reports_unknown_missing_duplicate_and_ambiguous_with_zero_writes(self):
         fake = FakeTogavsuState()
-        # Seed two practice areas with the same name to trigger an ambiguous mapping!
+        # Seed two practice areas with the same name and a conflicting trust account identity!
         fake.collections["practice_areas"].append({"id": "pa-1", "name": "Duplicate Area"})
         fake.collections["practice_areas"].append({"id": "pa-2", "name": "Duplicate Area"})
+        fake.collections["trust_accounts"].append({
+            "id": "ta-existing", "name": "Synthetic Rehearsal IOLTA", "bank": "Different Bank", "last_four": "9999",
+        })
         srv, base_url = start_fake_server(fake)
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
@@ -513,7 +537,11 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
         bad_bundle["invoices"][0]["external_ref"] = "unpersisted-ext-ref"  # without opening source
         bad_bundle["invoices"][0]["lines"][0]["quantity"] = 2  # unsupported line field
         del bad_bundle["invoices"][0]["lines"][0]["description"]  # missing required line description
+        bad_bundle["invoices"][0]["payments"][1]["source_id"] = "inv-1-pay-1"  # duplicate linked payment source_id
+        bad_bundle["invoices"][1]["status"] = "void"  # missing void_reason
+        bad_bundle["invoices"][1]["write_off_cents"] = 500  # missing write_off_reason
         bad_bundle["trust_ledger_entries"][0]["source_id"] = "tp-1"  # collides with trust_payments
+        del bad_bundle["trust_ledger_entries"][0]["check_number"]  # check withdrawal missing check_number
         bad_bundle["trust_reversals"][0]["reverses_source_id"] = "tp-1"  # ambiguous across trust sections
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -540,8 +568,13 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "quantity" for f in findings["unknown_fields"]))
             self.assertTrue(any(f["field"] == "closed_on" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "description" for f in findings["missing_required"]))
+            self.assertTrue(any(f["section"] == "invoices" and f["field"] == "void_reason" for f in findings["missing_required"]))
+            self.assertTrue(any(f["section"] == "invoices" and f["field"] == "write_off_reason" for f in findings["missing_required"]))
+            self.assertTrue(any(f["section"] == "trust_ledger_entries" and f["field"] == "check_number" for f in findings["missing_required"]))
             self.assertTrue(any(f["field"] == "number" and f["value"] == "SYN-2023-001" for f in findings["duplicates"]))
+            self.assertTrue(any(f["section"] == "invoice_payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "setup.trust_accounts" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["field"] == "status" and f["value"] == "overdue" for f in findings["invalid_values"]))
             self.assertTrue(any(f["field"] == "external_ref" for f in findings["invalid_values"]))
@@ -572,11 +605,12 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             ])
             self.assertEqual(rc, 0)
 
-            # Inject an unexpected extra payment on target and misdirect an invoice's matter_id.
+            # Inject an unexpected extra payment, misdirect an invoice's matter_id, and swap a linked payment's payer.
             fake.collections["payments"].append({
                 "id": fake.next_id("pay"), "matter_id": fake.collections["matters"][0]["id"],
                 "destination": "operating", "status": "completed", "amount_cents": 100,
             })
+            fake.collections["payments"][0]["contact_id"] = fake.collections["contacts"][1]["id"]
             fake.collections["invoices"][0]["matter_id"] = fake.collections["matters"][1]["id"]
 
             rc_recon = ir.main([
@@ -587,6 +621,7 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             rep = json.loads(recon_report.read_text(encoding="utf-8"))["reconciliation"]
             self.assertFalse(rep["ok"])
             self.assertTrue(any(m["kind"] == "record_counts" and m["source_id"] == "payments" for m in rep["mismatches"]))
+            self.assertTrue(any(m["kind"] == "invoice_payment" and m["field"] == "readback" for m in rep["mismatches"]))
             self.assertTrue(any(m["kind"] == "invoice" and m["field"] == "matter_id" for m in rep["mismatches"]))
             self.assertTrue(any(m["kind"] == "invoice_totals" for m in rep["mismatches"]))
 

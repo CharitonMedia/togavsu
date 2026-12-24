@@ -31,8 +31,8 @@ rehearsal fixture ([bundle.json](../../scripts/fixtures/import_rehearsal/bundle.
 ## Required API token scopes
 
 Create a scoped API token (`POST /api/v1/api-tokens`) on the isolated local
-Togavsu instance for an authorized importing user (admin/attorney) with these
-scopes:
+Togavsu instance for an authorized admin user (required when setup items use
+`settings:write`) with these scopes:
 
 ```text
 conflicts:read conflicts:write
