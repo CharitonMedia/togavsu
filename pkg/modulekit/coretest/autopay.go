@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 )
 
@@ -204,18 +205,20 @@ func (c *Core) RefuseUpdates(table, when string) func() {
 	return c.refuse("UPDATE", table, when)
 }
 
-// SetPartyRole writes a matter party's role straight to the core's database, with no
-// check. The core refuses to move a client to another role while money on the matter
+// SetPartyRole writes a matter party's role straight to the core's practice store, with
+// no check. The core refuses to move a client to another role while money on the matter
 // depends on them, so a test that needs a payer who is no longer the matter's client,
 // as an install that made the change before that check may hold one, sets it this way.
 func (c *Core) SetPartyRole(party, role string) {
 	c.T.Helper()
-	res, err := c.app.Pool.ExecContext(context.Background(), `UPDATE core.matter_parties SET role = $2 WHERE id = $1`, party, role)
+	ctx := context.Background()
+	row, err := c.app.Store.Party(ctx, domain.ID(party))
 	if err != nil {
-		c.T.Fatal(err)
+		c.T.Fatalf("read party %s: %v", party, err)
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		c.T.Fatalf("set party role: %d rows, %v", n, err)
+	row.Role = role
+	if err := c.app.Store.UpdateParty(ctx, row); err != nil {
+		c.T.Fatalf("set party role: %v", err)
 	}
 }
 
