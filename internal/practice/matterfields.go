@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,7 +57,7 @@ func (s *Service) checkLinkedFields(ctx context.Context, in MatterInput) error {
 	if s.evergreen == nil {
 		return domain.Invalid("evergreen_minimum_cents", "trust accounting is not set up, so an evergreen minimum can't be saved")
 	}
-	if cents := *in.EvergreenMinimumCents; cents != nil && *cents < 0 {
+	if cents := *in.EvergreenMinimumCents; cents != nil && *cents < domain.Cents(none) {
 		return domain.Invalid("evergreen_minimum_cents", "the evergreen minimum can't be negative; use 0 for none")
 	}
 	return nil
@@ -111,22 +112,19 @@ func (s *Service) setFlagMarker(ctx context.Context, p domain.Principal, matter 
 // pins made after it.
 func (s *Service) setAlsoAsked(ctx context.Context, p domain.Principal, matter, area domain.ID) error {
 	pins := pinsLabeled(s.db.MatterMarkers(matter), MarkerAlsoAsked)
-	drop, kept := len(pins), false
-	if !area.IsZero() {
-		drop = min(len(pins), 1)
-		for i, pin := range pins {
-			if pin.PracticeAreaID == area {
-				drop, kept = i, true
-				break
-			}
+	pinned := slices.ContainsFunc(pins, func(pin MatterMarker) bool { return pin.PracticeAreaID == area })
+	for _, pin := range pins {
+		if pin.PracticeAreaID == area {
+			return nil
 		}
-	}
-	for _, pin := range pins[:drop] {
 		if err := s.unpin(ctx, p, pin); err != nil {
 			return err
 		}
+		if !pinned && !area.IsZero() {
+			break
+		}
 	}
-	if area.IsZero() || kept {
+	if area.IsZero() {
 		return nil
 	}
 	return s.pinCore(ctx, p, matter, "also_asked_about_practice_area_id", MarkerAlsoAsked, area)
@@ -232,28 +230,33 @@ func (s *Service) fillEvergreen(ctx context.Context, views []MatterView) error {
 func customInputsFrom(rows []customFieldWrite) ([]CustomInput, error) {
 	var out []CustomInput
 	for _, row := range rows {
-		var values []string
+		var value *string
+		many := false
+		set := func(v string) {
+			many = many || value != nil
+			value = &v
+		}
 		for _, v := range []*string{row.Text, row.LongText, row.Date, row.Pick} {
 			if v != nil {
-				values = append(values, *v)
+				set(*v)
 			}
 		}
 		if row.Number != nil {
-			values = append(values, strconvTrim(*row.Number))
+			set(strconvTrim(*row.Number))
 		}
 		if row.MoneyCents != nil {
-			values = append(values, strconv.FormatInt(*row.MoneyCents, 10))
+			set(jsonNumber(*row.MoneyCents))
 		}
 		if row.Boolean != nil {
-			values = append(values, strconv.FormatBool(*row.Boolean))
+			set(strconv.FormatBool(*row.Boolean))
 		}
 		if row.ContactID != nil {
-			values = append(values, string(*row.ContactID))
+			set(string(*row.ContactID))
 		}
-		if len(values) != 1 {
+		if value == nil || many {
 			return nil, domain.Invalid("custom_fields", "set exactly one value")
 		}
-		in := CustomInput{Value: values[0]}
+		in := CustomInput{Value: *value}
 		if row.DefinitionID != nil {
 			in.DefinitionID = *row.DefinitionID
 		}
