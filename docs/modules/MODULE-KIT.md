@@ -19,6 +19,10 @@ The kit's install checks (`Check`, `Build`, `VerifyFile`) run the core's own ins
 A package that passes them installs on the core version your `go.mod` pins.
 `CONTRIBUTOR-GAPS.md` lists known gaps for outside authors.
 
+To install a module you built on your own Togavsu without the marketplace, follow
+[Install a private module](../../internal/help/guide/05-admin.md#install-a-private-module-admin-module-private). It's also in
+Togavsu's own help, at `/help/topics/admin-module-private`.
+
 You need Go 1.27 or later, the version the core's `go.mod` names. `coretest` also needs a
 Postgres superuser URL in `TOGAVSU_TEST_DATABASE_URL`, and a test marketplace needs Docker.
 
