@@ -373,3 +373,54 @@ func TestRefundAndReversalOfAFlatFeeRace(t *testing.T) {
 		}
 	}
 }
+
+// A refund of a payment made from trust locks the invoice before trust, the order a trust
+// application takes them in. While another session holds the invoice, the refund waits
+// without holding trust, so the two can't deadlock across core processes.
+func TestRefundLocksTheInvoiceBeforeTrust(t *testing.T) {
+	x := newExt(t)
+	matter, clientID := x.matter("Lock order", "lockorder@client.example", nil)
+	x.post(x.admin, matter, clientID, "deposit", 300_00)
+	x.timeEntry(matter, 20, 100_00)
+	inv := items(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": matter}))[0]["id"].(string)
+	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/approve", nil)
+	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/send", map[string]any{"deliver": "file"})
+	x.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/apply-trust", map[string]any{"client_id": clientID, "trust_account_id": x.account, "amount_cents": 100_00})
+	refunds := "/api/v1/payments/" + str(t, items(t, x.atty.must(http.StatusOK, "GET", "/api/v1/payments?invoice_id="+inv, nil))[0], "id") + "/refunds"
+	pending := str(t, x.atty.must(http.StatusCreated, "POST", refunds, map[string]any{"amount_cents": 10_00, "reason": "Overbilled", "status": "pending"}).json, "id")
+	su := x.superuser()
+	defer su.Close()
+	for _, c := range []struct {
+		name, path string
+		body       map[string]any
+		want       int
+	}{
+		{"recorded completed", refunds, map[string]any{"amount_cents": 40_00, "reason": "Overbilled", "status": "completed"}, http.StatusCreated},
+		{"pending then completed", refunds + "/" + pending + "/status", map[string]any{"status": "completed"}, http.StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tx, err := su.Begin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err := tx.Exec(`SELECT id FROM core.billing_records WHERE kind = 'invoice' AND id = $1 FOR UPDATE`, inv); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan resp, 1)
+			go func() { done <- x.atty.do("POST", c.path, c.body) }()
+			waitingOn(t, x.fin, 1)
+			// What a trust application on another core does next with the invoice it holds.
+			_, trustErr := tx.Exec(`SELECT id FROM core.trust_accounts FOR UPDATE NOWAIT`)
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if r := <-done; r.code != c.want {
+				t.Fatalf("refund = %d %s", r.code, r.body)
+			}
+			if trustErr != nil {
+				t.Fatalf("the refund held trust while it waited for the invoice: %v", trustErr)
+			}
+		})
+	}
+}

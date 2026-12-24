@@ -101,7 +101,7 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 				return ErrTrustUnavailable
 			}
 		}
-		if err := s.refundable(t.ctx, pay); err != nil {
+		if err := s.refundable(t, pay); err != nil {
 			return err
 		}
 		remaining := pay.AmountCents - pay.RefundedCents
@@ -283,7 +283,7 @@ func (s *Service) SetPaymentRefundStatus(ctx context.Context, p domain.Principal
 					return domain.Conflict(RefundAfterReversal)
 				}
 			}
-			if err := s.refundable(t.ctx, pay); err != nil {
+			if err := s.refundable(t, pay); err != nil {
 				return err
 			}
 			if err := s.completeRefund(t, &pay, &row); err != nil {
@@ -366,10 +366,18 @@ func (p Payment) fromTrust() bool {
 // refundable refuses a refund of a payment made from trust whose money is back in trust:
 // the client would get it twice. It takes trust's write lock and holds it to the commit,
 // so a reversal in the trust ledger commits before this looks, or waits and then finds
-// the refund (ReversibleEntry).
-func (s *Service) refundable(ctx context.Context, pay Payment) error {
+// the refund (ReversibleEntry). It locks the payment's invoice first, which completeRefund
+// changes: a trust application takes the invoice, then trust, and another core on the
+// database may be running one.
+func (s *Service) refundable(t *txn, pay Payment) error {
 	if !pay.fromTrust() {
 		return nil
+	}
+	ctx := t.ctx
+	if !pay.InvoiceID.IsZero() {
+		if err := s.lockInvoice(t, pay.InvoiceID); err != nil {
+			return err
+		}
 	}
 	gone := pay.Status == PayReversed
 	if !gone && s.d.Trust != nil {
