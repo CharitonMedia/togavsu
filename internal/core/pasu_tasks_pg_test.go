@@ -604,16 +604,17 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 	if denied := nofile.must(http.StatusOK, "GET", historyPath, nil).body; strings.Contains(denied, ver) || strings.Contains(denied, version2) || !strings.Contains(denied, "redacted") {
 		t.Fatalf("audit reader without file access discovered an immutable version: %s", denied)
 	}
-	uiPins := func() string {
+	uiPins := func(filter string) string {
 		t.Helper()
-		ui := d.admin.must(http.StatusOK, "GET", "/admin?tab=system", nil).body
+		ui := d.admin.must(http.StatusOK, "GET", "/admin?tab=system"+filter, nil).body
 		_, panel, ok := strings.Cut(ui, "<h2>Audit log</h2>")
 		if !ok {
 			t.Fatal("admin System tab omitted its Audit log panel")
 		}
 		return strings.SplitN(panel, "</section>", 2)[0]
 	}
-	if got := uiPins(); !strings.Contains(got, ver) || !strings.Contains(got, version2) {
+	taskOnly := "&audit_type=pasu_task&audit_record=" + task
+	if got := uiPins(taskOnly); !strings.Contains(got, ver) || !strings.Contains(got, version2) {
 		t.Fatal("admin System tab did not expose currently authorized historical pins")
 	}
 	d.atty.must(http.StatusOK, "POST", "/api/v1/files/"+file2+"/trash", nil)
@@ -622,8 +623,13 @@ func TestPGPasuTaskPinnedArtifactAndStageBoundaries(t *testing.T) {
 			t.Fatalf("audit REST history exposed a now-revoked file pin: %s", revoked)
 		}
 	}
-	if revoked := uiPins(); strings.Contains(revoked, file2) || strings.Contains(revoked, version2) {
+	if revoked := uiPins(taskOnly); !strings.Contains(revoked, "pasu_task") || strings.Contains(revoked, file2) || strings.Contains(revoked, version2) {
 		t.Fatal("admin System tab audit exposed a now-revoked file pin")
+	}
+	// The whole log also has the file's own rows, such as its move to the trash, which
+	// name the file as their record. The pinned version still doesn't show.
+	if strings.Contains(uiPins(""), version2) {
+		t.Fatal("admin System tab audit exposed a now-revoked version pin")
 	}
 	call = mcpCall(full, toolName(t, "GET", "/api/v1/audit-log"), map[string]any{"query": map[string]any{"entity_type": "pasu_task", "entity_id": task}})
 	if strings.Contains(call.body, `"isError":true`) || strings.Contains(call.body, file2) || strings.Contains(call.body, version2) {
