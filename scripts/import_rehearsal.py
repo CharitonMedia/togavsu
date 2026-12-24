@@ -576,6 +576,7 @@ def _check_setup_lookup(
             by_name.setdefault(key, []).append(tr)
 
     resolved: dict[str, str] = {}
+    seen_names: set[str] = set()
     for idx, row in enumerate(setup_rows):
         _check_unknown(section, row, idx, ALLOWED_FIELDS[section], findings)
         _require_fields(section, row, idx, ["source_id"], findings)
@@ -584,6 +585,11 @@ def _check_setup_lookup(
             if sid in source_ids:
                 findings["duplicates"].append({"section": section, "index": idx, "field": "source_id", "value": sid})
             source_ids.add(sid)
+        name_norm = str(row.get(match_field, "")).strip().lower()
+        if name_norm:
+            if name_norm in seen_names:
+                findings["duplicates"].append({"section": section, "index": idx, "field": match_field, "value": row.get(match_field)})
+            seen_names.add(name_norm)
         tid = row.get("target_id")
         if tid:
             if tid not in by_id:
@@ -697,6 +703,7 @@ def validate_bundle(
     cf_defs_by_key: dict[tuple[str, str], str] = {}
     required_cf_defs: dict[str, list[dict[str, Any]]] = {"contact": [], "matter": []}
     cf_setup_ids: set[str] = set()
+    cf_setup_rks: set[tuple[str, str]] = set()
     target_cf_by_rk: dict[tuple[str, str], list[dict[str, Any]]] = {}
     target_cf_by_id: dict[str, dict[str, Any]] = {}
     for row in target.get("custom_field_definitions") or []:
@@ -746,6 +753,9 @@ def validate_bundle(
                         {"section": sec, "index": idx, "source_id": sid, "field": "target_id", "value": explicit_tid, "reason": f"target_id has field_type {tr.get('field_type')!r}, not {row['field_type']!r}"}
                     )
         if rk[0] and rk[1]:
+            if rk in cf_setup_rks:
+                findings["duplicates"].append({"section": sec, "index": idx, "field": "key", "value": f"{rk[0]}.{rk[1]}"})
+            cf_setup_rks.add(rk)
             cf_defs_by_key[rk] = str(sid or rk[1])
             if row.get("required") and rk[0] in required_cf_defs:
                 if not any(d["key"] == rk[1] for d in required_cf_defs[rk[0]]):
@@ -756,6 +766,18 @@ def validate_bundle(
                     findings["ambiguous_mappings"].append(
                         {"section": sec, "index": idx, "source_id": sid, "field": "key", "value": rk[1], "reason": f"matches {len(matches)} target definitions"}
                     )
+                elif len(matches) == 1:
+                    if row.get("field_type") and str(matches[0].get("field_type", "")) != str(row["field_type"]):
+                        findings["ambiguous_mappings"].append(
+                            {
+                                "section": sec,
+                                "index": idx,
+                                "source_id": sid,
+                                "field": "field_type",
+                                "value": row["field_type"],
+                                "reason": f"existing target definition for {rk} has field_type {matches[0].get('field_type')!r}, not {row['field_type']!r}",
+                            }
+                        )
                 elif len(matches) == 0 and not row.get("create_if_missing"):
                     findings["ambiguous_mappings"].append(
                         {"section": sec, "index": idx, "source_id": sid, "field": "key", "value": rk[1], "reason": "no matching target custom field definition"}
@@ -1080,7 +1102,8 @@ def validate_bundle(
     billed_time_sources: set[str] = set()
     billed_expense_sources: set[str] = set()
     linked_pay_ids: set[str] = set()
-    linked_pay_sigs: set[tuple[Any, ...]] = set()
+    all_payment_ids: set[str] = set()
+    all_payment_sigs: set[tuple[Any, ...]] = set()
     target_inv_nums = {str(i.get("number", "")).strip(): str(i.get("id", "")) for i in (target.get("invoices") or []) if i.get("number")}
     target_inv_ext_refs = {str(i.get("external_ref", "")).strip(): str(i.get("id", "")) for i in (target.get("invoices") or []) if i.get("external_ref")}
     for idx, row in enumerate(bundle.get("invoices") or []):
@@ -1201,11 +1224,12 @@ def validate_bundle(
             _require_fields("invoice_payments", pay, pidx, ["amount_cents", "method", "received_on"], findings)
             lpid = pay.get("source_id")
             if lpid:
-                if lpid in linked_pay_ids:
+                if lpid in linked_pay_ids or lpid in all_payment_ids:
                     findings["duplicates"].append(
                         {"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "source_id", "value": lpid}
                     )
                 linked_pay_ids.add(lpid)
+                all_payment_ids.add(lpid)
             if pay.get("contact_source_id"):
                 if pay["contact_source_id"] not in contact_ids:
                     findings["ambiguous_mappings"].append({"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "contact_source_id", "value": pay["contact_source_id"], "reason": "unknown contact_source_id"})
@@ -1231,7 +1255,11 @@ def validate_bundle(
                     pay.get("amount_cents"),
                     str(pay.get("reference_number", "")).strip(),
                 )
-                linked_pay_sigs.add(sig)
+                if sig in all_payment_sigs:
+                    findings["duplicates"].append(
+                        {"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "reference_number", "value": pay["reference_number"], "reason": "duplicate payment receipt"}
+                    )
+                all_payment_sigs.add(sig)
             if pay.get("method") and pay["method"] not in SUPPORTED_PAYMENT_METHODS:
                 findings["invalid_values"].append({"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "method", "value": pay["method"]})
             if pay.get("received_on") and not valid_date(pay["received_on"]):
@@ -1292,7 +1320,31 @@ def validate_bundle(
                         {"section": sec, "index": idx, "field": "source_id", "value": sid, "reason": f"shared across trust sections {prior}"}
                     )
                 if sec == "trust_payments":
+                    if sid in all_payment_ids:
+                        findings["duplicates"].append(
+                            {"section": sec, "index": idx, "field": "source_id", "value": sid, "reason": "duplicate payment source_id across payment sections"}
+                        )
+                    all_payment_ids.add(sid)
                     trust_payment_ids.add(sid)
+                elif sec == "trust_applications":
+                    if sid in all_payment_ids:
+                        findings["duplicates"].append(
+                            {"section": sec, "index": idx, "field": "source_id", "value": sid, "reason": "duplicate payment source_id across payment sections"}
+                        )
+                    all_payment_ids.add(sid)
+            if sec == "trust_payments" and row.get("reference_number"):
+                sig = (
+                    row.get("matter_source_id"),
+                    row.get("contact_source_id"),
+                    row.get("received_on"),
+                    row.get("amount_cents"),
+                    str(row.get("reference_number", "")).strip(),
+                )
+                if sig in all_payment_sigs:
+                    findings["duplicates"].append(
+                        {"section": sec, "index": idx, "source_id": sid, "field": "reference_number", "value": row["reference_number"], "reason": "duplicate payment receipt across payment sections"}
+                    )
+                all_payment_sigs.add(sig)
             if row.get("contact_source_id") and row["contact_source_id"] not in contact_ids:
                 findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "contact_source_id", "value": row["contact_source_id"], "reason": "unknown contact_source_id"})
             if row.get("matter_source_id") and row["matter_source_id"] not in matter_ids:
@@ -1370,11 +1422,12 @@ def validate_bundle(
         _require_fields(sec, row, idx, ["source_id", "contact_source_id", "matter_source_id", "amount_cents", "method", "received_on"], findings)
         sid = row.get("source_id")
         if sid:
-            if sid in pay_ids or sid in linked_pay_ids or sid in trust_payment_ids:
+            if sid in pay_ids or sid in all_payment_ids:
                 findings["duplicates"].append(
                     {"section": sec, "index": idx, "field": "source_id", "value": sid, "reason": "duplicate payment source_id"}
                 )
             pay_ids.add(sid)
+            all_payment_ids.add(sid)
         if row.get("reference_number"):
             sig = (
                 row.get("matter_source_id"),
@@ -1383,10 +1436,11 @@ def validate_bundle(
                 row.get("amount_cents"),
                 str(row.get("reference_number", "")).strip(),
             )
-            if sig in linked_pay_sigs:
+            if sig in all_payment_sigs:
                 findings["duplicates"].append(
-                    {"section": sec, "index": idx, "source_id": sid, "field": "reference_number", "value": row["reference_number"], "reason": "duplicates invoice-linked payment"}
+                    {"section": sec, "index": idx, "source_id": sid, "field": "reference_number", "value": row["reference_number"], "reason": "duplicates existing payment receipt"}
                 )
+            all_payment_sigs.add(sig)
         if row.get("contact_source_id") and row["contact_source_id"] not in contact_ids:
             findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "contact_source_id", "value": row["contact_source_id"], "reason": "unknown contact_source_id"})
         if row.get("matter_source_id") and row["matter_source_id"] not in matter_ids:

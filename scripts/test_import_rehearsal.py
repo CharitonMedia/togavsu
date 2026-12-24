@@ -536,6 +536,9 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
         fake.collections["custom_field_definitions"].append({
             "id": "cf-req-1", "record_type": "contact", "key": "required_bar_id", "label": "Bar ID", "field_type": "text", "required": True,
         })
+        fake.collections["custom_field_definitions"].append({
+            "id": "cf-conflict-type", "record_type": "matter", "key": "legacy_case_ref", "label": "Legacy Case Ref", "field_type": "money",
+        })
         srv, base_url = start_fake_server(fake)
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
@@ -584,6 +587,17 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             "label": "Wrong Target CF",
             "field_type": "text",
             "target_id": "cf-req-1",  # actually belongs to record_type='contact', key='required_bar_id'
+        })
+        # Duplicate payment across invoice_payments and trust_payments (same source_id).
+        bad_bundle["trust_payments"].append({
+            "source_id": "inv-1-pay-1",
+            "contact_source_id": "c-avery",
+            "matter_source_id": "m-open-1",
+            "trust_account_source_id": "ta-iolta",
+            "amount_cents": 15000,
+            "method": "check",
+            "reference_number": "SYN-CHK-101",
+            "received_on": "2023-03-10",
         })
         # Conflicting trust_account_name and trust_account_id selectors must be flagged as ambiguous.
         bad_bundle["trust_payments"][0].pop("trust_account_source_id", None)
@@ -659,10 +673,12 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["section"] == "invoices" and f["field"] == "external_ref" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "time_entry_source_id" and f["value"] == "te-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "invoice_payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
+            self.assertTrue(any(f["section"] == "trust_payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" and f["value"] == "tp-2" for f in findings["duplicates"]))
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "target_id" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "field_type" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "invoice_payments" and f["field"] == "contact_source_id" and f.get("value") == "c-outsider" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "trust_applications" and f["field"] == "contact_source_id" and f.get("value") == "c-northstar" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "trust_payments" and "trust_account_id" in f["field"] for f in findings["ambiguous_mappings"]))
