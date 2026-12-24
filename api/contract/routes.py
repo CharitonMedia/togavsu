@@ -5268,7 +5268,7 @@ def _shell(api: Contract) -> None:
         features=["audit"],
         roles=ADMIN,
         scopes=["audit:read"],
-        query=["entity_type", "entity_id", "actor_id", "from_time", "to_time"],
+        query=["entity_type", "entity_id", "audit_actor_id", "from_time", "to_time"],
         response_schema=_page("AuditEntry"),
         paginate=True,
     )

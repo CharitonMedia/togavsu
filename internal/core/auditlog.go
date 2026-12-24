@@ -83,8 +83,8 @@ func parseAuditCursor(v string) (*audit.Cursor, error) {
 
 func (a *App) parseAuditQuery(ctx context.Context, q url.Values) (audit.PageQuery, error) {
 	out := audit.PageQuery{Entity: q.Get("entity_type"), EntityID: domain.ID(q.Get("entity_id")), ActorID: domain.ID(q.Get("actor_id"))}
-	if !out.ActorID.IsZero() && !validID(string(out.ActorID)) {
-		return out, domain.Invalid("actor_id", "actor_id is not a UUID")
+	if id := string(out.ActorID); id != "" && !validID(id) && !domain.ValidModuleID(id) {
+		return out, domain.Invalid("actor_id", "actor_id is a user's UUID or a module id")
 	}
 	var err error
 	if out.From, err = queryTime(q, "from_time"); err != nil {

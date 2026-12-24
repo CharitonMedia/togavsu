@@ -69007,9 +69007,9 @@
             "in": "query",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Uuid"
+              "type": "string"
             },
-            "description": "Activity actor id."
+            "description": "A user's UUID, or a module id, as the rows return it in actor_id."
           },
           {
             "name": "from_time",

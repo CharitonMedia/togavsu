@@ -5320,6 +5320,7 @@ QUERY = {
     "client_id": _query("client_id", _ref("Uuid"), "Client contact filter."),
     "actor_kind": _query("actor_kind", _ACTOR, "Activity actor kind."),
     "actor_id": _query("actor_id", _ref("Uuid"), "Activity actor id."),
+    "audit_actor_id": _query("actor_id", {"type": "string"}, "A user's UUID, or a module id, as the rows return it in actor_id."),
     "entity_type": _query("entity_type", {"type": "string"}, "Audit entity type."),
     "entity_id": _query("entity_id", {"type": "string"}, "Audit entity id."),
     "folder_id": _query("folder_id", _ref("Uuid"), "Folder filter."),
