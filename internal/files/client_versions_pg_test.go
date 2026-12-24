@@ -131,3 +131,48 @@ func wantCode(t *testing.T, err error, code string) {
 		t.Fatalf("error %v, want %s", err, code)
 	}
 }
+
+// A client's file search matches the text of the current version only. After a new version
+// is saved, the older version's text stays searchable for staff until the new one is
+// processed, but the client matches on the file name alone until then.
+func TestPGClientSearchesOnlyTheCurrentText(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	copyOf := func(file, version domain.ID, text string) {
+		t.Helper()
+		if _, err := e.svc.AddRendition(ctx, e.staff, file, version, "markdown", strings.NewReader(text), int64(len(text))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := e.create(e.staff, NewFile{Name: "fee-terms.txt", MatterID: e.open, SharedWithClient: true}, "one")
+	copyOf(f.ID, *f.CurrentVersionID, "The zephyr surcharge applies.")
+	finds := func(step string, who domain.Principal, text string, want bool) {
+		t.Helper()
+		rows, err := e.svc.Search(ctx, who, text, 0)
+		if err != nil || (len(rows) == 1) != want {
+			t.Fatalf("%s: %v searching %q finds %d files, want found %v: %v", step, who.Roles, text, len(rows), want, err)
+		}
+		// The matter's file list takes the same search.
+		listed, _, err := e.svc.List(ctx, who, ListQuery{MatterID: e.open, Text: text})
+		if err != nil || (len(listed) == 1) != want {
+			t.Fatalf("%s: %v listing by %q finds %d files, want found %v: %v", step, who.Roles, text, len(listed), want, err)
+		}
+	}
+	for _, who := range []domain.Principal{e.client, e.staff} {
+		finds("first version", who, "zephyr", true)
+	}
+
+	next, err := e.svc.SaveVersion(ctx, e.staff, f.ID, strings.NewReader("two"), 3, SaveOptions{How: "upload"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finds("new version not processed", e.client, "zephyr", false)
+	finds("new version not processed", e.client, "fee-terms", true)
+	finds("new version not processed", e.staff, "zephyr", true)
+
+	copyOf(f.ID, next.ID, "A flat monthly fee applies.")
+	for _, who := range []domain.Principal{e.client, e.staff} {
+		finds("new version processed", who, "monthly", true)
+		finds("new version processed", who, "zephyr", false)
+	}
+}

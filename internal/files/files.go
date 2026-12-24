@@ -813,7 +813,7 @@ type ListQuery struct {
 // List returns the files the caller may see, in id order, with the next cursor.
 // Every row passes the same role, client-scope and attorney-only check as a direct read.
 func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]FileView, domain.ID, error) {
-	fq := fileQuery{MatterID: q.MatterID, ContactID: q.ContactID, Trashed: q.Trashed, Library: q.Library, Text: q.Text, After: q.Cursor,
+	fq := fileQuery{MatterID: q.MatterID, ContactID: q.ContactID, Trashed: q.Trashed, Library: q.Library, Text: q.Text, CurrentText: clientOnly(p), After: q.Cursor,
 		Category: q.CategoryID, DocumentType: q.DocumentTypeID, AttorneyOnly: q.AttorneyOnly}
 	if q.FolderID != nil {
 		folder := string(*q.FolderID)
@@ -859,7 +859,9 @@ func (s *Service) List(ctx context.Context, p domain.Principal, q ListQuery) ([]
 	}
 }
 
-// Search is Files search: the name and the Markdown copy, inside the caller's access.
+// Search is Files search: the name and the Markdown copy, inside the caller's access. A
+// client's search skips a copy made from an older version, so until a new version is
+// processed it matches on the name alone.
 func (s *Service) Search(ctx context.Context, p domain.Principal, text string, limit int) ([]FileView, error) {
 	if strings.TrimSpace(text) == "" {
 		return []FileView{}, nil
