@@ -454,3 +454,21 @@ func TestPGFilePagesShowClientsNoControls(t *testing.T) {
 		t.Fatalf("staff file page lacks the controls:\n%s", page)
 	}
 }
+
+// Rename refuses a name with nothing before the extension.
+func TestPGRenameNeedsAName(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := e.create(e.staff, NewFile{Name: "engagement.pdf", MatterID: e.open}, "one")
+	for _, name := range []string{"", "  ", ".pdf", ".PDF", "  .pdf"} {
+		if _, err := e.svc.Rename(ctx, e.staff, f.ID, name); !isCode(err, domain.CodeValidation) {
+			t.Fatalf("rename to %q = %v, want refused", name, err)
+		}
+	}
+	if v, err := e.svc.Get(ctx, e.staff, f.ID); err != nil || v.Name != "engagement.pdf" {
+		t.Fatalf("a refused rename left %q %v", v.Name, err)
+	}
+	if v, err := e.svc.Rename(ctx, e.staff, f.ID, "letter"); err != nil || v.Name != "letter.pdf" {
+		t.Fatalf("rename = %q %v", v.Name, err)
+	}
+}

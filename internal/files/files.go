@@ -1088,6 +1088,9 @@ func (s *Service) Rename(ctx context.Context, p domain.Principal, id domain.ID, 
 			}
 			next += "." + f.Extension
 		}
+		if strings.TrimSpace(strings.TrimSuffix(next, "."+f.Extension)) == "" {
+			return "", "", domain.Invalid("name", "Type a name for the file.")
+		}
 		if err := validName(next); err != nil {
 			return "", "", err
 		}
