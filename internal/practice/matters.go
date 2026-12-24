@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,7 +21,7 @@ func (s *Service) CreateMatter(ctx context.Context, p domain.Principal, in Matte
 		return domain.Matter{}, err
 	}
 	var replay domain.Matter
-	hit, hold, err := s.idemBegin(ctx, p, in.IdempotencyKey, "create_matter", "", in, &replay)
+	hit, hold, err := s.idemBegin(ctx, p, in.IdempotencyKey, "create_matter", "", createMatterKey(in), &replay)
 	if err != nil {
 		return domain.Matter{}, err
 	}
@@ -69,6 +70,17 @@ func (s *Service) CreateMatter(ctx context.Context, p domain.Principal, in Matte
 		return domain.Matter{}, err
 	}
 	return stored, nil
+}
+
+// createMatterKey is the request a create's idempotency fingerprint covers. One assigned
+// person is written the way it was before the list existed, so a create retried after an
+// upgrade still matches.
+func createMatterKey(in MatterInput) MatterInput {
+	in.AssignedStaffID = ""
+	if len(in.AssignedStaffIDs) == 1 {
+		in.AssignedStaffID, in.AssignedStaffIDs = in.AssignedStaffIDs[0], nil
+	}
+	return in
 }
 
 // UpdateMatter edits fields other than number and close state.
@@ -681,10 +693,9 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 			return domain.Matter{}, err
 		}
 	}
-	if !in.AssignedStaffID.IsZero() {
-		if _, err := s.db.User(ctx, in.AssignedStaffID); err != nil {
-			return domain.Matter{}, domain.Invalid("assigned_staff_id", "unknown user")
-		}
+	staff, err := s.checkStaff(ctx, prev.AssignedStaff(), in.AssignedStaffIDs)
+	if err != nil {
+		return domain.Matter{}, err
 	}
 	if err := s.requireCustom(ctx, p, RecordMatter, in.PracticeAreaID, prev.ID, in.Custom); err != nil {
 		return domain.Matter{}, err
@@ -745,9 +756,12 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 		ClientPosition: in.ClientPosition, OpenedOn: opened, ClosedOn: closedOn, CloseReason: prev.CloseReason,
 		StatuteOfLimitations: in.StatuteOfLimitations, BillingType: billing, FlatFeeCents: in.FlatFeeCents,
 		MatterRateCents: in.MatterRateCents, ResponsibleAttorneyID: in.ResponsibleAttorneyID,
-		AssignedStaffID: in.AssignedStaffID, ReferralSourceID: in.ReferralSourceID, Archived: prev.Archived,
+		AssignedStaffIDs: staff, ReferralSourceID: in.ReferralSourceID, Archived: prev.Archived,
 		IntakeDOB: prev.IntakeDOB, OpposingParty: prev.OpposingParty, SituationBrief: prev.SituationBrief,
 		IntakeFlags: append([]string{}, prev.IntakeFlags...), IntakeConflictsResult: prev.IntakeConflictsResult,
+	}
+	if len(staff) > 0 {
+		row.AssignedStaffID = staff[0]
 	}
 	if in.IntakeDOB != nil {
 		row.IntakeDOB = *in.IntakeDOB
@@ -768,6 +782,33 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 		return domain.Matter{}, domain.Invalid("intake_dob", "use YYYY-MM-DD")
 	}
 	return row, nil
+}
+
+// checkStaff is the assigned staff list to save: ids in the order sent, without repeats.
+// Someone newly added must be an active firm user. Someone already on the matter stays
+// after a deactivation, so an unrelated edit still saves.
+func (s *Service) checkStaff(ctx context.Context, prev, ids []domain.ID) ([]domain.ID, error) {
+	out := make([]domain.ID, 0, len(ids))
+	for _, id := range ids {
+		if slices.Contains(out, id) {
+			continue
+		}
+		user, err := s.db.User(ctx, id)
+		if err != nil {
+			return nil, domain.Invalid("assigned_staff_user_ids", "unknown user")
+		}
+		if !slices.Contains(prev, id) {
+			roles, err := domain.ParseRoles(user.Roles)
+			if err != nil || len(roles) == 0 || ClientOnly(domain.Principal{Roles: roles}) {
+				return nil, domain.Invalid("assigned_staff_user_ids", "assigned staff must be firm users, not clients")
+			}
+			if !user.Active {
+				return nil, domain.Invalid("assigned_staff_user_ids", user.Name+" is deactivated and can't be assigned")
+			}
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 func (s *Service) requireLawyer(ctx context.Context, id domain.ID) error {
@@ -980,7 +1021,7 @@ func matterChanges(prev, next domain.Matter, reason, action, summary string) []c
 		{"flat_fee_cents", prev.FlatFeeCents.String(), next.FlatFeeCents.String()},
 		{"matter_rate_cents", prev.MatterRateCents.String(), next.MatterRateCents.String()},
 		{"responsible_attorney_id", string(prev.ResponsibleAttorneyID), string(next.ResponsibleAttorneyID)},
-		{"assigned_staff_id", string(prev.AssignedStaffID), string(next.AssignedStaffID)},
+		{"assigned_staff_ids", staffList(prev.AssignedStaff()), staffList(next.AssignedStaff())},
 		{"referral_source_id", string(prev.ReferralSourceID), string(next.ReferralSourceID)},
 		{"closed_on", prev.ClosedOn, next.ClosedOn},
 		{"close_reason", prev.CloseReason, next.CloseReason},
@@ -1059,6 +1100,15 @@ func intakeText(v *string) string {
 	return *v
 }
 func intakeList(v []string) string { raw, _ := marshalStrings(v); return raw }
+
+// staffList is ids as the JSON list the history and the matters table hold.
+func staffList(ids []domain.ID) string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = string(id)
+	}
+	return intakeList(out)
+}
 
 // ReadableMatters is every matter p can read now: each one p passes the same
 // Policy.Authorize (domain.Decide) that every matter read applies, client scope included.

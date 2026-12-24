@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -210,7 +211,7 @@ func (e EventLine) When() string {
 	return Stamp(e.Starts)
 }
 
-// StaffChoice is a firm user a matter can name as lead attorney or paralegal.
+// StaffChoice is a firm user a matter can name as lead attorney or assigned staff.
 type StaffChoice struct {
 	ID       domain.ID
 	Name     string
@@ -238,7 +239,7 @@ type DetailField struct {
 	Section string
 	Key     string
 	Label   string
-	// Kind is text, date, money, textarea or select.
+	// Kind is text, date, money, textarea, select or checks (any number of Options).
 	Kind    string
 	Value   string
 	Display string
@@ -250,23 +251,24 @@ type DetailField struct {
 
 // MatterScreen is the matter page's arranged view.
 type MatterScreen struct {
-	Tab       string
-	Tabs      []MatterTab
-	Layout    pagelayout.Arrangement
-	Extras    MatterExtras
-	Fields    []DetailField
-	Recent    []TimelineEntry
-	People    []PartyLine
-	Upcoming  []EventLine
-	Contacts  []domain.Contact
-	Find      string
-	More      bool
-	Areas     []domain.PracticeArea
-	AreaName  string
-	Paralegal string
-	Modules   map[string]ModulePanel
-	Self      string
-	Edit      string
+	Tab      string
+	Tabs     []MatterTab
+	Layout   pagelayout.Arrangement
+	Extras   MatterExtras
+	Fields   []DetailField
+	Recent   []TimelineEntry
+	People   []PartyLine
+	Upcoming []EventLine
+	Contacts []domain.Contact
+	Find     string
+	More     bool
+	Areas    []domain.PracticeArea
+	AreaName string
+	// Staff names everyone assigned to the matter, separated by commas.
+	Staff   string
+	Modules map[string]ModulePanel
+	Self    string
+	Edit    string
 	// EditError is why the last save of the Edit field was refused.
 	EditError string
 }
@@ -446,7 +448,13 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 			m.AreaName = a.Name
 		}
 	}
-	m.Paralegal = h.userName(ctx, view.Matter.AssignedStaffID)
+	var staffNames []string
+	for _, id := range view.Matter.AssignedStaff() {
+		if name := h.userName(ctx, id); name != "" {
+			staffNames = append(staffNames, name)
+		}
+	}
+	m.Staff = strings.Join(staffNames, ", ")
 	attorney := h.userName(ctx, view.Matter.ResponsibleAttorneyID)
 	if m.Tab == TabOverview {
 		m.Fields = h.detailFields(ctx, p, view, m, attorney)
@@ -628,7 +636,7 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, view Mat
 			attorneys = append(attorneys, FieldOption{Value: string(s.ID), Label: s.Name})
 		}
 	}
-	// A current lead or paralegal the list does not hold still shows by name.
+	// A current lead or assigned person the list does not hold still shows by name.
 	named := func(opts []FieldOption, id domain.ID, name string) []FieldOption {
 		if id.IsZero() {
 			return opts
@@ -644,7 +652,12 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, view Mat
 		return append(opts, FieldOption{Value: string(id), Label: name})
 	}
 	attorneys = named(attorneys, mt.ResponsibleAttorneyID, attorney)
-	staff = named(staff, mt.AssignedStaffID, m.Paralegal)
+	for _, id := range mt.AssignedStaff() {
+		staff = named(staff, id, h.userName(ctx, id))
+	}
+	for i := range staff {
+		staff[i].Selected = slices.Contains(mt.AssignedStaff(), domain.ID(staff[i].Value))
+	}
 	label := func(opts []FieldOption, v string) string {
 		for _, o := range opts {
 			if o.Value == v && v != "" {
@@ -659,6 +672,8 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, view Mat
 			d.Error = m.EditError
 		}
 		switch kind {
+		case "checks":
+			d.Options = opts
 		case "select":
 			d.Options = pick(value, opts)
 			d.Display = label(opts, value)
@@ -696,13 +711,19 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, view Mat
 		f("Billing", "matter_rate", "Matter rate", "money", money(mt.MatterRateCents), nil),
 		f("Billing", "evergreen_minimum", "Evergreen minimum", "money", evergreen, nil),
 		f("Team", "attorney", "Lead attorney", "select", string(mt.ResponsibleAttorneyID), attorneys),
-		f("Team", "paralegal", "Paralegal", "select", string(mt.AssignedStaffID), staff),
+		f("Team", fieldAssignedStaff, "Assigned staff", "checks", m.Staff, staff),
 	}
 }
 
+// fieldAssignedStaff is the Details row that posts any number of values.
+const fieldAssignedStaff = "assigned_staff"
+
 // fieldPatch is the one-field change a Details row posts.
-func fieldPatch(key, value string) (MatterPatch, string, error) {
-	v := strings.TrimSpace(value)
+func fieldPatch(key string, values []string) (MatterPatch, string, error) {
+	v := ""
+	if len(values) > 0 {
+		v = strings.TrimSpace(values[0])
+	}
 	id := domain.ID(v)
 	opt := func() **string {
 		var inner *string
@@ -776,8 +797,14 @@ func fieldPatch(key, value string) (MatterPatch, string, error) {
 		p.EvergreenMinimumCents, label = &minimum, "Evergreen minimum"
 	case "attorney":
 		p.ResponsibleAttorneyID, label = &id, "Lead attorney"
-	case "paralegal":
-		p.AssignedStaffID, label = &id, "Paralegal"
+	case fieldAssignedStaff, "paralegal":
+		// paralegal is the older form's field: one person, or blank for no one.
+		p.AssignedStaffIDs, label = []domain.ID{}, "Assigned staff"
+		for _, value := range values {
+			if value = strings.TrimSpace(value); value != "" {
+				p.AssignedStaffIDs = append(p.AssignedStaffIDs, domain.ID(value))
+			}
+		}
 	default:
 		return p, "", domain.Invalid("field", "unknown matter field")
 	}
@@ -793,11 +820,14 @@ func (h *Handler) matterFieldPost(w http.ResponseWriter, r *http.Request) {
 	}
 	id := domain.ID(r.PathValue("matter_id"))
 	key := r.FormValue("field")
-	patch, label, err := fieldPatch(key, r.FormValue("value"))
+	patch, label, err := fieldPatch(key, r.Form["value"])
 	if err == nil {
 		_, err = h.Svc.PatchMatter(r.Context(), p, id, patch)
 	}
 	if err != nil {
+		if key == "paralegal" {
+			key = fieldAssignedStaff
+		}
 		h.fieldRefused(w, r, id, key, err)
 		return
 	}

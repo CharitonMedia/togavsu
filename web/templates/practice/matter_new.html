@@ -6,19 +6,18 @@
 {{else}}<p class="muted">The Matter panel is hidden. Show it to create a matter.</p>
 <p><a href="/practice/matters">Cancel</a></p>{{end}}
 
-{{define "pp-practice-matter-new-details"}}<p><label>Name<br><input name="name" form="new-matter-form" required></label></p>
+{{define "pp-practice-matter-new-details"}}{{$n := .NewMatter}}<p><label>Name<br><input name="name" form="new-matter-form" value="{{$n.Form.Get "name"}}" required></label></p>
   <p><label>Practice area<br>
-    <select name="practice_area_id" form="new-matter-form" required>
-      {{range .Areas}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+    <select id="new-matter-area" name="practice_area_id" form="new-matter-form" required>
+      {{range .Areas}}<option value="{{.ID}}"{{if eq .ID $n.Area}} selected{{end}}>{{.Name}}</option>{{end}}
     </select>
-  </label></p>{{end}}
+  </label></p>
+  {{if $n.ByArea}}<p id="new-matter-show-fields"><button type="submit" name="show_fields" value="1" form="new-matter-form" formnovalidate>Show fields for this area</button></p>{{end}}
+  {{range $n.Fields}}<fieldset class="plain" data-areas="{{.Areas}}"{{if not .Shown}} hidden disabled{{end}}><label>{{.Label}}{{if .Required}} (required){{end}}<br>{{template "contact_custom_input" .ShownField}}</label></fieldset>
+  {{end}}{{end}}
 
 {{define "pp-practice-matter-new-billing"}}<p><label>Billing type<br>
     <select name="billing_type" form="new-matter-form">
-      <option value="hourly">hourly</option>
-      <option value="flat">flat</option>
-      <option value="mixed">mixed</option>
-      <option value="contingency">contingency</option>
-      <option value="pro_bono">pro bono</option>
+      {{range .NewMatter.Billing}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
     </select>
   </label></p>{{end}}

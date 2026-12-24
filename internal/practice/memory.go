@@ -470,14 +470,15 @@ func (m *Memory) MatterPicksByNumber() []MatterPick {
 
 // MatterKey is the part of a matter a count filters on.
 type MatterKey struct {
-	ID, PracticeAreaID                     domain.ID
-	ResponsibleAttorneyID, AssignedStaffID domain.ID
-	Status, OpenedOn, Number               string
+	ID, PracticeAreaID       domain.ID
+	ResponsibleAttorneyID    domain.ID
+	AssignedStaffIDs         []domain.ID
+	Status, OpenedOn, Number string
 }
 
 func matterKeyOf(id domain.ID, row *domain.Matter) MatterKey {
 	return MatterKey{ID: id, PracticeAreaID: row.PracticeAreaID, ResponsibleAttorneyID: row.ResponsibleAttorneyID,
-		AssignedStaffID: row.AssignedStaffID, Status: row.Status, OpenedOn: row.OpenedOn, Number: row.Number}
+		AssignedStaffIDs: row.AssignedStaff(), Status: row.Status, OpenedOn: row.OpenedOn, Number: row.Number}
 }
 
 // MatterKeys lists every matter's key: a count over 20,000 matters reads these, not
