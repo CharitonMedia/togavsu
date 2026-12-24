@@ -138,6 +138,8 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 	e.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": e.account, "client_id": client, "matter_id": matter,
 		"entry_type": "withdrawal", "amount_cents": 40_00, "method": "check", "check_number": "1001", "description": "Filing fee"})
 	flag := items(t, e.admin.must(http.StatusOK, "GET", "/api/v1/trust-flags", nil))[0]["id"].(string)
+	payment := str(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{"contact_id": client, "matter_id": matter,
+		"amount_cents": 50_00, "destination": "operating", "method": "check"}).json, "id")
 	// An id no row has: the screen's not-found page must still draw inside the shell.
 	const missing = "0193a000-0000-7000-8000-000000000000"
 
@@ -178,6 +180,7 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 		"/billing/invoices":                    "/billing/invoices",
 		"/billing/invoices/{invoice_id}":       "/billing/invoices/" + invoice,
 		"/billing/payments":                    "/billing/payments",
+		"/billing/payments/{payment_id}":       "/billing/payments/" + payment,
 		"/billing/autopay":                     "/billing/autopay",
 		"/billing/autopay/{autopay_id}":        "/billing/autopay/" + missing,
 		"/billing/plans/new":                   "/billing/plans/new?matter_id=" + matter,
