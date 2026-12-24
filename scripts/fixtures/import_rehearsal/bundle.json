@@ -130,7 +130,7 @@
       "source_id": "mp-2",
       "matter_source_id": "m-open-1",
       "contact_source_id": "c-northstar",
-      "role": "opposing_party",
+      "role": "opposing party",
       "primary": false
     },
     {
@@ -189,7 +189,6 @@
       "source_id": "inv-1",
       "matter_source_id": "m-open-1",
       "number": "SYN-INV-2023-001",
-      "external_ref": "syn-ext-inv-001",
       "issued_on": "2023-03-01",
       "due_on": "2023-03-31",
       "sent_at": "2023-03-02T14:00:00Z",
@@ -240,7 +239,6 @@
       "source_id": "inv-2",
       "matter_source_id": "m-open-1",
       "number": "SYN-INV-2023-002",
-      "external_ref": "syn-ext-inv-002",
       "issued_on": "2023-04-01",
       "due_on": "2023-04-30",
       "sent_at": "2023-04-02T09:00:00Z",

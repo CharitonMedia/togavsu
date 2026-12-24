@@ -39,7 +39,7 @@ conflicts:read conflicts:write
 contacts:read contacts:write
 expenses:read expenses:write
 files:read files:write
-invoices:read invoices:write
+invoices:read invoices:write invoices:send
 matters:read matters:write
 notes:read notes:write
 payments:read payments:write

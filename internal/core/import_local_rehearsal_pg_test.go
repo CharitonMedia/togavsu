@@ -39,7 +39,7 @@ func TestImportLocalRehearsalEndToEnd(t *testing.T) {
 			"contacts:read", "contacts:write",
 			"expenses:read", "expenses:write",
 			"files:read", "files:write",
-			"invoices:read", "invoices:write",
+			"invoices:read", "invoices:write", "invoices:send",
 			"matters:read", "matters:write",
 			"notes:read", "notes:write",
 			"payments:read", "payments:write",
@@ -174,7 +174,7 @@ func TestImportLocalRehearsalEndToEnd(t *testing.T) {
 		t.Fatalf("exception report counts mismatch: %v", exceptions)
 	}
 
-	// Verify exact Postgres row counts (trust payment posted ONCE, zero adjustments).
+	// Verify exact authoritative counts (trust payment posted ONCE, zero adjustments).
 	mattersAfter := pgCount("core.matters")
 	ledgerAfter := pgCount("trust_ledger")
 	if mattersAfter != 3 || ledgerAfter != 5 {
@@ -184,9 +184,14 @@ func TestImportLocalRehearsalEndToEnd(t *testing.T) {
 	if err := app.Pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM trust_ledger WHERE entry_type = 'adjustment'`).Scan(&adjCount); err != nil || adjCount != 0 {
 		t.Fatalf("unexpected adjustment entries: %d (%v)", adjCount, err)
 	}
+	contactsBefore := len(admin.must(http.StatusOK, "GET", "/api/v1/contacts", nil).json["data"].([]any))
+	invoicesBefore := len(admin.must(http.StatusOK, "GET", "/api/v1/invoices", nil).json["data"].([]any))
 	paymentsBefore := len(admin.must(http.StatusOK, "GET", "/api/v1/payments", nil).json["data"].([]any))
 	notesBefore := len(admin.must(http.StatusOK, "GET", "/api/v1/notes", nil).json["data"].([]any))
 	filesBefore := len(admin.must(http.StatusOK, "GET", "/api/v1/files", nil).json["data"].([]any))
+	if contactsBefore != 3 || invoicesBefore != 2 || paymentsBefore != 5 || notesBefore != 2 || filesBefore != 2 {
+		t.Fatalf("unexpected first-apply counts: contacts=%d invoices=%d payments=%d notes=%d files=%d", contactsBefore, invoicesBefore, paymentsBefore, notesBefore, filesBefore)
+	}
 
 	// 4. Idempotent rerun with saved state file: zero writes, zero duplicates.
 	rerun1Path := filepath.Join(tmpDir, "rerun1-report.json")

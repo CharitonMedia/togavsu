@@ -219,8 +219,6 @@ ALLOWED_FIELDS: dict[str, set[str]] = {
         "expense_source_id",
         "description",
         "amount_cents",
-        "quantity",
-        "rate_cents",
     },
     "invoice_payments": {
         "source_id",
@@ -481,11 +479,19 @@ def idem_key(bundle_id: str, entity: str, source_id: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"togavsu-import:{bundle_id}:{entity}:{source_id}"))
 
 
-def load_state(path: pathlib.Path | None) -> dict[str, dict[str, dict[str, Any]]]:
+def load_state(path: pathlib.Path | None, expected_bundle_id: str | None = None) -> dict[str, dict[str, dict[str, Any]]]:
     if path is None or not path.exists():
         return {}
     raw = json.loads(path.read_text(encoding="utf-8"))
-    return raw.get("mappings", {}) if isinstance(raw, dict) else {}
+    if not isinstance(raw, dict):
+        return {}
+    saved_bundle_id = raw.get("bundle_id")
+    if expected_bundle_id and saved_bundle_id and saved_bundle_id != expected_bundle_id:
+        raise ValueError(
+            f"State file {path} belongs to bundle_id {saved_bundle_id!r}, not {expected_bundle_id!r}; "
+            "use a separate state file per rehearsal bundle."
+        )
+    return raw.get("mappings", {})
 
 
 def save_state(path: pathlib.Path | None, bundle_id: str, mappings: dict[str, dict[str, dict[str, Any]]]) -> None:
@@ -896,6 +902,17 @@ def validate_bundle(
             if ext in invoice_ext_refs:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "external_ref", "value": ext})
             invoice_ext_refs.add(ext)
+            if row.get("source") not in ("form", "csv", "api"):
+                findings["invalid_values"].append(
+                    {
+                        "section": sec,
+                        "index": idx,
+                        "source_id": sid,
+                        "field": "external_ref",
+                        "value": ext,
+                        "reason": "external_ref is only persisted by the native API when source is form, csv, or api",
+                    }
+                )
         if row.get("matter_source_id") and row["matter_source_id"] not in matter_ids:
             findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "matter_source_id", "value": row["matter_source_id"], "reason": "unknown matter_source_id"})
         if row.get("status") and row["status"] not in SUPPORTED_INVOICE_STATUSES:
@@ -956,7 +973,8 @@ def validate_bundle(
                 )
 
     # Trust payments, trust applications, trust ledger entries, trust reversals
-    trust_source_ids: set[str] = set()
+    trust_source_sections: dict[str, list[str]] = {}
+    trust_payment_ids: set[str] = set()
     for sec in ("trust_payments", "trust_applications", "trust_ledger_entries"):
         seen_sec: set[str] = set()
         for idx, row in enumerate(bundle.get(sec) or []):
@@ -974,7 +992,15 @@ def validate_bundle(
                 if sid in seen_sec:
                     findings["duplicates"].append({"section": sec, "index": idx, "field": "source_id", "value": sid})
                 seen_sec.add(sid)
-                trust_source_ids.add(sid)
+                prior = trust_source_sections.setdefault(sid, [])
+                if sec not in prior:
+                    prior.append(sec)
+                if len(prior) > 1:
+                    findings["duplicates"].append(
+                        {"section": sec, "index": idx, "field": "source_id", "value": sid, "reason": f"shared across trust sections {prior}"}
+                    )
+                if sec == "trust_payments":
+                    trust_payment_ids.add(sid)
             if row.get("contact_source_id") and row["contact_source_id"] not in contact_ids:
                 findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "contact_source_id", "value": row["contact_source_id"], "reason": "unknown contact_source_id"})
             if row.get("matter_source_id") and row["matter_source_id"] not in matter_ids:
@@ -1006,8 +1032,13 @@ def validate_bundle(
             if sid in rev_ids:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "source_id", "value": sid})
             rev_ids.add(sid)
-        if row.get("reverses_source_id") and row["reverses_source_id"] not in trust_source_ids:
-            findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "reverses_source_id", "value": row["reverses_source_id"], "reason": "unknown reverses_source_id"})
+        rev_target = row.get("reverses_source_id")
+        if rev_target:
+            matched_secs = trust_source_sections.get(rev_target, [])
+            if len(matched_secs) == 0:
+                findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "reverses_source_id", "value": rev_target, "reason": "unknown reverses_source_id"})
+            elif len(matched_secs) > 1:
+                findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "reverses_source_id", "value": rev_target, "reason": f"ambiguous across trust sections {matched_secs}"})
         if row.get("effective_on") and not valid_date(row["effective_on"]):
             findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "effective_on", "value": row["effective_on"]})
 
@@ -1041,8 +1072,14 @@ def validate_bundle(
             if sid in pay_rev_ids:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "source_id", "value": sid})
             pay_rev_ids.add(sid)
-        if row.get("payment_source_id") and row["payment_source_id"] not in pay_ids and row["payment_source_id"] not in trust_source_ids:
-            findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "payment_source_id", "value": row["payment_source_id"], "reason": "unknown payment_source_id"})
+        psid = row.get("payment_source_id")
+        if psid:
+            in_op = psid in pay_ids
+            in_tr = psid in trust_payment_ids
+            if in_op and in_tr:
+                findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "payment_source_id", "value": psid, "reason": "ambiguous across payments and trust_payments"})
+            elif not in_op and not in_tr:
+                findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "payment_source_id", "value": psid, "reason": "unknown payment_source_id"})
         if row.get("effective_on") and not valid_date(row["effective_on"]):
             findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": "effective_on", "value": row["effective_on"]})
 
@@ -1405,7 +1442,7 @@ def apply_bundle(
         if sid in sec_state and sec_state[sid]["target_id"] in existing_invs_by_id:
             reused += 1
             continue
-        ext = str(row.get("external_ref") or f"{bundle_id}:{sid}").strip()
+        ext = str(row.get("external_ref", "")).strip()
         lines_out = []
         for line in row.get("lines") or []:
             ln = {k: v for k, v in line.items() if k not in ("time_entry_source_id", "expense_source_id")}
@@ -1423,10 +1460,11 @@ def apply_bundle(
         item = {
             k: v
             for k, v in row.items()
-            if k not in ("source_id", "matter_source_id", "lines", "payments")
+            if k not in ("source_id", "matter_source_id", "lines", "payments", "external_ref")
         }
         item["matter_id"] = tid("matters", row["matter_source_id"])
-        item["external_ref"] = ext
+        if ext:
+            item["external_ref"] = ext
         item["lines"] = lines_out
         if pays_out:
             item["payments"] = pays_out
@@ -1440,7 +1478,7 @@ def apply_bundle(
             sec_state[sid] = {"target_id": inv_id}
             save_state(state_path, bundle_id, state)
             created += 1
-        else:
+        elif ext:
             refreshed = {str(i.get("external_ref", "")): str(i["id"]) for i in client.list_all("/api/v1/invoices")}
             sec_state[sid] = {"target_id": refreshed[ext]}
             save_state(state_path, bundle_id, state)
@@ -1689,7 +1727,7 @@ def apply_bundle(
             up_payload["contact_id"] = cid
         up = client.request_json("POST", "/api/v1/file-uploads", up_payload)
         up_id = str(up["id"])
-        chunk_size = int(up.get("chunk_size") or len(raw_bytes) or 1)
+        chunk_size = int(up.get("chunk_size_bytes") or up.get("chunk_size") or len(raw_bytes) or 1)
         offset = 0
         total = len(raw_bytes)
         while offset < total:
@@ -1749,6 +1787,7 @@ def reconcile_bundle(
         return str((state.get(section) or {}).get(source_id, {}).get("target_id", ""))
 
     # Contacts
+    all_contacts = client.list_all("/api/v1/contacts")
     contacts = bundle.get("contacts") or []
     verified_contacts = 0
     for row in contacts:
@@ -1767,9 +1806,11 @@ def reconcile_bundle(
             got_cf = {cf.get("key"): cf.get("value") for cf in (got.get("custom_fields") or [])}
             for k, v in row["custom_fields"].items():
                 check("contact", row["source_id"], f"custom_fields.{k}", v, got_cf.get(k))
-    record_counts["contacts"] = {"expected": len(contacts), "verified": verified_contacts}
+    record_counts["contacts"] = {"expected": len(contacts), "actual": len(all_contacts), "verified": verified_contacts}
+    check("record_counts", "contacts", "count", len(contacts), len(all_contacts))
 
     # Matters (identifiers, opened_on, status, closed_on, custom fields)
+    all_matters = client.list_all("/api/v1/matters")
     matters = bundle.get("matters") or []
     verified_matters = 0
     matter_target_to_source: dict[str, str] = {}
@@ -1791,25 +1832,29 @@ def reconcile_bundle(
             got_cf = {cf.get("key"): cf.get("value") for cf in (got.get("custom_fields") or [])}
             for k, v in row["custom_fields"].items():
                 check("matter", row["source_id"], f"custom_fields.{k}", v, got_cf.get(k))
-    record_counts["matters"] = {"expected": len(matters), "verified": verified_matters}
+    record_counts["matters"] = {"expected": len(matters), "actual": len(all_matters), "verified": verified_matters}
+    check("record_counts", "matters", "count", len(matters), len(all_matters))
 
     # Matter parties
+    all_parties = client.list_all("/api/v1/matter-parties")
     parties = bundle.get("matter_parties") or []
     verified_parties = 0
     for row in parties:
         mid = tid("matters", row["matter_source_id"])
         cid = tid("contacts", row["contact_source_id"])
-        listed = client.list_all("/api/v1/matter-parties", {"matter_id": mid})
+        listed = [p for p in all_parties if str(p.get("matter_id", "")) == mid]
         found = next((p for p in listed if str(p.get("contact_id")) == cid and p.get("role") == row["role"]), None)
         if found is None:
             mismatches.append({"kind": "matter_party", "source_id": row["source_id"], "field": "relationship", "expected": row["role"], "actual": None})
         else:
             verified_parties += 1
-    record_counts["matter_parties"] = {"expected": len(parties), "verified": verified_parties}
+    record_counts["matter_parties"] = {"expected": len(parties), "actual": len(all_parties), "verified": verified_parties}
+    check("record_counts", "matter_parties", "count", len(parties), len(all_parties))
 
     # Conflict records
     conflicts = bundle.get("conflict_records") or []
-    all_conflicts = {str(c["id"]): c for c in client.list_all("/api/v1/conflict-records")}
+    all_conflict_rows = client.list_all("/api/v1/conflict-records")
+    all_conflicts = {str(c["id"]): c for c in all_conflict_rows}
     verified_conflicts = 0
     for row in conflicts:
         cr_id = tid("conflict_records", row["source_id"])
@@ -1820,9 +1865,12 @@ def reconcile_bundle(
         verified_conflicts += 1
         check("conflict_record", row["source_id"], "relationship", row["relationship"], got.get("relationship"))
         check("conflict_record", row["source_id"], "name", row["name"], got.get("name"))
-    record_counts["conflict_records"] = {"expected": len(conflicts), "verified": verified_conflicts}
+        if row.get("matter_source_id"):
+            check("conflict_record", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
+    record_counts["conflict_records"] = {"expected": len(conflicts), "actual": len(all_conflict_rows), "verified": verified_conflicts}
+    check("record_counts", "conflict_records", "count", len(conflicts), len(all_conflict_rows))
 
-    # Time entries & expenses (dates + invoice links)
+    # Time entries & expenses (dates + matter & invoice links)
     expected_te_invoice: dict[str, str] = {}
     expected_ex_invoice: dict[str, str] = {}
     for inv in bundle.get("invoices") or []:
@@ -1833,6 +1881,7 @@ def reconcile_bundle(
             if ln.get("expense_source_id"):
                 expected_ex_invoice[ln["expense_source_id"]] = inv_id
 
+    all_time_rows = client.list_all("/api/v1/time-entries")
     time_entries = bundle.get("time_entries") or []
     verified_time = 0
     for row in time_entries:
@@ -1840,13 +1889,16 @@ def reconcile_bundle(
         got = client.request_json("GET", f"/api/v1/time-entries/{te_id}") if te_id else {}
         if got:
             verified_time += 1
+            check("time_entry", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
             check("time_entry", row["source_id"], "worked_on", row["worked_on"], got.get("worked_on"))
             if row["source_id"] in expected_te_invoice:
                 check("time_entry", row["source_id"], "invoice_id", expected_te_invoice[row["source_id"]], got.get("invoice_id"))
         else:
             mismatches.append({"kind": "time_entry", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
-    record_counts["time_entries"] = {"expected": len(time_entries), "verified": verified_time}
+    record_counts["time_entries"] = {"expected": len(time_entries), "actual": len(all_time_rows), "verified": verified_time}
+    check("record_counts", "time_entries", "count", len(time_entries), len(all_time_rows))
 
+    all_expense_rows = client.list_all("/api/v1/expenses")
     expenses = bundle.get("expenses") or []
     verified_expenses = 0
     for row in expenses:
@@ -1854,15 +1906,17 @@ def reconcile_bundle(
         got = client.request_json("GET", f"/api/v1/expenses/{ex_id}") if ex_id else {}
         if got:
             verified_expenses += 1
+            check("expense", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
             check("expense", row["source_id"], "incurred_on", row["incurred_on"], got.get("incurred_on"))
             check("expense", row["source_id"], "amount_cents", row["amount_cents"], got.get("amount_cents"))
             if row["source_id"] in expected_ex_invoice:
                 check("expense", row["source_id"], "invoice_id", expected_ex_invoice[row["source_id"]], got.get("invoice_id"))
         else:
             mismatches.append({"kind": "expense", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
-    record_counts["expenses"] = {"expected": len(expenses), "verified": verified_expenses}
+    record_counts["expenses"] = {"expected": len(expenses), "actual": len(all_expense_rows), "verified": verified_expenses}
+    check("record_counts", "expenses", "count", len(expenses), len(all_expense_rows))
 
-    # Compute expected post-replay invoice totals by invoice & matter
+    # Compute expected post-replay invoice totals by invoice & matter strictly from bundle
     applied_by_inv: dict[str, int] = {}
     paid_at_override_by_inv: dict[str, str] = {}
     for ta in bundle.get("trust_applications") or []:
@@ -1873,18 +1927,30 @@ def reconcile_bundle(
         if sp.get("invoice_source_id") and sp["source_id"] not in reversed_pays:
             applied_by_inv[sp["invoice_source_id"]] = applied_by_inv.get(sp["invoice_source_id"], 0) + int(sp["amount_cents"])
 
+    all_invoices = client.list_all("/api/v1/invoices")
     invoices = bundle.get("invoices") or []
     verified_invoices = 0
     expected_inv_by_matter: dict[str, dict[str, int]] = {}
-    actual_inv_by_matter: dict[str, dict[str, int]] = {}
     for row in invoices:
         inv_id = tid("invoices", row["source_id"])
+        msid = row["matter_source_id"]
+        extra_paid = applied_by_inv.get(row["source_id"], 0)
+        exp_total = int(row["total_cents"])
+        exp_paid = int(row["amount_paid_cents"]) + extra_paid
+        exp_bal = int(row["balance_due_cents"]) - extra_paid
+        eb = expected_inv_by_matter.setdefault(msid, {"total_cents": 0, "amount_paid_cents": 0, "balance_due_cents": 0})
+        eb["total_cents"] += exp_total
+        eb["amount_paid_cents"] += exp_paid
+        eb["balance_due_cents"] += exp_bal
         if not inv_id:
             mismatches.append({"kind": "invoice", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
             continue
         got = client.request_json("GET", f"/api/v1/invoices/{inv_id}")
         verified_invoices += 1
+        check("invoice", row["source_id"], "matter_id", tid("matters", msid), got.get("matter_id"))
         check("invoice", row["source_id"], "number", row["number"], got.get("number"))
+        if row.get("external_ref"):
+            check("invoice", row["source_id"], "external_ref", row["external_ref"], got.get("external_ref"))
         check("invoice", row["source_id"], "issued_on", row["issued_on"], got.get("issued_on"))
         if row.get("due_on"):
             check("invoice", row["source_id"], "due_on", row["due_on"], got.get("due_on"))
@@ -1892,50 +1958,57 @@ def reconcile_bundle(
             check_ts("invoice", row["source_id"], "sent_at", row["sent_at"], got.get("sent_at"))
         if row.get("source_status"):
             check("invoice", row["source_id"], "source_status", row["source_status"], got.get("source_status"))
-        extra_paid = applied_by_inv.get(row["source_id"], 0)
-        exp_total = int(row["total_cents"])
-        exp_paid = int(row["amount_paid_cents"]) + extra_paid
-        exp_bal = int(row["balance_due_cents"]) - extra_paid
         check("invoice", row["source_id"], "total_cents", exp_total, got.get("total_cents"))
         check("invoice", row["source_id"], "amount_paid_cents", exp_paid, got.get("amount_paid_cents"))
         check("invoice", row["source_id"], "balance_due_cents", exp_bal, got.get("balance_due_cents"))
         exp_paid_at = row.get("paid_at") or (paid_at_override_by_inv.get(row["source_id"]) if exp_bal == 0 and extra_paid > 0 else None)
         if exp_paid_at:
             check_ts("invoice", row["source_id"], "paid_at", exp_paid_at, got.get("paid_at"))
-        msid = row["matter_source_id"]
-        eb = expected_inv_by_matter.setdefault(msid, {"total_cents": 0, "amount_paid_cents": 0, "balance_due_cents": 0})
-        eb["total_cents"] += exp_total
-        eb["amount_paid_cents"] += exp_paid
-        eb["balance_due_cents"] += exp_bal
-        ab = actual_inv_by_matter.setdefault(msid, {"total_cents": 0, "amount_paid_cents": 0, "balance_due_cents": 0})
-        ab["total_cents"] += int(got.get("total_cents", 0))
-        ab["amount_paid_cents"] += int(got.get("amount_paid_cents", 0))
-        ab["balance_due_cents"] += int(got.get("balance_due_cents", 0))
-    record_counts["invoices"] = {"expected": len(invoices), "verified": verified_invoices}
 
-    # Payment totals in integer cents by matter
+    actual_inv_by_matter: dict[str, dict[str, int]] = {}
+    for inv_got in all_invoices:
+        got_mid = str(inv_got.get("matter_id", ""))
+        act_msid = matter_target_to_source.get(got_mid, got_mid)
+        ab = actual_inv_by_matter.setdefault(act_msid, {"total_cents": 0, "amount_paid_cents": 0, "balance_due_cents": 0})
+        ab["total_cents"] += int(inv_got.get("total_cents", 0))
+        ab["amount_paid_cents"] += int(inv_got.get("amount_paid_cents", 0))
+        ab["balance_due_cents"] += int(inv_got.get("balance_due_cents", 0))
+    for msid in sorted(set(expected_inv_by_matter) | set(actual_inv_by_matter)):
+        exp_b = expected_inv_by_matter.get(msid, {"total_cents": 0, "amount_paid_cents": 0, "balance_due_cents": 0})
+        act_b = actual_inv_by_matter.get(msid, {"total_cents": 0, "amount_paid_cents": 0, "balance_due_cents": 0})
+        for fkey in ("total_cents", "amount_paid_cents", "balance_due_cents"):
+            check("invoice_totals", msid, fkey, exp_b[fkey], act_b[fkey])
+    record_counts["invoices"] = {"expected": len(invoices), "actual": len(all_invoices), "verified": verified_invoices}
+    check("record_counts", "invoices", "count", len(invoices), len(all_invoices))
+
+    # Payment totals in integer cents by matter + actual target payment count
     expected_pay_by_matter: dict[str, dict[str, int]] = {}
+    expected_payment_count = 0
     for inv in invoices:
         msid = inv["matter_source_id"]
         for lp in inv.get("payments") or []:
+            expected_payment_count += 1
             bucket = expected_pay_by_matter.setdefault(msid, {"operating_cents": 0, "trust_cents": 0})
             bucket["operating_cents"] += int(lp["amount_cents"])
     for tp in bundle.get("trust_payments") or []:
+        expected_payment_count += 1
         if tp["source_id"] not in reversed_pays:
             bucket = expected_pay_by_matter.setdefault(tp["matter_source_id"], {"operating_cents": 0, "trust_cents": 0})
             bucket["trust_cents"] += int(tp["amount_cents"])
     for ta in bundle.get("trust_applications") or []:
+        expected_payment_count += 1
         inv_row = next(i for i in invoices if i["source_id"] == ta["invoice_source_id"])
         bucket = expected_pay_by_matter.setdefault(inv_row["matter_source_id"], {"operating_cents": 0, "trust_cents": 0})
         bucket["operating_cents"] += int(ta["amount_cents"])
     for sp in bundle.get("payments") or []:
+        expected_payment_count += 1
         if sp["source_id"] not in reversed_pays:
             bucket = expected_pay_by_matter.setdefault(sp["matter_source_id"], {"operating_cents": 0, "trust_cents": 0})
             bucket["operating_cents"] += int(sp["amount_cents"])
 
     all_payments = client.list_all("/api/v1/payments")
     pays_by_id = {str(p["id"]): p for p in all_payments}
-    # Verify readback of supplied payment dates, reference numbers, and invoice links.
+    verified_payments = 0
     for inv in invoices:
         inv_id = tid("invoices", inv["source_id"])
         inv_pays = [p for p in all_payments if str(p.get("invoice_id", "")) == inv_id and p.get("method") != "internal_transfer"]
@@ -1960,31 +2033,48 @@ def reconcile_bundle(
                         "actual": None,
                     }
                 )
+            else:
+                verified_payments += 1
     for row in bundle.get("trust_payments") or []:
         pid = tid("trust_payments", row["source_id"])
         got = pays_by_id.get(pid)
         if not got:
             mismatches.append({"kind": "trust_payment_row", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
         else:
+            verified_payments += 1
+            check("trust_payment_row", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
             check("trust_payment_row", row["source_id"], "received_on", row["received_on"], got.get("received_on"))
             if row.get("reference_number"):
                 check("trust_payment_row", row["source_id"], "reference_number", row["reference_number"], got.get("reference_number"))
+    for row in bundle.get("trust_applications") or []:
+        pid = tid("trust_applications", row["source_id"])
+        got = pays_by_id.get(pid)
+        if not got:
+            mismatches.append({"kind": "trust_application_row", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
+        else:
+            verified_payments += 1
+            check("trust_application_row", row["source_id"], "invoice_id", tid("invoices", row["invoice_source_id"]), got.get("invoice_id"))
+            check("trust_application_row", row["source_id"], "received_on", row["effective_on"], got.get("received_on"))
     for row in bundle.get("payments") or []:
         pid = tid("payments", row["source_id"])
         got = pays_by_id.get(pid)
         if not got:
             mismatches.append({"kind": "payment", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
         else:
+            verified_payments += 1
+            check("payment", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
             check("payment", row["source_id"], "received_on", row["received_on"], got.get("received_on"))
             if row.get("reference_number"):
                 check("payment", row["source_id"], "reference_number", row["reference_number"], got.get("reference_number"))
+    record_counts["payments"] = {"expected": expected_payment_count, "actual": len(all_payments), "verified": verified_payments}
+    check("record_counts", "payments", "count", expected_payment_count, len(all_payments))
+
     actual_pay_by_matter: dict[str, dict[str, int]] = {}
     for p in all_payments:
         if p.get("status") != "completed":
             continue
-        msid = matter_target_to_source.get(str(p.get("matter_id", "")))
-        if not msid:
-            continue
+        got_mid = str(p.get("matter_id", ""))
+        msid = matter_target_to_source.get(got_mid, got_mid)
         bucket = actual_pay_by_matter.setdefault(msid, {"operating_cents": 0, "trust_cents": 0})
         if p.get("destination") == "trust":
             bucket["trust_cents"] += int(p.get("amount_cents", 0))
@@ -2002,79 +2092,108 @@ def reconcile_bundle(
     if any(e.get("entry_type") == "adjustment" for e in all_ledger):
         mismatches.append({"kind": "trust_ledger", "source_id": "all", "field": "adjustment", "expected": 0, "actual": "unexpected adjustment entry"})
 
+    all_ta_rows = client.list_all("/api/v1/trust-accounts")
+    ta_name_to_id = {str(r.get("name", "")).strip().lower(): str(r["id"]) for r in all_ta_rows}
+    ta_target_to_source: dict[str, str] = {str(v["target_id"]): k for k, v in (state.get("trust_accounts") or {}).items()}
+
+    def expected_ta(row: dict[str, Any]) -> tuple[str, str]:
+        if row.get("trust_account_source_id"):
+            ta_sid = str(row["trust_account_source_id"])
+            return ta_sid, tid("trust_accounts", ta_sid)
+        if row.get("trust_account_id"):
+            ta_id = str(row["trust_account_id"])
+            return ta_target_to_source.get(ta_id, ta_id), ta_id
+        ta_name = str(row.get("trust_account_name", "")).strip().lower()
+        ta_id = ta_name_to_id.get(ta_name, "")
+        return ta_target_to_source.get(ta_id, ta_name), ta_id
+
     trust_delta_by_matter: dict[str, int] = {}
     trust_delta_by_account: dict[str, int] = {}
-    ta_target_to_source: dict[str, str] = {str(v["target_id"]): k for k, v in (state.get("trust_accounts") or {}).items()}
     entry_delta_by_source: dict[str, tuple[str, str, int]] = {}
+    verified_ledger = 0
 
     for row in bundle.get("trust_payments") or []:
+        exp_ta_sid, exp_ta_id = expected_ta(row)
+        delta = int(row["amount_cents"])
+        trust_delta_by_matter[row["matter_source_id"]] = trust_delta_by_matter.get(row["matter_source_id"], 0) + delta
+        trust_delta_by_account[exp_ta_sid] = trust_delta_by_account.get(exp_ta_sid, 0) + delta
+        entry_delta_by_source[row["source_id"]] = (row["matter_source_id"], exp_ta_sid, delta)
         rec = (state.get("trust_payments") or {}).get(row["source_id"], {})
         te_id = str(rec.get("trust_entry_id", ""))
         got = ledger_by_id.get(te_id)
         if not got:
             mismatches.append({"kind": "trust_payment", "source_id": row["source_id"], "field": "trust_entry_id", "expected": "present", "actual": te_id})
             continue
+        verified_ledger += 1
+        check("trust_payment", row["source_id"], "trust_account_id", exp_ta_id, got.get("trust_account_id"))
+        check("trust_payment", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
+        check("trust_payment", row["source_id"], "client_id", tid("contacts", row["contact_source_id"]), got.get("client_id"))
         check("trust_payment", row["source_id"], "effective_on", row["received_on"], got.get("effective_on"))
-        check("trust_payment", row["source_id"], "amount_cents", int(row["amount_cents"]), int(got.get("amount_cents", 0)))
-        ta_sid = ta_target_to_source.get(str(got.get("trust_account_id")), str(got.get("trust_account_id")))
-        delta = int(row["amount_cents"])
-        trust_delta_by_matter[row["matter_source_id"]] = trust_delta_by_matter.get(row["matter_source_id"], 0) + delta
-        trust_delta_by_account[ta_sid] = trust_delta_by_account.get(ta_sid, 0) + delta
-        entry_delta_by_source[row["source_id"]] = (row["matter_source_id"], ta_sid, delta)
+        check("trust_payment", row["source_id"], "amount_cents", delta, int(got.get("amount_cents", 0)))
 
     for row in bundle.get("trust_applications") or []:
+        exp_ta_sid, exp_ta_id = expected_ta(row)
+        inv_id = tid("invoices", row["invoice_source_id"])
+        inv_row = next(i for i in invoices if i["source_id"] == row["invoice_source_id"])
+        delta = -int(row["amount_cents"])
+        trust_delta_by_matter[inv_row["matter_source_id"]] = trust_delta_by_matter.get(inv_row["matter_source_id"], 0) + delta
+        trust_delta_by_account[exp_ta_sid] = trust_delta_by_account.get(exp_ta_sid, 0) + delta
+        entry_delta_by_source[row["source_id"]] = (inv_row["matter_source_id"], exp_ta_sid, delta)
         rec = (state.get("trust_applications") or {}).get(row["source_id"], {})
         te_id = str(rec.get("trust_entry_id", ""))
         got = ledger_by_id.get(te_id)
-        inv_id = tid("invoices", row["invoice_source_id"])
-        inv_row = next(i for i in invoices if i["source_id"] == row["invoice_source_id"])
         if not got:
             mismatches.append({"kind": "trust_application", "source_id": row["source_id"], "field": "trust_entry_id", "expected": "present", "actual": te_id})
             continue
+        verified_ledger += 1
+        check("trust_application", row["source_id"], "trust_account_id", exp_ta_id, got.get("trust_account_id"))
+        check("trust_application", row["source_id"], "matter_id", tid("matters", inv_row["matter_source_id"]), got.get("matter_id"))
+        check("trust_application", row["source_id"], "client_id", tid("contacts", row["contact_source_id"]), got.get("client_id"))
         check("trust_application", row["source_id"], "effective_on", row["effective_on"], got.get("effective_on"))
         check("trust_application", row["source_id"], "invoice_id", inv_id, got.get("invoice_id"))
-        ta_sid = ta_target_to_source.get(str(got.get("trust_account_id")), str(got.get("trust_account_id")))
-        delta = -int(row["amount_cents"])
-        trust_delta_by_matter[inv_row["matter_source_id"]] = trust_delta_by_matter.get(inv_row["matter_source_id"], 0) + delta
-        trust_delta_by_account[ta_sid] = trust_delta_by_account.get(ta_sid, 0) + delta
-        entry_delta_by_source[row["source_id"]] = (inv_row["matter_source_id"], ta_sid, delta)
 
     for row in bundle.get("trust_ledger_entries") or []:
+        exp_ta_sid, exp_ta_id = expected_ta(row)
+        delta = int(row["amount_cents"]) if row["entry_type"] == "deposit" else -int(row["amount_cents"])
+        trust_delta_by_matter[row["matter_source_id"]] = trust_delta_by_matter.get(row["matter_source_id"], 0) + delta
+        trust_delta_by_account[exp_ta_sid] = trust_delta_by_account.get(exp_ta_sid, 0) + delta
+        entry_delta_by_source[row["source_id"]] = (row["matter_source_id"], exp_ta_sid, delta)
         te_id = tid("trust_ledger_entries", row["source_id"])
         got = ledger_by_id.get(te_id)
         if not got:
             mismatches.append({"kind": "trust_ledger_entry", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
             continue
+        verified_ledger += 1
+        check("trust_ledger_entry", row["source_id"], "trust_account_id", exp_ta_id, got.get("trust_account_id"))
+        check("trust_ledger_entry", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
+        check("trust_ledger_entry", row["source_id"], "client_id", tid("contacts", row["contact_source_id"]), got.get("client_id"))
         check("trust_ledger_entry", row["source_id"], "effective_on", row["effective_on"], got.get("effective_on"))
         if row.get("check_number"):
             check("trust_ledger_entry", row["source_id"], "check_number", row["check_number"], got.get("check_number"))
         if row.get("invoice_source_id"):
             check("trust_ledger_entry", row["source_id"], "invoice_id", tid("invoices", row["invoice_source_id"]), got.get("invoice_id"))
-        ta_sid = ta_target_to_source.get(str(got.get("trust_account_id")), str(got.get("trust_account_id")))
-        delta = int(row["amount_cents"]) if row["entry_type"] == "deposit" else -int(row["amount_cents"])
-        trust_delta_by_matter[row["matter_source_id"]] = trust_delta_by_matter.get(row["matter_source_id"], 0) + delta
-        trust_delta_by_account[ta_sid] = trust_delta_by_account.get(ta_sid, 0) + delta
-        entry_delta_by_source[row["source_id"]] = (row["matter_source_id"], ta_sid, delta)
 
     for row in bundle.get("trust_reversals") or []:
+        if row["reverses_source_id"] in entry_delta_by_source:
+            msid, ta_sid, orig_delta = entry_delta_by_source[row["reverses_source_id"]]
+            trust_delta_by_matter[msid] = trust_delta_by_matter.get(msid, 0) - orig_delta
+            trust_delta_by_account[ta_sid] = trust_delta_by_account.get(ta_sid, 0) - orig_delta
         rec = (state.get("trust_reversals") or {}).get(row["source_id"], {})
         rev_id = str(rec.get("target_id", ""))
         got = ledger_by_id.get(rev_id)
         if not got:
             mismatches.append({"kind": "trust_reversal", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
             continue
+        verified_ledger += 1
         check("trust_reversal", row["source_id"], "effective_on", row["effective_on"], got.get("effective_on"))
         check("trust_reversal", row["source_id"], "reverses_entry_id", rec.get("reverses_entry_id"), got.get("reverses_entry_id"))
-        if row["reverses_source_id"] in entry_delta_by_source:
-            msid, ta_sid, orig_delta = entry_delta_by_source[row["reverses_source_id"]]
-            trust_delta_by_matter[msid] = trust_delta_by_matter.get(msid, 0) - orig_delta
-            trust_delta_by_account[ta_sid] = trust_delta_by_account.get(ta_sid, 0) - orig_delta
 
     # Verify trust balances by matter & account via /api/v1/trust/balances
     actual_trust_by_matter: dict[str, int] = {}
     actual_trust_by_account: dict[str, int] = {}
-    for ta_sid, ta_rec in (state.get("trust_accounts") or {}).items():
-        ta_id = str(ta_rec["target_id"])
+    for ta_row in all_ta_rows:
+        ta_id = str(ta_row["id"])
+        ta_sid = ta_target_to_source.get(ta_id, ta_id)
         bal_rows = client.list_all("/api/v1/trust/balances", {"trust_account_id": ta_id})
         for br in bal_rows:
             scope = br.get("scope")
@@ -2082,9 +2201,9 @@ def reconcile_bundle(
             if scope == "account":
                 actual_trust_by_account[ta_sid] = cents
             elif scope == "matter":
-                msid = matter_target_to_source.get(str(br.get("matter_id", "")))
-                if msid:
-                    actual_trust_by_matter[msid] = actual_trust_by_matter.get(msid, 0) + cents
+                got_mid = str(br.get("matter_id", ""))
+                msid = matter_target_to_source.get(got_mid, got_mid)
+                actual_trust_by_matter[msid] = actual_trust_by_matter.get(msid, 0) + cents
     for msid in sorted(set(trust_delta_by_matter) | set(actual_trust_by_matter)):
         check("trust_balances_by_matter", msid, "balance_cents", trust_delta_by_matter.get(msid, 0), actual_trust_by_matter.get(msid, 0))
     for ta_sid in sorted(set(trust_delta_by_account) | set(actual_trust_by_account)):
@@ -2095,10 +2214,11 @@ def reconcile_bundle(
         + len(bundle.get("trust_ledger_entries") or [])
         + len(bundle.get("trust_reversals") or [])
     )
-    record_counts["trust_ledger"] = {"expected": expected_ledger_count, "verified": len(all_ledger)}
-    check("trust_ledger", "total", "count", expected_ledger_count, len(all_ledger))
+    record_counts["trust_ledger"] = {"expected": expected_ledger_count, "actual": len(all_ledger), "verified": verified_ledger}
+    check("record_counts", "trust_ledger", "count", expected_ledger_count, len(all_ledger))
 
-    # Notes (IMPORT-05 provenance readback)
+    # Notes (IMPORT-05 provenance & relationship readback)
+    all_notes = client.list_all("/api/v1/notes")
     notes = bundle.get("notes") or []
     verified_notes = 0
     for row in notes:
@@ -2109,6 +2229,10 @@ def reconcile_bundle(
             continue
         verified_notes += 1
         check("note", row["source_id"], "imported", True, got.get("imported"))
+        if row.get("matter_source_id"):
+            check("note", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
+        if row.get("contact_source_id"):
+            check("note", row["source_id"], "contact_id", tid("contacts", row["contact_source_id"]), got.get("contact_id"))
         if row.get("original_date"):
             check_ts("note", row["source_id"], "original_date", row["original_date"], got.get("original_date"))
         else:
@@ -2121,9 +2245,11 @@ def reconcile_bundle(
                 mismatches.append({"kind": "note", "source_id": row["source_id"], "field": "missing_original_fields", "expected": "contains original_author", "actual": got.get("missing_original_fields")})
         if not got.get("created_by"):
             mismatches.append({"kind": "note", "source_id": row["source_id"], "field": "created_by", "expected": "importing actor", "actual": got.get("created_by")})
-    record_counts["notes"] = {"expected": len(notes), "verified": verified_notes}
+    record_counts["notes"] = {"expected": len(notes), "actual": len(all_notes), "verified": verified_notes}
+    check("record_counts", "notes", "count", len(notes), len(all_notes))
 
-    # Files (IMPORT-06 metadata + version SHA-256 + downloaded byte SHA-256)
+    # Files (IMPORT-06 metadata, relationship + version SHA-256 + downloaded byte SHA-256)
+    all_files = client.list_all("/api/v1/files")
     files = bundle.get("files") or []
     verified_files = 0
     file_hashes: dict[str, dict[str, Any]] = {}
@@ -2137,6 +2263,10 @@ def reconcile_bundle(
             mismatches.append({"kind": "file", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
             continue
         verified_files += 1
+        if row.get("matter_source_id"):
+            check("file", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
+        if row.get("contact_source_id"):
+            check("file", row["source_id"], "contact_id", tid("contacts", row["contact_source_id"]), got.get("contact_id"))
         meta = got.get("import_metadata") or {}
         if row.get("source_date"):
             check_ts("file", row["source_id"], "import_metadata.source_date", row["source_date"], meta.get("source_date"))
@@ -2161,7 +2291,8 @@ def reconcile_bundle(
         check("file", row["source_id"], "version.sha256", expected_sha, ver_sha)
         check("file", row["source_id"], "download.sha256", expected_sha, dl_sha)
         file_hashes[row["source_id"]] = {"expected_sha256": expected_sha, "version_sha256": ver_sha, "downloaded_sha256": dl_sha}
-    record_counts["files"] = {"expected": len(files), "verified": verified_files}
+    record_counts["files"] = {"expected": len(files), "actual": len(all_files), "verified": verified_files}
+    check("record_counts", "files", "count", len(files), len(all_files))
 
     return {
         "ok": len(mismatches) == 0,
@@ -2215,7 +2346,11 @@ def main(argv: list[str] | None = None) -> int:
     bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
     state_path = pathlib.Path(args.state).resolve() if args.state else None
     report_path = pathlib.Path(args.report).resolve() if args.report else None
-    state = load_state(state_path)
+    try:
+        state = load_state(state_path, bundle.get("bundle_id"))
+    except ValueError as exc:
+        sys.stderr.write(str(exc) + "\n")
+        return 2
 
     if args.command == "dry-run":
         ro_client = ApiClient(args.base_url, token, read_only=True)

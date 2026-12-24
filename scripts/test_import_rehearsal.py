@@ -351,7 +351,7 @@ def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, 
             if path == "/api/v1/file-uploads":
                 up_id = state.next_id("up")
                 state.uploads[up_id] = {"meta": body, "bytes": b""}
-                self._send(201, {"id": up_id, "chunk_size": 1024 * 1024})
+                self._send(201, {"id": up_id, "chunk_size_bytes": 64})
                 return
 
             if len(parts) == 5 and parts[:3] == ["api", "v1", "file-uploads"] and parts[4] == "complete":
@@ -510,7 +510,11 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             "opened_on": "2023-01-20",
         })
         bad_bundle["invoices"][0]["status"] = "overdue"  # unmapped status
+        bad_bundle["invoices"][0]["external_ref"] = "unpersisted-ext-ref"  # without opening source
+        bad_bundle["invoices"][0]["lines"][0]["quantity"] = 2  # unsupported line field
         del bad_bundle["invoices"][0]["lines"][0]["description"]  # missing required line description
+        bad_bundle["trust_ledger_entries"][0]["source_id"] = "tp-1"  # collides with trust_payments
+        bad_bundle["trust_reversals"][0]["reverses_source_id"] = "tp-1"  # ambiguous across trust sections
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = pathlib.Path(tmp)
@@ -532,12 +536,15 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             rep = json.loads(rpath.read_text(encoding="utf-8"))
             findings = rep["validation"]["findings"]
             self.assertFalse(rep["validation"]["ok"])
-            self.assertGreaterEqual(len(findings["unknown_fields"]), 2)
+            self.assertGreaterEqual(len(findings["unknown_fields"]), 3)
+            self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "quantity" for f in findings["unknown_fields"]))
             self.assertTrue(any(f["field"] == "closed_on" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "description" for f in findings["missing_required"]))
             self.assertTrue(any(f["field"] == "number" and f["value"] == "SYN-2023-001" for f in findings["duplicates"]))
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["field"] == "status" and f["value"] == "overdue" for f in findings["invalid_values"]))
+            self.assertTrue(any(f["field"] == "external_ref" for f in findings["invalid_values"]))
 
             # Applying the same invalid bundle aborts with zero writes.
             rc_apply = ir.main([
@@ -546,6 +553,53 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             ])
             self.assertEqual(rc_apply, 2)
             self.assertEqual(fake.writes, [])
+
+    def test_reconcile_detects_extra_records_and_mismatched_state_bundle_id(self):
+        fake = FakeTogavsuState(page_size=2)
+        srv, base_url = start_fake_server(fake)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            state_path = tmp_dir / "state.json"
+            apply_report = tmp_dir / "apply.json"
+            recon_report = tmp_dir / "recon.json"
+
+            rc = ir.main([
+                "apply", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
+                "--token", "synthetic-token", "--state", str(state_path), "--report", str(apply_report),
+            ])
+            self.assertEqual(rc, 0)
+
+            # Inject an unexpected extra payment on target and misdirect an invoice's matter_id.
+            fake.collections["payments"].append({
+                "id": fake.next_id("pay"), "matter_id": fake.collections["matters"][0]["id"],
+                "destination": "operating", "status": "completed", "amount_cents": 100,
+            })
+            fake.collections["invoices"][0]["matter_id"] = fake.collections["matters"][1]["id"]
+
+            rc_recon = ir.main([
+                "reconcile", "--bundle", str(FIXTURE_BUNDLE), "--base-url", base_url,
+                "--token", "synthetic-token", "--state", str(state_path), "--report", str(recon_report),
+            ])
+            self.assertEqual(rc_recon, 1)
+            rep = json.loads(recon_report.read_text(encoding="utf-8"))["reconciliation"]
+            self.assertFalse(rep["ok"])
+            self.assertTrue(any(m["kind"] == "record_counts" and m["source_id"] == "payments" for m in rep["mismatches"]))
+            self.assertTrue(any(m["kind"] == "invoice" and m["field"] == "matter_id" for m in rep["mismatches"]))
+            self.assertTrue(any(m["kind"] == "invoice_totals" for m in rep["mismatches"]))
+
+            # State file belonging to another bundle_id is refused.
+            other_bundle = copy.deepcopy(json.loads(FIXTURE_BUNDLE.read_text(encoding="utf-8")))
+            other_bundle["bundle_id"] = "other-rehearsal-bundle"
+            other_path = tmp_dir / "other.json"
+            other_path.write_text(json.dumps(other_bundle), encoding="utf-8")
+            rc_other = ir.main([
+                "dry-run", "--bundle", str(other_path), "--base-url", base_url,
+                "--token", "synthetic-token", "--state", str(state_path),
+            ])
+            self.assertEqual(rc_other, 2)
 
 
 if __name__ == "__main__":
