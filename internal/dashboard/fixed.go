@@ -35,7 +35,6 @@ type bounds struct {
 	RecentNotifications int `json:"recent_notifications"`
 	WidgetRows          int `json:"widget_rows"`
 	ActivityRows        int `json:"activity_rows"`
-	AuditRows           int `json:"audit_rows"`
 	NoticeMax           int `json:"notice_max"`
 	Initials            int `json:"initials"`
 	UserPage            int `json:"user_page"`

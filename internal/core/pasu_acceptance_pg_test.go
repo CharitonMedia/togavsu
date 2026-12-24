@@ -480,7 +480,7 @@ func TestPGPasu09IntegratedBotScalePermissionsAndNegativeSecurity(t *testing.T) 
 	privFileID := str(t, filed["filing"].(map[string]any), "file_id")
 	d.admin.must(http.StatusNotFound, "GET", "/api/v1/pasu/chat/conversations/"+privConvID, nil)
 	d.admin.must(http.StatusNotFound, "GET", "/api/v1/files/"+privFileID, nil)
-	for _, path := range []string{"/api/v1/events", "/api/v1/audit-log", "/api/v1/audit-log?entity_type=file"} {
+	for _, path := range []string{"/api/v1/events", "/api/v1/audit-log?limit=200", "/api/v1/audit-log?entity_type=file"} {
 		body := d.admin.must(http.StatusOK, "GET", path, nil).body
 		if strings.Contains(body, privFileID) || strings.Contains(body, privConvID) {
 			t.Fatalf("private office chat transcript or conversation id leaked to admin in %s", path)

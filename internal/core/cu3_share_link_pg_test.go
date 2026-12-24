@@ -192,7 +192,7 @@ func TestCU305FileShareLink(t *testing.T) {
 	// The address appears nowhere else: not in any core table, the audit log API, the
 	// event feed, the file's own reads, or the process log.
 	var reads []string
-	for _, path := range []string{"/api/v1/audit-log", "/api/v1/events", "/api/v1/files/" + fileID, "/api/v1/files/" + fileID + "/versions"} {
+	for _, path := range []string{"/api/v1/audit-log?limit=200", "/api/v1/events", "/api/v1/files/" + fileID, "/api/v1/files/" + fileID + "/versions"} {
 		reads = append(reads, d.admin.must(http.StatusOK, "GET", path, nil).body)
 	}
 	if x.count(`SELECT COUNT(*) FROM core.core_file_share_links`) != 4 {

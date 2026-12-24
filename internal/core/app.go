@@ -158,7 +158,6 @@ type App struct {
 	ext     *extensions
 	backups *backups
 	handler http.Handler
-	ledger  *audit.Postgres
 	tools   []tool
 	// modTools caches each enabled module's MCP tools, read from its openapi.json.
 	modTools moduleToolCache
@@ -406,8 +405,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err := db.ApplyReference(ctx, pool, "postgres"); err != nil {
 		return fail(fmt.Errorf("core: reference seed: %w", err))
 	}
-	ledger := audit.NewPostgres(pool)
-	aud, err := audit.New(ledger, now)
+	aud, err := audit.New(audit.NewPostgres(pool), now)
 	if err != nil {
 		return fail(err)
 	}
@@ -444,7 +442,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
 		pasuBots: newPasuBotRuntime(),
-		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
+		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store,
 	}
 	reg.OnChange = func(ctx context.Context, c settings.Change) {
 		if c.Key == settingTimeZone {

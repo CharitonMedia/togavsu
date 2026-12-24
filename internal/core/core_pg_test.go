@@ -454,10 +454,10 @@ func TestRolesAuditAndRestart(t *testing.T) {
 		t.Helper()
 		auditTool := toolName(t, "GET", "/api/v1/audit-log")
 		var bodies []string
-		for _, q := range []string{"", "?entity_type=matter", "?entity_type=matter&entity_id=" + secondID, "?entity_type=contact&entity_id=" + heirID, "?entity_type=note", "?entity_type=matter_party"} {
+		for _, q := range []string{"?limit=200", "?entity_type=matter", "?entity_type=matter&entity_id=" + secondID, "?entity_type=contact&entity_id=" + heirID, "?entity_type=note", "?entity_type=matter_party"} {
 			bodies = append(bodies, c.must(http.StatusOK, "GET", "/api/v1/audit-log"+q, nil).body)
 		}
-		for _, q := range []map[string]any{{}, {"entity_type": "matter", "entity_id": secondID}, {"entity_type": "contact", "entity_id": heirID}} {
+		for _, q := range []map[string]any{{"limit": 200}, {"entity_type": "matter", "entity_id": secondID}, {"entity_type": "contact", "entity_id": heirID}} {
 			call := mcpCall(c, auditTool, map[string]any{"query": q})
 			if call.code != http.StatusOK || strings.Contains(call.body, `"isError":true`) {
 				t.Fatalf("%s audit log over MCP: %d %s", who, call.code, call.body)
@@ -476,7 +476,7 @@ func TestRolesAuditAndRestart(t *testing.T) {
 	}
 	auditShown(other, "admin")
 	for _, want := range []string{secondID, heirID, "Second memo"} {
-		if r := admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil); !strings.Contains(r.body, want) {
+		if r := admin.must(http.StatusOK, "GET", "/api/v1/audit-log?limit=200", nil); !strings.Contains(r.body, want) {
 			t.Fatalf("the first admin lost audit row %q", want)
 		}
 	}

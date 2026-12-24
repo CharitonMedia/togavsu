@@ -372,37 +372,23 @@ func (a *App) parseEventQuery(ctx context.Context, r *http.Request) (eventQuery,
 		return out, err
 	}
 	out.From = domain.UnixMicroUTC(time.Now().UTC().AddDate(none, none, -window))
-	if v := q.Get("from_time"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
-		if err != nil {
-			return out, domain.Invalid("from_time", "from_time is an RFC 3339 timestamp")
-		}
-		out.From = domain.UnixMicroUTC(t)
-	}
-	if v := q.Get("to_time"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
-		if err != nil {
-			return out, domain.Invalid("to_time", "to_time is an RFC 3339 timestamp")
-		}
-		to := domain.UnixMicroUTC(t)
-		out.To = &to
-	}
-	if out.Limit, err = a.intSetting(ctx, "activity.page_size"); err != nil {
+	from, err := queryTime(q, "from_time")
+	if err != nil {
 		return out, err
 	}
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n <= none {
-			return out, domain.Invalid("limit", "limit is a whole number of at least 1")
-		}
-		cap, err := a.intSetting(ctx, "api.max_page_size")
-		if err != nil {
-			return out, err
-		}
-		if n > cap {
-			return out, domain.Invalid("limit", "limit is above api.max_page_size ("+strconv.Itoa(cap)+")")
-		}
-		out.Limit = n
+	if !from.IsZero() {
+		out.From = domain.UnixMicroUTC(from)
+	}
+	until, err := queryTime(q, "to_time")
+	if err != nil {
+		return out, err
+	}
+	if !until.IsZero() {
+		to := domain.UnixMicroUTC(until)
+		out.To = &to
+	}
+	if out.Limit, err = a.queryLimit(ctx, q, "activity.page_size"); err != nil {
+		return out, err
 	}
 	if v := q.Get("cursor"); v != "" {
 		c, err := parseEventCursor(v)

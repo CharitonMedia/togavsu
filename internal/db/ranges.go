@@ -73,6 +73,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "invoice-history-dates", Min: 2540, Max: 2549},
 		{Task: "people-matters", Min: 2550, Max: 2559},
 		{Task: "billing-time-rows", Min: 2560, Max: 2569},
+		{Task: "audit-log-paging", Min: 2570, Max: 2579},
 	}
 }
 

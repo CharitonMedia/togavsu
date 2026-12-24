@@ -406,7 +406,7 @@ func TestPGPasuAcknowledgementPreservesHistoryAfterReassignmentAndSwitchOff(t *t
 	inboxToken.must(http.StatusNotFound, "GET", apiPath, nil)
 	auditOnly := d.token(map[string]any{"name": "Synthetic audit without notice scopes", "scopes": []string{"audit:read"}})
 	auditTask := d.token(map[string]any{"name": "Synthetic scoped notice audit", "scopes": []string{"audit:read", "notifications:read", "pasu_tasks:read"}})
-	for _, route := range []string{"/api/v1/audit-log", "/api/v1/audit-log?entity_type=notification&entity_id=" + string(note)} {
+	for _, route := range []string{"/api/v1/audit-log?limit=200", "/api/v1/audit-log?entity_type=notification&entity_id=" + string(note)} {
 		if body := auditOnly.must(http.StatusOK, "GET", route, nil).body; strings.Contains(body, string(note)) {
 			t.Fatal("audit-only bearer saw private notice audit records")
 		}

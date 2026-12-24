@@ -32,8 +32,8 @@ type Handler struct {
 	Static fs.FS
 	// Accounts backs Users and roles, the Agents and API token panel and My profile.
 	Accounts *Accounts
-	// Audit returns recent audit rows as p may read them (attorney-only redaction).
-	Audit func(r *http.Request, p domain.Principal, limit int) ([]AuditRow, error)
+	// Audit is the audit log panel for r's filters, with rows as p may read them.
+	Audit func(r *http.Request, p domain.Principal) (*AuditPanel, error)
 	// Modules backs the Modules and marketplace tab; nil shows its settings only.
 	Modules ModulesAdmin
 	// Migration backs the Migration import tab (CORE-37); nil hides the forms.
@@ -58,6 +58,23 @@ type Handler struct {
 	zoned sync.Map
 }
 
+// AuditPanel is the System tab's audit log: its filters as sent, their choices, and one
+// page of rows with links to the pages either side.
+type AuditPanel struct {
+	// Who is "user:" or "module:" and an id; People and Modules list the choices.
+	Who, Kind, Record, From, To string
+	People, Modules             []AuditChoice
+	Kinds                       []string
+	// ServiceCalls shows modules' API calls, which are hidden by default.
+	ServiceCalls bool
+	Rows         []AuditRow
+	Older, Newer string
+	Error        string
+}
+
+// AuditChoice is one choice in the audit log's person or module filter.
+type AuditChoice struct{ Value, Label string }
+
 // AuditRow is one audit log line on the System tab.
 type AuditRow struct {
 	At     time.Time
@@ -65,9 +82,12 @@ type AuditRow struct {
 	Role   string
 	Source string
 	Entity string
-	Field  string
-	Old    string
-	New    string
+	// RecordPath is the record's page, or "" when it has none.
+	RecordID, RecordPath string
+	Field                string
+	Old                  string
+	New                  string
+	Reason               string
 	// Redacted marks attorney-only values the viewer may not read; Old and New are then
 	// the redaction marker, never the stored values.
 	Redacted bool

@@ -40,6 +40,10 @@ func (f *failContractCallStore) Rows(context.Context, audit.RowQuery) ([]domain.
 	return nil, nil
 }
 
+func (f *failContractCallStore) Page(context.Context, audit.PageQuery) ([]domain.AuditEntry, error) {
+	return nil, nil
+}
+
 func patchContractManifest(raw []byte, id, name, extraPerms, tail string) []byte {
 	m := string(raw)
 	m = strings.Replace(m, "id: matter-clock", "id: "+id, 1)
