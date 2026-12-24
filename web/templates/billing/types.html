@@ -30,3 +30,34 @@
 </form>
 </div>
 {{end}}{{end}}
+
+{{/* The fee item catalog; . is the screen. No Delete: past invoices keep their item. */}}
+{{define "bp-fee-items"}}
+<div class="type-list" id="fee-items">
+<p class="muted">Draft invoices pick fee lines from these items. Untick Active to take one off new invoices. Past invoices keep the item and its amount.</p>
+{{if .FeeItems}}
+<form method="post" action="/billing/types/fee" aria-label="Edit Fee items">
+  {{template "csrf" .CSRF}}
+  <div class="scroll"><table>
+  <thead><tr><th>Name</th><th>Description</th><th>Default amount</th><th>Practice area</th><th>Active</th></tr></thead>
+  <tbody>{{range $f := .FeeItems}}<tr>
+    <td data-label="Name"><input name="name.{{.ID}}" value="{{.Name}}" required aria-label="Name of {{.Name}}"></td>
+    <td data-label="Description"><input name="description.{{.ID}}" value="{{.Description}}" aria-label="Description of {{.Name}}"></td>
+    <td data-label="Default amount"><input name="amount.{{.ID}}" value="{{.DefaultAmountCents}}" inputmode="decimal" size="10" required aria-label="Default amount of {{.Name}}"></td>
+    <td data-label="Practice area"><select name="practice_area_id.{{.ID}}" aria-label="Practice area of {{.Name}}"><option value="">Any</option>{{range $.PracticeAreas}}{{if or .Active (eq .ID $f.PracticeAreaID)}}<option value="{{.ID}}"{{if eq .ID $f.PracticeAreaID}} selected{{end}}>{{.Name}}{{if not .Active}} (inactive){{end}}</option>{{end}}{{end}}</select></td>
+    <td data-label="Active"><input type="checkbox" name="active.{{.ID}}" value="1"{{if .Active}} checked{{end}} aria-label="{{.Name}} is active"></td>
+  </tr>{{end}}</tbody>
+  </table></div>
+  <button type="submit">Save fee items</button>
+</form>
+{{else}}<p class="muted">No fee items yet. Add one below.</p>{{end}}
+<form method="post" action="/billing/types/fee/add" class="inline" aria-label="Add a fee item">
+  {{template "csrf" .CSRF}}
+  <label>New fee item <input name="name" required></label>
+  <label>Description <input name="description"></label>
+  <label>Default amount <input name="amount" inputmode="decimal" size="10" placeholder="0.00" required></label>
+  <label>Practice area <select name="practice_area_id"><option value="">Any</option>{{range .PracticeAreas}}{{if .Active}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}</select></label>
+  <button type="submit">Add</button>
+</form>
+</div>
+{{end}}

@@ -26,7 +26,37 @@
   </td>{{end}}
   {{end}}
 </tr>
-{{else}}<tr><td colspan="6">No trust accounts yet. An admin adds them in Settings.</td></tr>{{end}}
+{{else}}<tr><td colspan="6">No trust accounts yet.{{if not $b.CanManage}} Ask an admin to add one.{{end}}</td></tr>{{end}}
 </tbody>
 </table></div>
+{{if $b.CanManage}}
+{{range $b.Rows}}
+<details class="edit-account">
+<summary>Edit {{.Label}}</summary>
+<form method="post" action="/trust/accounts/{{.ID}}" class="grid" aria-label="Edit {{.Label}}">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <label>Bank <input name="bank" value="{{.Bank}}" required></label>
+  <label>Account name <input name="name" value="{{.Name}}" required></label>
+  <label>Last four digits <input name="last_four" value="{{.LastFour}}" required inputmode="numeric" maxlength="4" pattern="[0-9]{4}" title="Four digits" autocomplete="off"></label>
+  <label>IOLTA <input type="checkbox" name="iolta" value="1"{{if .IOLTA}} checked{{end}}></label>
+  <label>Active <input type="checkbox" name="active" value="1"{{if .Active}} checked{{end}}></label>
+  <p class="hint wide">Enter only the last four digits. Togavsu never stores the full number.</p>
+  <button type="submit">Save account</button>
+</form>
+</details>
+{{end}}
+<details class="new" id="new-account"{{if not $b.Rows}} open{{end}}>
+<summary class="button primary">Add a trust account</summary>
+<form method="post" action="/trust/accounts" class="grid" aria-label="Add a trust account">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="idempotency_key" value="{{$b.Key}}-account">
+  <label>Bank <input name="bank" required></label>
+  <label>Account name <input name="name" required></label>
+  <label>Last four digits <input name="last_four" required inputmode="numeric" maxlength="4" pattern="[0-9]{4}" title="Four digits" autocomplete="off"></label>
+  <label>IOLTA <input type="checkbox" name="iolta" value="1" checked></label>
+  <p class="hint wide">Enter only the last four digits. Togavsu never stores the full number.</p>
+  <button type="submit">Add account</button>
+</form>
+</details>
+{{end}}
 {{end}}

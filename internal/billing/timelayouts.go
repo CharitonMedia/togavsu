@@ -109,10 +109,11 @@ var expenseDecl = screenDecl{
 
 var typesDecl = screenDecl{
 	// The screen is admins only (typesPage checks settings write), so its layout is too.
-	Page: pagelayout.Page{ID: LayoutTypes, Title: "Activity and expense types", Admin: true, Panels: []pagelayout.Panel{
+	Page: pagelayout.Page{ID: LayoutTypes, Title: "Activity, expense, and fee types", Admin: true, Panels: []pagelayout.Panel{
 		panel("about", "How types work"),
 		panel("activity", "Activity types"),
 		panel("expense", "Expense types"),
+		panel("fee", "Fee items"),
 	}},
 	tpl: "types.html", has: always,
 }

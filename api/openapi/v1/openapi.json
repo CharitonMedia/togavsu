@@ -35435,7 +35435,7 @@
       "patch": {
         "operationId": "updateTrustAccount",
         "summary": "Update a trust account",
-        "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored.",
+        "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. Setting active to false returns 409 conflict while the account's ledger balance isn't zero.",
         "tags": [
           "Trust"
         ],

@@ -25,6 +25,8 @@ type bankView struct {
 	Account      Account
 	AccountLabel string
 	CanMatch     bool
+	// CanManage shows the forms that add and edit trust accounts: settings write.
+	CanManage bool
 	// Key is a fresh idempotency key for each form on the screen.
 	Key         string
 	Lines       []bankLineRow
@@ -91,6 +93,8 @@ type entryPrefill struct {
 
 func (h *Handler) bankPageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /trust/bank", h.bankPage)
+	mux.HandleFunc("POST /trust/accounts", h.accountAddPost)
+	mux.HandleFunc("POST /trust/accounts/{trust_account_id}", h.accountEditPost)
 	mux.HandleFunc("GET /trust/bank/{trust_account_id}", h.bankLinesPage)
 	mux.HandleFunc("GET /trust/bank/{trust_account_id}/import", h.importPage)
 	mux.HandleFunc("POST /trust/bank/{trust_account_id}/import", h.importPost)
@@ -122,13 +126,15 @@ func (h *Handler) bankBase(w http.ResponseWriter, r *http.Request, title string)
 	return p, v, true
 }
 
-// bankPage lists every trust account with its Import form.
+// bankPage lists every trust account with its Import form and, for an admin, the forms
+// that add and edit accounts.
 func (h *Handler) bankPage(w http.ResponseWriter, r *http.Request) {
 	p, v, ok := h.bankBase(w, r, "Bank Statements")
 	if !ok {
 		return
 	}
 	ctx := r.Context()
+	v.Bank.CanManage = h.Svc.allow(ctx, p, domain.ResSettings, domain.ActionWrite, "") == nil
 	accounts, err := h.Svc.accounts(ctx)
 	if err != nil {
 		h.fail(w, r, err)
@@ -163,6 +169,33 @@ func (h *Handler) bankPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render(w, r, "bank.html", v)
+}
+
+// accountAddPost adds a trust account from the Bank statements screen.
+func (h *Handler) accountAddPost(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Principal(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	a, err := h.Svc.CreateAccount(r.Context(), p, AccountInput{Bank: r.FormValue("bank"), Name: r.FormValue("name"),
+		IOLTA: r.FormValue("iolta") != "", LastFour: strings.TrimSpace(r.FormValue("last_four"))}, r.FormValue("idempotency_key"))
+	back(w, r, "/trust/bank", err, accountLabel(a)+" added.")
+}
+
+// accountEditPost saves one trust account's fields from the Bank statements screen. The
+// form always carries every field, so an unticked box is a no.
+func (h *Handler) accountEditPost(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Principal(r)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	bank, name, last := r.FormValue("bank"), r.FormValue("name"), strings.TrimSpace(r.FormValue("last_four"))
+	iolta, active := r.FormValue("iolta") != "", r.FormValue("active") != ""
+	a, err := h.Svc.UpdateAccount(r.Context(), p, pathID(r, "trust_account_id"),
+		AccountPatch{Bank: &bank, Name: &name, LastFour: &last, IOLTA: &iolta, Active: &active})
+	back(w, r, "/trust/bank", err, accountLabel(a)+" saved.")
 }
 
 // bankLinesPage shows one account's bank lines, suggestions and matches.

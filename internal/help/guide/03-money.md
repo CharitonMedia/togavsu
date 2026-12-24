@@ -80,7 +80,7 @@ To attach a receipt, open the expense after you record it and upload the receipt
 
 **Bulk entry** works like the one for time. Click **Record all rows**.
 
-Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**. **Add, rename, or remove expense types** opens the Activity and expense types screen.
+Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**. **Add, rename, or remove expense types** opens the Activity, expense, and fee types screen.
 
 An invoice line for an expense shows only the billed amount. To show the cost and markup percent on the line too, an admin turns on **Show expense markup on invoices**.
 
@@ -96,15 +96,17 @@ A billed expense can change only after its invoice is voided.
 
 To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
 
-## Activity and expense types {#billing-types}
-<!-- template: billing/types.html | path: /billing/types | where: Administrative > Time and billing > Activity and expense types | keywords: activity types, expense types, add type, rename type, remove type, delete type, markup -->
-Admins open this screen from **Activity and expense types** on Administrative > Time and billing. Time entries pick their activity from the first list, and expenses pick their type from the second.
+## Activity, expense, and fee types {#billing-types}
+<!-- template: billing/types.html | path: /billing/types | where: Administrative > Time and billing > Activity, expense, and fee types | keywords: activity types, expense types, fee items, flat fee catalog, default amount, add type, rename type, remove type, delete type, markup -->
+Admins open this screen from **Activity, expense, and fee types** on Administrative > Time and billing. Time entries pick their activity from the first list, and expenses pick their type from the second. Draft invoices pick fee lines from the third, Fee items.
 
 To add a type, type its name under the list and click **Add**. To rename one, change its name and click the list's Save button. To remove one, untick **Active** and save. It drops off the time and expense forms, and entries that already use it keep it. Tick it again to bring it back.
 
 To delete a type for good, click **Delete** on its row. Togavsu deletes it only when no time entry, open timer, or expense uses it; otherwise it says how many do, and you untick **Active** instead.
 
 While expense markup is on, the expense list also has a **Markup %** box for each type. A new expense of that type gets that markup. Leave it blank to use the firm's **Expense markup** setting.
+
+A fee item has a name, a description, a default amount, and a practice area. To add one, fill in the boxes under Fee items and click **Add**. To change items, edit their rows and click **Save fee items**. If one row has a bad amount, nothing is saved. Fee items have no Delete. Untick **Active** to take one off new invoices; past invoices keep it as it was.
 
 To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
 
@@ -241,8 +243,10 @@ Do this each month when the bank statement comes. Pick the account, then type th
 The **Sign-off** column says whether each row is signed. Click it to open the reconciliation.
 
 ## Bank statements {#trust-bank}
-<!-- template: trust/bank.html, trust/banklines.html, trust/bankimport.html | path: /trust/bank, /trust/bank/{trust_account_id}, /trust/bank/{trust_account_id}/import | where: Money > Trust > Bank statements | keywords: OFX, QFX, CSV, import, match, unmatch, bank line, card deposit, ACH -->
+<!-- template: trust/bank.html, trust/banklines.html, trust/bankimport.html | path: /trust/bank, /trust/bank/{trust_account_id}, /trust/bank/{trust_account_id}/import | where: Money > Trust > Bank statements | keywords: add trust account, edit trust account, last four, IOLTA, inactive, OFX, QFX, CSV, import, match, unmatch, bank line, card deposit, ACH -->
 Bank statements lists each trust account. Click an account to import its statement and match bank lines to ledger entries.
+
+An admin adds trust accounts here. Click **Add a trust account**, then enter the bank, the account name, and the last four digits. Togavsu never stores the full number. IOLTA starts ticked. To change an account, open **Edit** under the list and click **Save account**. Untick **Active** to take an account off the posting forms. An account that still holds money can't be made inactive.
 
 To import, pick an OFX, QFX, or CSV file and click **Import**. Togavsu skips lines it already has, so importing the same file twice adds nothing. The first time you import a CSV for an account, Togavsu asks which column holds the date, the amount, and the description. Pick them and click **Import**. Togavsu saves your choices for that account and uses them next time.
 

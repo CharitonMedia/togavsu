@@ -128,9 +128,10 @@ type page struct {
 	ExpenseTypes []NamedType
 	TypeNames    map[string]string
 	DraftLines   []draftLineRow
-	FeeItems     []FeeItem
-	Unbilled     []unbilledSource
-	InterestOn   bool
+	// FeeItems is the active catalog on a draft invoice, and all of it on the types screen.
+	FeeItems   []FeeItem
+	Unbilled   []unbilledSource
+	InterestOn bool
 	// Autopay is the invoice's scheduled autopay charge ("Autopay on {date}", PRD 5.7).
 	Autopay *AutopayCharge
 	// MarkupOn is billing.expense_markup_enabled. MarkupColumn shows the expense list's
@@ -143,6 +144,8 @@ type page struct {
 	// CanTypes shows the links to it.
 	TypeLists []typeList
 	CanTypes  bool
+	// PracticeAreas are the areas a fee item on the types screen can name.
+	PracticeAreas []domain.PracticeArea
 	// TrustAccounts are the firm's active trust accounts, for Apply flat fee's picker.
 	TrustAccounts []TrustAccount
 	// The time screens (timescreens.go): the entries table, the timers popout and the
