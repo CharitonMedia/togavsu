@@ -549,12 +549,17 @@ type feeItemBody struct {
 	Name               *string       `json:"name"`
 	Description        *string       `json:"description"`
 	DefaultAmountCents *domain.Cents `json:"default_amount_cents"`
-	PracticeAreaID     *domain.ID    `json:"practice_area_id"`
-	Active             *bool         `json:"active"`
+	// null clears the practice area; leaving it out keeps it.
+	PracticeAreaID nullable[domain.ID] `json:"practice_area_id"`
+	Active         *bool               `json:"active"`
 }
 
 func (b feeItemBody) input() FeeItemInput {
-	return FeeItemInput{b.Name, b.Description, b.DefaultAmountCents, b.PracticeAreaID, b.Active}
+	area := b.PracticeAreaID.v
+	if b.PracticeAreaID.set && area == nil {
+		area = new(domain.ID)
+	}
+	return FeeItemInput{b.Name, b.Description, b.DefaultAmountCents, area, b.Active}
 }
 
 func (h *Handler) listFeeItems(w http.ResponseWriter, r *http.Request, p domain.Principal) {

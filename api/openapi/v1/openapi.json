@@ -129511,7 +129511,7 @@
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "UUIDv7."
+                "description": "A practice area the firm has; an unknown one is refused. null means any area."
               },
               {
                 "type": "null"
@@ -133788,7 +133788,7 @@
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "UUIDv7."
+                "description": "A practice area the firm has; an unknown one is refused. null means any area."
               },
               {
                 "type": "null"

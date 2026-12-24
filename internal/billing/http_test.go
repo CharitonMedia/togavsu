@@ -356,6 +356,27 @@ func TestAPITimersAndFeeItemsMatchContract(t *testing.T) {
 		t.Fatalf("fee item %d %s", code, body)
 	}
 	c.check(t, "FeeItem", decodeMap(t, body))
+	// A practice area is one the firm has. null clears it, and leaving it out keeps it.
+	item := "/api/v1/fee-items/" + decodeMap(t, body)["id"].(string)
+	patch := func(in map[string]any, want int, area any) {
+		t.Helper()
+		code, body, _ := a.do(f.admin, "PATCH", item, in)
+		if code != want {
+			t.Fatalf("patch %v: %d %s", in, code, body)
+		}
+		_, body, _ = a.do(f.admin, "GET", item, nil)
+		if got := decodeMap(t, body)["practice_area_id"]; got != area {
+			t.Fatalf("after %v the practice area is %v, want %v", in, got, area)
+		}
+	}
+	unknown := string(f.id())
+	patch(map[string]any{"practice_area_id": f.area}, 200, string(f.area))
+	patch(map[string]any{"name": "Simple will II"}, 200, string(f.area))
+	patch(map[string]any{"practice_area_id": unknown}, 400, string(f.area))
+	patch(map[string]any{"practice_area_id": nil}, 200, nil)
+	if code, body, _ := a.do(f.admin, "POST", "/api/v1/fee-items", map[string]any{"name": "Deed", "default_amount_cents": 1, "practice_area_id": unknown}); code != 400 {
+		t.Fatalf("a new fee item took an unknown practice area: %d %s", code, body)
+	}
 	if code, _, _ := a.do(f.attorney, "POST", "/api/v1/fee-items", map[string]any{"name": "x", "default_amount_cents": 1}); code != 403 {
 		t.Fatal("only admin writes fee items")
 	}

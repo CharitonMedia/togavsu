@@ -21,7 +21,8 @@ func (s *Service) settingsWrite(ctx context.Context, p domain.Principal) error {
 	return s.allow(ctx, p, domain.ResSettings, domain.ActionWrite, "")
 }
 
-// FeeItemInput creates or patches a fee item. Nil fields stay as they are on a patch.
+// FeeItemInput creates or patches a fee item. Nil fields stay as they are on a patch. A
+// blank PracticeAreaID clears the area.
 type FeeItemInput struct {
 	Name               *string
 	Description        *string
@@ -76,7 +77,7 @@ func (s *Service) CreateFeeItem(ctx context.Context, p domain.Principal, in FeeI
 	if in.Name == nil || in.DefaultAmountCents == nil {
 		return FeeItem{}, domain.Invalid("name", "name and default_amount_cents are required")
 	}
-	if err := applyFeeItem(&row, in); err != nil {
+	if err := s.applyFeeItem(&row, in); err != nil {
 		return FeeItem{}, err
 	}
 	meta, err := s.meta(p)
@@ -141,7 +142,7 @@ func (s *Service) updateFeeItem(t *txn, id domain.ID, in FeeItemInput) (FeeItem,
 		return FeeItem{}, err
 	}
 	after := before
-	if err := applyFeeItem(&after, in); err != nil {
+	if err := s.applyFeeItem(&after, in); err != nil {
 		return FeeItem{}, err
 	}
 	after.UpdatedAt = s.now()
@@ -157,7 +158,7 @@ func (s *Service) updateFeeItem(t *txn, id domain.ID, in FeeItemInput) (FeeItem,
 	return after, nil
 }
 
-func applyFeeItem(row *FeeItem, in FeeItemInput) error {
+func (s *Service) applyFeeItem(row *FeeItem, in FeeItemInput) error {
 	if in.Name != nil {
 		name := strings.TrimSpace(*in.Name)
 		if name == "" {
@@ -175,6 +176,9 @@ func applyFeeItem(row *FeeItem, in FeeItemInput) error {
 		row.DefaultAmountCents = *in.DefaultAmountCents
 	}
 	if in.PracticeAreaID != nil {
+		if err := s.feeArea(*in.PracticeAreaID); err != nil {
+			return err
+		}
 		row.PracticeAreaID = *in.PracticeAreaID
 	}
 	if in.Active != nil {

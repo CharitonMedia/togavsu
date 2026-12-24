@@ -164,9 +164,6 @@ func (h *Handler) feeItemAdd(r *http.Request, p domain.Principal) (string, strin
 		return back, "", err
 	}
 	area := domain.ID(r.FormValue("practice_area_id"))
-	if err := h.feeArea(area); err != nil {
-		return back, "", err
-	}
 	row, err := h.Svc.CreateFeeItem(r.Context(), p, FeeItemInput{Name: &name, Description: &desc, DefaultAmountCents: &amount, PracticeAreaID: &area})
 	if err != nil {
 		return back, "", err
@@ -211,9 +208,6 @@ func (h *Handler) feeItemsSave(r *http.Request, p domain.Principal) (string, str
 			in.DefaultAmountCents, changed = &amount, true
 		}
 		if area := domain.ID(r.PostForm.Get("practice_area_id." + id)); area != it.PracticeAreaID {
-			if err := h.feeArea(area); err != nil {
-				return back, "", err
-			}
 			in.PracticeAreaID, changed = &area, true
 		}
 		if active := r.PostForm.Get("active."+id) != ""; active != it.Active {
@@ -233,11 +227,11 @@ func (h *Handler) feeItemsSave(r *http.Request, p domain.Principal) (string, str
 }
 
 // feeArea checks that a fee item's practice area is one the firm has. Blank is any area.
-func (h *Handler) feeArea(id domain.ID) error {
+func (s *Service) feeArea(id domain.ID) error {
 	if id.IsZero() {
 		return nil
 	}
-	for _, a := range h.Svc.d.Practice.Areas() {
+	for _, a := range s.d.Practice.Areas() {
 		if a.ID == id {
 			return nil
 		}

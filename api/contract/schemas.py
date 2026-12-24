@@ -4852,7 +4852,7 @@ SCHEMAS = _register(
                 "name": {"type": "string", "minLength": 1},
                 "description": {"type": "string"},
                 "default_amount_cents": _cents(),
-                "practice_area_id": _null(_uuid()),
+                "practice_area_id": _null(_uuid("A practice area the firm has; an unknown one is refused. null means any area.")),
                 "active": {"type": "boolean"},
             },
             ["name", "default_amount_cents"],
