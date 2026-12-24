@@ -50,7 +50,7 @@
   <label>Amount <input name="amount" value="{{money $v.Left}}" inputmode="decimal" size="9" required></label>
   <label>Reason <input name="reason" required></label>
   <label>Status <select name="status"><option value="completed">Already paid out</option><option value="pending">Pending</option></select></label>
-  <label>{{if $v.CheckRefund}}Refund check number <input name="reference_number" size="10"><span class="field-hint">Needed when the refund is already paid out.</span>{{else}}Reference number <input name="reference_number" size="10">{{end}}</label>
+  <label>{{if $v.CheckRefund}}Refund check number{{else}}Reference number{{end}} <input name="reference_number" size="10">{{if $v.CheckRefund}}<span class="field-hint">Needed when the refund is already paid out.</span>{{end}}</label>
   <button type="submit">Record refund</button>
 </form>
 {{end}}
