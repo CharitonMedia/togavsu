@@ -356,6 +356,7 @@ Manifest `provides` and `consumes` name versioned contracts, such as `phone.prov
 - `POST /api/v1/modules/contract-links`
 - `DELETE /api/v1/modules/contract-links/{link_id}`
 - `GET /api/v1/modules/contract-links`
+- `GET /api/v1/modules/contract-link-options`
 
 Disabling a module keeps its approved links. Removing it deletes them.
 

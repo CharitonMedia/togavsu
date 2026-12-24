@@ -151,6 +151,12 @@ func (h *Handler) listContractLinks(w http.ResponseWriter, r *http.Request, c Ca
 	writeList(w, list, err)
 }
 
+// listContractLinkOptions is GET /api/v1/modules/contract-link-options.
+func (h *Handler) listContractLinkOptions(w http.ResponseWriter, r *http.Request, c Caller) {
+	list, err := h.Svc.ContractLinkOptions(r.Context(), c.Principal)
+	writeList(w, list, err)
+}
+
 // linkContract is POST /api/v1/modules/contract-links.
 func (h *Handler) linkContract(w http.ResponseWriter, r *http.Request, c Caller) {
 	var in ContractLinkWrite

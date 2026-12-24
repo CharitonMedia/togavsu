@@ -23204,6 +23204,39 @@
       }
     },
     {
+      "name": "listModuleContractLinkOptions",
+      "method": "GET",
+      "path": "/api/v1/modules/contract-link-options",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "modules:read"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
       "name": "deleteModuleContractLink",
       "method": "DELETE",
       "path": "/api/v1/modules/contract-links/{link_id}",

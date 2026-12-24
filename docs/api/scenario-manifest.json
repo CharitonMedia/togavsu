@@ -388,6 +388,7 @@
     "listMeAppointments",
     "listModuleAlert",
     "listModuleBanners",
+    "listModuleContractLinkOptions",
     "listModuleContractLinks",
     "listModuleContractProviders",
     "listModuleDeviceGrants",

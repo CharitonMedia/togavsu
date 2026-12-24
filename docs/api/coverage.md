@@ -549,6 +549,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | modules | `POST` | `/api/v1/modules/{module_id}/context-tokens` | `createModuleContextToken` | required:createModuleContextToken | admin, attorney, staff, accountant, client | modules:read |
 | modules | `GET` | `/api/v1/modules/contract-links` | `listModuleContractLinks` | required:listModuleContractLinks | admin | modules:read |
 | modules | `POST` | `/api/v1/modules/contract-links` | `createModuleContractLink` | required:createModuleContractLink | admin | modules:write |
+| modules | `GET` | `/api/v1/modules/contract-link-options` | `listModuleContractLinkOptions` | required:listModuleContractLinkOptions | admin | modules:read |
 | modules | `DELETE` | `/api/v1/modules/contract-links/{link_id}` | `deleteModuleContractLink` | required:deleteModuleContractLink | admin | modules:write |
 | modules | `GET` | `/api/v1/modules/contracts/{contract}/providers` | `listModuleContractProviders` | required:listModuleContractProviders | public | contracts:call |
 | modules | `POST` | `/api/v1/modules/contracts/{contract}/{operation}` | `callModuleContract` | required:callModuleContract | public | contracts:call |
@@ -648,4 +649,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 642.
+Operations: 643.

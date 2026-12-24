@@ -77919,6 +77919,129 @@
         }
       }
     },
+    "/api/v1/modules/contract-link-options": {
+      "get": {
+        "operationId": "listModuleContractLinkOptions",
+        "summary": "List the module links an admin can make",
+        "description": "For each module and each contract it uses, every installed module that provides it and whether the two can be linked now. Pass a ready entry's contract, consumer_id, and provider_id to createModuleContractLink.",
+        "tags": [
+          "Modules"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ModuleContractLinkOption"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "modules"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "modules:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listModuleContractLinkOptions",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/modules/contract-links/{link_id}": {
       "delete": {
         "operationId": "deleteModuleContractLink",
@@ -126436,6 +126559,85 @@
           "created_at"
         ],
         "description": "An admin-approved link between a consumer module and a provider module for one named contract."
+      },
+      "ModuleContractLinkOption": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contract": {
+            "type": "string"
+          },
+          "consumer_id": {
+            "type": "string"
+          },
+          "consumer_name": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "Blank in state no_provider."
+          },
+          "provider_name": {
+            "type": "string",
+            "description": "Blank in state no_provider."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "linked",
+              "ready",
+              "needs_approval",
+              "module_off",
+              "provider_taken",
+              "no_provider"
+            ],
+            "description": "ready means createModuleContractLink works now. needs_approval: blocked_by names the module and the permission it still needs. module_off: one of the two is turned off. provider_taken: another provider serves the contract and the two can't both. no_provider: no installed module provides it."
+          },
+          "link_id": {
+            "type": "string",
+            "description": "The link to pass to deleteModuleContractLink. Blank unless state is linked."
+          },
+          "blocked_by": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "module_id": {
+                    "type": "string"
+                  },
+                  "module_name": {
+                    "type": "string"
+                  },
+                  "permission": {
+                    "type": "string",
+                    "description": "The permission an admin still has to approve. Blank for other states."
+                  }
+                },
+                "required": [
+                  "module_id",
+                  "module_name",
+                  "permission"
+                ],
+                "description": "The module that keeps the two from being linked."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "contract",
+          "consumer_id",
+          "consumer_name",
+          "provider_id",
+          "provider_name",
+          "state",
+          "link_id",
+          "blocked_by"
+        ],
+        "description": "A module, a contract it uses, and one installed module that provides it."
       },
       "ModuleStaffBanner": {
         "type": "object",
