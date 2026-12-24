@@ -334,6 +334,15 @@ func (s *Service) proxy(module, strip, token string) http.Handler {
 					pr.Out.Header.Set(ContextHeader, token)
 				}
 				pr.Out.Header.Set("X-Togavsu-Module", module)
+				// The address the browser used, for links a module gives other sites (an OAuth
+				// return address). SetURL replaced the host, and ReverseProxy already dropped
+				// the caller's own X-Forwarded headers.
+				pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
+				proto := "http"
+				if publicCookieSecure(pr.In) {
+					proto = "https"
+				}
+				pr.Out.Header.Set("X-Forwarded-Proto", proto)
 			},
 			ModifyResponse: func(resp *http.Response) error {
 				// A module can't set cookies on the core's domain, and a module page runs in an

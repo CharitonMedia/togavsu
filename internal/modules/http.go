@@ -1263,8 +1263,8 @@ func (h *Handler) staffFrameContextToken(w http.ResponseWriter, r *http.Request,
 }
 
 // frame proxies /m/{id}/... to the module without the core's cookie or credentials.
-// In the Compose stack caddy routes /m/{id}/ straight to the module container; this is
-// the same route for a core that serves it itself.
+// Caddy sends every path to the core, so each module page and module route passes through
+// here.
 func (h *Handler) frame(w http.ResponseWriter, r *http.Request) {
 	if answerOpaqueOriginCORS(w, r) {
 		return

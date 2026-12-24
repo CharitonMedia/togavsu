@@ -144,6 +144,53 @@ func TestFrameProxyAutosaveStatus(t *testing.T) {
 	}
 }
 
+func TestFrameProxyForwardsPublicAddress(t *testing.T) {
+	var got http.Header
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	routes := corsTestRoutes(upstream.URL)
+	for _, tc := range []struct {
+		name, proto, forwardedHost, wantProto string
+	}{
+		{"https", "https", "", "https"},
+		{"false forwarded host", "https", "evil.example.test", "https"},
+		{"plain http", "", "", "http"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got = nil
+			req := httptest.NewRequest(http.MethodGet, "/m/forms/setup", nil)
+			req.Host = "firm.example.test"
+			if tc.proto != "" {
+				req.Header.Set("X-Forwarded-Proto", tc.proto)
+			}
+			if tc.forwardedHost != "" {
+				req.Header.Set("X-Forwarded-Host", tc.forwardedHost)
+			}
+			req.Header.Set("Cookie", "session=example")
+			req.Header.Set("Authorization", "Bearer example")
+			res := httptest.NewRecorder()
+			routes.ServeHTTP(res, req)
+			if res.Code != http.StatusNoContent {
+				t.Fatalf("status %d, body %s", res.Code, res.Body)
+			}
+			if hosts := got.Values("X-Forwarded-Host"); !slices.Equal(hosts, []string{"firm.example.test"}) {
+				t.Errorf("X-Forwarded-Host = %q", hosts)
+			}
+			if protos := got.Values("X-Forwarded-Proto"); !slices.Equal(protos, []string{tc.wantProto}) {
+				t.Errorf("X-Forwarded-Proto = %q, want %q", protos, tc.wantProto)
+			}
+			for _, name := range []string{"Cookie", "Authorization"} {
+				if v := got.Get(name); v != "" {
+					t.Errorf("module received %s %q", name, v)
+				}
+			}
+		})
+	}
+}
+
 func TestPublicRateLimitPreflightExemption(t *testing.T) {
 	for _, tc := range []struct {
 		name, origin, method, headers string
