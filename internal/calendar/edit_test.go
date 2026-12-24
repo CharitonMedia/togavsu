@@ -433,3 +433,47 @@ func TestDeleteDeadlineHeldByModule(t *testing.T) {
 		t.Fatalf("a refused delete removed the deadline: %v", err)
 	}
 }
+
+// Unticking All day on an all-day event without setting times is refused: it would save
+// an event of no length at midnight. The form comes back as typed and asks for the times,
+// and with times it saves as a timed event.
+func TestEditEventAllDayOffAsksForTimes(t *testing.T) {
+	f := newFixture(t)
+	srv := f.server()
+	for _, c := range []struct{ name, first, last, after string }{
+		{"one day", "2026-12-01", "2026-12-01", "2026-12-02"},
+		{"three days", "2026-12-01", "2026-12-03", "2026-12-04"},
+	} {
+		e := f.event(f.staff, EventInput{Title: "Seminar " + c.name, Kind: KindBlock, AllDay: true, StartsAt: at(t, c.first+" 00:00"), EndsAt: at(t, c.after+" 00:00")})
+		path := "/calendar/events/" + string(e.ID)
+		f.later()
+		form := f.openEdit(srv.URL, f.staff, path)
+		form.Del("all_day")
+		status, out := postForm(t, srv.URL, f.staff, path+"/edit", form)
+		if status != http.StatusBadRequest || !strings.Contains(out, "Set the start and end times in Starts and Ends, then save.") {
+			t.Fatalf("%s, All day unticked with no times: %d\n%s", c.name, status, out)
+		}
+		// The form keeps what was typed: All day stays unticked.
+		if strings.Contains(out, `name="all_day" checked`) {
+			t.Fatalf("%s: the refused form ticked All day again", c.name)
+		}
+		got, err := f.svc.GetEvent(f.ctx, f.staff, e.ID)
+		if err != nil || !got.AllDay || !got.Start().Equal(at(t, c.first+" 00:00")) || !got.End().Equal(at(t, c.after+" 00:00")) {
+			t.Fatalf("%s: a refused save changed the event: %s to %s all day %v %v", c.name, got.Start(), got.End(), got.AllDay, err)
+		}
+		// The same moment in both fields is refused too, whatever the time.
+		form.Set("starts_at", c.first+"T09:00")
+		form.Set("ends_at", c.first+"T09:00")
+		if status, out := postForm(t, srv.URL, f.staff, path+"/edit", form); status != http.StatusBadRequest {
+			t.Fatalf("%s, no length: %d\n%s", c.name, status, out)
+		}
+		form.Set("ends_at", c.last+"T10:30")
+		if status, out := postForm(t, srv.URL, f.staff, path+"/edit", form); status != http.StatusSeeOther {
+			t.Fatalf("%s, with times: %d\n%s", c.name, status, out)
+		}
+		got, err = f.svc.GetEvent(f.ctx, f.staff, e.ID)
+		if err != nil || got.AllDay || !got.Start().Equal(at(t, c.first+" 09:00")) || !got.End().Equal(at(t, c.last+" 10:30")) {
+			t.Fatalf("%s: saved %s to %s all day %v %v", c.name, got.Start(), got.End(), got.AllDay, err)
+		}
+	}
+}

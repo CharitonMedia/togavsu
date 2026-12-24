@@ -184,6 +184,12 @@ func (h *Handler) eventPatch(r *http.Request, p domain.Principal, e Event, saved
 		return patch, domain.Invalid("travel_minutes", "must be a whole number of minutes")
 	}
 	turned := typed.AllDay != saved.AllDay
+	// An all-day event has dates and no times. Unticking All day and leaving Starts and
+	// Ends as they were would save an event of no length at midnight, or one that stops at
+	// the start of its last day, so ask for the times.
+	if saved.AllDay && !typed.AllDay && (typed.Starts == saved.Starts && typed.Ends == saved.Ends || !in.EndsAt.After(in.StartsAt)) {
+		return patch, domain.Invalid("ends_at", "This was an all-day event, so it has no times yet. Set the start and end times in Starts and Ends, then save.")
+	}
 	if oneLine(e.Title) != typed.Title {
 		patch.Title = &in.Title
 	}
