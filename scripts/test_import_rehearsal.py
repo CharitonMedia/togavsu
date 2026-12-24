@@ -178,6 +178,16 @@ def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, 
 
             self._send(404, {"code": "not_found", "path": path})
 
+        def _norm_cf(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            norm_cf = []
+            for item in items:
+                val = next(
+                    (item[k] for k in ("value", "text", "long_text", "number", "money_cents", "date", "boolean", "pick", "contact_id") if k in item),
+                    None,
+                )
+                norm_cf.append({"definition_id": item.get("definition_id"), "key": item.get("key"), "value": val})
+            return norm_cf
+
         def do_PUT(self) -> None:
             path = urllib.parse.urlparse(self.path).path
             state.writes.append(("PUT", path))
@@ -186,7 +196,7 @@ def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, 
                 col = "contacts" if parts[2] == "contacts" else "matters"
                 row = state.find_by_id(col, parts[3])
                 body = self._read_json()
-                row["custom_fields"] = body.get("values", [])
+                row["custom_fields"] = self._norm_cf(body.get("values", []))
                 self._send(200, row)
                 return
             if len(parts) == 4 and parts[:3] == ["api", "v1", "file-uploads"]:
@@ -221,6 +231,8 @@ def start_fake_server(state: FakeTogavsuState) -> tuple[socketserver.TCPServer, 
                 rec["id"] = state.next_id(col)
                 if col == "matters":
                     rec.setdefault("status", "open")
+                if col in ("contacts", "matters") and isinstance(rec.get("custom_fields"), list):
+                    rec["custom_fields"] = self._norm_cf(rec["custom_fields"])
                 state.collections[col].append(rec)
                 self._send(201, rec)
                 return
@@ -515,6 +527,12 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
         fake.collections["trust_accounts"].append({
             "id": "ta-existing", "name": "Synthetic Rehearsal IOLTA", "bank": "Different Bank", "last_four": "9999",
         })
+        fake.collections["invoices"].append({
+            "id": "inv-existing", "number": "OTHER-99", "external_ref": "colliding-ext-ref",
+        })
+        fake.collections["custom_field_definitions"].append({
+            "id": "cf-req-1", "record_type": "contact", "key": "required_bar_id", "label": "Bar ID", "field_type": "text", "required": True,
+        })
         srv, base_url = start_fake_server(fake)
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
@@ -534,10 +552,20 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             "opened_on": "2023-01-20",
         })
         bad_bundle["invoices"][0]["status"] = "overdue"  # unmapped status
-        bad_bundle["invoices"][0]["external_ref"] = "unpersisted-ext-ref"  # without opening source
+        bad_bundle["invoices"][0]["external_ref"] = "colliding-ext-ref"  # collides on target & lacks opening source
         bad_bundle["invoices"][0]["lines"][0]["quantity"] = 2  # unsupported line field
         del bad_bundle["invoices"][0]["lines"][0]["description"]  # missing required line description
         bad_bundle["invoices"][0]["payments"][1]["source_id"] = "inv-1-pay-1"  # duplicate linked payment source_id
+        # Multi-client matter with omitted payer on linked payment triggers ambiguous payer mapping.
+        bad_bundle["matter_parties"].append({
+            "source_id": "mp-extra-client", "matter_source_id": "m-open-1", "contact_source_id": "c-jordan", "role": "client", "primary": False,
+        })
+        del bad_bundle["invoices"][0]["payments"][0]["contact_source_id"]
+        # Duplicate operating payment across invoice-linked and standalone payments.
+        bad_bundle["payments"] = [{
+            "source_id": "inv-1-pay-1", "contact_source_id": "c-avery", "matter_source_id": "m-open-1",
+            "amount_cents": 15000, "method": "check", "reference_number": "SYN-CHK-101", "received_on": "2023-03-10",
+        }]
         bad_bundle["invoices"][1]["status"] = "void"  # missing void_reason
         bad_bundle["invoices"][1]["write_off_cents"] = 500  # missing write_off_reason
         bad_bundle["trust_ledger_entries"][0]["source_id"] = "tp-1"  # collides with trust_payments
@@ -567,13 +595,17 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertGreaterEqual(len(findings["unknown_fields"]), 3)
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "quantity" for f in findings["unknown_fields"]))
             self.assertTrue(any(f["field"] == "closed_on" for f in findings["missing_required"]))
+            self.assertTrue(any(f["section"] == "contacts" and f["field"] == "custom_fields.required_bar_id" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoice_lines" and f["field"] == "description" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoices" and f["field"] == "void_reason" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "invoices" and f["field"] == "write_off_reason" for f in findings["missing_required"]))
             self.assertTrue(any(f["section"] == "trust_ledger_entries" and f["field"] == "check_number" for f in findings["missing_required"]))
             self.assertTrue(any(f["field"] == "number" and f["value"] == "SYN-2023-001" for f in findings["duplicates"]))
+            self.assertTrue(any(f["section"] == "invoices" and f["field"] == "external_ref" for f in findings["duplicates"]))
             self.assertTrue(any(f["section"] == "invoice_payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
+            self.assertTrue(any(f["section"] == "payments" and f["value"] == "inv-1-pay-1" for f in findings["duplicates"]))
             self.assertTrue(any(f["field"] == "practice_area_name" for f in findings["ambiguous_mappings"]))
+            self.assertTrue(any(f["section"] == "invoice_payments" and f["field"] == "contact_source_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "setup.trust_accounts" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["section"] == "trust_reversals" and f["field"] == "reverses_source_id" for f in findings["ambiguous_mappings"]))
             self.assertTrue(any(f["field"] == "status" and f["value"] == "overdue" for f in findings["invalid_values"]))

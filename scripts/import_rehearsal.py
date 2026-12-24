@@ -31,17 +31,22 @@ SUPPORTED_MATTER_STATUSES = {"prospect", "open", "on_hold", "closed", "conflict_
 SUPPORTED_BILLING_TYPES = {"hourly", "flat", "mixed", "contingency"}
 SUPPORTED_CONTACT_KINDS = {"person", "organization"}
 SUPPORTED_CONFLICT_RELATIONSHIPS = {
-    "client",
-    "opposing_party",
-    "adverse_party",
+    "prior client",
+    "opposing party",
     "related_party",
-    "co_party",
-    "witness",
-    "judge",
-    "opposing_counsel",
     "other",
 }
-SUPPORTED_CONFLICT_SCOPES = {"firm", "matter"}
+SUPPORTED_CONFLICT_SCOPES = {"client", "matter"}
+CUSTOM_FIELD_INLINE_KEYS = {
+    "text": "text",
+    "long_text": "long_text",
+    "number": "number",
+    "money": "money_cents",
+    "date": "date",
+    "boolean": "boolean",
+    "pick_list": "pick",
+    "contact": "contact_id",
+}
 SUPPORTED_PAYMENT_METHODS = {"cash", "check", "card", "ach", "other"}
 SUPPORTED_TRUST_ENTRY_TYPES = {"deposit", "withdrawal", "transfer_to_operating"}
 SUPPORTED_INVOICE_LINE_KINDS = {"time", "expense", "flat_fee", "adjustment"}
@@ -650,7 +655,7 @@ def validate_bundle(
         if k not in ALLOWED_SETUP_KEYS:
             findings["unknown_fields"].append({"section": "setup", "index": 0, "field": k})
 
-    pa_ids, _ = _check_setup_lookup(
+    pa_ids, pa_resolved = _check_setup_lookup(
         "setup.practice_areas", setup.get("practice_areas") or [], target.get("practice_areas") or [], match_field="name", findings=findings
     )
     act_ids, _ = _check_setup_lookup(
@@ -686,11 +691,18 @@ def validate_bundle(
 
     # Custom field definitions (matched by record_type + key).
     cf_defs_by_key: dict[tuple[str, str], str] = {}
+    required_cf_defs: dict[str, list[dict[str, Any]]] = {"contact": [], "matter": []}
     cf_setup_ids: set[str] = set()
     target_cf_by_rk: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in target.get("custom_field_definitions") or []:
+        if row.get("retired"):
+            continue
         rk = (str(row.get("record_type", "")), str(row.get("key", "")))
         target_cf_by_rk.setdefault(rk, []).append(row)
+        if row.get("required") and rk[0] in required_cf_defs:
+            required_cf_defs[rk[0]].append(
+                {"key": rk[1], "practice_area_ids": list(row.get("practice_area_ids") or [])}
+            )
     for idx, row in enumerate(setup.get("custom_field_definitions") or []):
         sec = "setup.custom_field_definitions"
         _check_unknown(sec, row, idx, ALLOWED_FIELDS[sec], findings)
@@ -703,6 +715,9 @@ def validate_bundle(
         rk = (str(row.get("record_type", "")), str(row.get("key", "")))
         if rk[0] and rk[1]:
             cf_defs_by_key[rk] = str(sid or rk[1])
+            if row.get("required") and rk[0] in required_cf_defs:
+                if not any(d["key"] == rk[1] for d in required_cf_defs[rk[0]]):
+                    required_cf_defs[rk[0]].append({"key": rk[1], "practice_area_ids": []})
             matches = target_cf_by_rk.get(rk, [])
             if len(matches) > 1:
                 findings["ambiguous_mappings"].append(
@@ -755,10 +770,18 @@ def validate_bundle(
         for df in ("date_of_birth", "date_of_death", "formation_date"):
             if row.get(df) and not valid_date(row[df]):
                 findings["invalid_values"].append({"section": sec, "index": idx, "source_id": sid, "field": df, "value": row[df]})
-        for cf_key in (row.get("custom_fields") or {}).keys():
+        cf_map = row.get("custom_fields") or {}
+        for cf_key in cf_map.keys():
             if ("contact", cf_key) not in cf_defs_by_key:
                 findings["ambiguous_mappings"].append(
                     {"section": sec, "index": idx, "source_id": sid, "field": f"custom_fields.{cf_key}", "reason": "unmapped custom field key"}
+                )
+        for req_cf in required_cf_defs["contact"]:
+            rkey = req_cf["key"]
+            rval = cf_map.get(rkey)
+            if rval is None or (isinstance(rval, str) and not rval.strip()):
+                findings["missing_required"].append(
+                    {"section": sec, "index": idx, "source_id": sid, "field": f"custom_fields.{rkey}"}
                 )
 
     # Matters
@@ -808,15 +831,28 @@ def validate_bundle(
             _check_unique_name_lookup(sec, idx, sid, "practice_area_name", row["practice_area_name"], target.get("practice_areas") or [])
         elif not row.get("practice_area_id"):
             findings["missing_required"].append({"section": sec, "index": idx, "source_id": sid, "field": "practice_area_source_id"})
-        for cf_key in (row.get("custom_fields") or {}).keys():
+        cf_map = row.get("custom_fields") or {}
+        for cf_key in cf_map.keys():
             if ("matter", cf_key) not in cf_defs_by_key:
                 findings["ambiguous_mappings"].append(
                     {"section": sec, "index": idx, "source_id": sid, "field": f"custom_fields.{cf_key}", "reason": "unmapped custom field key"}
+                )
+        resolved_pa_id = row.get("practice_area_id") or pa_resolved.get(row.get("practice_area_source_id") or "")
+        for req_cf in required_cf_defs["matter"]:
+            scoped_areas = req_cf["practice_area_ids"]
+            if scoped_areas and resolved_pa_id and resolved_pa_id not in scoped_areas:
+                continue
+            rkey = req_cf["key"]
+            rval = cf_map.get(rkey)
+            if rval is None or (isinstance(rval, str) and not rval.strip()):
+                findings["missing_required"].append(
+                    {"section": sec, "index": idx, "source_id": sid, "field": f"custom_fields.{rkey}"}
                 )
 
     # Matter parties
     party_ids: set[str] = set()
     party_pairs: set[tuple[str, str, str]] = set()
+    matter_client_parties: dict[str, list[str]] = {}
     for idx, row in enumerate(bundle.get("matter_parties") or []):
         sec = "matter_parties"
         _check_unknown(sec, row, idx, ALLOWED_FIELDS[sec], findings)
@@ -836,6 +872,8 @@ def validate_bundle(
             if key in party_pairs:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "matter_party", "value": list(key)})
             party_pairs.add(key)
+            if role == "client":
+                matter_client_parties.setdefault(msid, []).append(csid)
 
     # Conflict records
     conflict_ids: set[str] = set()
@@ -906,7 +944,9 @@ def validate_bundle(
     invoice_numbers: set[str] = set()
     invoice_ext_refs: set[str] = set()
     linked_pay_ids: set[str] = set()
+    linked_pay_sigs: set[tuple[Any, ...]] = set()
     target_inv_nums = {str(i.get("number", "")).strip(): str(i.get("id", "")) for i in (target.get("invoices") or []) if i.get("number")}
+    target_inv_ext_refs = {str(i.get("external_ref", "")).strip(): str(i.get("id", "")) for i in (target.get("invoices") or []) if i.get("external_ref")}
     for idx, row in enumerate(bundle.get("invoices") or []):
         sec = "invoices"
         _check_unknown(sec, row, idx, ALLOWED_FIELDS[sec], findings)
@@ -936,6 +976,10 @@ def validate_bundle(
             if ext in invoice_ext_refs:
                 findings["duplicates"].append({"section": sec, "index": idx, "field": "external_ref", "value": ext})
             invoice_ext_refs.add(ext)
+            if ext in target_inv_ext_refs and sid not in (state.get("invoices") or {}):
+                findings["duplicates"].append(
+                    {"section": sec, "index": idx, "field": "external_ref", "value": ext, "reason": "already exists on target"}
+                )
             if row.get("source") not in ("form", "csv", "api"):
                 findings["invalid_values"].append(
                     {
@@ -988,8 +1032,28 @@ def validate_bundle(
                         {"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "source_id", "value": lpid}
                     )
                 linked_pay_ids.add(lpid)
-            if pay.get("contact_source_id") and pay["contact_source_id"] not in contact_ids:
-                findings["ambiguous_mappings"].append({"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "contact_source_id", "value": pay["contact_source_id"], "reason": "unknown contact_source_id"})
+            if pay.get("contact_source_id"):
+                if pay["contact_source_id"] not in contact_ids:
+                    findings["ambiguous_mappings"].append({"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "contact_source_id", "value": pay["contact_source_id"], "reason": "unknown contact_source_id"})
+            else:
+                cand_clients = matter_client_parties.get(row.get("matter_source_id") or "", [])
+                if len(cand_clients) > 1:
+                    findings["ambiguous_mappings"].append(
+                        {"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "contact_source_id", "reason": f"omitted on matter with {len(cand_clients)} client parties"}
+                    )
+                elif len(cand_clients) == 0:
+                    findings["missing_required"].append(
+                        {"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "contact_source_id"}
+                    )
+            if pay.get("reference_number"):
+                sig = (
+                    row.get("matter_source_id"),
+                    pay.get("contact_source_id") or (matter_client_parties.get(row.get("matter_source_id") or "", [None])[0]),
+                    pay.get("received_on"),
+                    pay.get("amount_cents"),
+                    str(pay.get("reference_number", "")).strip(),
+                )
+                linked_pay_sigs.add(sig)
             if pay.get("method") and pay["method"] not in SUPPORTED_PAYMENT_METHODS:
                 findings["invalid_values"].append({"section": "invoice_payments", "index": pidx, "source_id": sid, "field": "method", "value": pay["method"]})
             if pay.get("received_on") and not valid_date(pay["received_on"]):
@@ -1102,9 +1166,23 @@ def validate_bundle(
         _require_fields(sec, row, idx, ["source_id", "contact_source_id", "matter_source_id", "amount_cents", "method", "received_on"], findings)
         sid = row.get("source_id")
         if sid:
-            if sid in pay_ids:
-                findings["duplicates"].append({"section": sec, "index": idx, "field": "source_id", "value": sid})
+            if sid in pay_ids or sid in linked_pay_ids or sid in trust_payment_ids:
+                findings["duplicates"].append(
+                    {"section": sec, "index": idx, "field": "source_id", "value": sid, "reason": "duplicate payment source_id"}
+                )
             pay_ids.add(sid)
+        if row.get("reference_number"):
+            sig = (
+                row.get("matter_source_id"),
+                row.get("contact_source_id"),
+                row.get("received_on"),
+                row.get("amount_cents"),
+                str(row.get("reference_number", "")).strip(),
+            )
+            if sig in linked_pay_sigs:
+                findings["duplicates"].append(
+                    {"section": sec, "index": idx, "source_id": sid, "field": "reference_number", "value": row["reference_number"], "reason": "duplicates invoice-linked payment"}
+                )
         if row.get("contact_source_id") and row["contact_source_id"] not in contact_ids:
             findings["ambiguous_mappings"].append({"section": sec, "index": idx, "source_id": sid, "field": "contact_source_id", "value": row["contact_source_id"], "reason": "unknown contact_source_id"})
         if row.get("matter_source_id") and row["matter_source_id"] not in matter_ids:
@@ -1332,7 +1410,7 @@ def apply_bundle(
     ref_exp = {r["name"].strip().lower(): str(r["id"]) for r in client.list_all("/api/v1/expense-types")}
     ref_ta = {r["name"].strip().lower(): str(r["id"]) for r in client.list_all("/api/v1/trust-accounts")}
     ref_cf = {
-        (str(r["record_type"]), str(r["key"])): str(r["id"])
+        (str(r["record_type"]), str(r["key"])): (str(r["id"]), str(r.get("field_type", "text")))
         for r in client.list_all("/api/v1/custom-field-definitions")
     }
 
@@ -1346,13 +1424,15 @@ def apply_bundle(
             return str(row[id_key])
         return ref_map[str(row[name_key]).strip().lower()]
 
-    def put_custom_fields(record_type: str, endpoint: str, cf_values: dict[str, Any] | None) -> None:
+    def build_inline_custom_fields(record_type: str, cf_values: dict[str, Any] | None) -> list[dict[str, Any]]:
         if not cf_values:
-            return
-        values = []
+            return []
+        items: list[dict[str, Any]] = []
         for k, v in cf_values.items():
-            values.append({"definition_id": ref_cf[(record_type, k)], "key": k, "value": v})
-        client.request_json("PUT", endpoint, {"values": values})
+            def_id, ftype = ref_cf[(record_type, k)]
+            val_key = CUSTOM_FIELD_INLINE_KEYS.get(ftype, "text")
+            items.append({"definition_id": def_id, "key": k, val_key: v})
+        return items
 
     # 2. Contacts
     sec_state = state.setdefault("contacts", {})
@@ -1365,9 +1445,18 @@ def apply_bundle(
             reused += 1
             continue
         payload = {k: v for k, v in row.items() if k not in ("source_id", "custom_fields")}
+        cf_inline = build_inline_custom_fields("contact", row.get("custom_fields"))
+        if cf_inline:
+            payload["custom_fields"] = cf_inline
         resp = client.request_json("POST", "/api/v1/contacts", payload, idempotency_key=idem_key(bundle_id, "contacts", sid))
         cid = str(resp["id"])
-        put_custom_fields("contact", f"/api/v1/contacts/{cid}/custom-fields", row.get("custom_fields"))
+        if cf_inline:
+            client.request_json(
+                "PUT",
+                f"/api/v1/contacts/{cid}/custom-fields",
+                {"values": cf_inline},
+                idempotency_key=idem_key(bundle_id, "contact_custom_fields", sid),
+            )
         sec_state[sid] = {"target_id": cid}
         save_state(state_path, bundle_id, state)
         created += 1
@@ -1390,9 +1479,18 @@ def apply_bundle(
         }
         payload["practice_area_id"] = resolve_ref(row, "practice_areas", "practice_area_source_id", "practice_area_name", "practice_area_id", ref_pa)
         payload.setdefault("imported", True)
+        cf_inline = build_inline_custom_fields("matter", row.get("custom_fields"))
+        if cf_inline:
+            payload["custom_fields"] = cf_inline
         resp = client.request_json("POST", "/api/v1/matters", payload, idempotency_key=idem_key(bundle_id, "matters", sid))
         mid = str(resp["id"])
-        put_custom_fields("matter", f"/api/v1/matters/{mid}/custom-fields", row.get("custom_fields"))
+        if cf_inline:
+            client.request_json(
+                "PUT",
+                f"/api/v1/matters/{mid}/custom-fields",
+                {"values": cf_inline},
+                idempotency_key=idem_key(bundle_id, "matter_custom_fields", sid),
+            )
         sec_state[sid] = {"target_id": mid}
         save_state(state_path, bundle_id, state)
         created += 1
@@ -1545,8 +1643,17 @@ def apply_bundle(
             save_state(state_path, bundle_id, state)
             created += 1
         elif ext:
-            refreshed = {str(i.get("external_ref", "")): str(i["id"]) for i in client.list_all("/api/v1/invoices")}
-            sec_state[sid] = {"target_id": refreshed[ext]}
+            refreshed = {str(i.get("external_ref", "")): i for i in client.list_all("/api/v1/invoices")}
+            matched = refreshed.get(ext)
+            if (
+                not matched
+                or matched.get("number") != row["number"]
+                or str(matched.get("matter_id", "")) != item["matter_id"]
+            ):
+                raise RuntimeError(
+                    f"Existing invoice for external_ref {ext!r} does not match bundle invoice {row['number']!r}"
+                )
+            sec_state[sid] = {"target_id": str(matched["id"])}
             save_state(state_path, bundle_id, state)
             reused += 1
     counts["invoices"] = {"created": created, "reused": reused}
@@ -1852,6 +1959,20 @@ def reconcile_bundle(
     def tid(section: str, source_id: str) -> str:
         return str((state.get(section) or {}).get(source_id, {}).get("target_id", ""))
 
+    # Reference lookup maps for independent relationship readback verification
+    ref_pa_by_name = {str(r.get("name", "")).strip().lower(): str(r["id"]) for r in client.list_all("/api/v1/practice-areas")}
+    ref_act_by_name = {str(r.get("name", "")).strip().lower(): str(r["id"]) for r in client.list_all("/api/v1/activity-types")}
+    ref_exp_by_name = {str(r.get("name", "")).strip().lower(): str(r["id"]) for r in client.list_all("/api/v1/expense-types")}
+
+    def expected_ref_id(row: dict[str, Any], sec: str, sid_key: str, name_key: str, id_key: str, by_name: dict[str, str]) -> str:
+        if row.get(sid_key):
+            return tid(sec, row[sid_key])
+        if row.get(id_key):
+            return str(row[id_key])
+        if row.get(name_key):
+            return by_name.get(str(row[name_key]).strip().lower(), "")
+        return ""
+
     # Contacts
     all_contacts = client.list_all("/api/v1/contacts")
     contacts = bundle.get("contacts") or []
@@ -1890,6 +2011,9 @@ def reconcile_bundle(
         verified_matters += 1
         if row.get("number"):
             check("matter", row["source_id"], "number", row["number"], got.get("number"))
+        exp_pa = expected_ref_id(row, "practice_areas", "practice_area_source_id", "practice_area_name", "practice_area_id", ref_pa_by_name)
+        if exp_pa:
+            check("matter", row["source_id"], "practice_area_id", exp_pa, got.get("practice_area_id"))
         check("matter", row["source_id"], "opened_on", row["opened_on"], got.get("opened_on"))
         check("matter", row["source_id"], "status", row.get("status", "open"), got.get("status"))
         if row.get("closed_on"):
@@ -1905,15 +2029,20 @@ def reconcile_bundle(
     all_parties = client.list_all("/api/v1/matter-parties")
     parties = bundle.get("matter_parties") or []
     verified_parties = 0
+    matter_clients_bundle: dict[str, list[str]] = {}
     for row in parties:
         mid = tid("matters", row["matter_source_id"])
         cid = tid("contacts", row["contact_source_id"])
+        if row.get("role") == "client":
+            matter_clients_bundle.setdefault(row["matter_source_id"], []).append(row["contact_source_id"])
         listed = [p for p in all_parties if str(p.get("matter_id", "")) == mid]
         found = next((p for p in listed if str(p.get("contact_id")) == cid and p.get("role") == row["role"]), None)
         if found is None:
             mismatches.append({"kind": "matter_party", "source_id": row["source_id"], "field": "relationship", "expected": row["role"], "actual": None})
         else:
             verified_parties += 1
+            if "primary" in row:
+                check("matter_party", row["source_id"], "primary", bool(row["primary"]), bool(found.get("primary")))
     record_counts["matter_parties"] = {"expected": len(parties), "actual": len(all_parties), "verified": verified_parties}
     check("record_counts", "matter_parties", "count", len(parties), len(all_parties))
 
@@ -1956,6 +2085,9 @@ def reconcile_bundle(
         if got:
             verified_time += 1
             check("time_entry", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
+            exp_act = expected_ref_id(row, "activity_types", "activity_type_source_id", "activity_type_name", "activity_type_id", ref_act_by_name)
+            if exp_act:
+                check("time_entry", row["source_id"], "activity_type_id", exp_act, got.get("activity_type_id"))
             check("time_entry", row["source_id"], "worked_on", row["worked_on"], got.get("worked_on"))
             if row["source_id"] in expected_te_invoice:
                 check("time_entry", row["source_id"], "invoice_id", expected_te_invoice[row["source_id"]], got.get("invoice_id"))
@@ -1973,6 +2105,9 @@ def reconcile_bundle(
         if got:
             verified_expenses += 1
             check("expense", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))
+            exp_et = expected_ref_id(row, "expense_types", "expense_type_source_id", "expense_type_name", "expense_type_id", ref_exp_by_name)
+            if exp_et:
+                check("expense", row["source_id"], "expense_type_id", exp_et, got.get("expense_type_id"))
             check("expense", row["source_id"], "incurred_on", row["incurred_on"], got.get("incurred_on"))
             check("expense", row["source_id"], "amount_cents", row["amount_cents"], got.get("amount_cents"))
             if row["source_id"] in expected_ex_invoice:
@@ -2080,7 +2215,11 @@ def reconcile_bundle(
         inv_id = tid("invoices", inv["source_id"])
         inv_pays = [p for p in all_payments if str(p.get("invoice_id", "")) == inv_id and p.get("method") != "internal_transfer"]
         for lp in inv.get("payments") or []:
-            exp_contact_id = tid("contacts", lp["contact_source_id"]) if lp.get("contact_source_id") else None
+            if lp.get("contact_source_id"):
+                exp_contact_id = tid("contacts", lp["contact_source_id"])
+            else:
+                cands = matter_clients_bundle.get(inv["matter_source_id"], [])
+                exp_contact_id = tid("contacts", cands[0]) if len(cands) == 1 else None
             matched = next(
                 (
                     p
@@ -2198,7 +2337,10 @@ def reconcile_bundle(
         trust_delta_by_account[exp_ta_sid] = trust_delta_by_account.get(exp_ta_sid, 0) + delta
         entry_delta_by_source[row["source_id"]] = (row["matter_source_id"], exp_ta_sid, delta)
         rec = (state.get("trust_payments") or {}).get(row["source_id"], {})
-        te_id = str(rec.get("trust_entry_id", ""))
+        pay_row = pays_by_id.get(str(rec.get("target_id", "")))
+        te_id = str(pay_row.get("trust_entry_id", "")) if pay_row else ""
+        if pay_row and rec.get("trust_entry_id"):
+            check("trust_payment_row", row["source_id"], "trust_entry_id", str(rec["trust_entry_id"]), te_id)
         got = ledger_by_id.get(te_id)
         if not got:
             mismatches.append({"kind": "trust_payment", "source_id": row["source_id"], "field": "trust_entry_id", "expected": "present", "actual": te_id})
@@ -2219,7 +2361,10 @@ def reconcile_bundle(
         trust_delta_by_account[exp_ta_sid] = trust_delta_by_account.get(exp_ta_sid, 0) + delta
         entry_delta_by_source[row["source_id"]] = (inv_row["matter_source_id"], exp_ta_sid, delta)
         rec = (state.get("trust_applications") or {}).get(row["source_id"], {})
-        te_id = str(rec.get("trust_entry_id", ""))
+        pay_row = pays_by_id.get(str(rec.get("target_id", "")))
+        te_id = str(pay_row.get("trust_entry_id", "")) if pay_row else ""
+        if pay_row and rec.get("trust_entry_id"):
+            check("trust_application_row", row["source_id"], "trust_entry_id", str(rec["trust_entry_id"]), te_id)
         got = ledger_by_id.get(te_id)
         if not got:
             mismatches.append({"kind": "trust_application", "source_id": row["source_id"], "field": "trust_entry_id", "expected": "present", "actual": te_id})
