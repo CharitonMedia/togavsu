@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -67,8 +68,15 @@ func applies(a Alert, m InstalledModule) bool {
 	return a.Version == "" || a.Version == m.Version
 }
 
-// Check asks the marketplace about every installed module and delivers each alert it has
-// not delivered before. A failure is recorded for the modules screen and returned; the
+// privateModule reports a module installed from a file that the built-in Chariton Media key
+// didn't sign. The marketplace is never sent its id unless the admin asks for a
+// marketplace version of it.
+func (s *Service) privateModule(source, keyID string) bool {
+	return source == "local" && keyID != s.builtIn.KeyID
+}
+
+// Check asks the marketplace about every installed module that isn't private and delivers
+// each alert it has not delivered before. A failure is recorded for the modules screen and returned; the
 // next scheduled check tries again.
 func (s *Service) Check(ctx context.Context) (CheckResult, error) {
 	s.checkMu.Lock()
@@ -86,6 +94,7 @@ func (s *Service) check(ctx context.Context) (CheckResult, error) {
 	if err != nil {
 		return CheckResult{}, err
 	}
+	installed = slices.DeleteFunc(installed, func(m InstalledModule) bool { return s.privateModule(m.Source, m.KeyID) })
 	res := CheckResult{Checked: len(installed)}
 	if len(installed) == 0 {
 		return res, nil

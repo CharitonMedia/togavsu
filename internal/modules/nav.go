@@ -204,7 +204,8 @@ func (s *Service) moduleBase(_ context.Context, module string) (string, error) {
 // InstalledModules lists every module the firm has installed, enabled or not, for the
 // marketplace's flag and pull check (PRD 10.5: a disabled module is still the firm's).
 func (s *Service) InstalledModules(ctx context.Context) ([]marketplace.InstalledModule, error) {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, version FROM core.modules WHERE status IN ($1, $2, $3) ORDER BY id`,
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT m.id, m.version, m.source, COALESCE(p.key_id, '')
+FROM core.modules m LEFT JOIN core.module_packages p ON p.id = m.package_id WHERE m.status IN ($1, $2, $3) ORDER BY m.id`,
 		StatusInstalled, StatusDisabled, StatusAwaiting)
 	if err != nil {
 		return nil, err
@@ -213,7 +214,7 @@ func (s *Service) InstalledModules(ctx context.Context) ([]marketplace.Installed
 	var out []marketplace.InstalledModule
 	for rows.Next() {
 		var m marketplace.InstalledModule
-		if err := rows.Scan(&m.ID, &m.Version); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Source, &m.KeyID); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

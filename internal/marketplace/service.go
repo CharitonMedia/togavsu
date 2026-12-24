@@ -42,6 +42,10 @@ type Users interface {
 type InstalledModule struct {
 	ID      string
 	Version string
+	// Source is how it was installed: "marketplace" or "local".
+	Source string
+	// KeyID is the key that signed its current package.
+	KeyID string
 }
 
 // Installed lists the installed modules (internal/modules supplies it). Nothing in this
@@ -413,8 +417,9 @@ func VerifyPackage(pkg []byte, digest, signature, keyID string, trusted []Truste
 // VerifyLocal checks a package the admin uploaded from a file (PRD 9.3, 10.4). The
 // marketplace's pull and flag state never blocks it: the marketplace doesn't control
 // code a firm already has. The signer must still be a marketplace-published key or a
-// trusted local key, or the built-in release key. When the marketplace knows the
-// module, its warning is attached.
+// trusted local key, or the built-in release key. When the built-in key signed it and
+// the marketplace knows the module, its warning is attached; the marketplace isn't asked
+// about any other upload.
 func (s *Service) VerifyLocal(ctx context.Context, p domain.Principal, pkg []byte, signature, keyID string) (Verified, error) {
 	if err := admin(p); err != nil {
 		return Verified{}, err
@@ -427,8 +432,10 @@ func (s *Service) VerifyLocal(ctx context.Context, p domain.Principal, pkg []byt
 		return Verified{}, apiError(err)
 	}
 	v.Source = "local"
-	if l, err := s.d.Client.Listing(ctx, v.ModuleID); err == nil {
-		v.Warning = installWarning(l, v.Version)
+	if !s.privateModule(v.Source, v.Signer.KeyID) {
+		if l, err := s.d.Client.Listing(ctx, v.ModuleID); err == nil {
+			v.Warning = installWarning(l, v.Version)
+		}
 	}
 	return v, nil
 }
