@@ -525,8 +525,10 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, string(n.ID), domain.UnixMicroUTC(n.At
 
 // Notices lists a user's reminders in the order they were made.
 func (p *Postgres) Notices(ctx context.Context, user domain.ID) ([]Notice, error) {
-	rows, err := p.q(ctx).QueryContext(ctx, `SELECT id, created_at, user_id, kind, title, body, path, matter_id, record_id, emailed
-FROM calendar_notices WHERE user_id = $1 ORDER BY created_at, id`, string(user))
+	rows, err := p.q(ctx).QueryContext(ctx, `SELECT id, created_at, user_id, kind, title, body, path, matter_id, record_id, emailed,
+path LIKE '/calendar/events/%' AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.id = n.record_id)
+OR path LIKE '/calendar/deadlines/%' AND NOT EXISTS (SELECT 1 FROM deadlines d WHERE d.id = n.record_id)
+FROM calendar_notices n WHERE user_id = $1 ORDER BY created_at, id`, string(user))
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +539,7 @@ FROM calendar_notices WHERE user_id = $1 ORDER BY created_at, id`, string(user))
 		var at int64
 		var matter, record sql.NullString
 		var emailed int
-		if err := rows.Scan(&n.ID, &at, &n.UserID, &n.Kind, &n.Title, &n.Body, &n.Path, &matter, &record, &emailed); err != nil {
+		if err := rows.Scan(&n.ID, &at, &n.UserID, &n.Kind, &n.Title, &n.Body, &n.Path, &matter, &record, &emailed, &n.Gone); err != nil {
 			return nil, err
 		}
 		n.At, n.MatterID, n.RecordID, n.Emailed = domain.FromUnixMicro(at), domain.ID(matter.String), domain.ID(record.String), emailed == pgTrue

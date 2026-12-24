@@ -185,6 +185,8 @@ type Notice struct {
 	RecordID domain.ID
 	At       time.Time
 	Emailed  bool
+	// Gone is set when Postgres reads a reminder whose event or deadline was deleted.
+	Gone bool
 }
 
 // Notice kinds.

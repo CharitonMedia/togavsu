@@ -82,7 +82,7 @@ type AuditRow struct {
 	Role   string
 	Source string
 	Entity string
-	// RecordPath is the record's page, or "" when it has none.
+	// RecordPath is the record's page, or "" when it has none or the record is deleted.
 	RecordID, RecordPath string
 	Field                string
 	Old                  string

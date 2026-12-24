@@ -63,7 +63,7 @@ then is left out. In Customize it is a card with its title and buttons. */}}
 {{define "reminders-body"}}{{with .V}}{{if .Remind}}
 <section class="reminders" aria-labelledby="remind-h">
   <h2 id="remind-h">Reminders</h2>
-  <ul>{{range .Remind}}<li><a href="{{.Path}}">{{.Title}}</a> <span class="muted">{{.Body}}</span></li>{{end}}</ul>
+  <ul>{{range .Remind}}<li>{{if .Gone}}{{.Title}}{{else}}<a href="{{.Path}}">{{.Title}}</a>{{end}} <span class="muted">{{.Body}}</span></li>{{end}}</ul>
 </section>
 {{else}}<p class="muted">No reminders. Outside Customize, this panel shows only when a reminder is due.</p>{{end}}{{end}}{{end}}
 
