@@ -285,11 +285,12 @@ func (s *Service) createPayments(ctx context.Context, p domain.Principal, items 
 		}
 		rows = append(rows, row)
 	}
-	// A deposit in the batch takes trust's lock, so the invoices the batch pays are locked
-	// first, in one order whatever the order of the items.
+	// A deposit in a batch takes trust's lock, so the invoices the batch pays are locked
+	// first, in one order whatever the order of the items. A payment on its own takes one
+	// lock or the other, and applyToInvoice locks its invoice.
 	var invoices []domain.ID
 	for _, row := range rows {
-		if !row.InvoiceID.IsZero() {
+		if batch && !row.InvoiceID.IsZero() {
 			invoices = append(invoices, row.InvoiceID)
 		}
 	}
