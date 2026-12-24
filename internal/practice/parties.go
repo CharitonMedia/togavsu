@@ -47,7 +47,9 @@ func (s *Service) AddParty(ctx context.Context, p domain.Principal, matter domai
 	return row, nil
 }
 
-// UpdateParty edits a party.
+// UpdateParty edits a party. Taking someone out of the client role is refused for the
+// same money reasons as RemoveParty: trust pays out only to a client link, and an unpaid
+// invoice needs a client to owe it.
 func (s *Service) UpdateParty(ctx context.Context, p domain.Principal, id domain.ID, in PartyInput) (_ domain.MatterParty, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
@@ -61,6 +63,15 @@ func (s *Service) UpdateParty(ctx context.Context, p domain.Principal, id domain
 	roles := s.listSetting(ctx, "practice.party_roles", domain.DefaultPartyRoles())
 	if !containsString(roles, in.Role) {
 		return domain.MatterParty{}, domain.Invalid("role", "unknown party role")
+	}
+	if prev.Role == partyClient && in.Role != partyClient {
+		holds, err := s.removalHolds(ctx, prev)
+		if err != nil {
+			return domain.MatterParty{}, err
+		}
+		if len(holds) > 0 {
+			return domain.MatterParty{}, domain.Conflict(s.partyName(ctx, prev) + " can't stop being a client on this matter because of " + strings.Join(holds, "; ") + ". Settle that first.")
+		}
 	}
 	next := prev
 	next.Role = in.Role
@@ -104,10 +115,7 @@ func (s *Service) RemoveParty(ctx context.Context, p domain.Principal, id domain
 	if err := s.gateMatter(ctx, p, row.MatterID, domain.ActionWrite); err != nil {
 		return err
 	}
-	name := "This person"
-	if contact, err := s.db.Contact(ctx, row.ContactID); err == nil && contact.FullName != "" {
-		name = contact.FullName
-	}
+	name := s.partyName(ctx, row)
 	holds, err := s.removalHolds(ctx, row)
 	if err != nil {
 		return err
@@ -127,7 +135,15 @@ func (s *Service) RemoveParty(ctx context.Context, p domain.Principal, id domain
 	})
 }
 
-// removalHolds names each reason row can't be removed. Billing and trust find a person by
+// partyName is how a refusal or the history names the party's contact.
+func (s *Service) partyName(ctx context.Context, row domain.MatterParty) string {
+	if contact, err := s.db.Contact(ctx, row.ContactID); err == nil && contact.FullName != "" {
+		return contact.FullName
+	}
+	return "This person"
+}
+
+// removalHolds names each reason row can't be removed, or can't leave the client role. Billing and trust find a person by
 // their party link, and trust only by a client link, so another link that does the same
 // job lifts the money reasons.
 func (s *Service) removalHolds(ctx context.Context, row domain.MatterParty) ([]string, error) {

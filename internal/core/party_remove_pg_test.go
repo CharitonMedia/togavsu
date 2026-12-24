@@ -140,6 +140,23 @@ func TestRemovePartyProtectsMoney(t *testing.T) {
 	if r.code != http.StatusSeeOther || !strings.Contains(f.staff.must(http.StatusOK, "GET", strings.Split(r.loc, "#")[0], nil).body, "a trust balance of $500.00") {
 		t.Fatalf("the page doesn't show the refusal: %d %s", r.code, r.loc)
 	}
+	// Changing the client to another role is refused for the same reason, and changes nothing.
+	toWitness := func(party string, words ...string) {
+		t.Helper()
+		r := f.staff.do("PATCH", "/api/v1/matter-parties/"+party, map[string]any{"role": "witness"})
+		if r.code != http.StatusConflict {
+			t.Fatalf("client to witness: %d %s", r.code, r.body)
+		}
+		for _, word := range append(words, "can't stop being a client on this matter") {
+			if !strings.Contains(r.body, word) {
+				t.Fatalf("the refusal lacks %q: %s", word, r.body)
+			}
+		}
+		if got := f.staff.must(http.StatusOK, "GET", "/api/v1/matter-parties/"+party, nil).json; got["role"] != "client" {
+			t.Fatalf("a refused role change changed the party: %v", got)
+		}
+	}
+	toWitness(first, "Client Trusted", "a trust balance of $500.00")
 	// A witness link doesn't hold trust money, so the client link still can't go. A second
 	// client link does.
 	f.staff.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": matter, "contact_id": clientID, "role": "witness"})
@@ -163,6 +180,7 @@ func TestRemovePartyProtectsMoney(t *testing.T) {
 	only := partyIDs(t, f, billed)
 	f.sentInvoice(billed, 2)
 	refusedParty(t, f, billed, only, "an unpaid invoice on this matter, which has no other client")
+	toWitness(only, "an unpaid invoice on this matter, which has no other client")
 	matterParty(t, f, billed, "Cocounsel", "client", nil)
 	f.staff.must(http.StatusNoContent, "DELETE", "/api/v1/matter-parties/"+only, nil)
 }
