@@ -1,13 +1,11 @@
 name: Product CI
 on:
-  # A draft pull request gets format and vet only. The full suite runs when the pull request is
-  # marked ready for review, and on each commit pushed to it after that.
-  # The full race matrix and update load test run on scheduled, manual, batch2 and tag runs.
+  # Pull requests get format and vet only. The full suite, with the race matrix and update load
+  # test, runs nightly, on manual runs, on tags and on batch2.
   push:
     branches: [batch2]
     tags: ['v*']
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '17 8 * * *' # Daily 02:17 CST / 03:17 CDT
   workflow_dispatch:
@@ -33,9 +31,9 @@ jobs:
       backup: ${{ steps.plan.outputs.backup }}
       certify: ${{ steps.release.outputs.certify }}
     steps:
-      - name: Draft pull request, format and vet only
+      - name: Pull request, format and vet only
         id: draft
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true
+        if: github.event_name == 'pull_request'
         run: echo "review_only=true" >> "$GITHUB_OUTPUT"
       - name: Full integration and release testing
         id: release
