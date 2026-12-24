@@ -220,6 +220,21 @@ func (s *Service) firmTime(ctx context.Context, t time.Time) time.Time {
 	return t.UTC()
 }
 
+// sourceDay is an imported file's source date as its page shows it, or "" when the source
+// had none. A plain date stays as given; a timestamp shows in the firm's time zone.
+func (s *Service) sourceDay(ctx context.Context, m *ImportMetadata) string {
+	if m == nil || m.SourceDate == nil {
+		return ""
+	}
+	if t, err := time.Parse(time.DateOnly, *m.SourceDate); err == nil {
+		return t.Format("Jan 2, 2006")
+	}
+	if t, err := time.Parse(time.RFC3339, *m.SourceDate); err == nil {
+		return s.firmTime(ctx, t).Format(domain.ShownTime)
+	}
+	return *m.SourceDate
+}
+
 func (s *Service) intSetting(ctx context.Context, key string) (int64, error) {
 	raw, err := s.settings.Get(ctx, key)
 	if err != nil {

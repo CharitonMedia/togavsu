@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -84,7 +83,7 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 	} else if reference != "" {
 		matterLine = "Intake reference: " + reference + "\n"
 	}
-	return s.sendChargeAlert(ctx, to, extra, Message{Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
+	return s.sendChargeAlert(ctx, to, extra, Message{Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.shownNow(ctx))})
 }
 
 func (s *Service) missedChargeExtraRecipients(ctx context.Context, required []string) []string {

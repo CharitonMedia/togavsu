@@ -204,6 +204,8 @@ type App struct {
 
 	// now is the core's clock (Config.Now), for CORE-44 share link expiry.
 	now func() time.Time
+	// logZone is the firm's time zone as last read (keepLogZone).
+	logZone atomic.Pointer[time.Location]
 	// domainName is the firm's public host (Config.Domain), for absolute share links.
 	domainName string
 }
@@ -445,8 +447,12 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
 	reg.OnChange = func(ctx context.Context, c settings.Change) {
+		if c.Key == settingTimeZone {
+			app.keepLogZone(ctx)
+		}
 		app.onSettingChanged(ctx, c.Key)
 	}
+	app.keepLogZone(ctx)
 	if err := app.startSetupCode(ctx, cfg.SetupLog); err != nil {
 		return fail(err)
 	}
@@ -614,6 +620,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	app.openLawPay(cfg.LawPayGateway, cfg.Key)
 	app.openPlans()
+	app.Practice.SetEvergreenStore(app.Trust)
 	ph.Panels = app.matterPanels
 	ph.PhoneItems = app.contactPhoneRows
 	// The matter page keeps each user's arrangement and named setups in the dashboard's

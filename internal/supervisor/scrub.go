@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var postgresURL = regexp.MustCompile(`postgres(?:ql)?://[^\s'"]+`)
@@ -31,9 +32,11 @@ func Scrub(s string) string {
 	return s
 }
 
-// ScrubHandler drops log attributes whose keys carry secrets and scrubs values.
+// ScrubHandler drops log attributes whose keys carry secrets and scrubs values. Zone, when
+// set, is the time zone each line's time is written in.
 type ScrubHandler struct {
 	Next slog.Handler
+	Zone func() *time.Location
 }
 
 func (h ScrubHandler) Enabled(ctx context.Context, level slog.Level) bool {
@@ -41,7 +44,11 @@ func (h ScrubHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h ScrubHandler) Handle(ctx context.Context, rec slog.Record) error {
-	next := slog.NewRecord(rec.Time, rec.Level, Scrub(rec.Message), rec.PC)
+	at := rec.Time
+	if h.Zone != nil && !at.IsZero() {
+		at = at.In(h.Zone())
+	}
+	next := slog.NewRecord(at, rec.Level, Scrub(rec.Message), rec.PC)
 	rec.Attrs(func(a slog.Attr) bool {
 		next.AddAttrs(scrubAttr(a))
 		return true
@@ -54,11 +61,11 @@ func (h ScrubHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	for i, a := range attrs {
 		clean[i] = scrubAttr(a)
 	}
-	return ScrubHandler{Next: h.Next.WithAttrs(clean)}
+	return ScrubHandler{Next: h.Next.WithAttrs(clean), Zone: h.Zone}
 }
 
 func (h ScrubHandler) WithGroup(name string) slog.Handler {
-	return ScrubHandler{Next: h.Next.WithGroup(name)}
+	return ScrubHandler{Next: h.Next.WithGroup(name), Zone: h.Zone}
 }
 
 func scrubAttr(a slog.Attr) slog.Attr {

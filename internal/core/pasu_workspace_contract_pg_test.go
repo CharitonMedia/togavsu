@@ -828,10 +828,16 @@ func TestPGPasuOrdinaryNoticeDoesNotInheritAccountantTrustAccess(t *testing.T) {
 	}
 }
 
-func TestPGPasuClientNoticeExpiryUsesUTCDay(t *testing.T) {
-	// Local evening still falls on the previous calendar date, exactly
-	// when failing to normalize UTC would extend a client's old access.
-	at := time.Date(2026, 12, 22, 0, 15, 0, 0, time.UTC).In(time.FixedZone("synthetic UTC-6", -6*60*60))
+func TestPGPasuClientNoticeExpiryUsesTheFirmDay(t *testing.T) {
+	// It is the evening of the 21st at the firm (America/Chicago, set at first run) and
+	// already the 22nd in UTC and on this server's clock. The firm's day decides, as it
+	// does for closed_on and every other client access check.
+	const firm = "America/Chicago"
+	at := time.Date(2026, 12, 22, 0, 15, 0, 0, time.UTC).In(time.FixedZone("synthetic UTC+9", 9*60*60))
+	today, err := time.Parse(time.DateOnly, domain.FirmDate(at, firm))
+	if err != nil || today.Day() != 21 {
+		t.Fatalf("firm day %s: %v", today, err)
+	}
 	f := newFin(t, func(c *Config) { c.NoBackground = true; c.Now = func() time.Time { return at } })
 	matter, contact := f.matter("Synthetic UTC access window", "pasu-utc@client.example", nil)
 	kit, user := testkit.EnrollUser(t, f.app.Identity, f.srv.URL, f.admin.kit(),
@@ -851,7 +857,7 @@ func TestPGPasuClientNoticeExpiryUsesUTCDay(t *testing.T) {
 	}
 	closeAt := func(daysAgo int) {
 		t.Helper()
-		row.Status, row.ClosedOn = "closed", at.UTC().AddDate(0, 0, -daysAgo).Format("2006-01-02")
+		row.Status, row.ClosedOn = "closed", today.AddDate(0, 0, -daysAgo).Format(time.DateOnly)
 		if err := f.app.Store.UpdateMatter(t.Context(), row); err != nil {
 			t.Fatal(err)
 		}
@@ -864,7 +870,7 @@ func TestPGPasuClientNoticeExpiryUsesUTCDay(t *testing.T) {
 	viewer.must(http.StatusNotFound, "DELETE", "/api/v1/notifications/"+id, nil)
 	viewer.must(http.StatusNoContent, "POST", "/api/v1/notifications:read-all", nil)
 	if n := f.count(`SELECT count(*) FROM core.notifications WHERE id=$1 AND read_at=0`, id); n != 1 {
-		t.Fatal("local-time boundary allowed an expired notice to change")
+		t.Fatal("an expired notice changed")
 	}
 }
 

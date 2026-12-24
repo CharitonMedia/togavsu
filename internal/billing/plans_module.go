@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -1099,7 +1098,7 @@ func (s *Service) sendModuleAttention(ctx context.Context, plan PaymentPlan, tit
 		to, ids = s.planStaff(ctx, plan.MatterID, settings.PlanNotifyAttorneyAndAdmins)
 	}
 	s.mailPlan(ctx, to, title, fmt.Sprintf("%s\n\nClient: %s\nMatter: %s, %s\nPlan total: %s\nPayment module: %s\nTime: %s\n", text, plan.PayerName, plan.MatterNumber, plan.MatterName,
-		planMoney(plan.TotalCents), s.planModule(ctx, plan.Processor).Name, s.now().UTC().Format(time.RFC3339)))
+		planMoney(plan.TotalCents), s.planModule(ctx, plan.Processor).Name, s.shownNow(ctx)))
 	if s.plans.Notify != nil && len(ids) > planZero {
 		if err := s.plans.Notify(ctx, ids, "payment_plan_attention", title, "/billing/plans/"+string(plan.ID), plan.MatterID); err != nil {
 			logPlan("notice: %v", err)

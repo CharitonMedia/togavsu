@@ -399,7 +399,7 @@ func TestRestoreCountdownSchedulesWarnsAndStarts(t *testing.T) {
 	}
 
 	// One restore waits at a time, whatever the second asks for.
-	want := "A restore is already set to start at " + startsAt.UTC().Format(time.RFC3339) + ". Call it off first."
+	want := "A restore is already set to start at " + domain.ShownIn(startsAt, "America/Chicago") + ". Call it off first."
 	for _, minutes := range []int{0, 5} {
 		r := admin.do("POST", "/api/v1/restores", map[string]any{"backup_id": heldBackup, "passphrase": f.passOK, "warning_minutes": minutes})
 		if r.code != http.StatusConflict || r.json["code"] != "conflict" || r.json["message"] != want {

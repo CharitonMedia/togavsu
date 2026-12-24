@@ -158,19 +158,24 @@ func newRestoreSched(b *backups) *restoreSched {
 // has stopped taking requests by then, so no user sees it.
 var errShuttingDown = domain.Conflict("the core is shutting down")
 
-func restoreConflict(at time.Time) error {
-	return domain.Conflict("A restore is already set to start at " + at.UTC().Format(time.RFC3339) + ". Call it off first.")
+func (s *restoreSched) conflictAt(at time.Time) error {
+	return domain.Conflict("A restore is already set to start at " + s.shown(at) + ". Call it off first.")
+}
+
+// shown is at as messages and log lines give it, in the firm's time zone. Callers may hold mu.
+func (s *restoreSched) shown(at time.Time) string {
+	return s.b.app.inLogZone(at).Format(domain.ShownTime)
 }
 
 // busy is the 409 a new restore gets while another waits or is starting. Callers hold mu.
 func (s *restoreSched) busy() error {
 	switch {
 	case s.waiting != nil:
-		return restoreConflict(s.waiting.startsAt)
+		return s.conflictAt(s.waiting.startsAt)
 	case s.reserved != nil:
-		return restoreConflict(s.reserved.startsAt)
+		return s.conflictAt(s.reserved.startsAt)
 	case s.starting:
-		return restoreConflict(s.startedAt)
+		return s.conflictAt(s.startedAt)
 	case s.running != nil:
 		return domain.Conflict("A restore is running now. Set another once it finishes.")
 	}
@@ -262,7 +267,7 @@ func (s *restoreSched) confirm(ctx context.Context) {
 // didNotStart drops a set restore that will never run and audits why.
 func (s *restoreSched) didNotStart(p *pendingRestore, err error) {
 	s.b.dropFormUpload(p)
-	log.Printf("backups: the restore of %s set for %s did not start: %v", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339), err)
+	log.Printf("backups: the restore of %s set for %s did not start: %v", p.src.desc(), s.shown(p.startsAt), err)
 	actx, acancel := context.WithTimeout(s.quitCtx(), 30*time.Second)
 	defer acancel()
 	if aerr := s.b.recordRestore(actx, p.by, p.src.entity(), "did_not_start", err.Error()); aerr != nil {
@@ -560,7 +565,7 @@ func (s *restoreSched) fire(p *pendingRestore) {
 	s.mu.Unlock()
 	switch {
 	case unsure:
-		log.Printf("backups: the restore of %s set for %s may have started; asking the supervisor: %v", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339), err)
+		log.Printf("backups: the restore of %s set for %s may have started; asking the supervisor: %v", p.src.desc(), s.shown(p.startsAt), err)
 	case err != nil:
 		s.didNotStart(p, err)
 	}
@@ -603,7 +608,7 @@ func (s *restoreSched) disarm() <-chan struct{} {
 		}
 		s.waiting, s.stop = nil, nil
 		s.b.dropFormUpload(p)
-		log.Printf("backups: shutting down drops the restore of %s set for %s; it will not start", p.src.desc(), p.startsAt.UTC().Format(time.RFC3339))
+		log.Printf("backups: shutting down drops the restore of %s set for %s; it will not start", p.src.desc(), s.shown(p.startsAt))
 	}
 	if p == nil || p.pinned == "" {
 		s.mu.Unlock()
