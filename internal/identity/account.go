@@ -484,10 +484,22 @@ func (s *Service) revokeOtherSessions(ctx context.Context, userID, keep domain.I
 	return nil
 }
 
-// EndAccess revokes every session and API token userID holds, each with its audit row.
+// AlsoEndAccess adds a step to EndAccess, run in its transaction: another package's way
+// in that the user holds, such as the calendar's iCal feed links. Set it at startup.
+func (s *Service) AlsoEndAccess(fn func(ctx context.Context, actor domain.Principal, userID domain.ID) error) {
+	s.endAccess = append(s.endAccess, fn)
+}
+
+// EndAccess revokes every session and API token userID holds, each with its audit row,
+// and runs the steps AlsoEndAccess added (the user's iCal feeds).
 // Reactivating a user calls it, so nothing issued before the deactivation works again.
 func (s *Service) EndAccess(ctx context.Context, actor domain.Principal, userID domain.ID) error {
 	return s.audit.Atomic(ctx, func(ctx context.Context) error {
+		for _, end := range s.endAccess {
+			if err := end(ctx, actor, userID); err != nil {
+				return err
+			}
+		}
 		if err := s.revokeOtherSessions(ctx, userID, "", actor); err != nil {
 			return err
 		}

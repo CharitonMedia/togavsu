@@ -517,6 +517,8 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.Calendar, app.Files, app.Editor, app.DocTender = docs.Calendar, docs.Files, docs.Editor, docs.DocTender
+	// A reactivated user's old iCal feed links stay off, with their old sessions and tokens.
+	app.Identity.AlsoEndAccess(app.Calendar.RevokeUserFeeds)
 	app.openPasuTasks()
 	app.openPasuAssistant()
 	app.Trust.PasuNoticesVisible = app.pasuNoticesVisible

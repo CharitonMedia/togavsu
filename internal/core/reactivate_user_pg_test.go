@@ -48,6 +48,14 @@ func TestReactivateUser(t *testing.T) {
 		return module.do("POST", "/api/v1/modules/matter-clock/device-context-tokens", map[string]any{"secret": secret}).code
 	}
 	secret := device(old)
+	// Rita's own iCal feed link, which needs no sign-in.
+	feed := old.must(http.StatusCreated, "POST", "/api/v1/ical-feeds", map[string]any{"owner_user_id": id}).json
+	feedURL, err := url.Parse(str(t, feed, "url"))
+	if err != nil || !strings.HasPrefix(feedURL.Path, "/ical/") {
+		t.Fatalf("feed %v", feed)
+	}
+	anon := newClient(t, x.srv.URL)
+	anon.must(http.StatusOK, "GET", feedURL.Path, nil)
 	bearer.must(http.StatusOK, "GET", "/api/v1/matters", nil)
 	if code := exchange(secret); code != http.StatusCreated {
 		t.Fatalf("exchange before: %d", code)
@@ -101,6 +109,12 @@ func TestReactivateUser(t *testing.T) {
 	}
 	if code := exchange(secret); code != http.StatusUnauthorized {
 		t.Fatalf("the old device works again: %d", code)
+	}
+	if r := anon.do("GET", feedURL.Path, nil); r.code != http.StatusNotFound {
+		t.Fatalf("the old iCal feed link works again: %d", r.code)
+	}
+	if n := x.count(`SELECT COUNT(*) FROM core.ical_feeds WHERE owner_user_id = $1 AND revoked = 1 AND revoked_by = $2`, id, x.adminID); n != 1 {
+		t.Fatalf("%d of Rita's feeds revoked by the admin, want 1", n)
 	}
 	if code := exchange(device(fresh)); code != http.StatusCreated {
 		t.Fatalf("a new device: %d", code)
