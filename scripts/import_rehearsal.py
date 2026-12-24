@@ -542,6 +542,21 @@ def _check_unknown(section: str, row: dict[str, Any], idx: int, allowed: set[str
     extras = sorted(k for k in row.keys() if k not in allowed)
     for key in extras:
         findings["unknown_fields"].append({"section": section, "index": idx, "field": key})
+    for key, val in row.items():
+        if val is None:
+            continue
+        if key == "source_id" or key.endswith("_source_id") or key == "target_id":
+            if not isinstance(val, str) or not val.strip():
+                findings["invalid_values"].append(
+                    {
+                        "section": section,
+                        "index": idx,
+                        "source_id": row.get("source_id"),
+                        "field": key,
+                        "value": val,
+                        "reason": "identifier must be a non-empty string",
+                    }
+                )
 
 
 def _require_fields(
@@ -2922,7 +2937,7 @@ def reconcile_bundle(
             mismatches.append({"kind": "file", "source_id": row["source_id"], "field": "target_id", "expected": "present", "actual": None})
             continue
         verified_files += 1
-        expected_name = row.get("name") or fp.name
+        expected_name = row.get("file_name") or fp.name
         check("file", row["source_id"], "name", expected_name, got.get("name"))
         if row.get("matter_source_id"):
             check("file", row["source_id"], "matter_id", tid("matters", row["matter_source_id"]), got.get("matter_id"))

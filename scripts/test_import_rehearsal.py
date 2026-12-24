@@ -571,6 +571,12 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             "status": "closed",  # missing closed_on
             "opened_on": "2023-01-20",
         })
+        bad_bundle["conflict_records"].append({
+            "source_id": 123,  # non-string source_id must be rejected
+            "name": "Numeric ID Conflict",
+            "relationship": "other",
+            "scope": "client",
+        })
         bad_bundle["invoices"][0]["status"] = "overdue"  # unmapped status
         bad_bundle["invoices"][0]["external_ref"] = "colliding-ext-ref"  # collides on target & lacks opening source
         bad_bundle["invoices"][0]["lines"][0]["quantity"] = 2  # unsupported line field
@@ -713,6 +719,7 @@ class ImportRehearsalUtilityTest(unittest.TestCase):
             self.assertTrue(any(f["field"] == "external_ref" for f in findings["invalid_values"]))
             self.assertTrue(any(f["section"] == "setup.custom_field_definitions" and f["field"] == "required" for f in findings["invalid_values"]))
             self.assertTrue(any(f["section"] == "contacts" and f["field"] == "custom_fields.required_bar_id" for f in findings["invalid_values"]))
+            self.assertTrue(any(f["section"] == "conflict_records" and f["field"] == "source_id" and f["value"] == 123 for f in findings["invalid_values"]))
 
             # Applying the same invalid bundle aborts with zero writes.
             rc_apply = ir.main([
