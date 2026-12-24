@@ -38,7 +38,7 @@ func TestReleasePracticeBulk(t *testing.T) {
 	if r := admin.must(http.StatusOK, "GET", "/api/v1/search?q=Rolled&scope=people", nil); strings.Contains(r.body, "Rolled Back") || strings.Contains(r.body, "Also Back") {
 		t.Fatalf("a rejected batch left a row: %s", r.body)
 	}
-	if r := admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil); strings.Contains(r.body, "Rolled") {
+	if r := admin.must(http.StatusOK, "GET", "/api/v1/audit-log?limit=200", nil); strings.Contains(r.body, "Rolled") {
 		t.Fatal("a rejected batch left audit rows")
 	}
 	if r := staff.do("POST", "/api/v1/contacts:bulk", map[string]any{"items": []any{}}); r.code != http.StatusBadRequest {

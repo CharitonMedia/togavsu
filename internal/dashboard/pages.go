@@ -1379,7 +1379,7 @@ type adminView struct {
 	Owners           []domain.User
 	Seats            Seats
 	Problems         []ProblemReport
-	Audit            []AuditRow
+	Audit            *AuditPanel
 	HelpPath         string
 	Modules          any
 	AICalls          any
@@ -1578,7 +1578,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 				return "", "", nil, err
 			}
 			if h.Audit != nil {
-				if v.Audit, err = h.Audit(r, p, fixed.AuditRows); err != nil {
+				if v.Audit, err = h.Audit(r, p); err != nil {
 					return "", "", nil, err
 				}
 			}

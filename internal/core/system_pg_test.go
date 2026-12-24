@@ -96,7 +96,7 @@ func TestReleaseSystemNotificationsAndMail(t *testing.T) {
 	if r := admin.must(http.StatusOK, "GET", "/api/v1/settings/mail.smtp_password", nil); strings.Contains(r.body, "synthetic-smtp-secret") || r.json["configured"] != true {
 		t.Fatalf("SMTP password readable or not stored: %s", r.body)
 	}
-	if r := admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil); strings.Contains(r.body, "synthetic-smtp-secret") {
+	if r := admin.must(http.StatusOK, "GET", "/api/v1/audit-log?limit=200", nil); strings.Contains(r.body, "synthetic-smtp-secret") {
 		t.Fatal("SMTP password reached the audit log")
 	}
 

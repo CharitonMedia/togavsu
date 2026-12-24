@@ -389,8 +389,25 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{else if eq $id "problem-reports"}}
 {{if .Problems}}<table><thead><tr><th>When</th><th>Page</th><th>Report</th></tr></thead><tbody>{{range .Problems}}<tr><td>{{when .CreatedAt}}</td><td>{{.Page}}</td><td class="pre">{{.Message}}</td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No problem reports.</p>{{end}}
 {{else if eq $id "audit-log"}}
-{{if .Audit}}<table class="audit"><thead><tr><th>When</th><th>Who</th><th>Source</th><th>Record</th><th>Field</th><th>Old</th><th>New</th></tr></thead><tbody>{{range .Audit}}<tr><td>{{when .At}}</td><td>{{.Actor}} {{.Role}}</td><td>{{.Source}}</td><td>{{.Entity}}</td><td>{{.Field}}</td><td>{{.Old}}</td><td>{{.New}}</td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No audit rows to show.</p>{{end}}
-<p class="muted">The full log is in the API at /api/v1/audit-log.</p>
+{{with .Audit}}
+<form method="get" action="/admin#audit-log" class="filters"><input type="hidden" name="tab" value="system">
+  {{$who := .Who}}<label>Person or module <select name="audit_who"><option value="">Everyone</option>
+    <optgroup label="People">{{range .People}}<option value="{{.Value}}"{{if eq .Value $who}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>
+    {{if .Modules}}<optgroup label="Modules">{{range .Modules}}<option value="{{.Value}}"{{if eq .Value $who}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{end}}
+  </select></label>
+  <label>Record type <input name="audit_type" value="{{.Kind}}" list="audit-kinds" autocomplete="off"></label>
+  <datalist id="audit-kinds">{{range .Kinds}}<option value="{{.}}"></option>{{end}}</datalist>
+  <label>Record id <input name="audit_record" value="{{.Record}}" autocomplete="off"></label>
+  <label>From <input type="date" name="audit_from" value="{{.From}}"></label>
+  <label>To <input type="date" name="audit_to" value="{{.To}}"></label>
+  <label class="check"><input type="checkbox" name="audit_calls" value="1"{{if .ServiceCalls}} checked{{end}}> Show module calls</label>
+  <button type="submit">Filter</button>
+</form>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>
+{{else if .Rows}}<div class="table-wrap"><table class="audit"><thead><tr><th>When</th><th>Who</th><th>Source</th><th>Type</th><th>Record</th><th>Field</th><th>Old</th><th>New</th><th>Why</th></tr></thead><tbody>{{range .Rows}}<tr><td>{{when .At}}</td><td>{{.Actor}} {{.Role}}</td><td>{{.Source}}</td><td>{{.Entity}}</td><td>{{if .RecordPath}}<a href="{{.RecordPath}}">{{.RecordID}}</a>{{else}}{{.RecordID}}{{end}}</td><td>{{.Field}}</td><td>{{.Old}}</td><td>{{.New}}</td><td>{{.Reason}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="hint">No audit rows to show.</p>{{end}}
+{{if or .Newer .Older}}<p>{{with .Newer}}<a href="{{.}}">Newer</a> {{end}}{{with .Older}}<a href="{{.}}">Older</a>{{end}}</p>{{end}}
+{{end}}
 {{else if eq $id "user-details"}}{{$u := .Row.User}}
 <form method="post" action="/admin/users/{{$u.ID}}" class="form-grid" id="edit-user"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="roles_sent" value="1">
   <label for="eu-name">Name</label><input id="eu-name" name="name" value="{{$u.Name}}" required maxlength="200">

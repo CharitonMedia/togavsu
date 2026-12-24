@@ -471,9 +471,9 @@ func TestAutopayAudit(t *testing.T) {
 		out := map[string]string{
 			"autopay API": f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=invoice_autopay&entity_id="+r.autopayID, nil).body,
 			"charge API":  f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=invoice_autopay_charge&entity_id="+chargeID, nil).body,
-			"whole API":   f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body,
+			"whole API":   f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?limit=200", nil).body,
 		}
-		call := mcpCall(f.admin, "listAuditLog", map[string]any{})
+		call := mcpCall(f.admin, "listAuditLog", map[string]any{"query": map[string]any{"limit": 200}})
 		if strings.Contains(call.body, `"isError":true`) {
 			t.Fatalf("MCP audit log: %s", call.body)
 		}
@@ -514,9 +514,9 @@ func TestProcessorInitAudit(t *testing.T) {
 	reads := func() map[string]string {
 		out := map[string]string{
 			"init API":  f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=processor_initialization&entity_id="+initID, nil).body,
-			"whole API": f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log", nil).body,
+			"whole API": f.admin.must(http.StatusOK, "GET", "/api/v1/audit-log?limit=200", nil).body,
 		}
-		call := mcpCall(f.admin, "listAuditLog", map[string]any{})
+		call := mcpCall(f.admin, "listAuditLog", map[string]any{"query": map[string]any{"limit": 200}})
 		if strings.Contains(call.body, `"isError":true`) {
 			t.Fatalf("MCP audit log: %s", call.body)
 		}
@@ -959,7 +959,7 @@ func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
 			}
 
 			for _, path := range []string{"/api/v1/invoice-autopay", "/api/v1/invoice-autopay/" + autopayID, "/api/v1/invoice-autopay?matter_id=" + matter,
-				"/api/v1/payments", "/api/v1/payments/" + payment, "/api/v1/events?limit=200", "/api/v1/audit-log?limit=500",
+				"/api/v1/payments", "/api/v1/payments/" + payment, "/api/v1/events?limit=200", "/api/v1/audit-log?limit=200",
 				"/api/v1/webhook-deliveries?module_id=pln13-watch", "/api/v1/settings"} {
 				see("response admin "+path, f.admin.must(http.StatusOK, "GET", path, nil))
 			}

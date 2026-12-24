@@ -224,7 +224,9 @@ Imported invoices keep their old numbers, outside the normal invoice sequence. S
 
 ## System {#admin-system}
 <!-- tab: system | path: /admin?tab=system | where: Administrative > System | keywords: seat count, audit log, problem reports -->
-The audit log is here, with the active seat count. Problem reports users send with **Report a problem** land here too. The full audit log is at `/api/v1/audit-log`.
+The audit log is here, with the active seat count. Problem reports users send with **Report a problem** land here too.
+
+The audit log lists every change, newest first, a page at a time. Click **Older** or **Newer** to move through it. Filter by person or module, record type, record id, or dates, then click **Filter**. Dates are days in the firm's time zone, and the **To** day is included. The filters stay in the address, so you can bookmark a view. The log hides modules' API calls unless you tick **Show module calls**. Agents and scripts read the same log at `/api/v1/audit-log`.
 
 # Help and Training
 

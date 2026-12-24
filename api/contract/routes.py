@@ -5189,7 +5189,9 @@ def _shell(api: Contract) -> None:
             "Append-only. Every create, update, and delete is recorded with actor, role, and source, and this "
             "path has no write method. Each row keeps its record's read scope and attorney-only "
             "redaction: attorney-only old and new values "
-            "are redacted for a caller who can't read them."
+            "are redacted for a caller who can't read them. Rows come newest first, api.page_size to a page by "
+            "default. Follow page.next_cursor for older ones. The filters combine. Rows for a module's API calls have "
+            "entity_type service_call."
         ),
         tag="Shell",
         features=["audit"],

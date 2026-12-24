@@ -461,7 +461,7 @@ func TestPGPasuServiceRequiresOperationScopes(t *testing.T) {
 	auditOnly := d.token(map[string]any{"name": "Audit only", "scopes": []string{"audit:read"}})
 	taskAudit := d.token(map[string]any{"name": "Task audit", "scopes": []string{"audit:read", "pasu_tasks:read"}})
 	inboxAudit := d.token(map[string]any{"name": "Inbox audit", "scopes": []string{"audit:read", "pasu_inbox:read"}})
-	for _, row := range items(t, auditOnly.must(http.StatusOK, "GET", "/api/v1/audit-log", nil)) {
+	for _, row := range items(t, auditOnly.must(http.StatusOK, "GET", "/api/v1/audit-log?limit=200", nil)) {
 		if kind, _ := row["entity_type"].(string); strings.HasPrefix(kind, "pasu_") {
 			t.Fatalf("unfiltered audit list revealed scoped Pasu records: %v", row)
 		}
