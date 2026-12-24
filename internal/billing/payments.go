@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -284,7 +285,22 @@ func (s *Service) createPayments(ctx context.Context, p domain.Principal, items 
 		}
 		rows = append(rows, row)
 	}
+	// A deposit in a batch takes trust's lock, so the invoices the batch pays are locked
+	// first, in one order whatever the order of the items. A payment on its own takes one
+	// lock or the other, and applyToInvoice locks its invoice.
+	var invoices []domain.ID
+	for _, row := range rows {
+		if batch && !row.InvoiceID.IsZero() {
+			invoices = append(invoices, row.InvoiceID)
+		}
+	}
+	slices.Sort(invoices)
 	err := s.write(ctx, p, func(t *txn) error {
+		for _, id := range slices.Compact(invoices) {
+			if err := s.lockInvoice(t, id); err != nil {
+				return err
+			}
+		}
 		for i := range rows {
 			err := s.payerOnMatter(rows[i].MatterID, rows[i].ContactID)
 			if err == nil {
@@ -613,6 +629,17 @@ func (s *Service) ReversePaymentOn(ctx context.Context, p domain.Principal, id d
 		}
 		if row.Source == BuiltinLawPay {
 			return domain.Forbidden("Handle LawPay refunds in the LawPay console")
+		}
+		if !row.InvoiceID.IsZero() {
+			// The invoice is locked before trust is, as in every billing write that takes
+			// both. The payment is read again under the lock: a refund or reversal on another
+			// core may have committed while this one waited.
+			if err := s.lockInvoice(t, row.InvoiceID); err != nil {
+				return err
+			}
+			if row, err = s.payment(t.ctx, id); err != nil {
+				return err
+			}
 		}
 		if !row.TrustEntryID.IsZero() {
 			if err := s.allow(t.ctx, p, domain.ResTrust, domain.ActionTrustWithdraw, row.MatterID); err != nil {

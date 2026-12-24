@@ -48,6 +48,8 @@ type Runtime struct {
 	CheckDataFail error
 	// DataCapabilityFail simulates an older or unavailable supervisor.
 	DataCapabilityFail error
+	// RegistryLoginFail simulates a supervisor that takes no registry login.
+	RegistryLoginFail error
 	// DeployBusy is how many coming Deploy calls answer modules.ErrSupervisorBusy, as
 	// the supervisor does while a backup or restore holds the modules. Set it only
 	// while no module call is running.
@@ -117,6 +119,12 @@ func (f *Runtime) CheckDataCapability(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.DataCapabilityFail
+}
+
+func (f *Runtime) CheckRegistryLoginCapability(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.RegistryLoginFail
 }
 
 // Deploy implements modules.Runtime.

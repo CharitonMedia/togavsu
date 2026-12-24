@@ -155,13 +155,33 @@ Search the marketplace and click **Install**, or upload a signed package under *
 
 To remove a module, pick **Keep data** or **Delete data** under **Remove**, type the module id, and click **Remove**. Kept data stays locked in place in case you reinstall. Before **Delete data** erases anything, Togavsu takes a fresh backup. A module that has taken over time and billing, trust, or calendar can't be removed until you switch that domain back to Core.
 
-Installed modules are checked for marketplace alerts daily by default; hourly and weekly are the other choices. An alert never switches a module off. You decide what to do about it.
+Togavsu checks for marketplace alerts daily by default; hourly and weekly are the other choices. It asks about every module installed from the marketplace and every module signed by Chariton Media's key, and skips [private modules](/help/topics/admin-module-private). An alert never switches a module off. You decide what to do about it.
 
 Under **Replaced domains**, a module can take over time and billing, trust, or calendar from the core. Pick the module beside the domain and click **Switch**; pick Core to hand it back.
 
 **Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So is the order of module banners on staff pages.
 
 Some modules work only when they are linked to another one, such as Phone with Phone Zoom. The links are on this tab, grouped by the module that needs the service. Click **Link** when a pair can be linked; otherwise the row says what to do first. Click **Unlink** to stop one module from using the other. A module's card says **Not linked** when a service it uses has no link. Togavsu never links modules by itself, because a link lets one module send data to another.
+
+## Install a private module {#admin-module-private}
+<!-- where: Administrative > Modules and marketplace | keywords: private module, own module, custom module, build a module, sign a module, signing key, private registry, install from a file -->
+A private module is one your firm builds and signs for itself. It needs no marketplace account, no fee, and no approval from Chariton Media.
+
+The commands below run on the computer where you build the module. They need Go 1.27 or later. To get the `togavsu-module` tool, run `go install github.com/CharitonMedia/togavsu/cmd/togavsu-module@main`. Go puts it in the `bin` folder that `go env GOPATH` names; add that folder to your PATH.
+
+1. Build the module. Follow the [module kit guide](https://github.com/CharitonMedia/togavsu/blob/main/docs/modules/MODULE-KIT.md), or start from a copy of the [Matter Clock sample](https://github.com/CharitonMedia/togavsu/tree/main/examples/matter-clock).
+2. Make a signing key with `openssl rand -base64 32 > signing.key`. Keep that file off the Togavsu server and out of the module's repository, and keep a safe copy. Anyone who has it can sign modules your Togavsu trusts.
+3. Push the module's program, a container image, to a registry your server can reach. Put the image's address and its `sha256:` digest in `package/togavsu-module.yaml`. If the registry is private, fill in **Private registry address**, **Private registry username**, and **Private registry password or token** on the Modules and marketplace tab. The address must match the one the image's address starts with; for Docker Hub, enter `docker.io`. Togavsu holds one registry's login and sends it only to that registry.
+4. Sign the package with `togavsu-module package -installable -dir package -key signing.key -out my-module.signed.json`.
+5. Print the public key with `togavsu-module key -key signing.key`. Paste all of what it prints under **Trusted signing keys**, give it a name, and click **Add key**.
+6. Under **Install from a file**, choose `my-module.signed.json` and click **Install**. Then approve the permissions the module asks for and click **Save decisions**.
+7. To update the module, raise `version` in `package/togavsu-module.yaml`, sign it with the same key, choose the new file under **Update** on the module's card, and click **Update**.
+
+If the module's card says Togavsu couldn't download the program, check that the three registry settings are right and that the login can read the image. Then click **Reconnect** on the card.
+
+Togavsu doesn't send a private module's id to the marketplace, so a private module gets no marketplace alerts. That includes someone else's module you install from a file under a key you added here. Install it from the marketplace instead to keep the alerts.
+
+A module can reach only the data and internet addresses you approve. Even so, install only modules from people you trust.
 
 ## Reconnect a module {#admin-module-reconnect}
 <!-- where: Administrative > Modules and marketplace | keywords: module paused, paused after a backup, reconnect, can't save, restart module -->

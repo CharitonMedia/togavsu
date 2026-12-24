@@ -30,7 +30,7 @@ The core image serves the product on port 8080 and defines a Docker health check
 
 `POST /v1/modules/{name}/start` and `/stop`. `{name}` matches `[a-z0-9][a-z0-9-]{0,62}`. The supervisor starts or stops the container labeled `togavsu.module=<name>`. It does not create module containers; the modules assignment owns that. While a backup or restore runs, these routes and the module deploy and delete routes answer 409 `operation_in_progress`.
 
-`GET /v1/modules/capabilities` returns `{"data_dir":true}` on a supervisor that supports module data mounts. The core checks this before provisioning or migrating a data-bearing module; a missing route or capability requires a supervisor update.
+`GET /v1/modules/capabilities` returns `{"data_dir":true,"registry_login":true}`. `data_dir` means the supervisor supports module data mounts; the core checks it before provisioning or migrating a data-bearing module. `registry_login` means `PUT /v1/modules/{name}` takes the optional `registry_login` object (`host`, `username`, `password`), which signs that one image pull in when the image is on that host; the core checks it before it installs or updates a module that needs the login. A missing route or capability requires a supervisor update. When Docker can't download the image, the deploy answers 502 `module_image_unavailable` and the running container stays.
 
 `GET /v1/modules/{name}/data?backup={id}` reads the named backup's copy of the module's data volume back and changes nothing. It answers 204 when the copy is there and opens, and 409 `backup_lacks_module_data` otherwise. The core calls it before an uninstall with `data=delete` stops, drops or removes anything.
 

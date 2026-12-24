@@ -820,7 +820,16 @@ func (s *Service) InstallFromMarketplace(ctx context.Context, p domain.Principal
 	return s.install(ctx, p, v)
 }
 
-// requireDataCapability refuses data-bearing packages before any schema or version change.
+// requireCapabilities refuses a package the running supervisor can't deploy before any
+// schema or version change.
+func (s *Service) requireCapabilities(ctx context.Context, m Manifest) error {
+	if err := s.requireDataCapability(ctx, m); err != nil {
+		return err
+	}
+	return s.requireRegistryLogin(ctx, m)
+}
+
+// requireDataCapability refuses data-bearing packages.
 func (s *Service) requireDataCapability(ctx context.Context, m Manifest) error {
 	if m.Container.DataDir == "" {
 		return nil
@@ -854,7 +863,7 @@ func (s *Service) install(ctx context.Context, p domain.Principal, v marketplace
 		return View{}, err
 	}
 	m := pkg.Manifest
-	if err := s.requireDataCapability(ctx, m); err != nil {
+	if err := s.requireCapabilities(ctx, m); err != nil {
 		return View{}, err
 	}
 	if err := s.assertClientHomeFree(ctx, m.ID, m.ClientHome); err != nil {
@@ -1068,7 +1077,7 @@ func (s *Service) decidePermissions(ctx context.Context, p domain.Principal, id 
 	if err != nil {
 		return View{}, err
 	}
-	if err := s.requireDataCapability(ctx, candidate.Manifest); err != nil {
+	if err := s.requireCapabilities(ctx, candidate.Manifest); err != nil {
 		return View{}, err
 	}
 	if err := s.commit(ctx, func(ctx context.Context) error {
@@ -1143,7 +1152,7 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 		return err
 	}
 	defer release()
-	if err := s.requireDataCapability(ctx, pkg.Manifest); err != nil {
+	if err := s.requireCapabilities(ctx, pkg.Manifest); err != nil {
 		return err
 	}
 	existed, err := s.schemas.SchemaExists(ctx, r.ID)
@@ -1256,12 +1265,20 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 		s.beginDeploy(r.ID)
 		dep, err := s.deployment(ctx, r, m)
 		if err == nil {
+			dep.RegistryLogin, err = s.deployLogin(ctx, dep.Image)
+		}
+		if err == nil {
 			err = s.deployWhenFree(ctx, dep)
 		}
 		s.deployed(r.ID)
 		s.endDeploy(r.ID)
 		if err != nil {
-			errs = append(errs, "container: "+err.Error())
+			var download *ImageDownloadError
+			if errors.As(err, &download) {
+				errs = append(errs, download.Error())
+			} else {
+				errs = append(errs, "container: "+err.Error())
+			}
 		}
 	}
 	if len(errs) == 0 {
@@ -1424,6 +1441,9 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 		return View{}, err
 	}
 	if err := s.assertClientHomeFree(ctx, id, pkg.Manifest.ClientHome); err != nil {
+		return View{}, err
+	}
+	if err := s.requireRegistryLogin(ctx, pkg.Manifest); err != nil {
 		return View{}, err
 	}
 	if !r.Enabled {
@@ -1649,7 +1669,7 @@ func (s *Service) update(ctx context.Context, p domain.Principal, id string, v m
 	if err := s.checkSystemMailUnique(ctx, m); err != nil {
 		return UpdateResult{}, err
 	}
-	if err := s.requireDataCapability(ctx, m); err != nil {
+	if err := s.requireCapabilities(ctx, m); err != nil {
 		return UpdateResult{}, err
 	}
 	if err := s.schemas.CheckHistory(ctx, id, ms); err != nil {
@@ -1734,7 +1754,7 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 		return UpdateResult{}, err
 	}
 	defer release()
-	if err := s.requireDataCapability(ctx, pkg.Manifest); err != nil {
+	if err := s.requireCapabilities(ctx, pkg.Manifest); err != nil {
 		return UpdateResult{}, err
 	}
 	_, err = s.schemas.Migrate(ctx, r.ID, r.DBRole, ms)
@@ -2117,6 +2137,9 @@ func (s *Service) redeploy(ctx context.Context, r modRow) error {
 	}
 	dep, err := s.deployment(ctx, r, pkg.Manifest)
 	if err != nil {
+		return err
+	}
+	if dep.RegistryLogin, err = s.deployLogin(ctx, dep.Image); err != nil {
 		return err
 	}
 	return s.deployWhenFree(ctx, dep)

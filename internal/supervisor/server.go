@@ -83,7 +83,7 @@ func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
 
 // moduleCapabilities advertises support before a core-only update applies a module migration.
 func (h *handlers) moduleCapabilities(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"data_dir": true})
+	writeJSON(w, http.StatusOK, map[string]bool{"data_dir": true, "registry_login": true})
 }
 
 func (h *handlers) postUpdate(w http.ResponseWriter, r *http.Request) {

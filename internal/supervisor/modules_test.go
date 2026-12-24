@@ -25,13 +25,19 @@ const testModuleDigest = "sha256:11111111111111111111111111111111111111111111111
 // fakeEngine is a minimal Docker engine for module containers: image inspect and pull,
 // create, archive upload, list by label, start, stop and remove.
 type fakeEngine struct {
-	mu         sync.Mutex
-	images     map[string]bool
-	pulled     []string
-	containers map[string]*fakeContainer
-	order      []string
-	failPut    bool
-	failLogs   bool
+	mu     sync.Mutex
+	images map[string]bool
+	pulled []string
+	// auths is the X-Registry-Auth header of each pull, "" when it had none.
+	auths []string
+	// failPull, when set, is the text the registry refuses each pull with: an error
+	// answer, or with failPullStream an error inside a 200 progress stream.
+	failPull       string
+	failPullStream bool
+	containers     map[string]*fakeContainer
+	order          []string
+	failPut        bool
+	failLogs       bool
 	// failStep makes a module data helper running this step of the swap script
 	// exit 1; steps records each step a helper ran.
 	failStep string
@@ -90,6 +96,15 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && p == "/images/create":
 		ref := r.URL.Query().Get("fromImage")
 		e.pulled = append(e.pulled, ref)
+		e.auths = append(e.auths, r.Header.Get("X-Registry-Auth"))
+		if e.failPull != "" {
+			if e.failPullStream {
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": e.failPull})
+				return
+			}
+			http.Error(w, e.failPull, http.StatusInternalServerError)
+			return
+		}
 		e.images[ref] = true
 		_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
 	case r.Method == http.MethodPost && p == "/containers/create":

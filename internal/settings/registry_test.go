@@ -397,3 +397,26 @@ func TestGeneralPaginationSettingsReloadBoundsAndReset(t *testing.T) {
 		t.Fatalf("want 6 accepted changes, got %d", len(audit.changes))
 	}
 }
+
+func TestRegistryHostSetting(t *testing.T) {
+	ctx := context.Background()
+	reg, err := settings.New(settings.NewMemory(), &recordAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ok := range []string{"ghcr.io", "registry.example.com:5000", ""} {
+		if _, err := reg.Set(ctx, "modules.registry_host", ok, actor()); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"https://ghcr.io", "ghcr.io/firm", "me:synthetic@ghcr.io"} {
+		if _, err := reg.Set(ctx, "modules.registry_host", bad, actor()); err == nil {
+			t.Errorf("%q taken", bad)
+		}
+	}
+	for _, def := range settings.Definitions() {
+		if def.Key == "modules.registry_password" && !def.Secret {
+			t.Error("the registry password isn't a secret setting")
+		}
+	}
+}
