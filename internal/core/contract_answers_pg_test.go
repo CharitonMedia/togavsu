@@ -1,7 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"testing"
 
@@ -107,5 +111,70 @@ func TestUpdateUserPublishesUserUpdatedPG(t *testing.T) {
 	save(map[string]any{"name": "Never Saved"}, http.StatusInternalServerError, 2)
 	if got := str(t, x.admin.must(http.StatusOK, "GET", path, nil).json, "name"); got != "Edited Twice" {
 		t.Fatalf("the save stayed without its event: %s", got)
+	}
+}
+
+// Saving your own profile publishes user.updated once per save that changes something, in
+// the save's own transaction, whether the change is a name, a phone or the picture, and
+// whichever form or route made it.
+func TestMyProfilePublishesUserUpdatedPG(t *testing.T) {
+	x := newExt(t)
+	me := x.principal(x.staff)
+	id := string(me.UserID)
+	acc, err := x.app.accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := func(step string, want int) {
+		t.Helper()
+		if got := x.count(`SELECT COUNT(*) FROM core.events WHERE action = 'user.updated' AND record_type = 'user' AND record_id = $1 AND actor_id = $1`, id); got != want {
+			t.Fatalf("%s: %d user.updated events, want %d", step, got, want)
+		}
+	}
+	save := func(body map[string]any, code, want int) {
+		t.Helper()
+		if r := x.staff.do("PATCH", "/api/v1/me", body); r.code != code {
+			t.Fatalf("save %v = %d %s, want %d", body, r.code, r.body, code)
+		}
+		events(fmt.Sprint(body), want)
+	}
+	save(map[string]any{"name": "Sam Renamed", "phone": "314 555 0100"}, http.StatusOK, 1)
+	save(map[string]any{"name": "Sam Renamed", "phone": "314 555 0100"}, http.StatusOK, 1)
+	save(map[string]any{"phone": "not a phone"}, http.StatusBadRequest, 1)
+
+	var pic bytes.Buffer
+	if err := png.Encode(&pic, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		step string
+		data []byte
+		want int
+	}{{"nothing to remove", nil, 1}, {"picture set", pic.Bytes(), 2}, {"picture removed", nil, 3}} {
+		if err := acc.SetPicture(t.Context(), me, c.data); err != nil {
+			t.Fatal(err)
+		}
+		events(c.step, c.want)
+	}
+	if err := acc.SetPicture(t.Context(), me, []byte("not a picture")); err == nil {
+		t.Fatal("a text file was saved as a picture")
+	}
+	events("a refused picture", 3)
+
+	su := x.superuser()
+	defer su.Close()
+	if _, err := su.Exec(`ALTER TABLE core.events ADD CONSTRAINT synthetic_no_user_updated CHECK (action <> 'user.updated') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	save(map[string]any{"name": "Never Saved"}, http.StatusInternalServerError, 3)
+	if err := acc.SetPicture(t.Context(), me, pic.Bytes()); err == nil {
+		t.Fatal("the picture was saved without its event")
+	}
+	mine := x.staff.must(http.StatusOK, "GET", "/api/v1/me", nil)
+	if str(t, mine.json, "name") != "Sam Renamed" {
+		t.Fatalf("the save stayed without its event: %s", mine.body)
+	}
+	if data, _, err := acc.Picture(t.Context(), me, me.UserID); err == nil {
+		t.Fatalf("a %d-byte picture stayed without its event", len(data))
 	}
 }

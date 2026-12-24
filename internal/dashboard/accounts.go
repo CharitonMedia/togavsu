@@ -760,7 +760,7 @@ func (a *Accounts) UpdateMeProfile(ctx context.Context, p domain.Principal, mi M
 					return err
 				}
 			}
-			return nil
+			return a.updated(ctx, p, p.UserID, "Updated "+next.Name)
 		})
 		if err != nil {
 			return MyProfile{}, err
@@ -792,7 +792,7 @@ func pictureType(data []byte) (string, error) {
 }
 
 // SetPicture stores p's profile picture, or removes it when data is empty. The audit
-// row records the change and the type, not the image.
+// row records the change and the type, not the image, and user.updated goes with it.
 func (a *Accounts) SetPicture(ctx context.Context, p domain.Principal, data []byte) error {
 	if err := staff(p); err != nil {
 		return err
@@ -817,6 +817,10 @@ func (a *Accounts) SetPicture(ctx context.Context, p domain.Principal, data []by
 	if old == "" && ctype == "" {
 		return nil
 	}
+	u, err := a.Users.Get(ctx, p.UserID)
+	if err != nil {
+		return missingUser(err)
+	}
 	pr.Picture, pr.PictureType, pr.UpdatedAt = data, ctype, a.now()
 	return a.Audit.Atomic(ctx, func(ctx context.Context) error {
 		if err := a.Profiles.PutProfile(ctx, pr); err != nil {
@@ -827,7 +831,10 @@ func (a *Accounts) SetPicture(ctx context.Context, p domain.Principal, data []by
 			nv = ctype
 		}
 		_, err := a.Audit.Record(ctx, p, audit.Change{Entity: "user", EntityID: p.UserID, Field: "profile_picture", Old: old, New: nv, Reason: "user.profile_updated"})
-		return err
+		if err != nil {
+			return err
+		}
+		return a.updated(ctx, p, p.UserID, "Updated "+u.Name)
 	})
 }
 
