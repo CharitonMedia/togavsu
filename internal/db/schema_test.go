@@ -522,7 +522,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 25 {
+	if len(want) != 0 || len(ms) != 26 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
