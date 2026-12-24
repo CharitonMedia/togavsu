@@ -77,6 +77,14 @@ func (s *Service) Categories(ctx context.Context, p domain.Principal) ([]Categor
 	return s.categories(ctx, false)
 }
 
+// ActiveCategories lists the categories a document can be filed under now, for staff.
+func (s *Service) ActiveCategories(ctx context.Context, p domain.Principal) ([]Category, error) {
+	if err := staffRead(p); err != nil {
+		return nil, err
+	}
+	return s.categories(ctx, true)
+}
+
 // GetCategory reads one category.
 func (s *Service) GetCategory(ctx context.Context, p domain.Principal, id domain.ID) (Category, error) {
 	if err := staffRead(p); err != nil {

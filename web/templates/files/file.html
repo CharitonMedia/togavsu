@@ -63,4 +63,65 @@
     {{if $.Editable}}<a href="/files/{{.ID}}/edit">Edit</a>{{end}}
     {{if .Markdown}}<a href="/api/v1/files/{{.ID}}/renditions/{{.Markdown}}">{{.MarkdownName}}</a>{{end}}
   </p>
+  {{if $.CanChange}}
+  {{/* Each form sends its named fields to the files API (files.js) and shows a refusal beside its button. */}}
+  <form class="file-act" id="file-rename" data-api="POST /api/v1/files/{{.ID}}/rename">
+    <label for="file-rename-name">Name</label>
+    <input id="file-rename-name" name="name" value="{{.Name}}" required autocomplete="off">
+    <button type="submit">Rename</button> <span class="act-error" role="alert" hidden></span>
+  </form>
+  {{if $.MatterID}}<form class="file-act" id="file-folder" data-api="POST /api/v1/files/{{.ID}}/move">
+    <label for="file-folder-id">Folder</label>
+    <select id="file-folder-id" name="folder_id" data-empty-null autocomplete="off"><option value="">No folder</option>{{range $.Folders}}<option value="{{.ID}}"{{if $.InFolder .ID}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+    <button type="submit">Move to folder</button> <span class="act-error" role="alert" hidden></span>
+  </form>{{end}}
+  <form class="file-act" id="file-status" data-api="POST /api/v1/files/{{.ID}}/status">
+    <label for="file-status-value">Status</label>
+    <select id="file-status-value" name="status" required autocomplete="off">{{if not .Status}}<option value="">Not set</option>{{end}}{{range $.Statuses}}<option value="{{.}}"{{if $.IsStatus .}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <button type="submit">Set status</button> <span class="act-error" role="alert" hidden></span>
+  </form>
+  {{if $.Categories}}<form class="file-act" id="file-category" data-api="PATCH /api/v1/files/{{.ID}}">
+    <label for="file-category-id">Category</label>
+    <select id="file-category-id" name="category_id" autocomplete="off"><option value="">None</option>{{range $.Categories}}<option value="{{.Key}}"{{with .Description}} title="{{.}}"{{end}}{{if $.IsCategory .Key}} selected{{end}}>{{.Key}}</option>{{end}}</select>
+    <button type="submit">Set category</button> <span class="act-error" role="alert" hidden></span>
+    <span class="hint">A category you set stays; Doc Tender won't change it.</span>
+  </form>{{end}}
+  {{if $.CanMove}}<form class="file-act" id="file-matter" data-api="PATCH /api/v1/files/{{.ID}}" data-ask="Move this file to the other matter? It leaves its folder, and it stops being shared with the client." data-after="/files/{{.ID}}">
+    <label for="file-matter-id">{{if $.MatterID}}Move to another matter{{else}}File on a matter{{end}}</label>
+    {{$.Matters.Pickable.Field "matter_id" "file-matter-id" "Select matter" true ""}}
+    <button type="submit">{{if $.MatterID}}Move to matter{{else}}File on matter{{end}}</button> <span class="act-error" role="alert" hidden></span>
+    <span class="hint">The file leaves its folder, and it stops being shared with the client. Share it again from the new matter.{{if .Record}} A record file stays on the matter once it is filed there.{{end}}</span>
+  </form>{{end}}
+  {{end}}
 {{end}}{{end}}
+
+{{define "file-panel-versions"}}{{with .File}}
+  {{if not $.VersionRows}}<p class="empty">No versions.</p>{{else}}
+  <div class="table-wrap"><table class="file-versions">
+    <thead><tr><th>Version</th><th>Saved</th><th>By</th><th>Size</th><th>Note</th><th></th></tr></thead>
+    <tbody>
+    {{range $.VersionRows}}<tr>
+      <td>{{.Number}}{{if .Current}} <span class="tag">current</span>{{end}}{{if .Quarantined}} <span class="tag warn">quarantined</span>{{end}}</td>
+      <td>{{.When}}</td>
+      <td>{{.Who}}</td>
+      <td>{{bytes .SizeBytes}}</td>
+      <td>{{.Note}}</td>
+      <td class="actions"><div class="acts">
+        <a href="/api/v1/files/{{.FileID}}/versions/{{.ID}}/download?disposition=inline{{if .Quarantined}}&amp;confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Open it anyway?"{{end}}>Open</a>
+        <a href="/api/v1/files/{{.FileID}}/versions/{{.ID}}/download{{if .Quarantined}}?confirm=true{{end}}"{{if .Quarantined}} data-confirm="A scanner quarantined this version. Download it anyway?"{{end}}>Download</a>
+        {{if .CanRestore}}<form class="inline file-act" data-api="POST /api/v1/files/{{.FileID}}/versions/{{.ID}}/restore" data-ask="Restore version {{.Number}}? Its contents become a new version. Nothing is deleted."><button type="submit" aria-label="Restore version {{.Number}}">Restore</button> <span class="act-error" role="alert" hidden></span></form>{{end}}
+      </div></td>
+    </tr>{{end}}
+    </tbody>
+  </table></div>{{end}}
+{{end}}{{end}}
+
+{{define "file-panel-history"}}
+  {{if not .HistoryRows}}<p class="empty">No changes yet.</p>{{else}}
+  <div class="table-wrap"><table class="file-history">
+    <thead><tr><th>When</th><th>Who</th><th>What changed</th><th>Before</th><th>After</th></tr></thead>
+    <tbody>
+    {{range .HistoryRows}}<tr><td>{{.When}}</td><td>{{.Who}}</td><td>{{.What}}</td><td>{{.Old}}</td><td>{{.New}}</td></tr>{{end}}
+    </tbody>
+  </table></div>{{end}}
+{{end}}

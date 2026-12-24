@@ -15,6 +15,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // Handler serves the files, uploads, folders, storage-backend and storage-move
@@ -53,6 +54,21 @@ type Handler struct {
 	// keyed by file; a file with no result, and a caller who may not read Doc Tender
 	// results, get none. The core sets it to Doc Tender's FileLabels.
 	Labels func(ctx context.Context, p domain.Principal, ids []domain.ID) (map[domain.ID]DocLabels, error)
+	// Categories, when set, is the categories a person can file a document under: the
+	// active ones Doc Tender manages. The core sets it; files cannot import Doc Tender.
+	// Nil, or an error, leaves the file page without the Category control.
+	Categories func(ctx context.Context, p domain.Principal) ([]CategoryOption, error)
+	// Matters, when set, is the matter picker's lists for p, for the file page's Move to
+	// another matter. Nil leaves that control off.
+	Matters func(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
+	// People, when set, lists the firm's users, so the file page names who saved a
+	// version or made a change. Nil shows the kind of actor only.
+	People func(ctx context.Context) ([]domain.User, error)
+}
+
+// CategoryOption is one category a person can file a document under.
+type CategoryOption struct {
+	Key, Description string
 }
 
 // label puts Doc Tender's labels on files p has read.

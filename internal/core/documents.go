@@ -373,6 +373,21 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		return out, nil
 	}
 	fh.Summaries = dt.SummaryMap
+	// The file page's controls: Doc Tender's active categories, the matter picker and the
+	// names of the people who saved a version or made a change.
+	fh.Categories = func(ctx context.Context, p domain.Principal) ([]files.CategoryOption, error) {
+		cats, err := dt.ActiveCategories(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]files.CategoryOption, len(cats))
+		for i, c := range cats {
+			out[i] = files.CategoryOption{Key: c.Key, Description: c.Description}
+		}
+		return out, nil
+	}
+	fh.Matters = svc.PickerMatters
+	fh.People = func(ctx context.Context) ([]domain.User, error) { return firmUsers(ctx, pool) }
 	fh.Labels = dt.FileLabels
 	fh.DocViewer = func(ctx context.Context, p domain.Principal, id domain.ID) (files.DocViewer, error) {
 		t, err := dt.Tender(ctx, p, id)

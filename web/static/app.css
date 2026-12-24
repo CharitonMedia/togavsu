@@ -516,6 +516,9 @@ fieldset.plain{border:0;margin:0 0 1em;padding:0;min-width:0}
 .area-files .folders [aria-current]{font-weight:600}
 .area-files table.files .name{overflow-wrap:anywhere}
 .area-files table.files .acts{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.area-files form.file-act{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.5rem 0}
+.area-files form.file-act.inline{display:inline-flex;margin:0}
+.area-files .act-error{color:var(--danger)}
 .area-files .share-switch{display:inline-flex;align-items:center;gap:.4rem;white-space:nowrap;cursor:pointer}
 .area-files #progress li.failed{color:var(--danger)}
 .area-files .doc-tender{margin-top:.25rem;font-size:.85rem}

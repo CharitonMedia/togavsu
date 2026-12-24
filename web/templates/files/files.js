@@ -99,6 +99,74 @@
     }).then(function () { sw.disabled = false; });
   });
 
+  // The file and folder forms (form[data-api="METHOD /address"]). The form's named fields
+  // go to the files API as JSON. A refusal shows the server's message beside the button.
+  function say(form, text) {
+    var out = form.querySelector(".act-error");
+    if (!out) { return; }
+    out.textContent = text;
+    out.hidden = !text;
+  }
+
+  function busy(form, on) {
+    Array.prototype.forEach.call(form.querySelectorAll("button"), function (b) { b.disabled = on; });
+  }
+
+  function fields(form) {
+    var body = {}, any = false;
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (!el.name) { return; }
+      any = true;
+      body[el.name] = el.value === "" && el.hasAttribute("data-empty-null") ? null : el.value;
+    });
+    return any ? body : undefined;
+  }
+
+  // moveEach moves the ticked files one request at a time and returns the ones refused,
+  // each with its name and the server's message.
+  function moveEach(base, picked, folder) {
+    var failed = [], chain = Promise.resolve();
+    picked.forEach(function (box) {
+      chain = chain.then(function () {
+        return api("POST", base + box.getAttribute("data-pick-file") + "/move", {folder_id: folder}).then(null, function (err) {
+          failed.push(box.getAttribute("data-name") + ": " + err.message);
+        });
+      });
+    });
+    return chain.then(function () { return failed; });
+  }
+
+  document.addEventListener("submit", function (e) {
+    var form = e.target.closest ? e.target.closest("form[data-api], form[data-bulk-move]") : null;
+    if (!form) { return; }
+    e.preventDefault();
+    say(form, "");
+    if (form.hasAttribute("data-bulk-move")) {
+      var picked = Array.prototype.filter.call(document.querySelectorAll("input[data-pick-file]"), function (b) { return b.checked; });
+      if (!picked.length) { say(form, "Tick the files to move first."); return; }
+      busy(form, true);
+      var to = form.elements.folder_id.value || null;
+      moveEach(form.getAttribute("data-bulk-move"), picked, to).then(function (failed) {
+        if (!failed.length) { window.location.reload(); return; }
+        busy(form, false);
+        var moved = picked.length - failed.length;
+        say(form, "Not moved: " + failed.join("; ") + "." + (moved ? " The other " + moved + " moved. Reload the page to see them." : ""));
+      });
+      return;
+    }
+    var ask = form.getAttribute("data-ask");
+    if (ask && !window.confirm(ask)) { return; }
+    var call = form.getAttribute("data-api").split(" ");
+    busy(form, true);
+    api(call[0], call[1], fields(form)).then(function () {
+      var after = form.getAttribute("data-after");
+      if (after) { window.location.assign(after); } else { window.location.reload(); }
+    }, function (err) {
+      busy(form, false);
+      say(form, err.message);
+    });
+  });
+
   var move = document.getElementById("move-form");
   if (move) {
     move.addEventListener("submit", function (e) {

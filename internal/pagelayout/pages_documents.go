@@ -25,6 +25,9 @@ const (
 	PanelFileSummary = "file-summary"
 	PanelFileDetails = "file-details"
 	PanelFileActions = "file-actions"
+	// Versions and History came later, so a layout saved before them shows them last.
+	PanelFileVersions = "file-versions"
+	PanelFileHistory  = "file-history"
 )
 
 // Storage admin panels.
@@ -55,13 +58,16 @@ func FileStorageLayout() Page {
 }
 
 // FileLayout declares one file's page (/files/{file_id}): the summary with Doc
-// Tender's notes, the file's details, and the Open and Download links, one under
-// another in the main column as the page has always shown them.
+// Tender's notes, the file's details, the actions (Open, Download, and for a person
+// who can change the file its name, folder, status, category and matter), its versions
+// and its history, one under another in the main column.
 func FileLayout() Page {
 	return Page{ID: FilePageID, Title: "File", Panels: []Panel{
 		{ID: PanelFileSummary, Title: "Summary"},
 		{ID: PanelFileDetails, Title: "Details"},
-		{ID: PanelFileActions, Title: "Open and download"},
+		{ID: PanelFileActions, Title: "Actions"},
+		{ID: PanelFileVersions, Title: "Versions"},
+		{ID: PanelFileHistory, Title: "History"},
 	}}
 }
 

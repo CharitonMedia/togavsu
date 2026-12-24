@@ -444,6 +444,22 @@ func (s *Service) writable(ctx context.Context, p domain.Principal, f fileRow) e
 	return nil
 }
 
+// CanChange reports whether p may change the file: the read and write checks every file
+// action runs first. The file pages use it to decide whether to draw the controls; each
+// action still checks for itself.
+func (s *Service) CanChange(ctx context.Context, p domain.Principal, id domain.ID) (bool, error) {
+	f, err := s.loadFile(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	err = s.writable(ctx, p, f)
+	var api *domain.APIError
+	if errors.As(err, &api) && (api.Code == domain.CodeForbidden || api.Code == domain.CodeNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // canWriteTo checks a new file's placement before any byte is accepted.
 func (s *Service) canWriteTo(ctx context.Context, p domain.Principal, matter, contact domain.ID, attorneyOnly bool) error {
 	if contact != "" {

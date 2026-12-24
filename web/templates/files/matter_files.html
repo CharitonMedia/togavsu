@@ -19,14 +19,38 @@
     <li><a href="?trashed=true"{{if .Trashed}} aria-current="page"{{end}}>Trash</a></li>
   </ul>
   <form method="get" class="filter"><label for="q">Search files</label> <input id="q" name="q" value="{{.Query}}"> <button type="submit">Search</button></form>
+  {{if .CanChange}}
+  <form class="file-act" id="folder-new" data-api="POST /api/v1/folders">
+    <input type="hidden" name="matter_id" value="{{.MatterID}}">
+    <label for="folder-new-name">New folder</label>
+    <input id="folder-new-name" name="name" required autocomplete="off">
+    <button type="submit">Add folder</button> <span class="act-error" role="alert" hidden></span>
+  </form>
+  {{with .Folder}}
+  <form class="file-act" id="folder-rename" data-api="PATCH /api/v1/folders/{{.ID}}">
+    <label for="folder-rename-name">Rename this folder</label>
+    <input id="folder-rename-name" name="name" value="{{.Name}}" required autocomplete="off">
+    <button type="submit">Rename folder</button> <span class="act-error" role="alert" hidden></span>
+  </form>
+  <form class="file-act" id="folder-delete" data-api="DELETE /api/v1/folders/{{.ID}}" data-ask="Delete the folder {{.Name}}?" data-after="/practice/matters/{{$.MatterID}}/files">
+    <button type="submit">Delete this folder</button> <span class="act-error" role="alert" hidden></span>
+  </form>
+  {{end}}{{end}}
 {{end}}
 
 {{define "files-list"}}
   {{if not .Files}}<p class="empty">No files here yet.</p>{{else}}
+  {{$pick := and .CanChange (not .Trashed)}}
+  {{if $pick}}<form class="file-act" id="bulk-move" data-bulk-move="/api/v1/files/">
+    <label for="bulk-move-folder">Move the ticked files to</label>
+    <select id="bulk-move-folder" name="folder_id" autocomplete="off"><option value="">No folder</option>{{range .Folders}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+    <button type="submit">Move to folder</button> <span class="act-error" role="alert" hidden></span>
+  </form>{{end}}
   <div class="table-wrap"><table class="files">
-    <thead><tr><th>Name</th><th>Folder</th><th>Size</th><th>Versions</th>{{if $.CanShare}}<th>Client</th>{{end}}<th></th></tr></thead>
+    <thead><tr>{{if $pick}}<th><span class="visually-hidden">Pick</span></th>{{end}}<th>Name</th><th>Folder</th><th>Size</th><th>Versions</th>{{if $.CanShare}}<th>Client</th>{{end}}<th></th></tr></thead>
     <tbody>
     {{range .Files}}<tr>
+      {{if $pick}}<td><input type="checkbox" autocomplete="off" data-pick-file="{{.ID}}" data-name="{{.Name}}" aria-label="Pick {{.Name}}"></td>{{end}}
       <td><a class="name file-link" href="/files/{{.ID}}" data-file-id="{{.ID}}"{{if .Summary}} data-summary="{{.Summary}}"{{end}}>{{.Name}}</a>{{if .Status}} <span class="tag status-{{.Status}}">{{.Status}}</span>{{end}}{{if .AttorneyOnly}} <span class="tag" title="Accountants and modules can't see it">restricted</span>{{end}}{{if .Record}} <span class="tag record">Kept as record</span>{{end}}{{if .Quarantined}} <span class="tag warn">quarantined</span>{{end}}
         {{range .Attention}} <span class="tag attention flag flag-{{.Kind}}" title="Doc Tender could not finish this file. It stays fully usable.">Needs attention: {{.Label}}</span>{{if .Detail}} <span class="flag-detail">{{.Detail}}</span>{{end}}{{end}}
         {{with .Doc}}<div class="doc-tender"><span class="tag dt" title="Doc Tender">{{.Label}}</span>{{range .Flags}}{{if not .Open}} <span class="tag flag flag-{{.Kind}}">{{.Label}}</span>{{end}}{{end}}</div>{{end}}</td>
@@ -43,4 +67,5 @@
     </tr>{{end}}
     </tbody>
   </table></div>{{end}}
+  {{if .NextPage}}<p class="more"><a id="files-next" href="{{.NextPage}}" rel="next">Next page</a></p>{{end}}
 {{end}}
