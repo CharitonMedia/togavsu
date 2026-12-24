@@ -150,10 +150,11 @@ func TestPGDropFolderRefusedDeleteThenPurgedIsTakenAgain(t *testing.T) {
 	}
 }
 
-// TestPGAttorneyOnlyEventsAreNotClientVisible is checkpoint 3 finding 2: a file that
-// is attorney-only and shared never produces client-visible timeline rows, while a
-// plain shared file and a client's own download still do.
-func TestPGAttorneyOnlyEventsAreNotClientVisible(t *testing.T) {
+// TestPGUnsharedEventsAreNotClientVisible is checkpoint 3 finding 2 under the one client
+// visibility control: an attorney-only file that isn't shared never produces
+// client-visible timeline rows, while a shared file and a client's own download do,
+// whether or not the file is also attorney-only.
+func TestPGUnsharedEventsAreNotClientVisible(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	visible := func(file domain.ID) (shown, hidden int) {
@@ -176,7 +177,7 @@ func TestPGAttorneyOnlyEventsAreNotClientVisible(t *testing.T) {
 		}
 		return shown, hidden
 	}
-	secret := e.create(e.attorney, NewFile{Name: "strategy memo.docx", MatterID: e.open, AttorneyOnly: true, SharedWithClient: true}, "plan")
+	secret := e.create(e.attorney, NewFile{Name: "strategy memo.docx", MatterID: e.open, AttorneyOnly: true}, "plan")
 	if _, err := e.svc.SaveVersion(ctx, e.attorney, secret.ID, strings.NewReader("plan b"), 6, SaveOptions{How: "editor"}); err != nil {
 		t.Fatal(err)
 	}
@@ -193,13 +194,13 @@ func TestPGAttorneyOnlyEventsAreNotClientVisible(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := e.svc.OpenVersion(ctx, e.client, secret.ID, *secret.CurrentVersionID, false); err == nil {
-		t.Fatal("a client opened an attorney-only file")
+		t.Fatal("a client opened an unshared attorney-only file")
 	}
 	if shown, hidden := visible(secret.ID); shown != 0 || hidden < 5 {
 		t.Fatalf("attorney-only events: %d client-visible, %d hidden", shown, hidden)
 	}
 
-	// Turning attorney-only on for a shared file hides that change and what follows.
+	// Turning attorney-only on for a shared file leaves the client able to see it.
 	shared := e.create(e.attorney, NewFile{Name: "engagement letter.pdf", MatterID: e.open, SharedWithClient: true}, "letter")
 	if shown, _ := visible(shared.ID); shown != 1 {
 		t.Fatalf("a shared file's add should be client-visible: %d", shown)
@@ -221,7 +222,7 @@ func TestPGAttorneyOnlyEventsAreNotClientVisible(t *testing.T) {
 	if _, err := e.svc.Rename(ctx, e.attorney, shared.ID, "engagement letter (attorney notes).pdf"); err != nil {
 		t.Fatal(err)
 	}
-	if shown, hidden := visible(shared.ID); shown != 2 || hidden != 2 {
+	if shown, hidden := visible(shared.ID); shown != 4 || hidden != 0 {
 		t.Fatalf("after attorney-only: %d client-visible, %d hidden", shown, hidden)
 	}
 }

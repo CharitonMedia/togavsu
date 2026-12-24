@@ -1,11 +1,13 @@
 package calendar
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/repository"
 )
 
 func (f *fixture) deactivate(id domain.ID) {
@@ -141,5 +143,79 @@ func TestEventInactiveAttendeeEdits(t *testing.T) {
 	}
 	if _, err := f.svc.BulkEvents(f.ctx, f.staff, []EventInput{{Title: "Bulk", Kind: KindOther, StartsAt: at(t, "2026-11-14 09:00"), EndsAt: at(t, "2026-11-14 10:00"), Attendees: add}}); code(err) != domain.CodeValidation {
 		t.Fatalf("bulk create with inactive: %v", err)
+	}
+}
+
+func (f *fixture) reactivate(id domain.ID) {
+	f.t.Helper()
+	u, err := f.pm.User(f.ctx, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	u.Active = true
+	if err := f.pm.PutUser(f.ctx, u); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// A deactivated user's feed link serves nothing. Reactivating them must not bring it
+// back: RevokeUserFeeds, which identity's EndAccess runs, revokes each feed they own with
+// its audit row and leaves other people's feeds alone.
+func TestRevokeUserFeedsKeepsOldLinksOffAfterReactivation(t *testing.T) {
+	f := newFixture(t)
+	sam, ada := f.staff.UserID, f.attorney.UserID
+	f.event(f.staff, EventInput{Title: "Hearing", Kind: KindOther, StartsAt: at(t, "2026-11-18 09:00"), EndsAt: at(t, "2026-11-18 10:00"), Attendees: []domain.ID{sam, ada}})
+	link := func(p domain.Principal) (Feed, string) {
+		t.Helper()
+		feed, url, err := f.svc.CreateFeed(f.ctx, p, p.UserID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return feed, secretOf(t, url)
+	}
+	first, one := link(f.staff)
+	second, two := link(f.staff)
+	_, adas := link(f.attorney)
+	serves := func(secret string) bool {
+		_, err := f.svc.Download(f.ctx, secret)
+		return err == nil
+	}
+	f.deactivate(sam)
+	if serves(one) || serves(two) || !serves(adas) {
+		t.Fatal("a deactivated user's feed serves, or another user's doesn't")
+	}
+	if err := f.svc.RevokeUserFeeds(f.ctx, f.admin, sam); err != nil {
+		t.Fatal(err)
+	}
+	f.reactivate(sam)
+	if serves(one) || serves(two) {
+		t.Fatal("an old feed link works again after the user is reactivated")
+	}
+	if !serves(adas) {
+		t.Fatal("another user's feed was revoked")
+	}
+	for _, id := range []domain.ID{first.ID, second.ID} {
+		got, err := f.store.Feed(f.ctx, id)
+		if err != nil || !got.Revoked || got.RevokedBy != f.admin.UserID || got.RevokedAt.IsZero() {
+			t.Fatalf("feed %s after the revoke: %+v %v", id, got, err)
+		}
+	}
+	rows, _ := f.audit.List(f.ctx, repository.Filter{})
+	revoked := 0
+	for _, row := range rows.Items {
+		if row.Entity == "ical_feed" && row.Field == "revoked" && row.NewValue == "true" && row.ActorID == f.admin.UserID {
+			revoked++
+		}
+	}
+	if revoked != 2 {
+		t.Fatalf("%d feed revocation audit rows, want 2", revoked)
+	}
+	// A new feed made after the reactivation works, and running it again changes nothing.
+	_, fresh := link(f.staff)
+	if !serves(fresh) {
+		t.Fatal("a feed made after the reactivation doesn't serve")
+	}
+	if err := f.svc.RevokeUserFeeds(context.Background(), f.admin, ""); err != nil || !serves(fresh) || !serves(adas) {
+		t.Fatalf("no owner revoked a feed: %v", err)
 	}
 }

@@ -181,11 +181,13 @@ func TestImportFinancialHistoryOnCore(t *testing.T) {
 		t.Fatalf("reversal lost relationship or details: %s", revResp.body)
 	}
 
-	// Also test reversing the transfer entry preserves its invoice_id link on the reversal.
-	trRev := f.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger/"+transferEntryID+"/reversals", map[string]any{
+	// Also test reversing the transfer preserves its invoice_id link on the reversal. The entry
+	// belongs to a payment, so the payment is what's reversed.
+	trPay := f.atty.must(http.StatusOK, "POST", "/api/v1/payments/"+str(t, applyResp.json, "id")+"/reverse", map[string]any{
 		"reason": "Historical transfer correction", "effective_on": "2023-04-26",
 	})
-	trRevEntry := trRev.json["entry"].(map[string]any)
+	trRev := f.atty.must(http.StatusOK, "GET", "/api/v1/trust-ledger/"+str(t, trPay.json, "reversal_entry_id"), nil)
+	trRevEntry := trRev.json
 	if trRevEntry["reverses_entry_id"] != transferEntryID || trRevEntry["invoice_id"] != inv2ID || trRevEntry["effective_on"] != "2023-04-26" {
 		t.Fatalf("transfer reversal lost invoice_id or effective_on: %s", trRev.body)
 	}

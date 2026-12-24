@@ -1019,6 +1019,19 @@ def _identity(api: Contract) -> None:
         events=["user.updated"],
     )
     api.add(
+        "post",
+        "/api/v1/users/{user_id}/reactivate",
+        operation_id="reactivateUser",
+        summary="Reactivate a user",
+        description="Turns a deactivated user back on with the password and two-step sign-in they had. Every session, API token, and connected module device from before stays off. A user who is already active is returned unchanged.",
+        tag="Identity",
+        features=["users"],
+        roles=ADMIN,
+        scopes=["users:write"],
+        response="User",
+        events=["user.updated"],
+    )
+    api.add(
         "get",
         "/api/v1/firm-profile",
         operation_id="getFirmProfile",
@@ -1569,6 +1582,23 @@ def _practice(api: Contract) -> None:
         include=True,
         extra_access=MATTER,
     )
+    api.add(
+        "delete",
+        "/api/v1/matter-parties/{party_id}",
+        operation_id="deleteMatterParty",
+        summary="Remove a matter party",
+        description="Takes the person off the matter. The contact and past conflict checks stay, and a client loses portal access to the matter. A conflict problem names each reason when it is the person's last link on the matter, or a client's last client link, and they have a trust balance, a pending payment, or an active or past due payment plan there; or when they are the only client and the matter has an unpaid invoice.",
+        tag="Matters",
+        features=["matter-parties"],
+        roles=STAFF,
+        scopes=["matters:write"],
+        success="204",
+        response_content={},
+        events=["matter.party_removed"],
+        extra_parameters=[{"name": "reason", "in": "query", "required": False, "schema": {"type": "string"},
+                           "description": "Why the person was removed. It goes in the matter's edit history."}],
+        extra_access=MATTER,
+    )
     api.resource(
         collection="/api/v1/matter-markers",
         schema="MatterMarker",
@@ -2018,6 +2048,10 @@ def _billing(api: Contract) -> None:
         events={"created": "time_entry.created", "updated": "time_entry.updated", "deleted": "time_entry.deleted"},
         replaceable="time",
         extra_access=MATTER,
+    )
+    api.spec["paths"]["/api/v1/time-entries/{time_entry_id}"]["delete"]["description"] += (
+        " An entry on an invoice, or one that a module's records are linked to, returns 409 conflict. "
+        "The message names the modules."
     )
     api.resource(
         collection="/api/v1/timers",
@@ -2568,7 +2602,8 @@ def _billing(api: Contract) -> None:
             "payment, one with no trust entry, needs payments:write. A trust-linked payment also needs "
             "trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the "
             "wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust "
-            "handler appends exactly one reversal, and a time module never posts another. A reversal that leaves "
+            "handler appends exactly one reversal, and a time module never posts another. When the trust entry was "
+            "already reversed in the trust ledger, the payment takes that reversal and no second one posts. A reversal that leaves "
             "a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit "
             "nothing."
         ),
@@ -2770,6 +2805,9 @@ def _trust(api: Contract) -> None:
         include=True,
         replaceable="trust",
     )
+    api.spec["paths"]["/api/v1/trust-accounts/{trust_account_id}"]["patch"]["description"] += (
+        " Setting active to false returns 409 conflict while the account's ledger balance isn't zero."
+    )
     api.resource(
         collection="/api/v1/trust-ledger",
         schema="TrustEntry",
@@ -2856,7 +2894,9 @@ def _trust(api: Contract) -> None:
             "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing "
             "a deposit subtracts its amount and can leave a negative balance. The reversal still posts, and "
             "raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit "
-            "nothing."
+            "nothing. An entry that belongs to a completed payment or refund returns 409 conflict with "
+            "details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee "
+            "application and a built-in LawPay deposit still reverse here."
         ),
         tag="Trust",
         features=["trust-ledger"],
@@ -3373,10 +3413,18 @@ def _calendar(api: Contract) -> None:
         bulk=True,
         include=True,
         filters=["matter_id", "responsible_user_id", "status", "from_date", "to_date"],
-        events={"created": "deadline.created", "updated": "deadline.updated"},
+        events={"created": "deadline.created", "updated": "deadline.updated", "deleted": "deadline.deleted"},
+        delete=True,
         replaceable="calendar",
         extra_access=MATTER,
     )
+    deadline_delete = api.spec["paths"]["/api/v1/deadlines/{deadline_id}"]["delete"]
+    deadline_delete["description"] = (
+        "Deletes a deadline entered by mistake. To close one that no longer applies, set its status to waived "
+        "instead. The audit log keeps every value it had, and no more reminders go out. A deadline a module's "
+        "record points at returns conflict, and the message names the module."
+    )
+    deadline_delete["x-togavsu-mcp"]["description"] = deadline_delete["description"]
     api.add(
         "post",
         "/api/v1/calendar/available-dates",
@@ -3482,7 +3530,7 @@ def _files(api: Contract) -> None:
         update=False,
         include=True,
         csv=True,
-        filters=["matter_id", "contact_id", "folder_id", "q", "trashed", "attorney_only", "category_id", "library"],
+        filters=["matter_id", "contact_id", "folder_id", "q", "trashed", "attorney_only", "category_id", "document_type_id", "library"],
         extra_access=SHARED,
     )
     api.add(
@@ -3601,11 +3649,12 @@ def _files(api: Contract) -> None:
         operation_id="updateFileMetadata",
         summary="Update file metadata",
         description=(
-            "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A "
+            "Sets attorney_only, shared_with_client, category, document type, matter, or contact without adding a version. A "
             "person with files:write may change a field another person locked; Doc Tender and other automated "
             "actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get "
             "not_found for an attorney-only file. Moving the file to another matter "
-            "needs access to both matters, and a flag in the request can't stand in for that check. A record file "
+            "needs access to both matters, and a flag in the request can't stand in for that check. A move to another "
+            "matter sets shared_with_client to false, even when the request sets it to true. A record file "
             "can't move to another matter (conflict); one with no matter yet can be filed on one once. record "
             "itself isn't writable here."
         ),
@@ -4553,6 +4602,20 @@ def _doc_tender(api: Contract) -> None:
         filters=["active"],
         events={"created": "doc_tender.category_updated", "updated": "doc_tender.category_updated"},
     )
+    api.resource(
+        collection="/api/v1/doc-tender/document-types",
+        schema="DocumentType",
+        id_param="document_type_id",
+        tag="Doc Tender",
+        feature="doc-tender",
+        singular="document type",
+        read_roles=STAFF,
+        write_roles=ADMIN,
+        read_scope="doc_tender:read",
+        write_scope="doc_tender:write",
+        filters=["active"],
+        events={"created": "doc_tender.document_type_updated", "updated": "doc_tender.document_type_updated"},
+    )
     api.add(
         "get",
         "/api/v1/doc-tender/naming",
@@ -5189,7 +5252,9 @@ def _shell(api: Contract) -> None:
             "Append-only. Every create, update, and delete is recorded with actor, role, and source, and this "
             "path has no write method. Each row keeps its record's read scope and attorney-only "
             "redaction: attorney-only old and new values "
-            "are redacted for a caller who can't read them."
+            "are redacted for a caller who can't read them. Rows come newest first, api.page_size to a page by "
+            "default. Follow page.next_cursor for older ones. The filters combine. Rows for a module's API calls have "
+            "entity_type service_call."
         ),
         tag="Shell",
         features=["audit"],
@@ -6320,6 +6385,22 @@ def _modules(api: Contract) -> None:
         roles=ADMIN,
         scopes=["modules:read"],
         response="ModuleContractLink",
+        paginate=True,
+    )
+    api.add(
+        "get",
+        "/api/v1/modules/contract-link-options",
+        operation_id="listModuleContractLinkOptions",
+        summary="List the module links an admin can make",
+        description=(
+            "For each module and each contract it uses, every installed module that provides it and whether the two "
+            "can be linked now. Pass a ready entry's contract, consumer_id, and provider_id to createModuleContractLink."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:read"],
+        response_schema=_page("ModuleContractLinkOption"),
         paginate=True,
     )
     api.add(

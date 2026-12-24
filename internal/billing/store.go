@@ -210,7 +210,7 @@ func (p *Postgres) Put(ctx context.Context, kind, id string, v any) error {
 	if err := syncProjections(ctx, conn, kind, id, v); err != nil {
 		return err
 	}
-	// CORE-36: keep section-5 invoice/payment/expense rows in step for module FKs.
+	// CORE-36: keep section-5 invoice/payment/expense/time rows in step for module FKs.
 	// Only on the composed core (PublishEvents): billing-package tests lack practice
 	// matter projection and core migration 1300 refund columns.
 	if p.publish {
@@ -227,8 +227,14 @@ func (p *Postgres) Put(ctx context.Context, kind, id string, v any) error {
 }
 
 func (p *Postgres) Delete(ctx context.Context, kind, id string) error {
-	_, err := audit.Conn(ctx, p.pool).ExecContext(ctx, `DELETE FROM billing_records WHERE kind = $1 AND id = $2`, kind, id)
-	return err
+	conn := audit.Conn(ctx, p.pool)
+	if _, err := conn.ExecContext(ctx, `DELETE FROM billing_records WHERE kind = $1 AND id = $2`, kind, id); err != nil {
+		return err
+	}
+	if p.publish && kind == kindTime {
+		return deleteCoreTime(ctx, conn, id)
+	}
+	return nil
 }
 
 func (p *Postgres) List(ctx context.Context, kind string) ([][]byte, error) {

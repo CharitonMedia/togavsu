@@ -47,6 +47,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | users | `GET` | `/api/v1/users/{user_id}` | `getUser` | required:getUser | admin | users:read |
 | users | `PATCH` | `/api/v1/users/{user_id}` | `updateUser` | required:updateUser | admin | users:write |
 | users | `POST` | `/api/v1/users/{user_id}/deactivate` | `deactivateUser` | required:deactivateUser | admin | users:write |
+| users | `POST` | `/api/v1/users/{user_id}/reactivate` | `reactivateUser` | required:reactivateUser | admin | users:write |
 | firm-profile | `GET` | `/api/v1/firm-profile` | `getFirmProfile` | required:getFirmProfile | admin, attorney, staff, accountant, client | firm:read |
 | books | `GET` | `/api/v1/books/profile` | `getBooksProfile` | required:getBooksProfile | admin, attorney, staff, accountant | books:read |
 | books | `GET` | `/api/v1/books/matters/{matter_id}` | `getBooksMatter` | required:getBooksMatter | admin, attorney, staff, accountant | books:read |
@@ -110,6 +111,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | matter-parties | `POST` | `/api/v1/matter-parties` | `createMatterParty` | required:createMatterParty | admin, attorney, staff | matters:write |
 | matter-parties | `GET` | `/api/v1/matter-parties/{party_id}` | `getMatterParty` | required:getMatterParty | admin, attorney, staff | matters:read |
 | matter-parties | `PATCH` | `/api/v1/matter-parties/{party_id}` | `updateMatterParty` | required:updateMatterParty | admin, attorney, staff | matters:write |
+| matter-parties | `DELETE` | `/api/v1/matter-parties/{party_id}` | `deleteMatterParty` | required:deleteMatterParty | admin, attorney, staff | matters:write |
 | matter-parties, bulk | `POST` | `/api/v1/matter-parties:bulk` | `bulkMatterParty` | required:bulkMatterParty | admin, attorney, staff | matters:write |
 | matter-markers | `GET` | `/api/v1/matter-markers` | `listMatterMarker` | required:listMatterMarker | admin, attorney, staff | matters:read |
 | matter-markers | `POST` | `/api/v1/matter-markers` | `createMatterMarker` | required:createMatterMarker | admin, attorney, staff | matters:write |
@@ -296,6 +298,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | deadlines | `POST` | `/api/v1/deadlines` | `createDeadline` | required:createDeadline | admin, attorney, staff | deadlines:write |
 | deadlines | `GET` | `/api/v1/deadlines/{deadline_id}` | `getDeadline` | required:getDeadline | admin, attorney, staff | deadlines:read |
 | deadlines | `PATCH` | `/api/v1/deadlines/{deadline_id}` | `updateDeadline` | required:updateDeadline | admin, attorney, staff | deadlines:write |
+| deadlines | `DELETE` | `/api/v1/deadlines/{deadline_id}` | `deleteDeadline` | required:deleteDeadline | admin, attorney, staff | deadlines:write |
 | deadlines, bulk | `POST` | `/api/v1/deadlines:bulk` | `bulkDeadline` | required:bulkDeadline | admin, attorney, staff | deadlines:write |
 | available-dates | `POST` | `/api/v1/calendar/available-dates` | `previewAvailableDates` | required:previewAvailableDates | admin, attorney, staff | calendar:read |
 | calendar-sync | `GET` | `/api/v1/calendar/accounts` | `listCalendarAccounts` | required:listCalendarAccounts | admin | calendar:read |
@@ -411,6 +414,10 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | doc-tender | `POST` | `/api/v1/doc-tender/categories` | `createDocCategory` | required:createDocCategory | admin | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/categories/{category_id}` | `getDocCategory` | required:getDocCategory | admin, attorney, staff | doc_tender:read |
 | doc-tender | `PATCH` | `/api/v1/doc-tender/categories/{category_id}` | `updateDocCategory` | required:updateDocCategory | admin | doc_tender:write |
+| doc-tender | `GET` | `/api/v1/doc-tender/document-types` | `listDocumentType` | required:listDocumentType | admin, attorney, staff | doc_tender:read |
+| doc-tender | `POST` | `/api/v1/doc-tender/document-types` | `createDocumentType` | required:createDocumentType | admin | doc_tender:write |
+| doc-tender | `GET` | `/api/v1/doc-tender/document-types/{document_type_id}` | `getDocumentType` | required:getDocumentType | admin, attorney, staff | doc_tender:read |
+| doc-tender | `PATCH` | `/api/v1/doc-tender/document-types/{document_type_id}` | `updateDocumentType` | required:updateDocumentType | admin | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/naming` | `getDocTenderNaming` | required:getDocTenderNaming | admin, attorney, staff | doc_tender:read |
 | doc-tender | `PUT` | `/api/v1/doc-tender/naming` | `putDocTenderNaming` | required:putDocTenderNaming | admin | doc_tender:write |
 | search | `GET` | `/api/v1/search` | `search` | required:search | admin, attorney, staff | search:use |
@@ -542,6 +549,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | modules | `POST` | `/api/v1/modules/{module_id}/context-tokens` | `createModuleContextToken` | required:createModuleContextToken | admin, attorney, staff, accountant, client | modules:read |
 | modules | `GET` | `/api/v1/modules/contract-links` | `listModuleContractLinks` | required:listModuleContractLinks | admin | modules:read |
 | modules | `POST` | `/api/v1/modules/contract-links` | `createModuleContractLink` | required:createModuleContractLink | admin | modules:write |
+| modules | `GET` | `/api/v1/modules/contract-link-options` | `listModuleContractLinkOptions` | required:listModuleContractLinkOptions | admin | modules:read |
 | modules | `DELETE` | `/api/v1/modules/contract-links/{link_id}` | `deleteModuleContractLink` | required:deleteModuleContractLink | admin | modules:write |
 | modules | `GET` | `/api/v1/modules/contracts/{contract}/providers` | `listModuleContractProviders` | required:listModuleContractProviders | public | contracts:call |
 | modules | `POST` | `/api/v1/modules/contracts/{contract}/{operation}` | `callModuleContract` | required:callModuleContract | public | contracts:call |
@@ -641,4 +649,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/resume` | `resumePasuProjectDraft` | required:resumePasuProjectDraft | admin, attorney, staff | pasu_projects:write, pasu_bots:write, files:read |
 | pasu-projects | `POST` | `/api/v1/pasu/projects/{project_id}/drafts/{draft_id}/promote` | `promotePasuProjectDraft` | required:promotePasuProjectDraft | admin, attorney, staff | pasu_projects:write, files:write |
 
-Operations: 635.
+Operations: 643.

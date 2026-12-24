@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -182,6 +183,66 @@ func (s *Service) insertEntry(ctx context.Context, e Entry) error {
 	return err
 }
 
+// invoiceNumbers is the number of each entry's linked invoice, by entry id. An entry has
+// none when it is not linked, when its invoice is missing or on another matter, or when who
+// can't read invoices on the matter, so a screen never links it to the wrong invoice.
+func (s *Service) invoiceNumbers(ctx context.Context, who domain.Principal, entries []Entry) (map[domain.ID]string, error) {
+	type invoice struct {
+		matter domain.ID
+		number string
+	}
+	found := map[domain.ID]invoice{}
+	var marks []string
+	var args []any
+	for _, e := range entries {
+		if e.InvoiceID == nil {
+			continue
+		}
+		if _, ok := found[*e.InvoiceID]; !ok {
+			found[*e.InvoiceID] = invoice{}
+			args = append(args, string(*e.InvoiceID))
+			marks = append(marks, "$"+strconv.Itoa(len(args)))
+		}
+	}
+	if len(args) == 0 {
+		return nil, nil
+	}
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, matter_id, number FROM invoices WHERE id IN (`+strings.Join(marks, ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id domain.ID
+		var inv invoice
+		if err := rows.Scan(&id, &inv.matter, &inv.number); err != nil {
+			return nil, err
+		}
+		found[id] = inv
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	readable := map[domain.ID]bool{}
+	out := map[domain.ID]string{}
+	for _, e := range entries {
+		if e.InvoiceID == nil {
+			continue
+		}
+		inv := found[*e.InvoiceID]
+		if inv.number == "" || inv.matter != e.MatterID {
+			continue
+		}
+		if _, ok := readable[e.MatterID]; !ok {
+			readable[e.MatterID] = s.allow(ctx, who, domain.ResInvoice, domain.ActionRead, e.MatterID) == nil
+		}
+		if readable[e.MatterID] {
+			out[e.ID] = inv.number
+		}
+	}
+	return out, nil
+}
+
 func (s *Service) lookupInvoice(ctx context.Context, id domain.ID) (matterID domain.ID, status string, err error) {
 	var m string
 	err = s.q(ctx).QueryRowContext(ctx, `SELECT matter_id, status FROM invoices WHERE id = $1`, string(id)).Scan(&m, &status)
@@ -257,6 +318,23 @@ func (s *Service) balances(ctx context.Context, account, client, matter domain.I
 // clientMatterCents is the client's balance on a matter across every account.
 func (s *Service) clientMatterCents(ctx context.Context, client, matter domain.ID) (int64, error) {
 	return s.sum(ctx, `client_id = $1 AND matter_id = $2`, string(client), string(matter))
+}
+
+// PartyHolds names each trust account where client holds money on matter. It checks no
+// access: the caller already checked the matter.
+func (s *Service) PartyHolds(ctx context.Context, matter, client domain.ID) ([]string, error) {
+	held, err := s.partsQuery(ctx, `SELECT trust_account_id, SUM(amount_cents) FROM trust_ledger
+		WHERE client_id = $1 AND matter_id = $2 GROUP BY trust_account_id HAVING SUM(amount_cents) <> 0 ORDER BY trust_account_id`,
+		string(client), string(matter))
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, cents := range held {
+		out = append(out, "a trust balance of $"+money(cents))
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // cache writes the per-matter balance row. Readers display it; the ledger stays the truth.

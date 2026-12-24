@@ -134,6 +134,8 @@ type ShownField struct {
 	Options      []string
 	Value        string
 	SortOrder    int
+	// Form is the id of the form the input belongs to, when it is drawn outside that form.
+	Form string
 }
 
 // MarkerDef is a marker the firm or a module can pin to a matter. A firm marker has no
@@ -224,10 +226,12 @@ type MatterInput struct {
 	FlatFeeCents          domain.Cents
 	MatterRateCents       domain.Cents
 	ResponsibleAttorneyID domain.ID
-	AssignedStaffID       domain.ID
-	ReferralSourceID      domain.ID
-	Custom                []CustomInput
-	IdempotencyKey        string
+	// AssignedStaffID is ignored: name people with AssignedStaffIDs. Only the create
+	// fingerprint uses it (createMatterKey).
+	AssignedStaffID  domain.ID
+	ReferralSourceID domain.ID
+	Custom           []CustomInput
+	IdempotencyKey   string
 
 	// Nil leaves each of these as it is, on a full update too. The two double pointers
 	// tell a sent null, which clears the value, from a field that was not sent.
@@ -236,6 +240,9 @@ type MatterInput struct {
 	ZeroFee               *bool          `json:",omitempty"`
 	AlsoAskedAboutAreaID  **domain.ID    `json:",omitempty"`
 	EvergreenMinimumCents **domain.Cents `json:",omitempty"`
+
+	// AssignedStaffIDs is everyone assigned to the matter, first person first.
+	AssignedStaffIDs []domain.ID `json:",omitempty"`
 }
 
 // PartyInput links a contact to a matter.
@@ -404,6 +411,7 @@ type AgingRow struct {
 
 // PartyLine is a party shown with the contact's name.
 type PartyLine struct {
+	ID        domain.ID
 	ContactID domain.ID
 	Role      string
 	Name      string
@@ -412,14 +420,15 @@ type PartyLine struct {
 
 // Glance is the matter At a Glance card.
 type Glance struct {
-	Stage          string
-	TrustCents     domain.Cents
-	TimeHours      string
-	TimeEntries    int
-	DaysOpen       int
-	Invoices       int
-	Files          int
-	OpenExceptions int
+	Stage      string
+	TrustCents domain.Cents
+	// HasTime is set on the matter page when the viewer may read billing; TimeHours and
+	// TimeEntries hold the matter's logged time then.
+	HasTime     bool
+	TimeHours   string
+	TimeEntries int
+	DaysOpen    int
+	Invoices    int
 }
 
 // MatterView is a matter plus the practice cards.

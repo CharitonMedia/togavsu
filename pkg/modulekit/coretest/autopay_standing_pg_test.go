@@ -20,7 +20,9 @@ func deactivateClient(c *coretest.Core) {
 }
 
 // takeClientOffMatter makes the client's contact a witness on the open matter instead of
-// its client, so the client no longer sees or pays on it.
+// its client, so the client no longer sees or pays on it. The core refuses that change
+// while money on the matter depends on the client, which is the state these tests need,
+// so the role is written straight to the practice store, as an older install may hold it.
 func takeClientOffMatter(t *testing.T, c *coretest.Core) {
 	t.Helper()
 	list := c.Admin.Must(http.StatusOK, "GET", "/api/v1/matter-parties?matter_id="+c.Open+"&contact_id="+c.ClientContact, nil)
@@ -29,7 +31,7 @@ func takeClientOffMatter(t *testing.T, c *coretest.Core) {
 		t.Fatalf("client parties on the open matter: %s", list.Body)
 	}
 	party := rows[0].(map[string]any)["id"].(string)
-	c.Admin.Must(http.StatusOK, "PUT", "/api/v1/matter-parties/"+party, map[string]any{"role": "witness"})
+	c.SetPartyRole(party, "witness")
 }
 
 // standingDeposit checks the set-aside money is in trust: one deposit on the matter in the

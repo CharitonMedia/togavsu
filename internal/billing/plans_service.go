@@ -445,6 +445,58 @@ func (s *Service) RunningPlanNames(ctx context.Context, matter domain.ID) ([]str
 	return out, nil
 }
 
+// autopayHolds names each invoice charge a processor still holds for contact's autopay on
+// matter. It would run on their card after they left the matter or the client role, so
+// it keeps them there until the autopay is stopped, which cancels it.
+func (s *Service) autopayHolds(ctx context.Context, matter, contact domain.ID) ([]string, error) {
+	if !s.autopayOn() {
+		return nil, nil
+	}
+	charges, err := s.queryCharges(ctx, `WHERE matter_id = $1 AND status = 'scheduled'
+ AND autopay_id IN (SELECT id FROM invoice_autopay WHERE contact_id = $2) ORDER BY scheduled_for, id`, matter, contact)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, c := range charges {
+		out = append(out, "an autopay charge of "+planMoney(c.AmountCents)+" scheduled for "+c.ScheduledFor+" (stop the autopay first)")
+	}
+	return out, nil
+}
+
+// PartyHolds names the pending payments, scheduled autopay charges and running plans that
+// keep contact on matter. It checks no access: the caller already checked the matter.
+func (s *Service) PartyHolds(ctx context.Context, matter, contact domain.ID) ([]string, error) {
+	pays, _, err := findOf[Payment](ctx, s.d.Store, kindPayment, Where{MatterID: matter, Status: []string{PayPending}})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, pay := range pays {
+		if pay.ContactID == contact {
+			out = append(out, "a pending payment of "+planMoney(pay.AmountCents))
+		}
+	}
+	scheduled, err := s.autopayHolds(ctx, matter, contact)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, scheduled...)
+	if _, err := s.planDB(); err != nil {
+		return out, nil
+	}
+	plans, err := s.planRows(ctx, PlanFilter{MatterID: matter, Status: []string{PlanActive, PlanPastDue}})
+	if err != nil {
+		return nil, err
+	}
+	for _, plan := range plans {
+		if plan.PayerContactID == contact {
+			out = append(out, planName(plan, s.contactName(ctx, contact)))
+		}
+	}
+	return out, nil
+}
+
 // planName is how a warning or email names a plan.
 func planName(plan PaymentPlan, payer string) string {
 	name := "the " + planMoney(plan.TotalCents) + " payment plan"

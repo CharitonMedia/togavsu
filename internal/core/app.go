@@ -158,7 +158,6 @@ type App struct {
 	ext     *extensions
 	backups *backups
 	handler http.Handler
-	ledger  *audit.Postgres
 	tools   []tool
 	// modTools caches each enabled module's MCP tools, read from its openapi.json.
 	modTools moduleToolCache
@@ -198,8 +197,8 @@ type App struct {
 	bgMu     sync.Mutex
 	bgClosed bool
 
-	// revokeDevicesForUser, when set, overrides Modules.RevokeDevicesForUser after
-	// deactivate (tests inject a failure to assert the error reaches the client).
+	// revokeDevicesForUser, when set, overrides Modules.RevokeDevicesForUser in
+	// revokeUserDevices (tests inject a failure to assert the error reaches the client).
 	revokeDevicesForUser func(context.Context, domain.Principal, domain.ID) error
 
 	// now is the core's clock (Config.Now), for CORE-44 share link expiry.
@@ -406,8 +405,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err := db.ApplyReference(ctx, pool, "postgres"); err != nil {
 		return fail(fmt.Errorf("core: reference seed: %w", err))
 	}
-	ledger := audit.NewPostgres(pool)
-	aud, err := audit.New(ledger, now)
+	aud, err := audit.New(audit.NewPostgres(pool), now)
 	if err != nil {
 		return fail(err)
 	}
@@ -444,7 +442,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app := &App{setupKey: append([]byte(nil), cfg.Key...), installKey: installKey, now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users, pasuTLSRoots: cfg.PasuTLSRoots,
 		pasuBots: newPasuBotRuntime(),
-		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
+		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store,
 	}
 	reg.OnChange = func(ctx context.Context, c settings.Change) {
 		if c.Key == settingTimeZone {
@@ -519,6 +517,8 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.Calendar, app.Files, app.Editor, app.DocTender = docs.Calendar, docs.Files, docs.Editor, docs.DocTender
+	// A reactivated user's old iCal feed links stay off, with their old sessions and tokens.
+	app.Identity.AlsoEndAccess(app.Calendar.RevokeUserFeeds)
 	app.openPasuTasks()
 	app.openPasuAssistant()
 	app.Trust.PasuNoticesVisible = app.pasuNoticesVisible
@@ -621,6 +621,18 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.openLawPay(cfg.LawPayGateway, cfg.Key)
 	app.openPlans()
 	app.Practice.SetEvergreenStore(app.Trust)
+	app.Practice.SetMatterTime(func(ctx context.Context, p domain.Principal, matter domain.ID) (string, int, error) {
+		minutes, entries, err := app.Billing.MatterTime(ctx, p, matter)
+		return billing.Hours(minutes), entries, err
+	})
+	app.Practice.SetPartyHolds(func(ctx context.Context, matter, contact domain.ID) ([]string, error) {
+		trust, err := app.Trust.PartyHolds(ctx, matter, contact)
+		if err != nil {
+			return nil, err
+		}
+		billing, err := app.Billing.PartyHolds(ctx, matter, contact)
+		return append(trust, billing...), err
+	})
 	ph.Panels = app.matterPanels
 	ph.PhoneItems = app.contactPhoneRows
 	// The matter page keeps each user's arrangement and named setups in the dashboard's
@@ -666,6 +678,25 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	ph.Relink = ModuleRelinker(ext.Modules.Schemas(), pool)
 	app.Files.PurgeHolders = func(ctx context.Context, id domain.ID) ([]string, error) {
 		return ext.Modules.Schemas().Holders(ctx, "files", id)
+	}
+	app.Billing.SetTimeHolders(func(ctx context.Context, id domain.ID) ([]string, error) {
+		return ext.Modules.Schemas().Holders(ctx, "time_entries", id)
+	})
+	app.Calendar.DeadlineHolders = func(ctx context.Context, id domain.ID) ([]string, error) {
+		ids, err := ext.Modules.Schemas().Holders(ctx, "deadlines", id)
+		if err != nil || len(ids) == 0 {
+			return nil, err
+		}
+		names, err := ext.Modules.Names(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i, id := range ids {
+			if names[id] != "" {
+				ids[i] = names[id]
+			}
+		}
+		return ids, nil
 	}
 	modMux, ok := ext.modH.Routes().(*http.ServeMux)
 	if !ok {

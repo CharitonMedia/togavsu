@@ -59,6 +59,8 @@ type Service struct {
 	hitMu         sync.Mutex
 	stripes       [32]sync.Mutex
 	setupMu       sync.Mutex
+	// endAccess are the steps AlsoEndAccess added to EndAccess.
+	endAccess []func(ctx context.Context, actor domain.Principal, userID domain.ID) error
 }
 
 // New returns a service. A short key is rejected.

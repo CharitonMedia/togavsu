@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"net/http"
+	"net/url"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -16,8 +17,9 @@ import (
 type ModulesAdmin interface {
 	// Panel is the tab's data for p (rendered by admin.html under .Modules).
 	Panel(r *http.Request, p domain.Principal) (any, error)
-	// Act runs one tab action and returns the notice to show.
-	Act(r *http.Request, p domain.Principal, action string) (string, error)
+	// Act runs one tab action and returns the notice to show. module is set when the
+	// action may have made that module ready to link to another; the tab then offers it.
+	Act(r *http.Request, p domain.Principal, action string) (notice, module string, err error)
 }
 
 // ModulesActionPrefix is where the tab's forms post. Its install and update forms are
@@ -28,6 +30,10 @@ const ModulesActionPrefix = "/admin/modules/"
 // ModulesUploadBytes caps a tab form's body: the largest signed package file plus room
 // for the form fields.
 const ModulesUploadBytes = 64 << 20
+
+// ModulesReadyParam names the module just installed, turned on or approved, so the tab
+// offers the links it is ready for.
+const ModulesReadyParam = "ready"
 
 func (h *Handler) modulesRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST "+ModulesActionPrefix+"{action}", func(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +46,10 @@ func (h *Handler) modulesRoutes(m *http.ServeMux) {
 			if h.Modules == nil {
 				return back, "", domain.NotFound("modules")
 			}
-			notice, err := h.Modules.Act(r, p, r.PathValue("action"))
+			notice, module, err := h.Modules.Act(r, p, r.PathValue("action"))
+			if module != "" {
+				back += "&" + ModulesReadyParam + "=" + url.QueryEscape(module)
+			}
 			return back, notice, err
 		})(w, r)
 	})

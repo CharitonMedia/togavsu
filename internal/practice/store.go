@@ -36,6 +36,7 @@ type Store interface {
 	Matters() []domain.Matter
 	InsertParty(ctx context.Context, row domain.MatterParty) error
 	UpdateParty(ctx context.Context, row domain.MatterParty) error
+	DeleteParty(ctx context.Context, id domain.ID) error
 	Party(_ context.Context, id domain.ID) (domain.MatterParty, error)
 	Parties(matter, contact domain.ID) []domain.MatterParty
 	InsertArea(ctx context.Context, row domain.PracticeArea) error
@@ -68,8 +69,6 @@ type Store interface {
 	Invoices() []domain.Invoice
 	PutTrust(ctx context.Context, row domain.TrustBalance) error
 	TrustBalances() []domain.TrustBalance
-	PutTime(ctx context.Context, row domain.TimeEntry) error
-	TimeEntries() []domain.TimeEntry
 	AppendAudit(ctx context.Context, rows []storedAudit, events []domain.Event) error
 	Audit(_ context.Context, id domain.ID) (storedAudit, error)
 	Audits() []storedAudit

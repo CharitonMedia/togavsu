@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -33,6 +34,8 @@ type fileRowView struct {
 	Attention []DocFlag
 	// SourceDay is an imported file's source date; "" when the source had none.
 	SourceDay string
+	// CategoryByStaff is true when a person set the category, so it isn't Doc Tender's.
+	CategoryByStaff bool
 }
 
 type pageData struct {
@@ -56,11 +59,23 @@ type pageData struct {
 	// Layout is the viewer's arrangement of the page's panels and its setup bar.
 	Layout pagelayout.Arrangement
 	// File page.
-	File     *fileRowView
-	Matter   string
-	Viewer   *DocViewer
-	Notice   string
-	Editable bool
+	File   *fileRowView
+	Matter string
+	Viewer *DocViewer
+	Notice string
+	// DocumentTypes is what a person at the firm can set the file's type to; CanType is
+	// true for them. Everyone else reads the type as text.
+	DocumentTypes []DocumentTypeOption
+	CanType       bool
+	Editable      bool
+	// CanShare is true for a person at the firm, who may edit any file these pages show:
+	// they get the Share with Client switch.
+	CanShare bool
+}
+
+// IsType reports whether key is the document type set on the page's file.
+func (d *pageData) IsType(key string) bool {
+	return d.File != nil && d.File.DocumentTypeID != nil && *d.File.DocumentTypeID == key
 }
 
 type moveRowView struct {
@@ -178,7 +193,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	data := pageData{
 		Title: "Files", CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), MatterID: matterID, MatterNumber: m.Number,
-		MatterStatus: m.Status, Folders: folders, Trashed: q.Get("trashed") == "true", Query: q.Get("q"),
+		MatterStatus: m.Status, CanShare: domain.FirmPerson(p), Folders: folders, Trashed: q.Get("trashed") == "true", Query: q.Get("q"),
 	}
 	lq := ListQuery{MatterID: matterID, Trashed: data.Trashed, Text: data.Query}
 	if id := domain.ID(q.Get("folder_id")); id != "" {
@@ -334,7 +349,8 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	data := pageData{Title: f.Name, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Notice: q.Get("notice"), Error: q.Get("error"),
-		Editable: editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil && !f.Record}
+		Editable: editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil && !f.Record,
+		CanShare: domain.FirmPerson(p) && !f.Library}
 	if f.MatterID != nil {
 		data.MatterID = *f.MatterID
 		if m, err := h.Svc.dir.Matter(ctx, *f.MatterID); err == nil {
@@ -363,6 +379,21 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if data.CanType = domain.FirmPerson(p); data.CanType {
+		current := ""
+		if f.DocumentTypeID != nil {
+			current = *f.DocumentTypeID
+		}
+		if data.DocumentTypes, err = h.Svc.st.documentTypes(ctx, current); err != nil {
+			h.pageError(w, r, err)
+			return
+		}
+	}
+	if row.FileView, err = h.labeled(r, p, row.FileView, nil); err != nil {
+		h.pageError(w, r, err)
+		return
+	}
+	row.CategoryByStaff = slices.Contains(f.LockedFields, "category")
 	rows := []fileRowView{row}
 	if err := h.addSummaries(ctx, p, rows); err != nil {
 		h.pageError(w, r, err)

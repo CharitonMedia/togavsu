@@ -9,6 +9,7 @@ billing_aging
 billing_core_rows_backfill
 billing_projection_versions
 billing_records
+billing_time_rows_backfill
 billing_unbilled
 calendar_accounts
 calendar_event_attendees
@@ -49,6 +50,7 @@ doc_tender_mail
 doc_tender_providers
 doc_tender_results
 doc_tender_units
+document_types
 drop_takes
 edit_locks
 events
@@ -63,6 +65,7 @@ file_search_text
 file_uploads
 file_versions
 files
+files_unshared_2580
 folders
 help_items
 help_module_pages

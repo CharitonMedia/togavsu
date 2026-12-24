@@ -4,15 +4,20 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// syncCoreBillingRows dual-writes invoice, payment and expense documents into the
-// section-5 tables so module foreign keys to core.invoices / core.payments /
-// core.expenses resolve (CORE-36 / CU2-06). billing_records stays the API source of
+// syncCoreBillingRows dual-writes invoice, payment, expense and time entry documents into
+// the section-5 tables so module foreign keys to core.invoices / core.payments /
+// core.expenses / core.time_entries resolve (CORE-36 / CU2-06). billing_records stays the API source of
 // truth; these rows must match every cent field.
 func syncCoreBillingRows(ctx context.Context, conn audit.Querier, kind, id string, v any) error {
 	switch kind {
@@ -34,8 +39,90 @@ func syncCoreBillingRows(ctx context.Context, conn audit.Querier, kind, id strin
 			return fmt.Errorf("billing: unexpected expense type %T", v)
 		}
 		return upsertCoreExpense(ctx, conn, exp)
+	case kindTime:
+		e, ok := v.(TimeEntry)
+		if !ok {
+			return fmt.Errorf("billing: unexpected time entry type %T", v)
+		}
+		return upsertCoreTime(ctx, conn, e)
 	}
 	return nil
+}
+
+// upsertCoreTime writes a time entry's core row. An entry whose matter or user has no core
+// row can't have one, so it is logged and left without: billing_records still holds it, and
+// billing or voiding it must keep working.
+func upsertCoreTime(ctx context.Context, conn audit.Querier, e TimeEntry) error {
+	by := e.CreatedBy
+	if by.IsZero() {
+		by = domain.SystemUserID
+	}
+	res, err := conn.ExecContext(ctx, `INSERT INTO time_entries (
+id, created_at, updated_at, created_by, matter_id, user_id, worked_on, increments,
+description, activity_type, billable, rate_cents, invoice_id, source)
+SELECT $1::TEXT, $2::BIGINT, $3::BIGINT, $4::TEXT, $5::TEXT, $6::TEXT, $7::TEXT, $8::INTEGER,
+$9::TEXT, $10::TEXT, $11::INTEGER, $12::BIGINT, $13::TEXT, $14::TEXT
+WHERE EXISTS (SELECT 1 FROM matters WHERE id = $5::TEXT) AND EXISTS (SELECT 1 FROM users WHERE id = $6::TEXT)
+ON CONFLICT (id) DO UPDATE SET
+updated_at = EXCLUDED.updated_at, matter_id = EXCLUDED.matter_id, user_id = EXCLUDED.user_id,
+worked_on = EXCLUDED.worked_on, increments = EXCLUDED.increments, description = EXCLUDED.description,
+activity_type = EXCLUDED.activity_type, billable = EXCLUDED.billable, rate_cents = EXCLUDED.rate_cents,
+invoice_id = EXCLUDED.invoice_id, source = EXCLUDED.source`,
+		string(e.ID), e.CreatedAt.UnixMicro(), e.UpdatedAt.UnixMicro(), string(by),
+		string(e.MatterID), string(e.UserID), e.WorkedOn, e.Increments,
+		e.Description, e.ActivityType, expenseBillableFlag(e.Billable), int64(e.RateCents), nullID(e.InvoiceID), e.Source)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if !positive(n) {
+		log.Printf("billing: time entry %s has no core.time_entries row: its matter or user no longer exists", e.ID)
+	}
+	return nil
+}
+
+// deleteCoreTime removes a deleted time entry's core row. DeleteTime has already asked which
+// modules hold it; a module row added since then blocks the delete here.
+func deleteCoreTime(ctx context.Context, conn audit.Querier, id string) error {
+	_, err := conn.ExecContext(ctx, `DELETE FROM time_entries WHERE id = $1`, id)
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == pgForeignKeyViolation {
+		return domain.Conflict("A module just linked a record to this time entry, so it can't be deleted.")
+	}
+	return err
+}
+
+// pgForeignKeyViolation is Postgres' SQLSTATE for a row another table still points at.
+const pgForeignKeyViolation = "23503"
+
+// RebuildTimeRows copies the time entries written before core.time_entries was kept into it,
+// once (billing_time_rows_backfill marker, migration 2560). Ongoing writes stay in step
+// through syncCoreBillingRows in Put.
+func (p *Postgres) RebuildTimeRows(ctx context.Context) error {
+	return p.Atomic(ctx, func(ctx context.Context) error {
+		conn := audit.Conn(ctx, p.pool)
+		var done bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM billing_time_rows_backfill)`).Scan(&done); err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+		entries, err := listOf[TimeEntry](ctx, p, kindTime)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := upsertCoreTime(ctx, conn, e); err != nil {
+				return err
+			}
+		}
+		_, err = conn.ExecContext(ctx, `INSERT INTO billing_time_rows_backfill (done_at) VALUES ($1)`, time.Now().UnixMicro())
+		return err
+	})
 }
 
 func upsertCoreInvoice(ctx context.Context, conn audit.Querier, inv Invoice) error {
@@ -49,8 +136,9 @@ id, created_at, updated_at, created_by, matter_id, number, issued_on, status,
 subtotal_cents, adjustment_cents, adjustment_reason, interest_cents, total_cents,
 amount_paid_cents, balance_due_cents, write_off_cents, write_off_reason, void_reason,
 dispute_status, dispute_notes, sent_at, paid_at, client_message, internal_notes,
-imported, import_source, external_ref, document_of_record_file_id, document_of_record_version_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
+imported, import_source, external_ref, document_of_record_file_id, document_of_record_version_id,
+sent_at_unknown, paid_at_unknown)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
 ON CONFLICT (id) DO UPDATE SET
 updated_at = EXCLUDED.updated_at, matter_id = EXCLUDED.matter_id, number = EXCLUDED.number,
 issued_on = EXCLUDED.issued_on, status = EXCLUDED.status, subtotal_cents = EXCLUDED.subtotal_cents,
@@ -63,14 +151,16 @@ dispute_notes = EXCLUDED.dispute_notes, sent_at = EXCLUDED.sent_at, paid_at = EX
 client_message = EXCLUDED.client_message, internal_notes = EXCLUDED.internal_notes,
 imported = EXCLUDED.imported, import_source = EXCLUDED.import_source, external_ref = EXCLUDED.external_ref,
 document_of_record_file_id = EXCLUDED.document_of_record_file_id,
-document_of_record_version_id = EXCLUDED.document_of_record_version_id`,
+document_of_record_version_id = EXCLUDED.document_of_record_version_id,
+sent_at_unknown = EXCLUDED.sent_at_unknown, paid_at_unknown = EXCLUDED.paid_at_unknown`,
 		string(inv.ID), inv.CreatedAt.UnixMicro(), inv.UpdatedAt.UnixMicro(), string(by),
 		string(inv.MatterID), inv.Number, inv.IssuedOn, inv.Status,
 		int64(inv.SubtotalCents), int64(inv.AdjustmentCents), inv.AdjustmentReason, int64(inv.InterestCents),
 		int64(inv.TotalCents), int64(inv.AmountPaidCents), int64(inv.BalanceDueCents),
 		int64(inv.WriteOffCents), inv.WriteOffReason, inv.VoidReason, inv.DisputeStatus, inv.DisputeNotes,
 		inv.SentAt, inv.PaidAt, inv.ClientMessage, inv.InternalNotes,
-		imported, inv.ImportSource, inv.ExternalRef, string(inv.DocumentOfRecordFileID), string(inv.DocumentOfRecordVersionID))
+		imported, inv.ImportSource, inv.ExternalRef, string(inv.DocumentOfRecordFileID), string(inv.DocumentOfRecordVersionID),
+		expenseBillableFlag(inv.SentAtUnknown), expenseBillableFlag(inv.PaidAtUnknown))
 	if err != nil {
 		return err
 	}

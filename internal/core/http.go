@@ -21,7 +21,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/practice"
-	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -1201,46 +1200,6 @@ func settingErr(err error) error {
 		return domain.NotFound("setting")
 	}
 	return domain.Invalid("value", err.Error())
-}
-
-// auditJSON serves the shared ledger to an admin. Each row then keeps its record's
-// practice read scope: attorney-only values are redacted, exactly as matter history
-// does.
-func (a *App) auditJSON(w http.ResponseWriter, r *http.Request) {
-	c, err := a.adminCaller(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	p := c.Principal
-	p.Scopes = c.Scopes
-	entity, id := r.URL.Query().Get("entity_type"), r.URL.Query().Get("entity_id")
-	var rows []domain.AuditEntry
-	if entity != "" && id != "" {
-		if rows, err = a.Audit.Rows(r.Context(), audit.RowQuery{Entity: entity, EntityID: domain.ID(id)}); err != nil {
-			writeErr(w, err)
-			return
-		}
-	} else {
-		// ponytail: ceiling: without an entity id this reads the whole ledger and returns one page.
-		// Upgrade path: cursor pagination over (created_at, id) in audit.Postgres. Trigger: an install passes 100k audit rows.
-		page, err := a.ledger.List(r.Context(), repository.Filter{})
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		for _, e := range page.Items {
-			if entity == "" || e.Entity == entity {
-				rows = append(rows, e)
-			}
-		}
-	}
-	shown := a.Practice.AuditLog(r.Context(), p, rows)
-	data := make([]map[string]any, 0, len(shown))
-	for _, row := range shown {
-		data = append(data, practice.HistoryItem(row))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": map[string]any{"next_cursor": nil}})
 }
 
 func tokenJSON(t identity.TokenView) map[string]any {

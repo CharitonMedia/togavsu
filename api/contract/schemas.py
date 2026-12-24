@@ -612,7 +612,7 @@ SCHEMAS = _register(
                 "flat_fee_cents": _null(_cents()),
                 "matter_rate_cents": _null(_cents()),
                 "responsible_attorney_user_id": _null(_uuid()),
-                "assigned_staff_user_ids": _arr(_uuid()),
+                "assigned_staff_user_ids": _arr(_uuid(), "Everyone assigned to the matter, in the order they were named."),
                 "referral_source_id": _null(_uuid()),
                 "evergreen_minimum_cents": _null(_cents("The matter's own evergreen minimum in trust. 0 means none for this matter; null means the firm default applies.")),
                 "pro_bono": {"type": "boolean"},
@@ -666,7 +666,7 @@ SCHEMAS = _register(
                 "flat_fee_cents": _null(_cents()),
                 "matter_rate_cents": _null(_cents()),
                 "responsible_attorney_user_id": _null(_uuid()),
-                "assigned_staff_user_ids": _arr(_uuid()),
+                "assigned_staff_user_ids": _arr(_uuid(), "Everyone assigned to the matter. The whole list is saved in the order sent, without repeats, and an empty list clears it. Someone newly added must be an active firm user, not a client."),
                 "referral_source_id": _null(_uuid()),
                 "evergreen_minimum_cents": _null(_cents("The matter's own evergreen minimum in trust. 0 means none for this matter; null means the firm default applies.")),
                 "pro_bono": {"type": "boolean"},
@@ -1043,8 +1043,10 @@ SCHEMAS = _register(
                 "void_reason": {"type": "string"},
                 "dispute_status": {"type": "string"},
                 "dispute_notes": {"type": "string"},
-                "sent_at": _null(_dt()),
-                "paid_at": _null(_dt()),
+                "sent_at": _null(_dt("When the invoice was sent. Null when it has not been sent or sent_at_unknown is true.")),
+                "paid_at": _null(_dt("When the invoice was paid in full. Null when it has not been or paid_at_unknown is true.")),
+                "sent_at_unknown": {"type": "boolean", "description": "True when the invoice was imported as sent with no known sent date."},
+                "paid_at_unknown": {"type": "boolean", "description": "True when the invoice was imported as paid with no known paid date."},
                 "client_message": {"type": "string"},
                 "internal_notes": {"type": "string", "description": "Staff only. Absent from InvoiceClient."},
                 "imported": {"type": "boolean", "description": "True when the invoice came from an opening-balance import."},
@@ -1280,7 +1282,8 @@ SCHEMAS = _register(
                 "fee_type": {"type":"string"},
                 "is_pro_bono": {"type":"boolean"},
                 "source": {"type": "string", "description": "manual, api, lawpay, or a module id."},
-                "received_on": _date("Calendar date the payment was received, YYYY-MM-DD."),
+                "received_on": _null(_date("Calendar date the payment was received, YYYY-MM-DD. Null only when received_on_unknown is true.")),
+                "received_on_unknown": {"type": "boolean", "description": "True for an opening invoice import's amount-paid payment when the import gave no paid date."},
                 "refunded_cents": _cents("Sum of pending and completed refunds. Read-only."),
                 "refund_state": _enum(["none", "partial", "full"], "Read-only aggregate. Payment status stays completed."),
                 "replenishment_request_id": _null(_uuid("Optional active replenishment this trust payment satisfies.")),
@@ -1296,6 +1299,9 @@ SCHEMAS = _register(
                     "items": _obj({"invoice_id": _uuid(), "amount_cents": _cents()}, ["invoice_id", "amount_cents"]),
                 },
                 "unapplied_cents": _cents("What an operating plan payment had left after paying the plan's invoices. Staff apply it by hand."),
+                "reversed_at": _null({"type": "string", "format": "date-time", "description": "When the payment was reversed. Null when it isn't reversed."}),
+                "reverse_reason": _null({"type": "string", "description": "Why the payment was reversed. Null when it isn't reversed."}),
+                "reversal_entry_id": _null(_uuid("The trust ledger entry that reversed the payment's trust entry. Null when the payment isn't reversed or had no trust entry.")),
             },
             ["contact_id", "matter_id", "amount_cents", "destination", "method", "status", "source", "received_on", "trust_account_id", "refunded_cents", "refund_state"],
             "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
@@ -2303,6 +2309,7 @@ SCHEMAS = _register(
                 "contact_id": _null(_uuid()),
                 "folder_id": _null(_uuid()),
                 "category_id": _null(_uuid()),
+                "document_type_id": _null({"type": "string", "description": "Key of the document type staff set, from listDocumentType. Null when none is set. Imported source text stays in import_metadata.document_type."}),
                 "status": _null(_FILE_STATUS),
                 "origin": _enum(["firm", "received"]),
                 "financial_classification": _null(
@@ -2330,6 +2337,7 @@ SCHEMAS = _register(
                 "trashed_by": _null(_uuid()),
                 "warnings": _arr(_obj({"code": {"type": "string"}, "detail": {"type": "string"}}, ["code", "detail"])),
                 "import_metadata": _ref("FileImportMetadata"),
+                "doc_tender_labels": _ref("DocTenderLabels"),
                 "included": _ref("Included"),
             },
             ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "record", "source", "locked_fields", "warnings"],
@@ -2564,6 +2572,7 @@ SCHEMAS = _register(
                 "attorney_only": {"type": "boolean"},
                 "shared_with_client": {"type": "boolean"},
                 "category_id": _null(_uuid()),
+                "document_type_id": _null({"type": "string", "description": "Key of an active document type from listDocumentType. An empty string clears it; null leaves it alone."}),
                 "matter_id": _null(_uuid()),
                 "contact_id": _null(_uuid()),
             },
@@ -2905,9 +2914,26 @@ SCHEMAS = _register(
                 "fields": _arr(_ref("CitedField")),
                 "matter_id": _null(_uuid()),
                 "markdown_rendition_id": _null(_uuid()),
+                "labels": _ref("DocTenderLabels"),
             },
             ["id", "file_id", "file_version_id", "summary", "name_parts", "fields"],
             "Published Doc Tender labels for one file version. fields are the cited critical values.",
+        ),
+        "DocTenderLabels": _obj(
+            {
+                "status": {"type": "string", "description": "draft, approved, final, or filed. This is what the document says, not the file's status."},
+                "provenance": {"type": "string", "description": "client_upload, court, opposing_counsel, government_agency, firm_generated, third_party, or unknown."},
+                "parties": _arr({"type": "string"}),
+                "doc_type": {"type": "string", "description": "Doc Tender's own wording for the document's type. Staff set document_type_id separately."},
+                "discovery": _null(
+                    _obj(
+                        {"role": {"type": "string"}, "phase": {"type": "string"}, "kind": {"type": "string"}},
+                        ["role", "phase", "kind"],
+                    )
+                ),
+            },
+            ["status", "provenance", "parties", "doc_type", "discovery"],
+            "What Doc Tender's published label says about the document beyond its name, summary, and category. An empty string means the label didn't say. On a file, these are on getFile, listFile, and updateFileMetadata for firm staff once Doc Tender has published the file. A token without doc_tender:read doesn't get them.",
         ),
         "DocTenderFileStatus": _obj(
             {
@@ -2949,6 +2975,23 @@ SCHEMAS = _register(
                 "active": {"type": "boolean"},
             },
             ["key", "description", "tier", "folder_name"],
+        ),
+        "DocumentType": _meta(
+            {
+                "key": {"type": "string"},
+                "description": {"type": "string"},
+                "active": {"type": "boolean"},
+            },
+            ["key", "description", "active"],
+            "A document type from the firm's own list, which staff set on files. Retiring sets active false and leaves the type on files that have it. A key files use can't be renamed.",
+        ),
+        "DocumentTypeWrite": _obj(
+            {
+                "key": {"type": "string", "minLength": 1, "description": "Lowercase letters, digits, and underscores."},
+                "description": {"type": "string", "minLength": 1},
+                "active": {"type": "boolean"},
+            },
+            ["key", "description"],
         ),
         "NamingPattern": _obj(
             {
@@ -4121,6 +4164,28 @@ SCHEMAS = _register(
             ["id", "contract", "consumer_id", "provider_id", "created_at"],
             "An admin-approved link between a consumer module and a provider module for one named contract.",
         ),
+        "ModuleContractLinkOption": _obj(
+            {
+                "contract": {"type": "string"},
+                "consumer_id": {"type": "string"},
+                "consumer_name": {"type": "string"},
+                "provider_id": {"type": "string", "description": "Blank in state no_provider."},
+                "provider_name": {"type": "string", "description": "Blank in state no_provider."},
+                "state": {**_enum(["linked", "ready", "needs_approval", "module_off", "provider_taken", "no_provider"]), "description": "ready means createModuleContractLink works now. needs_approval: blocked_by names the module and the permission it still needs. module_off: one of the two is turned off. provider_taken: another provider serves the contract and the two can't both. no_provider: no installed module provides it."},
+                "link_id": {"type": "string", "description": "The link to pass to deleteModuleContractLink. Blank unless state is linked."},
+                "blocked_by": _null(_obj(
+                    {
+                        "module_id": {"type": "string"},
+                        "module_name": {"type": "string"},
+                        "permission": {"type": "string", "description": "The permission an admin still has to approve. Blank for other states."},
+                    },
+                    ["module_id", "module_name", "permission"],
+                    "The module that keeps the two from being linked.",
+                )),
+            },
+            ["contract", "consumer_id", "consumer_name", "provider_id", "provider_name", "state", "link_id", "blocked_by"],
+            "A module, a contract it uses, and one installed module that provides it.",
+        ),
         "ModuleStaffBanner": _obj(
             {
                 "module_id": {"type": "string"},
@@ -5259,6 +5324,7 @@ QUERY = {
     "entity_id": _query("entity_id", {"type": "string"}, "Audit entity id."),
     "folder_id": _query("folder_id", _ref("Uuid"), "Folder filter."),
     "category_id": _query("category_id", _ref("Uuid"), "Category filter."),
+    "document_type_id": _query("document_type_id", {"type": "string"}, "Document type filter: a type's key, as files return it, or its id."),
     "trashed": _query("trashed", {"type": "boolean"}, "Trash filter. Default is false."),
     "attorney_only": _query("attorney_only", {"type": "boolean"}, "Attorney-only file filter."),
     "library": _query("library", {"type": "boolean"}, "Library file filter. When true, only firm library files; when false, only non-library files."),

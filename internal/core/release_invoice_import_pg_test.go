@@ -127,11 +127,11 @@ func TestReleaseBulkInvoices(t *testing.T) {
 		inv := row.(map[string]any)
 		switch inv["number"] {
 		case "OLD-10":
-			if num(t, inv, "balance_due_cents") != 500_00 || inv["sent_at"] == nil {
+			if num(t, inv, "balance_due_cents") != 500_00 || inv["sent_at"] != nil || inv["sent_at_unknown"] != true {
 				t.Fatalf("sent import: %v", inv)
 			}
 		case "OLD-12":
-			if inv["status"] != "paid" || num(t, inv, "write_off_cents") != 100_00 || inv["paid_at"] == nil {
+			if inv["status"] != "paid" || num(t, inv, "write_off_cents") != 100_00 || inv["paid_at"] != nil || inv["paid_at_unknown"] != true {
 				t.Fatalf("paid import: %v", inv)
 			}
 		}

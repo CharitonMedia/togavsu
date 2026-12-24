@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/api"
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
@@ -160,6 +159,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		Audit: app.Audit, Profiles: dashboard.PG{DB: app.Pool}, Now: now,
 	}
 	dh.Accounts.EmailChange, dh.Accounts.ConfirmEmail = app.emailChangeTx()
+	dh.Accounts.RevokeDevices = app.revokeUserDevices
 	u.Accounts = dh.Accounts
 	dh.Migration = &migrationAdmin{app: app}
 	dh.Backups = &backupsAdmin{app: app}
@@ -193,10 +193,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		}
 		// Banners are wired in WireStaffBanners after openModules (Modules is nil here).
 	}
-	ledger := audit.NewPostgres(app.Pool)
-	dh.Audit = func(r *http.Request, p domain.Principal, limit int) ([]dashboard.AuditRow, error) {
-		return AuditRows(r.Context(), p, ledger, app, limit)
-	}
+	dh.Audit = app.auditPanel
 	u.dashH = dh
 	u.dash = dh.Routes()
 	u.shell = dh.Frame
@@ -438,41 +435,5 @@ func ListUsers(ctx context.Context, app *App) ([]domain.User, error) {
 		cursor = page.NextCursor
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
-}
-
-// AuditRows is the System tab's recent audit log as the requesting admin may read it.
-// The rows pass through practice's audit scope exactly as GET /api/v1/audit-log does:
-// attorney-only values are redacted for p, and a row p's scope doesn't reach is
-// dropped. The limit applies
-// after that filter, so hidden rows never take a visible row's place.
-func AuditRows(ctx context.Context, p domain.Principal, ledger *audit.Postgres, app *App, limit int) ([]dashboard.AuditRow, error) {
-	// ponytail: ceiling: reads the whole ledger page per System tab view, like core's unfiltered audit-log.
-	// Upgrade path: newest-first cursor reads in audit.Postgres. Trigger: an install passes 100k audit rows.
-	page, err := ledger.List(ctx, repository.Filter{})
-	if err != nil {
-		return nil, err
-	}
-	rows := page.Items
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].CreatedAt.After(rows[j].CreatedAt) })
-	shown := app.Practice.AuditLog(ctx, p, rows)
-	if len(shown) > limit {
-		shown = shown[:limit]
-	}
-	names := map[domain.ID]string{}
-	out := make([]dashboard.AuditRow, 0, len(shown))
-	for _, e := range shown {
-		name, ok := names[e.ActorID]
-		if !ok {
-			name = "System"
-			if !e.ActorID.IsZero() {
-				if usr, err := app.Users.Get(ctx, e.ActorID); err == nil {
-					name = usr.Name
-				}
-			}
-			names[e.ActorID] = name
-		}
-		out = append(out, dashboard.AuditRow{At: e.At, Actor: name, Role: e.Role, Source: e.Source, Entity: e.Entity, Field: e.Field, Old: e.Old, New: e.New, Redacted: e.Redacted})
-	}
 	return out, nil
 }

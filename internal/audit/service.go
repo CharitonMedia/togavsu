@@ -50,6 +50,7 @@ type Store interface {
 	Get(ctx context.Context, id domain.ID) (domain.AuditEntry, error)
 	List(ctx context.Context, filter repository.Filter) (repository.Page[domain.AuditEntry], error)
 	Rows(ctx context.Context, query RowQuery) ([]domain.AuditEntry, error)
+	Page(ctx context.Context, q PageQuery) ([]domain.AuditEntry, error)
 }
 
 // Service writes and reads the audit log. It has no update or delete.

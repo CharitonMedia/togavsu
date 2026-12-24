@@ -257,8 +257,8 @@ func (s *Service) record(ctx context.Context, p domain.Principal, entity string,
 }
 
 // event appends a timeline row for f. A client sees it only when the client can see the
-// file (shared and not attorney-only) or when the client did it: an attorney-only file's
-// name and activity never reach the client timeline, whatever its share flag says.
+// file (it is shared) or when the client did it: an unshared file's name and activity
+// never reach the client timeline.
 func (s *Service) event(ctx context.Context, p domain.Principal, f fileRow, action, summary string) error {
 	m, err := s.meta(actor(p, f.CreatedBy))
 	if err != nil {
@@ -273,7 +273,7 @@ func (s *Service) event(ctx context.Context, p domain.Principal, f fileRow, acti
 
 // clientSees is whether a timeline row about f is client-visible.
 func clientSees(p domain.Principal, f fileRow) bool {
-	return clientOnly(p) || (f.SharedWithClient && !f.AttorneyOnly)
+	return clientOnly(p) || f.SharedWithClient
 }
 
 // decide applies roles and client scope to one file. A file with a matter follows

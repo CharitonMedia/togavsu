@@ -25,11 +25,26 @@
   <dl class="file-facts">
     {{with $.Viewer}}<dt>Doc Tender</dt><dd>{{.Label}}</dd>{{end}}
     {{if .Folder}}<dt>Folder</dt><dd>{{.Folder}}</dd>{{end}}
+    {{if $.CanType}}<dt><label for="document-type">Document type</label></dt>
+    <dd>{{if $.DocumentTypes}}<select id="document-type" autocomplete="off" data-document-type="/api/v1/files/{{.ID}}"><option value="">None</option>{{range $.DocumentTypes}}<option value="{{.Key}}" title="{{.Description}}"{{if $.IsType .Key}} selected{{end}}>{{.Key}}</option>{{end}}</select>{{else}}<span id="document-type">No document types yet. An admin adds them in Doc Tender settings.</span>{{end}}</dd>
+    {{else}}{{with .DocumentTypeID}}<dt>Document type</dt><dd>{{.}}</dd>{{end}}{{end}}
     <dt>Size</dt><dd>{{bytes .Size}}</dd>
     <dt>Versions</dt><dd>{{.Versions}}</dd>
-    {{if .AttorneyOnly}}<dt>Access</dt><dd>Firm only; clients can't see it</dd>{{end}}
+    {{if .AttorneyOnly}}<dt>Access</dt><dd>Restricted; accountants and modules can't see it</dd>{{end}}
+    {{if $.CanShare}}<dt>Client</dt><dd>{{template "share-switch" .}}</dd>{{end}}
     {{if .Record}}<dt>Record</dt><dd><span class="tag record">Kept as record</span> Nobody can replace its contents, move it to another matter or delete it.</dd>{{end}}
   </dl>
+  {{with .DocTenderLabels}}
+  <h3 id="file-labels-h">Doc Tender output</h3>
+  <dl class="file-facts" id="file-labels" aria-labelledby="file-labels-h">
+    <dt>Category</dt><dd>{{with $.File.CategoryID}}{{.}}{{if $.File.CategoryByStaff}} (set by staff){{end}}{{else}}None{{end}}</dd>
+    <dt>Status</dt><dd>{{or .Status "Not stated"}}</dd>
+    <dt>Provenance</dt><dd>{{or .Provenance "Not stated"}}</dd>
+    <dt>Parties</dt><dd>{{range $i, $p := .Parties}}{{if $i}}; {{end}}{{$p}}{{else}}None named{{end}}</dd>
+    <dt>Doc Tender type</dt><dd>{{or .DocType "Not stated"}}</dd>
+    <dt>Discovery</dt><dd>{{with .Discovery}}{{.Kind}}, {{.Phase}}, {{.Role}}{{else}}Not discovery{{end}}</dd>
+  </dl>
+  {{end}}
   {{with .ImportMetadata}}
   <h3 id="file-source-h">From the source system</h3>
   <dl class="file-facts" id="file-source" aria-labelledby="file-source-h">

@@ -208,7 +208,7 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 	}
 	var matters []domain.Matter
 	for i, name := range []string{"Story estate plan", "Meadow parenting plan", "Lantern lease review", "Pebble civil claim", "Cloud probate", "Brook contract", "Willow property dispute", "Bakery business formation", "Story closed consultation", "Meadow conflict inquiry"} {
-		m, e := a.Practice.CreateMatter(ctx, admin, practice.MatterInput{Name: "Fictional " + name, PracticeAreaID: areas[i%len(areas)].ID, Status: practice.StatusOpen, BillingType: practice.BillingHourly, MatterRateCents: 25000, ResponsibleAttorneyID: attorneys[i%2].ID, AssignedStaffID: staff[i%2].ID, OpenedOn: date(-28)})
+		m, e := a.Practice.CreateMatter(ctx, admin, practice.MatterInput{Name: "Fictional " + name, PracticeAreaID: areas[i%len(areas)].ID, Status: practice.StatusOpen, BillingType: practice.BillingHourly, MatterRateCents: 25000, ResponsibleAttorneyID: attorneys[i%2].ID, AssignedStaffIDs: []domain.ID{staff[i%2].ID}, OpenedOn: date(-28)})
 		if e != nil {
 			return summary, e
 		}

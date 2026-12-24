@@ -458,9 +458,9 @@ func carryFixture() (CarrySet, *fakeCarryDB) {
 			pr("taken", CarryAdded, "r4", []string{"time", "r4", "{}", "m1"}, nil),
 			pr("gone", CarryDeleted, "r5", nil, []string{"time", "r5", "old", "m1"}),
 			{Key: "notable", Table: "core.new_things", RecordID: "n1", Op: CarryAdded, SavedColumns: []string{"id"}, Saved: []string{"n1"}},
-			{Key: "nocol", Table: "core.time_entries", RecordID: "t1", Op: CarryAdded, KeyColumns: []string{"id"},
+			{Key: "nocol", Table: "core.timers", RecordID: "t1", Op: CarryAdded, KeyColumns: []string{"id"},
 				SavedColumns: []string{"id", "minutes", "billable"}, Saved: []string{"t1", "30", "t"}},
-			{Key: "nullcol", Table: "core.time_entries", RecordID: "t2", Op: CarryAdded, KeyColumns: []string{"id"},
+			{Key: "nullcol", Table: "core.timers", RecordID: "t2", Op: CarryAdded, KeyColumns: []string{"id"},
 				SavedColumns: []string{"id", "minutes", "billable"}, Saved: []string{"t2", "30", CarryNull}},
 			{Key: "sealed", Table: "core.trust_ledger", RecordID: "l1", Op: CarryChanged, KeyColumns: []string{"id"},
 				SavedColumns: []string{"id", "amount"}, Saved: []string{"l1", "5"}, RestoredColumns: []string{"id", "amount"}, Restored: []string{"l1", "4"}},
@@ -474,7 +474,7 @@ func carryFixture() (CarrySet, *fakeCarryDB) {
 	db := &fakeCarryDB{
 		schema: map[string]CarryLiveTable{
 			"core.practice_records": {Columns: carryPR, Key: []string{"kind", "id"}},
-			"core.time_entries":     {Columns: []string{"id", "minutes"}, Key: []string{"id"}},
+			"core.timers":           {Columns: []string{"id", "minutes"}, Key: []string{"id"}},
 			"core.trust_ledger":     {Columns: []string{"id", "amount"}, Key: []string{"id"}, AppendOnly: true},
 			"core.audit_log":        {Columns: []string{"id", "entity_id", "action"}, Key: []string{"id"}, AppendOnly: true},
 		},

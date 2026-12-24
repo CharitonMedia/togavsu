@@ -13,6 +13,37 @@
   {{if .Notes}}<dt>Notes</dt><dd class="pre">{{.Notes}}</dd>{{end}}
   {{if .External}}<dt>Made in</dt><dd>An outside calendar. {{if .Mine}}<a href="/calendar/connected/events/{{.ID}}/link">Link it to a matter</a> to make it a Togavsu event.{{else}}It's on another user's own calendar, so you see it as busy.{{end}}</dd>{{end}}
 </dl>
+{{with .Edit}}<details class="new"{{if $.V.Error}} open{{end}}>
+  <summary class="button">Edit event</summary>
+  <form method="post" action="/calendar/events/{{.ID}}/edit">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <input type="hidden" name="updated_at" value="{{.Seen}}">
+    <label>Title <input name="title" value="{{.Title}}" required>{{template "saved-now" (index .Now "title")}}</label>
+    <label>Kind
+      <select name="kind">
+        {{$k := .Kind}}{{range list "court_date" "client_meeting" "deadline" "block" "other"}}<option value="{{.}}"{{if eq . $k}} selected{{end}}>{{kindLabel .}}</option>{{end}}
+      </select>{{template "saved-now" (index .Now "kind")}}
+    </label>
+    <label><input type="checkbox" name="all_day"{{if .AllDay}} checked{{end}}> All day (only the dates in Starts and Ends count, and Ends is the last day){{template "saved-now" (index .Now "all_day")}}</label>
+    <label>Starts <input type="datetime-local" name="starts_at" value="{{.Starts}}" required>{{template "saved-now" (index .Now "starts_at")}}</label>
+    <label>Ends <input type="datetime-local" name="ends_at" value="{{.Ends}}" required>{{template "saved-now" (index .Now "ends_at")}}</label>
+    {{if not .External}}{{if $.V.HasMatters}}<label>Matter {{$.V.Matters.Pickable.Field "matter_id" "event-edit-matter" "No matter" false .MatterID}}{{template "saved-now" (index .Now "matter_id")}}</label>
+    {{else}}<label>Matter id <input name="matter_id" value="{{.MatterID}}" size="38">{{template "saved-now" (index .Now "matter_id")}}</label>{{end}}{{end}}
+    <label>Location <input name="location" value="{{.Location}}">{{template "saved-now" (index .Now "location")}}</label>
+    <label>Travel minutes <input type="number" name="travel_minutes" value="{{.Travel}}" min="0" step="1">{{template "saved-now" (index .Now "travel_minutes")}}</label>
+    <label><input type="checkbox" name="attend_me"{{if .Attend}} checked{{end}}> I attend</label>
+    {{if .HasRoster}}{{with .People}}<label>Other attendees (hold Ctrl or Cmd to pick more than one)
+      <select name="attendee_user_ids" multiple size="{{if gt (len .) 6}}6{{else}}{{len .}}{{end}}">
+        {{range .}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>{{end}}
+    {{else}}<label>Other attendees (user ids, separated by commas) <input name="attendee_user_ids" value="{{.AttendeeIDs}}" size="60"></label>{{end}}
+    {{template "saved-now" (index .Now "attendees")}}
+    <label>Notes <textarea name="notes" rows="3">
+{{.Notes}}</textarea>{{template "saved-now" (index .Now "notes")}}</label>
+    <button type="submit">Save changes</button>
+  </form>
+</details>{{end}}
 {{if .Mine}}<form method="post" action="/calendar/events/{{.ID}}/delete">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <button type="submit" class="danger">Delete event</button>

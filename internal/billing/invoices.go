@@ -288,6 +288,7 @@ func (s *Service) settleAt(inv *Invoice, paidAt int64) {
 	if !positive(int64(inv.BalanceDueCents)) {
 		if inv.Status != StatusPaid {
 			inv.Status = StatusPaid
+			inv.PaidAtUnknown = false
 			if !isZero(paidAt) {
 				inv.PaidAt = paidAt
 			} else {
@@ -296,7 +297,7 @@ func (s *Service) settleAt(inv *Invoice, paidAt int64) {
 		}
 		return
 	}
-	inv.PaidAt = int64(0)
+	inv.PaidAt, inv.PaidAtUnknown = int64(0), false
 	if inv.ViewedAt != nil {
 		inv.Status = StatusViewed
 	} else {
@@ -358,6 +359,9 @@ func (s *Service) nextNumber(ctx context.Context, issuedOn string) (string, erro
 		}
 	}
 }
+
+// Hours is minutes as every billing screen shows time: hours to two decimals.
+func Hours(minutes int64) string { return hours(minutes) }
 
 func hours(minutes int64) string { return string(appendHours(nil, minutes)) }
 

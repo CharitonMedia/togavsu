@@ -129,6 +129,22 @@ func TestCORE03CreateNotification(t *testing.T) {
 	if x.countNotifications(ctx, acctID, kind) != beforeAccountant {
 		t.Fatal("matter team notification went to an assignee without matter access")
 	}
+
+	// Everyone assigned to the matter is on its team.
+	team := []string{x.staffID, x.attyID, x.adminID}
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/matters/"+open, map[string]any{"assigned_staff_user_ids": team})
+	had := map[string]int{}
+	for _, id := range team {
+		had[id] = x.countNotifications(ctx, id, kind)
+	}
+	bot.must(http.StatusCreated, "POST", "/api/v1/notifications", map[string]any{
+		"kind": kind, "title": "Whole team ping", "link": link, "matter_id": open, "audience": "matter_team",
+	})
+	for _, id := range team {
+		if got := x.countNotifications(ctx, id, kind); got != had[id]+1 {
+			t.Fatalf("assigned person %s has %d notices, want %d", id, got, had[id]+1)
+		}
+	}
 }
 
 func (x *ext) countNotifications(ctx context.Context, user, kind string) int {

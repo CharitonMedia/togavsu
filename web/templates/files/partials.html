@@ -36,3 +36,6 @@
   {{else if eq $id "file-actions"}}{{template "file-panel-actions" $d}}
   {{end}}
 </section>{{end}}
+
+{{/* The one control over what the client sees; files.js sends the change. */}}
+{{define "share-switch"}}<label class="share-switch"><input type="checkbox" role="switch" autocomplete="off" aria-label="Share with Client: {{.Name}}" data-share="/api/v1/files/{{.ID}}"{{if .SharedWithClient}} checked{{end}}> Share with Client</label>{{end}}

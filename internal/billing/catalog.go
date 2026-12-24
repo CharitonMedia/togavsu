@@ -98,30 +98,63 @@ func (s *Service) CreateFeeItem(ctx context.Context, p domain.Principal, in FeeI
 
 // UpdateFeeItem patches a catalog item. A deactivated item stays on past invoices.
 func (s *Service) UpdateFeeItem(ctx context.Context, p domain.Principal, id domain.ID, in FeeItemInput) (FeeItem, error) {
-	if err := s.settingsWrite(ctx, p); err != nil {
+	out, err := s.UpdateFeeItems(ctx, p, []FeeItemEdit{{ID: id, In: in}})
+	if err != nil {
 		return FeeItem{}, err
 	}
-	var out FeeItem
+	return out[0], nil
+}
+
+// FeeItemEdit is one fee item's patch in an UpdateFeeItems call.
+type FeeItemEdit struct {
+	ID domain.ID
+	In FeeItemInput
+}
+
+// UpdateFeeItems patches several catalog items in one write: every item changes, or, when
+// any patch fails, none does.
+func (s *Service) UpdateFeeItems(ctx context.Context, p domain.Principal, edits []FeeItemEdit) ([]FeeItem, error) {
+	if err := s.settingsWrite(ctx, p); err != nil {
+		return nil, err
+	}
+	var out []FeeItem
 	err := s.write(ctx, p, func(t *txn) error {
-		before, err := s.feeItem(t.ctx, id)
-		if err != nil {
-			return err
+		out = out[:0]
+		for _, e := range edits {
+			after, err := s.updateFeeItem(t, e.ID, e.In)
+			if err != nil {
+				return err
+			}
+			out = append(out, after)
 		}
-		after := before
-		if err := applyFeeItem(&after, in); err != nil {
-			return err
-		}
-		after.UpdatedAt = s.now()
-		if err := t.put(kindFeeItem, id, after); err != nil {
-			return err
-		}
-		if err := t.diff("fee_item", id, before, after, ""); err != nil {
-			return err
-		}
-		out = after
-		return t.event("setting.updated", "fee_item", id, "", "Fee item "+after.Name+" updated", false)
+		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Service) updateFeeItem(t *txn, id domain.ID, in FeeItemInput) (FeeItem, error) {
+	before, err := s.feeItem(t.ctx, id)
+	if err != nil {
+		return FeeItem{}, err
+	}
+	after := before
+	if err := applyFeeItem(&after, in); err != nil {
+		return FeeItem{}, err
+	}
+	after.UpdatedAt = s.now()
+	if err := t.put(kindFeeItem, id, after); err != nil {
+		return FeeItem{}, err
+	}
+	if err := t.diff("fee_item", id, before, after, ""); err != nil {
+		return FeeItem{}, err
+	}
+	if err := t.event("setting.updated", "fee_item", id, "", "Fee item "+after.Name+" updated", false); err != nil {
+		return FeeItem{}, err
+	}
+	return after, nil
 }
 
 func applyFeeItem(row *FeeItem, in FeeItemInput) error {
@@ -421,7 +454,7 @@ func (s *Service) activeType(ctx context.Context, expense bool, id domain.ID, fi
 }
 
 // Starter lists a new install gets, so time and expenses can be entered on day one. The
-// firm can rename, add or remove any of them on the Activity and expense types screen.
+// firm can rename, add or remove any of them on the Activity, expense, and fee types screen.
 var (
 	starterActivities = []string{"Call", "Meeting", "Research", "Drafting", "Court appearance", "Travel"}
 	starterExpenses   = []string{"Filing fee", "Copies", "Postage", "Mileage", "Service of process"}

@@ -96,6 +96,9 @@ type EventPatch struct {
 	Attendees     *[]domain.ID
 	// Video nil preserves the value; a pointer to nil clears it.
 	Video **VideoPatch
+	// Seen is the updated_at the caller read, in microseconds. When set, an event changed
+	// since then is refused.
+	Seen *int64
 }
 
 // EventFilter selects events. From and To bound the overlap window; zero values are open.
@@ -136,6 +139,8 @@ type DeadlinePatch struct {
 	ResponsibleUserID *domain.ID
 	Status            *string
 	Offsets           *[]int
+	// Seen is as in EventPatch.
+	Seen *int64
 }
 
 // DeadlineFilter selects deadlines. From and To are inclusive YYYY-MM-DD dates.

@@ -270,6 +270,15 @@ func (s *Service) SetPaymentRefundStatus(ctx context.Context, p domain.Principal
 				if err := s.allow(t.ctx, dp, domain.ResTrust, domain.ActionTrustWithdraw, pay.MatterID); err != nil {
 					return err
 				}
+				// Checked in this transaction, under billing's write lock: a reversal
+				// can't commit between this and the trust posting.
+				gone, err := s.depositReversed(t.ctx, pay)
+				if err != nil {
+					return err
+				}
+				if gone {
+					return domain.Conflict(RefundAfterReversal)
+				}
 			}
 			if err := s.completeRefund(t, &pay, &row); err != nil {
 				return err
@@ -322,6 +331,24 @@ func (s *Service) ListPaymentRefunds(ctx context.Context, p domain.Principal, pa
 		}
 	}
 	return out, nil
+}
+
+// RefundAfterReversal refuses completing a refund of a trust deposit that was reversed.
+const RefundAfterReversal = "This payment's trust deposit was reversed, so there is no money in trust to refund. Mark the refund Failed."
+
+// depositReversed reports whether a trust payment's deposit has left trust again: the
+// payment is reversed, or its entry was reversed in the trust ledger while billing still
+// counts the payment as completed. Completing a refund then would take the money out of
+// trust a second time.
+func (s *Service) depositReversed(ctx context.Context, pay Payment) (bool, error) {
+	if pay.Status == PayReversed {
+		return true, nil
+	}
+	if s.d.Trust == nil || pay.TrustEntryID.IsZero() || pay.reversedInTrust() {
+		return false, nil
+	}
+	reversal, err := s.d.Trust.Reversal(ctx, pay.MatterID, pay.TrustEntryID)
+	return !reversal.IsZero(), err
 }
 
 func (s *Service) refund(ctx context.Context, id domain.ID) (Refund, error) {

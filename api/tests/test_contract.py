@@ -4861,7 +4861,10 @@ class ContractTest(unittest.TestCase):
                     for firm_role in ("attorney", "staff", "admin"):
                         self.assertEqual(call(operation_id, firm_role, granted, granted, view, **context)["result"], "allowed", f"{label} {firm_role}")
                     if "client" in roles:
-                        denied(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **context), "not_found", label)
+                        # Sharing alone decides a client's read of a file.
+                        self.assertEqual(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **context)["result"], "allowed", label)
+                        unshared = {**trusted(attorney_only=True, shared=False), "attorney_only": True}
+                        denied(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **unshared), "not_found", label)
                 checked += 1
         self.assertEqual(checked, 41)
         # An account-scope trust flag the list omits is also hidden from include=.
@@ -8667,8 +8670,12 @@ class ContractTest(unittest.TestCase):
         two_files = archive({"file_ids": [file_id, other_file]}, [row(file_id), row(other_file, matter_id=other)], attorney_only=False)
         self.assertEqual(two_files["result"], "allowed")
         self.assertTrue(two_files["effects"])
-        attorney_only = quiet(archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], role="client", client_matter_ids=[matter], attorney_only=False))
+        attorney_only = quiet(archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True, shared_with_client=False)], role="client", client_matter_ids=[matter], attorney_only=False))
         self.assertEqual(attorney_only["result"], "not_found")
+        shared_attorney_only = archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], role="client", client_matter_ids=[matter], attorney_only=False)
+        self.assertEqual(shared_attorney_only["result"], "allowed")
+        accountant = quiet(archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True, financial_classification="receipt")], role="accountant", attorney_only=False))
+        self.assertEqual(accountant["result"], "not_found")
         staff_reads = archive({"file_ids": [file_id]}, [row(file_id, attorney_only=True)], attorney_only=False)
         self.assertEqual(staff_reads["result"], "allowed")
         client_hidden = quiet(archive({"file_ids": [file_id]}, [row(file_id, shared_with_client=False)], role="client", shared=True, client_matter_ids=[matter]))
@@ -9117,6 +9124,7 @@ class ContractTest(unittest.TestCase):
             return row
 
         hidden = file_row(attorney_only=True)
+        unshared = file_row(attorney_only=True, shared_with_client=False)
         for tool, scopes, arguments in (
             ("getFile", ["files:read"], {"path": {"file_id": file_id}}),
             ("downloadFileVersion", ["files:read"], {"path": {"file_id": file_id, "version_id": version_id}, "query": {"confirm_quarantine": True}}),
@@ -9126,11 +9134,14 @@ class ContractTest(unittest.TestCase):
             ("updateFileMetadata", ["files:write"], {"path": {"file_id": file_id}, "body": {"attorney_only": False}}),
         ):
             if tool != "updateFileMetadata":
-                client_hidden = quiet(call(tool, "client", scopes, arguments, stored_file=hidden, client_matter_ids=[matter], shared=True, owner="self"))
+                client_hidden = quiet(call(tool, "client", scopes, arguments, stored_file=unshared, client_matter_ids=[matter], shared=True, owner="self"))
                 self.assertEqual(client_hidden["result"], "not_found", tool)
                 # The stored row decides. A caller flag can't lower it.
-                client_forced = quiet(call(tool, "client", scopes, arguments, stored_file=hidden, client_matter_ids=[matter], shared=True, owner="self", attorney_only=False))
+                client_forced = quiet(call(tool, "client", scopes, arguments, stored_file=unshared, client_matter_ids=[matter], shared=True, owner="self", attorney_only=False))
                 self.assertEqual(client_forced["result"], "not_found", tool)
+                # Sharing is the client's one control: attorney_only doesn't override it.
+                client_shared = call(tool, "client", scopes, arguments, stored_file=hidden, client_matter_ids=[matter], shared=True, owner="self")
+                self.assertEqual(client_shared["result"], "allowed", tool)
             # Attorneys, staff and admins read an attorney-only file.
             for firm_role in ("attorney", "staff", "admin"):
                 firm = call(tool, firm_role, scopes, arguments, stored_file=hidden, attorney_only=False)
@@ -9184,7 +9195,7 @@ class ContractTest(unittest.TestCase):
                 "client",
                 ["files:read"],
                 {"body": {"file_ids": [file_id]}},
-                stored_files=[file_row(attorney_only=True)],
+                stored_files=[file_row(attorney_only=True, shared_with_client=False)],
                 client_matter_ids=[matter],
                 attorney_only=False,
             )

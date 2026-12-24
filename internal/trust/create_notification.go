@@ -237,8 +237,10 @@ func (s *Service) resolveNotificationRecipients(ctx context.Context, in Notifica
 		if err := add(matter.ResponsibleAttorneyID); err != nil {
 			return nil, err
 		}
-		if err := add(matter.AssignedStaffID); err != nil {
-			return nil, err
+		for _, id := range matter.AssignedStaff() {
+			if err := add(id); err != nil {
+				return nil, err
+			}
 		}
 	case "admins_and_responsible_attorney":
 		admins, err := s.usersWithRoles(ctx, map[string]bool{"admin": true})

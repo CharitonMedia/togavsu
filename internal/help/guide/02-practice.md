@@ -6,11 +6,11 @@ Every matter you can see gets a row on Sidebar > Matters with its number, name, 
 
 ## New matter {#practice-matter-new}
 <!-- template: practice/matter_new.html | path: /practice/matters/new | where: Sidebar > Matters > New matter, or New in the top bar | keywords: create matter, open a matter, matter number -->
-Type the matter's name and practice area. Pick the billing type: hourly, flat, mixed, contingency, or pro bono. Click **Create matter**. Togavsu gives the matter its number (YYYY-NNNN by default) and opens the matter screen. Add the client, the other parties, and the lead attorney there. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
+Type the matter's name and practice area. Pick the billing type: hourly, flat, mixed, contingency, or pro bono. Fill in the firm's custom fields for that practice area; the ones marked required must have a value. Click **Create matter**. Togavsu gives the matter its number (YYYY-NNNN by default) and opens the matter screen. Add the client, the other parties, and the lead attorney there. Click **Customize** to move, hide, or show this page's panels. Only your screen changes.
 
 ## Matter screen {#practice-matter}
 <!-- template: practice/matter.html | path: /practice/matters/{matter_id} | where: Sidebar > Matters > a matter | keywords: parties, at a glance, details, inline edit, tabs, panels, customize, page setups, timeline, conflict check, notes, edit history -->
-The top of the matter screen shows the matter number, practice area, billing type, date opened, lead attorney, paralegal, and client. The status and any markers sit under that line. An "Unchecked conflicts" badge means a party was added or changed after the last conflict check; run the check on the Conflicts tab to clear it.
+The top of the matter screen shows the matter number, practice area, billing type, date opened, lead attorney, assigned staff, and client. The status and any markers sit under that line. An "Unchecked conflicts" badge means a party was added or changed after the last conflict check; run the check on the Conflicts tab to clear it.
 
 At the top, **New event** opens the calendar filtered to this matter and **New document** opens the matter's files. **Add note** jumps to the note form on the Notes tab. **Log time** opens Log time with the matter already picked. **Close matter** opens the close page; on a closed matter, type a reason and click **Reopen matter** instead.
 
@@ -18,11 +18,11 @@ The tabs are Overview, People, Notes, Documents, Time and billing, Trust, Calend
 
 Overview opens first. Its main column holds At a glance, Details, Upcoming dates, Description, Recent activity, and People on this matter. Trust balance, Custom fields, and Markers sit in the side column. At a glance shows the stage, time logged, days open, invoices, and documents. Upcoming dates lists the next five events within a year. Recent activity shows the six newest timeline entries.
 
-Details groups the matter's fields under Matter, Court, Billing, and Team. To change one, click **Edit** beside it, change the value, and click **Save**. Each field saves by itself and goes in the edit history. Lead attorney lists the firm's active attorneys; Paralegal lists every active attorney, staff, and admin user.
+Details groups the matter's fields under Matter, Court, Billing, and Team. To change one, click **Edit** beside it, change the value, and click **Save**. Each field saves by itself and goes in the edit history. Lead attorney lists the firm's active attorneys; Assigned staff lists every active attorney, staff, and admin user; check everyone who works on the matter.
 
 - Custom fields. The practice area decides which ones show. Fill them in and click **Save custom fields**.
 - Markers. Pick one from the list and click **Set marker**. To take one off, click the **Remove** button with its name.
-- People tab. Type part of a name under Find a person and click **Find**. Pick the person and a role, tick Primary for the main party, and click **Add party**. The list leaves out people already on the matter and shows 50 names at most. For someone who isn't a contact yet, click **Not listed? Add a new person**.
+- People tab. Type part of a name under Find a person and click **Find**. Pick the person and a role, tick Primary for the main party, and click **Add party**. The list leaves out people already on the matter and shows 50 names at most. For someone who isn't a contact yet, click **Not listed? Add a new person**. **Edit** beside a person changes their role or Primary. **Remove** takes them off the matter and asks you to confirm; the contact stays, and a client loses portal access to the matter. Togavsu refuses while that person has a trust balance, a pending payment, or a running payment plan on the matter, or is the only client and an invoice is unpaid.
 - Notes tab. Type a title and body and click **Add note**.
 - Documents tab. Shows how many files the matter has. **Open files** opens them.
 - Time and billing tab. The 25 newest time entries and the 25 newest invoices. **Log time** works the same as the button at the top.

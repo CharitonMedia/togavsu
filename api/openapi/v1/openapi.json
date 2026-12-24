@@ -4585,6 +4585,116 @@
         ]
       }
     },
+    "/api/v1/users/{user_id}/reactivate": {
+      "post": {
+        "operationId": "reactivateUser",
+        "summary": "Reactivate a user",
+        "description": "Turns a deactivated user back on with the password and two-step sign-in they had. Every session, API token, and connected module device from before stays off. A user who is already active is returned unchanged.",
+        "tags": [
+          "Identity"
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter user_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "users"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "users:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "user.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "reactivateUser",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/firm-profile": {
       "get": {
         "operationId": "getFirmProfile",
@@ -14354,6 +14464,131 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteMatterParty",
+        "summary": "Remove a matter party",
+        "description": "Takes the person off the matter. The contact and past conflict checks stay, and a client loses portal access to the matter. A conflict problem names each reason when it is the person's last link on the matter, or a client's last client link, and they have a trust balance, a pending payment, or an active or past due payment plan there; or when they are the only client and the matter has an unpaid invoice.",
+        "tags": [
+          "Matters"
+        ],
+        "parameters": [
+          {
+            "name": "party_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter party_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Why the person was removed. It goes in the matter's edit history."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "matter-parties"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "matters:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "matter.party_removed"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deleteMatterParty",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/matter-parties:bulk": {
@@ -25364,7 +25599,7 @@
       "delete": {
         "operationId": "deleteTimeEntry",
         "summary": "Delete a time entry",
-        "description": "Deletes the time entry.",
+        "description": "Deletes the time entry. An entry on an invoice, or one that a module's records are linked to, returns 409 conflict. The message names the modules.",
         "tags": [
           "Billing"
         ],
@@ -32031,7 +32266,7 @@
       "post": {
         "operationId": "reversePayment",
         "summary": "Reverse a payment",
-        "description": "Posts a reversal and leaves the original payment and its trust row as they were. An operating payment, one with no trust entry, needs payments:write. A trust-linked payment also needs trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust handler appends exactly one reversal, and a time module never posts another. A reversal that leaves a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit nothing.",
+        "description": "Posts a reversal and leaves the original payment and its trust row as they were. An operating payment, one with no trust entry, needs payments:write. A trust-linked payment also needs trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the wrong role, or a missing matter write nothing. When the scopes and the role allow it, the trust handler appends exactly one reversal, and a time module never posts another. When the trust entry was already reversed in the trust ledger, the payment takes that reversal and no second one posts. A reversal that leaves a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit nothing.",
         "tags": [
           "Billing"
         ],
@@ -35442,7 +35677,7 @@
       "patch": {
         "operationId": "updateTrustAccount",
         "summary": "Update a trust account",
-        "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored.",
+        "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. Setting active to false returns 409 conflict while the account's ledger balance isn't zero.",
         "tags": [
           "Trust"
         ],
@@ -36479,7 +36714,7 @@
       "post": {
         "operationId": "reverseTrustEntry",
         "summary": "Reverse a trust ledger entry",
-        "description": "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing a deposit subtracts its amount and can leave a negative balance. The reversal still posts, and raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit nothing.",
+        "description": "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing a deposit subtracts its amount and can leave a negative balance. The reversal still posts, and raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit nothing. An entry that belongs to a completed payment or refund returns 409 conflict with details.payment_id, and nothing changes: reverse the payment with reversePayment instead. A flat fee application and a built-in LawPay deposit still reverse here.",
         "tags": [
           "Trust"
         ],
@@ -43133,6 +43368,130 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "deleteDeadline",
+        "summary": "Delete a deadline",
+        "description": "Deletes a deadline entered by mistake. To close one that no longer applies, set its status to waived instead. The audit log keeps every value it had, and no more reminders go out. A deadline a module's record points at returns conflict, and the message names the module.",
+        "tags": [
+          "Calendar"
+        ],
+        "parameters": [
+          {
+            "name": "deadline_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter deadline_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "deadlines"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "deadlines:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "access_inherits": "matter",
+          "include_scope_pattern": "views:{module_id}.{view}:read",
+          "module_delegation": "delegated_viewer",
+          "extension_include": {
+            "declared_table": "owner_module_or_viewer",
+            "published_view": "views:{module}.{view}:read",
+            "other_module_unpublished_table": "forbidden"
+          },
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "deadline.deleted"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "deleteDeadline",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          },
+          "description": "Deletes a deadline entered by mistake. To close one that no longer applies, set its status to waived instead. The audit log keeps every value it had, and no more reminders go out. A deadline a module's record points at returns conflict, and the message names the module."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-replaceable-domain": "calendar"
       }
     },
     "/api/v1/deadlines:bulk": {
@@ -48740,6 +49099,15 @@
             "description": "Category filter."
           },
           {
+            "name": "document_type_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Document type filter: a type's key, as files return it, or its id."
+          },
+          {
             "name": "library",
             "in": "query",
             "required": false,
@@ -49274,7 +49642,7 @@
       "patch": {
         "operationId": "updateFileMetadata",
         "summary": "Update file metadata",
-        "description": "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A person with files:write may change a field another person locked; Doc Tender and other automated actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get not_found for an attorney-only file. Moving the file to another matter needs access to both matters, and a flag in the request can't stand in for that check. A record file can't move to another matter (conflict); one with no matter yet can be filed on one once. record itself isn't writable here.",
+        "description": "Sets attorney_only, shared_with_client, category, document type, matter, or contact without adding a version. A person with files:write may change a field another person locked; Doc Tender and other automated actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get not_found for an attorney-only file. Moving the file to another matter needs access to both matters, and a flag in the request can't stand in for that check. A move to another matter sets shared_with_client to false, even when the request sets it to true. A record file can't move to another matter (conflict); one with no matter yet can be filed on one once. record itself isn't writable here.",
         "tags": [
           "Files"
         ],
@@ -59709,6 +60077,524 @@
         }
       }
     },
+    "/api/v1/doc-tender/document-types": {
+      "get": {
+        "operationId": "listDocumentType",
+        "summary": "List document types",
+        "description": "Cursor-paginated document types the caller is allowed to see.",
+        "tags": [
+          "Doc Tender"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Active filter."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DocumentType"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "doc-tender"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "doc_tender:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listDocumentType",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createDocumentType",
+        "summary": "Create a document type",
+        "description": "Creates one document type. A repeated Idempotency-Key with the same body returns the original result.",
+        "tags": [
+          "Doc Tender"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentType"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "doc-tender"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "doc_tender:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "doc_tender.document_type_updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "createDocumentType",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentTypeWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/doc-tender/document-types/{document_type_id}": {
+      "get": {
+        "operationId": "getDocumentType",
+        "summary": "Get a document type",
+        "description": "Returns the document type. A missing record, or one the caller's role or client scope doesn't reach, is a not_found problem, with the same response either way.",
+        "tags": [
+          "Doc Tender"
+        ],
+        "parameters": [
+          {
+            "name": "document_type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter document_type_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentType"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "doc-tender"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "doc_tender:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getDocumentType",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updateDocumentType",
+        "summary": "Update a document type",
+        "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored.",
+        "tags": [
+          "Doc Tender"
+        ],
+        "parameters": [
+          {
+            "name": "document_type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter document_type_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentType"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "doc-tender"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "doc_tender:write"
+          ],
+          "public": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "doc_tender.document_type_updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "updateDocumentType",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentTypeWritePatch"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/doc-tender/naming": {
       "get": {
         "operationId": "getDocTenderNaming",
@@ -68073,7 +68959,7 @@
       "get": {
         "operationId": "listAuditLog",
         "summary": "Audit log",
-        "description": "Append-only. Every create, update, and delete is recorded with actor, role, and source, and this path has no write method. Each row keeps its record's read scope and attorney-only redaction: attorney-only old and new values are redacted for a caller who can't read them.",
+        "description": "Append-only. Every create, update, and delete is recorded with actor, role, and source, and this path has no write method. Each row keeps its record's read scope and attorney-only redaction: attorney-only old and new values are redacted for a caller who can't read them. Rows come newest first, api.page_size to a page by default. Follow page.next_cursor for older ones. The filters combine. Rows for a module's API calls have entity_type service_call.",
         "tags": [
           "Shell"
         ],
@@ -77031,6 +77917,129 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/modules/contract-link-options": {
+      "get": {
+        "operationId": "listModuleContractLinkOptions",
+        "summary": "List the module links an admin can make",
+        "description": "For each module and each contract it uses, every installed module that provides it and whether the two can be linked now. Pass a ready entry's contract, consumer_id, and provider_id to createModuleContractLink.",
+        "tags": [
+          "Modules"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ModuleContractLinkOption"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "modules"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "modules:read"
+          ],
+          "public": false,
+          "client": "deny",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listModuleContractLinkOptions",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/v1/modules/contract-links/{link_id}": {
@@ -109631,7 +110640,8 @@
               "type": "string",
               "format": "uuid",
               "description": "UUIDv7."
-            }
+            },
+            "description": "Everyone assigned to the matter, in the order they were named."
           },
           "referral_source_id": {
             "anyOf": [
@@ -109954,7 +110964,8 @@
               "type": "string",
               "format": "uuid",
               "description": "UUIDv7."
-            }
+            },
+            "description": "Everyone assigned to the matter. The whole list is saved in the order sent, without repeats, and an empty list clears it. Someone newly added must be an active firm user, not a client."
           },
           "referral_source_id": {
             "anyOf": [
@@ -111776,7 +112787,7 @@
               {
                 "type": "string",
                 "format": "date-time",
-                "description": "UTC timestamp."
+                "description": "When the invoice was sent. Null when it has not been sent or sent_at_unknown is true."
               },
               {
                 "type": "null"
@@ -111788,12 +112799,20 @@
               {
                 "type": "string",
                 "format": "date-time",
-                "description": "UTC timestamp."
+                "description": "When the invoice was paid in full. Null when it has not been or paid_at_unknown is true."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "sent_at_unknown": {
+            "type": "boolean",
+            "description": "True when the invoice was imported as sent with no known sent date."
+          },
+          "paid_at_unknown": {
+            "type": "boolean",
+            "description": "True when the invoice was imported as paid with no known paid date."
           },
           "client_message": {
             "type": "string"
@@ -112617,9 +113636,20 @@
             "description": "manual, api, lawpay, or a module id."
           },
           "received_on": {
-            "type": "string",
-            "format": "date",
-            "description": "Calendar date the payment was received, YYYY-MM-DD."
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Calendar date the payment was received, YYYY-MM-DD. Null only when received_on_unknown is true."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_on_unknown": {
+            "type": "boolean",
+            "description": "True for an opening invoice import's amount-paid payment when the import gave no paid date."
           },
           "refunded_cents": {
             "type": "integer",
@@ -112687,6 +113717,41 @@
             "type": "integer",
             "minimum": 0,
             "description": "What an operating plan payment had left after paying the plan's invoices. Staff apply it by hand."
+          },
+          "reversed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the payment was reversed. Null when it isn't reversed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reverse_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Why the payment was reversed. Null when it isn't reversed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reversal_entry_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "The trust ledger entry that reversed the payment's trust entry. Null when the payment isn't reversed or had no trust entry."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -117804,6 +118869,17 @@
               }
             ]
           },
+          "document_type_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Key of the document type staff set, from listDocumentType. Null when none is set. Imported source text stays in import_metadata.document_type."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "anyOf": [
               {
@@ -117944,6 +119020,9 @@
           },
           "import_metadata": {
             "$ref": "#/components/schemas/FileImportMetadata"
+          },
+          "doc_tender_labels": {
+            "$ref": "#/components/schemas/DocTenderLabels"
           },
           "included": {
             "$ref": "#/components/schemas/Included"
@@ -118965,6 +120044,17 @@
                 "type": "string",
                 "format": "uuid",
                 "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "document_type_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Key of an active document type from listDocumentType. An empty string clears it; null leaves it alone."
               },
               {
                 "type": "null"
@@ -120323,6 +121413,9 @@
               }
             ]
           },
+          "labels": {
+            "$ref": "#/components/schemas/DocTenderLabels"
+          },
           "included": {
             "$ref": "#/components/schemas/Included"
           }
@@ -120336,6 +121429,65 @@
           "fields"
         ],
         "description": "Published Doc Tender labels for one file version. fields are the cited critical values."
+      },
+      "DocTenderLabels": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft, approved, final, or filed. This is what the document says, not the file's status."
+          },
+          "provenance": {
+            "type": "string",
+            "description": "client_upload, court, opposing_counsel, government_agency, firm_generated, third_party, or unknown."
+          },
+          "parties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "doc_type": {
+            "type": "string",
+            "description": "Doc Tender's own wording for the document's type. Staff set document_type_id separately."
+          },
+          "discovery": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "role": {
+                    "type": "string"
+                  },
+                  "phase": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "role",
+                  "phase",
+                  "kind"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "provenance",
+          "parties",
+          "doc_type",
+          "discovery"
+        ],
+        "description": "What Doc Tender's published label says about the document beyond its name, summary, and category. An empty string means the label didn't say. On a file, these are on getFile, listFile, and updateFileMetadata for firm staff once Doc Tender has published the file. A token without doc_tender:read doesn't get them."
       },
       "DocTenderFileStatus": {
         "type": "object",
@@ -120481,6 +121633,73 @@
           "description",
           "tier",
           "folder_name"
+        ]
+      },
+      "DocumentType": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "User who created the row, or the nil id when the system created it."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "key": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "created_by",
+          "updated_at",
+          "key",
+          "description",
+          "active"
+        ],
+        "description": "A document type from the firm's own list, which staff set on files. Retiring sets active false and leaves the type on files that have it. A key files use can't be renamed."
+      },
+      "DocumentTypeWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Lowercase letters, digits, and underscores."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "description"
         ]
       },
       "NamingPattern": {
@@ -125341,6 +126560,85 @@
         ],
         "description": "An admin-approved link between a consumer module and a provider module for one named contract."
       },
+      "ModuleContractLinkOption": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contract": {
+            "type": "string"
+          },
+          "consumer_id": {
+            "type": "string"
+          },
+          "consumer_name": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "Blank in state no_provider."
+          },
+          "provider_name": {
+            "type": "string",
+            "description": "Blank in state no_provider."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "linked",
+              "ready",
+              "needs_approval",
+              "module_off",
+              "provider_taken",
+              "no_provider"
+            ],
+            "description": "ready means createModuleContractLink works now. needs_approval: blocked_by names the module and the permission it still needs. module_off: one of the two is turned off. provider_taken: another provider serves the contract and the two can't both. no_provider: no installed module provides it."
+          },
+          "link_id": {
+            "type": "string",
+            "description": "The link to pass to deleteModuleContractLink. Blank unless state is linked."
+          },
+          "blocked_by": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "module_id": {
+                    "type": "string"
+                  },
+                  "module_name": {
+                    "type": "string"
+                  },
+                  "permission": {
+                    "type": "string",
+                    "description": "The permission an admin still has to approve. Blank for other states."
+                  }
+                },
+                "required": [
+                  "module_id",
+                  "module_name",
+                  "permission"
+                ],
+                "description": "The module that keeps the two from being linked."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "contract",
+          "consumer_id",
+          "consumer_name",
+          "provider_id",
+          "provider_name",
+          "state",
+          "link_id",
+          "blocked_by"
+        ],
+        "description": "A module, a contract it uses, and one installed module that provides it."
+      },
       "ModuleStaffBanner": {
         "type": "object",
         "additionalProperties": false,
@@ -129762,7 +131060,8 @@
               "type": "string",
               "format": "uuid",
               "description": "UUIDv7."
-            }
+            },
+            "description": "Everyone assigned to the matter. The whole list is saved in the order sent, without repeats, and an empty list clears it. Someone newly added must be an active firm user, not a client."
           },
           "referral_source_id": {
             "anyOf": [
@@ -131503,6 +132802,17 @@
               }
             ]
           },
+          "document_type_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Key of an active document type from listDocumentType. An empty string clears it; null leaves it alone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "matter_id": {
             "anyOf": [
               {
@@ -131689,6 +132999,25 @@
           }
         },
         "description": "DocCategoryWrite Patch: every field is optional."
+      },
+      "DocumentTypeWritePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Lowercase letters, digits, and underscores."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "description": "DocumentTypeWrite Patch: every field is optional."
       },
       "UserWritePatch": {
         "type": "object",
@@ -134728,6 +136057,9 @@
     "matter.merged": [
       "matters:read"
     ],
+    "matter.party_removed": [
+      "matters:read"
+    ],
     "marker.created": [
       "settings:read"
     ],
@@ -134906,6 +136238,9 @@
     "deadline.updated": [
       "deadlines:read"
     ],
+    "deadline.deleted": [
+      "deadlines:read"
+    ],
     "calendar_event.linked": [
       "calendar:read"
     ],
@@ -135011,6 +136346,9 @@
       "doc_tender:read"
     ],
     "doc_tender.category_updated": [
+      "doc_tender:read"
+    ],
+    "doc_tender.document_type_updated": [
       "doc_tender:read"
     ],
     "notification.created": [
@@ -138468,8 +139806,10 @@
     "custom_field.retired",
     "custom_field.updated",
     "deadline.created",
+    "deadline.deleted",
     "deadline.updated",
     "doc_tender.category_updated",
+    "doc_tender.document_type_updated",
     "doc_tender.exception_opened",
     "doc_tender.exception_resolved",
     "doc_tender.published",
@@ -138531,6 +139871,7 @@
     "matter.marker_set",
     "matter.merged",
     "matter.party_added",
+    "matter.party_removed",
     "matter.party_updated",
     "matter.reopened",
     "matter.updated",

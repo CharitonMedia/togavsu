@@ -43,7 +43,7 @@ type Handler struct {
 	// Extras reads the matter's time, invoices, trust activity and calendar events as
 	// the viewer, for the matter page. nil shows none of those panels.
 	Extras func(r *http.Request, p domain.Principal, m domain.Matter) (MatterExtras, error)
-	// Staff lists the firm users a matter can name as lead attorney or paralegal, for
+	// Staff lists the firm users a matter can name as lead attorney or assigned staff, for
 	// the Details card's pickers. nil offers only the matter's current people.
 	Staff func(ctx context.Context) ([]StaffChoice, error)
 	// Source reads dropped files and filed documents for the new contact form.
@@ -375,6 +375,8 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/matters/{matter_id}", h.editMatterPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/field", h.matterFieldPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/parties", h.partyPost)
+	mux.HandleFunc("POST /practice/matters/{matter_id}/parties/{party_id}", h.partyEditPost)
+	mux.HandleFunc("POST /practice/matters/{matter_id}/parties/{party_id}/remove", h.partyRemovePost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/notes", h.matterNotePost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/conflict-checks", h.checkPost)
 	mux.HandleFunc("POST /practice/conflict-checks/{conflict_check_id}/decisions", h.decisionPost)
@@ -478,6 +480,9 @@ type page struct {
 	Panels         []ModulePanel
 	Screen         *MatterScreen
 	ContactScreen  ContactScreen
+	NewMatter      *NewMatterScreen
+	// Scripts are script addresses an arranged screen loads.
+	Scripts []string
 	// Arranged is the viewer's arrangement of a list screen's panels (practicelayouts.go).
 	Arranged *Arranged
 	// Error is a refusal to show under the title; Status, when set, is the HTTP status.
@@ -559,22 +564,6 @@ func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
 		pg.MattersNext = "/practice/matters?" + next.Encode()
 	}
 	h.renderArranged(w, r, p, "matters.html", pg)
-}
-
-// newMatterPage is the create form the Matters list's New button and the shell's New menu
-// open.
-func (h *Handler) newMatterPage(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	areas, err := h.Svc.ListAreas(r.Context(), p)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	h.renderArranged(w, r, p, "matter_new.html", page{Title: "New matter", CSRF: h.csrf(w, r), Areas: areas})
 }
 
 func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
@@ -1251,10 +1240,7 @@ func matterItem(view MatterView) map[string]any {
 			proBono = true
 		}
 	}
-	staff := []domain.ID{}
-	if !view.Matter.AssignedStaffID.IsZero() {
-		staff = []domain.ID{view.Matter.AssignedStaffID}
-	}
+	staff := append([]domain.ID{}, view.Matter.AssignedStaff()...)
 	row := view.Matter
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),

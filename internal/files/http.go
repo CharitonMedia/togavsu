@@ -49,6 +49,41 @@ type Handler struct {
 	// DocViewer, when set, is the file page's Doc Tender part: what failed and the
 	// button an admin or attorney may press. The core sets it to Doc Tender's Tender.
 	DocViewer func(ctx context.Context, p domain.Principal, fileID domain.ID) (DocViewer, error)
+	// Labels, when set, is Doc Tender's published labels for files p has already read,
+	// keyed by file; a file with no result, and a caller who may not read Doc Tender
+	// results, get none. The core sets it to Doc Tender's FileLabels.
+	Labels func(ctx context.Context, p domain.Principal, ids []domain.ID) (map[domain.ID]DocLabels, error)
+}
+
+// label puts Doc Tender's labels on files p has read.
+func (h *Handler) label(ctx context.Context, p domain.Principal, rows []FileView) error {
+	if h.Labels == nil || len(rows) == 0 {
+		return nil
+	}
+	ids := make([]domain.ID, len(rows))
+	for i, f := range rows {
+		ids[i] = f.ID
+	}
+	labels, err := h.Labels(ctx, p, ids)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		if l, ok := labels[rows[i].ID]; ok {
+			rows[i].DocTenderLabels = &l
+		}
+	}
+	return nil
+}
+
+// labeled is one file response with its labels, when run succeeded.
+func (h *Handler) labeled(r *http.Request, p domain.Principal, f FileView, err error) (FileView, error) {
+	if err != nil {
+		return FileView{}, err
+	}
+	rows := []FileView{f}
+	err = h.label(r.Context(), p, rows)
+	return rows[0], err
 }
 
 // DocViewer is the file page's Doc Tender line: the state, the open items naming what
@@ -130,10 +165,12 @@ func (h *Handler) Routes() *http.ServeMux {
 		return h.Svc.PublishUpload(r.Context(), p, in)
 	}))
 	m.HandleFunc("GET /api/v1/files/{file_id}", file(func(r *http.Request, p domain.Principal, f domain.ID) (FileView, error) {
-		return h.Svc.Get(r.Context(), p, f)
+		v, err := h.Svc.Get(r.Context(), p, f)
+		return h.labeled(r, p, v, err)
 	}))
 	m.HandleFunc("PATCH /api/v1/files/{file_id}", opBody(h, ok, func(r *http.Request, p domain.Principal, in Metadata) (FileView, error) {
-		return h.Svc.UpdateMetadata(r.Context(), p, id(r, "file_id"), in)
+		v, err := h.Svc.UpdateMetadata(r.Context(), p, id(r, "file_id"), in)
+		return h.labeled(r, p, v, err)
 	}))
 	m.HandleFunc("POST /api/v1/files/{file_id}/rename", opBody(h, ok, func(r *http.Request, p domain.Principal, in nameBody) (FileView, error) {
 		return h.Svc.Rename(r.Context(), p, id(r, "file_id"), in.Name)
@@ -419,12 +456,20 @@ func (h *Handler) list(r *http.Request, p domain.Principal) (map[string]any, err
 		lib := q.Get("library") == "true"
 		lq.Library = &lib
 	}
+	lq.CategoryID, lq.DocumentTypeID = q.Get("category_id"), q.Get("document_type_id")
+	if q.Has("attorney_only") {
+		only := q.Get("attorney_only") == "true"
+		lq.AttorneyOnly = &only
+	}
 	rows, next, err := h.Svc.List(r.Context(), p, lq)
 	if err != nil {
 		return nil, err
 	}
 	if rows == nil {
 		rows = []FileView{}
+	}
+	if err := h.label(r.Context(), p, rows); err != nil {
+		return nil, err
 	}
 	return page(rows, next), nil
 }

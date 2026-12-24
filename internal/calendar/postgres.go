@@ -288,7 +288,7 @@ reminder_offsets = EXCLUDED.reminder_offsets, done_by = EXCLUDED.done_by, done_a
 	return err
 }
 
-// DeleteDeadline removes a deadline; it only undoes a create whose audit failed.
+// DeleteDeadline removes a deadline.
 func (p *Postgres) DeleteDeadline(ctx context.Context, id domain.ID) error {
 	res, err := p.q(ctx).ExecContext(ctx, `DELETE FROM deadlines WHERE id = $1`, string(id))
 	if err != nil {

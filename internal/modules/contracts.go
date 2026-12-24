@@ -90,25 +90,12 @@ func (s *Service) LinkContract(ctx context.Context, p domain.Principal, in Contr
 		return ContractLink{}, domain.Invalid("provider_id", "a module cannot link to itself")
 	}
 	consumer, err := s.Installed(ctx, in.ConsumerID)
-	if err != nil || !consumer.Enabled {
+	if err != nil {
 		return ContractLink{}, domain.NotFound("consumer")
 	}
 	provider, err := s.Installed(ctx, in.ProviderID)
-	if err != nil || !provider.Enabled {
+	if err != nil {
 		return ContractLink{}, domain.NotFound("provider")
-	}
-	if !consumer.Approved["contracts:call"] {
-		return ContractLink{}, domain.Invalid("consumer_id", "consumer lacks approved contracts:call scope")
-	}
-	if !provider.Approved["contracts:provide"] {
-		return ContractLink{}, domain.Invalid("provider_id", "provider lacks approved contracts:provide scope")
-	}
-	if !consumer.Manifest.ConsumesContract(in.Contract) {
-		return ContractLink{}, domain.Invalid("consumer_id", "consumer does not declare consumes for "+in.Contract)
-	}
-	offer, ok := provider.Manifest.Provide(in.Contract)
-	if !ok {
-		return ContractLink{}, domain.Invalid("provider_id", "provider does not declare provides for "+in.Contract)
 	}
 	id, err := domain.NewID()
 	if err != nil {
@@ -123,11 +110,15 @@ func (s *Service) LinkContract(ctx context.Context, p domain.Principal, in Contr
 		if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "module_contract:"+in.Contract); err != nil {
 			return err
 		}
-		if err := s.refuseExtraProvider(ctx, in.Contract, in.ProviderID, offer.Many); err != nil {
+		linked, err := s.linkedProviders(ctx, in.Contract)
+		if err != nil {
+			return err
+		}
+		if _, _, err := checkLink(in.Contract, consumer, provider, linked); err != nil {
 			return err
 		}
 		var existing string
-		err := s.q(ctx).QueryRowContext(ctx, `SELECT id FROM core.module_contract_links WHERE contract = $1 AND consumer_id = $2 AND provider_id = $3`,
+		err = s.q(ctx).QueryRowContext(ctx, `SELECT id FROM core.module_contract_links WHERE contract = $1 AND consumer_id = $2 AND provider_id = $3`,
 			in.Contract, in.ConsumerID, in.ProviderID).Scan(&existing)
 		if err == nil {
 			out.ID = existing
@@ -194,54 +185,6 @@ func (s *Service) UnlinkContract(ctx context.Context, p domain.Principal, linkID
 		return s.event(ctx, p, "module.contract_unlinked", consumer,
 			"Unlinked "+contract+" consumer="+consumer+" provider="+provider, "")
 	})
-}
-
-// refuseExtraProvider enforces one provider per contract unless every linked provider
-// (and the one being linked) declares many: true. Caller holds the contract advisory lock.
-func (s *Service) refuseExtraProvider(ctx context.Context, contract, providerID string, newMany bool) error {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT DISTINCT provider_id FROM core.module_contract_links WHERE contract = $1`, contract)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var providers []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return err
-		}
-		providers = append(providers, id)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(providers) == 0 {
-		return nil
-	}
-	onlySame := true
-	for _, id := range providers {
-		if id != providerID {
-			onlySame = false
-			break
-		}
-	}
-	if onlySame {
-		return nil
-	}
-	if !newMany {
-		return domain.Conflict("contract " + contract + " already has provider " + providers[0])
-	}
-	for _, id := range providers {
-		in, err := s.Installed(ctx, id)
-		if err != nil {
-			return err
-		}
-		offer, ok := in.Manifest.Provide(contract)
-		if !ok || !offer.Many {
-			return domain.Conflict("contract " + contract + " already has provider " + id)
-		}
-	}
-	return nil
 }
 
 // ContractProviderHeader selects a linked provider module id on a many-provider contract (CORE-31).

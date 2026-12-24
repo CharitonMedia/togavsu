@@ -33,7 +33,7 @@ func timeScreens(t *testing.T, e *env) []timeScreen {
 		{"/billing/time/log", "billing-time-log", []string{"log"}, "Save time entry", e.staff},
 		{"/billing/timers", "billing-timers", []string{"timers", "add"}, "No timers running.", e.staff},
 		{"/billing/time/" + entry, "billing-time-entry", []string{"summary", "edit", "delete", "history"}, "Synthetic call with the executor", e.staff},
-		{"/billing/types", "billing-types", []string{"about", "activity", "expense"}, "Filing fees", e.admin},
+		{"/billing/types", "billing-types", []string{"about", "activity", "expense", "fee"}, "Filing fees", e.admin},
 		{"/billing/expenses/" + expense, "billing-expense", []string{"summary", "edit", "history"}, "Synthetic filing fee", e.staff},
 	}
 }

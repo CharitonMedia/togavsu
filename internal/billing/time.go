@@ -772,7 +772,8 @@ func (s *Service) SaveTimer(ctx context.Context, p domain.Principal, id domain.I
 }
 
 // DeleteTime removes an unbilled time entry. A billed entry stays until its invoice is
-// voided. The audit log keeps the deleted entry and an event records the delete.
+// voided, and one a module's rows point at stays. The audit log keeps the deleted entry and
+// an event records the delete.
 func (s *Service) DeleteTime(ctx context.Context, p domain.Principal, id domain.ID) error {
 	return s.write(ctx, p, func(t *txn) error {
 		before, err := s.timeEntry(t.ctx, id)
@@ -787,6 +788,16 @@ func (s *Service) DeleteTime(ctx context.Context, p domain.Principal, id domain.
 		}
 		if !before.InvoiceID.IsZero() {
 			return domain.Conflict("This time entry is on an invoice. It can be deleted only after that invoice is voided.")
+		}
+		// A module's rows that point at the entry keep it (ON DELETE RESTRICT).
+		if s.timeHolders != nil {
+			holders, err := s.timeHolders(t.ctx, id)
+			if err != nil {
+				return err
+			}
+			if len(holders) > 0 {
+				return domain.Conflict("This time entry can't be deleted because modules have records linked to it: " + strings.Join(holders, ", ") + ".")
+			}
 		}
 		if err := s.d.Store.Delete(t.ctx, kindTime, string(id)); err != nil {
 			return err

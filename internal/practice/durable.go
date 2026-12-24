@@ -102,7 +102,7 @@ func (m *Memory) adopt(f *Memory) {
 	m.contacts, m.addresses, m.emails, m.phones, m.tags = f.contacts, f.addresses, f.emails, f.phones, f.tags
 	m.matters, m.parties, m.areas, m.counties = f.matters, f.parties, f.areas, f.counties
 	m.referrals, m.notes, m.noteTags, m.conflicts, m.reviews = f.referrals, f.notes, f.noteTags, f.conflicts, f.reviews
-	m.invoices, m.trust, m.times, m.users = f.invoices, f.trust, f.times, f.users
+	m.invoices, m.trust, m.users = f.invoices, f.trust, f.users
 	m.audits, m.events = f.audits, f.events
 	m.fields, m.values, m.markers, m.pinned, m.roles = f.fields, f.values, f.markers, f.pinned, f.roles
 	m.closes, m.runs, m.checked = f.closes, f.runs, f.checked
@@ -173,8 +173,6 @@ func (m *Memory) restore(kind, id string, raw []byte) error {
 		return into(raw, m.invoices)
 	case "trust":
 		return into(raw, m.trust)
-	case "time":
-		return into(raw, m.times)
 	case "user":
 		return into(raw, m.users)
 	case "field":
@@ -214,9 +212,10 @@ func (m *Memory) restore(kind, id string, raw []byte) error {
 		if !rec.Pending {
 			m.idem[id] = rec
 		}
-	case "wall":
-		// An old core can persist an obsolete wall row during the update.
-		// Ignore it on both initial load and reload.
+	case "wall", "time":
+		// An old core can persist an obsolete wall row during the update, and practice once
+		// kept a copy of time entries, which billing owns.
+		// Ignore them on both initial load and reload.
 		return nil
 	default:
 		return fmt.Errorf("unknown kind")
@@ -470,6 +469,10 @@ func (d *Durable) UpdateParty(ctx context.Context, row domain.MatterParty) error
 	return simple(ctx, d, func() error { return d.Memory.UpdateParty(ctx, row) }, put("party", row.ID, row))
 }
 
+func (d *Durable) DeleteParty(ctx context.Context, id domain.ID) error {
+	return simple(ctx, d, func() error { return d.Memory.DeleteParty(ctx, id) }, drop("party", id))
+}
+
 func (d *Durable) InsertArea(ctx context.Context, row domain.PracticeArea) error {
 	return simple(ctx, d, func() error { return d.Memory.InsertArea(ctx, row) }, put("area", row.ID, row))
 }
@@ -536,9 +539,6 @@ func (d *Durable) PutInvoice(ctx context.Context, row domain.Invoice) error {
 }
 func (d *Durable) PutTrust(ctx context.Context, row domain.TrustBalance) error {
 	return simple(ctx, d, func() error { return d.Memory.PutTrust(ctx, row) }, put("trust", row.ID, row))
-}
-func (d *Durable) PutTime(ctx context.Context, row domain.TimeEntry) error {
-	return simple(ctx, d, func() error { return d.Memory.PutTime(ctx, row) }, put("time", row.ID, row))
 }
 
 // AppendAudit stores the practice view of each row and appends the entry to audit_log

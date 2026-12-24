@@ -28,7 +28,7 @@ The Collections panel handles the balance with Apply trust, Apply late interest,
 - Apply late interest charges the firm's late interest for days past the grace period. It shows only when the firm turns late interest on.
 - Write off takes an amount off the balance. It needs a reason.
 
-To void an invoice, reverse any payments on it first; the [Payments](/help/topics/billing-payments) topic says how. Then click **Void this invoice** near the bottom of the page to open the form. Type a reason and click **Void invoice**. Its time and expenses go back to unbilled.
+To void an invoice, reverse any payments on it first; the [Payment](/help/topics/billing-payment) topic says how. Then click **Void this invoice** near the bottom of the page to open the form. Type a reason and click **Void invoice**. Its time and expenses go back to unbilled.
 
 ## Time Entries {#billing-time}
 <!-- template: billing/time.html | path: /billing/time | where: Money > Time Entries | keywords: log time, timers, filters, unbilled wip, delete time, bulk entry, increments -->
@@ -80,7 +80,7 @@ To attach a receipt, open the expense after you record it and upload the receipt
 
 **Bulk entry** works like the one for time. Click **Record all rows**.
 
-Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**. **Add, rename, or remove expense types** opens the Activity and expense types screen.
+Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**. **Add, rename, or remove expense types** opens the Activity, expense, and fee types screen.
 
 An invoice line for an expense shows only the billed amount. To show the cost and markup percent on the line too, an admin turns on **Show expense markup on invoices**.
 
@@ -96,9 +96,9 @@ A billed expense can change only after its invoice is voided.
 
 To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
 
-## Activity and expense types {#billing-types}
-<!-- template: billing/types.html | path: /billing/types | where: Administrative > Time and billing > Activity and expense types | keywords: activity types, expense types, add type, rename type, remove type, delete type, markup -->
-Admins open this screen from **Activity and expense types** on Administrative > Time and billing. Time entries pick their activity from the first list, and expenses pick their type from the second.
+## Activity, expense, and fee types {#billing-types}
+<!-- template: billing/types.html | path: /billing/types | where: Administrative > Time and billing > Activity, expense, and fee types | keywords: activity types, expense types, fee items, flat fee catalog, default amount, add type, rename type, remove type, delete type, markup -->
+Admins open this screen from **Activity, expense, and fee types** on Administrative > Time and billing. Time entries pick their activity from the first list, and expenses pick their type from the second. Draft invoices pick fee lines from the third, Fee items.
 
 To add a type, type its name under the list and click **Add**. To rename one, change its name and click the list's Save button. To remove one, untick **Active** and save. It drops off the time and expense forms, and entries that already use it keep it. Tick it again to bring it back.
 
@@ -106,15 +106,27 @@ To delete a type for good, click **Delete** on its row. Togavsu deletes it only 
 
 While expense markup is on, the expense list also has a **Markup %** box for each type. A new expense of that type gets that markup. Leave it blank to use the firm's **Expense markup** setting.
 
+A fee item has a name, a description, a default amount, and a practice area. To add one, fill in the boxes under Fee items and click **Add**. To change items, edit their rows and click **Save fee items**. If one row has a bad amount, nothing is saved. Fee items have no Delete. Untick **Active** to take one off new invoices; past invoices keep it as it was.
+
 To arrange this screen, click **Customize** and use the buttons on each panel to move it or hide it.
 
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->
-Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), method, reference, status, amount, and invoice. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
+Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), method, reference, status, amount, and invoice. Click a payment's date to open it. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
 
-A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. Reverse a payment through the API and give a reason. Refund a card payment made through LawPay in the LawPay console.
+A notice at the top lists any payment whose trust entry was reversed in the trust ledger while billing still counts it as paid. Open each one and click **Reverse** to finish it. Togavsu uses the reversal already in the ledger and posts no second one.
 
-Refunds also go through the API. A refund on a trust payment made by check needs the refund check's number as its reference number. Give it when you create the refund, or when you mark a pending refund completed.
+## Payment {#billing-payment}
+<!-- template: billing/payment.html | path: /billing/payments/{payment_id} | where: Money > Payments > a payment | keywords: refund, reverse, pending payment, completed, failed, refund check number -->
+Open a payment from Money > Payments or from its invoice. The page shows the payer, matter, amount, refunds, invoice, and trust entry, and the date and reason if it was reversed. A button shows only when you can use it.
+
+**Reverse** undoes a payment and keeps its row, with the status changed to reversed. Type a reason. The part not already refunded goes back on the invoice. A payment with a trust entry also gets a reversal entry in the trust ledger, for the entry's full amount, and you can give that entry a date.
+
+**Refund** returns part or all of a payment. The amount starts at what is left. Pick **Already paid out** or **Pending**. A trust payment made by check needs the refund check's number once the refund is paid out. Finish a pending refund under Refunds, as completed or failed.
+
+A pending payment has **Completed** and **Failed** buttons.
+
+Refund a LawPay payment in the LawPay console. If it was a trust deposit, also reverse its entry in the trust ledger.
 
 ## Payment plans {#billing-plans}
 <!-- path: /billing/plans/{id}, /billing/plans/{id}/edit, /billing/plans/{id}/phone, /billing/plans/{id}/take, /billing/take-payment | where: Matter screen > Billing > Payment plans | keywords: payment plan, installments, down payment, recurring, past due, authorize, phone enrollment, cancel plan -->
@@ -193,7 +205,7 @@ Set **Starting invoice number** on the Time and billing tab before you import. I
 
 ## Trust overview {#trust-ledger}
 <!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal, customize, panels, page setups -->
-The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one.
+The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. Fix one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one. An entry that belongs to a payment or a refund shows **Open payment** in place of Reverse. Reverse the [payment](/help/topics/billing-payment) there, so billing and trust stay the same. A flat fee application still reverses here, and so does a LawPay deposit, such as one the bank returned.
 
 To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Attorneys, staff and admins post deposits, withdrawals, transfers to operating, refunds, and adjustments. An adjustment also needs a direction, credit or debit.
 
@@ -241,8 +253,10 @@ Do this each month when the bank statement comes. Pick the account, then type th
 The **Sign-off** column says whether each row is signed. Click it to open the reconciliation.
 
 ## Bank statements {#trust-bank}
-<!-- template: trust/bank.html, trust/banklines.html, trust/bankimport.html | path: /trust/bank, /trust/bank/{trust_account_id}, /trust/bank/{trust_account_id}/import | where: Money > Trust > Bank statements | keywords: OFX, QFX, CSV, import, match, unmatch, bank line, card deposit, ACH -->
+<!-- template: trust/bank.html, trust/banklines.html, trust/bankimport.html | path: /trust/bank, /trust/bank/{trust_account_id}, /trust/bank/{trust_account_id}/import | where: Money > Trust > Bank statements | keywords: add trust account, edit trust account, last four, IOLTA, inactive, OFX, QFX, CSV, import, match, unmatch, bank line, card deposit, ACH -->
 Bank statements lists each trust account. Click an account to import its statement and match bank lines to ledger entries.
+
+An admin adds trust accounts here. Click **Add a trust account**, then enter the bank, the account name, and the last four digits. Togavsu never stores the full number. IOLTA starts ticked. To change an account, open **Edit** under the list and click **Save account**. Untick **Active** to take an account off the posting forms. An account that still holds money can't be made inactive.
 
 To import, pick an OFX, QFX, or CSV file and click **Import**. Togavsu skips lines it already has, so importing the same file twice adds nothing. The first time you import a CSV for an account, Togavsu asks which column holds the date, the amount, and the description. Pick them and click **Import**. Togavsu saves your choices for that account and uses them next time.
 

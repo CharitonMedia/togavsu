@@ -44,7 +44,6 @@ type Memory struct {
 	reviews   map[domain.ID]domain.ConflictReview
 	invoices  map[domain.ID]domain.Invoice
 	trust     map[domain.ID]domain.TrustBalance
-	times     map[domain.ID]domain.TimeEntry
 	users     map[domain.ID]domain.User
 
 	audits []storedAudit
@@ -95,7 +94,6 @@ func NewMemory() *Memory {
 		reviews:   map[domain.ID]domain.ConflictReview{},
 		invoices:  map[domain.ID]domain.Invoice{},
 		trust:     map[domain.ID]domain.TrustBalance{},
-		times:     map[domain.ID]domain.TimeEntry{},
 		users:     map[domain.ID]domain.User{},
 		fields:    map[domain.ID]FieldDef{},
 		values:    map[string]FieldValue{},
@@ -470,14 +468,15 @@ func (m *Memory) MatterPicksByNumber() []MatterPick {
 
 // MatterKey is the part of a matter a count filters on.
 type MatterKey struct {
-	ID, PracticeAreaID                     domain.ID
-	ResponsibleAttorneyID, AssignedStaffID domain.ID
-	Status, OpenedOn, Number               string
+	ID, PracticeAreaID       domain.ID
+	ResponsibleAttorneyID    domain.ID
+	AssignedStaffIDs         []domain.ID
+	Status, OpenedOn, Number string
 }
 
 func matterKeyOf(id domain.ID, row *domain.Matter) MatterKey {
 	return MatterKey{ID: id, PracticeAreaID: row.PracticeAreaID, ResponsibleAttorneyID: row.ResponsibleAttorneyID,
-		AssignedStaffID: row.AssignedStaffID, Status: row.Status, OpenedOn: row.OpenedOn, Number: row.Number}
+		AssignedStaffIDs: row.AssignedStaff(), Status: row.Status, OpenedOn: row.OpenedOn, Number: row.Number}
 }
 
 // MatterKeys lists every matter's key: a count over 20,000 matters reads these, not
@@ -524,6 +523,20 @@ func (m *Memory) UpdateParty(ctx context.Context, row domain.MatterParty) error 
 		return repository.ErrNotFound
 	}
 	m.parties[row.ID] = row
+	m.idx = nil
+	return nil
+}
+
+func (m *Memory) DeleteParty(ctx context.Context, id domain.ID) error {
+	if err := ready(ctx); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.parties[id]; !ok {
+		return repository.ErrNotFound
+	}
+	delete(m.parties, id)
 	m.idx = nil
 	return nil
 }
@@ -865,23 +878,6 @@ func (m *Memory) TrustBalances() []domain.TrustBalance {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return allValues(m.trust)
-}
-
-func (m *Memory) PutTime(ctx context.Context, row domain.TimeEntry) error {
-	if err := ready(ctx); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.times[row.ID] = row
-	m.gidx = nil
-	return nil
-}
-
-func (m *Memory) TimeEntries() []domain.TimeEntry {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return allValues(m.times)
 }
 
 func (m *Memory) AppendAudit(ctx context.Context, rows []storedAudit, events []domain.Event) error {

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -324,7 +325,7 @@ func timeOf(t *testing.T, v any) time.Time {
 }
 
 // auditOrder returns the restore audit fields for entity id, oldest first (the
-// ledger reads in created_at, id order).
+// API reads newest first).
 func auditOrder(t *testing.T, admin *client, id string) []string {
 	t.Helper()
 	body := admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type=restore&entity_id="+id, nil).json
@@ -334,6 +335,7 @@ func auditOrder(t *testing.T, admin *client, id string) []string {
 		row, _ := r.(map[string]any)
 		out = append(out, row["field"].(string))
 	}
+	slices.Reverse(out)
 	return out
 }
 

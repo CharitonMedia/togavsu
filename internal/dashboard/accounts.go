@@ -35,6 +35,7 @@ type IdentityAPI interface {
 	ListTokens(ctx context.Context, caller identity.Caller) ([]identity.TokenView, error)
 	GetToken(ctx context.Context, caller identity.Caller, id domain.ID) (identity.TokenView, error)
 	RevokeToken(ctx context.Context, caller identity.Caller, id domain.ID) error
+	EndAccess(ctx context.Context, actor domain.Principal, userID domain.ID) error
 }
 
 // UserWriter is the identity user repository: read one user, write one back.
@@ -90,6 +91,8 @@ type Accounts struct {
 	// event: one mails a token to the new address, the other applies it.
 	EmailChange  func(ctx context.Context, p domain.Principal, email string) (string, error)
 	ConfirmEmail func(ctx context.Context, p domain.Principal, token string) (string, error)
+	// RevokeDevices ends a user's connected module devices. Repeating it is safe.
+	RevokeDevices func(ctx context.Context, p domain.Principal, id domain.ID) error
 
 	// mu serializes this process's users-row writes (admin edits, deactivation and the
 	// My profile name save), so two admins cannot each remove the other as the last
@@ -488,8 +491,9 @@ func userWriteErr(err error) error {
 }
 
 // DeactivateUser turns a user off. Their sessions and bearer tokens stop authenticating
-// on the next request, since identity refuses inactive users. An admin can't deactivate
-// themselves or the last active admin.
+// on the next request, since identity refuses inactive users, and their connected module
+// devices are revoked. The user stays off when that revoke fails; deactivating them again
+// retries it. An admin can't deactivate themselves or the last active admin.
 func (a *Accounts) DeactivateUser(ctx context.Context, p domain.Principal, id domain.ID) error {
 	if err := admin(p); err != nil {
 		return err
@@ -504,7 +508,7 @@ func (a *Accounts) DeactivateUser(ctx context.Context, p domain.Principal, id do
 		return missingUser(err)
 	}
 	if !u.Active {
-		return nil
+		return a.revokeDevices(ctx, p, id)
 	}
 	roles, _ := domain.ParseRoles(u.Roles)
 	if hasRole(roles, domain.RoleAdmin) {
@@ -518,11 +522,58 @@ func (a *Accounts) DeactivateUser(ctx context.Context, p domain.Principal, id do
 	}
 	u.Active = false
 	u.UpdatedAt = a.now()
-	return a.Audit.Atomic(ctx, func(ctx context.Context) error {
+	if err := a.Audit.Atomic(ctx, func(ctx context.Context) error {
 		if err := a.Users.Update(ctx, u); err != nil {
 			return err
 		}
 		_, err := a.Audit.Record(ctx, p, audit.Change{Entity: "user", EntityID: id, Field: "active", Old: "true", New: "false", Reason: "user.deactivated"})
+		return err
+	}); err != nil {
+		return err
+	}
+	return a.revokeDevices(ctx, p, id)
+}
+
+func (a *Accounts) revokeDevices(ctx context.Context, p domain.Principal, id domain.ID) error {
+	if a.RevokeDevices == nil {
+		return nil
+	}
+	return a.RevokeDevices(ctx, p, id)
+}
+
+// ReactivateUser turns a deactivated user back on. They sign in with the password and
+// two-step sign-in they had. Every session, API token and connected device from before
+// ends in the same transaction, so none of them comes back to life. A user who is already
+// active is left alone.
+func (a *Accounts) ReactivateUser(ctx context.Context, p domain.Principal, id domain.ID) error {
+	if err := admin(p); err != nil {
+		return err
+	}
+	if id == domain.SystemUserID {
+		return domain.Invalid("user_id", "the Togavsu system user can't sign in and stays off")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	u, err := a.Users.Get(ctx, id)
+	if err != nil {
+		return missingUser(err)
+	}
+	if u.Active {
+		return nil
+	}
+	u.Active = true
+	u.UpdatedAt = a.now()
+	return a.Audit.Atomic(ctx, func(ctx context.Context) error {
+		if err := a.Identity.EndAccess(ctx, p, id); err != nil {
+			return err
+		}
+		if err := a.revokeDevices(ctx, p, id); err != nil {
+			return err
+		}
+		if err := a.Users.Update(ctx, u); err != nil {
+			return err
+		}
+		_, err := a.Audit.Record(ctx, p, audit.Change{Entity: "user", EntityID: id, Field: "active", Old: "false", New: "true", Reason: "user.reactivated"})
 		return err
 	})
 }

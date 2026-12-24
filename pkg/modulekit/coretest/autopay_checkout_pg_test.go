@@ -628,14 +628,15 @@ func TestAutopayModuleCheckoutRecoversInterruptedAnswer(t *testing.T) {
 }
 
 // loseClientAccess takes the client user's party on the open matter off the client role,
-// so the client can no longer reach the matter.
+// so the client can no longer reach the matter. The core refuses that change while a
+// payment is pending, so the role is written straight to the practice store.
 func loseClientAccess(t *testing.T, c *coretest.Core) {
 	t.Helper()
 	parties := c.Admin.Must(http.StatusOK, "GET", "/api/v1/matter-parties?matter_id="+c.Open, nil).JSON["data"].([]any)
 	for _, raw := range parties {
 		party := raw.(map[string]any)
 		if party["contact_id"] == c.ClientContact && party["role"] == "client" {
-			c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/matter-parties/"+party["id"].(string), map[string]any{"role": "witness"})
+			c.SetPartyRole(party["id"].(string), "witness")
 			return
 		}
 	}

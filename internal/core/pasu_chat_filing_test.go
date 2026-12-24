@@ -119,7 +119,7 @@ func TestPGPasuChatOfficeFilingPreservesAudienceAndRevocation(t *testing.T) {
 			t.Fatalf("%s discovered private chat office transcript in /api/v1/events", name)
 		}
 	}
-	for _, auditPath := range []string{"/api/v1/audit-log", "/api/v1/audit-log?entity_type=file"} {
+	for _, auditPath := range []string{"/api/v1/audit-log?limit=200", "/api/v1/audit-log?entity_type=file"} {
 		auditBody := d.admin.must(http.StatusOK, "GET", auditPath, nil).body
 		if strings.Contains(auditBody, fileID) || strings.Contains(auditBody, id) {
 			t.Fatalf("admin discovered private chat office transcript or conversation id in %s", auditPath)
@@ -164,7 +164,7 @@ func TestPGPasuChatOfficeFilingPreservesAudienceAndRevocation(t *testing.T) {
 	if strings.Contains(evAfter, fileID) || strings.Contains(evAfter, id) {
 		t.Fatal("admin still saw chat office transcript event after conversation returned to private")
 	}
-	for _, auditPath := range []string{"/api/v1/audit-log", "/api/v1/audit-log?entity_type=file"} {
+	for _, auditPath := range []string{"/api/v1/audit-log?limit=200", "/api/v1/audit-log?entity_type=file"} {
 		auditAfter := d.admin.must(http.StatusOK, "GET", auditPath, nil).body
 		if strings.Contains(auditAfter, fileID) || strings.Contains(auditAfter, id) {
 			t.Fatalf("admin still saw chat office transcript or conversation id in %s after returning to private", auditPath)

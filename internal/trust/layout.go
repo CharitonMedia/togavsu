@@ -44,11 +44,11 @@ func (h *Handler) arrange(w http.ResponseWriter, r *http.Request, p domain.Princ
 }
 
 // pageBack is the screen's own path and filters, where a layout form returns; the
-// notice, error and Customize flags are left off.
+// notice, error, payment link and Customize flags are left off.
 func pageBack(r *http.Request) string {
 	q := url.Values{}
 	for k, vs := range r.URL.Query() {
-		if k != "edit" && k != "notice" && k != "error" {
+		if k != "edit" && k != "notice" && k != "error" && k != "payment" {
 			q[k] = vs
 		}
 	}

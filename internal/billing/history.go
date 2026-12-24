@@ -57,6 +57,7 @@ func ClientInvoice(i Invoice) Invoice {
 	out.SubtotalCents, out.AdjustmentCents, out.InterestCents = i.SubtotalCents, i.AdjustmentCents, i.InterestCents
 	out.TotalCents, out.AmountPaidCents, out.BalanceDueCents = i.TotalCents, i.AmountPaidCents, i.BalanceDueCents
 	out.SentAt, out.PaidAt, out.ClientMessage = i.SentAt, i.PaidAt, i.ClientMessage
+	out.SentAtUnknown, out.PaidAtUnknown = i.SentAtUnknown, i.PaidAtUnknown
 	out.DueOn, out.MatterName, out.MatterNum = i.DueOn, i.MatterName, i.MatterNum
 	// CORE-37: portal and statements show the document of record for opening imports.
 	out.Imported, out.DocumentOfRecordFileID = i.Imported, i.DocumentOfRecordFileID

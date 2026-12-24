@@ -167,6 +167,35 @@ func (s *Service) RevokeFeed(ctx context.Context, p domain.Principal, id domain.
 	return f, nil
 }
 
+// RevokeUserFeeds revokes every live feed owner owns, each with its audit row. Identity
+// calls it when a deactivated user is turned back on (EndAccess), in that transaction: a
+// feed link from before would otherwise start serving again. It checks no access; the
+// caller already decided actor may reactivate owner.
+func (s *Service) RevokeUserFeeds(ctx context.Context, actor domain.Principal, owner domain.ID) error {
+	if owner.IsZero() {
+		return nil
+	}
+	rows, err := s.d.Store.Feeds(ctx)
+	if err != nil {
+		return err
+	}
+	for _, before := range rows {
+		if before.OwnerUserID != owner || before.Revoked {
+			continue
+		}
+		f := before
+		f.Revoked, f.RevokedAt, f.RevokedBy, f.UpdatedAt = true, s.now(), actor.UserID, s.now()
+		err := s.commit(ctx, actor,
+			func(ctx context.Context) error { return s.d.Store.PutFeed(ctx, f) },
+			func(ctx context.Context) error { return s.d.Store.PutFeed(ctx, before) },
+			"ical_feed", f.ID, "", "ical_feed.revoked", "iCal feed revoked", []change{{"revoked", "false", "true"}})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Download renders the feed behind secret. A revoked or unknown secret, an inactive
 // owner, or feeds switched off are all not_found. Events and deadlines on matters the
 // owner cannot see now are omitted; the firm feed carries every matter.

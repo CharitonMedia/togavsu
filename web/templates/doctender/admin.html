@@ -22,6 +22,19 @@
     <button type="submit">Add category</button>
   </form>
   <p>Every categorized document you can open, with the category it carries now: <a href="/admin/doc-tender/category-training.jsonl">Download training file</a>. It holds document text; keep it on firm equipment. <a href="/help/topics/doc-tender-category-model">How to retrain the category model</a></p>{{end}}
+{{define "dtp-admin-document-types"}}<p>Your firm's own list of document types. Staff pick one on a file's page; Doc Tender never sets it. A retired type stays on the files that have it.</p>
+  {{if .DocTypes}}<div class="scroll"><table class="dt-table">
+    <thead><tr><th scope="col">Key</th><th scope="col">Covers</th><th scope="col">Active</th><th scope="col"></th></tr></thead>
+    <tbody>{{range .DocTypes}}<tr><td><code>{{.Key}}</code></td><td>{{.Description}}</td><td>{{if .Active}}yes{{else}}retired{{end}}</td>
+      <td><form method="post" action="/admin/doc-tender/document-types" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="active" value="{{not .Active}}"><button type="submit" class="link" aria-label="{{if .Active}}Retire{{else}}Restore{{end}}: {{.Key}}">{{if .Active}}Retire{{else}}Restore{{end}}</button></form></td></tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="empty">No document types yet.</p>{{end}}
+  <form method="post" action="/admin/doc-tender/document-types">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <p><label for="types">Add document types, one a line: a key, a colon, then what it covers</label></p>
+    <p><textarea id="types" name="types" rows="6" cols="60" required placeholder="motion: Motion filed with a court">{{.TypesText}}</textarea></p>
+    <p class="hint">A key uses lowercase letters, digits and underscores. If any line can't be saved, none are.</p>
+    <button type="submit">Add document types</button>
+  </form>{{end}}
 {{define "dtp-admin-spend"}}{{if .Spend}}
   <div class="scroll"><table class="dt-table">
     <thead><tr><th scope="col">Day</th><th scope="col">Matter</th><th scope="col">File type</th><th scope="col">Calls</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost (cents)</th></tr></thead>

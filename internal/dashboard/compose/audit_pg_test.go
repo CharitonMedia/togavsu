@@ -94,13 +94,12 @@ func TestUISystemTabAuditScope(t *testing.T) {
 	}
 
 	// The System hook for staff: the firm-only conflict reason and renamed matter are shown.
-	ledger := audit.NewPostgres(e.app.Pool)
-	rows, err := auditRows(ctx, e.principal(e.staff), ledger, e.app, 500)
+	page, err := e.app.AuditPage(ctx, e.principal(e.staff), audit.PageQuery{Limit: 500})
 	if err != nil {
 		t.Fatal(err)
 	}
 	found, quist := false, false
-	for _, row := range rows {
+	for _, row := range page.Rows {
 		if strings.Contains(row.Old+row.New, "Quist") {
 			quist = true
 		}
@@ -112,18 +111,18 @@ func TestUISystemTabAuditScope(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("staff lost the open matter's conflict row entirely: %+v", rows)
+		t.Fatalf("staff lost the open matter's conflict row entirely: %+v", page.Rows)
 	}
 	if !quist {
-		t.Fatalf("staff lost the renamed matter's rows: %+v", rows)
+		t.Fatalf("staff lost the renamed matter's rows: %+v", page.Rows)
 	}
 
 	// The limit counts only rows the viewer may read.
-	few, err := auditRows(ctx, e.principal(second), ledger, e.app, 3)
+	few, err := e.app.AuditPage(ctx, e.principal(second), audit.PageQuery{Limit: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(few) != 3 {
-		t.Fatalf("limit 3 returned %d visible rows", len(few))
+	if len(few.Rows) != 3 || !few.More {
+		t.Fatalf("limit 3 returned %d visible rows, more %v", len(few.Rows), few.More)
 	}
 }

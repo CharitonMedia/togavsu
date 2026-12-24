@@ -20,10 +20,10 @@ The table lists every user with phone and roles. The Seats box counts active adm
 To add someone, fill in **Add a user** with a name, an email, their roles, and a starting password of at least 12 characters, then click **Add user**. The other fields can wait. A new user sets up two-factor at first sign-in only when the Security tab requires it for one of their roles. Click **Edit** on a row to change a user.
 
 ## Edit a user {#admin-user}
-<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | keywords: roles, hourly rate, bar number, bar state, linked contact, deactivate -->
+<!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | keywords: roles, hourly rate, bar number, bar state, linked contact, deactivate, reactivate -->
 Change the user's name, email, phone, roles, and default hourly rate here, plus the bar number and state for an attorney or the linked contact for a client user. Click **Save**. Every changed field goes in the audit log with its old and new value.
 
-**Deactivate** ends the user's sessions and stops their API tokens. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin.
+**Deactivate** ends the user's sessions and stops their API tokens and connected devices. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin. **Reactivate** turns a deactivated user back on. They sign in with their old password; old sessions, API tokens, and connected devices stay off.
 
 You can move or hide the Account and Deactivate panels with **Customize**, as on the [Administrative page](/help/topics/admin). One set of setups covers this page for every user you edit.
 
@@ -58,11 +58,13 @@ The values below are the defaults.
 - Late interest: off. Turn it on and set the yearly percent.
 - The default message on invoices.
 
-**Activity and expense types** at the top of this tab opens the lists that time entries and expenses pick from. A new install starts with Call, Meeting, Research, Drafting, Court appearance, and Travel for time, and Filing fee, Copies, Postage, Mileage, and Service of process for expenses. Keep them, rename them, or add your own.
+**Activity, expense, and fee types** at the top of this tab opens the lists that time entries, expenses, and invoice fee lines pick from. A new install starts with Call, Meeting, Research, Drafting, Court appearance, and Travel for time, and Filing fee, Copies, Postage, Mileage, and Service of process for expenses. Keep them, rename them, or add your own.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
 Trust flag emails always go to the admins and the matter's lead attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28. It goes to each account whose reconciliation for last month isn't signed, and stops once it is.
+
+Add and edit the trust accounts themselves on Money > Trust > Bank statements.
 
 ## Calendar {#admin-calendar}
 <!-- tab: calendar | path: /admin?tab=calendar | where: Administrative > Calendar | keywords: reminder offsets, ical, available dates -->
@@ -157,7 +159,9 @@ Installed modules are checked for marketplace alerts daily by default; hourly an
 
 Under **Replaced domains**, a module can take over time and billing, trust, or calendar from the core. Pick the module beside the domain and click **Switch**; pick Core to hand it back.
 
-**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
+**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So is the order of module banners on staff pages.
+
+Some modules work only when they are linked to another one, such as Phone with Phone Zoom. The links are on this tab, grouped by the module that needs the service. Click **Link** when a pair can be linked; otherwise the row says what to do first. Click **Unlink** to stop one module from using the other. A module's card says **Not linked** when a service it uses has no link. Togavsu never links modules by itself, because a link lets one module send data to another.
 
 ## Reconnect a module {#admin-module-reconnect}
 <!-- where: Administrative > Modules and marketplace | keywords: module paused, paused after a backup, reconnect, can't save, restart module -->
@@ -224,7 +228,9 @@ Imported invoices keep their old numbers, outside the normal invoice sequence. S
 
 ## System {#admin-system}
 <!-- tab: system | path: /admin?tab=system | where: Administrative > System | keywords: seat count, audit log, problem reports -->
-The audit log is here, with the active seat count. Problem reports users send with **Report a problem** land here too. The full audit log is at `/api/v1/audit-log`.
+The audit log is here, with the active seat count. Problem reports users send with **Report a problem** land here too.
+
+The audit log lists every change, newest first, a page at a time. Click **Older** or **Newer** to move through it. Filter by person or module, record type, record id, or dates, then click **Filter**. Dates are days in the firm's time zone, and the **To** day is included. The filters stay in the address, so you can bookmark a view. The log hides modules' API calls unless you tick **Show module calls**. Agents and scripts read the same log at `/api/v1/audit-log`.
 
 # Help and Training
 

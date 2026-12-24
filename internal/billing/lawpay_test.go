@@ -516,7 +516,7 @@ func TestMissedChargeEmailReachesTheAssignedStaff(t *testing.T) {
 		}, nil
 	}
 	assigned := f.staff.UserID
-	if _, err := f.ps.PatchMatter(f.ctx, f.admin, mid, practice.MatterPatch{AssignedStaffID: &assigned}); err != nil {
+	if _, err := f.ps.PatchMatter(f.ctx, f.admin, mid, practice.MatterPatch{AssignedStaffIDs: []domain.ID{assigned}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.svc.missedChargeEmail(f.ctx, c, mid, 12345, DestOperating, "synthetic-tx"); err != nil {
@@ -544,7 +544,7 @@ func TestPlanNoticesReachTheAssignedStaff(t *testing.T) {
 		}, nil
 	}
 	assigned := f.staff.UserID
-	if _, err := f.ps.PatchMatter(f.ctx, f.admin, mid, practice.MatterPatch{AssignedStaffID: &assigned}); err != nil {
+	if _, err := f.ps.PatchMatter(f.ctx, f.admin, mid, practice.MatterPatch{AssignedStaffIDs: []domain.ID{assigned}}); err != nil {
 		t.Fatal(err)
 	}
 	to, _ := f.svc.planStaff(f.ctx, mid, settings.PlanNotifyAttorney)
@@ -557,7 +557,7 @@ func TestAutopayFirmNoticesReachAssignedStaff(t *testing.T) {
 	f, _, _, matter, _, _ := pmsFixture(t)
 	attorney, assigned := f.attorney.UserID, f.staff.UserID
 	if _, err := f.ps.PatchMatter(f.ctx, f.admin, matter, practice.MatterPatch{
-		ResponsibleAttorneyID: &attorney, AssignedStaffID: &assigned,
+		ResponsibleAttorneyID: &attorney, AssignedStaffIDs: []domain.ID{assigned},
 	}); err != nil {
 		t.Fatal(err)
 	}

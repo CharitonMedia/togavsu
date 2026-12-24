@@ -26,6 +26,7 @@ var adminAnchors = map[string]string{
 	pagelayout.AdminPanelOpeningInvoice: "opening-invoices",
 	pagelayout.AdminPanelOpeningCSV:     "opening-csv",
 	pagelayout.AdminPanelAICalls:        "ai-call-log",
+	pagelayout.AdminPanelAudit:          "audit-log",
 	pagelayout.AdminPanelBackups:        "backups",
 	pagelayout.AdminPanelDestinations:   "backup-destinations",
 	pagelayout.AdminPanelRestore:        "restore",

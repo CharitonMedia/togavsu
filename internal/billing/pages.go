@@ -2,6 +2,7 @@ package billing
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -85,6 +87,28 @@ func dateOf(micros int64) string {
 	return domain.FromUnixMicro(micros).Format(dateLayout)
 }
 
+// unknownDate is what a screen shows for a date an import did not have.
+const unknownDate = "Unknown"
+
+// shownDay is a stored sent or paid time as a screen shows it: blank when unset, Unknown
+// when it only stands in for a date the import did not have. Imports and received dates
+// store a calendar date as midnight UTC, which keeps its own day; any other time shows as
+// the firm's day.
+func (s *Service) shownDay(ctx context.Context, micros int64, unknown bool) string {
+	if unknown {
+		return unknownDate
+	}
+	if isZero(micros) {
+		return ""
+	}
+	at := domain.FromUnixMicro(micros).UTC()
+	day := at.Format(dateLayout)
+	if midnight, err := time.Parse(dateLayout, day); err == nil && at.Equal(midnight) {
+		return day
+	}
+	return s.firmDate(ctx, at)
+}
+
 // page is the data every billing screen renders from.
 type page struct {
 	Title       string
@@ -104,10 +128,14 @@ type page struct {
 	Collections Collections
 	Clients     map[domain.ID]string
 	Payments    []Payment
-	History     []historyRow
-	Staff       bool
-	Time        []TimeEntry
-	Timers      []Timer
+	// Pay is the payment page's payment and actions, and SplitPays the listed payments whose
+	// trust entry is reversed though they are still completed.
+	Pay       paymentScreen
+	SplitPays []Payment
+	History   []historyRow
+	Staff     bool
+	Time      []TimeEntry
+	Timers    []Timer
 	// Matters feeds the matter pickers: Readable for filters, Pickable for forms that
 	// create. Lists that couldn't be read stay empty, and each picker is a matter id box.
 	Matters practice.MatterLists
@@ -128,11 +156,14 @@ type page struct {
 	ExpenseTypes []NamedType
 	TypeNames    map[string]string
 	DraftLines   []draftLineRow
-	FeeItems     []FeeItem
-	Unbilled     []unbilledSource
-	InterestOn   bool
+	// FeeItems is the active catalog on a draft invoice, and all of it on the types screen.
+	FeeItems   []FeeItem
+	Unbilled   []unbilledSource
+	InterestOn bool
 	// Autopay is the invoice's scheduled autopay charge ("Autopay on {date}", PRD 5.7).
 	Autopay *AutopayCharge
+	// SentOn and PaidOn are Invoice's dates as shown: blank when it was not sent or paid.
+	SentOn, PaidOn string
 	// MarkupOn is billing.expense_markup_enabled. MarkupColumn shows the expense list's
 	// markup column: markup is on, or a listed expense keeps a stored markup.
 	MarkupOn     bool
@@ -143,6 +174,8 @@ type page struct {
 	// CanTypes shows the links to it.
 	TypeLists []typeList
 	CanTypes  bool
+	// PracticeAreas are the areas a fee item on the types screen can name.
+	PracticeAreas []domain.PracticeArea
 	// TrustAccounts are the firm's active trust accounts, for Apply flat fee's picker.
 	TrustAccounts []TrustAccount
 	// The time screens (timescreens.go): the entries table, the timers popout and the
@@ -232,6 +265,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	screen("GET /billing/expenses", h.expensesPage)
 	screen("GET /billing/expenses/{expense_id}", h.expensePage)
 	screen("GET /billing/payments", h.paymentsPage)
+	screen("GET /billing/payments/{payment_id}", h.paymentPage)
 	screen("GET /billing/reports/{report}", h.reportPage)
 	screen("GET /billing/types", h.typesPage)
 	mux.HandleFunc("GET /billing/invoices/{invoice_id}/pdf", func(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +308,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 		return "/billing/invoices", strconv.Itoa(len(invs)) + " draft invoices created.", nil
 	})
 	post("POST /billing/invoices/{invoice_id}/{action}", h.invoiceAction)
+	h.paymentRoutes(post)
 	h.recordRoutes(post)
 	h.typeRoutes(post)
 	h.timeRoutes(mux, screen, post)
@@ -417,6 +452,8 @@ func (h *Handler) invoicePage(_ http.ResponseWriter, r *http.Request, p domain.P
 	if err != nil {
 		return "", err
 	}
+	pg.SentOn = h.Svc.shownDay(ctx, inv.SentAt, inv.SentAtUnknown)
+	pg.PaidOn = h.Svc.shownDay(ctx, inv.PaidAt, inv.PaidAtUnknown)
 	if ClientOnly(p) {
 		// A client sees the allowlisted invoice only: no reasons, notes, payments or history.
 		pg.Title, pg.Invoice = "Invoice "+inv.Number, ClientInvoice(inv)
@@ -456,6 +493,9 @@ func (h *Handler) paymentsPage(_ http.ResponseWriter, r *http.Request, p domain.
 	}
 	sort.SliceStable(pays, func(i, j int) bool { return pays[i].ID > pays[j].ID })
 	pg.Title, pg.Payments = "Payments", pays
+	if pg.SplitPays, err = h.Svc.splitAmong(r.Context(), pays); err != nil {
+		return "", err
+	}
 	for _, pay := range pays {
 		h.names(r, pg, pay.MatterID)
 	}
@@ -478,6 +518,11 @@ func (h *Handler) reportPage(_ http.ResponseWriter, r *http.Request, p domain.Pr
 		rep, err = h.Svc.ARAgingReport(r.Context(), p, f)
 	case "payments-received":
 		rep, err = h.Svc.PaymentsReport(r.Context(), p, f)
+		for _, row := range rep.Rows {
+			if row["received_on"] == nil {
+				row["received_on"] = unknownDate
+			}
+		}
 	case "write-offs":
 		rep, err = h.Svc.WriteOffsReport(r.Context(), p, f)
 	default:

@@ -420,6 +420,8 @@ type Result struct {
 	MatterID            *domain.ID     `json:"matter_id"`
 	MarkdownRenditionID *domain.ID     `json:"markdown_rendition_id"`
 	Confidences         map[string]any `json:"-"`
+	// Labels is what the label says beyond the name, summary and category.
+	Labels files.DocLabels `json:"labels"`
 }
 
 // NameParts is what the name was built from.

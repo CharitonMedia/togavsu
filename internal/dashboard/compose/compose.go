@@ -9,9 +9,7 @@ package compose
 import (
 	"context"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/core"
-	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -31,8 +29,4 @@ func Mount(ctx context.Context, app *core.App, opt Options) (*UI, error) {
 
 func listUsers(ctx context.Context, app *core.App) ([]domain.User, error) {
 	return core.ListUsers(ctx, app)
-}
-
-func auditRows(ctx context.Context, p domain.Principal, ledger *audit.Postgres, app *core.App, limit int) ([]dashboard.AuditRow, error) {
-	return core.AuditRows(ctx, p, ledger, app, limit)
 }

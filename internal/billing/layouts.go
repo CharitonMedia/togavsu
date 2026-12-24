@@ -20,6 +20,7 @@ const (
 	LayoutInvoices = "billing-invoices"
 	LayoutInvoice  = "billing-invoice"
 	LayoutPayments = "billing-payments"
+	LayoutPayment  = "billing-payment"
 	LayoutReports  = "billing-reports"
 	LayoutExpenses = "billing-expenses"
 )
@@ -121,6 +122,30 @@ var screenDecls = []screenDecl{
 			panel("payments", "Payments"),
 		}},
 		tpl: "payments.html", has: always,
+	},
+	{
+		Page: pagelayout.Page{ID: LayoutPayment, Title: "Payment", Panels: []pagelayout.Panel{
+			panel("summary", "Payment"),
+			panel("finish", "Finish this payment"),
+			panel("refunds", "Refunds"),
+			panel("refund", "Refund"),
+			panel("reverse", "Reverse"),
+		}},
+		tpl: "payment.html",
+		// An action shows only when the service would accept it from this viewer.
+		has: func(pg *page, id string) bool {
+			switch id {
+			case "finish":
+				return pg.Pay.CanComplete || pg.Pay.CanFail
+			case "refunds":
+				return len(pg.Pay.Refunds) > 0
+			case "refund":
+				return pg.Pay.CanRefund
+			case "reverse":
+				return pg.Pay.CanReverse
+			}
+			return true
+		},
 	},
 	{
 		Page: pagelayout.Page{ID: LayoutReports, Title: "Reports", Panels: []pagelayout.Panel{

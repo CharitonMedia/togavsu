@@ -8,7 +8,11 @@ Panels make up each calendar page: the calendar, an event, Deadlines, a deadline
 
 ## Event {#calendar-event}
 <!-- template: calendar/event.html | path: /calendar/events/{id} | where: Calendar > an event | keywords: attendees, travel, location -->
-Shows one event: its kind and time, where it is, who's attending, and any notes. If it's tied to a matter, **Open matter** takes you there. **Delete event** removes it.
+Shows one event: its kind and time, where it is, who's attending, and any notes. If it's tied to a matter, **Open matter** takes you there.
+
+Click **Edit event** to change it. The times are in the firm's time zone. For an all-day event, **Ends** is its last day. If the event is on a connected outside calendar, your change goes there too. An event on someone else's own outside calendar can't be edited. **Delete event** removes it.
+
+If someone else changes the event while you're editing, Togavsu doesn't save over them. Your entries stay in the form, and what's saved now shows beside each one that differs. Check them, then save again.
 
 ## Deadlines {#calendar-deadlines}
 <!-- template: calendar/deadlines.html | path: /calendar/deadlines | where: Sidebar > Calendar > Deadlines | keywords: upcoming deadlines, overdue, done, waived, date range -->
@@ -19,6 +23,10 @@ Click **New deadline** to add one. Pick its matter by name (closed, archived, an
 ## Deadline {#calendar-deadline}
 <!-- template: calendar/deadline.html | path: /calendar/deadlines/{id} | where: Deadlines > a deadline | keywords: reminders, responsible -->
 Shows the due date, the status, who's responsible, and how many days ahead the reminders go out. Click **Mark done** or **Waive** to close it. A done deadline shows who marked it and when. **Reopen** puts it back on the open list.
+
+Click **Edit deadline** to change its title, due date, matter, responsible person, or reminder days. Leave the reminder days blank for no reminders. If someone else changes it while you're editing, it works as it does for an [event](/help/topics/calendar-event).
+
+**Delete deadline** is for a deadline entered by mistake; use **Waive** if it no longer applies. No more reminders go out, and the audit log keeps what it said. If a module uses the deadline, Togavsu names the module and doesn't delete it.
 
 ## Available dates {#calendar-available}
 <!-- template: calendar/available.html | path: /calendar/available-dates | where: Sidebar > Calendar > Available dates | keywords: hearing, pleading, letter, half days -->
@@ -39,6 +47,8 @@ Anyone holding the link can read the feed. Click **Revoke** on any link you've s
 Drag files onto the upload box, or click it to pick them. Files go up in pieces, 8 MB each by default, and a dropped connection picks up where it stopped. The largest file you can upload is 2 GB by default.
 
 Under **Folders**, click a folder to see only its files, **All files** to see everything, or **Trash** for what's been thrown out. Each file has **Open** and **Download** buttons, plus **Move to trash**. In Trash, that last button is **Restore**. When Doc Tender has made a Markdown copy, its name shows as a link beside the file. If a scanner quarantined a version, you have to confirm before it opens.
+
+The **Share with Client** switch, in the list and on the file's own page, decides whether the matter's client can see and download the file in the portal. New files start with it off, and turning it off takes the file away at once. Moving a file to another matter turns it off too.
 
 Check **Keep as a record** before you upload to keep the new files as records, for example a text message saved in full. A record shows **Kept as record**. Nobody, admins included, can replace its contents, put it in the trash or move it to another matter, so it has no **Move to trash** button. You can still rename it or move it to another folder.
 

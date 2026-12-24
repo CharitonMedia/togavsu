@@ -128,6 +128,56 @@ func (s *Service) checkBulk(ctx context.Context, n int) error {
 	return nil
 }
 
+// reversible refuses a reversal started in trust when the entry belongs to a billing payment
+// or refund: reversing it here would put the money back and leave billing's payment
+// completed. Billing reverses the payment and its entry together, through Reverse, so this
+// check is not in Reverse. A lookup that fails refuses the reversal too.
+func (s *Service) reversible(ctx context.Context, who domain.Principal, id domain.ID) error {
+	if s.EntryOwners == nil {
+		return nil
+	}
+	// Only a caller who could reverse the entry learns which payment it belongs to.
+	e, err := s.entry(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionTrustWithdraw, e.MatterID); err != nil {
+		return err
+	}
+	owners, err := s.EntryOwners(ctx, id)
+	if err != nil {
+		return fmt.Errorf("trust: which payment owns entry %s: %w", id, err)
+	}
+	o, owned := owners[id]
+	if !owned {
+		return nil
+	}
+	refused := domain.Conflict("This entry belongs to a payment. Reverse the payment instead.")
+	if o.Refund {
+		refused = domain.Conflict("This entry belongs to a refund and can't be reversed by itself.")
+	}
+	refused.Details = map[string]any{"payment_id": o.PaymentID}
+	return refused
+}
+
+// Reversals maps each reversed ledger entry to the entry that reverses it.
+func (s *Service) Reversals(ctx context.Context) (map[domain.ID]domain.ID, error) {
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT reverses_id, id FROM trust_ledger WHERE reverses_id IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[domain.ID]domain.ID{}
+	for rows.Next() {
+		var entry, reversal domain.ID
+		if err := rows.Scan(&entry, &reversal); err != nil {
+			return nil, err
+		}
+		out[entry] = reversal
+	}
+	return out, rows.Err()
+}
+
 // Reverse appends the compensating entry for id. The original row never changes. A
 // reversal cannot itself be reversed, and an entry is reversed at most once. Reversing a
 // deposit can leave a negative balance: it still posts and flags.

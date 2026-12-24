@@ -85,6 +85,20 @@
     api("POST", post.dataset.post, {}).then(function () { window.location.reload(); }, function (err) { window.alert(err.message); });
   });
 
+  // The Share with Client switch. A refused change puts the switch back.
+  document.addEventListener("change", function (e) {
+    var sw = e.target.closest("[data-share]");
+    if (!sw) { return; }
+    var shared = sw.checked;
+    sw.disabled = true;
+    api("PATCH", sw.dataset.share, {shared_with_client: shared}).then(function (f) {
+      sw.checked = f.shared_with_client;
+    }, function (err) {
+      sw.checked = !shared;
+      window.alert(err.message);
+    }).then(function () { sw.disabled = false; });
+  });
+
   var move = document.getElementById("move-form");
   if (move) {
     move.addEventListener("submit", function (e) {
@@ -92,6 +106,20 @@
       var f = new FormData(move);
       api("POST", "/api/v1/storage-moves", {from_backend_id: f.get("from_backend_id"), to_backend_id: f.get("to_backend_id"), scope: "all"})
         .then(function () { window.location.reload(); }, function (err) { window.alert(err.message); });
+    });
+  }
+
+  // The file page's document type. A refused change puts the old type back.
+  var type = document.querySelector("select[data-document-type]");
+  if (type) {
+    var saved = type.value;
+    type.addEventListener("change", function () {
+      type.disabled = true;
+      api("PATCH", type.dataset.documentType, {document_type_id: type.value}).then(function (f) {
+        saved = f.document_type_id || "";
+      }, function (err) {
+        window.alert(err.message);
+      }).then(function () { type.value = saved; type.disabled = false; });
     });
   }
 })();

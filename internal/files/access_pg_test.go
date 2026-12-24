@@ -114,8 +114,8 @@ func TestPGRolesAttorneyOnlyAccountantAndClient(t *testing.T) {
 	ownContact := e.create(e.staff, NewFile{Name: "id-card.jpg", ContactID: e.clientContact, SharedWithClient: true}, "id")
 	otherContact := e.create(e.staff, NewFile{Name: "other.jpg", ContactID: e.otherContact, SharedWithClient: true}, "other")
 
-	// Attorney-only means firm only: attorney and staff both read and file it; an
-	// accountant and a client never see it.
+	// Attorney and staff both read and file an attorney-only file; an accountant never
+	// sees it, and a client doesn't until the firm shares it.
 	if _, err := e.svc.Get(ctx, e.staff, ao.ID); err != nil {
 		t.Fatalf("staff attorney-only = %v", err)
 	}
@@ -126,7 +126,7 @@ func TestPGRolesAttorneyOnlyAccountantAndClient(t *testing.T) {
 		t.Fatalf("accountant attorney-only = %v", err)
 	}
 	if _, err := e.svc.Get(ctx, e.client, ao.ID); !isCode(err, domain.CodeNotFound) {
-		t.Fatalf("client attorney-only = %v", err)
+		t.Fatalf("client unshared attorney-only = %v", err)
 	}
 	if _, err := e.svc.Create(ctx, e.staff, NewFile{Name: "x.txt", MatterID: e.open, AttorneyOnly: true}, strings.NewReader("x"), 1); err != nil {
 		t.Fatalf("staff could not create an attorney-only file: %v", err)

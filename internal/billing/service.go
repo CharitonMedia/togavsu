@@ -29,6 +29,7 @@ type Practice interface {
 	Addresses(contact domain.ID) []domain.ContactAddress
 	User(ctx context.Context, id domain.ID) (domain.User, error)
 	MatterMarkers(matter domain.ID) []practice.MatterMarker
+	Areas() []domain.PracticeArea
 }
 
 // InvoiceMirror receives every invoice after it commits, so the practice close screen and
@@ -120,6 +121,8 @@ type Trust interface {
 	Reverse(ctx context.Context, p domain.Principal, entryID domain.ID, reason string) (TrustPosted, error)
 	// Reversal returns the entry that reverses entryID on the matter, or zero when none does.
 	Reversal(ctx context.Context, matterID, entryID domain.ID) (domain.ID, error)
+	// Reversals maps every reversed entry to the entry that reverses it.
+	Reversals(ctx context.Context) (map[domain.ID]domain.ID, error)
 	// Lock takes trust's write lock in the transaction ctx carries, until it ends: the lock
 	// every trust refund and reversal takes before it posts.
 	Lock(ctx context.Context) error
@@ -240,6 +243,8 @@ type Service struct {
 	mu   sync.Mutex
 	// processors is the module runtime's payment processor seam (processor.go).
 	processors Processors
+	// timeHolders names the modules whose rows point at a time entry (SetTimeHolders).
+	timeHolders func(context.Context, domain.ID) ([]string, error)
 	// plans is payment plans' wiring from the core (plans_service.go).
 	plans  PlanDeps
 	lawpay LawPayDeps
@@ -270,6 +275,12 @@ func New(d Deps) (*Service, error) {
 		d.NewID = domain.NewID
 	}
 	return &Service{d: d, gate: access.New(d.Matters)}, nil
+}
+
+// SetTimeHolders connects the module runtime's check for rows that point at a time entry.
+// DeleteTime refuses an entry a module holds.
+func (s *Service) SetTimeHolders(holders func(context.Context, domain.ID) ([]string, error)) {
+	s.timeHolders = holders
 }
 
 func (s *Service) now() time.Time { return s.d.Now().UTC() }
@@ -546,6 +557,9 @@ func (s *Service) commit(ctx context.Context, p domain.Principal, fn func(t *txn
 	err := s.d.Store.Atomic(ctx, func(ctx context.Context) error {
 		return s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 			t.ctx = ctx
+			if err := t.claimForm(); err != nil {
+				return err
+			}
 			if err := fn(t); err != nil {
 				return err
 			}

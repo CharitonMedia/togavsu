@@ -44,6 +44,10 @@ type Service struct {
 	runningPlans func(ctx context.Context, matter domain.ID) ([]string, error)
 	// evergreen is trust's per-matter evergreen minimum (SetEvergreenStore).
 	evergreen EvergreenStore
+	// matterTime is billing's logged time for a matter (SetMatterTime).
+	matterTime MatterTimeReader
+	// partyHolds names the money that keeps a contact on a matter (SetPartyHolds).
+	partyHolds func(ctx context.Context, matter, contact domain.ID) ([]string, error)
 }
 
 // matterSource resolves client scope for the policy from this service's store.
