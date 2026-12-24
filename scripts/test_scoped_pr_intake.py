@@ -871,9 +871,9 @@ class ScopedIntakeTests(unittest.TestCase):
         c.followup.assert_not_called()
         review.assert_not_called()
 
-    def test_dot_command_cannot_select_t3_queue(self):
+    def test_pasu_command_cannot_select_t3_queue(self):
         with patch.object(intake,"agent_disposition_command",return_value={"queued":363}) as action:
-            self.assertEqual(intake.dot_disposition(363,"repair","a"*40),{"queued":363})
+            self.assertEqual(intake.pasu_disposition(363,"repair","a"*40),{"queued":363})
             action.assert_called_once_with("pasu",363,"repair","a"*40)
             with patch.object(intake.sys,"argv",["scoped_pr_intake.py","t3","disposition","313","rebuild","a"*40]):
                 with self.assertRaises(SystemExit):
@@ -1289,7 +1289,7 @@ class ScopedIntakeTests(unittest.TestCase):
             write()
             self.assertIsNone(g.scoped_record("runtime","cheaper-free",agent["model"]))
 
-    def test_first_t3_direction_supersedes_dot_direction_before_tick(self):
+    def test_first_t3_direction_supersedes_prior_pasu_direction_before_tick(self):
         with tempfile.TemporaryDirectory() as d:
             state=Path(d)
             spec=intake.spec_for(self.locks,364,"pasu/07-bot-runtime",363)
@@ -1306,10 +1306,10 @@ class ScopedIntakeTests(unittest.TestCase):
             remote.gh.return_value={"object":{"sha":"a"*40}}
             finding={"kind":"scope","file":"public.go:4","detail":"Remove extra logic"}
             problem=intake.finding_fingerprint(finding)
-            dot={"agent":"pasu","mode":"repair","head":head,"run":entry["id"],"job":123,
+            prior_pasu={"agent":"pasu","mode":"repair","head":head,"run":entry["id"],"job":123,
                  "published":head,"contract":spec["contract_digest"],"problems":[problem]}
             repairs={problem:{"attempts":1}}
-            record={"agent_id":"id","pr":364,"agent_disposition":dot,"repair_problems":repairs}
+            record={"agent_id":"id","pr":364,"agent_disposition":prior_pasu,"repair_problems":repairs}
             path=state/"controller.json"
             path.write_text(json.dumps({"tasks":{"pr-364":record}}))
             (state/"requests.json").write_text(json.dumps({"364":spec["contract_digest"]}))
@@ -1323,7 +1323,7 @@ class ScopedIntakeTests(unittest.TestCase):
                 self.assertFalse(first.get("duplicate",False))
                 exact=path.read_bytes()
                 saved=json.loads(exact)["tasks"]["pr-364"]
-                self.assertEqual(saved["superseded_agent_dispositions"],[dot])
+                self.assertEqual(saved["superseded_agent_dispositions"],[prior_pasu])
                 self.assertEqual(saved["agent_disposition"]["agent"],"t3")
                 self.assertEqual(saved["repair_problems"],repairs)
                 self.assertEqual(agent["runs"],[entry])

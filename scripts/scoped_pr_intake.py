@@ -1808,7 +1808,7 @@ def t3_runtime_request():
         return result
 
 
-def dot_disposition(number,mode,head):
+def pasu_disposition(number,mode,head):
     return agent_disposition_command("pasu",number,mode,head)
 
 
@@ -1821,11 +1821,11 @@ def main():
     parser.add_argument("head", nargs="?")
     args = parser.parse_args()
     if args.command=="disposition":
-        # Dot's local command cannot select T3's queue. The authenticated T3
+        # The local Pasu command cannot select T3's queue. The authenticated T3
         # bridge independently fixes its scope without using the public CLI.
         if args.scope!="pasu":
-            parser.error("Local disposition command is restricted to Dot's Pasu queue")
-        print(json.dumps(dot_disposition(args.number,args.mode,args.head or "")))
+            parser.error("Local disposition command is restricted to the Pasu queue")
+        print(json.dumps(pasu_disposition(args.number,args.mode,args.head or "")))
         return
     state = ROOT / (".build-state-scoped-" + args.scope)
     state.mkdir(mode=0o700, exist_ok=True)
@@ -1880,7 +1880,7 @@ def main():
             try:
                 transfer_runtime(remote,state)
             except (ValueError,KeyError,RuntimeError,LaneRejected,b.WorkersLimited) as error:
-                # A failed handoff must not prevent observation of Dot's jobs.
+                # A failed handoff must not prevent observation of the scoped Pasu queue.
                 print("Hold runtime handoff: "+str(error)[:240],file=sys.stderr,flush=True)
         controller.enforce_acceptance_locks = True
         # Reuse the original audited main-only decision, if present; never
